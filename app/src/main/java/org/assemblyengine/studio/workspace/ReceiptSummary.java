@@ -27,6 +27,10 @@ import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.command.ArtifactDate;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.PlanHistory;
+import org.assemblyengine.studio.workspace.command.ReceiptEligibility;
 
 /// Shows a saved receipt and opens the existing command forms for it.
 final class ReceiptSummary extends StudioPanel implements Scrollable {

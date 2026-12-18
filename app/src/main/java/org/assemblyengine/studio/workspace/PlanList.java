@@ -25,8 +25,12 @@ import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
-import org.assemblyengine.studio.workspace.PlanEvidence.CellState;
-import org.assemblyengine.studio.workspace.PlanHistory.World;
+import org.assemblyengine.studio.workspace.command.ArtifactDate;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.PlanEvidence.CellState;
+import org.assemblyengine.studio.workspace.command.PlanHistory;
+import org.assemblyengine.studio.workspace.command.PlanHistory.World;
+import org.assemblyengine.studio.workspace.command.PlanOutOfDate;
 
 /** Selection belongs to the Plan tab; refreshing the catalog must not navigate the preview. */
 final class PlanList extends StudioPanel {

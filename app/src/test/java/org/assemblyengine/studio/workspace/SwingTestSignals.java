@@ -143,7 +143,7 @@ public final class SwingTestSignals {
   }
 
   // Use this for compound states that have no single model or property notification.
-  static void awaitState(BooleanSupplier matches, String expected) throws Exception {
+  public static void awaitState(BooleanSupplier matches, String expected) throws Exception {
     awaitState(matches, expected, 5);
   }
 

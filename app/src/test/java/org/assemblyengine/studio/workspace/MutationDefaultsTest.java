@@ -21,6 +21,9 @@ import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandFixture;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -51,7 +54,7 @@ class MutationDefaultsTest {
             """
                 .formatted(temp.toAbsolutePath().normalize()));
     var missing =
-        CommandDefaults.load(
+        CommandTestHooks.loadDefaults(
             temp,
             null,
             null,

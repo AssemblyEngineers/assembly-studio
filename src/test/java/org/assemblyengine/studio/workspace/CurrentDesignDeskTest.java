@@ -31,6 +31,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;

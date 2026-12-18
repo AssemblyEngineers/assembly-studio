@@ -45,8 +45,14 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Dates;
-import org.assemblyengine.studio.workspace.CommandFlow.Activity;
-import org.assemblyengine.studio.workspace.CommandFlow.Design;
+import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.command.CommandFlow.Activity;
+import org.assemblyengine.studio.workspace.command.CommandFlow.Design;
+import org.assemblyengine.studio.workspace.command.CommandFlowFacts;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
+import org.assemblyengine.studio.workspace.command.SnapshotAge;
+import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -72,7 +78,7 @@ class PlanSnapshotLineTest {
   void twoSnapshotsWithTheSameTimeAreToldApartByWhatTheyAre() {
     var fetched = Instant.now().minus(2, ChronoUnit.HOURS).truncatedTo(ChronoUnit.MINUTES);
     var tile = new StoredInputs.Stored(MADE_FROM, "snapshot", fetched, true);
-    var whole = new StoredInputs.Stored(FETCHED_LATER, "manifest", fetched.plusMillis(250));
+    var whole = CommandTestHooks.stored(FETCHED_LATER, "manifest", fetched.plusMillis(250));
     var planned = new CommandFlow.Inputs(MADE_FROM, LIST);
     var used = new CommandFlow.Inputs(FETCHED_LATER, LIST);
     assertEquals(
@@ -81,7 +87,7 @@ class PlanSnapshotLineTest {
             + ". This plan was made from a snapshot of a tile, bda553f6. The site now uses one"
             + " of the whole site, cccccccc, with the same file time."
             + PLAN_AGAIN,
-        SnapshotAge.planLine(planned, tile, used, whole));
+        CommandTestHooks.planLine(planned, tile, used, whole));
     // Not older to the builder, whose dates show the same minute for both.
     assertEquals("Another world snapshot", SnapshotAge.pickerNote(planned, tile, used, whole));
     assertEquals("Other snapshot", SnapshotAge.rowNote(planned, tile, used, whole));
@@ -90,7 +96,7 @@ class PlanSnapshotLineTest {
         SnapshotAge.outOfDate(planned, tile, used, whole));
     var otherList = new CommandFlow.Inputs(FETCHED_LATER, "d".repeat(64));
     assertTrue(
-        SnapshotAge.planLine(planned, tile, otherList, whole)
+        CommandTestHooks.planLine(planned, tile, otherList, whole)
             .endsWith(
                 "with the same file time, and another block list. Create a new plan to compare"
                     + " the design with them."));
@@ -104,22 +110,22 @@ class PlanSnapshotLineTest {
   void theLineSaysWhenTheSiteUsesAnotherSnapshotAndNewerOnlyWhenTheDatesShowIt() {
     var early = Instant.now().minus(2, ChronoUnit.HOURS);
     var late = early.plus(9, ChronoUnit.MINUTES);
-    var made = new StoredInputs.Stored(MADE_FROM, "manifest", early);
-    var later = new StoredInputs.Stored(FETCHED_LATER, "manifest", late);
+    var made = CommandTestHooks.stored(MADE_FROM, "manifest", early);
+    var later = CommandTestHooks.stored(FETCHED_LATER, "manifest", late);
     var planned = new CommandFlow.Inputs(MADE_FROM, LIST);
     var moved = new CommandFlow.Inputs(FETCHED_LATER, LIST);
     String plain = "World snapshot file modified " + Dates.format(early) + ".";
 
-    assertEquals(plain, SnapshotAge.planLine(planned, made, planned, made));
+    assertEquals(plain, CommandTestHooks.planLine(planned, made, planned, made));
     // No engine is checking the site, so nothing says which snapshot it uses.
-    assertEquals(plain, SnapshotAge.planLine(planned, made, CommandFlow.Inputs.UNKNOWN, null));
+    assertEquals(plain, CommandTestHooks.planLine(planned, made, CommandFlow.Inputs.UNKNOWN, null));
     assertEquals(
         plain
             + " The site now uses a newer world snapshot, file modified "
             + Dates.format(late)
             + "."
             + PLAN_AGAIN,
-        SnapshotAge.planLine(planned, made, moved, later));
+        CommandTestHooks.planLine(planned, made, moved, later));
     // A site set back to an earlier snapshot is not on a newer one.
     assertEquals(
         "World snapshot file modified "
@@ -128,24 +134,24 @@ class PlanSnapshotLineTest {
             + Dates.format(early)
             + "."
             + PLAN_AGAIN,
-        SnapshotAge.planLine(moved, later, planned, made));
+        CommandTestHooks.planLine(moved, later, planned, made));
     // Files that are gone give no dates, and the difference is still said.
     assertEquals(
         "The site now uses another world snapshot." + PLAN_AGAIN,
-        SnapshotAge.planLine(planned, null, moved, null));
+        CommandTestHooks.planLine(planned, null, moved, null));
     // A block list alone puts a plan out of date too.
     var otherList = new CommandFlow.Inputs(MADE_FROM, "e".repeat(64));
     assertEquals(
         plain + " The site now uses another block list. Create a new plan to use it.",
-        SnapshotAge.planLine(planned, made, otherList, made));
+        CommandTestHooks.planLine(planned, made, otherList, made));
     assertEquals(
         plain
             + " The site now uses a newer world snapshot, file modified "
             + Dates.format(late)
             + ", and another block list. Create a new plan to compare the design with them.",
-        SnapshotAge.planLine(
+        CommandTestHooks.planLine(
             planned, made, new CommandFlow.Inputs(FETCHED_LATER, "e".repeat(64)), later));
-    assertEquals("", SnapshotAge.planLine(CommandFlow.Inputs.UNKNOWN, null, moved, later));
+    assertEquals("", CommandTestHooks.planLine(CommandFlow.Inputs.UNKNOWN, null, moved, later));
 
     // Offering the newest plan does not establish which inputs it was made from.
     assertEquals(
@@ -153,10 +159,10 @@ class PlanSnapshotLineTest {
             + " The site now uses a newer world snapshot, file modified "
             + Dates.format(late)
             + ". Review plan p-12345678.",
-        SnapshotAge.planLine(planned, made, moved, later, "p-12345678"));
+        CommandTestHooks.planLine(planned, made, moved, later, "p-12345678"));
     assertEquals(
         plain + " The site now uses another block list. Review plan p-12345678.",
-        SnapshotAge.planLine(planned, made, otherList, made, "p-12345678"));
+        CommandTestHooks.planLine(planned, made, otherList, made, "p-12345678"));
 
     // The sentence for a tooltip tells older from different and names the block list with it.
     assertEquals("", SnapshotAge.outOfDate(planned, made, planned, made));
@@ -181,16 +187,16 @@ class PlanSnapshotLineTest {
     assertEquals("Another world snapshot", SnapshotAge.pickerNote(moved, later, planned, made));
     assertEquals("Another block list", SnapshotAge.pickerNote(planned, made, otherList, made));
 
-    assertEquals(MADE_FROM, SnapshotAge.digest("sha256:" + MADE_FROM));
-    assertNull(SnapshotAge.digest("sha256:short"));
-    assertNull(SnapshotAge.digest(null));
+    assertEquals(MADE_FROM, CommandTestHooks.snapshotDigest("sha256:" + MADE_FROM));
+    assertNull(CommandTestHooks.snapshotDigest("sha256:short"));
+    assertNull(CommandTestHooks.snapshotDigest(null));
   }
 
   /// A plan is out of date when the design, the world snapshot or the block list it was made from
   /// is not the one in use, and Create plan is then the next step.
   @Test
   void aPlanIsCurrentOnlyWhileEveryInputIsTheOneInUse() {
-    var stored = List.of(new StoredInputs.Stored(MADE_FROM, "manifest", Instant.now()));
+    var stored = List.of(CommandTestHooks.stored(MADE_FROM, "manifest", Instant.now()));
     var planned = new CommandFlow.Inputs(MADE_FROM, LIST);
     var facts =
         new CommandFlow.Facts(
@@ -216,7 +222,7 @@ class PlanSnapshotLineTest {
                 Design.SAVED)
             .next());
     assertEquals(plan, new CommandFlow(facts, planned, Activity.READY, Design.EDITED).next());
-    assertTrue(CommandFlow.designCurrent(facts, false));
+    assertTrue(CommandTestHooks.designCurrent(facts, false));
 
     // Create plan says that nothing changed only when both sides are known. Otherwise it says
     // which side is not, and what would make it known.
@@ -264,7 +270,7 @@ class PlanSnapshotLineTest {
         new CommandFlow.Inputs(MADE_FROM, LIST), CommandFlowFacts.lastMadeFrom(plan, other));
     assertEquals(CommandFlow.Inputs.UNKNOWN, CommandFlowFacts.lastMadeFrom(null, again));
     var facts =
-        CommandFlowFacts.read(
+        CommandTestHooks.readFacts(
             site, List.of(Path.of("site.ae"), Path.of("floor.ae")), SiteArtifacts.read(site), null);
     assertEquals(new CommandFlow.Inputs(MADE_FROM, LIST), facts.planInputs());
 
@@ -290,8 +296,8 @@ class PlanSnapshotLineTest {
     var early = Instant.now().minus(2, ChronoUnit.HOURS);
     var late = early.plus(9, ChronoUnit.MINUTES);
     var when = late.plus(1, ChronoUnit.MINUTES);
-    var recordedFile = new StoredInputs.Stored(MADE_FROM, "manifest", early);
-    var laterFile = new StoredInputs.Stored(FETCHED_LATER, "manifest", late);
+    var recordedFile = CommandTestHooks.stored(MADE_FROM, "manifest", early);
+    var laterFile = CommandTestHooks.stored(FETCHED_LATER, "manifest", late);
     var plan = new SiteArtifacts.Plan(PLAN, early, false, true, MADE_FROM, LIST);
     var again =
         new SiteState.Planned(PLAN, "f".repeat(64), when.toEpochMilli(), FETCHED_LATER, LIST);
@@ -301,7 +307,7 @@ class PlanSnapshotLineTest {
             + Dates.format(when)
             + ": Create plan gave this same plan for the world snapshot the site uses now.";
 
-    assertEquals(confirmed, SnapshotAge.confirmation(plan, again, moved));
+    assertEquals(confirmed, CommandTestHooks.snapshotConfirmation(plan, again, moved));
     var made = CommandFlowFacts.lastMadeFrom(plan, again);
     assertEquals(
         "World snapshot file modified " + Dates.format(early) + ". " + confirmed,
@@ -312,25 +318,30 @@ class PlanSnapshotLineTest {
 
     // Nothing is said where it would explain nothing or would not be true.
     var planned = new CommandFlow.Inputs(MADE_FROM, LIST);
-    assertEquals("", SnapshotAge.confirmation(plan, null, moved));
+    assertEquals("", CommandTestHooks.snapshotConfirmation(plan, null, moved));
     assertEquals(
-        "", SnapshotAge.confirmation(plan, again, planned), "confirmed for a snapshot not in use");
-    assertEquals("", SnapshotAge.confirmation(plan, again, CommandFlow.Inputs.UNKNOWN));
+        "",
+        CommandTestHooks.snapshotConfirmation(plan, again, planned),
+        "confirmed for a snapshot not in use");
+    assertEquals(
+        "", CommandTestHooks.snapshotConfirmation(plan, again, CommandFlow.Inputs.UNKNOWN));
     var same = new SiteState.Planned(PLAN, "f".repeat(64), when.toEpochMilli(), MADE_FROM, LIST);
     assertEquals(
-        "", SnapshotAge.confirmation(plan, same, planned), "the manifest already records it");
+        "",
+        CommandTestHooks.snapshotConfirmation(plan, same, planned),
+        "the manifest already records it");
     var unnamed = new SiteState.Planned(PLAN, "f".repeat(64), when.toEpochMilli());
-    assertEquals("", SnapshotAge.confirmation(plan, unnamed, moved));
+    assertEquals("", CommandTestHooks.snapshotConfirmation(plan, unnamed, moved));
     var rewritten = new SiteArtifacts.Plan(PLAN, when.plusSeconds(1), false, true, MADE_FROM, LIST);
     assertEquals(
         "",
-        SnapshotAge.confirmation(rewritten, again, moved),
+        CommandTestHooks.snapshotConfirmation(rewritten, again, moved),
         "a manifest written since the confirmation is the later word");
 
     // The site has moved on again since the confirmation: the summary shows the manifest's
     // snapshot and judges the move by the confirmed one.
     var third =
-        new StoredInputs.Stored("e".repeat(64), "manifest", when.plus(5, ChronoUnit.MINUTES));
+        CommandTestHooks.stored("e".repeat(64), "manifest", when.plus(5, ChronoUnit.MINUTES));
     var now = new CommandFlow.Inputs("e".repeat(64), LIST);
     assertEquals(
         "World snapshot file modified "
@@ -341,7 +352,7 @@ class PlanSnapshotLineTest {
             + PLAN_AGAIN,
         SnapshotAge.planLine(
             recordedFile,
-            SnapshotAge.confirmation(plan, again, now),
+            CommandTestHooks.snapshotConfirmation(plan, again, now),
             made,
             laterFile,
             now,
@@ -374,7 +385,7 @@ class PlanSnapshotLineTest {
                 .withPlanned(
                     new SiteState.Planned(
                         PLAN,
-                        DesignFingerprint.read(site, designs),
+                        CommandTestHooks.designFingerprint(site, designs),
                         when.toEpochMilli(),
                         FETCHED_LATER,
                         LIST)));
@@ -627,7 +638,8 @@ class PlanSnapshotLineTest {
     var panel = new MutationPanel[1];
     try {
       WorkspaceTestSupport.awaitLoaded(view);
-      var defaults = CommandDefaults.load(site, preferences, null, null, null, SiteState.empty());
+      var defaults =
+          CommandTestHooks.loadDefaults(site, preferences, null, null, null, SiteState.empty());
       SwingUtilities.invokeAndWait(() -> {
         panel[0] =
             new MutationPanel(

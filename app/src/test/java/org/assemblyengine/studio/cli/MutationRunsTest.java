@@ -31,9 +31,9 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
-import org.assemblyengine.studio.workspace.LocalCommandRuns;
-import org.assemblyengine.studio.workspace.LocalCommandTestBridge;
 import org.assemblyengine.studio.workspace.WorkspaceView;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.command.LocalCommandTestBridge;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

@@ -25,6 +25,7 @@ import org.assemblyengine.studio.ui.Popover;
 import org.assemblyengine.studio.ui.Progress;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 
 /// The status bar task control and its two independent sources of work for this site.
 final class TasksPopover {

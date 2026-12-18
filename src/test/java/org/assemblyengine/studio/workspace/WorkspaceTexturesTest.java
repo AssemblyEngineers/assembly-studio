@@ -17,9 +17,10 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.Engine;
-import org.assemblyengine.studio.workspace.ArchiveSelection.Decision;
-import org.assemblyengine.studio.workspace.ArchiveSelection.Eligibility;
-import org.assemblyengine.studio.workspace.ArchiveSelection.Surface;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection.Decision;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection.Eligibility;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection.Surface;
+import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

@@ -19,6 +19,8 @@ import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.editor.DesignDocuments;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.site.PendingSolves;

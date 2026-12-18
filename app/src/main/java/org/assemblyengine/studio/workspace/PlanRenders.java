@@ -35,6 +35,7 @@ import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 
 /** Only small thumbnails survive decoding. Full sized images belong to the preview. */
 final class PlanRenders extends StudioPanel {

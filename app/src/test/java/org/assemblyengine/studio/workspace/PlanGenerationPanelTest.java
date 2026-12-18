@@ -1,9 +1,9 @@
 package org.assemblyengine.studio.workspace;
 
-import static org.assemblyengine.studio.workspace.CommandRunTestSignals.awaitCompletion;
-import static org.assemblyengine.studio.workspace.CommandRunTestSignals.awaitHistoryChange;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitText;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.command.CommandRunTestSignals.awaitCompletion;
+import static org.assemblyengine.studio.workspace.command.CommandRunTestSignals.awaitHistoryChange;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -44,6 +44,9 @@ import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Disclosure;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -60,7 +63,8 @@ class PlanGenerationPanelTest {
   @Test
   void missingWorldFilesOfferAWorkingFetchButton() throws Exception {
     var requested = new ArrayList<String>();
-    var defaults = CommandDefaults.load(temporary, null, null, null, null, SiteState.empty());
+    var defaults =
+        CommandTestHooks.loadDefaults(temporary, null, null, null, null, SiteState.empty());
     SwingUtilities.invokeAndWait(() -> {
       var panel = new PlanGenerationPanel(temporary, () -> {});
       try {
@@ -241,7 +245,7 @@ class PlanGenerationPanelTest {
                     public void cancel() {}
                   },
               () -> {}));
-      panel.get().attachOwner(owner);
+      CommandTestHooks.attachOwner(panel.get(), owner);
       setEngine(panel.get(), temporary.resolve("ae"));
       field(panel.get(), "Snapshot").setText("abc");
       field(panel.get(), "Registry").setText("def");
@@ -307,7 +311,7 @@ class PlanGenerationPanelTest {
                     public void cancel() {}
                   },
               () -> {}));
-      panel.get().attachOwner(owner);
+      CommandTestHooks.attachOwner(panel.get(), owner);
       setValidInputs(panel.get(), temporary);
       button(panel.get(), "Run").doClick();
     });
@@ -328,7 +332,7 @@ class PlanGenerationPanelTest {
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
         reopened.set(new PlanGenerationPanel(temporary, () -> {}));
-        reopened.get().attachOwner(owner);
+        CommandTestHooks.attachOwner(reopened.get(), owner);
         setValidInputs(reopened.get(), temporary);
         String result = area(reopened.get(), "Result").getText();
         assertTrue(result.contains("The command may still be running"));
@@ -355,7 +359,7 @@ class PlanGenerationPanelTest {
     var panel =
         onEdt(() -> {
           var planning = new PlanGenerationPanel(temporary, () -> command, () -> {});
-          planning.attachOwner(owner);
+          CommandTestHooks.attachOwner(planning, owner);
           setValidInputs(planning, temporary);
           button(planning, "Run").doClick();
           return planning;
@@ -372,7 +376,8 @@ class PlanGenerationPanelTest {
       });
       assertFalse(command.cancelOnEdt.get());
       assertEquals(1, command.cancellations.get());
-      assertEquals(0, owner.historyListenerCount(), "Closing detaches the original form");
+      assertEquals(
+          0, CommandTestHooks.historyListenerCount(owner), "Closing detaches the original form");
 
       assertReopeningWhileCancellationIsPending(command, owner);
       var retained = owner.history(temporary, "planGeneration").getFirst();
@@ -450,7 +455,7 @@ class PlanGenerationPanelTest {
   private PlanGenerationPanel reopenPlan(LocalCommandRuns owner) {
     var panel = new PlanGenerationPanel(temporary, () -> {});
     setEngine(panel, temporary.resolve("ae"));
-    panel.attachOwner(owner);
+    CommandTestHooks.attachOwner(panel, owner);
     return panel;
   }
 
@@ -507,8 +512,8 @@ class PlanGenerationPanelTest {
 
   @Test
   void openHistoryDropsEvictedResultsAndReattachmentDetachesOldOwner() throws Exception {
-    var firstOwner = new LocalCommandRuns(1, 1000);
-    var secondOwner = new LocalCommandRuns(1, 1000);
+    var firstOwner = CommandTestHooks.runs(1, 1000);
+    var secondOwner = CommandTestHooks.runs(1, 1000);
     var invocation = new Invocation(Path.of("/ae"), temporary, List.of("plan"));
     LocalCommandPanel.Run first =
         new LocalCommandPanel.Run() {
@@ -524,7 +529,7 @@ class PlanGenerationPanelTest {
     SwingUtilities.invokeAndWait(() -> {
       panel.set(new PlanGenerationPanel(temporary, () -> {}));
       setEngine(panel.get(), temporary.resolve("ae"));
-      panel.get().attachOwner(firstOwner);
+      CommandTestHooks.attachOwner(panel.get(), firstOwner);
       assertTrue(area(panel.get(), "Result").getText().contains("old observation"));
     });
     Files.createDirectories(temporary.resolve("other"));
@@ -555,9 +560,9 @@ class PlanGenerationPanelTest {
     SwingUtilities.invokeAndWait(() -> {
       var combo = (JComboBox<?>) find(panel.get(), "planGenerationHistory");
       assertEquals(0, combo.getItemCount());
-      panel.get().attachOwner(secondOwner);
-      assertEquals(0, firstOwner.historyListenerCount());
-      assertEquals(1, secondOwner.historyListenerCount());
+      CommandTestHooks.attachOwner(panel.get(), secondOwner);
+      assertEquals(0, CommandTestHooks.historyListenerCount(firstOwner));
+      assertEquals(1, CommandTestHooks.historyListenerCount(secondOwner));
       assertTrue(area(panel.get(), "Result").getText().contains("second owner report"));
     });
     Path thirdSite = Files.createDirectories(temporary.resolve("third"));
@@ -574,7 +579,7 @@ class PlanGenerationPanelTest {
       assertTrue(area(panel.get(), "Result").getText().contains("second owner report"));
       assertEquals(1, ((JComboBox<?>) find(panel.get(), "planGenerationHistory")).getItemCount());
       panel.get().close();
-      assertEquals(0, secondOwner.historyListenerCount());
+      assertEquals(0, CommandTestHooks.historyListenerCount(secondOwner));
     });
   }
 

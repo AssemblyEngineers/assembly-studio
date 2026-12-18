@@ -12,6 +12,8 @@ import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.FormatRewrite;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.editor.FormatSession;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 

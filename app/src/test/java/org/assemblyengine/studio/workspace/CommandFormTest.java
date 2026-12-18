@@ -12,6 +12,10 @@ import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection.RecordedStatus;
+import org.assemblyengine.studio.workspace.command.CommandFixture;
+import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.command.CommandTarget;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -27,9 +31,11 @@ class CommandFormTest {
     var requested = defaults.plans().ids().getLast();
     for (var form :
         List.of(CommandForm.RENDER, CommandForm.APPLY, CommandForm.DRY_RUN, CommandForm.NOTE)) {
-      assertEquals(requested, form.select(requested, defaults).plans().preferred());
-      assertNotNull(form.refusal("missing", defaults));
-      assertThrows(IllegalArgumentException.class, () -> form.select("missing", defaults));
+      assertEquals(
+          requested, CommandTestHooks.select(form, requested, defaults).plans().preferred());
+      assertNotNull(CommandTestHooks.refusal(form, "missing", defaults));
+      assertThrows(
+          IllegalArgumentException.class, () -> CommandTestHooks.select(form, "missing", defaults));
     }
   }
 
@@ -45,13 +51,19 @@ class CommandFormTest {
                     new RecordedStatus("rollback", "done")))
             .build();
     for (var form : List.of(CommandForm.ROLLBACK, CommandForm.CHECK)) {
-      assertNull(form.refusal(null, available));
-      assertEquals(APPLY, form.select(APPLY, available).receipts().all().preferred());
-      assertThrows(IllegalArgumentException.class, () -> form.select("missing", available));
-      assertThrows(IllegalArgumentException.class, () -> form.select(OLDER_RECEIPT, available));
+      assertNull(CommandTestHooks.refusal(form, null, available));
+      assertEquals(
+          APPLY, CommandTestHooks.select(form, APPLY, available).receipts().all().preferred());
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> CommandTestHooks.select(form, "missing", available));
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> CommandTestHooks.select(form, OLDER_RECEIPT, available));
     }
     assertEquals(
-        ReceiptEligibility.CHECK_ROLLBACK, CommandForm.CHECK.refusal(OLDER_RECEIPT, available));
+        CommandTestHooks.CHECK_ROLLBACK,
+        CommandTestHooks.refusal(CommandForm.CHECK, OLDER_RECEIPT, available));
   }
 
   @Test
@@ -60,10 +72,13 @@ class CommandFormTest {
         CommandFixture.recorded(site)
             .receiptStatuses(Map.of(OLDER_RECEIPT, new RecordedStatus("apply", "done")))
             .build();
-    assertNotNull(CommandForm.ROLLBACK.refusal(OLDER_RECEIPT, available));
+    assertNotNull(CommandTestHooks.refusal(CommandForm.ROLLBACK, OLDER_RECEIPT, available));
     assertEquals(
         OLDER_RECEIPT,
-        CommandForm.CHECK.select(OLDER_RECEIPT, available).receipts().all().preferred());
+        CommandTestHooks.select(CommandForm.CHECK, OLDER_RECEIPT, available)
+            .receipts()
+            .all()
+            .preferred());
   }
 
   @Test
@@ -81,10 +96,7 @@ class CommandFormTest {
     var target = new CommandTarget(site, OLDER_RECEIPT, null);
     var refusals =
         Map.of(
-            "prepared",
-            ReceiptEligibility.CHECK_PREPARED,
-            "failed",
-            ReceiptEligibility.CHECK_FAILED);
+            "prepared", CommandTestHooks.CHECK_PREPARED, "failed", CommandTestHooks.CHECK_FAILED);
     for (var entry : refusals.entrySet()) {
       Files.writeString(
           directory.resolve("receipt.json"),
@@ -92,7 +104,7 @@ class CommandFormTest {
       assertEquals(
           new RecordedStatus("apply", entry.getKey()),
           ReceiptInspection.recordedStatus(site, OLDER_RECEIPT));
-      var selection = CommandForm.CHECK.readTarget(target, available);
+      var selection = CommandTestHooks.readTarget(CommandForm.CHECK, target, available);
       assertNull(selection.target());
       assertEquals(entry.getValue(), selection.refusal());
       assertEquals(entry.getValue(), CommandForm.CHECK.recheck(target));
@@ -103,13 +115,14 @@ class CommandFormTest {
   void anExplicitReceiptCannotBeSelectedInAnotherSite() {
     var available = CommandFixture.recorded(site, Map.of());
     var target = new CommandTarget(site.resolve("other"), APPLY, null);
-    var read = CommandForm.CHECK.readTarget(target, available);
+    var read = CommandTestHooks.readTarget(CommandForm.CHECK, target, available);
     assertEquals("This receipt belongs to another site.", read.refusal());
   }
 
   @Test
   void aMissingSnapshotOrBlockListStopsAutomaticPlanReuse() throws java.io.IOException {
     var settings = new PlanGenerationPanel.Settings("snapshot", "registry", "100");
-    assertFalse(settings.matches(CommandDefaults.load(site, null, null, null, null, null)));
+    assertFalse(
+        settings.matches(CommandTestHooks.loadDefaults(site, null, null, null, null, null)));
   }
 }

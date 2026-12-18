@@ -9,6 +9,7 @@ import org.assemblyengine.studio.workspace.OperationFollowThrough.ComparisonFail
 import org.assemblyengine.studio.workspace.OperationFollowThrough.Operation;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.Phase;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
 
 /// Keeps the scope and the next action explicit in the strip and status bar.
 final class OperationStatusText {

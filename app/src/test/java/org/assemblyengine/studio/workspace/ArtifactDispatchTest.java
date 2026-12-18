@@ -52,6 +52,11 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -139,13 +144,13 @@ class ArtifactDispatchTest {
         assertAll(
             () ->
                 assertEquals(
-                    PlanEvidence.NO_CELLS, view.unavailableReason(PlanComparisonBrowser.APPLY)),
+                    CommandTestHooks.NO_CELLS, view.unavailableReason(PlanComparisonBrowser.APPLY)),
             () ->
                 assertEquals(
                     "This plan has no cells to render.",
                     view.unavailableReason(PlanComparisonBrowser.RENDER)));
         view.run(PlanComparisonBrowser.APPLY);
-        assertEquals(PlanEvidence.NO_CELLS, view.statusBar().message());
+        assertEquals(CommandTestHooks.NO_CELLS, view.statusBar().message());
         view.run(PlanComparisonBrowser.RENDER);
         assertEquals("This plan has no cells to render.", view.statusBar().message());
       });
@@ -154,14 +159,15 @@ class ArtifactDispatchTest {
       awaitState(() -> view.planPane().readWhole(empty), "the empty plan in the Plan pane");
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(
-            PlanEvidence.NO_CELLS,
+            CommandTestHooks.NO_CELLS,
             named(view.planPane(), "applyPlan", JButton.class).getToolTipText());
         assertEquals(
             "This plan has no cells to render.",
             named(view.planPane(), "renderPlan", JButton.class).getToolTipText());
         view.run(CommandFlow.APPLY);
-        assertEquals(PlanEvidence.NO_CELLS, view.statusBar().message());
-        assertEquals(PlanEvidence.NO_CELLS, view.unavailableReason(PlanComparisonBrowser.APPLY));
+        assertEquals(CommandTestHooks.NO_CELLS, view.statusBar().message());
+        assertEquals(
+            CommandTestHooks.NO_CELLS, view.unavailableReason(PlanComparisonBrowser.APPLY));
         assertNull(view.toolbarWaitReason(CommandFlow.APPLY));
         assertEquals(List.of(BOX), reviews);
       });
@@ -355,7 +361,7 @@ class ArtifactDispatchTest {
       });
       var check = onEdt(() -> named(view.planPane(), "receiptCheck", JButton.class));
       awaitState(
-          () -> ReceiptEligibility.CHECK_ROLLBACK.equals(check.getToolTipText()),
+          () -> CommandTestHooks.CHECK_ROLLBACK.equals(check.getToolTipText()),
           "the receipt summary's Check refusal");
       SwingUtilities.invokeAndWait(() -> {
         BlockedButtons.assertInert(check);
@@ -364,8 +370,7 @@ class ArtifactDispatchTest {
       });
       awaitState(
           () ->
-              opened.isDone()
-                  || ReceiptEligibility.CHECK_ROLLBACK.equals(view.statusBar().message()),
+              opened.isDone() || CommandTestHooks.CHECK_ROLLBACK.equals(view.statusBar().message()),
           "the workspace's Check decision");
       SwingUtilities.invokeAndWait(() -> {
         assertFalse(opened.isDone(), () -> "Opened " + opened.getNow(""));
@@ -443,7 +448,7 @@ class ArtifactDispatchTest {
       var receipt = completedRead(details);
       SwingUtilities.invokeAndWait(() -> {
         receipt.run();
-        assertEquals(ReceiptEligibility.CHECK_ROLLBACK, view.unavailableReason("server.check"));
+        assertEquals(CommandTestHooks.CHECK_ROLLBACK, view.unavailableReason("server.check"));
         named(view.planPane(), "receiptDetailsDisclosure", JToggleButton.class).doClick(0);
         view.refreshArtifacts();
       });
@@ -476,7 +481,7 @@ class ArtifactDispatchTest {
         reopened.run();
         assertTrue(view.planPane().isReceiptShowing());
         assertEquals(ROLLBACK, named(view.planPane(), "receiptId", JLabel.class).getToolTipText());
-        assertEquals(ReceiptEligibility.CHECK_ROLLBACK, view.unavailableReason("server.check"));
+        assertEquals(CommandTestHooks.CHECK_ROLLBACK, view.unavailableReason("server.check"));
       });
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
@@ -534,8 +539,8 @@ class ArtifactDispatchTest {
       var choices = check.get(5, TimeUnit.SECONDS);
       assertEquals(APPLY, choices.receipts().all().preferred());
       assertFalse(choices.plans().ids().isEmpty());
-      assertTrue(choices.planDetails().views().isEmpty());
-      assertTrue(choices.planDetails().renders().isEmpty());
+      assertTrue(CommandTestHooks.planViews(choices).isEmpty());
+      assertTrue(CommandTestHooks.planRenders(choices).isEmpty());
       SwingUtilities.invokeAndWait(() -> view.run("server.rollback"));
       awaitState(
           () ->

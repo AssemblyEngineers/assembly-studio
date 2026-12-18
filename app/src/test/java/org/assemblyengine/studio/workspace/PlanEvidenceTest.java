@@ -11,9 +11,11 @@ import java.util.Optional;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
-import org.assemblyengine.studio.workspace.PlanEvidence.Findings;
-import org.assemblyengine.studio.workspace.PlanEvidence.Recovery;
-import org.assemblyengine.studio.workspace.PlanHistory.World;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.PlanEvidence;
+import org.assemblyengine.studio.workspace.command.PlanEvidence.Findings;
+import org.assemblyengine.studio.workspace.command.PlanEvidence.Recovery;
+import org.assemblyengine.studio.workspace.command.PlanHistory.World;
 import org.junit.jupiter.api.Test;
 
 class PlanEvidenceTest {
@@ -50,8 +52,8 @@ class PlanEvidenceTest {
     var empty = PlanEvidence.inspect(noCells(false, false)).withFindings(Findings.SOME_IN_PLACE);
     assertTrue(empty.drawsNothing());
     assertEquals("0 writes, 0 clears", empty.summary());
-    assertEquals(PlanEvidence.NO_ELEMENTS, empty.apply(null, CURRENT, true).reason());
-    assertEquals(PlanEvidence.NO_CELLS, empty.apply(null, CURRENT, false).reason());
+    assertEquals(CommandTestHooks.NO_ELEMENTS, empty.apply(null, CURRENT, true).reason());
+    assertEquals(CommandTestHooks.NO_CELLS, empty.apply(null, CURRENT, false).reason());
     assertEquals(Recovery.CREATE_PLAN, empty.apply(null, CURRENT, true).recovery());
   }
 
@@ -98,7 +100,7 @@ class PlanEvidenceTest {
     var evidence = PlanEvidence.inspect(noCells(true, true)).withFindings(Findings.SOME_IN_PLACE);
     var applied = evidence.apply(RECEIPT, CURRENT, false).withCommandReason("Offline");
     assertEquals(Recovery.ROLL_BACK, applied.recovery());
-    assertEquals(PlanEvidence.applied(RECEIPT), applied.reason());
+    assertEquals(CommandTestHooks.applied(RECEIPT), applied.reason());
     assertEquals(Recovery.FINDINGS, evidence.apply(null, CURRENT, false).recovery());
   }
 

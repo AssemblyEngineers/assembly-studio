@@ -54,6 +54,9 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.PlanEvidence;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -89,7 +92,7 @@ class EmptyPlanDeskTest {
       await(
           () -> plan.id().equals(view.planPane().selectedPlanId()),
           "the command result to open ahead of the catalog");
-      assertEquals(PlanEvidence.NO_CELLS, edt(() -> applyReason(view)));
+      assertEquals(CommandTestHooks.NO_CELLS, edt(() -> applyReason(view)));
       publishCatalogs(view, catalogs);
       awaitInPlace(view, plan);
       edt(() -> {
@@ -139,7 +142,7 @@ class EmptyPlanDeskTest {
     try {
       selectPlan(reopened, plan.id());
       edt(() -> {
-        assertEquals(PlanEvidence.NO_CELLS, applyReason(reopened));
+        assertEquals(CommandTestHooks.NO_CELLS, applyReason(reopened));
         assertNoToolbarCellActions(reopened);
         reopened.run("studio.plan-current");
         assertFalse(currentDesign(reopened).contains(PlanEvidence.IN_WORLD));
@@ -158,7 +161,7 @@ class EmptyPlanDeskTest {
       site.createPlan(view, site.publish(blank, List.of()));
       await(
           () ->
-              PlanEvidence.NO_ELEMENTS.equals(applyReason(view))
+              CommandTestHooks.NO_ELEMENTS.equals(applyReason(view))
                   && find(view.workspaceToolbar(), JButton.class, "workspaceNewDesign") != null,
           "guidance to add a design");
       edt(() -> {
@@ -203,7 +206,7 @@ class EmptyPlanDeskTest {
       assertEquals(
           reason == Unproven.DUPLICATE_MANIFEST_NAME
               ? "The saved plan is not valid."
-              : PlanEvidence.NO_CELLS,
+              : CommandTestHooks.NO_CELLS,
           edt(() -> applyReason(view)));
       var entry = view.commandRuns().history(site.root(), "planGeneration").getLast();
       assertNull(entry.inPlaceManifest());
@@ -239,7 +242,7 @@ class EmptyPlanDeskTest {
   private static void verifySelectionAndCurrentCard(
       WorkspaceView view, SavedPlan plan, SavedPlan other) throws Exception {
     selectPlan(view, other.id());
-    assertEquals(PlanEvidence.NO_CELLS, edt(() -> applyReason(view)));
+    assertEquals(CommandTestHooks.NO_CELLS, edt(() -> applyReason(view)));
     edt(() -> {
       view.run("studio.plan-current");
       assertTrue(currentDesign(view).startsWith("Current plan " + plan.id()), currentDesign(view));

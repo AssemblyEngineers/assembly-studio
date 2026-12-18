@@ -18,6 +18,7 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
 
 /** Consequences come before paths and arguments. Nothing here grants permission to run. */
 final class FrozenReviewFacts extends StudioPanel {

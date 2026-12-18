@@ -36,6 +36,7 @@ import org.assemblyengine.studio.shapes.DesignAddress;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.shapes.MemberNames;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.workspace.command.PlanHistory;
 import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.site.ElementSelection;

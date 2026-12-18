@@ -30,6 +30,10 @@ import org.assemblyengine.studio.workspace.Journey.FetchReview;
 import org.assemblyengine.studio.workspace.Journey.FetchedSnapshot;
 import org.assemblyengine.studio.workspace.Journey.ServerRead;
 import org.assemblyengine.studio.workspace.ReviewedDestination.Inspection;
+import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
+import org.assemblyengine.studio.workspace.command.CommandConfirmation;
+import org.assemblyengine.studio.workspace.command.DetailSlot;
+import org.assemblyengine.studio.workspace.command.ServerFileLocation;
 
 /// Fetch the region: show the commands, run them in the Run pane with their progress, and when they
 /// have finished, put away what the site needs to open on its world.

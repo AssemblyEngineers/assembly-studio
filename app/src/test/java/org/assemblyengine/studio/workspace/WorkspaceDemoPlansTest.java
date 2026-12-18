@@ -40,6 +40,8 @@ import org.assemblyengine.studio.cli.RenderGeneration;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.dock.DockArea;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
@@ -251,23 +253,23 @@ class WorkspaceDemoPlansTest {
                   + " Renders in the Plan pane.");
       for (var commands : List.of(both, both.subList(1, 2))) {
         var entry =
-            new LocalCommandRuns()
-                .submitBatch(
-                    "renderAll",
-                    commands,
-                    new LocalCommandRuns.BatchRun() {
-                      public List<Invocation> invocations() {
-                        return commands;
-                      }
+            CommandTestHooks.submitBatch(
+                new LocalCommandRuns(),
+                "renderAll",
+                commands,
+                new LocalCommandRuns.BatchRun() {
+                  public List<Invocation> invocations() {
+                    return commands;
+                  }
 
-                      public RenderBatch.Result run(LocalCommandRuns.Entry progress) {
-                        return new RenderBatch.Result(List.of(), false, false);
-                      }
+                  public RenderBatch.Result run(LocalCommandRuns.Entry progress) {
+                    return new RenderBatch.Result(List.of(), false, false);
+                  }
 
-                      public void cancel() {}
-                    },
-                    15_000,
-                    () -> null);
+                  public void cancel() {}
+                },
+                15_000,
+                () -> null);
         await(() -> !entry.running());
         SwingUtilities.invokeAndWait(() -> view.commandResultAction(entry));
         await(() -> statusTexts(view.statusBar()).contains(said.get(commands)));
@@ -340,23 +342,23 @@ class WorkspaceDemoPlansTest {
             RenderGeneration.invocation(
                 site.resolve("ae"), site, plan, "assets.zip", "iso", "change"));
     var entry =
-        new LocalCommandRuns()
-            .submitBatch(
-                "renderAll",
-                commands,
-                new LocalCommandRuns.BatchRun() {
-                  public List<Invocation> invocations() {
-                    return commands;
-                  }
+        CommandTestHooks.submitBatch(
+            new LocalCommandRuns(),
+            "renderAll",
+            commands,
+            new LocalCommandRuns.BatchRun() {
+              public List<Invocation> invocations() {
+                return commands;
+              }
 
-                  public RenderBatch.Result run(LocalCommandRuns.Entry progress) {
-                    return new RenderBatch.Result(List.of(), false, false);
-                  }
+              public RenderBatch.Result run(LocalCommandRuns.Entry progress) {
+                return new RenderBatch.Result(List.of(), false, false);
+              }
 
-                  public void cancel() {}
-                },
-                15_000,
-                () -> null);
+              public void cancel() {}
+            },
+            15_000,
+            () -> null);
     await(() -> !entry.running());
     SwingUtilities.invokeAndWait(() -> view.commandResultAction(entry));
   }

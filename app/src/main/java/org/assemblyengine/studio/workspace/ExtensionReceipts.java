@@ -11,6 +11,8 @@ import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.workspace.command.CommandConfirmation;
+import org.assemblyengine.studio.workspace.command.ServerChoices;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 

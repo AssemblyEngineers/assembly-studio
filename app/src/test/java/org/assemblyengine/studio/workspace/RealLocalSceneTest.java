@@ -24,6 +24,7 @@ import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
 import org.assemblyengine.studio.workspace.site.SnapshotExtent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

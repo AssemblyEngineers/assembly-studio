@@ -1,8 +1,8 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.WorkspaceTestSupport.awaitLoaded;
-import static org.assemblyengine.studio.workspace.CommandRunTestSignals.awaitCompletion;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.command.CommandRunTestSignals.awaitCompletion;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -36,6 +36,8 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.FocusReturn;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;

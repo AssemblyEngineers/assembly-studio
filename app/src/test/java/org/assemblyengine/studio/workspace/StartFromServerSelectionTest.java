@@ -26,6 +26,8 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -253,7 +255,8 @@ class StartFromServerSelectionTest {
     var site = harness.opened.getFirst();
     OneBoxPlanFixture.copyDirectoryTo(Files.createDirectories(site.resolve(".ae/plans")));
     var defaults =
-        CommandDefaults.load(site, harness.preferences, null, state, Set.of(CommandForm.APPLY));
+        CommandTestHooks.loadDefaults(
+            site, harness.preferences, null, state, Set.of(CommandForm.APPLY));
     assertEquals(List.of("alpha", "beta"), defaults.serverChoices().matching());
     assertEquals("beta", defaults.serverChoices().preferred());
     var panel =
@@ -280,7 +283,8 @@ class StartFromServerSelectionTest {
     }
     writeServers(temp.resolve("elsewhere"));
     var changed =
-        CommandDefaults.load(site, harness.preferences, null, state, Set.of(CommandForm.APPLY));
+        CommandTestHooks.loadDefaults(
+            site, harness.preferences, null, state, Set.of(CommandForm.APPLY));
     assertEquals(List.of("alpha"), changed.serverChoices().matching());
     assertEquals("", changed.serverChoices().preferred());
   }

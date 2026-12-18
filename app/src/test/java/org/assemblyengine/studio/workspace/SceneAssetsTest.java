@@ -22,10 +22,13 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import javax.swing.SwingUtilities;
-import org.assemblyengine.studio.workspace.ArchiveSelection.Checked;
-import org.assemblyengine.studio.workspace.ArchiveSelection.Decision;
-import org.assemblyengine.studio.workspace.ArchiveSelection.Eligibility;
-import org.assemblyengine.studio.workspace.ArchiveSelection.Surface;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection.Checked;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection.Decision;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection.Eligibility;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection.Surface;
+import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.GameAssets;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -60,7 +63,7 @@ class SceneAssetsTest {
       var assets =
           new SceneAssets(
               site,
-              AssetArchiveStore.NONE,
+              CommandTestHooks.NO_ARCHIVE_STORE,
               games,
               () -> published.add(owners.getFirst().selected()),
               (setting, problem) -> {},
@@ -212,7 +215,7 @@ class SceneAssetsTest {
             : Files.copy(archive, temp.resolve("Textures\\Blocks.zip"));
     var accepted = new AtomicReference<Decision>();
     SwingUtilities.invokeAndWait(() -> {
-      var owner = open(site, AssetArchiveStore.NONE, GameAssets.in(null));
+      var owner = open(site, CommandTestHooks.NO_ARCHIVE_STORE, GameAssets.in(null));
       owner.pick(nativeArchive, Surface.PREVIEW, null, accepted::set);
       workerBarrier();
     });
@@ -281,7 +284,7 @@ class SceneAssetsTest {
     var replacement = archive("1.21.1");
     var result = new AtomicReference<Decision>();
     SwingUtilities.invokeAndWait(() -> {
-      var owner = open(site, AssetArchiveStore.NONE, GameAssets.in(null));
+      var owner = open(site, CommandTestHooks.NO_ARCHIVE_STORE, GameAssets.in(null));
       owner.pick(archive, Surface.RENDER, null, result::set);
       workerBarrier();
     });
@@ -330,7 +333,7 @@ class SceneAssetsTest {
         var assets =
             new SceneAssets(
                 site,
-                AssetArchiveStore.NONE,
+                CommandTestHooks.NO_ARCHIVE_STORE,
                 GameAssets.in(null),
                 settled::countDown,
                 (setting, problem) -> {},

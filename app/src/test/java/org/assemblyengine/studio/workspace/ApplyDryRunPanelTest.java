@@ -34,6 +34,8 @@ import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -136,7 +138,7 @@ class ApplyDryRunPanelTest {
     preferences.setServerSelection(config, "main");
     // The servers file is beside the site and not in it, where Studio would refuse it.
     Path site = java.nio.file.Files.createDirectories(temporary.resolve("site"));
-    var defaults = CommandDefaults.load(site, preferences, null, null, null, null);
+    var defaults = CommandTestHooks.loadDefaults(site, preferences, null, null, null, null);
     var realConfig = config.toRealPath();
     SwingUtilities.invokeAndWait(() -> {
       var panel = new ApplyDryRunPanel(site, preferences, () -> {});

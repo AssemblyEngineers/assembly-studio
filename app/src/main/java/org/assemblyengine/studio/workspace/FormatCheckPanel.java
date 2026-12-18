@@ -7,6 +7,8 @@ import javax.swing.JDialog;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.FormatCheck;
 import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 /// An explicit check of saved files, separate from editor buffer ownership.

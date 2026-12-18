@@ -36,6 +36,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Disclosure;
+import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
 import org.assemblyengine.studio.workspace.dock.DockActions;
 import org.assemblyengine.studio.workspace.dock.DockHost;
 import org.assemblyengine.studio.workspace.dock.LayoutStore;

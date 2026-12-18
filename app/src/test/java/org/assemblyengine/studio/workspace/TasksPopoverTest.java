@@ -1,7 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
-import static org.assemblyengine.studio.workspace.CommandRunTestSignals.awaitCompletion;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.command.CommandRunTestSignals.awaitCompletion;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -34,6 +34,9 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -55,7 +58,9 @@ class TasksPopoverTest {
   void detachedRenderAndCheckKeepTheirOwnProgressActionsAndResult(Theme theme) throws Exception {
     var runs = new LocalCommandRuns();
     var render = new PausedRender(renderCommands("south", "section"));
-    var entry = runs.submitBatch("renderAll", render.invocations(), render, 20_000, () -> null);
+    var entry =
+        CommandTestHooks.submitBatch(
+            runs, "renderAll", render.invocations(), render, 20_000, () -> null);
     try {
       await(render.ready);
       var surface = onEdt(() -> TasksSurface.open(theme, site, runs));
@@ -95,11 +100,13 @@ class TasksPopoverTest {
     replacement.advance.countDown();
     var surface = onEdt(() -> TasksSurface.open(Theme.DARK, site, runs));
     try {
-      var first = runs.submitBatch("renderAll", initial.invocations(), initial, 20_000, () -> null);
+      var first =
+          CommandTestHooks.submitBatch(
+              runs, "renderAll", initial.invocations(), initial, 20_000, () -> null);
       await(initial.ready);
       var held =
           onEdt(() -> {
-            assertTrue(first.background());
+            assertTrue(CommandTestHooks.background(first));
             surface.tasks.refresh(false, null, false);
             var button = button(surface.tasks.popup(), target);
             space(button, KeyEvent.KEY_PRESSED);
@@ -110,10 +117,11 @@ class TasksPopoverTest {
       initial.finish.countDown();
       awaitCompletion(first);
       var next =
-          runs.submitBatch("renderAll", replacement.invocations(), replacement, 20_000, () -> null);
+          CommandTestHooks.submitBatch(
+              runs, "renderAll", replacement.invocations(), replacement, 20_000, () -> null);
       await(replacement.ready);
       SwingUtilities.invokeAndWait(() -> {
-        assertTrue(next.background());
+        assertTrue(CommandTestHooks.background(next));
         if (redrawBeforeRelease) {
           surface.tasks.refresh(false, null, false);
           space(held, KeyEvent.KEY_PRESSED);
@@ -220,7 +228,7 @@ class TasksPopoverTest {
     void showBackgroundTasks(LocalCommandRuns.Entry entry) {
       tasks.refresh(false, null, false);
       assertFalse(tasks.available(), "Foreground work does not appear in background tasks");
-      assertTrue(entry.background());
+      assertTrue(CommandTestHooks.background(entry));
       pane.refreshDesignCheck(true, "station.ae", engine);
       tasks.refresh(true, "station.ae", true);
       assertTrue(tasks.available());
@@ -315,7 +323,8 @@ class TasksPopoverTest {
     var release = new CountDownLatch(1);
     var commands = renderCommands("south");
     var entry =
-        runs.submitBatch(
+        CommandTestHooks.submitBatch(
+            runs,
             "renderAll",
             commands,
             new LocalCommandRuns.BatchRun() {
@@ -339,7 +348,7 @@ class TasksPopoverTest {
             });
     try {
       await(preflight);
-      assertTrue(entry.background());
+      assertTrue(CommandTestHooks.background(entry));
       assertEquals("Cancel", entry.cancelLabel());
       entry.cancel(false);
     } finally {
@@ -373,13 +382,13 @@ class TasksPopoverTest {
             },
             20_000);
     try {
-      assertFalse(entry.background());
+      assertFalse(CommandTestHooks.background(entry));
       assertTrue(runs.runHistoryForCanonical(site).isEmpty());
     } finally {
       finish.countDown();
     }
     awaitCompletion(entry);
-    assertFalse(entry.backgrounded());
+    assertFalse(CommandTestHooks.backgrounded(entry));
     assertEquals(List.of(entry), runs.runHistoryForCanonical(site));
   }
 

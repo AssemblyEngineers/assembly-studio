@@ -74,6 +74,9 @@ import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.view3d.WorldCellPick;
+import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.GameAssets;
 import org.assemblyengine.studio.workspace.site.SnapshotExtent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -433,7 +436,7 @@ class LocalSceneTest {
   @ParameterizedTest
   @EnumSource(Theme.class)
   void openingPreviewAndMissingWorldInEveryTheme(Theme theme) throws Exception {
-    start(Optional.empty(), AssetArchiveStore.NONE, view -> {}, theme);
+    start(Optional.empty(), CommandTestHooks.NO_ARCHIVE_STORE, view -> {}, theme);
     var root = new JPanel(new BorderLayout());
     var stage = new AtomicReference<String>();
     var count = new AtomicInteger();
@@ -496,7 +499,7 @@ class LocalSceneTest {
   void choosingAnArchiveReplacesTheUntexturedSceneAndLoadsItsTextures(Theme theme)
       throws Exception {
     context.set(selected(SNAPSHOT));
-    start(Optional.empty(), AssetArchiveStore.NONE, view -> {}, theme);
+    start(Optional.empty(), CommandTestHooks.NO_ARCHIVE_STORE, view -> {}, theme);
     var root = new JPanel(new BorderLayout());
     onEdt(() -> {
       root.add(pane, BorderLayout.CENTER);
@@ -812,7 +815,7 @@ class LocalSceneTest {
     var moves = new AtomicInteger();
     start(
         Optional.of(ARCHIVE),
-        AssetArchiveStore.NONE,
+        CommandTestHooks.NO_ARCHIVE_STORE,
         view -> view.onCameraChange(c -> moves.incrementAndGet()));
 
     await(() -> camera().x() == CENTER_X);
@@ -990,7 +993,7 @@ class LocalSceneTest {
     context.set(selected(SNAPSHOT));
     channel.hold = true;
     var saved = new Camera(10300.9, 68, 5180.4, 1, 0.5, 19);
-    start(Optional.of(ARCHIVE), AssetArchiveStore.NONE, view -> view.moveTo(saved));
+    start(Optional.of(ARCHIVE), CommandTestHooks.NO_ARCHIVE_STORE, view -> view.moveTo(saved));
     await(() -> !channel.requests().isEmpty());
     channel.release();
     await(() -> !made.getFirst().meshes().isEmpty());
@@ -1013,7 +1016,7 @@ class LocalSceneTest {
     elementsStale.set(true);
     channel.hold = true;
     var saved = new Camera(10300.9, 68, 5180.4, 1, 0.5, 19);
-    start(Optional.of(ARCHIVE), AssetArchiveStore.NONE, view -> view.moveTo(saved));
+    start(Optional.of(ARCHIVE), CommandTestHooks.NO_ARCHIVE_STORE, view -> view.moveTo(saved));
     await(() -> !channel.requests().isEmpty());
     if (resetBeforeTiles) SwingUtilities.invokeAndWait(pane::resetCamera);
     channel.release();
@@ -1076,7 +1079,7 @@ class LocalSceneTest {
   @Test
   void fitToSiteShowsTheWholeRegionAfterALaterFrameOfASiteWithNoDesign() throws Exception {
     context.set(selected(SNAPSHOT));
-    start(Optional.of(ARCHIVE), AssetArchiveStore.NONE, view -> view.setSize(440, 760));
+    start(Optional.of(ARCHIVE), CommandTestHooks.NO_ARCHIVE_STORE, view -> view.setSize(440, 760));
     await(() -> onEdt(pane::cameraFramed));
     // The engine gives this element no cells, so the site still has no design to frame, but its
     // report has changed and the site is framed again.
@@ -1224,7 +1227,7 @@ class LocalSceneTest {
   @Test
   void theStreamerIsToldHowLargeABlockIsInThePaneSoAFarCameraIsGivenSkins() throws Exception {
     context.set(selected(SNAPSHOT));
-    start(Optional.of(ARCHIVE), AssetArchiveStore.NONE, view -> view.setSize(800, 600));
+    start(Optional.of(ARCHIVE), CommandTestHooks.NO_ARCHIVE_STORE, view -> view.setSize(800, 600));
     await(() -> camera().x() == CENTER_X);
     var streamer = made.getFirst();
     // The camera that frames the snapshot is about 115 blocks off, and a block is four pixels.
@@ -1244,7 +1247,7 @@ class LocalSceneTest {
   @Test
   void aPaneMadeShorterOrTallerIsGivenSkinsOrWholeTilesWithNoMoveOfTheCamera() throws Exception {
     context.set(selected(SNAPSHOT));
-    start(Optional.of(ARCHIVE), AssetArchiveStore.NONE, view -> view.setSize(800, 600));
+    start(Optional.of(ARCHIVE), CommandTestHooks.NO_ARCHIVE_STORE, view -> view.setSize(800, 600));
     await(() -> camera().x() == CENTER_X);
     var streamer = made.getFirst();
     // From 700 blocks a block is three quarters of a pixel of a pane 600 pixels high.
@@ -1265,7 +1268,7 @@ class LocalSceneTest {
   @Test
   void aPaneMovedToADisplayOfAnotherScaleHasItsViewAskedAboutAgain() throws Exception {
     context.set(selected(SNAPSHOT));
-    start(Optional.of(ARCHIVE), AssetArchiveStore.NONE, view -> view.setSize(800, 600));
+    start(Optional.of(ARCHIVE), CommandTestHooks.NO_ARCHIVE_STORE, view -> view.setSize(800, 600));
     await(() -> camera().x() == CENTER_X);
     await(() -> !scene.drivePending());
 
@@ -1457,7 +1460,7 @@ class LocalSceneTest {
   }
 
   private void start(Optional<Path> archive) throws Exception {
-    start(archive, AssetArchiveStore.NONE);
+    start(archive, CommandTestHooks.NO_ARCHIVE_STORE);
   }
 
   private void start(Optional<Path> archive, AssetArchiveStore store) throws Exception {
@@ -1491,7 +1494,7 @@ class LocalSceneTest {
                 "\"tints\":[16711935,16711935,16711935,16711935,16711935,16711935]");
     Files.writeString(site.resolve(".ae/scene/tiles/" + UNTEXTURED_KEY + ".json"), untextured);
     var archiveStore = store;
-    if (archive.isPresent() && store == AssetArchiveStore.NONE) {
+    if (archive.isPresent() && store == CommandTestHooks.NO_ARCHIVE_STORE) {
       archiveStore = new AssetArchiveStore(temp.resolve("config/archive.txt"));
       archiveStore.save(archive.get());
     }
@@ -1639,7 +1642,7 @@ class LocalSceneTest {
     // sight, so the pointer there is over the point the camera looks at, at any distance.
     start(
         Optional.of(ARCHIVE),
-        AssetArchiveStore.NONE,
+        CommandTestHooks.NO_ARCHIVE_STORE,
         view -> {
           view.setSize(801, 601);
           layout(view);

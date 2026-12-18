@@ -21,6 +21,8 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.Journey.ServerRead;
 import org.assemblyengine.studio.workspace.ReviewedDestination.Inspection;
+import org.assemblyengine.studio.workspace.command.CommandConfirmation;
+import org.assemblyengine.studio.workspace.command.DetailSlot;
 
 /// Ask the server which dimensions it has, with `ae info`, and choose one.
 ///

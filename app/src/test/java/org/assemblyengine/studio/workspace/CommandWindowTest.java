@@ -20,6 +20,8 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.FormLayout;
+import org.assemblyengine.studio.workspace.command.CommandFixture;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -77,10 +79,12 @@ class CommandWindowTest {
     var dialog = onEdt(() -> onlyDialog());
     var panel = onEdt(() -> (CheckEvidencePanel) dialog.getContentPane());
     SwingUtilities.invokeAndWait(() -> {
-      assertEquals(SECOND, panel.selectedTarget());
+      assertEquals(SECOND, CommandTestHooks.selectedTarget(panel));
       check(FIRST);
     });
-    awaitState(() -> FIRST.equals(panel.selectedTarget()), "Check to target the earlier receipt");
+    awaitState(
+        () -> FIRST.equals(CommandTestHooks.selectedTarget(panel)),
+        "Check to target the earlier receipt");
     SwingUtilities.invokeAndWait(() -> {
       assertSame(dialog, onlyDialog());
       workspace.dispose();

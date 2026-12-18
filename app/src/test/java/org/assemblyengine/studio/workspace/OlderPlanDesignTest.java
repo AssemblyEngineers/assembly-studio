@@ -10,6 +10,9 @@ import java.util.List;
 import org.assemblyengine.studio.artifacts.PlanDesignInputs;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -30,7 +33,7 @@ class OlderPlanDesignTest {
   private PlanFreshness freshness(List<Path> designs, SiteState.Planned confirmed)
       throws Exception {
     var artifacts = SiteArtifacts.read(site);
-    var facts = CommandFlowFacts.read(site, designs, artifacts, confirmed);
+    var facts = CommandTestHooks.readFacts(site, designs, artifacts, confirmed);
     return new PlanFreshness(facts, artifacts, confirmed, CommandFlow.Inputs.UNKNOWN);
   }
 
@@ -46,7 +49,7 @@ class OlderPlanDesignTest {
     var confirmed =
         new SiteState.Planned(
             NEWEST,
-            DesignFingerprint.read(site, designs),
+            CommandTestHooks.designFingerprint(site, designs),
             Instant.parse("2026-12-10T20:36:00Z").toEpochMilli());
     assertEquals(PlanDesignMatch.SAME_MODEL, freshness(designs, confirmed).facts().design(OLDER));
 
@@ -74,7 +77,7 @@ class OlderPlanDesignTest {
     var confirmed =
         new SiteState.Planned(
             NEWEST,
-            DesignFingerprint.read(site, designs),
+            CommandTestHooks.designFingerprint(site, designs),
             Instant.parse("2026-12-10T20:36:00Z").toEpochMilli());
     // The older plan's manifest is newer than the design file, and still of another design.
     var evidence = freshness(designs, confirmed);
@@ -102,7 +105,7 @@ class OlderPlanDesignTest {
     var confirmed =
         new SiteState.Planned(
             NEWEST,
-            DesignFingerprint.read(site, DesignFingerprint.source(site, designs), manifest),
+            CommandTestHooks.designFingerprint(site, designs, manifest),
             newer.toEpochMilli(),
             snapshot,
             null,

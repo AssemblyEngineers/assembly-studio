@@ -80,6 +80,13 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.command.CommandConfirmation;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandFixture;
+import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.command.CommandTarget;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -596,7 +603,7 @@ class StagedOperationTest {
         onEdt(() -> {
           var dry = new ApplyDryRunPanel(fixture.site, (StudioPreferences) null, () -> {});
           LocalCommandPanel.withEngine(dry, fixture.engines);
-          return LocalCommandPanel.withSelection(
+          return CommandTestHooks.withSelection(
               dry, new CommandForm.Selection(serverChoices, null, target, null));
         });
     try {
@@ -693,7 +700,8 @@ class StagedOperationTest {
   }
 
   private CommandDefaults rollbackChoices(SiteState state) throws Exception {
-    return CommandDefaults.load(fixture.site, null, null, state, Set.of(CommandForm.ROLLBACK));
+    return CommandTestHooks.loadDefaults(
+        fixture.site, null, null, state, Set.of(CommandForm.ROLLBACK));
   }
 
   private void assertRollbackPickerRefusal(MutationPanel panel, SiteState state, String reason)
@@ -999,23 +1007,24 @@ class StagedOperationTest {
     fixture.reply("");
     var opened = routeCheck(view);
     openReceiptDuringCatalogPublication(view, REVERSAL);
-    assertCheckUnavailable(view, REVERSAL, ReceiptEligibility.CHECK_ROLLBACK);
+    assertCheckUnavailable(view, REVERSAL, CommandTestHooks.CHECK_ROLLBACK);
     SwingUtilities.invokeAndWait(() -> view.run("server.rollback"));
     awaitState(
         () -> "A roll back cannot itself be rolled back.".equals(view.statusBar().message()),
         "Roll back to refuse the rollback receipt");
     SwingUtilities.invokeAndWait(() -> view.openReceipt(THIRD));
-    assertCheckUnavailable(view, THIRD, ReceiptEligibility.CHECK_ROLLED_BACK);
+    assertCheckUnavailable(view, THIRD, CommandTestHooks.CHECK_ROLLED_BACK);
     assertTrue(opened.isEmpty());
 
-    var choices = CommandDefaults.load(fixture.site, null, null, null, Set.of(CommandForm.CHECK));
+    var choices =
+        CommandTestHooks.loadDefaults(fixture.site, null, null, null, Set.of(CommandForm.CHECK));
     var panel = checkPanel(choices);
     try {
       SwingUtilities.invokeAndWait(() -> {
         LocalCommandPanel.withOwner(panel, view.commandRuns());
         picker(panel, "checkEvidenceSnapshotPicker").setSelectedItem(applied);
-        assertPickerRefusal(panel, REVERSAL, ReceiptEligibility.CHECK_ROLLBACK);
-        assertPickerRefusal(panel, THIRD, ReceiptEligibility.CHECK_ROLLED_BACK);
+        assertPickerRefusal(panel, REVERSAL, CommandTestHooks.CHECK_ROLLBACK);
+        assertPickerRefusal(panel, THIRD, CommandTestHooks.CHECK_ROLLED_BACK);
       });
       assertTrue(view.commandRuns().history(fixture.site, "checkEvidence").isEmpty());
       assertTrue(fixtureArgumentsEmpty());
@@ -1048,9 +1057,9 @@ class StagedOperationTest {
       explicitRead.run();
       // A later delivery cannot account for the refusal from the completed explicit read.
       assertEquals(
-          ReceiptEligibility.CHECK_ROLLBACK,
+          CommandTestHooks.CHECK_ROLLBACK,
           button(view.planPane(), "receiptCheck").getToolTipText());
-      assertEquals(ReceiptEligibility.CHECK_ROLLBACK, menuRefusal.get());
+      assertEquals(CommandTestHooks.CHECK_ROLLBACK, menuRefusal.get());
       unsubscribe.run();
     });
   }

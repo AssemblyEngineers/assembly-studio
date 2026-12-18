@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import java.util.Objects;
+import org.assemblyengine.studio.workspace.command.PlanProvenance;
 
 /// The saved detail has one subject. A plan can be selected before its inspection reaches the pane,
 /// leaving the previous plan's provenance on display. A receipt takes over the detail immediately.

@@ -44,6 +44,14 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Chip;
 import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
+import org.assemblyengine.studio.workspace.command.PlanOutOfDate;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -475,13 +483,13 @@ class PlanFreshnessWorkspaceTest {
     var target = onEdt(() -> view.commandTarget(CommandForm.APPLY, id));
     var state = onEdt(() -> view.siteMemory().state());
     var defaults =
-        CommandDefaults.load(
+        CommandTestHooks.loadDefaults(
             fixture.site(),
             fixture.preferences(),
             engine.context().orElseThrow(),
             state,
             Set.of(CommandForm.APPLY));
-    var selection = CommandForm.APPLY.readTarget(target, defaults);
+    var selection = CommandTestHooks.readTarget(CommandForm.APPLY, target, defaults);
     assertNull(selection.refusal());
     onEdt(() -> {
       var panel =

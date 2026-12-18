@@ -11,6 +11,8 @@ import java.util.Optional;
 import org.assemblyengine.studio.contracts.SiteFile;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.site.SnapshotExtent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -159,6 +161,8 @@ class SnapshotExtentTest {
     assertEquals(
         temp.resolve("config/asset-archives"), one.file().getParent().toAbsolutePath().normalize());
     assertTrue(one.file().getFileName().toString().startsWith("east-"));
-    assertEquals(AssetArchiveStore.NONE, AssetArchiveStore.forSite(null, Path.of("/sites/a"), "x"));
+    assertEquals(
+        CommandTestHooks.NO_ARCHIVE_STORE,
+        AssetArchiveStore.forSite(null, Path.of("/sites/a"), "x"));
   }
 }

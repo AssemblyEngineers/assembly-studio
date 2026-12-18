@@ -28,7 +28,10 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
-import org.assemblyengine.studio.workspace.GameAssets.BuildOutput;
+import org.assemblyengine.studio.workspace.command.CommandConfirmation;
+import org.assemblyengine.studio.workspace.command.DetailSlot;
+import org.assemblyengine.studio.workspace.command.GameAssets;
+import org.assemblyengine.studio.workspace.command.GameAssets.BuildOutput;
 
 /// Lets the person choose whether to use textures in the 3D view before the fetch review.
 final class AssetsStep implements WizardStep {

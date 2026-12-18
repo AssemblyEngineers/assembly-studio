@@ -26,6 +26,10 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.ServerChoices;
+import org.assemblyengine.studio.workspace.command.ServerInputs;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -42,17 +46,17 @@ class ServerInputsTest {
     var file =
         Files.createDirectories(preferences.directory()).toRealPath().resolve("servers.json");
     preferences.setServerSelection(temp.resolve("deleted.json"), "main");
-    var absent = CommandDefaults.load(site, preferences, null, null, null, null);
+    var absent = CommandTestHooks.loadDefaults(site, preferences, null, null, null, null);
     assertNull(absent.serverChoices().configuration());
     Files.writeString(file, configuration(temp.resolve("elsewhere")));
-    var noMatch = CommandDefaults.load(site, preferences, null, null, null, null);
+    var noMatch = CommandTestHooks.loadDefaults(site, preferences, null, null, null, null);
     assertEquals(file, noMatch.serverChoices().configuration());
     Files.writeString(file, configuration(site));
-    var matched = CommandDefaults.load(site, preferences, null, null, null, null);
+    var matched = CommandTestHooks.loadDefaults(site, preferences, null, null, null, null);
     assertEquals("main", matched.serverChoices().preferred());
     Files.delete(file);
     assertNull(
-        CommandDefaults.load(site, preferences, null, null, null, null)
+        CommandTestHooks.loadDefaults(site, preferences, null, null, null, null)
             .serverChoices()
             .configuration());
 
@@ -134,7 +138,7 @@ class ServerInputsTest {
             new FetchWorldPanel(
                 site, preferences, () -> {}, ignored -> fail("No fetch should run")))) {
       var prefix = form instanceof ApplyDryRunPanel ? "applyDryRun" : "fetchWorld";
-      form.attachEngine(engine);
+      CommandTestHooks.attachEngine(form, engine);
       try {
         form.refreshDefaults(absent);
         assertBlocked(form, prefix + "Configuration", prefix + "Run", "", "Add server…");

@@ -14,6 +14,10 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandFixture;
+import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -44,7 +48,7 @@ class FormSlotsTest {
   private FormSlots slots() {
     var first = new boolean[] {true};
     var reads =
-        new CommandFormReads(
+        CommandTestHooks.formReads(
             forms -> {
               boolean hold = first[0];
               first[0] = false;

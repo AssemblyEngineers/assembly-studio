@@ -18,6 +18,8 @@ import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.ui.RenderPanel;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Tabs;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.PlanEvidence;
 
 /// Read-only inspection of explicitly selected stored plan manifests.
 public final class PlanBrowser extends ArtifactBrowser {

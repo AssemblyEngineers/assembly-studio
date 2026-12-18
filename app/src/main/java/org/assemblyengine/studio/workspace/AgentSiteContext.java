@@ -7,6 +7,7 @@ import org.assemblyengine.studio.agent.AgentContext;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// What an agent turn is told about where the builder is working: the selected element, the open

@@ -12,6 +12,7 @@ import javax.swing.AbstractButton;
 import org.assemblyengine.studio.FakeAe;
 import org.assemblyengine.studio.cli.HeldSnapshotLauncher;
 import org.assemblyengine.studio.cli.LateProcess;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

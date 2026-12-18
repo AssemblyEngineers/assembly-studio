@@ -53,6 +53,15 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.FileBrowser;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.command.ServerChoices;
+import org.assemblyengine.studio.workspace.command.ServerFileLocation;
+import org.assemblyengine.studio.workspace.command.ServerInputs;
+import org.assemblyengine.studio.workspace.command.SiteServerChoice;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.BeforeEach;
@@ -98,7 +107,7 @@ class SiteServersTest {
     assertEquals("main", state.server());
     assertEquals(new SiteState.ServerFacts(true, 25575), state.serverFacts());
 
-    var defaults = CommandDefaults.load(h.site(), h.preferences, null, null, null, state);
+    var defaults = CommandTestHooks.loadDefaults(h.site(), h.preferences, null, null, null, state);
     assertNull(defaults.serverChoices().problem());
     onEdt(() -> {
       for (var form : forms(h.site(), h.preferences)) {
@@ -132,7 +141,8 @@ class SiteServersTest {
   void aSiteThatRemembersNoFileIsOfferedAFileToChooseBeforeAServerToAdd() throws Exception {
     var site = site();
     var preferences = preferences();
-    var defaults = CommandDefaults.load(site, preferences, null, null, null, SiteState.empty());
+    var defaults =
+        CommandTestHooks.loadDefaults(site, preferences, null, null, null, SiteState.empty());
     var file = Files.createDirectories(temp.resolve("machine")).resolve("servers.json");
     Files.writeString(file, entry("main", KEY, site));
     for (var prefix : List.of("mutation", "rollback", "applyDryRun", "fetchWorld")) {
@@ -152,7 +162,7 @@ class SiteServersTest {
         assertEquals(
             List.of(new ServerInputs.Recovery(null, ServerChoices.Trouble.NO_FILE)), recoveries);
         // The first offer reads a chosen file in place, and the form stays open.
-        form.inputs().browser(choosing(file));
+        CommandTestHooks.browser(form.inputs(), choosing(file));
         ((JButton) form.find("ConfigurationChooseFile")).doClick();
       });
       var form = held.get();
@@ -178,11 +188,13 @@ class SiteServersTest {
     var state = SiteState.empty().withServers(file, "main", null);
     assertEquals(
         "No server in " + file + " lists this site.",
-        ServerChoices.initial(site, null, state).problem().message());
+        CommandTestHooks.problemMessage(ServerChoices.initial(site, null, state)));
     Files.writeString(file, "not json");
-    var unreadable = ServerChoices.initial(site, null, state).problem();
-    assertEquals(ServerChoices.Trouble.UNREADABLE, unreadable.kind());
-    assertEquals("Studio couldn’t read the servers file " + file + ".", unreadable.message());
+    var unreadable = ServerChoices.initial(site, null, state);
+    assertEquals(ServerChoices.Trouble.UNREADABLE, CommandTestHooks.problemKind(unreadable));
+    assertEquals(
+        "Studio couldn’t read the servers file " + file + ".",
+        CommandTestHooks.problemMessage(unreadable));
   }
 
   @Test
@@ -192,7 +204,7 @@ class SiteServersTest {
     Files.writeString(site.resolve("servers.json"), listed(site));
     for (var preferences : new StudioPreferences[] {null, preferences()}) {
       var choices = ServerChoices.initial(site, preferences, SiteState.empty());
-      assertEquals(ServerChoices.Trouble.NO_FILE, choices.problem().kind());
+      assertEquals(ServerChoices.Trouble.NO_FILE, CommandTestHooks.problemKind(choices));
       assertNull(choices.configuration());
     }
   }
@@ -243,8 +255,8 @@ class SiteServersTest {
     var through = out.resolve("d").resolve("..").resolve("servers.json");
     assertEquals(inside, through.toRealPath());
     assertTrue(ServerFileLocation.inSite(site, through));
-    var choices = ServerChoices.fromFile(site, through, null, null);
-    assertEquals(ServerChoices.Trouble.IN_SITE, choices.problem().kind());
+    var choices = CommandTestHooks.serverChoicesFromFile(site, through, null, null);
+    assertEquals(ServerChoices.Trouble.IN_SITE, CommandTestHooks.problemKind(choices));
     assertTrue(choices.matching().isEmpty(), "the file in the site is not read");
     assertEquals(
         "The servers file "
@@ -256,7 +268,7 @@ class SiteServersTest {
             + " Move "
             + inside
             + " out of the site, then choose it again.",
-        choices.problem().message());
+        CommandTestHooks.problemMessage(choices));
     // The same spelling where d is a plain folder stays outside.
     var plain = Files.createDirectories(temp.resolve("plain/d")).resolve("../servers.json");
     assertFalse(ServerFileLocation.inSite(site, plain));
@@ -349,7 +361,7 @@ class SiteServersTest {
     for (var file : List.of(inside, linked, missing)) {
       var state =
           SiteState.empty().withServers(file, "main", new SiteState.ServerFacts(true, 25575));
-      var defaults = CommandDefaults.load(site, preferences, null, null, null, state);
+      var defaults = CommandTestHooks.loadDefaults(site, preferences, null, null, null, state);
       // No path is kept, so nothing can be added to the file or made where it was.
       blockedEverywhere(
           site,
@@ -361,7 +373,7 @@ class SiteServersTest {
     // The file chosen in the Servers window is refused the same way.
     preferences.setServerSelection(inside, "main");
     var chosen = ServerChoices.initial(site, preferences, SiteState.empty());
-    assertEquals(ServerChoices.Trouble.IN_SITE, chosen.problem().kind());
+    assertEquals(ServerChoices.Trouble.IN_SITE, CommandTestHooks.problemKind(chosen));
     assertNull(chosen.configuration());
     assertTrue(chosen.matching().isEmpty());
   }
@@ -380,17 +392,17 @@ class SiteServersTest {
         open.set(forms(site, preferences));
         for (var form : open.get()) {
           form.inputs().rememberIn(memory);
-          form.inputs().readDiskOn(pending::add);
+          CommandTestHooks.readDiskOn(form.inputs(), pending::add);
         }
-        open.get().getFirst().inputs().remember(file, "first", facts, false);
-        open.get().getLast().inputs().remember(file, "second", facts, false);
+        CommandTestHooks.remember(open.get().getFirst().inputs(), file, "first", facts, false);
+        CommandTestHooks.remember(open.get().getLast().inputs(), file, "second", facts, false);
         pending.removeLast().run();
         pending.removeFirst().run();
       });
       onEdt(() -> assertEquals("second", memory.state().server()));
 
       onEdt(() -> {
-        open.get().getFirst().inputs().remember(file, "third", facts, false);
+        CommandTestHooks.remember(open.get().getFirst().inputs(), file, "third", facts, false);
         new SiteServerChoice(memory, site, Runnable::run, Runnable::run)
             .use(
                 file,
@@ -415,7 +427,8 @@ class SiteServersTest {
     var good = Files.writeString(preferences.directory().resolve("servers.json"), listed(site));
     var inside = Files.writeString(site.resolve("servers.json"), listed(site));
     var memory = memory(preferences, site);
-    var defaults = CommandDefaults.load(site, preferences, null, null, null, memory.state());
+    var defaults =
+        CommandTestHooks.loadDefaults(site, preferences, null, null, null, memory.state());
     var forms = new AtomicReference<List<Form>>();
     onEdt(() -> forms.set(forms(site, preferences)));
     try {
@@ -424,7 +437,7 @@ class SiteServersTest {
           form.refresh(defaults);
           assertEquals(good.toString(), form.text("Configuration"));
           form.inputs().rememberIn(memory);
-          form.inputs().browser(choosing(inside));
+          CommandTestHooks.browser(form.inputs(), choosing(inside));
           ((JButton) form.find("ConfigurationChoose")).doClick();
         });
         await(form.prefix + " to refuse the file", () -> form.inputs().blocked());
@@ -438,9 +451,10 @@ class SiteServersTest {
           // Whether a file may be remembered is read from the disk. Read here and not on a
           // thread of its own, the answer is queued for the event thread before this returns,
           // so the next block sees what was remembered and waits for nothing.
-          form.inputs().readDiskOn(Runnable::run);
-          form.inputs().remember(false);
-          form.inputs().remember(inside, "main", new SiteState.ServerFacts(true, 25575), false);
+          CommandTestHooks.readDiskOn(form.inputs(), Runnable::run);
+          CommandTestHooks.remember(form.inputs(), false);
+          CommandTestHooks.remember(
+              form.inputs(), inside, "main", new SiteState.ServerFacts(true, 25575), false);
         });
         onEdt(() -> assertNull(memory.state().serversFile()));
       }
@@ -457,7 +471,8 @@ class SiteServersTest {
     var site = site();
     var preferences = preferences();
     Files.writeString(preferences.directory().resolve("servers.json"), listed(site));
-    var defaults = CommandDefaults.load(site, preferences, null, null, null, SiteState.empty());
+    var defaults =
+        CommandTestHooks.loadDefaults(site, preferences, null, null, null, SiteState.empty());
     assertTrue(defaults.plans().ids().isEmpty());
     var noPlan = "This site has no plan yet. Choose Create plan… to make one.";
     onEdt(() -> {
@@ -509,8 +524,9 @@ class SiteServersTest {
     preferences.setServerSelection(other, "main");
     var gone = Files.createDirectories(temp.resolve("machine")).resolve("servers.json");
     var state = SiteState.empty().withServers(gone, "main", null);
-    var defaults = CommandDefaults.load(site, preferences, null, null, null, state);
-    assertEquals(ServerChoices.Trouble.FILE_GONE, defaults.serverChoices().problem().kind());
+    var defaults = CommandTestHooks.loadDefaults(site, preferences, null, null, null, state);
+    assertEquals(
+        ServerChoices.Trouble.FILE_GONE, CommandTestHooks.problemKind(defaults.serverChoices()));
 
     blockedEverywhere(
         site,
@@ -521,11 +537,11 @@ class SiteServersTest {
 
     // With its folder gone too, a new server goes in the file Studio makes by default.
     Files.delete(gone.getParent());
-    var folderGone = CommandDefaults.load(site, preferences, null, null, null, state);
+    var folderGone = CommandTestHooks.loadDefaults(site, preferences, null, null, null, state);
     assertNull(folderGone.serverChoices().configuration());
     assertEquals(
         "This site’s servers file is no longer at " + gone + ".",
-        folderGone.serverChoices().problem().message());
+        CommandTestHooks.problemMessage(folderGone.serverChoices()));
   }
 
   @Test
@@ -536,8 +552,9 @@ class SiteServersTest {
     // The only server left is not the one the site remembers, and does not list the site.
     Files.writeString(file, entry("live", KEY, temp.resolve("elsewhere")));
     var state = SiteState.empty().withServers(file, "sandbox", null);
-    var defaults = CommandDefaults.load(site, preferences, null, null, null, state);
-    assertEquals(ServerChoices.Trouble.SERVER_GONE, defaults.serverChoices().problem().kind());
+    var defaults = CommandTestHooks.loadDefaults(site, preferences, null, null, null, state);
+    assertEquals(
+        ServerChoices.Trouble.SERVER_GONE, CommandTestHooks.problemKind(defaults.serverChoices()));
     assertEquals(List.of(), defaults.serverChoices().matching());
 
     blockedEverywhere(
@@ -555,7 +572,7 @@ class SiteServersTest {
     var file = Files.createDirectories(temp.resolve("machine")).resolve("servers.json");
     Files.writeString(file, entry("live", KEY, site));
     var state = SiteState.empty().withServers(file, "sandbox", null);
-    var defaults = CommandDefaults.load(site, preferences, null, null, null, state);
+    var defaults = CommandTestHooks.loadDefaults(site, preferences, null, null, null, state);
     assertNull(defaults.serverChoices().problem());
     onEdt(() -> {
       for (var form : forms(site, preferences)) {
@@ -617,7 +634,7 @@ class SiteServersTest {
 
     // Replaced at the same path: the same name, and no longer a sandbox.
     Files.writeString(file, "{" + body("main", KEY, site, false, 25575) + "}");
-    var defaults = CommandDefaults.load(site, preferences, null, null, null, state);
+    var defaults = CommandTestHooks.loadDefaults(site, preferences, null, null, null, state);
     var notice =
         "Since this site last used it, the server main is no longer marked as a sandbox in "
             + file
@@ -672,7 +689,7 @@ class SiteServersTest {
     var same = SiteState.empty().withServers(file, "main", new SiteState.ServerFacts(false, 25575));
     var was = SiteState.empty().withServers(file, "main", new SiteState.ServerFacts(true, 25575));
     for (var state : List.of(was, same)) {
-      var defaults = CommandDefaults.load(site, preferences, null, null, null, state);
+      var defaults = CommandTestHooks.loadDefaults(site, preferences, null, null, null, state);
       var captures = new AtomicInteger();
       var panel = new AtomicReference<MutationPanel>();
       onEdt(() -> {
@@ -731,23 +748,23 @@ class SiteServersTest {
               .withServers(first, "main", null)
               .withRegion(new SiteState.Region("minecraft:overworld", 1, 2, 3, 4)));
     });
-    var defaults = CommandDefaults.load(site, null, null, null, null, memory.state());
+    var defaults = CommandTestHooks.loadDefaults(site, null, null, null, null, memory.state());
     onEdt(() -> {
       panel.set(new FetchWorldPanel(site, null, () -> {}, SiteServersTest::succeeding));
       var p = LocalCommandPanel.withOwner(panel.get(), owner);
-      p.remember(memory);
+      CommandTestHooks.remember(p, memory);
       LocalCommandPanel.withEngine(p, WorkspaceEngine.fixed(new Engine(temp.resolve("ae"))));
       LocalCommandPanel.withDefaults(p, defaults);
       assertEquals(first.toString(), text(p, "fetchWorldConfiguration"));
       assertEquals("main", text(p, "fetchWorldServer"));
-      p.serverInputs().browser(choosing(second));
+      CommandTestHooks.browser(CommandTestHooks.serverInputs(p), choosing(second));
       ((JButton) find(p, "fetchWorldConfigurationChoose")).doClick();
     });
     try {
       await(
           "the second file",
           () ->
-              !panel.get().serverInputs().blocked()
+              !CommandTestHooks.serverInputs(panel.get()).blocked()
                   && "beta".equals(text(panel.get(), "fetchWorldServer")));
       onEdt(() -> {
         // Choosing is not yet using: nothing is remembered until a command is confirmed.
@@ -761,7 +778,7 @@ class SiteServersTest {
         assertEquals("beta", memory.state().server());
         assertEquals(new SiteState.ServerFacts(true, 25575), memory.state().serverFacts());
       });
-      var next = CommandDefaults.load(site, null, null, null, null, memory.state());
+      var next = CommandTestHooks.loadDefaults(site, null, null, null, null, memory.state());
       assertEquals(second, next.serverChoices().configuration());
       assertEquals("beta", next.serverChoices().preferred());
     } finally {
@@ -786,7 +803,8 @@ class SiteServersTest {
             10,
             (failure, retry) -> {});
     onEdt(() -> memory.begin(state -> state));
-    var defaults = CommandDefaults.load(site, preferences, null, null, null, memory.state());
+    var defaults =
+        CommandTestHooks.loadDefaults(site, preferences, null, null, null, memory.state());
     var runs =
         MutationTestRuns.create(
             () ->
@@ -863,7 +881,8 @@ class SiteServersTest {
             10,
             (failure, retry) -> {});
     onEdt(() -> memory.begin(state -> state));
-    var defaults = CommandDefaults.load(site, preferences, null, null, null, memory.state());
+    var defaults =
+        CommandTestHooks.loadDefaults(site, preferences, null, null, null, memory.state());
     var panel = new AtomicReference<MutationPanel>();
     onEdt(() -> {
       panel.set(
@@ -920,7 +939,8 @@ class SiteServersTest {
     var gate = new ValidationGate();
     var applied = new AtomicReference<Invocation>();
     var runs = recordingApply(gate, applied);
-    var defaults = CommandDefaults.load(site, preferences, null, null, null, memory.state());
+    var defaults =
+        CommandTestHooks.loadDefaults(site, preferences, null, null, null, memory.state());
     var opened = new AtomicReference<MutationPanel>();
     onEdt(() -> {
       var panel =
@@ -933,7 +953,7 @@ class SiteServersTest {
               MutationReview::capture);
       opened.set(panel);
       panel.serverInputs().rememberIn(memory);
-      panel.serverInputs().readDiskOn(Runnable::run);
+      CommandTestHooks.readDiskOn(panel.serverInputs(), Runnable::run);
       panel.open(defaults);
     });
     var panel = opened.get();
@@ -1082,7 +1102,8 @@ class SiteServersTest {
     assertEquals(chosen, remembered.get().serversFile());
     assertEquals(new SiteState.ServerFacts(false, 25576), remembered.get().serverFacts());
 
-    var defaults = CommandDefaults.load(site, preferences, null, null, null, remembered.get());
+    var defaults =
+        CommandTestHooks.loadDefaults(site, preferences, null, null, null, remembered.get());
     onEdt(() -> {
       for (var form : forms(site, preferences)) {
         try {
@@ -1146,7 +1167,8 @@ class SiteServersTest {
     var preferences = preferences();
     var file = Files.writeString(preferences.directory().resolve("servers.json"), listed(site));
     var memory = memory(preferences, site);
-    var defaults = CommandDefaults.load(site, preferences, null, null, null, memory.state());
+    var defaults =
+        CommandTestHooks.loadDefaults(site, preferences, null, null, null, memory.state());
     var runs = endingAtOnce();
     var panel = applyForm(site, preferences, memory, runs);
     onEdt(() -> panel.open(defaults));
@@ -1191,7 +1213,8 @@ class SiteServersTest {
     var memory = memory(preferences, site);
     var was = new SiteState.ServerFacts(true, 25575);
     onEdt(() -> memory.update(state -> state.withServers(file, "main", was)));
-    var defaults = CommandDefaults.load(site, preferences, null, null, null, memory.state());
+    var defaults =
+        CommandTestHooks.loadDefaults(site, preferences, null, null, null, memory.state());
     assertNull(defaults.serverChoices().notice());
     var panel = applyForm(site, preferences, memory, endingAtOnce());
     onEdt(() -> panel.open(defaults));
@@ -1240,12 +1263,13 @@ class SiteServersTest {
     var memory = memory(preferences, site);
     var was = new SiteState.ServerFacts(true, 25575);
     onEdt(() -> memory.update(state -> state.withServers(file, "main", was)));
-    var defaults = CommandDefaults.load(site, preferences, null, null, null, memory.state());
+    var defaults =
+        CommandTestHooks.loadDefaults(site, preferences, null, null, null, memory.state());
     var panel = applyForm(site, preferences, memory, endingAtOnce());
     onEdt(() -> {
       // The disk is read where remembering is asked for, on the event thread, so what the dry
       // run remembers is settled before its end is on show.
-      panel.serverInputs().readDiskOn(Runnable::run);
+      CommandTestHooks.readDiskOn(panel.serverInputs(), Runnable::run);
       panel.open(defaults);
       ((JButton) find(panel, "mutationReview")).doClick();
     });
@@ -1300,16 +1324,16 @@ class SiteServersTest {
     var preferences = preferences();
     var folder = Files.createDirectories(temp.resolve("machine"));
     var gone = SiteState.empty().withServers(folder.resolve("moved.json"), "sandbox", null);
-    var fileGone = CommandDefaults.load(site, preferences, null, null, null, gone);
+    var fileGone = CommandTestHooks.loadDefaults(site, preferences, null, null, null, gone);
     var file = folder.resolve("servers.json");
     var remembered =
         SiteState.empty().withServers(file, "sandbox", new SiteState.ServerFacts(true, 25575));
     Files.writeString(file, entry("live", KEY, temp.resolve("elsewhere")));
-    var serverGone = CommandDefaults.load(site, preferences, null, null, null, remembered);
+    var serverGone = CommandTestHooks.loadDefaults(site, preferences, null, null, null, remembered);
     Files.writeString(file, entry("live", KEY, site));
-    var pick = CommandDefaults.load(site, preferences, null, null, null, remembered);
+    var pick = CommandTestHooks.loadDefaults(site, preferences, null, null, null, remembered);
     Files.writeString(file, "{" + body("sandbox", KEY, site, false, 25575) + "}");
-    var changed = CommandDefaults.load(site, preferences, null, null, null, remembered);
+    var changed = CommandTestHooks.loadDefaults(site, preferences, null, null, null, remembered);
     assertNotNull(changed.serverChoices().notice());
 
     var output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
@@ -1397,7 +1421,7 @@ class SiteServersTest {
     ServerInputs inputs() {
       return panel instanceof MutationPanel mutation
           ? mutation.serverInputs()
-          : ((LocalCommandPanel) panel).serverInputs();
+          : CommandTestHooks.serverInputs((LocalCommandPanel) panel);
     }
 
     void refresh(CommandDefaults defaults) {
@@ -1444,14 +1468,14 @@ class SiteServersTest {
       }
       case "applyDryRun" -> {
         var panel = new ApplyDryRunPanel(site, preferences, () -> {});
-        panel.attachEngine(engine);
+        CommandTestHooks.attachEngine(panel, engine);
         return new Form(prefix, panel);
       }
       default -> {
         var panel =
             new FetchWorldPanel(
                 site, preferences, () -> {}, ignored -> fail("No fetch should run"));
-        panel.attachEngine(engine);
+        CommandTestHooks.attachEngine(panel, engine);
         return new Form(prefix, panel);
       }
     }
@@ -1725,7 +1749,7 @@ class SiteServersTest {
       for (Throwable thrown :
           List.of(new IllegalStateException("no disk"), new StackOverflowError())) {
         var failing =
-            new SiteServerChoice(
+            CommandTestHooks.serverChoice(
                 memory,
                 site,
                 checks::add,

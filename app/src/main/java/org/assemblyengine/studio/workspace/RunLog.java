@@ -14,6 +14,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.StreamingRunner;
 import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 
 /// The commands and reports in one workspace's Run pane, in order of when they started.

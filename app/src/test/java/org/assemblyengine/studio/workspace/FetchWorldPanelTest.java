@@ -31,6 +31,12 @@ import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.workspace.command.CommandConfirmation;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandFixture;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
@@ -60,7 +66,7 @@ class FetchWorldPanelTest {
             "",
             org.assemblyengine.studio.cli.ProcessRunner.Lifecycle.notLaunched(),
             CommandReport.Fetch.NOT_STORED);
-    return LocalCommandPanel.fetchFailure(
+    return CommandTestHooks.fetchFailure(
         new RenderBatch.Result(
             List.of(new RenderBatch.Child(invocation, RenderBatch.Status.STOPPED, report)),
             false,
@@ -134,16 +140,16 @@ class FetchWorldPanelTest {
     assertEquals(
         "The block list fetch was refused by server main. Check the server credentials in your"
             + " servers file. The world snapshot was saved. Open the raw result for details.",
-        LocalCommandPanel.fetchFailure(batch, digest -> false));
+        CommandTestHooks.fetchFailure(batch, digest -> false));
     assertEquals(
         "The block list fetch was refused by server main. Check the server credentials in your"
             + " servers file. The world snapshot was saved and the site uses it. Open the raw"
             + " result for details.",
-        LocalCommandPanel.fetchFailure(batch, "3".repeat(64)::equals));
+        CommandTestHooks.fetchFailure(batch, "3".repeat(64)::equals));
     assertEquals(
         "Fetch cancelled. The world snapshot was saved and the site uses it. Open the raw result"
             + " for details.",
-        LocalCommandPanel.fetchFailure(
+        CommandTestHooks.fetchFailure(
             new RenderBatch.Result(batch.children(), true, false), digest -> true));
   }
 
@@ -295,7 +301,7 @@ class FetchWorldPanelTest {
                 return succeeding(frozen);
               }));
       var p = LocalCommandPanel.withOwner(panel.get(), owner);
-      p.remember(memory);
+      CommandTestHooks.remember(p, memory);
       LocalCommandPanel.withEngine(
           p, WorkspaceEngine.fixed(new Engine(temp.resolve("ae").toAbsolutePath())));
       LocalCommandPanel.withDefaults(

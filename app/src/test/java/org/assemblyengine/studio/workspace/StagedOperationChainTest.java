@@ -54,6 +54,13 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.command.CommandConfirmation;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.command.CommandTarget;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -273,7 +280,7 @@ class StagedOperationChainTest {
                 : button(view.planPane(), "receiptRollback").isEnabled(),
         "the inspected target " + id);
     var target = reviewTarget(form, id);
-    var selection = form.readTarget(target, choices(form));
+    var selection = CommandTestHooks.readTarget(form, target, choices(form));
     assertNull(selection.refusal());
     var panel =
         onEdt(() -> {
@@ -426,10 +433,10 @@ class StagedOperationChainTest {
     for (var stage : ALL) {
       boolean canCheck = eligible.contains(stage.apply());
       assertCheckChoice(
-          picker, run, stage.apply(), canCheck ? null : ReceiptEligibility.CHECK_ROLLED_BACK);
+          picker, run, stage.apply(), canCheck ? null : CommandTestHooks.CHECK_ROLLED_BACK);
       shown.add(stage.apply());
       if (rolledBack.contains(stage)) {
-        assertCheckChoice(picker, run, stage.rollback(), ReceiptEligibility.CHECK_ROLLBACK);
+        assertCheckChoice(picker, run, stage.rollback(), CommandTestHooks.CHECK_ROLLBACK);
         shown.add(stage.rollback());
       }
     }
@@ -455,7 +462,7 @@ class StagedOperationChainTest {
 
   private CommandDefaults choices(CommandForm... forms) throws Exception {
     var state = onEdt(() -> view.siteMemory().state());
-    return CommandDefaults.load(
+    return CommandTestHooks.loadDefaults(
         fixture.site, preferences, site.lsp().context().orElse(null), state, Set.of(forms));
   }
 

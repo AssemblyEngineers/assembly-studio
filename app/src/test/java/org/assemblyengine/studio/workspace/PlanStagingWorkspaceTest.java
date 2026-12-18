@@ -73,6 +73,11 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.assemblyengine.studio.workspace.site.SiteDiskChange;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
@@ -132,7 +137,7 @@ class PlanStagingWorkspaceTest {
       SwingUtilities.invokeAndWait(() -> view.run("view.runs"));
       var entry = view.commandRuns().history(site.root(), "planGeneration").getFirst();
       onEdt(() -> {
-        assertFalse(entry.backgrounded());
+        assertFalse(CommandTestHooks.backgrounded(entry));
         assertEquals(1, view.runLog().runs().size());
         var run = view.runLog().selected();
         assertEquals(entry, run.localEntry());
@@ -955,11 +960,11 @@ class PlanStagingWorkspaceTest {
     var site = Site.create(temporary);
     site.write(LIMIT);
     var manifest = PlanDesignInputs.read(site.root(), site.id(LIMIT));
-    var source = DesignFingerprint.source(site.root(), DemoSite.scanFiles(site.root()));
     var old =
         new SiteState.Planned(
             site.id(LIMIT),
-            DesignFingerprint.read(site.root(), source, manifest),
+            CommandTestHooks.designFingerprint(
+                site.root(), DemoSite.scanFiles(site.root()), manifest),
             1L,
             site.snapshot(),
             site.registry(),
@@ -1410,7 +1415,7 @@ class PlanStagingWorkspaceTest {
                         }
                       },
                       15_000);
-          assertTrue(entry.background());
+          assertTrue(CommandTestHooks.background(entry));
         });
       } finally {
         finish.countDown();

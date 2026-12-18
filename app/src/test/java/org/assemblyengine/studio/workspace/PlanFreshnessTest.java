@@ -9,6 +9,10 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
+import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
+import org.assemblyengine.studio.workspace.command.PlanOutOfDate;
 import org.junit.jupiter.api.Test;
 
 class PlanFreshnessTest {
@@ -21,8 +25,8 @@ class PlanFreshnessTest {
   private static final String SELECTED = "p-0000000000000001";
 
   private static PlanFreshness plans(CommandFlow.Inputs used) {
-    var before = new StoredInputs.Stored(BEFORE, "manifest", FIRST);
-    var after = new StoredInputs.Stored(AFTER, "manifest", LATER);
+    var before = CommandTestHooks.stored(BEFORE, "manifest", FIRST);
+    var after = CommandTestHooks.stored(AFTER, "manifest", LATER);
     var facts =
         new CommandFlow.Facts(
             List.of(before, after),

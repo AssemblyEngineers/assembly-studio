@@ -6,6 +6,8 @@ import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
 
 /// What Studio shows once a plan run, a render or the reuse of a saved plan has finished and its
 /// form has closed: the plan it made or chose, and a result in the status bar.

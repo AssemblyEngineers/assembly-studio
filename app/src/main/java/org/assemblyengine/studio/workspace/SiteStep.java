@@ -21,6 +21,8 @@ import org.assemblyengine.studio.contracts.ServersFile;
 import org.assemblyengine.studio.contracts.SiteFile;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.FormLayout;
+import org.assemblyengine.studio.workspace.command.DetailSlot;
+import org.assemblyengine.studio.workspace.command.ServerFileLocation;
 
 /// Choose where the new site goes and what it is called, list it under the server, and make it.
 ///

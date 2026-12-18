@@ -37,6 +37,12 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.command.DetailSlot;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.ServerChoices;
+import org.assemblyengine.studio.workspace.command.ServerFileLocation;
+import org.assemblyengine.studio.workspace.command.ServerInputs;
+import org.assemblyengine.studio.workspace.command.SiteServerChoice;
 
 /** Inspects local configuration without exposing credentials or contacting a server. */
 final class ServerConfigurationPanel extends DialogScaffold {

@@ -42,6 +42,11 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.workspace.command.CommandFixture;
+import org.assemblyengine.studio.workspace.command.CommandTarget;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -358,7 +363,7 @@ class CheckEvidencePanelTest {
         paint(panel.get(), "check-evidence-" + theme.id());
         var picker = (JComboBox<?>) find(panel.get(), "checkEvidenceReceiptPicker");
         assertRefusal(
-            picker, button(panel.get(), "Run"), rolledBack, ReceiptEligibility.CHECK_ROLLED_BACK);
+            picker, button(panel.get(), "Run"), rolledBack, CommandTestHooks.CHECK_ROLLED_BACK);
         settle(panel.get());
         paint(panel.get(), "check-evidence-rolled-back-" + theme.id());
       });
@@ -436,16 +441,16 @@ class CheckEvidencePanelTest {
       var panel = new CheckEvidencePanel(temporary, () -> null, () -> {});
       try {
         LocalCommandPanel.withDefaults(panel, defaults);
-        var first = panel.selectedTarget();
+        var first = CommandTestHooks.selectedTarget(panel);
         var other = defaults.receipts().all().ids().getLast();
         var otherTarget = new CommandTarget(temporary, other, "sha256:" + "a".repeat(64));
         var firstTarget = new CommandTarget(temporary, first, null);
         assertTrue(panel.chooseTarget(panel.targetRevision(), otherTarget, defaults));
-        assertEquals(otherTarget, panel.selectedArtifact());
+        assertEquals(otherTarget, CommandTestHooks.selectedArtifact(panel));
         var beforeEdit = panel.targetRevision();
         ((JComboBox<?>) find(panel, "checkEvidenceReceiptPicker")).setSelectedItem(first);
         assertFalse(panel.chooseTarget(beforeEdit, otherTarget, defaults));
-        assertEquals(firstTarget, panel.selectedArtifact());
+        assertEquals(firstTarget, CommandTestHooks.selectedArtifact(panel));
       } finally {
         panel.close();
       }
@@ -482,13 +487,13 @@ class CheckEvidencePanelTest {
         var run = button(panel, "Run");
         assertEquals(done, picker.getSelectedItem());
         assertTrue(Buttons.acts(run));
-        assertRefusal(picker, run, rollback, ReceiptEligibility.CHECK_ROLLBACK);
-        assertRefusal(picker, run, rolledBack, ReceiptEligibility.CHECK_ROLLED_BACK);
+        assertRefusal(picker, run, rollback, CommandTestHooks.CHECK_ROLLBACK);
+        assertRefusal(picker, run, rolledBack, CommandTestHooks.CHECK_ROLLED_BACK);
         LocalCommandPanel.withDefaults(panel, defaults);
         assertEquals(rolledBack, picker.getSelectedItem());
-        assertEquals(ReceiptEligibility.CHECK_ROLLED_BACK, run.getToolTipText());
-        assertRefusal(picker, run, failed, ReceiptEligibility.CHECK_FAILED);
-        assertRefusal(picker, run, prepared, ReceiptEligibility.CHECK_PREPARED);
+        assertEquals(CommandTestHooks.CHECK_ROLLED_BACK, run.getToolTipText());
+        assertRefusal(picker, run, failed, CommandTestHooks.CHECK_FAILED);
+        assertRefusal(picker, run, prepared, CommandTestHooks.CHECK_PREPARED);
         picker.setSelectedItem(unknown);
         assertTrue(Buttons.acts(run), "An unread header has no recorded-state refusal");
       } finally {

@@ -22,6 +22,7 @@ import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.schematic.Overlaps;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.command.PlanProvenance;
 import org.junit.jupiter.api.Test;
 
 class PreviewDataTest {

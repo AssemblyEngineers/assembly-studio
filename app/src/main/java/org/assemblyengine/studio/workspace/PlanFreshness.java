@@ -3,6 +3,16 @@ package org.assemblyengine.studio.workspace;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.command.CommandFlowFacts;
+import org.assemblyengine.studio.workspace.command.CommandTarget;
+import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
+import org.assemblyengine.studio.workspace.command.PlanHistory;
+import org.assemblyengine.studio.workspace.command.PlanOutOfDate;
+import org.assemblyengine.studio.workspace.command.PlanProvenance;
+import org.assemblyengine.studio.workspace.command.SnapshotAge;
+import org.assemblyengine.studio.workspace.command.StoredInputs;
 
 /// One comparison of saved design evidence and the site's chosen world inputs.
 record PlanFreshness(

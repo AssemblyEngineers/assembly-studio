@@ -1,8 +1,8 @@
 package org.assemblyengine.studio.workspace;
 
-import static org.assemblyengine.studio.workspace.CommandRunTestSignals.awaitCompletion;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.command.CommandRunTestSignals.awaitCompletion;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -22,6 +22,9 @@ import org.assemblyengine.studio.cli.FormatCheck;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -61,7 +64,7 @@ class LocalRunHistoryTest {
         log.refreshLocalRuns(owner.runHistoryForCanonical(site));
         log.selectLocal(entry);
         assertTrue(log.runs().isEmpty(), "The foreground dialog owns the running command.");
-        assertTrue(entry.background());
+        assertTrue(CommandTestHooks.background(entry));
         assertEquals(List.of(entry), owner.runHistoryForCanonical(site));
         assertTrue(owner.runHistoryForCanonical(site.resolve("other")).isEmpty());
         log.refreshLocalRuns(owner.runHistoryForCanonical(site));
@@ -134,7 +137,7 @@ class LocalRunHistoryTest {
 
   @Test
   void localRowsFollowOwnerRetentionAndLeaveOtherOriginsInTheLog() throws Exception {
-    var owner = new LocalCommandRuns(RunLog.MAX_RUNS + 1, LocalCommandRuns.TEXT_LIMIT);
+    var owner = CommandTestHooks.runs(RunLog.MAX_RUNS + 1, CommandTestHooks.TEXT_LIMIT);
     var first = finishedPlan(owner);
     for (int i = 0; i < RunLog.MAX_RUNS; i++) finishedPlan(owner);
     var log = new RunLog();

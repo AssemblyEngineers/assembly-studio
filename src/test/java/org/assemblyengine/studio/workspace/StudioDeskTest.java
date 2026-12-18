@@ -92,6 +92,8 @@ import org.assemblyengine.studio.ui.MarkdownPane;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.ui.kit.SegmentedChoice;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.dock.DockActions;
 import org.assemblyengine.studio.workspace.dock.LayoutStore;
 import org.assemblyengine.studio.workspace.dock.PaneLayout;
@@ -1006,8 +1008,8 @@ class StudioDeskTest {
     assertEquals("site", desk.selectedTaskPane());
     assertNull(desk.selectedDrawerPane());
     assertSame(preview, view.view3dPane());
-    var older = new StoredInputs.Stored("a".repeat(64), "manifest", Instant.EPOCH);
-    var selected = new StoredInputs.Stored("b".repeat(64), "manifest", Instant.now());
+    var older = CommandTestHooks.stored("a".repeat(64), "manifest", Instant.EPOCH);
+    var selected = CommandTestHooks.stored("b".repeat(64), "manifest", Instant.now());
     var menu =
         view.workspaceToolbar()
             .snapshotMenu(List.of(older, selected), selected.digest(), entry -> {});

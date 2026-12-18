@@ -7,6 +7,8 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.workspace.command.SavedInputFailure;
+import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine.Problem;

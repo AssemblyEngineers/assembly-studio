@@ -37,10 +37,19 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
-import org.assemblyengine.studio.workspace.ArchiveSelection.Checked;
-import org.assemblyengine.studio.workspace.ArchiveSelection.Decision;
-import org.assemblyengine.studio.workspace.ArchiveSelection.Eligibility;
-import org.assemblyengine.studio.workspace.ArchiveSelection.Surface;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection.Checked;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection.Decision;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection.Eligibility;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection.Surface;
+import org.assemblyengine.studio.workspace.command.CommandConfirmation;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.command.CommandPickers;
+import org.assemblyengine.studio.workspace.command.CommandTarget;
+import org.assemblyengine.studio.workspace.command.FileBrowser;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 final class RenderAllPanel extends LocalCommandPanel {
@@ -399,7 +408,7 @@ final class RenderAllPanel extends LocalCommandPanel {
   }
 
   @Override
-  JComponent failureBody(LocalCommandRuns.Entry entry) {
+  protected JComponent failureBody(LocalCommandRuns.Entry entry) {
     var findings = entry.renderFindings();
     var report = entry.renderFailureReport();
     var form =
@@ -465,7 +474,7 @@ final class RenderAllPanel extends LocalCommandPanel {
   }
 
   @Override
-  void close() {
+  public void close() {
     disposed = true;
     generation++;
     cancelArchiveCheck.run();

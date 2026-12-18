@@ -8,6 +8,7 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.cli.MutationRuns.Run;
 import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
+import org.assemblyengine.studio.workspace.command.CommandConfirmation;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 
 /// The registered check and its confirmation, shared by the workspace and command review on the

@@ -17,6 +17,7 @@ import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.Disclosure;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
 
 /// Presents the retained runs without deriving identity from their mutable position or status.
 final class MutationHistory {

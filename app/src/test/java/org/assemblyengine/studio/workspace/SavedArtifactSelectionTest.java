@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.assemblyengine.studio.workspace.SavedArtifactSelection.PlanPresentation;
+import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.command.PlanProvenance;
 import org.junit.jupiter.api.Test;
 
 class SavedArtifactSelectionTest {

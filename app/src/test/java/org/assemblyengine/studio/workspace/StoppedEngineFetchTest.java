@@ -28,6 +28,10 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -227,7 +231,7 @@ class StoppedEngineFetchTest {
     var view = open(local);
     try {
       await(() -> uses(local, MADE_FROM));
-      var inUse = StoredInputs.list(site).newestSnapshot().orElseThrow();
+      var inUse = CommandTestHooks.newestSnapshot(StoredInputs.list(site)).orElseThrow();
       SwingUtilities.invokeAndWait(() -> view.chooseSnapshot(inUse));
       await(() ->
           preferences
@@ -353,7 +357,8 @@ class StoppedEngineFetchTest {
             "minecraft:overworld",
             "0,0,2,1");
     var entry =
-        runs.submitBatch(
+        CommandTestHooks.submitBatch(
+            runs,
             "fetchWorld",
             commands,
             new LocalCommandRuns.BatchRun() {

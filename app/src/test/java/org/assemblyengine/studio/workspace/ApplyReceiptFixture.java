@@ -8,8 +8,8 @@ import java.util.TreeMap;
 import org.assemblyengine.studio.json.Json;
 
 /// An index-only Apply receipt. Engine artifacts require sorted keys and no whitespace.
-record ApplyReceiptFixture(String id, String plan, String server) {
-  Path save(Path site) throws IOException {
+public record ApplyReceiptFixture(String id, String plan, String server) {
+  public Path save(Path site) throws IOException {
     var directory = Files.createDirectories(site.resolve("receipts").resolve(id));
     var metadata =
         Map.of(

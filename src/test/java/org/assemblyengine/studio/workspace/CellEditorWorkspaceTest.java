@@ -56,6 +56,8 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -703,7 +705,7 @@ class CellEditorWorkspaceTest {
 
   private static Surface openBlockFindings(Path site) throws Exception {
     var inputs = StoredInputs.list(BLOCK_FINDING_INPUTS);
-    var snapshot = inputs.newestSnapshot().orElseThrow().digest();
+    var snapshot = CommandTestHooks.newestSnapshot(inputs).orElseThrow().digest();
     var registry = inputs.newestRegistry().orElseThrow().digest();
     for (var file :
         List.of(

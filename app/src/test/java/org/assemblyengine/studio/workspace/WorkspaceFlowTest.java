@@ -43,6 +43,8 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -136,7 +138,7 @@ class WorkspaceFlowTest {
   private static void assertAppliedPlanOffersRollback(WorkspaceView view) throws Exception {
     // The Plan pane learns of the Apply from the same read as the toolbar, so in the turn the
     // toolbar's Apply goes, the pane's is off for that plan too.
-    var applied = PlanEvidence.applied("r-000000000001");
+    var applied = CommandTestHooks.applied("r-000000000001");
     await(() -> {
       if (primaryCount(view) != 0) return false;
       var pane = view.planPane();
@@ -779,14 +781,14 @@ class WorkspaceFlowTest {
             opened.set(target);
             return () -> {};
           }));
-      await(() -> PlanEvidence.NO_CELLS.equals(find(view, "applyPlan").getToolTipText()));
+      await(() -> CommandTestHooks.NO_CELLS.equals(find(view, "applyPlan").getToolTipText()));
       SwingUtilities.invokeAndWait(() -> {
         assertFalse(button(view, "workspaceApply").isVisible());
         assertFalse(button(view, "workspaceRender").isVisible());
         BlockedButtons.assertInert((AbstractButton) find(view, "applyPlan"));
         view.run(CommandFlow.APPLY);
         assertNull(opened.get());
-        assertEquals(PlanEvidence.NO_CELLS, view.statusBar().message());
+        assertEquals(CommandTestHooks.NO_CELLS, view.statusBar().message());
       });
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);

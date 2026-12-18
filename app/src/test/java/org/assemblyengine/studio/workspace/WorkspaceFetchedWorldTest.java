@@ -26,6 +26,9 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -89,7 +92,8 @@ class WorkspaceFetchedWorldTest {
             "minecraft:overworld",
             "0,0,2,1");
     var entry =
-        runs.submitBatch(
+        CommandTestHooks.submitBatch(
+            runs,
             "fetchWorld",
             commands,
             stored(site, commands, manifest, modifiedSeconds),
@@ -154,7 +158,7 @@ class WorkspaceFetchedWorldTest {
     var view = open(local);
     try {
       await(() -> first.equals(onEventThread(() -> gate(local.lsp()).snapshot())));
-      var inUse = StoredInputs.list(site).newestSnapshot().orElseThrow();
+      var inUse = CommandTestHooks.newestSnapshot(StoredInputs.list(site)).orElseThrow();
       assertEquals(first, inUse.digest());
 
       SwingUtilities.invokeAndWait(() -> view.chooseSnapshot(inUse));
@@ -206,7 +210,8 @@ class WorkspaceFetchedWorldTest {
               "minecraft:overworld",
               "0,0,2,1");
       var entry =
-          runs.submitBatch(
+          CommandTestHooks.submitBatch(
+              runs,
               "fetchWorld",
               commands,
               new LocalCommandRuns.BatchRun() {
@@ -231,7 +236,7 @@ class WorkspaceFetchedWorldTest {
       assertEquals(
           "The world snapshot fetch stopped with an error before it started. Nothing was fetched."
               + " Open Details for its exit code and error output.",
-          LocalCommandPanel.friendlyResult("fetchWorld", entry, digest -> false));
+          CommandTestHooks.friendlyResult("fetchWorld", entry, digest -> false));
 
       // A later fetch is followed, and by then the stopped one would have been too.
       var later = "b".repeat(64);
@@ -285,7 +290,8 @@ class WorkspaceFetchedWorldTest {
               "minecraft:overworld",
               "0,0,2,1");
       var entry =
-          runs.submitBatch(
+          CommandTestHooks.submitBatch(
+              runs,
               "fetchWorld",
               commands,
               new LocalCommandRuns.BatchRun() {
@@ -311,14 +317,14 @@ class WorkspaceFetchedWorldTest {
       assertEquals(
           "The block list fetch stopped with an error before it started. The world snapshot was"
               + " saved. Open Details for its exit code and error output.",
-          LocalCommandPanel.friendlyResult("fetchWorld", entry, digest -> false));
+          CommandTestHooks.friendlyResult("fetchWorld", entry, digest -> false));
 
       await(() -> fetched.equals(onEventThread(() -> gate(local.lsp()).snapshot())));
       assertEquals(
           "The block list fetch stopped with an error before it started. The world snapshot was"
               + " saved and the site uses it. Open Details for its exit code and error output.",
           onEventThread(
-              () -> LocalCommandPanel.friendlyResult("fetchWorld", entry, view::usesSnapshot)));
+              () -> CommandTestHooks.friendlyResult("fetchWorld", entry, view::usesSnapshot)));
       assertFalse(onEventThread(() -> view.usesSnapshot(first)));
       assertEquals(
           blockList,

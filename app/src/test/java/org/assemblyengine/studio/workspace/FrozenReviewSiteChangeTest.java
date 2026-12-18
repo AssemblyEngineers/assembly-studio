@@ -36,6 +36,7 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.editor.RestoredFiles;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.BeforeEach;
@@ -101,7 +102,8 @@ class FrozenReviewSiteChangeTest {
   private MutationPanel form(MutationPanel.Capture capture, WorkspaceView view) throws Exception {
     var exe = Files.writeString(temp.resolve("exe"), "#!/bin/sh\nexit 1\n");
     assertTrue(exe.toFile().setExecutable(true));
-    var defaults = CommandDefaults.load(site, preferences, null, null, null, SiteState.empty());
+    var defaults =
+        CommandTestHooks.loadDefaults(site, preferences, null, null, null, SiteState.empty());
     var panel = new AtomicReference<MutationPanel>();
     SwingUtilities.invokeAndWait(() -> {
       panel.set(

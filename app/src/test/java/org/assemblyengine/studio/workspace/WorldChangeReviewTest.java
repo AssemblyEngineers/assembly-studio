@@ -18,6 +18,11 @@ import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandFixture;
+import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.command.CommandTarget;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -72,7 +77,7 @@ class WorldChangeReviewTest {
             new MutationPanel(
                 site, null, runs, MutationReview.Mode.APPLY, engines, MutationReview::capture);
         var reads =
-            new CommandFormReads(
+            CommandTestHooks.formReads(
                 forms -> () -> CommandFixture.recorded(site, Map.of()), (failure, retry) -> {});
         var slots = new FormSlots(reads, new StatusBar(), (form, id, result) -> null, id -> {});
         var review = new WorldChangeReview(slots, site, null, runs, engines, null, connected -> {});

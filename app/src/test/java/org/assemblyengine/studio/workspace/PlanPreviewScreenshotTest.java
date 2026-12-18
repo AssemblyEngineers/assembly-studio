@@ -28,6 +28,8 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.TestScene;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.PlanProvenance;
 import org.junit.jupiter.api.Test;
 
 class PlanPreviewScreenshotTest {

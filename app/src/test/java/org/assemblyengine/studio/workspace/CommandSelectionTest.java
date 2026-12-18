@@ -1,9 +1,9 @@
 package org.assemblyengine.studio.workspace;
 
-import static org.assemblyengine.studio.workspace.CommandRunTestSignals.awaitCompletion;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitEnabled;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.command.CommandRunTestSignals.awaitCompletion;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -49,6 +49,13 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandFixture;
+import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.command.CommandTarget;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -82,7 +89,7 @@ class CommandSelectionTest {
     engines = WorkspaceEngine.fixed(new Engine(executable));
   }
 
-  private static final class CountingRun implements ReceiptNotePanel.Run, ApplyDryRunPanel.Run {
+  private static final class CountingRun implements CommandTestHooks.NoteRun, ApplyDryRunPanel.Run {
     private final AtomicInteger calls = new AtomicInteger();
 
     @Override
@@ -113,11 +120,11 @@ class CommandSelectionTest {
         onEdt(() -> {
           LocalCommandPanel commands =
               form == CommandForm.NOTE
-                  ? new ReceiptNotePanel(site, () -> adapter, () -> {})
+                  ? CommandTestHooks.notePanel(site, () -> adapter, () -> {})
                   : new ApplyDryRunPanel(site, () -> adapter, () -> {}, 6000);
           LocalCommandPanel.withOwner(commands, owner);
           LocalCommandPanel.withEngine(commands, engines);
-          commands.applySelection(selection);
+          CommandTestHooks.applySelection(commands, selection);
           if (form == CommandForm.NOTE) {
             named(commands, "receiptNoteRememberBy", JCheckBox.class).setSelected(false);
             named(commands, "receiptNoteAvailableRenders", JList.class).setSelectedIndex(0);
@@ -193,7 +200,9 @@ class CommandSelectionTest {
     saveReceipt(RECEIPT);
     saveReceipt(OTHER_RECEIPT);
     var defaults = defaults().build();
-    var selection = CommandForm.CHECK.readTarget(new CommandTarget(site, RECEIPT, null), defaults);
+    var selection =
+        CommandTestHooks.readTarget(
+            CommandForm.CHECK, new CommandTarget(site, RECEIPT, null), defaults);
     assertNull(selection.refusal());
     var calls = new AtomicInteger();
     var launched = new AtomicReference<Invocation>();
@@ -251,7 +260,7 @@ class CommandSelectionTest {
       assertEquals(OTHER_RECEIPT, entry.invocation.arguments().get(2));
       assertEquals(0, calls.get(), entry.resultText());
       assertTrue(
-          entry.resultText().contains(ReceiptEligibility.CHECK_ROLLED_BACK), entry.resultText());
+          entry.resultText().contains(CommandTestHooks.CHECK_ROLLED_BACK), entry.resultText());
     } finally {
       SwingUtilities.invokeAndWait(panel::close);
     }
@@ -276,7 +285,7 @@ class CommandSelectionTest {
               new CheckEvidencePanel(site, () -> changingCheck(reversed, receipts), () -> {});
           LocalCommandPanel.withEngine(check, WorkspaceEngine.fixed(new Engine(ae)));
           LocalCommandPanel.withOwner(check, owner);
-          return LocalCommandPanel.withSelection(check, selection);
+          return CommandTestHooks.withSelection(check, selection);
         });
     try {
       SwingUtilities.invokeAndWait(() -> button(panel, "checkEvidenceRun").doClick(0));
@@ -409,7 +418,7 @@ class CommandSelectionTest {
             CommandSelectionTest::unexpectedRender);
     LocalCommandPanel.withOwner(panel, owner);
     LocalCommandPanel.withEngine(panel, engines);
-    return LocalCommandPanel.withSelection(panel, selection);
+    return CommandTestHooks.withSelection(panel, selection);
   }
 
   private static LocalCommandRuns.BatchRun unexpectedRender(List<Invocation> commands) {
@@ -456,7 +465,7 @@ class CommandSelectionTest {
             () -> {});
     LocalCommandPanel.withOwner(panel, owner);
     LocalCommandPanel.withEngine(panel, engines);
-    return LocalCommandPanel.withSelection(panel, selection);
+    return CommandTestHooks.withSelection(panel, selection);
   }
 
   private CommandFixture defaults() {
@@ -480,7 +489,8 @@ class CommandSelectionTest {
         form.usesPlan()
             ? PlanInspection.inspect(site, id).version()
             : ReceiptInspection.inspect(site, id).version();
-    var selection = form.readTarget(new CommandTarget(site, id, version), defaults);
+    var selection =
+        CommandTestHooks.readTarget(form, new CommandTarget(site, id, version), defaults);
     assertNull(selection.refusal());
     return selection;
   }

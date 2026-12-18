@@ -20,6 +20,13 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.command.LatestRead;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
 
 final class PlanGenerationPanel extends LocalCommandPanel {
   private static final String CREATE_PLAN_INTRO =
@@ -314,7 +321,7 @@ final class PlanGenerationPanel extends LocalCommandPanel {
   }
 
   @Override
-  void close() {
+  public void close() {
     reuse.close();
     super.close();
   }

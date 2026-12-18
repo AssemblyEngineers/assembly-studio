@@ -20,11 +20,14 @@ import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.lifecycle.SaveQueue;
 import org.assemblyengine.studio.serve.SceneClient;
-import org.assemblyengine.studio.workspace.ArchiveSelection.BlockListGame;
-import org.assemblyengine.studio.workspace.ArchiveSelection.Checked;
-import org.assemblyengine.studio.workspace.ArchiveSelection.Decision;
-import org.assemblyengine.studio.workspace.ArchiveSelection.Eligibility;
-import org.assemblyengine.studio.workspace.ArchiveSelection.Surface;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection.BlockListGame;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection.Checked;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection.Decision;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection.Eligibility;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection.Surface;
+import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
+import org.assemblyengine.studio.workspace.command.GameAssets;
 
 /// Owns one site's archive choice on the event thread. A choice can be recorded before it can enter
 /// a scene. Only the current check can publish a validated path, even if a superseded filesystem

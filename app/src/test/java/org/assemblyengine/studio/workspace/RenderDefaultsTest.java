@@ -39,6 +39,15 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection;
+import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
+import org.assemblyengine.studio.workspace.command.CommandConfirmation;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandFixture;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.FileBrowser;
+import org.assemblyengine.studio.workspace.command.GameAssets;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -162,11 +171,11 @@ class RenderDefaultsTest {
   void archiveApprovalUpdatesTheReviewedCommandAndCancelLeavesTheChoiceAlone() throws Exception {
     Files.createDirectories(site.resolve(".ae/plans").resolve(PLAN));
     var preferences = new StudioPreferences(machine.resolve("preferences.properties"));
-    var initial = CommandDefaults.load(site, preferences, null, null, null, null);
+    var initial = CommandTestHooks.loadDefaults(site, preferences, null, null, null, null);
     var first = archive("First pack");
     var second = archive("Second pack");
     initial.files().archives().save(second);
-    var later = CommandDefaults.load(site, preferences, null, null, null, null);
+    var later = CommandTestHooks.loadDefaults(site, preferences, null, null, null, null);
     var choices =
         new ArrayDeque<>(List.of(Optional.of(first), Optional.<Path>empty(), Optional.of(second)));
     var folders = new ArrayList<Path>();

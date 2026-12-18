@@ -21,6 +21,7 @@ import org.assemblyengine.studio.serve.RollbackComparison;
 import org.assemblyengine.studio.serve.RollbackComparison.Query;
 import org.assemblyengine.studio.serve.RollbackComparison.Receipt;
 import org.assemblyengine.studio.serve.RollbackComparison.Unavailable;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
 
 /// Advances the reviewed reads, then checks Apply receipts or compares a completed rollback against
 /// the saved snapshot. Once both reads finish, retries use those same saved inputs.

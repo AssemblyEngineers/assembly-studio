@@ -49,6 +49,7 @@ import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.VertexLayout;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
+import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;

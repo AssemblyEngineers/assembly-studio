@@ -18,6 +18,8 @@ import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 
@@ -175,7 +177,7 @@ class WorkspaceEngineIssuesTest {
   }
 
   private static StoredInputs.Stored snapshot(String hex) {
-    return new StoredInputs.Stored(hex.repeat(64), "manifest", Instant.EPOCH);
+    return CommandTestHooks.stored(hex.repeat(64), "manifest", Instant.EPOCH);
   }
 
   private static ServeRefusal refusal(String input) {

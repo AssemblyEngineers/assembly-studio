@@ -14,6 +14,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.junit.jupiter.api.Test;
 
 class AllFindingsNavigationTest {

@@ -7,6 +7,11 @@ import org.assemblyengine.studio.artifacts.PlanDesignInputs;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.command.CommandTarget;
+import org.assemblyengine.studio.workspace.command.PlanConfirmations;
+import org.assemblyengine.studio.workspace.command.PlanDesignMatches;
+import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
 
 /// Initial options come from the inspected origin. Each saved choice binds to its own confirmed
 /// generation, and the origin remains the target of any reviewed compile.

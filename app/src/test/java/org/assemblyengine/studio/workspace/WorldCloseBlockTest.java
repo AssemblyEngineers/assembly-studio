@@ -13,6 +13,7 @@ import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.junit.jupiter.api.Test;
 
 /// A site that can't close says what holds it and offers the way to that command.

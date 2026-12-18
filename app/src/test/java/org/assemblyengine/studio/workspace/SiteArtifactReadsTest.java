@@ -16,6 +16,9 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -119,7 +122,7 @@ class SiteArtifactReadsTest {
     var ready = new LinkedBlockingQueue<Runnable>();
     String selector = "0123456789abcdef".repeat(4);
     SwingUtilities.invokeAndWait(() -> {
-      reads.tickDeliveryForTest(ready::add);
+      CommandTestHooks.tickDelivery(reads, ready::add);
       reads.snapshotTick(selector, (id, facts) -> show("old tick"));
     });
     var late = ready.poll(10, TimeUnit.SECONDS);

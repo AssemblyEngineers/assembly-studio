@@ -34,6 +34,10 @@ import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.VertexLayout;
+import org.assemblyengine.studio.workspace.command.CommandFixture;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.FileBrowser;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -105,7 +109,7 @@ class SceneArchiveIntegrationTest {
       var cleared = awaitWorld(view, false);
       assertTrue(textured.isClosed());
       assertReviewedArchive(panel, archive);
-      assertEquals("", CommandDefaults.LocalFiles.read(root, preferences).archive());
+      assertEquals("", CommandTestHooks.localFiles(root, preferences).archive());
       SwingUtilities.invokeAndWait(() -> button(panel, "renderAllAssetsChoose").doClick(0));
 
       var updated = awaitWorld(view, true);
@@ -117,7 +121,7 @@ class SceneArchiveIntegrationTest {
         assertFalse(view.localScene().offeringAssets());
       });
       assertEquals(
-          replacement.toString(), CommandDefaults.LocalFiles.read(root, preferences).archive());
+          replacement.toString(), CommandTestHooks.localFiles(root, preferences).archive());
       assertFalse(Files.exists(root.resolve("asset-archives")));
     } finally {
       SwingUtilities.invokeAndWait(panel::close);

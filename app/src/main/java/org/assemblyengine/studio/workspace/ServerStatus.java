@@ -30,6 +30,7 @@ import org.assemblyengine.studio.ui.Progress;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
 
 /// An engine summary at the end of the status bar. Only states needing attention take a label.
 final class ServerStatus {

@@ -32,6 +32,10 @@ import org.assemblyengine.studio.cli.RenderGeneration;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.workspace.command.CommandFixture;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -246,7 +250,8 @@ class StoppedCommandStatusTest {
       String expected)
       throws Exception {
     var entry =
-        runs.submitBatch(
+        CommandTestHooks.submitBatch(
+            runs,
             operation,
             invocations,
             new LocalCommandRuns.BatchRun() {
@@ -275,7 +280,7 @@ class StoppedCommandStatusTest {
     waitFor(() -> !entry.running());
     assertFalse(entry.succeeded(), operation);
     assertEquals(
-        expected, LocalCommandPanel.friendlyResult(operation, entry, digest -> false), operation);
+        expected, CommandTestHooks.friendlyResult(operation, entry, digest -> false), operation);
     var report =
         entry.report() != null
             ? entry.report()

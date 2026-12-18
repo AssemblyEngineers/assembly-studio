@@ -67,6 +67,16 @@ import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.view3d.TestScene;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.command.ArtifactDate;
+import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.command.CommandFlowFacts;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
+import org.assemblyengine.studio.workspace.command.PlanEvidence;
+import org.assemblyengine.studio.workspace.command.PlanHistory;
+import org.assemblyengine.studio.workspace.command.PlanOutOfDate;
+import org.assemblyengine.studio.workspace.command.SnapshotAge;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -900,11 +910,11 @@ class PlanPaneTest {
       var made = Instant.now().minus(2, ChronoUnit.HOURS);
       var used = made.plus(9, ChronoUnit.MINUTES);
       String text =
-          SnapshotAge.planLine(
+          CommandTestHooks.planLine(
               new CommandFlow.Inputs("a".repeat(64), null),
-              new StoredInputs.Stored("a".repeat(64), "manifest", made),
+              CommandTestHooks.stored("a".repeat(64), "manifest", made),
               new CommandFlow.Inputs("b".repeat(64), null),
-              new StoredInputs.Stored("b".repeat(64), "manifest", used));
+              CommandTestHooks.stored("b".repeat(64), "manifest", used));
       assertTrue(text.endsWith("Create a new plan to compare the design with it."), text);
       var ran = new ArrayList<String>();
       var refusal = new String[1];
@@ -977,11 +987,11 @@ class PlanPaneTest {
       var made = Instant.now().minus(2, ChronoUnit.HOURS);
       var used = made.plus(9, ChronoUnit.MINUTES);
       String text =
-          SnapshotAge.planLine(
+          CommandTestHooks.planLine(
                   new CommandFlow.Inputs("a".repeat(64), null),
-                  new StoredInputs.Stored("a".repeat(64), "manifest", made),
+                  CommandTestHooks.stored("a".repeat(64), "manifest", made),
                   new CommandFlow.Inputs("b".repeat(64), null),
-                  new StoredInputs.Stored("b".repeat(64), "manifest", used))
+                  CommandTestHooks.stored("b".repeat(64), "manifest", used))
               + " "
               + PlanSource.PLAN_NEEDS_ENGINE;
       var ran = new ArrayList<String>();
@@ -1051,15 +1061,15 @@ class PlanPaneTest {
       var again =
           new SiteState.Planned(
               PLAN, "f".repeat(64), confirmedAt.toEpochMilli(), "b".repeat(64), null);
-      String confirmation = SnapshotAge.confirmation(plan, again, used);
+      String confirmation = CommandTestHooks.snapshotConfirmation(plan, again, used);
       String text =
           SnapshotAge.planLine(
-              new StoredInputs.Stored("a".repeat(64), "manifest", made),
+              CommandTestHooks.stored("a".repeat(64), "manifest", made),
               confirmation,
               CommandFlowFacts.lastMadeFrom(plan, again),
-              new StoredInputs.Stored("b".repeat(64), "manifest", confirmedAt),
+              CommandTestHooks.stored("b".repeat(64), "manifest", confirmedAt),
               used,
-              new StoredInputs.Stored("b".repeat(64), "manifest", confirmedAt),
+              CommandTestHooks.stored("b".repeat(64), "manifest", confirmedAt),
               null);
       assertEquals(
           "World snapshot file modified "
@@ -1190,7 +1200,7 @@ class PlanPaneTest {
       var when = Instant.parse("2026-12-09T23:23:00Z");
       var catalogue = catalogueWithRollback(new SiteArtifacts.Plan(PLAN, when, false, true));
       var seenAt = when.plusSeconds(90);
-      var seen = Map.of("r-000000000002", new ArtifactDate(seenAt, "Seen by Studio"));
+      var seen = Map.of("r-000000000002", CommandTestHooks.artifactDate(seenAt, "Seen by Studio"));
       var rollback = PlanHistory.rollbackOf(catalogue, PLAN);
       var sentence = PlanList.rolledBack(rollback, seen);
       assertEquals(
@@ -1668,7 +1678,8 @@ class PlanPaneTest {
             RenderGeneration.invocation(
                 site.resolve("ae"), site, PLAN, "assets.zip", "top", "change"));
     var run =
-        owner.submitBatch(
+        CommandTestHooks.submitBatch(
+            owner,
             "renderAll",
             commands,
             new LocalCommandRuns.BatchRun() {

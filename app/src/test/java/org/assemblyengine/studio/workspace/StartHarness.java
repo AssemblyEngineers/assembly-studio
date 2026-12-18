@@ -33,6 +33,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.command.FileBrowser;
 
 /// The way from a server to a site with its machine in a temporary folder: a stand-in `ae`, a
 /// configuration folder of its own, an editor that confirms or declines the change to

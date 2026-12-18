@@ -51,6 +51,10 @@ import org.assemblyengine.studio.api.Contributions.SolveStatus;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Dates;
+import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.command.CommandFlowTest;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.junit.jupiter.api.Test;
 
 class WorkspaceToolbarTest {
@@ -679,8 +683,8 @@ class WorkspaceToolbarTest {
   void savedSnapshotsDoNotBecomeActiveUntilTheEngineAcceptsOne() throws Exception {
     var date = CommandFlowTest.SNAPSHOT.modified();
     var prefix = "91a803b2ac7e";
-    var saved = new StoredInputs.Stored(prefix + "f".repeat(52), "manifest", date);
-    var other = new StoredInputs.Stored(prefix + "1".repeat(52), "manifest", date);
+    var saved = CommandTestHooks.stored(prefix + "f".repeat(52), "manifest", date);
+    var other = CommandTestHooks.stored(prefix + "1".repeat(52), "manifest", date);
     var files = List.of(saved, other);
     var unavailable = "Start the engine to choose saved files.";
     for (var theme : Theme.values()) {

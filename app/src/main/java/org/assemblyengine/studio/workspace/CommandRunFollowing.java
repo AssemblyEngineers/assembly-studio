@@ -7,6 +7,7 @@ import java.util.Set;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.RenderBatch;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 
 /// Follows the site's local commands and world changes as they start, report and end, and tells the
 /// window what each change means for it.

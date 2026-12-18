@@ -29,6 +29,10 @@ import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.command.CommandRunTestSignals;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.editor.FormatSession;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.junit.jupiter.api.Test;
@@ -150,7 +154,7 @@ class LocalCommandRunsTest {
     assertTrue(run.running());
     var deadlineObserved = new CountDownLatch(1);
     run.subscribe(() -> {
-      if (run.deadlineReached()) deadlineObserved.countDown();
+      if (CommandTestHooks.deadlineReached(run)) deadlineObserved.countDown();
     });
     run.cancel(true);
     assertTrue(deadlineObserved.await(5, TimeUnit.SECONDS));
@@ -166,7 +170,7 @@ class LocalCommandRunsTest {
   @Test
   void boundsFinishedHistoryByCountAndTextAndRetainsExceptions() throws Exception {
     var owner =
-        new LocalCommandRuns(
+        CommandTestHooks.runs(
             new SiteCommandOwnership(path -> path.toAbsolutePath().normalize()), 2, 100);
     var first = owner.submit("format", invocation("/a"), command("1234"), 10000);
     awaitDone(first);
@@ -177,7 +181,7 @@ class LocalCommandRunsTest {
     awaitHistory(owner, 2);
     assertEquals(List.of(second, third), owner.history(Path.of("/a"), "format"));
     var budgetOwner =
-        new LocalCommandRuns(
+        CommandTestHooks.runs(
             new SiteCommandOwnership(path -> path.toAbsolutePath().normalize()), 100, 8);
     var budgetFirst = budgetOwner.submit("format", invocation("/a"), command("1234"), 10000);
     awaitDone(budgetFirst);
@@ -233,14 +237,14 @@ class LocalCommandRunsTest {
     var first = owner.submit("format", invocation("/site0"), command, 10000);
     assertTrue(entered.await(5, TimeUnit.SECONDS));
     try {
-      for (int i = 1; i < LocalCommandRuns.ACTIVE_LIMIT; i++)
+      for (int i = 1; i < CommandTestHooks.ACTIVE_LIMIT; i++)
         owner.submit("format", invocation("/site" + i), command, 10000);
       assertThrows(
           IllegalStateException.class,
           () -> owner.submit("format", invocation("/overflow"), command, 10000));
       first.cancel(true);
       assertTrue(cancellation.await(5, TimeUnit.SECONDS));
-      assertTrue(first.deadlineReached());
+      assertTrue(CommandTestHooks.deadlineReached(first));
       assertTrue(first.running());
     } finally {
       release.countDown();
@@ -290,7 +294,7 @@ class LocalCommandRunsTest {
   @Test
   void unconfirmedTerminationRetainsAdmissionQuitBarrierAndHistory() throws Exception {
     var owner =
-        new LocalCommandRuns(
+        CommandTestHooks.runs(
             new SiteCommandOwnership(path -> path.toAbsolutePath().normalize()), 1, 1);
     var uncertain =
         owner.submit(
@@ -449,7 +453,8 @@ class LocalCommandRunsTest {
     var editorUpdate = new CompletableFuture<CommandReport>();
     try (var process = new LateProcess(false)) {
       var run =
-          local.submitReserved(
+          CommandTestHooks.submitReserved(
+              local,
               "formatRewrite",
               invocation(site.toString()),
               command(process),
@@ -517,7 +522,7 @@ class LocalCommandRunsTest {
   @Test
   void evictionNotifiesOutsideOwnerLockAndUnsubscribeStopsNotifications() throws Exception {
     var owner =
-        new LocalCommandRuns(
+        CommandTestHooks.runs(
             new SiteCommandOwnership(path -> path.toAbsolutePath().normalize()), 1, 100);
     var notified = new CountDownLatch(1);
     var callbackFinished = new CountDownLatch(1);
@@ -539,15 +544,15 @@ class LocalCommandRunsTest {
           }
         };
     awaitDone(owner.submit("format", invocation("/a"), command("first"), 10000));
-    owner.subscribeHistory(listener);
+    CommandTestHooks.subscribeHistory(owner, listener);
     awaitDone(owner.submit("format", invocation("/b"), command("second"), 10000));
     assertTrue(callbackFinished.await(5, TimeUnit.SECONDS));
     assertTrue(outsideLock.get());
-    owner.unsubscribeHistory(listener);
+    CommandTestHooks.unsubscribeHistory(owner, listener);
     var later = new CountDownLatch(1);
     Runnable removed = later::countDown;
-    owner.subscribeHistory(removed);
-    owner.unsubscribeHistory(removed);
+    CommandTestHooks.subscribeHistory(owner, removed);
+    CommandTestHooks.unsubscribeHistory(owner, removed);
     awaitDone(owner.submit("format", invocation("/c"), command("third"), 10000));
     assertFalse(later.await(100, TimeUnit.MILLISECONDS));
   }
@@ -561,7 +566,8 @@ class LocalCommandRunsTest {
     var entered = new CountDownLatch(1);
     var reconciled = new java.util.concurrent.CompletableFuture<CommandReport>();
     var run =
-        owner.submitReserved(
+        CommandTestHooks.submitReserved(
+            owner,
             "rewrite",
             invocation("/site"),
             command("original"),
@@ -575,7 +581,7 @@ class LocalCommandRunsTest {
             });
     assertTrue(entered.await(5, TimeUnit.SECONDS));
     assertTrue(run.running());
-    assertTrue(run.reconciling());
+    assertTrue(CommandTestHooks.reconciling(run));
     assertTrue(ownership.owns(lease, site));
     assertNull(ownership.acquire(site));
     assertFalse(owner.prepareQuit());
@@ -587,7 +593,7 @@ class LocalCommandRunsTest {
     assertNull(ownership.acquire(site));
     reconciled.complete(new CommandReport("Editors reconciled", "original", ""));
     awaitDone(run);
-    assertFalse(run.reconciling());
+    assertFalse(CommandTestHooks.reconciling(run));
     assertEquals("Editors reconciled", run.report().summary());
     assertFalse(run.releaseBlocked());
     assertFalse(ownership.owns(lease, site));
@@ -601,7 +607,8 @@ class LocalCommandRunsTest {
     var site = Path.of("/site");
     var lease = ownership.acquire(site);
     var run =
-        owner.submitReserved(
+        CommandTestHooks.submitReserved(
+            owner,
             "rewrite",
             invocation("/site"),
             command("original"),
@@ -616,7 +623,7 @@ class LocalCommandRunsTest {
     awaitDone(run);
     assertTrue(run.releaseBlocked());
     assertTrue(run.report().summary().contains("editors could not be updated"));
-    assertTrue(run.reconciliationBlocked());
+    assertTrue(CommandTestHooks.reconciliationBlocked(run));
     assertEquals(
         org.assemblyengine.studio.cli.ProcessRunner.Lifecycle.notLaunched(),
         run.report().lifecycle());
@@ -635,7 +642,8 @@ class LocalCommandRunsTest {
     var entered = new CountDownLatch(1);
     var completed = new java.util.concurrent.CompletableFuture<CommandReport>();
     var first =
-        owner.submitReserved(
+        CommandTestHooks.submitReserved(
+            owner,
             "rewrite",
             invocation("/alias-one"),
             command("original"),
@@ -650,7 +658,8 @@ class LocalCommandRunsTest {
     assertThrows(
         IllegalArgumentException.class,
         () ->
-            owner.submitReserved(
+            CommandTestHooks.submitReserved(
+                owner,
                 "rewrite",
                 invocation("/alias-two"),
                 command("second"),
@@ -671,7 +680,8 @@ class LocalCommandRunsTest {
     var owner = new LocalCommandRuns(ownership);
     var lease = ownership.acquire(site);
     var run =
-        owner.submitReserved(
+        CommandTestHooks.submitReserved(
+            owner,
             "rewrite",
             invocation("/site"),
             command("original"),
@@ -697,7 +707,8 @@ class LocalCommandRunsTest {
     assertThrows(
         IllegalArgumentException.class,
         () ->
-            owner.submitReserved(
+            CommandTestHooks.submitReserved(
+                owner,
                 "rewrite",
                 invocation("/site"),
                 command(""),
@@ -710,7 +721,8 @@ class LocalCommandRunsTest {
     assertThrows(
         IllegalArgumentException.class,
         () ->
-            owner.submitReserved(
+            CommandTestHooks.submitReserved(
+                owner,
                 "rewrite",
                 invocation("/site"),
                 command(""),

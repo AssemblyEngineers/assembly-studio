@@ -5,6 +5,9 @@ import java.util.List;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.workspace.command.PlanConfirmations;
+import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
+import org.assemblyengine.studio.workspace.command.SiteFileMonitor;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
 

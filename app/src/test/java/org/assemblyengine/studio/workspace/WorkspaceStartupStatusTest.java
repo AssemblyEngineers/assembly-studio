@@ -31,6 +31,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -219,7 +220,7 @@ class WorkspaceStartupStatusTest {
       var laterReply =
           onEventThread(() -> {
             foreground.pause();
-            view.chooseSnapshot(new StoredInputs.Stored("e".repeat(64), "snapshot", Instant.EPOCH));
+            view.chooseSnapshot(CommandTestHooks.stored("e".repeat(64), "snapshot", Instant.EPOCH));
             // The stand-in replies in request order, so the refusal has arrived once this has.
             return local.lsp().request("ae/elements", Map.of());
           });
@@ -262,7 +263,7 @@ class WorkspaceStartupStatusTest {
       var laterReply =
           onEventThread(() -> {
             foreground.pause();
-            view.chooseSnapshot(new StoredInputs.Stored("e".repeat(64), "snapshot", Instant.EPOCH));
+            view.chooseSnapshot(CommandTestHooks.stored("e".repeat(64), "snapshot", Instant.EPOCH));
             // The stand-in replies in request order. This reply fences the refusal, while the
             // foreground queue keeps LanguageStartup from delivering it to the toolbar.
             return local.lsp().request("ae/elements", Map.of());
@@ -281,7 +282,7 @@ class WorkspaceStartupStatusTest {
             view.unavailableReason("language.problem-details"),
             "The replaced connection's refusal must not become the Engine problem");
         assertFalse(view.statusBar().hasAction("language.problem-details"));
-        view.chooseSnapshot(new StoredInputs.Stored(later, "snapshot", Instant.EPOCH));
+        view.chooseSnapshot(CommandTestHooks.stored(later, "snapshot", Instant.EPOCH));
       });
       await(() ->
           preferences.siteContext(site).map(input -> later.equals(input.snapshot())).orElse(false));

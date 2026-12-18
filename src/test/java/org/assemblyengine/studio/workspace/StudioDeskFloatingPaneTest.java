@@ -43,6 +43,8 @@ import org.assemblyengine.studio.lsp.LanguageContext.Change;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.FocusReturn;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.dock.DockActions;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.junit.jupiter.api.AfterEach;
@@ -300,7 +302,7 @@ class StudioDeskFloatingPaneTest {
     var inputs = StoredInputs.list(site);
     engine
         .setContext(
-            Change.select(inputs.newestSnapshot().orElseThrow().digest()),
+            Change.select(CommandTestHooks.newestSnapshot(inputs).orElseThrow().digest()),
             Change.select(inputs.newestRegistry().orElseThrow().digest()))
         .get(15, TimeUnit.SECONDS);
     SwingUtilities.invokeAndWait(() -> {

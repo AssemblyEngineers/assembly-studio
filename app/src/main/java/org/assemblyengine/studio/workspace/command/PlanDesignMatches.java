@@ -1,0 +1,150 @@
+package org.assemblyengine.studio.workspace.command;
+
+import java.io.IOException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.assemblyengine.studio.artifacts.PlanDesignInputs;
+import org.assemblyengine.studio.artifacts.SiteArtifacts;
+import org.assemblyengine.studio.settings.SiteState;
+
+/// One background read supplies all design match decisions for an artifact refresh.
+public record PlanDesignMatches(
+    SiteArtifacts.Plan preferred, Map<String, PlanDesignMatch> matches) {
+  public static boolean matchesBytes(
+      Path site, List<Path> designs, PlanDesignInputs manifest, String fingerprint)
+      throws IOException {
+    var source = DesignFingerprint.source(site, designs);
+    return fingerprint.equals(DesignFingerprint.read(site, source, manifest));
+  }
+
+  static PlanDesignMatches read(
+      Path site, List<Path> designs, List<SiteArtifacts.Plan> plans, SiteState.Planned saved) {
+    if (plans.isEmpty()) return new PlanDesignMatches(null, Map.of());
+    var disk = new Comparison(site, designs);
+    var confirmed =
+        plans.stream()
+            .filter(plan -> saved != null && saved.planId().equals(plan.id()))
+            .findFirst()
+            .orElse(null);
+    var confirmation = disk.confirmed(confirmed, CommandFlowFacts.confirmation(confirmed, saved));
+    var preferred = confirmation != null && confirmation.confirmed() ? confirmed : plans.getFirst();
+    var matches = new HashMap<String, PlanDesignMatch>();
+    for (var plan : plans) {
+      var match =
+          plan == confirmed
+              ? confirmation
+              : disk.confirmed(plan, CommandFlowFacts.confirmation(plan, saved));
+      matches.put(plan.id(), match == null ? disk.compare(plan, preferred, confirmation) : match);
+    }
+    return new PlanDesignMatches(preferred, Map.copyOf(matches));
+  }
+
+  private static final class Comparison {
+    private final Path site;
+    private final List<Path> designs;
+    private final Optional<Instant> sourceTime;
+    private final Map<String, Optional<Instant>> dataTimes = new HashMap<>();
+    // Every exact confirmation in this read shares one design fingerprint. Identical dependency
+    // lists need one comparison, even when their manifests describe different stages.
+    private final Map<List<String>, PlanDesignMatch> exact = new HashMap<>();
+
+    Comparison(Path site, List<Path> designs) {
+      this.site = site;
+      this.designs = designs;
+      sourceTime = sourceTime(site, designs);
+    }
+
+    private static Optional<Instant> sourceTime(Path site, List<Path> designs) {
+      try {
+        return Optional.of(DesignFingerprint.sourceTime(site, designs));
+      } catch (IOException | SecurityException unreadable) {
+        return Optional.empty();
+      }
+    }
+
+    /// The caller has already matched the generation before giving its confirmation to this read.
+    PlanDesignMatch confirmed(SiteArtifacts.Plan plan, SiteState.Planned saved) {
+      if (saved == null) return null;
+      var fingerprint = saved.designFingerprint();
+      if (fingerprint == null) return PlanDesignMatch.UNCONFIRMED;
+      if (plan.designInputs() == null) return PlanDesignMatch.UNKNOWN;
+      if (saved.manifestFingerprint() != null)
+        return exact.computeIfAbsent(
+            plan.designInputs().dataFiles(),
+            ignored -> matchBytes(plan.designInputs(), fingerprint));
+      try {
+        return legacy(plan, saved);
+      } catch (NoSuchFileException deleted) {
+        return PlanDesignMatch.CHANGED;
+      } catch (IOException | SecurityException unreadable) {
+        return PlanDesignMatch.UNREADABLE;
+      }
+    }
+
+    private PlanDesignMatch matchBytes(PlanDesignInputs manifest, String fingerprint) {
+      try {
+        return matchesBytes(site, designs, manifest, fingerprint)
+            ? PlanDesignMatch.CONFIRMED
+            : PlanDesignMatch.CHANGED;
+      } catch (NoSuchFileException deleted) {
+        return PlanDesignMatch.CHANGED;
+      } catch (IOException | SecurityException unreadable) {
+        return PlanDesignMatch.UNREADABLE;
+      }
+    }
+
+    private PlanDesignMatch legacy(SiteArtifacts.Plan plan, SiteState.Planned saved)
+        throws IOException {
+      if (!saved.designFingerprint().equals(DesignFingerprint.read(site, designs)))
+        return PlanDesignMatch.CHANGED;
+      var dated =
+          byDate(plan, Instant.ofEpochMilli(saved.createdAt()), DesignFingerprint.lockTime(site));
+      // A source-only digest must not turn date evidence for referenced data into a match.
+      return dated == PlanDesignMatch.DATES && plan.designInputs().dataFiles().isEmpty()
+          ? PlanDesignMatch.LEGACY_SOURCE
+          : dated;
+    }
+
+    PlanDesignMatch compare(
+        SiteArtifacts.Plan plan, SiteArtifacts.Plan preferred, PlanDesignMatch confirmation) {
+      if (plan.designInputs() == null) return PlanDesignMatch.UNKNOWN;
+      if (plan != preferred
+          && confirmation != null
+          && confirmation.confirmed()
+          && plan.model() != null
+          && preferred.model() != null) {
+        if (!plan.model().equals(preferred.model())) return PlanDesignMatch.CHANGED;
+        // Model equality alone cannot transfer the confirmation of another plan's data bytes.
+        if (plan.designInputs().dataFiles().isEmpty()
+            && preferred.designInputs().dataFiles().isEmpty()) return PlanDesignMatch.SAME_MODEL;
+      }
+      return sourceTime.isPresent()
+          ? byDate(plan, plan.modified(), sourceTime.orElseThrow())
+          : PlanDesignMatch.UNREADABLE;
+    }
+
+    private PlanDesignMatch byDate(SiteArtifacts.Plan plan, Instant through, Instant localTime) {
+      boolean newer = localTime.isAfter(through);
+      for (var dependency : plan.designInputs().dataFiles()) {
+        var modified = dataTimes.computeIfAbsent(dependency, this::dataTime);
+        if (modified.isEmpty()) return PlanDesignMatch.UNREADABLE;
+        newer |= modified.orElseThrow().isAfter(through);
+      }
+      return newer ? PlanDesignMatch.NEWER_FILES : PlanDesignMatch.DATES;
+    }
+
+    private Optional<Instant> dataTime(String dependency) {
+      try {
+        return Optional.of(
+            DesignFingerprint.modified(site, DesignFingerprint.dataPath(site, dependency)));
+      } catch (IOException | SecurityException unreadable) {
+        return Optional.empty();
+      }
+    }
+  }
+}

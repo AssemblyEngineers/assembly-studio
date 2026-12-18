@@ -51,6 +51,12 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Dates;
+import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
+import org.assemblyengine.studio.workspace.command.CommandConfirmation;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -127,7 +133,7 @@ class CompactCommandConfirmationTest {
     var preferences = new StudioPreferences(temporary.resolve("preferences.properties"));
     AssetArchiveStore.forSite(preferences, site, site.getFileName().toString())
         .save(temporary.resolve("Minecraft assets.zip"));
-    return CommandDefaults.load(site, preferences, null, PLAN, null, null);
+    return CommandTestHooks.loadDefaults(site, preferences, null, PLAN, null, null);
   }
 
   private WorkspaceEngine engines() {
@@ -152,12 +158,13 @@ class CompactCommandConfirmationTest {
   }
 
   private static void assertFriendlyDefaultLabels(CommandDefaults defaults) {
-    assertEquals(List.of("iso", "top"), defaults.planDetails().views().get(PLAN));
+    assertEquals(List.of("iso", "top"), CommandTestHooks.planViews(defaults).get(PLAN));
     assertTrue(defaults.labels().get(SNAPSHOT).contains("Whole site"));
     assertTrue(defaults.labels().get(SNAPSHOT).contains("17 Nov 2026"));
     assertTrue(defaults.labels().get(REGISTRY).endsWith(" · 48098cc5"));
     assertEquals(
-        "Apply recorded locally", defaults.planDetails().labels().get(PLAN).receipts().state());
+        "Apply recorded locally",
+        CommandTestHooks.planLabels(defaults).get(PLAN).receipts().state());
     assertEquals(List.of("r-000000000001"), defaults.receipts().all().ids());
     assertTrue(defaults.labels().get("r-000000000001").endsWith(" · r-1"));
     assertNotEquals(
@@ -204,7 +211,7 @@ class CompactCommandConfirmationTest {
   }
 
   private void captureReceiptNote(CommandDefaults defaults, Theme theme) {
-    var note = prepared(new ReceiptNotePanel(defaults.site(), () -> {}), defaults);
+    var note = prepared(CommandTestHooks.notePanel(defaults.site(), () -> {}), defaults);
     var by = field(note, "receiptNoteBy");
     var picker = (JComboBox<?>) named(note, "receiptNoteByPicker");
     assertTrue(picker.isEditable());
@@ -307,7 +314,7 @@ class CompactCommandConfirmationTest {
             .withPlanned(
                 new SiteState.Planned(
                     PLAN, null, SAVED.plusSeconds(60).toEpochMilli(), null, null, version));
-    var defaults = CommandDefaults.load(site, null, null, PLAN, null, state);
+    var defaults = CommandTestHooks.loadDefaults(site, null, null, PLAN, null, state);
     for (var theme : Theme.values()) {
       var render =
           onEdt(() -> {
@@ -497,7 +504,7 @@ class CompactCommandConfirmationTest {
                       },
                   () -> {}),
               defaults));
-      panel.get().attachOwner(owner);
+      CommandTestHooks.attachOwner(panel.get(), owner);
       panel.get().bindResultAction(callback::set);
       assertFalse(named(panel.get(), "planGenerationResultAction").isVisible());
       ((JButton) named(panel.get(), "planGenerationRun")).doClick();
@@ -518,7 +525,7 @@ class CompactCommandConfirmationTest {
       assertFalse(visible(named(panel.get(), "planGenerationResult"), panel.get()));
       panel.get().close();
       var reopened = prepared(new PlanGenerationPanel(defaults.site(), () -> {}), defaults);
-      reopened.attachOwner(owner);
+      CommandTestHooks.attachOwner(reopened, owner);
       assertFalse(visible(named(reopened, "planGenerationSummary"), reopened));
       assertFalse(visible(named(reopened, "planGenerationHistory"), reopened));
       ((AbstractButton) named(reopened, "planGenerationEarlierRuns")).doClick();
@@ -572,7 +579,7 @@ class CompactCommandConfirmationTest {
                         },
                     () -> closed.set(true)),
                 defaults));
-        panel.get().attachOwner(new LocalCommandRuns());
+        CommandTestHooks.attachOwner(panel.get(), new LocalCommandRuns());
         panel.get().bindResultAction(callback::set);
         ((JButton) named(panel.get(), "planGenerationRun")).doClick();
       });

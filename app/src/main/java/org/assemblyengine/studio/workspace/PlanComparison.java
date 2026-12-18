@@ -7,6 +7,7 @@ import java.util.function.BiFunction;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.workspace.command.CommandForm;
 
 /// The window comparing two saved plans, of which a site has at most one open.
 ///

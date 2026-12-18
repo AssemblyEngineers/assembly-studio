@@ -14,6 +14,8 @@ import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
 import org.assemblyengine.studio.schematic.Overlaps;
 import org.assemblyengine.studio.schematic.SchematicView;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.PlanProvenance;
 
 /// Bounded site and inspected-plan data shared by the preview modes.
 final class PreviewData {

@@ -39,6 +39,10 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.ServerChoices;
+import org.assemblyengine.studio.workspace.command.ServerInputs;
+import org.assemblyengine.studio.workspace.command.SiteServerChoice;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -500,12 +504,13 @@ class ServerConfigurationPanelTest {
     Files.writeString(file, OTHER);
     var before = SiteState.empty().withServers(file, "sandbox", null);
     var blocked = ServerChoices.initial(site, null, before);
-    assertEquals(ServerChoices.Trouble.SERVER_GONE, blocked.problem().kind());
+    assertEquals(ServerChoices.Trouble.SERVER_GONE, CommandTestHooks.problemKind(blocked));
 
     var panel = recovering(new CopyOnWriteArrayList<>());
     SwingUtilities.invokeAndWait(() ->
         panel.recover(
-            new ServerInputs.Recovery(blocked.configuration(), blocked.problem().kind()),
+            new ServerInputs.Recovery(
+                blocked.configuration(), CommandTestHooks.problemKind(blocked)),
             site,
             null));
     waitFor(() -> !taken.isEmpty());

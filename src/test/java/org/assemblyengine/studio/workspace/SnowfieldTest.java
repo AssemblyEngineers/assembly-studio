@@ -41,6 +41,11 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.command.ReceiptNotePanel;
+import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -58,7 +63,7 @@ class SnowfieldTest {
     StarterExample.create(site, region, new ServerInfo.Dimension(region.dimension(), -64, 384));
 
     var inputs = StoredInputs.list(site);
-    var snapshot = inputs.newestSnapshot().orElseThrow().digest();
+    var snapshot = CommandTestHooks.newestSnapshot(inputs).orElseThrow().digest();
     var registry = inputs.newestRegistry().orElseThrow().digest();
     var command =
         PlanGeneration.invocation(
@@ -175,7 +180,8 @@ class SnowfieldTest {
 
   private static void checkInspection(Path site, String plan, Path executable) throws Exception {
     var preferences = new StudioPreferences(site.resolve(".studio-test/preferences.properties"));
-    var defaults = CommandDefaults.load(site, preferences, null, plan, null, SiteState.empty());
+    var defaults =
+        CommandTestHooks.loadDefaults(site, preferences, null, plan, null, SiteState.empty());
     var top = ".ae/plans/" + plan + "/renders/top.change.png";
     var attempts = new AtomicInteger();
     var owner = new LocalCommandRuns();
@@ -183,7 +189,7 @@ class SnowfieldTest {
         new FutureTask<>(() -> {
           StudioTheme.install(Theme.DARK);
           var panel =
-              new ReceiptNotePanel(
+              CommandTestHooks.notePanel(
                   site,
                   () -> {
                     attempts.incrementAndGet();
@@ -199,7 +205,7 @@ class SnowfieldTest {
     SwingUtilities.invokeAndWait(dialog);
     var panel = dialog.get();
     try {
-      var renders = defaults.planDetails().renders().get(plan);
+      var renders = CommandTestHooks.savedRenders(defaults, plan);
       SwingUtilities.invokeAndWait(() -> selectTopRender(panel, renders, top));
 
       // The local file changes while the panel is open. The earlier selection is no longer proof.
@@ -226,26 +232,25 @@ class SnowfieldTest {
             StudioDeskTest.find(panel, JList.class, "receiptNoteAvailableRenders")
                 .isSelectionEmpty());
         assertFalse(Buttons.acts(run));
-        assertEquals(problem, panel.inputProblem());
+        assertEquals(problem, CommandTestHooks.inputProblem(panel));
       });
     } finally {
       SwingUtilities.invokeAndWait(panel::close);
     }
   }
 
-  private static void selectTopRender(
-      ReceiptNotePanel panel, List<SavedRender> renders, String top) {
+  private static void selectTopRender(ReceiptNotePanel panel, List<?> renders, String top) {
     JList<?> available = StudioDeskTest.find(panel, JList.class, "receiptNoteAvailableRenders");
     var run = StudioDeskTest.find(panel, JButton.class, "receiptNoteRun");
     assertNotNull(available, "The render picker should be visible.");
     assertEquals(2, available.getModel().getSize());
     assertTrue(available.isSelectionEmpty());
     assertFalse(Buttons.acts(run));
-    assertEquals("Select at least one render you inspected.", panel.inputProblem());
+    assertEquals("Select at least one render you inspected.", CommandTestHooks.inputProblem(panel));
 
     var selected =
         renders.stream()
-            .filter(render -> render.path().equals(top))
+            .filter(render -> CommandTestHooks.renderPath(render).equals(top))
             .findFirst()
             .orElseThrow(() -> new AssertionError("Missing saved render: " + top));
     int index = renders.indexOf(selected);
@@ -255,7 +260,7 @@ class SnowfieldTest {
     assertEquals(List.of(selected), available.getSelectedValuesList());
   }
 
-  private static <T> void assertRenderRow(JList<T> available, int index, SavedRender expected) {
+  private static <T> void assertRenderRow(JList<T> available, int index, Object expected) {
     var value = available.getModel().getElementAt(index);
     assertEquals(expected, value);
     var label =
@@ -264,9 +269,11 @@ class SnowfieldTest {
             available
                 .getCellRenderer()
                 .getListCellRendererComponent(available, value, index, false, false));
-    assertEquals(expected.entry().filename(), label.getText());
-    assertEquals(expected.path(), label.getToolTipText());
-    assertEquals(expected.path(), label.getAccessibleContext().getAccessibleDescription());
+    assertEquals(CommandTestHooks.renderFilename(expected), label.getText());
+    assertEquals(CommandTestHooks.renderPath(expected), label.getToolTipText());
+    assertEquals(
+        CommandTestHooks.renderPath(expected),
+        label.getAccessibleContext().getAccessibleDescription());
   }
 
   private static void awaitPreflight(LocalCommandRuns.Entry entry) throws InterruptedException {

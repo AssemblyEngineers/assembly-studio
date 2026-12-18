@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
+import org.assemblyengine.studio.workspace.command.PlanEvidence;
 
 /// Read and catalog rules for the requested plan. The workspace supplies the command target and
 /// read state, and [PlanEvidence] supplies decisions based on the plan's contents. A previous

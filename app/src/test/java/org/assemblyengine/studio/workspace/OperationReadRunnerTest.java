@@ -65,6 +65,13 @@ import org.assemblyengine.studio.workspace.OperationFollowThrough.Operation;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.Phase;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.ReadResult;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
+import org.assemblyengine.studio.workspace.command.CommandConfirmation;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
@@ -344,7 +351,7 @@ final class OperationReadRunnerTest {
       assertContext(original.lsp(), originalSnapshot, PRIOR_REGISTRY);
       assertTrue(
           preferences.siteContext(site).isEmpty(), "Startup must choose inputs without a pin");
-      var staged = StoredInputs.list(site).newestSnapshot().orElseThrow();
+      var staged = CommandTestHooks.newestSnapshot(StoredInputs.list(site)).orElseThrow();
       assertEquals(SNAPSHOT, staged.digest());
       assertTrue(Files.isRegularFile(site.resolve(".ae/snapshots/" + STAGED_TILE + ".json")));
       if (pinnedWhilePending) {
@@ -580,7 +587,7 @@ final class OperationReadRunnerTest {
           var fetch =
               new FetchWorldPanel(
                   fixture.site, preferences, () -> {}, OperationReadRunnerTest::batch);
-          fetch.remember(view.siteMemory());
+          CommandTestHooks.remember(fetch, view.siteMemory());
           LocalCommandPanel.withOwner(fetch, view.commandRuns());
           LocalCommandPanel.withEngine(fetch, view.engines());
           return LocalCommandPanel.withDefaults(fetch, choices);

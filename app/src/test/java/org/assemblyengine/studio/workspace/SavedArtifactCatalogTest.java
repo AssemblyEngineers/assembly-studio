@@ -13,6 +13,12 @@ import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.workspace.command.ArtifactDate;
+import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.PlanHistory;
+import org.assemblyengine.studio.workspace.command.PlanInputScope;
+import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
 import org.junit.jupiter.api.Test;
 
 class SavedArtifactCatalogTest {
@@ -120,7 +126,7 @@ class SavedArtifactCatalogTest {
         artifacts,
         Map.of(),
         new CommandFlow.Facts(
-            List.of(new StoredInputs.Stored(SNAPSHOT, "manifest", MODIFIED)),
+            List.of(CommandTestHooks.stored(SNAPSHOT, "manifest", MODIFIED)),
             true,
             null,
             false,

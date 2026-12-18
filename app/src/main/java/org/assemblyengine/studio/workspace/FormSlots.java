@@ -10,6 +10,11 @@ import java.util.function.Consumer;
 import javax.swing.JDialog;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.command.CommandFormReads;
+import org.assemblyengine.studio.workspace.command.CommandTarget;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 
 /// The site's open command forms, one slot for each kind, and the saved-file reads they wait on.
 ///

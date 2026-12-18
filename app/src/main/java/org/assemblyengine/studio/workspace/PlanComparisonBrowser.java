@@ -41,6 +41,9 @@ import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.command.ArtifactDate;
+import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.command.PlanPickerLabel;
 
 /// Compares two explicitly selected local plan manifests.
 final class PlanComparisonBrowser extends DialogScaffold {

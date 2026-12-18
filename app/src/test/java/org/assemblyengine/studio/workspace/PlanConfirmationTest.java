@@ -34,8 +34,13 @@ import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
-import org.assemblyengine.studio.workspace.CommandFlow.Activity;
-import org.assemblyengine.studio.workspace.CommandFlow.Design;
+import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.command.CommandFlow.Activity;
+import org.assemblyengine.studio.workspace.command.CommandFlow.Design;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
 import org.assemblyengine.studio.workspace.site.SiteDiskChange;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
@@ -142,13 +147,14 @@ class PlanConfirmationTest {
     stateStore.save(SiteState.empty().withPlanned(confirmation));
     var remembered = SiteStateStore.open(directory.resolve("preferences"), site).load().planned();
     assertEquals(confirmation, remembered);
-    var date = ArtifactDate.recorded(site, null, runs, new MutationRuns(), List.of()).get(PLAN);
+    var date =
+        CommandTestHooks.recordedDates(site, null, runs, new MutationRuns(), List.of()).get(PLAN);
     assertEquals(Instant.ofEpochMilli(confirmation.createdAt()), date.time());
-    assertTrue(date.label().startsWith("Confirmed "));
+    assertTrue(CommandTestHooks.label(date).startsWith("Confirmed "));
     Files.setLastModifiedTime(
         site.resolve("site.ae"), FileTime.from(Instant.now().plusSeconds(30)));
     var facts =
-        CommandFlowFacts.read(
+        CommandTestHooks.readFacts(
             site, List.of(Path.of("site.ae")), SiteArtifacts.read(site), remembered);
     assertEquals(PlanDesignMatch.CONFIRMED, facts.design(PLAN));
     assertEquals(
@@ -170,7 +176,7 @@ class PlanConfirmationTest {
             .next());
     Files.writeString(site.resolve("site.ae"), "site changed {}\n");
     facts =
-        CommandFlowFacts.read(
+        CommandTestHooks.readFacts(
             site, List.of(Path.of("site.ae")), SiteArtifacts.read(site), remembered);
     assertEquals(PlanDesignMatch.CHANGED, facts.design(PLAN));
     assertEquals(
@@ -193,7 +199,7 @@ class PlanConfirmationTest {
     var other = Files.createDirectories(site.resolve(".ae/plans/p-ffffffffffffffff"));
     Files.writeString(other.resolve("manifest.json"), "{}");
     var facts =
-        CommandFlowFacts.read(
+        CommandTestHooks.readFacts(
             site, List.of(Path.of("site.ae")), SiteArtifacts.read(site), entry.planConfirmation());
     assertEquals(PLAN, facts.newestPlan());
     assertEquals(PlanDesignMatch.CONFIRMED, facts.design(PLAN));
@@ -366,13 +372,13 @@ class PlanConfirmationTest {
   @Test
   void newAndRemovedDesignFilesChangeTheFingerprintButDateChangesDoNot() throws Exception {
     var site = site();
-    var original = DesignFingerprint.read(site);
+    var original = CommandTestHooks.designFingerprint(site);
     Files.setLastModifiedTime(site.resolve("site.ae"), FileTime.from(Instant.EPOCH));
-    assertEquals(original, DesignFingerprint.read(site));
+    assertEquals(original, CommandTestHooks.designFingerprint(site));
     Files.writeString(site.resolve("road.ae"), "road {}\n");
-    assertNotEquals(original, DesignFingerprint.read(site));
+    assertNotEquals(original, CommandTestHooks.designFingerprint(site));
     Files.delete(site.resolve("road.ae"));
-    assertEquals(original, DesignFingerprint.read(site));
+    assertEquals(original, CommandTestHooks.designFingerprint(site));
   }
 
   @Test
@@ -432,7 +438,7 @@ class PlanConfirmationTest {
   @Test
   void aPriorVerifiedManifestEnablesPreAndPostIdentityWithoutChangeTime() throws Exception {
     var site = site();
-    var first = DesignFingerprint.prepare(site, null, null);
+    var first = CommandTestHooks.prepareDesign(site, null);
     var data = data(site);
     var manifest = PlanDesignInputs.read(site, PLAN);
     assertNull(
@@ -440,10 +446,11 @@ class PlanConfirmationTest {
 
     var previous =
         new SiteState.Planned(PLAN, null, 1L, SNAPSHOT, REGISTRY, manifest.manifestFingerprint());
-    var second = DesignFingerprint.prepare(site, previous, null);
-    var source = DesignFingerprint.source(site, List.of(Path.of("site.ae")));
-    assertEquals(DesignFingerprint.read(site, source, manifest), second.settle(site, manifest));
-    var reopened = DesignFingerprint.prepare(site, null, null);
+    var second = CommandTestHooks.prepareDesign(site, previous);
+    assertEquals(
+        CommandTestHooks.designFingerprint(site, List.of(Path.of("site.ae")), manifest),
+        second.settle(site, manifest));
+    var reopened = CommandTestHooks.prepareDesign(site, null);
     assertNotNull(
         reopened.settle(site, manifest), "The saved manifest can supply paths after reopen.");
 
@@ -458,12 +465,12 @@ class PlanConfirmationTest {
   void aChangeTimeTickMustEndBeforeLaunch() {
     var second = Instant.parse("2026-10-01T00:00:00Z");
     var coarse = FileTime.from(second);
-    assertFalse(DesignFingerprint.predates(coarse, second.plusMillis(999)));
-    assertFalse(DesignFingerprint.predates(coarse, second.plusSeconds(1)));
-    assertTrue(DesignFingerprint.predates(coarse, second.plusSeconds(1).plusNanos(1)));
+    assertFalse(CommandTestHooks.designPredates(coarse, second.plusMillis(999)));
+    assertFalse(CommandTestHooks.designPredates(coarse, second.plusSeconds(1)));
+    assertTrue(CommandTestHooks.designPredates(coarse, second.plusSeconds(1).plusNanos(1)));
     var milli = second.plusMillis(123);
-    assertFalse(DesignFingerprint.predates(FileTime.from(milli), milli.plusNanos(500_000)));
-    assertTrue(DesignFingerprint.predates(FileTime.from(milli), milli.plusMillis(2)));
+    assertFalse(CommandTestHooks.designPredates(FileTime.from(milli), milli.plusNanos(500_000)));
+    assertTrue(CommandTestHooks.designPredates(FileTime.from(milli), milli.plusMillis(2)));
   }
 
   @Test
@@ -491,7 +498,8 @@ class PlanConfirmationTest {
     var site = site();
     var data = data(site);
     var time = Instant.now().plusSeconds(10);
-    var legacy = new SiteState.Planned(PLAN, DesignFingerprint.read(site), time.toEpochMilli());
+    var legacy =
+        new SiteState.Planned(PLAN, CommandTestHooks.designFingerprint(site), time.toEpochMilli());
     assertEquals(PlanDesignMatch.DATES, match(site, legacy));
     Files.setLastModifiedTime(data, FileTime.from(time.plusSeconds(1)));
     assertEquals(PlanDesignMatch.NEWER_FILES, match(site, legacy));
@@ -555,7 +563,7 @@ class PlanConfirmationTest {
   }
 
   private static CommandFlow.Facts facts(Path site, SiteState.Planned saved) throws Exception {
-    return CommandFlowFacts.read(
+    return CommandTestHooks.readFacts(
         site, List.of(Path.of("site.ae")), SiteArtifacts.read(site), saved);
   }
 }

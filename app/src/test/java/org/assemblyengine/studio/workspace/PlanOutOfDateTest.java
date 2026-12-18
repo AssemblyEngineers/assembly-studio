@@ -11,6 +11,10 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
+import org.assemblyengine.studio.workspace.command.PlanOutOfDate;
 import org.junit.jupiter.api.Test;
 
 /// The list, render and summary share one explanation when both inputs and design changed.
@@ -21,13 +25,14 @@ class PlanOutOfDateTest {
 
   @Test
   void aPlanOfAnotherDesignAndAnOlderSnapshotSaysBothTheDesignFirst() {
-    var both = PlanOutOfDate.of(true, "Older world snapshot", OLDER, "Older snapshot");
+    var both = CommandTestHooks.outOfDate(true, "Older world snapshot", OLDER, "Older snapshot");
     assertEquals(PlanDesignMatch.CHANGED.note() + " " + OLDER, both.sentence());
     assertEquals("Design differs · Older world snapshot", both.brief());
     assertEquals("Design differs", both.row());
 
     // One reason alone is said alone.
-    var snapshot = PlanOutOfDate.of(false, "Older world snapshot", OLDER, "Older snapshot");
+    var snapshot =
+        CommandTestHooks.outOfDate(false, "Older world snapshot", OLDER, "Older snapshot");
     assertEquals(OLDER, snapshot.sentence());
     assertEquals("Older snapshot", snapshot.row());
     assertEquals(PlanDesignMatch.CHANGED.note(), PlanOutOfDate.DESIGN.sentence());
@@ -75,8 +80,8 @@ class PlanOutOfDateTest {
 
   static PlanFreshness withOlderSnapshot(
       SiteArtifacts.Snapshot catalog, String plan, PlanDesignMatch design) {
-    var before = new StoredInputs.Stored("a".repeat(64), "manifest", Instant.EPOCH.plusSeconds(60));
-    var after = new StoredInputs.Stored("b".repeat(64), "manifest", Instant.EPOCH.plusSeconds(120));
+    var before = CommandTestHooks.stored("a".repeat(64), "manifest", Instant.EPOCH.plusSeconds(60));
+    var after = CommandTestHooks.stored("b".repeat(64), "manifest", Instant.EPOCH.plusSeconds(120));
     var facts =
         new CommandFlow.Facts(
             List.of(before, after),

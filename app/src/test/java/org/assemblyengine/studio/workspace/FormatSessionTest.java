@@ -26,6 +26,9 @@ import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.FormatSession;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
@@ -394,7 +397,8 @@ class FormatSessionTest {
     var owner = new LocalCommandRuns(ownership);
     var invocation = new Invocation(Path.of("/unused-fixture"), site, List.of("--json", "fmt"));
     var run =
-        owner.submitReserved(
+        CommandTestHooks.submitReserved(
+            owner,
             "rewrite",
             invocation,
             new LocalCommandPanel.Run() {

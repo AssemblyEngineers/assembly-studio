@@ -31,6 +31,8 @@ import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.ComparisonFailure;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.Operation;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.ReadResult;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 
 /// Routes post-write reads through the same queue as manual commands so they share the site's
 /// scheduling and cancellation rules. A stored snapshot may survive a failed registry read. Only a

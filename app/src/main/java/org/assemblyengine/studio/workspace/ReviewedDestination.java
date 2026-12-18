@@ -7,6 +7,7 @@ import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.contracts.ServerConfiguration.Identity;
 import org.assemblyengine.studio.contracts.ServerConfiguration.Server;
 import org.assemblyengine.studio.settings.SiteState.ServerFacts;
+import org.assemblyengine.studio.workspace.command.ServerFileLocation;
 
 /// The selected server's connection and type, as shown for this wizard's reads. Engine requires the
 /// site to be listed, but the other site paths and other entries do not identify this server.
