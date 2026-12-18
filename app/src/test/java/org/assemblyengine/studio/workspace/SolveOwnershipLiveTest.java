@@ -82,8 +82,17 @@ class SolveOwnershipLiveTest {
       fixture.selectStoredInputs(engine);
       openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
       awaitGradeSolve(view);
+      long sources = engine.designSourceRevision();
       DesignEditUndoTest.apply(view, unrelated, "# before", "# after");
       DesignEditUndoTest.awaitAction(view, "edit.undo-workspace-edit");
+      // Studio writes the closed notes.ae without telling the engine, which learns of it from the
+      // site watcher. That watcher polls, every ten seconds on macOS, and the check it then starts
+      // withdraws the solve options until it ends. Wait for that check here, so it cannot close
+      // the menu later.
+      awaitState(
+          () -> engine.designSourceRevision() > sources && engine.designCurrent(),
+          "the engine to check notes.ae after the site watcher reports it",
+          40);
       openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
       awaitGradeSolve(view);
       awaitGradeSurface(view);
