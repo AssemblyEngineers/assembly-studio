@@ -15,8 +15,6 @@ import java.awt.Toolkit;
 import java.awt.Window;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.event.ActionEvent;
-import java.awt.event.ContainerEvent;
-import java.awt.event.ContainerListener;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
@@ -32,9 +30,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -62,7 +58,6 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
-import javax.swing.JTabbedPane;
 import javax.swing.JViewport;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
@@ -149,7 +144,12 @@ public final class EditorPanel extends ToolWindow
   private final DemoSite site;
   private final LanguageServer lsp;
   private final EditorLanguageActions language;
-  private final FileTabs tabs = new FileTabs(new TabStripRequests());
+  private final OpenFiles openFiles;
+  private final FileTabs tabs;
+
+  /// The open files in strip order, a read-only view of [#openFiles].
+  private final List<Tab> openTabs;
+
   private final CardLayout contentCards = new CardLayout();
   private final JPanel content = new StudioPanel(contentCards);
   private final JButton openDesign = Buttons.secondary("Go to file…", Buttons.Height.COMPACT);
@@ -162,14 +162,6 @@ public final class EditorPanel extends ToolWindow
   private final EditorElementRename elementRename;
   private boolean disposeRequested;
   private boolean disposed;
-
-  /// True while tab indexes change but the selected file does not, so no selection is published.
-  private boolean keepingSelection;
-
-  private Consumer<Tab> closeRequested =
-      tab -> {
-        if (!dirty(tab)) removeTab(tab);
-      };
   private boolean busy;
   private boolean softWrap;
   private final EditorNavigation navigation = new EditorNavigation();
@@ -190,15 +182,6 @@ public final class EditorPanel extends ToolWindow
         }
       };
 
-  /// The open files, in the same order as `tabs`, so a tab index is also an index here.
-  private final List<Tab> openTabs = new ArrayList<>();
-
-  // Save sequences check membership without walking the tab order at each write.
-  private final Set<Tab> openTabMembership = new HashSet<>();
-
-  private final List<Tab> orderedTabs = Collections.unmodifiableList(openTabs);
-
-  private final List<Tab> removedTabs = new ArrayList<>();
   private final EditorEditingState editing;
 
   public List<ExtensionRecovery.Copy> recoverySnapshots() {
@@ -316,6 +299,12 @@ public final class EditorPanel extends ToolWindow
       LanguageServer languageServer,
       EditorOpenDelivery openDelivery) {
     super("editor", null, "design-file");
+    openFiles = new OpenFiles(site.root(), () -> disposed, () -> stateChanged.run());
+    tabs = openFiles.strip();
+    openTabs = openFiles.all();
+    openFiles.onCloseRequested(tab -> {
+      if (!dirty(tab)) removeTab(tab);
+    });
     this.operations = Objects.requireNonNull(operations);
     this.openDelivery = openDelivery;
     diagnosticDelivery = openDelivery::post;
@@ -331,20 +320,8 @@ public final class EditorPanel extends ToolWindow
     this.caretPosition = caretStatus;
     this.bannerFor = bannerFor;
     StudioTheme.bg(this, "surface-editor");
-    tabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
-    // Each open and close changes which labels are ambiguous.
-    tabs.addContainerListener(
-        new ContainerListener() {
-          public void componentAdded(ContainerEvent e) {
-            SwingUtilities.invokeLater(EditorPanel.this::relabelTabs);
-          }
-
-          public void componentRemoved(ContainerEvent e) {
-            SwingUtilities.invokeLater(EditorPanel.this::relabelTabs);
-          }
-        });
     tabs.addChangeListener(e -> {
-      if (keepingSelection) return;
+      if (openFiles.keepingSelection()) return;
       if (selectedTab != current()) {
         navigation.tabChanged();
         language.sourceChanged();
@@ -411,7 +388,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   private List<Tab> reviewTabs(Set<Path> paths) {
-    return openTabs.stream().filter(tab -> paths.contains(tab.editor.file())).toList();
+    return openFiles.of(paths);
   }
 
   /// Admit all reviewed revisions together at the front of the file queue and seal the typing
@@ -564,27 +541,7 @@ public final class EditorPanel extends ToolWindow
   /// The open files in tab order with each caret, and the selected one, as a site remembers them. A
   /// file that is not a path inside the site is left out.
   public SiteState.Tabs places() {
-    var open = new ArrayList<SiteState.OpenTab>();
-    for (var tab : openTabs) {
-      var place = location(tab);
-      var file = siteRelative(tab.editor.file());
-      if (place == null || file == null) continue;
-      try {
-        open.add(new SiteState.OpenTab(file, place.line(), place.column()));
-      } catch (IllegalArgumentException unrememberable) {
-        // A path with an odd name is not worth a tab's place in the state.
-      }
-    }
-    var selected = current();
-    return new SiteState.Tabs(open, selected == null ? null : siteRelative(selected.editor.file()));
-  }
-
-  private String siteRelative(Path file) {
-    var relative = file.isAbsolute() ? site.root().relativize(file) : file;
-    if (relative.isAbsolute() || relative.startsWith("..")) return null;
-    var parts = new ArrayList<String>();
-    relative.forEach(part -> parts.add(part.toString()));
-    return String.join("/", parts);
+    return openFiles.places();
   }
 
   /// Whether files are still being opened by [#restore].
@@ -670,8 +627,7 @@ public final class EditorPanel extends ToolWindow
   public void setSoftWrap(boolean enabled) {
     if (softWrap == enabled) return;
     softWrap = enabled;
-    for (var tab : openTabs) tab.editor.area().setLineWrap(enabled);
-    for (var tab : removedTabs) tab.editor.area().setLineWrap(enabled);
+    openFiles.wrap(enabled);
   }
 
   /// Why Show source change cannot run, or null when a change is outside the editor view.
@@ -1222,7 +1178,7 @@ public final class EditorPanel extends ToolWindow
               new WorkspaceEditApplier.Refused("Finish the current edit before starting Review.")));
       return;
     }
-    var revisions = TabRevisions.capture(orderedTabs);
+    var revisions = TabRevisions.capture(openTabs);
     var applier = new WorkspaceEditApplier(site.root(), this::openBuffer);
     busy = true;
     stateChanged.run();
@@ -1314,7 +1270,7 @@ public final class EditorPanel extends ToolWindow
     // The transaction detaches a tab for rollback before it removes the file. Only a committed
     // deletion transfers ownership of the tab and its source history to shared history.
     for (var tab : tabsToPark) {
-      if (!removedTabs.contains(tab)) continue;
+      if (!openFiles.isDetached(tab)) continue;
       deleted.add(tab.editor.file());
       parkDetachedWorkspaceTab(tab);
     }
@@ -1334,7 +1290,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   private void parkDetachedWorkspaceTab(Tab tab) {
-    removedTabs.remove(tab);
+    openFiles.forgetDetached(tab);
     var deletedText = tab.buffer.liveText();
     designHistory.parkDeletedDraft(
         tab.editor,
@@ -1391,9 +1347,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   public Map<Path, AeEditor.DraftMark> historyBoundaries() {
-    var marks = new HashMap<Path, AeEditor.DraftMark>();
-    for (var tab : openTabs) marks.put(tab.editor.file(), tab.editor.historyBoundary());
-    return Map.copyOf(marks);
+    return openFiles.historyBoundaries();
   }
 
   private AeEditor openEditor(Path path) {
@@ -1646,18 +1600,11 @@ public final class EditorPanel extends ToolWindow
   }
 
   List<Path> unsavedMoveFiles(Path from, Path to) {
-    var files = new ArrayList<Path>(2);
-    var source = openTab(from);
-    if (source != null && dirty(source)) files.add(from);
-    var destination = to == null || to.equals(from) ? null : openTab(to);
-    if (destination != null && dirty(destination)) files.add(to);
-    return List.copyOf(files);
+    return openFiles.unsavedMoveFiles(from, to);
   }
 
   List<Tab> moveTabs(Path from, Path to) {
-    return openTabs.stream()
-        .filter(tab -> tab.editor.file().equals(from) || tab.editor.file().equals(to))
-        .toList();
+    return openFiles.moveTabs(from, to);
   }
 
   @Override
@@ -1939,12 +1886,7 @@ public final class EditorPanel extends ToolWindow
       return onEventThread(() -> {
         if (!openTabs.contains(tab) || !editable() || !tab.editor.area().getText().equals(expected))
           return false;
-        int index = openTabs.indexOf(tab);
-        navigation.changeSelection(() -> {
-          removeTabFromModel(index);
-          tabs.removeTabAt(index);
-          removedTabs.add(tab);
-        });
+        navigation.changeSelection(() -> openFiles.detach(tab));
         lsp.closeDocument(tab.editor.file());
         stateChanged.run();
         return true;
@@ -1957,8 +1899,7 @@ public final class EditorPanel extends ToolWindow
         if (disposed || indexOf(tab.editor.file()) >= 0) return false;
         // Shared history will reopen this editor after the whole replay succeeds.
         if (designHistory.isParked(tab.editor)) return true;
-        if (!removedTabs.remove(tab)) return false;
-        appendTab(tab);
+        if (!openFiles.reattach(tab)) return false;
         lsp.openDocument(tab.editor.file(), tab.editor.area().getText());
         refreshTab(tab);
         stateChanged.run();
@@ -1970,7 +1911,7 @@ public final class EditorPanel extends ToolWindow
     public boolean detached() {
       return onEventThread(() ->
           !disposed
-              && (designHistory.isParked(tab.editor) || removedTabs.contains(tab))
+              && (designHistory.isParked(tab.editor) || openFiles.isDetached(tab))
               && indexOf(tab.editor.file()) < 0);
     }
   }
@@ -2055,21 +1996,17 @@ public final class EditorPanel extends ToolWindow
   }
 
   public boolean dirty() {
-    return openTabs.stream().anyMatch(this::dirty);
+    return openFiles.dirty();
   }
 
   @Override
   public boolean hasUnsavedDesignFiles() {
-    return openTabs.stream().anyMatch(this::dirtyDesign);
-  }
-
-  private boolean dirtyDesign(Tab tab) {
-    return tab.editor.isDesignFile() && dirty(tab);
+    return openFiles.hasUnsavedDesign();
   }
 
   /// The files of the open tabs that have edits not yet saved, in tab order.
   public List<Path> dirtyFiles() {
-    return openTabs.stream().filter(this::dirty).map(tab -> tab.editor.file()).toList();
+    return openFiles.dirtyFiles();
   }
 
   /// Reserves this editor between the confirmation and publication of all restored buffers. Normal
@@ -2088,7 +2025,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   public void syncAfterStartup(RestoredFiles files, Consumer<List<String>> done) {
-    syncAfterRestore(files, TabRevisions.untouched(orderedTabs), false, done);
+    syncAfterRestore(files, TabRevisions.untouched(openTabs), false, done);
   }
 
   public void syncAfterRestore(
@@ -2170,7 +2107,7 @@ public final class EditorPanel extends ToolWindow
     // A replay may advance the saved baseline under a draft that stays in its editor.
     var approved =
         TabRevisions.capture(
-            orderedTabs.stream()
+            openTabs.stream()
                 .filter(tab ->
                     retry == null
                         ? !designHistory.retainsVisibleReplayDraft(tab.editor.file())
@@ -2253,7 +2190,7 @@ public final class EditorPanel extends ToolWindow
     } else designHistory.checkpointReplayStopped(files);
     // After a partial undo, the deleted file must stay open for immediate draft recovery.
     return TabRevisions.capture(
-        orderedTabs.stream()
+        openTabs.stream()
             .filter(tab -> approved.includes(tab) || reopened.contains(tab.editor))
             .filter(tab -> !deletesReplayDraft(files, tab))
             .toList());
@@ -2298,12 +2235,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   public List<CloseSnapshot> closeSnapshot() {
-    return openTabs.stream()
-        .map(tab -> {
-          var buffer = tab.buffer.snapshot();
-          return new CloseSnapshot(tab.editor.file(), buffer.text(), buffer.savedText());
-        })
-        .toList();
+    return openFiles.closeSnapshot();
   }
 
   public boolean currentDirty() {
@@ -2444,11 +2376,11 @@ public final class EditorPanel extends ToolWindow
   }
 
   public List<Tab> openTabs() {
-    return orderedTabs;
+    return openTabs;
   }
 
   public boolean hasOpenTab(Tab tab) {
-    return openTabMembership.contains(tab);
+    return openFiles.contains(tab);
   }
 
   void notifyStateChanged() {
@@ -2767,8 +2699,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   Tab openTab(Path file) {
-    int index = indexOf(file);
-    return index < 0 ? null : openTabs.get(index);
+    return openFiles.tab(file);
   }
 
   /// Validate before pausing a comparison. Its pause can dispatch another source action, so recheck
@@ -3150,76 +3081,31 @@ public final class EditorPanel extends ToolWindow
             });
   }
 
-  /// Adds to the source model before Swing can publish selection of the first tab.
   private void appendTab(Tab tab) {
-    openTabs.add(tab);
-    openTabMembership.add(tab);
-    tabs.append(tab, tab.title, tab.editor.file().toString());
+    openFiles.append(tab);
   }
 
   /// Moves a file within the one order that the strip, the saved state and next-tab share.
   ///
-  /// The model and the strip change together inside one event, and Swing's transient selection of a
-  /// neighbour while the page is out never reaches a listener. The document, its history and its
-  /// caret are the same objects afterwards.
-  ///
   /// @return whether the file moved
   public boolean moveTab(int from, int to) {
-    int last = openTabs.size() - 1;
-    if (disposed || from == to || from < 0 || to < 0 || from > last || to > last) return false;
-    openTabs.add(to, openTabs.remove(from));
-    keepingSelection(() -> tabs.moveTab(from, to));
-    stateChanged.run();
-    return true;
-  }
-
-  private void keepingSelection(Runnable change) {
-    keepingSelection = true;
-    try {
-      change.run();
-    } finally {
-      keepingSelection = false;
-    }
+    return openFiles.move(from, to);
   }
 
   /// Moves the active file one place toward the start (`-1`) or the end (`1`).
   public boolean moveCurrentTab(int direction) {
-    int from = tabs.getSelectedIndex();
-    return from >= 0 && moveTab(from, from + direction);
+    return openFiles.moveCurrent(direction);
   }
 
   /// Why the active file cannot move in `direction`, or null when it can.
   public String moveTabReason(int direction) {
-    if (disposed || tabs.getSelectedIndex() < 0) return "Open a file first.";
-    if (openTabs.size() < 2) return "Open another file first.";
-    int to = tabs.getSelectedIndex() + direction;
-    if (to >= 0 && to < openTabs.size()) return null;
-    return direction < 0 ? "This file is already first." : "This file is already last.";
+    return openFiles.moveReason(direction);
   }
 
   /// Sets who answers a request to close a file by its close mark or a middle click. Until set, a
   /// file with no unsaved edits closes and any other stays open.
   public void onCloseRequested(Consumer<Tab> handler) {
-    closeRequested = handler;
-  }
-
-  /// Hands the strip's requests to the editor, which keeps the documents and their order.
-  private final class TabStripRequests implements FileTabs.Owner {
-    @Override
-    public void closeRequested(int index) {
-      if (index >= 0 && index < openTabs.size())
-        EditorPanel.this.closeRequested.accept(openTabs.get(index));
-    }
-
-    @Override
-    public void moveRequested(int from, int to) {
-      moveTab(from, to);
-    }
-  }
-
-  /// Update membership before Swing can notify selection listeners about the removal.
-  private void removeTabFromModel(int index) {
-    openTabMembership.remove(openTabs.remove(index));
+    openFiles.onCloseRequested(handler);
   }
 
   private void showEditorProblem(
@@ -3273,14 +3159,8 @@ public final class EditorPanel extends ToolWindow
     return true;
   }
 
-  private Location location(Tab tab) {
-    if (tab == null) return null;
-    var area = tab.editor.area();
-    var root = area.getDocument().getDefaultRootElement();
-    int offset = area.getCaretPosition();
-    int line = root.getElementIndex(offset);
-    return new Location(
-        tab.editor.file(), line + 1, offset - root.getElement(line).getStartOffset() + 1);
+  private static Location location(Tab tab) {
+    return OpenFiles.location(tab);
   }
 
   public Location currentLocation() {
@@ -3318,7 +3198,7 @@ public final class EditorPanel extends ToolWindow
 
   @Override
   public void saveDesignFiles(Consumer<SaveOutcome> done) {
-    fileOperations.saveAll(this::dirtyDesign, done);
+    fileOperations.saveAll(OpenFiles::dirtyDesign, done);
   }
 
   public void reloadCurrent(Consumer<SaveOutcome> done) {
@@ -3410,16 +3290,14 @@ public final class EditorPanel extends ToolWindow
   }
 
   private void unmountTab(Tab tab) {
-    int index = openTabs.indexOf(tab);
     tab.elementView.clear();
     rememberCurrentPosition(current());
     if (current() == tab) navigation.advance();
     boolean selectionStays = current() != tab;
     navigation.changeSelection(() -> {
-      removeTabFromModel(index);
+      // Before the strip changes, since its selection listeners may read the recovery copies.
       editing.removeRecovery(tab.editor.file());
-      if (selectionStays) keepingSelection(() -> tabs.removeTabAt(index));
-      else tabs.removeTabAt(index);
+      openFiles.remove(tab, selectionStays);
     });
     if (navigation.afterClose(location(current()))) stateChanged.run();
     if (tab.editor.isDesignFile()) lsp.closeDocument(tab.editor.file());
@@ -3448,14 +3326,12 @@ public final class EditorPanel extends ToolWindow
       if (tab.editor.isDesignFile()) lsp.closeDocument(tab.editor.file());
       tab.editor.dispose();
     });
-    openTabs.clear();
-    openTabMembership.clear();
+    openFiles.clear();
     editing.clearRecovery();
-    removedTabs.forEach(tab -> tab.editor.dispose());
+    openFiles.disposeDetached();
     designHistory.close();
     fileQueue.shutdown();
-    removedTabs.clear();
-    tabs.removeAll();
+    openFiles.close();
   }
 
   /// Refreshes diagnostics, banners and tab marks without replacing document text.
@@ -3841,17 +3717,11 @@ public final class EditorPanel extends ToolWindow
   }
 
   private int indexOf(Path file) {
-    for (int i = 0; i < openTabs.size(); i++) {
-      if (openTabs.get(i).editor.file().equals(file)) {
-        return i;
-      }
-    }
-    return -1;
+    return openFiles.indexOf(file);
   }
 
   public Tab current() {
-    int i = tabs.getSelectedIndex();
-    return i < 0 ? null : openTabs.get(i);
+    return openFiles.current();
   }
 
   /// Puts the banner for the server's state, and the mark for the file's state, on one tab.
@@ -3963,7 +3833,7 @@ public final class EditorPanel extends ToolWindow
     public final EditorBuffer buffer;
     public final JLabel crumb = Ui.small("", "text-secondary");
     final TabBanners bannerSlot = new TabBanners();
-    private final TabTitle title;
+    final TabTitle title;
     private final ElementSourceView elementView;
 
     public void saving(boolean saving) {
@@ -4084,33 +3954,6 @@ public final class EditorPanel extends ToolWindow
   /// name, then as many parent folders as two tabs of the same name need, such as
   /// `sector_15/piers.ae`.
   public static List<String> uniqueLabels(List<Path> files) {
-    var labels = new ArrayList<String>();
-    for (var file : files) {
-      int depth = 1;
-      int most = file.getNameCount();
-      while (depth < most && sharesSuffix(file, files, depth)) depth++;
-      labels.add(SitePath.slashed(file.subpath(Math.max(0, most - depth), most)));
-    }
-    return labels;
-  }
-
-  private static boolean sharesSuffix(Path file, List<Path> files, int depth) {
-    var mine = suffix(file, depth);
-    for (var other : files)
-      if (!other.equals(file) && suffix(other, depth).equals(mine)) return true;
-    return false;
-  }
-
-  private static Path suffix(Path file, int depth) {
-    int count = file.getNameCount();
-    return file.subpath(Math.max(0, count - depth), count);
-  }
-
-  /// Labels every tab after one opens or closes, since a new tab can make an old label ambiguous
-  /// and a closed one can make it needlessly long.
-  private void relabelTabs() {
-    var files = openTabs.stream().map(tab -> tab.editor.file()).toList();
-    var labels = uniqueLabels(files);
-    for (int i = 0; i < openTabs.size(); i++) openTabs.get(i).title.label(labels.get(i));
+    return OpenFiles.uniqueLabels(files);
   }
 }
