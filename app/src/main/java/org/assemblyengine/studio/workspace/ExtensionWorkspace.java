@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import javax.swing.Box;
 import javax.swing.JComponent;
@@ -64,6 +65,8 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
   private final Map<String, JComponent> jobNotices = new LinkedHashMap<>();
   private JComponent extensionProblem;
   private SolveOwner selectedSolveOwner;
+  private final BooleanSupplier trusted;
+  private boolean checkpointsOpened;
   private boolean closed;
 
   enum SolveControl {
@@ -95,13 +98,16 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
     }
   }
 
+  /// @param trusted whether the builder's first answer about trusting the site granted it
   ExtensionWorkspace(
       Path site,
       Path preferencesDirectory,
       ElementSelection selection,
       LanguageServer lsp,
-      ExtensionHost host) {
+      ExtensionHost host,
+      BooleanSupplier trusted) {
     this.host = host;
+    this.trusted = trusted;
     this.language = lsp;
     this.selection = selection;
     solvers = new WorkspaceSolverCatalog(lsp, host::refreshAvailability);
@@ -367,8 +373,21 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
     return row;
   }
 
-  void start() {
-    session.start();
+  /// The site's checkpoints have opened. Recovery can move the lock file, so the session starts
+  /// only after this, and only once the site is trusted.
+  void checkpointsOpened() {
+    checkpointsOpened = true;
+    startWhenReady();
+  }
+
+  /// The builder trusted the site. Trust must be settled before even remembered extensions can be
+  /// discovered and loaded, and it can come before or after the checkpoints open.
+  void trustGranted() {
+    startWhenReady();
+  }
+
+  private void startWhenReady() {
+    if (!closed && checkpointsOpened && trusted.getAsBoolean()) session.start();
   }
 
   ExtensionSession session() {

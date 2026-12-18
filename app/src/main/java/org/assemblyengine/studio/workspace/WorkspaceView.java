@@ -200,7 +200,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private volatile boolean disposed;
   private final AtomicBoolean serverUpdateQueued = new AtomicBoolean();
   private final ExtensionWorkspace extensions;
-  private boolean checkpointsOpened;
   private KitPanes kitPanes;
   private final ExtensionHost extensionHost = new HostedExtensions();
   private final JPanel extensionNotices = new StudioPanel();
@@ -1642,11 +1641,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (!site.isDemo()) this.engines.locate();
     if (startup != null) {
       startup.onChange(this::serverChanged);
-      startup.onTrustGranted(this::startExtensionsWhenReady);
+      startup.onTrustGranted(() -> {
+        if (extensions != null) extensions.trustGranted();
+      });
       // After the window is shown, so a question has a window to sit over.
       SwingUtilities.invokeLater(startup::begin);
     }
-    SwingUtilities.invokeLater(() -> proposals.begin(this::checkpointsOpened));
+    SwingUtilities.invokeLater(() ->
+        proposals.begin(() -> {
+          if (extensions != null) extensions.checkpointsOpened();
+        }));
   }
 
   private void startWorkspace() {
@@ -1659,25 +1663,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private ExtensionWorkspace createLocalExtensions() {
     return preferences != null && !site.isDemo()
         ? new ExtensionWorkspace(
-            site.root(), preferences.directory(), selection, lsp, extensionHost)
+            site.root(),
+            preferences.directory(),
+            selection,
+            lsp,
+            extensionHost,
+            () -> startup != null && startup.initialTrustGranted())
         : null;
-  }
-
-  private void checkpointsOpened() {
-    checkpointsOpened = true;
-    startExtensionsWhenReady();
-  }
-
-  private void startExtensionsWhenReady() {
-    // Recovery can move the lock file. Trust must also be settled before even remembered
-    // extensions can be discovered and loaded. Either prerequisite can finish first.
-    if (!disposed
-        && extensions != null
-        && checkpointsOpened
-        && startup != null
-        && startup.initialTrustGranted()) {
-      extensions.start();
-    }
   }
 
   private void watchWorkspaceInputs() {

@@ -104,7 +104,8 @@ class WorkspaceInitialTrustTest {
 
     question.answer(true);
     assertEquals(SiteTrust.TRUSTED, preferences.siteTrust(site.root()));
-    assertFalse(session.ready().isDone());
+    // A session started too early would be ready by now.
+    assertThrows(TimeoutException.class, () -> session.ready().get(1, TimeUnit.SECONDS));
     assertFalse(Files.exists(preferences.directory().resolve("cache/studio-modules")));
 
     releaseCheckpointWorker.complete(null);
