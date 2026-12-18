@@ -3458,17 +3458,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "status.details",
         "status.retry",
         "status.dismiss");
-    commands.delegate(
-        messages::runPrimary,
-        messages::unavailable,
-        DesignMessages.MOVE_BLOCK,
-        "finding.go-to-setting",
-        "finding.go-to-source",
-        "solve.show-in-view");
-    commands.bind(
-        "design.message-details",
-        messages::toggleDetails,
-        () -> messages.unavailable("design.message-details"));
+    messages.bind(commands);
     commands.bind("design.cancel-save", inspector::cancelSave, inspector::cancelSaveUnavailable);
     commands.bind(
         "finding.open-element",

@@ -41,6 +41,7 @@ import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.preview.PreviewData;
 import org.assemblyengine.studio.workspace.run.JobReport;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Resolves current findings and solver stops to the same design addresses as the form and view.
@@ -885,5 +886,18 @@ public final class DesignMessages {
     if (unavailable(id) != null) return;
     if (primary != null && id.equals(primary.id())) primary.invoke();
     else if (secondary != null && id.equals(secondary.id())) secondary.invoke();
+  }
+
+  /// Binds the actions a design message offers and its details toggle.
+  public void bind(CommandBindings commands) {
+    commands.delegate(
+        this::runPrimary,
+        this::unavailable,
+        MOVE_BLOCK,
+        "finding.go-to-setting",
+        "finding.go-to-source",
+        "solve.show-in-view");
+    commands.bind(
+        "design.message-details", this::toggleDetails, () -> unavailable("design.message-details"));
   }
 }
