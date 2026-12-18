@@ -833,7 +833,7 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
     }
   }
 
-  List<ExtensionJobs.ReportedStop> stopsFor(String element) {
+  List<ReportedStop> stopsFor(String element) {
     for (var job : jobs.values()) {
       var stops = job.stopsFor(element);
       if (!stops.isEmpty()) return stops;

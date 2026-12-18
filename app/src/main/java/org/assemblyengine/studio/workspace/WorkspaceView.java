@@ -4389,7 +4389,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (extensions != null) extensions.cancelRunning();
   }
 
-  private List<ExtensionJobs.ReportedStop> stopsFor(String name) {
+  private List<ReportedStop> stopsFor(String name) {
     return extensions == null ? List.of() : extensions.stopsFor(name);
   }
 

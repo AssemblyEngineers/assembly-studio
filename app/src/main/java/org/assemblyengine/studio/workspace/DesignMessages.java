@@ -56,7 +56,7 @@ final class DesignMessages {
   private final EditorPanel editor;
   private final ElementSelection selection;
   private final BiConsumer<DesignAddress, String> runAt;
-  private final Function<String, List<ExtensionJobs.ReportedStop>> stops;
+  private final Function<String, List<ReportedStop>> stops;
   private final BiConsumer<Span, Span> showStop;
   private final Consumer<Findings.Finding> openFinding;
   private Consumer<Findings.Finding> showFinding;
@@ -84,7 +84,7 @@ final class DesignMessages {
       EditorPanel editor,
       ElementSelection selection,
       BiConsumer<DesignAddress, String> runAt,
-      Function<String, List<ExtensionJobs.ReportedStop>> stops,
+      Function<String, List<ReportedStop>> stops,
       BiConsumer<Span, Span> showStop,
       Consumer<Findings.Finding> openFinding) {
     this.inspector = inspector;
@@ -416,7 +416,7 @@ final class DesignMessages {
       DesignMessage message, DesignAddress address, Object source) {
     if (message == null) return null;
     var notice = new DesignMessagePanel(message);
-    if (source instanceof ExtensionJobs.ReportedStop stop
+    if (source instanceof ReportedStop stop
         && stop.builderReason()
         && !stop.value().reason().isBlank()) {
       notice.addressHint(name(members(address.element()), address));
@@ -723,8 +723,7 @@ final class DesignMessages {
     };
   }
 
-  private DesignMessage stop(
-      Members members, DesignAddress address, ExtensionJobs.ReportedStop stop) {
+  private DesignMessage stop(Members members, DesignAddress address, ReportedStop stop) {
     boolean addressed = address.part() != null;
     String name = name(members, address);
     var show =
@@ -739,10 +738,7 @@ final class DesignMessages {
   }
 
   private static DesignMessage stopMessage(
-      String name,
-      ExtensionJobs.ReportedStop stop,
-      DesignMessage.Action action,
-      DesignMessage.Action secondary) {
+      String name, ReportedStop stop, DesignMessage.Action action, DesignMessage.Action secondary) {
     String text = JobReport.stopSummary(name, stop.value(), stop.builderReason());
     return new DesignMessage(
         stop.earlierDesign() ? DesignMessage.Kind.EARLIER_STOP : DesignMessage.Kind.STOP,
@@ -752,7 +748,7 @@ final class DesignMessages {
         secondary);
   }
 
-  private void locate(DesignAddress address, ExtensionJobs.ReportedStop stop) {
+  private void locate(DesignAddress address, ReportedStop stop) {
     markedElement = address;
     markedStop = stop.value();
     showStop.accept(stop.value().box(), settingSpan(address));

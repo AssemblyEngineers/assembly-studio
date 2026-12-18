@@ -57,8 +57,6 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
   private final Set<Handle> handles = new LinkedHashSet<>();
   private final Map<String, Stops> stoppedElements = new LinkedHashMap<>();
 
-  record ReportedStop(JobClient.Stop value, boolean builderReason, boolean earlierDesign) {}
-
   private record Stops(
       long generation, long sourceRevision, boolean builderReason, List<JobClient.Stop> values) {}
 

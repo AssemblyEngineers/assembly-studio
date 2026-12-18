@@ -1039,7 +1039,7 @@ public class ElementInspectorTest {
                   null,
                   selection,
                   (address, action) -> fail(action),
-                  name -> List.of(new ExtensionJobs.ReportedStop(stop, false, false)),
+                  name -> List.of(new ReportedStop(stop, false, false)),
                   (span, setting) -> framed.set(span),
                   finding -> fail("No finding"))
               .refresh();
