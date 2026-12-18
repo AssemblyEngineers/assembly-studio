@@ -161,11 +161,11 @@ public final class CheckpointStore {
   private final Path folder;
   private final Path checkpoints;
   private final FileWrites writes;
+  private final CheckpointRetention retention;
   private volatile List<String> storePaths = List.of();
   // The before side of a held review is always current. Only the accepted side needs another root.
   private StoreState state = StoreState.EMPTY;
   private Optional<AppliedRestore> recovered = Optional.empty();
-  private final java.util.Map<Long, Integer> historyPins = new java.util.HashMap<>();
   private boolean recoveredHistory;
   private boolean reopenedWithSavedRecovery;
   private boolean staleRestore;
@@ -178,6 +178,7 @@ public final class CheckpointStore {
     this.folder = folder;
     this.checkpoints = folder.resolve("checkpoints");
     this.writes = writes;
+    this.retention = new CheckpointRetention(checkpoints);
   }
 
   /// Opens the store of `site` under `root` and checks any restore that a crash cut short. The
@@ -725,7 +726,7 @@ public final class CheckpointStore {
       selected.addAll(current.digests().keySet());
     } else selected.addAll(paths);
     var replay = replayBetween(previous, current, selected);
-    pin(replay);
+    retention.pin(replay);
     return replay;
   }
 
@@ -734,12 +735,7 @@ public final class CheckpointStore {
   public synchronized void pinHeldReview(Replay replay) {
     if (!replay.equals(state.held()))
       throw new IllegalStateException("This review is no longer held.");
-    pin(replay);
-  }
-
-  private void pin(Replay replay) {
-    historyPins.merge(replay.before().id(), 1, Integer::sum);
-    historyPins.merge(replay.after().id(), 1, Integer::sum);
+    retention.pin(replay);
   }
 
   private static Replay replayBetween(Checkpoint before, Checkpoint after, Iterable<String> paths) {
@@ -763,9 +759,7 @@ public final class CheckpointStore {
   }
 
   public synchronized void releaseAcceptance(Replay replay) {
-    for (long id : new long[] {replay.before().id(), replay.after().id()}) {
-      historyPins.computeIfPresent(id, (_, count) -> count == 1 ? null : count - 1);
-    }
+    retention.release(replay);
   }
 
   /// Replays the accepted bytes and moves the checkpoint pointers under the restore journal. If
@@ -1470,32 +1464,18 @@ public final class CheckpointStore {
     state = next;
   }
 
-  /// Removes every checkpoint folder the state does not name, left by an undone accept, a forgotten
-  /// checkpoint or a crash before the state was written.
+  /// Removes every checkpoint folder the state, the restore record and history leases do not name.
+  /// The record is read here because it is the store's file; while it cannot be read, nothing is
+  /// removed.
   private void sweep() {
-    if (!Files.isDirectory(checkpoints)) return;
-    try (Stream<Path> children = Files.list(checkpoints)) {
-      var journal = readJournal();
-      for (var child : children.toList()) {
-        var name = child.getFileName().toString();
-        long id = parseCheckpointId(name);
-        boolean named =
-            historyPins.containsKey(id)
-                || (journal != null && journal.retains(id))
-                || state.names(name);
-        if (!named) deleteTree(child);
-      }
+    RestoreJournal journal;
+    try {
+      journal = readJournal();
     } catch (IOException unreadable) {
       // What is left is wasted space and nothing else; the next sweep tries again.
+      return;
     }
-  }
-
-  private static long parseCheckpointId(String value) {
-    try {
-      return Long.parseLong(value);
-    } catch (NumberFormatException invalid) {
-      return -1;
-    }
+    retention.sweep((name, id) -> (journal != null && journal.retains(id)) || state.names(name));
   }
 
   private void load() throws IOException {
