@@ -227,12 +227,11 @@ public final class ProposalController implements AutoCloseable {
   private final JobPreviews previews;
   private long lastDesignChange;
 
-  private Proposal proposal;
+  private final OpenReview open;
   private final ProposalHistory history;
   private final LinkedHashSet<String> checkpointStores = new LinkedHashSet<>();
   private String failure;
   private boolean loaded;
-  private boolean closed;
   private final AgentReviewTurn agent = new AgentReviewTurn();
   private Supplier<AgentHandoff> handoff = () -> AgentHandoff.NONE;
   private Consumer<String> agentReviewNotice = notice -> {};
@@ -282,6 +281,7 @@ public final class ProposalController implements AutoCloseable {
     this.selection = selection;
     this.scene = scene;
     this.links = links;
+    this.open = new OpenReview(solves, links::changed);
     this.reviewNavigation = new ReviewNavigation(editor, selection, links::selectedTaskPane);
     this.checkpoints =
         new CheckpointReview(
@@ -302,7 +302,7 @@ public final class ProposalController implements AutoCloseable {
             pane,
             editor::reserveSiteWrite,
             editor::queueReviewWrite,
-            () -> closed,
+            open::closed,
             this::reviewStepStarted,
             this::reviewStepSettled);
     this.jobs = new JobResultOpening(results, solves, lsp, status, steps, pane, new JobReview());
@@ -320,8 +320,8 @@ public final class ProposalController implements AutoCloseable {
             reviewNavigation,
             reviewSession,
             links,
-            () -> closed,
-            () -> proposal.reopened(),
+            open::closed,
+            () -> proposal().reopened(),
             () -> reviewCommandReason(RETURN_TO_CHAT),
             this::updateSourceCellNotice);
     this.reviewReturn =
@@ -338,9 +338,10 @@ public final class ProposalController implements AutoCloseable {
     undoConfirmation = dialogs::confirmUndo;
     this.restores =
         new CheckpointRestore(
-            editor, checkpoints, () -> proposal, steps, status, dialogs, new RestoreReview());
+            editor, checkpoints, open::proposal, steps, status, dialogs, new RestoreReview());
     connectComparison();
-    this.unsubscribeAvailability = links.actions().onAvailabilityChanged(this::refreshActions);
+    followActions();
+    this.unsubscribeAvailability = links.actions().onAvailabilityChanged(open::refreshActions);
     this.refreshTimer = new Timer(REFRESH_DELAY_MILLIS, event -> refresh());
     refreshTimer.setRepeats(false);
     scene.onPick(this::picked);
@@ -356,6 +357,14 @@ public final class ProposalController implements AutoCloseable {
           pane.updateAbout();
           comparison.show();
         };
+  }
+
+  /// What Review's commands show, in the order they have always been brought up to date.
+  private void followActions() {
+    open.onActionsChanged(pane::refreshActions);
+    open.onActionsChanged(comparison::refreshActions);
+    open.onActionsChanged(this::updateAgentReviewNotice);
+    open.onActionsChanged(this::refreshUndo);
   }
 
   /// A pane that becomes visible shows what the site is now, not what it was when last looked at.
@@ -395,7 +404,7 @@ public final class ProposalController implements AutoCloseable {
   }
 
   public void designFileChanged(long observedAt) {
-    if (closed) return;
+    if (open.closed()) return;
     lastDesignChange = observedAt;
     solveView.designFileChanged(observedAt);
     if (!steps.changingFiles() && solves.designFileChanged(observedAt)) staleRun.noteChanged();
@@ -424,13 +433,13 @@ public final class ProposalController implements AutoCloseable {
   }
 
   private void updateCheckpointStores() {
-    if (proposal != null) proposal.setCheckpointStores(List.copyOf(checkpointStores));
+    if (proposal() != null) proposal().setCheckpointStores(List.copyOf(checkpointStores));
   }
 
   /// Opens the proposal of the site, off the event thread, and finishes a restore that a crash cut
   /// short. Until it has, the commands say they are waiting.
   public void begin(Runnable whenOpened) {
-    if (closed) return;
+    if (open.closed()) return;
     pane.refreshActions();
     if (site.isDemo() || preferences == null) {
       whenOpened.run();
@@ -441,7 +450,7 @@ public final class ProposalController implements AutoCloseable {
         () -> checkpoints.open(root),
         pane::refreshActions,
         (opened, problem) -> {
-          if (closed) return;
+          if (open.closed()) return;
           if (problem == null) opened(opened.proposal(), opened.reason(), opened.files());
           else
             opened(
@@ -453,7 +462,7 @@ public final class ProposalController implements AutoCloseable {
   }
 
   private void opened(Proposal result, String reason, DemoSite.Listing files) {
-    proposal = result;
+    open.opened(result);
     if (isOpen()) checkpoints.openCells();
     updateCheckpointStores();
     failure = reason;
@@ -473,7 +482,7 @@ public final class ProposalController implements AutoCloseable {
     }
     if (isOpen() && pane.isShowing()) refreshSoon();
     else showIdleReview();
-    links.changed();
+    open.changed();
   }
 
   /// A restore the last run of Studio did not finish was finished now. Saying so once, here, is the
@@ -485,7 +494,7 @@ public final class ProposalController implements AutoCloseable {
             + count(done.written().size(), "file")
             + " and deleted "
             + count(done.deleted().size(), "file")
-            + (proposal.reopened() ? ". The proposal is open for review again." : ".");
+            + (proposal().reopened() ? ". The proposal is open for review again." : ".");
     status.message("Finished a restore that was cut short.");
     publishStartupFiles(restore, files);
     notice.accept(text);
@@ -518,7 +527,7 @@ public final class ProposalController implements AutoCloseable {
 
   /// Whether a proposal is open.
   public boolean isOpen() {
-    return solves.open() || proposal != null && proposal.isOpen();
+    return open.isOpen();
   }
 
   /// Whether a step is running or a solve acceptance is waiting for a file operation.
@@ -537,7 +546,7 @@ public final class ProposalController implements AutoCloseable {
 
   /// The proposal, or null while it is being opened or when the site has none.
   Proposal proposal() {
-    return proposal;
+    return open.proposal();
   }
 
   /// The review last shown, or null.
@@ -623,7 +632,7 @@ public final class ProposalController implements AutoCloseable {
               ? "Select a change to show it in the preview."
               : null;
       case RETURN_TO_CHAT ->
-          isOpen() && proposal.agentProposal()
+          isOpen() && proposal().agentProposal()
               ? null
               : "Only changes from the agent have a conversation to return to.";
       default -> "This action is unavailable in this workspace.";
@@ -679,7 +688,7 @@ public final class ProposalController implements AutoCloseable {
     if (preferences == null) return "Studio has no folder for checkpoints here.";
     if (failure != null) return failure;
     if (!loaded) return "Studio is still checking for an open proposal.";
-    if (closed) return "The workspace is closed.";
+    if (open.closed()) return "The workspace is closed.";
     return null;
   }
 
@@ -698,14 +707,14 @@ public final class ProposalController implements AutoCloseable {
         }
         default -> "Accept or discard the open job result first.";
       };
-    boolean open = proposal.isOpen();
+    boolean open = proposal().isOpen();
     return switch (id) {
       case PREVIEW_JOB -> open ? "Decide the changes in Review first." : editorReason(false);
       case SAVE_CHECKPOINT ->
           open
               ? "A proposal is already open. Accept it, send it back or reject it first."
               : editorReason(true);
-      case REVIEW -> open || proposal.manualCheckpoint() ? null : NO_PROPOSAL;
+      case REVIEW -> open || proposal().manualCheckpoint() ? null : NO_PROPOSAL;
       case REFRESH, REVIEW_FILES -> open ? null : NO_PROPOSAL;
       case "proposal.open-conflicting-file" ->
           reviewDecisions().conflict(editor.dirtyFiles()) == null
@@ -716,9 +725,9 @@ public final class ProposalController implements AutoCloseable {
       case SEND_BACK ->
           !open
               ? NO_PROPOSAL
-              : proposal.reopened()
+              : proposal().reopened()
                   ? "These changes are not in your files now. Keep them or undo them first."
-                  : !proposal.agentProposal()
+                  : !proposal().agentProposal()
                       ? "Only changes from the agent can be sent back."
                       : null;
       case UNDO_ACCEPT ->
@@ -726,7 +735,7 @@ public final class ProposalController implements AutoCloseable {
               ? "A proposal is open, so there is no accept to undo."
               : history.last() != null
                   ? editor.historyReason(history.last(), false)
-                  : proposal.canUndoAccept() ? null : "There is no accept to undo.";
+                  : proposal().canUndoAccept() ? null : "There is no accept to undo.";
       default -> "This action is unavailable in this workspace.";
     };
   }
@@ -742,7 +751,7 @@ public final class ProposalController implements AutoCloseable {
   }
 
   private ReviewDecisions reviewDecisions() {
-    var state = proposal.view();
+    var state = proposal().view();
     boolean waiting =
         state.agentProposal() && pane.showingAgent() && displayedAgentProposal != state;
     return new ReviewDecisions(state, review(), waiting);
@@ -791,7 +800,7 @@ public final class ProposalController implements AutoCloseable {
   public String actionCaption(String id) {
     if (!id.equals(REVIEW_FILES)) return pane.actionCaption(id);
     // Hiding Review unmounts the comparison but leaves its paused source available to resume.
-    return !closed && isOpen() && comparison.resumable() ? RESUME_COMPARISON : "";
+    return !open.closed() && isOpen() && comparison.resumable() ? RESUME_COMPARISON : "";
   }
 
   public CommandTargets captureReviewFileTarget() {
@@ -816,17 +825,17 @@ public final class ProposalController implements AutoCloseable {
   }
 
   private BooleanSupplier captureReviewPublication() {
-    var owner = proposal;
+    var owner = proposal();
     var publication = owner == null ? null : owner.view();
     if (publication == null || !publication.isOpen()) return null;
     var generation = agentReviewGeneration;
     var savedOwner = new WeakReference<>(owner);
     var shown = new WeakReference<>(publication);
     return () ->
-        !closed
-            && proposal != null
-            && savedOwner.get() == proposal
-            && proposal.view() == shown.get()
+        !open.closed()
+            && proposal() != null
+            && savedOwner.get() == proposal()
+            && proposal().view() == shown.get()
             && generation == agentReviewGeneration;
   }
 
@@ -875,7 +884,7 @@ public final class ProposalController implements AutoCloseable {
     return new DisplayedTarget(
         () -> {
           var current = activeSolveOffer();
-          return !closed && current != null && current == shown.get();
+          return !open.closed() && current != null && current == shown.get();
         },
         proposalDecision.changedReason());
   }
@@ -892,7 +901,7 @@ public final class ProposalController implements AutoCloseable {
   }
 
   private Finish agentFinish() {
-    return proposal == null ? null : reviewDecisions().agentFinish();
+    return proposal() == null ? null : reviewDecisions().agentFinish();
   }
 
   private void retireReviewFileChoices() {
@@ -917,16 +926,16 @@ public final class ProposalController implements AutoCloseable {
 
   /// Why a new prompt cannot reserve a checkpoint now. Called on the event thread after saving.
   String agentTurnUnavailableReason() {
-    if (closed) return "The workspace is closed.";
+    if (open.closed()) return "The workspace is closed.";
     if (site.isDemo()) return "Agent turns require a local site.";
     if (preferences == null) return "Studio has no folder for checkpoints here.";
     if (failure != null) return failure;
-    if (!loaded || proposal == null) return "Studio is still checking for an open proposal.";
+    if (!loaded || proposal() == null) return "Studio is still checking for an open proposal.";
     if (solves.single() != null) return "Accept or discard the open job result first.";
     if (solves.batch() != null) return "Accept or reject the open solves first.";
     if (agent.reserved()) return "Wait for the current agent turn to finish.";
     if (steps.busy()) return ReviewSteps.WAIT;
-    if (isOpen() && !proposal.agentProposal()) return "Decide the changes in Review first.";
+    if (isOpen() && !proposal().agentProposal()) return "Decide the changes in Review first.";
     return editorReason(true);
   }
 
@@ -950,7 +959,7 @@ public final class ProposalController implements AutoCloseable {
     var boundaries = editor.historyBoundaries();
     var prepared = agent.<AgentTurn>begin();
     steps.siteWrite(
-        () -> checkpoints.prepareTurn(proposal),
+        () -> checkpoints.prepareTurn(proposal()),
         this::agentStepStarted,
         agentResult(
             prepared,
@@ -974,14 +983,14 @@ public final class ProposalController implements AutoCloseable {
   }
 
   public CompletableFuture<String> finishAgentTurn(AgentTurn turn, BooleanSupplier openComparison) {
-    if (closed)
+    if (open.closed())
       return CompletableFuture.failedFuture(new IllegalStateException("The workspace is closed."));
     if (!agent.canFinish(turn))
       return CompletableFuture.failedFuture(
           new IllegalStateException("This agent turn does not own the proposal checkpoint."));
     var result = agent.<CheckpointReview.FinishedTurn>begin();
     steps.siteStep(
-        () -> checkpoints.finishTurn(proposal, turn),
+        () -> checkpoints.finishTurn(proposal(), turn),
         this::agentStepStarted,
         agentResult(result, finished -> publishFinishedTurn(turn, finished, openComparison), true));
     return result.thenApply(CheckpointReview.FinishedTurn::message);
@@ -997,12 +1006,12 @@ public final class ProposalController implements AutoCloseable {
       editor.adoptProposed(
           finished.liveChanges(),
           () -> {
-            if (!reviewSession.finishAdoption(adopting) || closed || !isOpen()) return;
+            if (!reviewSession.finishAdoption(adopting) || open.closed() || !isOpen()) return;
             links.sitePublished(finished.files());
             refreshSoon();
             if (review() != null) addressRequests.load(review());
           });
-      show(finished.review(), finished.compile(), proposal.view());
+      show(finished.review(), finished.compile(), proposal().view());
       if (openNow) showReviewTab(false);
       comparison.show();
     } else if (turn.created()) closeReview();
@@ -1022,12 +1031,12 @@ public final class ProposalController implements AutoCloseable {
   }
 
   private void updateAgentReviewNotice() {
-    if (review() == null && !agent.reserved() && isOpen() && proposal.agentReview()) {
+    if (review() == null && !agent.reserved() && isOpen() && proposal().agentReview()) {
       agentReviewNotice.accept("Agent edits are ready to review.");
       return;
     }
     int pending =
-        review() == null || proposal == null || !proposal.agentReview()
+        review() == null || proposal() == null || !proposal().agentReview()
             ? 0
             : pane.showingAgent() ? pane.proposalFiles.pending().size() : review().files().size();
     agentReviewNotice.accept(
@@ -1064,7 +1073,7 @@ public final class ProposalController implements AutoCloseable {
       status.message(why);
       return;
     }
-    steps.background(() -> proposal.pendingRecovery(id), restores::confirmRecovery);
+    steps.background(() -> proposal().pendingRecovery(id), restores::confirmRecovery);
   }
 
   void recoveryForTest(
@@ -1104,8 +1113,8 @@ public final class ProposalController implements AutoCloseable {
 
     @Override
     public void settled() {
-      refreshActions();
-      links.changed();
+      open.refreshActions();
+      open.changed();
       jobs.scheduleWaiting();
     }
 
@@ -1128,17 +1137,17 @@ public final class ProposalController implements AutoCloseable {
   private void agentStepStarted() {
     refreshTimer.stop();
     present(pane::refreshActions);
-    present(links::changed);
+    present(open::changed);
   }
 
   private <T> BiConsumer<T, Throwable> agentResult(
       CompletableFuture<T> future, Consumer<T> done, boolean finishing) {
     return (value, problem) -> {
-      if (closed || !agent.finished(future, finishing || problem != null)) return;
+      if (open.closed() || !agent.finished(future, finishing || problem != null)) return;
       // A completed checkpoint is not an agent failure if its presentation fails.
       if (problem == null) present(() -> done.accept(value));
       present(pane::refreshActions);
-      present(links::changed);
+      present(open::changed);
       jobs.scheduleWaiting();
       if (problem == null) future.complete(value);
       else future.completeExceptionally(problem);
@@ -1203,8 +1212,8 @@ public final class ProposalController implements AutoCloseable {
       case CANCEL_ACCEPT -> {
         clearDeferredSolveAcceptance();
         endReviewDecision();
-        refreshActions();
-        links.changed();
+        open.refreshActions();
+        open.changed();
         status.message("Accept cancelled.");
       }
       default -> {}
@@ -1243,7 +1252,7 @@ public final class ProposalController implements AutoCloseable {
     var tabs = TabRevisions.capture(editor.openTabs());
     long observed = lastDesignChange;
     steps.checkpointStep(
-        () -> checkpoints.save(proposal),
+        () -> checkpoints.save(proposal()),
         idSaved -> {
           history.markDraft(idSaved, boundaries);
           addresses
@@ -1255,7 +1264,7 @@ public final class ProposalController implements AutoCloseable {
                           && tabs.matchesOpenTabs(editor.openTabs()))
               .thenRun(() -> {
                 var made = review();
-                if (!closed && made != null && made.checkpoint() == idSaved)
+                if (!open.closed() && made != null && made.checkpoint() == idSaved)
                   present(() -> addressRequests.load(made));
               });
           showIdleReview();
@@ -1264,10 +1273,10 @@ public final class ProposalController implements AutoCloseable {
   }
 
   private void openCheckpointReview() {
-    if (!isOpen() && proposal.manualCheckpoint())
+    if (!isOpen() && proposal().manualCheckpoint())
       steps.checkpointStep(
           () -> {
-            proposal.compareCheckpoint();
+            proposal().compareCheckpoint();
             return true;
           },
           opened -> openReview());
@@ -1339,12 +1348,12 @@ public final class ProposalController implements AutoCloseable {
 
     @Override
     public Proposal proposal() {
-      return proposal;
+      return open.proposal();
     }
 
     @Override
     public void changed() {
-      links.changed();
+      open.changed();
     }
   }
 
@@ -1365,9 +1374,9 @@ public final class ProposalController implements AutoCloseable {
     steps.beginFileChange();
     var boundaries = editor.historyBoundaries();
     steps.checkpointStep(
-        () -> checkpoints.startNamed(proposal, source),
+        () -> checkpoints.startNamed(proposal(), source),
         note -> {
-          long checkpoint = proposal.checkpoint().orElseThrow().id();
+          long checkpoint = proposal().checkpoint().orElseThrow().id();
           addresses.capture(checkpoint);
           var draft = new ExtensionDraft(checkpoint, source, note, done);
           editor.saveReviewDraft(
@@ -1398,7 +1407,7 @@ public final class ProposalController implements AutoCloseable {
     reviewReturn.remember();
     steps.checkpointStep(
         () -> {
-          proposal.publishDraft(draft.checkpoint());
+          proposal().publishDraft(draft.checkpoint());
           return site.discoverDesignFiles();
         },
         files -> {
@@ -1434,7 +1443,7 @@ public final class ProposalController implements AutoCloseable {
   private void abandonExtension(ExtensionDraft draft, WorkspaceEditApplier.Refused refusal) {
     steps.checkpointStep(
         () -> {
-          proposal.abandonDraft(draft.checkpoint());
+          proposal().abandonDraft(draft.checkpoint());
           return refusal;
         },
         result -> {
@@ -1471,10 +1480,10 @@ public final class ProposalController implements AutoCloseable {
         preview,
         prepared.previewFailed());
     noteDesignChangedAfterSolve();
-    if (closed || solves.single() != review) return;
+    if (open.closed() || solves.single() != review) return;
     showReviewTab(true);
     reviewNavigation.reveal(() -> solveView.reveal(review));
-    links.changed();
+    open.changed();
   }
 
   public boolean deferSolveAcceptance(String ignoredDispatchMessage) {
@@ -1533,8 +1542,8 @@ public final class ProposalController implements AutoCloseable {
   private void showDeferredSolveAcceptance(SolveReviews.Deferred waiting) {
     clearSolveAcceptanceMessages();
     solveView.waiting(waiting);
-    refreshActions();
-    links.changed();
+    open.refreshActions();
+    open.changed();
     // The check might have finished between the original refusal and queuing the press.
     SwingUtilities.invokeLater(() -> resumeSolveAcceptance(waiting));
   }
@@ -1545,7 +1554,7 @@ public final class ProposalController implements AutoCloseable {
   }
 
   private void resumeSolveAcceptance(SolveReviews.Deferred waiting) {
-    if (closed) return;
+    if (open.closed()) return;
     var review = waiting.review();
     switch (solves.resume(waiting, solveAcceptanceFacts(review))) {
       case READY -> acceptSolve(review, waiting.designGeneration());
@@ -1565,10 +1574,10 @@ public final class ProposalController implements AutoCloseable {
     solveView.endProgress(review);
     solves.requireRerun(review);
     previews.revokeData(review.offer().job(), review.origin(), "discarded");
-    if (closed || solves.single() != review) return;
+    if (open.closed() || solves.single() != review) return;
     status.problem(ReviewSteps.PROBLEM, problem, null, null, null);
-    refreshActions();
-    links.changed();
+    open.refreshActions();
+    open.changed();
   }
 
   private void clearSolveAcceptanceMessages() {
@@ -1580,13 +1589,13 @@ public final class ProposalController implements AutoCloseable {
     steps.beginFileChange();
     clearSolveAcceptanceMessages();
     solveView.saving(review);
-    if (closed) return;
+    if (open.closed()) return;
     var admission =
         editor.acceptSolvers(
             review.requests(),
             solverHost(review),
             (accepted, problem) -> {
-              if (closed) return;
+              if (open.closed()) return;
               if (problem == null) publishAcceptedSolve(review, accepted);
               else showSolveRefusal(review, problem);
             });
@@ -1599,7 +1608,7 @@ public final class ProposalController implements AutoCloseable {
       return;
     }
     pane.refreshActions();
-    links.changed();
+    open.changed();
   }
 
   private void endSolveAcceptance(SolveReviews.Offer review) {
@@ -1620,22 +1629,22 @@ public final class ProposalController implements AutoCloseable {
     if (review instanceof SolveReviews.Single single)
       previews.revokeData(single.offer().job(), single.origin(), "discarded");
     else pane.solveOutOfDate(problem.message());
-    if (closed) return;
+    if (open.closed()) return;
     steps.problem(problem.message(), problem.details(), null, null, null);
     refreshSolveAcceptanceActions(review);
   }
 
   private void refreshSolveAcceptanceActions(SolveReviews.Offer review) {
     if (review instanceof SolveReviews.Single) pane.refreshActions();
-    else refreshActions();
-    links.changed();
+    else open.refreshActions();
+    open.changed();
   }
 
   private void publishAcceptedSolve(SolveReviews.Offer review, List<SolverOffer> accepted) {
     if (review instanceof SolveReviews.Batch) steps.endFileChange();
     history.remember(
-        proposal,
-        proposal.keepAcceptedSolve(),
+        proposal(),
+        proposal().keepAcceptedSolve(),
         accepted.stream().map(SolverOffer::design).distinct().toList());
     var decision = history.last();
     var single = review instanceof SolveReviews.Single solve ? solve : null;
@@ -1647,12 +1656,12 @@ public final class ProposalController implements AutoCloseable {
     }
     solves.clear();
     steps.endFileChange();
-    if (closed) return;
+    if (open.closed()) return;
     closeReview();
-    if (closed) return;
+    if (open.closed()) return;
     solveView.accepted(decision, editor.designEditGeneration());
-    refreshActions();
-    links.changed();
+    open.refreshActions();
+    open.changed();
     if (single != null) reportDiscardFailure(single.offer().job(), decision, discard);
   }
 
@@ -1661,11 +1670,11 @@ public final class ProposalController implements AutoCloseable {
     discard.whenComplete((ignored, failure) -> {
       if (failure == null) return;
       SwingUtilities.invokeLater(() -> {
-        if (!closed
+        if (!open.closed()
             && !isOpen()
             && solveView.confirms(decision)
             && history.last() == decision
-            && proposal.canUndoSolve())
+            && proposal().canUndoSolve())
           status.message(SolveResults.discardFailure(job, failure).strip());
       });
     });
@@ -1673,7 +1682,7 @@ public final class ProposalController implements AutoCloseable {
 
   /// The host an acceptance reports its checkpoints to, for one solve or a review set.
   private SolverAcceptance.Host solverHost(SolveReviews.Offer review) {
-    var owner = proposal;
+    var owner = proposal();
     return new SolverAcceptance.Host() {
       public SolverAcceptance.Buffer buffer(Path path) {
         return editor
@@ -1714,7 +1723,7 @@ public final class ProposalController implements AutoCloseable {
     if (solves.single() != null) return "Accept or discard the open job result first.";
     if (agent.reserved()) return "Wait for the current agent turn to finish.";
     if (steps.busy()) return ReviewSteps.WAIT;
-    if (proposal.isOpen()) return "Decide the changes in Review first.";
+    if (proposal().isOpen()) return "Decide the changes in Review first.";
     // The engine solves the saved design files.
     return editorReason(true);
   }
@@ -1759,17 +1768,17 @@ public final class ProposalController implements AutoCloseable {
 
     @Override
     public void refreshActions() {
-      ProposalController.this.refreshActions();
+      open.refreshActions();
     }
 
     @Override
     public Proposal proposal() {
-      return proposal;
+      return open.proposal();
     }
 
     @Override
     public void changed() {
-      links.changed();
+      open.changed();
     }
   }
 
@@ -1795,12 +1804,12 @@ public final class ProposalController implements AutoCloseable {
   }
 
   public void fileOperationsChanged() {
-    if (closed) return;
+    if (open.closed()) return;
     invalidateSavedEvidence();
     staleRun.noteChanged();
     solveView.designEdited(editor.designEditGeneration());
     noteDesignChangedAfterSolve();
-    refreshActions();
+    open.refreshActions();
     var waiting = solves.pending();
     if (waiting != null && editor.solveAdmission() != SolveAdmission.BUSY)
       SwingUtilities.invokeLater(() -> resumeSolveAcceptance(waiting));
@@ -1820,13 +1829,11 @@ public final class ProposalController implements AutoCloseable {
     if (solves.needsRerun()) return;
     solves.requireRerun(review);
     previews.revokeData(review.offer().job(), review.origin(), "discarded");
-    links.changed();
+    open.changed();
   }
 
-  private void refreshActions() {
-    pane.refreshActions();
-    comparison.refreshActions();
-    updateAgentReviewNotice();
+  private void refreshUndo() {
+    var proposal = proposal();
     solveView.refreshUndo(history.last(), !isOpen() && proposal != null && proposal.canUndoSolve());
   }
 
@@ -1843,7 +1850,7 @@ public final class ProposalController implements AutoCloseable {
         discarded -> {
           if (retired(review)) return;
           previews.decide(review.offer().job(), review.origin(), "rejected");
-          if (closed || solves.single() != review) return;
+          if (open.closed() || solves.single() != review) return;
           solves.clear();
           closeReview();
           status.message(outcome);
@@ -1865,7 +1872,7 @@ public final class ProposalController implements AutoCloseable {
     if (solves.single() != review) return true;
     if (results.owns(review)) return false;
     previews.revokeData(review.offer().job(), review.origin(), "discarded");
-    if (closed || solves.single() != review) return true;
+    if (open.closed() || solves.single() != review) return true;
     solves.clear();
     closeReview();
     steps.clearProblem();
@@ -1918,7 +1925,7 @@ public final class ProposalController implements AutoCloseable {
   }
 
   private void closeUnchangedReview() {
-    var owner = proposal;
+    var owner = proposal();
     var shown = displayedAgentProposal;
     beginReviewDecision();
     steps.checkpointStep(
@@ -1934,7 +1941,7 @@ public final class ProposalController implements AutoCloseable {
   }
 
   private void finishKeptReview(Decision decision, DecisionSubject subject) {
-    var owner = proposal;
+    var owner = proposal();
     keepFileStep(
         decision,
         subject,
@@ -1964,7 +1971,7 @@ public final class ProposalController implements AutoCloseable {
   }
 
   private void keepCheckpoint(Decision decision, DecisionSubject subject) {
-    var owner = proposal;
+    var owner = proposal();
     var published = decision.comparison();
     boolean agent = decision.view().agentReview();
     // The check can become usable between publishing Review and pressing Keep. Give history the
@@ -2012,7 +2019,7 @@ public final class ProposalController implements AutoCloseable {
     var message = comment.orElseThrow();
     var conversation = handoff.get();
     steps.checkpointStep(
-        () -> proposal.sendBack(List.of(message)),
+        () -> proposal().sendBack(List.of(message)),
         kept -> {
           pane.clearComment();
           status.message("Saved " + count(kept.size(), "comment") + " for the agent.");
@@ -2023,7 +2030,7 @@ public final class ProposalController implements AutoCloseable {
   }
 
   private void keepFiles(Decision decision, DecisionSubject subject) {
-    var owner = proposal;
+    var owner = proposal();
     keepFileStep(
         decision, subject, () -> checkpoints.prepareFileKeep(owner, decision), this::keepFailed);
   }
@@ -2033,7 +2040,7 @@ public final class ProposalController implements AutoCloseable {
       DecisionSubject subject,
       ProposalWork.Operation<PreparedKeep<Proposal.Acceptance>> prepare,
       Consumer<Throwable> failed) {
-    var owner = proposal;
+    var owner = proposal();
     var historyFiles = new LinkedHashSet<>(subject.paths());
     // Ordinary Keep approves the pending selection. If it finishes the review, its history
     // also covers files that were kept by an earlier decision.
@@ -2071,7 +2078,7 @@ public final class ProposalController implements AutoCloseable {
 
   private void changeKeep(boolean redo) {
     if (!(keepChange(redo) instanceof KeepDecision decision)) return;
-    var owner = proposal;
+    var owner = proposal();
     var subject =
         DecisionSubject.capture(
             Outcome.CHANGE_KEEP, List.of(decision.file()), reviewComparisonRevision, editor);
@@ -2102,7 +2109,7 @@ public final class ProposalController implements AutoCloseable {
               editor.reserveReviewedRevisions(
                   subject.editor(),
                   () -> {
-                    if (closed || generation != agentReviewGeneration) return false;
+                    if (open.closed() || generation != agentReviewGeneration) return false;
                     var moved = subject.movedOnScreen(reviewComparisonRevision);
                     moved.ifPresent(screen::set);
                     return moved.isEmpty();
@@ -2163,7 +2170,7 @@ public final class ProposalController implements AutoCloseable {
   }
 
   private void undo(Decision decision, DecisionSubject subject) {
-    var owner = proposal;
+    var owner = proposal();
     if (decision.target() == Target.FILES)
       confirmUndo(checkpoints.prepareFileUndo(owner, decision), subject);
     else
@@ -2201,7 +2208,7 @@ public final class ProposalController implements AutoCloseable {
   /// A modal confirmation can dispatch other actions, typing and a refresh. The pressed subject
   /// must still be the one on screen and in the editor before the restore is queued.
   private boolean currentUndo(Decision decision, DecisionSubject subject) {
-    if (closed) return false;
+    if (open.closed()) return false;
     if (reviewDecisions().recheck(decision, editor.dirtyFiles()) instanceof Block block) {
       endReviewDecision();
       status.message(block.reason());
@@ -2273,12 +2280,12 @@ public final class ProposalController implements AutoCloseable {
   }
 
   public String acceptUndoName() {
-    var title = history.undoableTitle(proposal);
+    var title = history.undoableTitle(proposal());
     return title == null ? Actions.get(UNDO_ACCEPT).name() : "Undo " + title;
   }
 
   private void undoAccept() {
-    history.adoptLast(proposal);
+    history.adoptLast(proposal());
     if (history.last() == null) {
       status.message("This acceptance did not change any files.");
       return;
@@ -2292,7 +2299,7 @@ public final class ProposalController implements AutoCloseable {
     @Override
     public void replayStarted() {
       steps.beginFileChange();
-      links.changed();
+      open.changed();
     }
 
     @Override
@@ -2305,7 +2312,7 @@ public final class ProposalController implements AutoCloseable {
       Proposal.Acceptance decision, boolean redo, String problem) {
     steps.endFileChange();
     if (problem != null) endReviewDecision();
-    if (problem == null && !closed) {
+    if (problem == null && !open.closed()) {
       if (decision.solve()) {
         solveView.clearAccepted();
         // Keyboard history can replay an earlier solve while another result is in Review.
@@ -2325,30 +2332,30 @@ public final class ProposalController implements AutoCloseable {
         refresh();
         decided(decision.agent(), ProposalHistory.reopenedReviewMessage(decision));
       }
-      refreshActions();
-      links.changed();
+      open.refreshActions();
+      open.changed();
     }
   }
 
   private void reviewStepStarted() {
-    links.changed();
+    open.changed();
     pane.refreshActions();
   }
 
   /// After every Review step's continuation, in the order the window has always been told.
   private void reviewStepSettled() {
     pane.refreshActions();
-    links.changed();
+    open.changed();
     jobs.scheduleWaiting();
   }
 
   private void showIdleReview() {
-    if (proposal == null) pane.showNone(false);
+    if (proposal() == null) pane.showNone(false);
     else
-      proposal
+      proposal()
           .lastAcceptedSolve()
           .ifPresentOrElse(
-              pane::showAcceptedSolve, () -> pane.showNone(proposal.manualCheckpoint()));
+              pane::showAcceptedSolve, () -> pane.showNone(proposal().manualCheckpoint()));
   }
 
   /// The proposal ended, so the pane, the 3D view and the findings stop showing it.
@@ -2386,13 +2393,13 @@ public final class ProposalController implements AutoCloseable {
   /// Makes the review again from the files and design cells as they are now, off the event thread.
   /// A read of the agent's saved files that failed is asked again, possibly of a different engine.
   void refresh() {
-    if (closed || solves.single() != null) return;
+    if (open.closed() || solves.single() != null) return;
     if (!isOpen()) {
       if (review() != null) closeReview();
       return;
     }
     reviewSession.retryFailedSaved();
-    var owner = proposal;
+    var owner = proposal();
     steps.refresh(
         () -> {
           var compared = owner.view();
@@ -2424,22 +2431,22 @@ public final class ProposalController implements AutoCloseable {
           "Retry",
           REFRESH,
           this::refresh);
-      links.changed();
-    } else if (proposal.view() != result.view()) refresh();
+      open.changed();
+    } else if (proposal().view() != result.view()) refresh();
     else show(result.comparison().review(), result.comparison().compile(), result.view());
   }
 
   private void refreshSoon() {
-    if (!closed) refreshTimer.restart();
+    if (!open.closed()) refreshTimer.restart();
   }
 
   /// The language service changed: when the review is on screen it follows.
   public void languageChanged() {
-    if (closed) return;
+    if (open.closed()) return;
     previews.languageChanged(lsp);
     addressRequests.languageChanged();
     invalidateSavedEvidence();
-    if (isOpen() && (proposal.reopened() || comparison.reviewSelected() || pane.showingAgent()))
+    if (isOpen() && (proposal().reopened() || comparison.reviewSelected() || pane.showingAgent()))
       refreshSoon();
     addressRequests.askAgainIfStale(review());
   }
@@ -2489,7 +2496,7 @@ public final class ProposalController implements AutoCloseable {
     addressRequests.load(review());
     comparison.show();
     updateAgentReviewNotice();
-    links.changed();
+    open.changed();
   }
 
   private void presentSavedEvidence(SavedReviewEvidence.Update evidence) {
@@ -2502,11 +2509,12 @@ public final class ProposalController implements AutoCloseable {
   }
 
   private SavedText savedReviewText(Review review) {
-    return ProposedFileCheck.savedText(review, proposal.decidedFiles(), dirtyDesign(), lsp::buffer);
+    return ProposedFileCheck.savedText(
+        review, proposal().decidedFiles(), dirtyDesign(), lsp::buffer);
   }
 
   private boolean reviewingSavedFiles() {
-    return review() != null && !pane.showingAgent() && !proposal.reopened();
+    return review() != null && !pane.showingAgent() && !proposal().reopened();
   }
 
   private boolean reviewEvidenceAvailable() {
@@ -2579,8 +2587,9 @@ public final class ProposalController implements AutoCloseable {
   private void presentCheckpointReview(
       Review made, Optional<List<Finding>> findings, CellNotice checkpointNotice) {
     comparison.compareCells(null);
-    var fallback = proposal.agentReview() ? ReviewPane.Source.AGENT : ReviewPane.Source.CHECKPOINT;
-    var source = reviewSource(proposal.namedSource().orElse(null), fallback);
+    var fallback =
+        proposal().agentReview() ? ReviewPane.Source.AGENT : ReviewPane.Source.CHECKPOINT;
+    var source = reviewSource(proposal().namedSource().orElse(null), fallback);
     cellNotice =
         source != ReviewPane.Source.CHECKPOINT && checkpointNotice == CellNotice.IN_REVIEW
             ? CellNotice.SHARED
@@ -2599,7 +2608,7 @@ public final class ProposalController implements AutoCloseable {
 
   private void updateSourceCellNotice(boolean reviewVisible) {
     scene.showUnsavedNotice(
-        !closed && !reviewVisible && review() != null && cellNotice == CellNotice.UNSAVED);
+        !open.closed() && !reviewVisible && review() != null && cellNotice == CellNotice.UNSAVED);
   }
 
   private static ReviewPane.Source reviewSource(
@@ -2624,7 +2633,7 @@ public final class ProposalController implements AutoCloseable {
     if (diff == null) return false;
     comparison.resume();
     diff.revealLines(side, target.first() + 1, target.last() + 1);
-    links.changed();
+    open.changed();
     return true;
   }
 
@@ -2705,7 +2714,7 @@ public final class ProposalController implements AutoCloseable {
     @Override
     public void checkpointFileSelected() {
       comparison.resume();
-      links.changed();
+      open.changed();
     }
 
     @Override
@@ -2777,7 +2786,8 @@ public final class ProposalController implements AutoCloseable {
   }
 
   private String reviewStatusText() {
-    if (proposal.reopened() && proposal.agentReview()) return "Saved review · Keep or undo changes";
+    if (proposal().reopened() && proposal().agentReview())
+      return "Saved review · Keep or undo changes";
     if (pane.showingAgent())
       return "Agent changes · " + count(pane.proposalFiles.pending().size(), "file") + " to decide";
     return checkpointReviewOpen() ? "Checkpoint review open" : "Proposal open";
@@ -2785,9 +2795,9 @@ public final class ProposalController implements AutoCloseable {
 
   private boolean checkpointReviewOpen() {
     return !solves.open()
-        && proposal.isOpen()
-        && !proposal.agentReview()
-        && proposal.namedSource().isEmpty();
+        && proposal().isOpen()
+        && !proposal().agentReview()
+        && proposal().namedSource().isEmpty();
   }
 
   /// Whether a focused component is where a decision is made (Review, the agent or the comparison)
@@ -2826,7 +2836,7 @@ public final class ProposalController implements AutoCloseable {
 
     @Override
     public boolean reopened() {
-      return proposal.reopened();
+      return proposal().reopened();
     }
 
     @Override
@@ -2930,8 +2940,8 @@ public final class ProposalController implements AutoCloseable {
 
   @Override
   public void close() {
-    if (closed) return;
-    closed = true;
+    if (open.closed()) return;
+    open.close();
     restores.close();
     retireReviewFileChoices();
     reviewReturn.close();
