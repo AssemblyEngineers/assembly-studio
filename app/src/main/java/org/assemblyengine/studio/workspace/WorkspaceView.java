@@ -1039,7 +1039,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void bindCommands() {
-    var text = new EditorCommands(editor, lsp, site.isDemo());
+    var text = new EditorCommands(editor, editor.textCommands(), lsp, site.isDemo());
     text.bind(commands, documents);
     bindFiles(text);
     bindEditing();

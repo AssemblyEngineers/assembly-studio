@@ -3,11 +3,13 @@ package org.assemblyengine.studio.workspace;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.EditorTextCommands;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 
 /// Text editing and navigation use the active buffer. Cross-file history and kit saves are resolved
 /// separately because they follow the workspace's keyboard focus.
-record EditorCommands(EditorPanel editor, LanguageServer lsp, boolean demo) {
+record EditorCommands(
+    EditorPanel editor, EditorTextCommands text, LanguageServer lsp, boolean demo) {
   void bind(CommandBindings commands, DocumentActions documents) {
     commands.bind("file.save-all", () -> documents.saveAll(() -> {}), this::fileReason);
     commands.bind("file.reload", documents::reloadCurrent, this::fileReason);
@@ -23,23 +25,19 @@ record EditorCommands(EditorPanel editor, LanguageServer lsp, boolean demo) {
     commands.bind(EditorPanel.KEEP_MY_VERSION, documents::keepMyVersion, this::conflictReason);
     commands.bind(
         "file.next-tab",
-        editor::nextTab,
-        () -> editor.canNextTab() ? null : "Open another file first.");
+        text::nextTab,
+        () -> text.canNextTab() ? null : "Open another file first.");
     commands.bind(
         "file.previous-tab",
-        editor::previousTab,
-        () -> editor.canNextTab() ? null : "Open another file first.");
+        text::previousTab,
+        () -> text.canNextTab() ? null : "Open another file first.");
     commands.bind(
-        "edit.undo",
-        editor::undoCurrent,
-        () -> editor.canUndoCurrent() ? null : "No edit is available to undo.");
+        "edit.undo", text::undo, () -> text.canUndo() ? null : "No edit is available to undo.");
     commands.bind(
-        "edit.redo",
-        editor::redoCurrent,
-        () -> editor.canRedoCurrent() ? null : "No edit is available to redo.");
+        "edit.redo", text::redo, () -> text.canRedo() ? null : "No edit is available to redo.");
     commands.delegate(
-        editor::clipboardAction,
-        editor::clipboardUnavailableReason,
+        text::clipboardAction,
+        text::clipboardUnavailableReason,
         "edit.cut",
         "edit.copy",
         "edit.paste",
@@ -47,8 +45,8 @@ record EditorCommands(EditorPanel editor, LanguageServer lsp, boolean demo) {
         "edit.select-all");
     commands.bind(
         "edit.toggle-comment",
-        editor::toggleCommentCurrent,
-        () -> editor.canToggleCommentCurrent() ? null : "Open an editable design file first.");
+        text::toggleComment,
+        () -> text.canToggleComment() ? null : "Open an editable design file first.");
     commands.bind("edit.find", editor::showFind, this::searchReason);
     commands.bind("edit.replace", editor::showReplace, this::searchReason);
     commands.bind(
