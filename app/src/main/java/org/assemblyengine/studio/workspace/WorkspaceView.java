@@ -49,7 +49,6 @@ import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.StudioAction;
-import org.assemblyengine.studio.agent.AgentContext;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Registration;
@@ -265,7 +264,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final SceneMarks marks;
   private final ProposalController proposals;
   private final AgentPanel agent;
-  private List<Findings.Finding> agentFindings = List.of();
   // Null for a demo site, which draws the built-in scene.
   private final LocalScene localScene;
   private final ElementSelection selection = new ElementSelection();
@@ -1244,10 +1242,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       conflicts.previewChanged();
     });
 
-    findings.onShown(shown -> {
-      marks.findingsShown(shown);
-      agentFindings = shown;
-    });
+    findings.onShown(marks::findingsShown);
     findings.onFindingSelected(marks::findingSelected);
     findings.onShowInView(this::showFindingInPreview);
     marks.onSelect(findings::select);
@@ -1513,6 +1508,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private AgentPanel createAgent(WorkspaceToolbar.Mode mode) {
     connectSolverJobReporting();
+    var context =
+        new AgentSiteContext(
+            site.root(),
+            selection,
+            editor::currentFile,
+            view3d::camera,
+            findings::listed,
+            inputs::used);
     var panel =
         new AgentPanel(
             mode,
@@ -1520,7 +1523,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             preferences,
             site.root(),
             documents::saveForAgent,
-            this::agentContext,
+            context::text,
             () -> this.engines.current().map(engine -> engine.executable()),
             proposals);
     editor.diskOwnedElsewhere(this::agentWriting);
@@ -1710,27 +1713,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 "file.refresh-site",
                 "Refresh site files",
                 () -> run("file.refresh-site")));
-  }
-
-  private String agentContext() {
-    var eye = view3d.camera();
-    var used = inputs.used();
-    var file = editor.currentFile();
-    return new AgentContext(
-            selection.current() == null ? "" : selection.current(),
-            file == null
-                ? ""
-                : (file.isAbsolute() ? site.root().relativize(file) : file).toString(),
-            List.of(eye.x(), eye.y(), eye.z(), eye.yaw(), eye.pitch(), eye.distance()),
-            agentFindings.stream()
-                .map(f -> f.severity() + " " + f.code() + " " + f.place() + ": " + f.message())
-                .toList(),
-            Annotations.file(site.root()).toString(),
-            // A fetch stores several snapshots, such as the whole site and its tiles. The agent is
-            // told the one the site uses, so a plan it makes is made from what Studio checks.
-            used.snapshot(),
-            used.registry())
-        .text();
   }
 
   Rectangle savedWindowBounds(List<WindowPlacement.Screen> available) {

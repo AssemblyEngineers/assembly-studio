@@ -434,6 +434,11 @@ final class AllFindings {
     for (var f : Findings.fromEngine(values)) target.add(new Row(f, source, run));
   }
 
+  /// The findings the list holds, before its filter, as [#onShown] last reported them.
+  List<Finding> listed() {
+    return rows.stream().map(Row::finding).toList();
+  }
+
   void onShown(Consumer<List<Finding>> callback) {
     shown = callback;
     callback.accept(rows.stream().map(Row::finding).toList());
