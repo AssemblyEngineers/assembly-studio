@@ -213,12 +213,12 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   private long generation;
   private String textRole = "";
 
-  AgentPanel(WorkspaceToolbar.Mode mode, ActionContext actions) {
-    this(mode, actions, () -> AgentDiscovery.system().find("", Path.of(".")));
+  AgentPanel(boolean demo, ActionContext actions) {
+    this(demo, actions, () -> AgentDiscovery.system().find("", Path.of(".")));
   }
 
   AgentPanel(
-      WorkspaceToolbar.Mode mode,
+      boolean demo,
       ActionContext actions,
       StudioPreferences preferences,
       Path site,
@@ -227,7 +227,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
       Supplier<Optional<Path>> engine,
       ProposalController proposals) {
     this(
-        mode,
+        demo,
         actions,
         () -> AgentDiscovery.system().find(preferences, site),
         site,
@@ -275,12 +275,9 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     presentationChanged();
   }
 
-  AgentPanel(
-      WorkspaceToolbar.Mode mode,
-      ActionContext actions,
-      Supplier<AgentDiscovery.Result> discovery) {
+  AgentPanel(boolean demo, ActionContext actions, Supplier<AgentDiscovery.Result> discovery) {
     this(
-        mode,
+        demo,
         actions,
         discovery,
         Path.of("."),
@@ -290,18 +287,18 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   }
 
   AgentPanel(
-      WorkspaceToolbar.Mode mode,
+      boolean demo,
       ActionContext actions,
       Supplier<AgentDiscovery.Result> discover,
       Path site,
       SaveTabs saveTabs,
       Supplier<String> context,
       Connect connect) {
-    this(mode, actions, discover, site, saveTabs, context, connect, null);
+    this(demo, actions, discover, site, saveTabs, context, connect, null);
   }
 
   private AgentPanel(
-      WorkspaceToolbar.Mode mode,
+      boolean demo,
       ActionContext actions,
       Supplier<AgentDiscovery.Result> discover,
       Path site,
@@ -317,7 +314,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     turns =
         new AgentTurnLifecycle(
             site, saveTabs, context, proposals, this::ownsReviewFocus, this::showTurnEvent);
-    demo = mode == WorkspaceToolbar.Mode.RECORDED_DEMO;
+    this.demo = demo;
     var siteName = site.toAbsolutePath().normalize().getFileName();
     header =
         new AgentHeader(

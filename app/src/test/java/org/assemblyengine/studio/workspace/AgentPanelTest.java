@@ -292,7 +292,7 @@ class AgentPanelTest {
       StudioTheme.install(Theme.DARK);
       var panel =
           new AgentPanel(
-              WorkspaceToolbar.Mode.LOCAL,
+              false,
               actions,
               () -> new AgentDiscovery.Missing("No agent is set up.", ""),
               temporary,
@@ -324,7 +324,7 @@ class AgentPanelTest {
       StudioTheme.install(Theme.DARK);
       var panel =
           new AgentPanel(
-              WorkspaceToolbar.Mode.RECORDED_DEMO,
+              true,
               CONTEXT,
               () -> {
                 throw new AssertionError("Demo must not discover a local agent");
@@ -358,7 +358,7 @@ class AgentPanelTest {
       StudioTheme.install(Theme.DARK);
       var panel =
           new AgentPanel(
-              WorkspaceToolbar.Mode.LOCAL,
+              false,
               CONTEXT,
               () -> {
                 var found = result.join();
@@ -381,7 +381,7 @@ class AgentPanelTest {
     var done = new CompletableFuture<AgentPanel>();
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
-      var panel = new AgentPanel(WorkspaceToolbar.Mode.LOCAL, CONTEXT, discovery);
+      var panel = new AgentPanel(false, CONTEXT, discovery);
       // The worker posts discovery back to this EDT, after construction and listener
       // registration.
       label(panel, "agentLocation")
@@ -3317,7 +3317,7 @@ class AgentPanelTest {
           };
       holder.set(
           new AgentPanel(
-              WorkspaceToolbar.Mode.LOCAL,
+              false,
               actions,
               () ->
                   new AgentDiscovery.Found("Fake ACP agent", Path.of(command.getFirst()), command),

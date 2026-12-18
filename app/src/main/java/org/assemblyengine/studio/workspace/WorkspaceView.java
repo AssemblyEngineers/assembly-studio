@@ -1599,7 +1599,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             inputs::used);
     var panel =
         new AgentPanel(
-            mode,
+            mode == WorkspaceToolbar.Mode.RECORDED_DEMO,
             this,
             preferences,
             site.root(),

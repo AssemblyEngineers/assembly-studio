@@ -308,7 +308,7 @@ class AgentConversationTest {
       holder.set(draft);
       sample.set(
           new AgentPanel(
-              WorkspaceToolbar.Mode.RECORDED_DEMO,
+              true,
               new ActionContext() {
                 public void run(String id) {}
 
@@ -426,7 +426,7 @@ class AgentConversationTest {
           };
       holder.set(
           new AgentPanel(
-              WorkspaceToolbar.Mode.LOCAL,
+              false,
               actions,
               () -> new AgentDiscovery.Found("Claude", Path.of(command.getFirst()), command),
               temporary,

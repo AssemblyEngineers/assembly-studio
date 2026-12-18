@@ -118,7 +118,7 @@ class AgentPermissionConnectionTest {
       StudioTheme.install(Theme.DARK);
       panel.set(
           new AgentPanel(
-              WorkspaceToolbar.Mode.LOCAL,
+              false,
               ACTIONS,
               () -> found,
               site,
