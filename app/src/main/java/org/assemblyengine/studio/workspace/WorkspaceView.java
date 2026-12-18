@@ -188,6 +188,7 @@ import org.assemblyengine.studio.workspace.plan.SavedArtifactSelection;
 import org.assemblyengine.studio.workspace.plan.SavedArtifactSelection.PlanPresentation;
 import org.assemblyengine.studio.workspace.plan.SavedFileRefresh;
 import org.assemblyengine.studio.workspace.plan.SavedPlanDisplay;
+import org.assemblyengine.studio.workspace.plan.WorldChangeCommands;
 import org.assemblyengine.studio.workspace.plan.WorldChangeReview;
 import org.assemblyengine.studio.workspace.preview.ConflictPreview;
 import org.assemblyengine.studio.workspace.preview.DemoSlices;
@@ -374,8 +375,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final WorkspaceLayout workspaceLayout;
   // Closed in this order with the site, each with what runs in it.
   private final CommandWindows commandWindows = new CommandWindows();
-  private final CommandWindows.Slot<JDialog> recoveryDialog =
-      commandWindows.dialog(dialog -> ((RecoveryPanel) dialog.getContentPane()).close());
   private final CommandWindows.Slot<JDialog> serversDialog =
       commandWindows.dialog(dialog -> ((ServerConfigurationPanel) dialog.getContentPane()).close());
   private final CommandWindows.Slot<JDialog> formatCheckDialog =
@@ -845,23 +844,25 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return new Selections(source, new ElementNavigator.Window(this, this), inPreview, addresses);
   }
 
-  /// The owners of the command forms and of requests to make a plan, which opens its form through
-  /// them. Only the window holds them together.
+  /// The owners of the command forms, of requests to make a plan, which opens its form through
+  /// them, and of the world-change commands that open them. Only the window holds them together.
   private record Forms(
       FormSlots slots,
       WorldChangeReview review,
       LocalCommandForms local,
       PlanForm plan,
       PlanWorkflow planning,
-      PlanStaging staging) {
+      PlanStaging staging,
+      WorldChangeCommands worldChanges) {
     /// Ends the plan requests before the forms they open, then the reads still to arrive, then the
-    /// review, then every form in [CommandForm] order.
+    /// review, then every form in [CommandForm] order, then the Recovery window.
     void close() {
       planning.close();
       staging.close();
       slots.closeReads();
       review.close();
       slots.close();
+      worldChanges.close();
     }
   }
 
@@ -912,7 +913,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             site.root(),
             this,
             planning::submitted);
-    return new Forms(slots, review, local, plan, planning, staging);
+    var worldChanges =
+        new WorldChangeCommands(
+            plans.targets(),
+            plans.standing(),
+            review,
+            local,
+            engines,
+            site.isDemo(),
+            () -> RecoveryPanel.show(this, site.root(), mutationRuns),
+            status::message);
+    return new Forms(slots, review, local, plan, planning, staging, worldChanges);
   }
 
   /// What an Apply or Roll back review reads from the site and where it reports.
@@ -2736,18 +2747,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     dispatch(action, null, id);
   }
 
-  private void openCheck(String receipt) {
-    var refusal = selectedReceiptCheckRefusal(receipt);
-    if (refusal == null) openLocal(CommandForm.CHECK, receipt);
-    else status.message(refusal);
-  }
-
-  private String selectedReceiptCheckRefusal(String receipt) {
-    return receipt != null && receipt.equals(selectedReceiptId())
-        ? receiptSummary.checkRefusal(receipt)
-        : null;
-  }
-
   /// Runs on the EDT after the site's files changed on disk or a command finished. Open tabs follow
   /// the disk too, since the engine checks an open file's text rather than the file.
   ///
@@ -3884,50 +3883,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void bindServerCommands() {
-    commands.bindPlan(
-        "server.apply",
-        plan -> review(MutationReview.Mode.APPLY, plan),
-        () -> worldChangeReason(MutationReview.Mode.APPLY),
-        (plan, reason) -> plans.standing().applyReason(plan, reason));
-    commands.bindReceipt(
-        "server.rollback",
-        receipt -> review(MutationReview.Mode.ROLLBACK, receipt),
-        () -> worldChangeReason(MutationReview.Mode.ROLLBACK));
-    commands.bindPlan(
-        "server.apply-dry-run",
-        plan -> openLocal(CommandForm.DRY_RUN, plan),
-        () -> site.isDemo() ? "Apply dry run requires a local site." : null);
-    commands.bind(
-        "server.fetch-world",
-        () -> openLocal(CommandForm.FETCH, null),
-        () -> site.isDemo() ? "Fetching a world requires a local site." : null);
-    commands.bind(
-        "server.recovery",
-        this::openRecovery,
-        () -> site.isDemo() ? "Open a local site to inspect an interrupted world command." : null);
-    commands.bindReceipt(
-        "server.check",
-        this::openCheck,
-        () -> site.isDemo() ? "Checking a receipt requires a site folder." : null);
+    forms.worldChanges().bind(commands);
     siteCommands.servers().bind(commands);
-  }
-
-  /// Opens the review of the plan or receipt `id`, whose target is captured now.
-  private void review(MutationReview.Mode mode, String id) {
-    forms.review().open(mode, commandTarget(WorldChangeReview.form(mode), id));
-  }
-
-  private void openRecovery() {
-    recoveryDialog.show(() -> RecoveryPanel.show(this, site.root(), mutationRuns), dialog -> {});
-  }
-
-  private String worldChangeReason(MutationReview.Mode mode) {
-    if (site.isDemo()) return "Reviewing a world change requires a local site.";
-    if (engines.current().isPresent()) return null;
-    if (engines.searching()) return "Studio is still looking for the engine.";
-    return mode == MutationReview.Mode.ROLLBACK
-        ? "Choose an engine before rolling back changes."
-        : "Choose an engine before applying changes.";
   }
 
   /// Opens what a finished command made. A result that arrives after the window closed is dropped.
@@ -3950,7 +3907,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (siteActions.has(id)) return siteActions.unavailableReason(id);
     var refusal = commands.unavailableReason(id);
     return refusal == null && id.equals("server.check")
-        ? selectedReceiptCheckRefusal(selectedReceiptId())
+        ? forms.worldChanges().checkRefusal(selectedReceiptId())
         : refusal;
   }
 

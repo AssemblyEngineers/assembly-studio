@@ -38,6 +38,12 @@ public final class CommandTargetCapture {
     return new CommandTarget(root, id, version);
   }
 
+  /// Why Check can't take the receipt `id`, by what the summary on show read of it, or null. Only
+  /// the selected receipt has been read, so any other receipt is left to the command.
+  public String checkRefusal(String id) {
+    return id != null && id.equals(display.selectedReceiptId()) ? receipts.checkRefusal(id) : null;
+  }
+
   /// The plan `id` at the version the publication `freshness` gives it, or null with no id.
   public CommandTarget catalogPlan(PlanFreshness freshness, String id) {
     return id == null ? null : new CommandTarget(root, id, freshness.planVersion(id));
