@@ -728,7 +728,7 @@ class ServeConnectionTest {
       server.openDocument(Path.of("test.ae"), "x");
       // The stand-in answers none of these, so each keeps its place.
       var tiles = new ArrayList<CompletableFuture<Object>>();
-      for (int i = 0; i < LiveLanguageServer.MAX_BACKGROUND; i++)
+      for (int i = 0; i < ServeTransport.MAX_BACKGROUND; i++)
         tiles.add(server.backgroundRequest("ae/scene/tiles", Map.of()));
       for (var request : tiles) assertFalse(request.isDone(), "sent and waiting");
       assertBusy(server.backgroundRequest("ae/scene/tiles", Map.of()));
@@ -747,7 +747,7 @@ class ServeConnectionTest {
       for (var request : tiles) request.cancel(false);
 
       // With the places but the reserve taken, a stream gets none and a waited-on request does.
-      for (int i = 0; i < LiveLanguageServer.MAX_PENDING - LiveLanguageServer.RESERVED + 5; i++)
+      for (int i = 0; i < ServeTransport.MAX_PENDING - ServeTransport.RESERVED + 5; i++)
         assertFalse(server.request("test/hold", Map.of()).isDone());
       assertBusy(server.backgroundRequest("ae/scene/tiles", Map.of()));
       server.request("ae/elements", Map.of()).get(5, TimeUnit.SECONDS);

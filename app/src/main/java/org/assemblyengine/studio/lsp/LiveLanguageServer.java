@@ -6,7 +6,6 @@ import java.io.BufferedInputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -25,16 +24,12 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
-import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
 import java.util.function.Supplier;
@@ -64,12 +59,6 @@ import org.assemblyengine.studio.lsp.DocumentLifecycle.Publication;
 /// once every earlier one of that site and all their descendants have ended, or been killed after
 /// the polite shutdown's bound. Two processes Studio started never write one site's files together.
 public final class LiveLanguageServer implements LanguageServer {
-  private static final int MAX_BODY = 8 * 1024 * 1024;
-
-  /// A request that needs a compile may wait for one, so it outlives the compile limit Studio asks
-  /// for in the handshake.
-  private static final int COMPILE_REQUEST_TIMEOUT_SECONDS =
-      ServeHandshake.COMPILE_LIMIT_SECONDS + 30;
 
   /// After this long without an answer Studio says the engine is slow, and keeps waiting.
   private static final int SLOW_START_SECONDS = 15;
@@ -77,16 +66,6 @@ public final class LiveLanguageServer implements LanguageServer {
   /// Bounds the operating system's launch call, not the live process's handshake.
   private static final int PROCESS_LAUNCH_TIMEOUT_SECONDS = 60;
 
-  private static final int OUTBOX_LIMIT = 1024;
-  // The id of a connection's one `shutdown`. Request ids count up from 1.
-  private static final long SHUTDOWN_ID = 0;
-  // The requests a connection holds unanswered. Past them, a request is refused as busy.
-  static final int MAX_PENDING = 256;
-  // The most of them background streams hold. The tiles and cells of a far view once took every
-  // place, and the cells read of an agent's checkpoint was refused.
-  static final int MAX_BACKGROUND = 32;
-  // The places background streams never take, kept for requests someone waits on.
-  static final int RESERVED = 16;
   private static final String GAVE_UP = "The engine stopped three times in a minute.";
   private static final String INITIALIZE_FAILURE = "The engine didn’t finish starting.";
   private static final String START_FAILURE = "Studio couldn’t start the engine.";
@@ -123,68 +102,25 @@ public final class LiveLanguageServer implements LanguageServer {
     Runnable schedule(Runnable slow, Runnable expired);
   }
 
-  private static final class Transport implements SiteSuccession.Member {
-    final long epoch;
-    final StudioDiagnostics.Activity startup = StudioDiagnostics.activity("engine startup");
-    final ExecutorService writer =
-        Executors.newSingleThreadExecutor(
-            Thread.ofPlatform().daemon().name("ae-lsp-writer").factory());
-    final Outbox<Out> outbox = new Outbox<>(OUTBOX_LIMIT);
-    final PendingRequests requests = new PendingRequests(MAX_PENDING, MAX_BACKGROUND, RESERVED);
-    // Answered by the reply to `shutdown`, which no caller waits for and the end of the
-    // connection does not fail: a process that exits instead is simply never sent `exit`.
-    final CompletableFuture<Void> shutdownAnswered = new CompletableFuture<>();
-    final CompletableFuture<Void> exitWritten = new CompletableFuture<>();
-    final CompletableFuture<Void> watchesRegistered = new CompletableFuture<>();
-    volatile Process process;
-    // Completes once the process and its descendants have ended, or at once if none started.
-    final CompletableFuture<Void> ended = new CompletableFuture<>();
-    volatile boolean retiring;
-    volatile boolean terminal;
-    volatile boolean launchReturned;
-    volatile boolean startupExpired;
-    Runnable cancelDeadline = () -> {};
+  private volatile ServeTransport transport;
 
-    Transport(long epoch) {
-      this.epoch = epoch;
-    }
+  /// What every connection of this server asks of it. Neither method takes this lock before it
+  /// starts a thread of its own, so a connection may call them from under any lock.
+  private final ServeTransport.Owner connectionOwner =
+      new ServeTransport.Owner() {
+        @Override
+        public void broken(ServeTransport target, String message) {
+          fail(target, message);
+        }
 
-    @Override
-    public boolean closing() {
-      return retiring || terminal;
-    }
+        @Override
+        public void ended(List<CompletableFuture<Object>> left, ConnectionEnding ending) {
+          endRequests(left, ending);
+        }
+      };
 
-    @Override
-    public CompletableFuture<Void> ended() {
-      return ended;
-    }
-
-    @Override
-    public Process process() {
-      return process;
-    }
-  }
-
-  private volatile Transport transport;
   private final ProcessStarter starter;
   private final LaunchDeadline launchDeadline;
-
-  /// One message for the writer thread.
-  ///
-  /// @param shutdown whether the message is allowed on a retiring transport
-  /// @param body the encoded frame body, or null when the message must not be sent after all
-  /// @param live whether the message still matters when its turn comes
-  /// @param dropped what to do when a newer message replaces it unsent
-  private record Out(
-      boolean shutdown,
-      Supplier<byte[]> body,
-      BooleanSupplier live,
-      Runnable dropped,
-      CompletableFuture<Void> written) {
-    Out(boolean shutdown, Supplier<byte[]> body, BooleanSupplier live, Runnable dropped) {
-      this(shutdown, body, live, dropped, null);
-    }
-  }
 
   /// The key of the one unsent `ae/elements` request worth keeping.
   private static final Object REFRESH = new Object();
@@ -243,7 +179,7 @@ public final class LiveLanguageServer implements LanguageServer {
   public static final class RequestTimeout extends TimeoutException {
     private final String method;
 
-    private RequestTimeout(String method) {
+    RequestTimeout(String method) {
       super("The engine didn’t answer in time.");
       this.method = method;
     }
@@ -510,17 +446,17 @@ public final class LiveLanguageServer implements LanguageServer {
   @Override
   public long connectionGeneration() {
     var target = transport;
-    return target == null ? 0 : target.epoch;
+    return target == null ? 0 : target.epoch();
   }
 
   /// The launched process's site, only while this transport still owns the epoch.
   Optional<Path> connectedSite(long epoch) {
     var target = transport;
     return target != null
-            && target.epoch == epoch
-            && target.process != null
-            && !target.terminal
-            && !target.retiring
+            && target.epoch() == epoch
+            && target.process() != null
+            && !target.terminal()
+            && !target.retiring()
         ? Optional.of(site)
         : Optional.empty();
   }
@@ -537,12 +473,12 @@ public final class LiveLanguageServer implements LanguageServer {
 
   private void startNew() {
     var previous = transport;
-    if (previous != null) retire(previous, initialized, ConnectionEnding.REPLACED);
+    if (previous != null) previous.retire(initialized, ConnectionEnding.REPLACED);
     siteWatch.release();
     process = null;
     state = State.RELOADING;
     initialized = false;
-    var next = new Transport(++generation);
+    var next = new ServeTransport(++generation, ids, timer, connectionOwner);
     transport = next;
     var earlier = SITES.enter(site, next);
     documents.inheritFindings();
@@ -555,34 +491,34 @@ public final class LiveLanguageServer implements LanguageServer {
     notices.begin();
     exit = null;
     namespaces = List.of();
-    output.begin(next.epoch);
+    output.begin(next.epoch());
     StudioDiagnostics.record(
         "engine launching generation="
-            + next.epoch
+            + next.epoch()
             + " slowMs="
             + TimeUnit.SECONDS.toMillis(SLOW_START_SECONDS)
             + " launchDeadlineMs="
             + TimeUnit.SECONDS.toMillis(PROCESS_LAUNCH_TIMEOUT_SECONDS));
     try {
-      next.cancelDeadline =
+      next.deadline(
           launchDeadline.schedule(
-              () -> markSlow(next), () -> Thread.ofVirtual().start(() -> expireLaunch(next)));
+              () -> markSlow(next), () -> Thread.ofVirtual().start(() -> expireLaunch(next))));
       if (earlier.isEmpty()) LAUNCHERS.execute(() -> start(next));
       else Thread.ofVirtual().start(() -> startAfter(next, earlier));
     } catch (RuntimeException failure) {
-      next.ended.complete(null);
+      next.ended().complete(null);
       Thread.ofVirtual().start(() -> startupFailed(next, START_FAILURE, failure));
     }
   }
 
   /// Starts the transport once the earlier processes of the site have ended. One that outlasts the
   /// bound of its polite shutdown is killed with its descendants, so the two never write together.
-  private void startAfter(Transport target, List<SiteSuccession.Member> earlier) {
-    SITES.awaitPredecessors(earlier, target.epoch);
+  private void startAfter(ServeTransport target, List<SiteSuccession.Member> earlier) {
+    SITES.awaitPredecessors(earlier, target.epoch());
     try {
       LAUNCHERS.execute(() -> start(target));
     } catch (RuntimeException failure) {
-      target.ended.complete(null);
+      target.ended().complete(null);
       startupFailed(target, START_FAILURE, failure);
     }
   }
@@ -601,20 +537,20 @@ public final class LiveLanguageServer implements LanguageServer {
     }
   }
 
-  private void expireLaunch(Transport target) {
+  private void expireLaunch(ServeTransport target) {
     synchronized (this) {
-      if (closed || target != transport || target.terminal || target.launchReturned) return;
-      target.startupExpired = true;
+      if (closed || target != transport || target.terminal() || target.launchReturned()) return;
+      target.expireStartup();
     }
     startupFailed(target, START_FAILURE, new IOException("Process launch did not return."));
   }
 
-  private void markSlow(Transport target) {
+  private void markSlow(ServeTransport target) {
     synchronized (this) {
-      if (closed || target != transport || target.terminal || initialized) return;
+      if (closed || target != transport || target.terminal() || initialized) return;
       notices.markSlow();
     }
-    StudioDiagnostics.record("engine slow to start generation=" + target.epoch);
+    StudioDiagnostics.record("engine slow to start generation=" + target.epoch());
     changed();
   }
 
@@ -623,10 +559,10 @@ public final class LiveLanguageServer implements LanguageServer {
     return notices.slowStart() && state == State.RELOADING;
   }
 
-  private void startupFailed(Transport target, String reason, Throwable failure) {
+  private void startupFailed(ServeTransport target, String reason, Throwable failure) {
     synchronized (this) {
-      if (closed || target != transport || target.terminal || initialized) return;
-      finishTransport(target, ConnectionEnding.EXITED);
+      if (closed || target != transport || target.terminal() || initialized) return;
+      target.finish(ConnectionEnding.EXITED);
       siteWatch.release();
       process = null;
       var details = new ArrayList<>(output.snapshot());
@@ -636,61 +572,16 @@ public final class LiveLanguageServer implements LanguageServer {
       state = State.STOPPED;
       StudioDiagnostics.record(
           "engine startup failed generation="
-              + target.epoch
+              + target.epoch()
               + " pid="
-              + (target.process == null ? "not started" : target.process.pid()));
+              + (target.process() == null ? "not started" : target.process().pid()));
     }
-    if (target.process != null) kill(target.process);
+    if (target.process() != null) kill(target.process());
     changed();
   }
 
-  /// Ends a connection that is closed or replaced. In order: the connection stops accepting
-  /// messages and drops the ones not yet written, every request waiting on it settles as `ending`,
-  /// `shutdown` is sent, `exit` follows its reply, and a process still running two seconds later is
-  /// killed. An impolite end, before the handshake finished, kills the process at once.
-  private void retire(Transport target, boolean polite, ConnectionEnding ending) {
-    if (target.terminal || target.retiring) return;
-    target.cancelDeadline.run();
-    target.retiring = true;
-    var p = target.process;
-    StudioDiagnostics.record(
-        "engine detach generation="
-            + target.epoch
-            + " pid="
-            + (p == null ? "not started" : p.pid())
-            + " deadlineMs=2000");
-    if (p == null || !polite) {
-      finishTransport(target, ending);
-      if (p != null) kill(p);
-      return;
-    }
-    target.outbox.removeIf(out -> true);
-    endRequests(target, ending);
-    send(target, request(SHUTDOWN_ID, "shutdown", null), null, () -> true, () -> {});
-    target.shutdownAnswered.thenRun(() -> {
-      // Seen while ae serve is still their parent, so a process it leaves behind on exit,
-      // such as one still writing scene tiles, is killed when it exits.
-      ChildProcesses.shared().remember(p);
-      byte[] exit = encode(notification("exit", null));
-      enqueue(
-          target, null, false, new Out(true, () -> exit, () -> true, () -> {}, target.exitWritten));
-    });
-    timer.schedule(
-        () ->
-            Thread.ofVirtual()
-                .start(() -> {
-                  if (!target.terminal) {
-                    if (!target.exitWritten.isDone() || !ChildProcesses.shared().exiting()) kill(p);
-                    finishTransport(target, ending);
-                  }
-                }),
-        Duration.ofSeconds(2));
-  }
-
-  /// Settles every request still waiting on the connection as `ending`, and refuses any later one.
-  private void endRequests(Transport target, ConnectionEnding ending) {
-    var left = target.requests.end(ending);
-    if (left.isEmpty()) return;
+  /// Settles the requests a connection still held when it ended, which its transport hands over.
+  private void endRequests(List<CompletableFuture<Object>> left, ConnectionEnding ending) {
     Thread.ofVirtual()
         .start(() -> {
           // Waits out whoever holds the lock, so the state and generation that end this
@@ -703,18 +594,9 @@ public final class LiveLanguageServer implements LanguageServer {
         });
   }
 
-  private void finishTransport(Transport target, ConnectionEnding ending) {
-    target.terminal = true;
-    target.cancelDeadline.run();
-    target.startup.close();
-    target.outbox.removeIf(out -> true);
-    target.writer.shutdown();
-    endRequests(target, ending);
-  }
-
-  private void start(Transport target) {
-    if (target.terminal) {
-      target.ended.complete(null);
+  private void start(ServeTransport target) {
+    if (target.terminal()) {
+      target.ended().complete(null);
       return;
     }
     Process spawned = null;
@@ -727,29 +609,30 @@ public final class LiveLanguageServer implements LanguageServer {
         builder.environment().putAll(environment);
       }
       Process p = spawned = starter.start(builder);
-      target.launchReturned = true;
+      target.markLaunchReturned();
       registerChildProcess(p, target);
       synchronized (this) {
-        if (closed || target != transport || target.terminal || target.startupExpired) {
+        if (closed || target != transport || target.terminal() || target.startupExpired()) {
           kill(p);
           return;
         }
-        target.process = p;
+        target.attach(p);
         process = p;
         exit = null;
       }
       startTransportWorkers(p, target);
-      sendRequest(target, "initialize", ServeHandshake.parameters(site), null)
+      target
+          .request("initialize", ServeHandshake.parameters(site), null, false)
           .whenComplete((result, failure) -> completeInitialization(p, target, result, failure));
     } catch (IOException | RuntimeException e) {
-      if (spawned == null) target.ended.complete(null);
-      else if (target.process == null) kill(spawned);
+      if (spawned == null) target.ended().complete(null);
+      else if (target.process() == null) kill(spawned);
       StudioDiagnostics.record("engine startup error type=" + e.getClass().getSimpleName());
       startupFailed(target, START_FAILURE, e);
     }
   }
 
-  private void registerChildProcess(Process p, Transport target) {
+  private void registerChildProcess(Process p, ServeTransport target) {
     // Registered so quitting Studio, or an abrupt exit, also ends the compile process and worker
     // that ae serve starts. The polite step is the protocol's shutdown and exit, because only
     // exit makes ae serve remove its job directories and its .ae/jobs/serve-<n> lock file; the
@@ -760,21 +643,21 @@ public final class LiveLanguageServer implements LanguageServer {
             p,
             ignored -> {
               synchronized (this) {
-                retire(target, initialized && target == transport, ConnectionEnding.CLOSED);
+                target.retire(initialized && target == transport, ConnectionEnding.CLOSED);
               }
             },
-            target.exitWritten);
+            target.exitWritten());
     ChildProcesses.shared()
         .ended(p)
-        .whenComplete((ignored, failure) -> target.ended.complete(null));
+        .whenComplete((ignored, failure) -> target.ended().complete(null));
   }
 
-  private void startTransportWorkers(Process p, Transport target) {
-    long epoch = target.epoch;
-    StudioDiagnostics.record("engine initialize generation=" + target.epoch + " pid=" + p.pid());
+  private void startTransportWorkers(Process p, ServeTransport target) {
+    long epoch = target.epoch();
+    StudioDiagnostics.record("engine initialize generation=" + epoch + " pid=" + p.pid());
     Thread.ofVirtual().start(() -> read(p, target));
     Thread.ofVirtual().start(() -> output.read(p.getErrorStream(), epoch));
-    Thread.ofVirtual().start(() -> siteWatch.watch(p, epoch, target.watchesRegistered));
+    Thread.ofVirtual().start(() -> siteWatch.watch(p, epoch, target.watchesRegistered()));
     Thread.ofVirtual()
         .start(() -> {
           try {
@@ -787,7 +670,7 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   private void completeInitialization(
-      Process p, Transport target, Object result, Throwable failure) {
+      Process p, ServeTransport target, Object result, Throwable failure) {
     if (failure != null) {
       startupFailed(target, INITIALIZE_FAILURE, failure);
       return;
@@ -797,9 +680,8 @@ public final class LiveLanguageServer implements LanguageServer {
       // Under the lock that changeDocument takes, so a change made meanwhile is either
       // in the text opened here or queued after the open, never ahead of it.
       synchronized (this) {
-        if (target != transport || target.terminal || closed) return;
-        target.cancelDeadline.run();
-        target.startup.close();
+        if (target != transport || target.terminal() || closed) return;
+        target.started();
         namespaces = advertised;
         notifyMessage("initialized", Map.of());
         initialized = true;
@@ -807,22 +689,22 @@ public final class LiveLanguageServer implements LanguageServer {
         documents.openBuffers().forEach(this::sendOpen);
         state = State.READY;
       }
-      StudioDiagnostics.record("engine ready generation=" + target.epoch + " pid=" + p.pid());
+      StudioDiagnostics.record("engine ready generation=" + target.epoch() + " pid=" + p.pid());
       changed();
-      refreshElements(target.epoch, true);
+      refreshElements(target.epoch(), true);
     } catch (RuntimeException e) {
       startupFailed(target, INITIALIZE_FAILURE, e);
     }
   }
 
-  private void stopped(Process p, Transport target, int status) {
+  private void stopped(Process p, ServeTransport target, int status) {
     // A descendant that outlives ae serve, such as a process still writing scene tiles, has no
     // client left; ending it here is what lets the site's next process start.
     kill(p);
     synchronized (this) {
       // Inside the lock, so the requests it fails are told only after the state below has left
       // ready and a replacement, if any, holds the next generation.
-      finishTransport(target, ConnectionEnding.EXITED);
+      target.finish(ConnectionEnding.EXITED);
       if (target != transport || p != process) return;
       boolean hadStarted = initialized;
       initialized = false;
@@ -830,7 +712,7 @@ public final class LiveLanguageServer implements LanguageServer {
       process = null;
       exit = new Exit(String.join(" ", argv), cwd.toString(), status, output.snapshot());
       state = State.STOPPED;
-      if (!target.retiring && !closed && hadStarted) {
+      if (!target.retiring() && !closed && hadStarted) {
         if (crashes.mayRetry()) startNew();
         else notices.startupFailed(GAVE_UP);
       }
@@ -875,39 +757,28 @@ public final class LiveLanguageServer implements LanguageServer {
   CompletableFuture<Void> watchedBatchProcessedForTest(
       BiConsumer<List<Map<String, Object>>, List<Map<String, Object>>> listener) {
     siteWatch.onBatchForTest(listener);
-    return transport.watchesRegistered.copy();
+    return transport.watchesRegistered().copy();
   }
 
-  private void read(Process p, Transport target) {
+  private void read(Process p, ServeTransport target) {
     try (var in = new BufferedInputStream(p.getInputStream())) {
-      while (!target.terminal) {
+      while (!target.terminal()) {
         var message = LspFrames.read(in);
-        if (!target.terminal) receive(target, message);
+        if (!target.terminal()) receive(target, message);
       }
     } catch (EOFException e) {
-      if (!target.terminal) kill(p);
+      if (!target.terminal()) kill(p);
     } catch (IOException | RuntimeException e) {
       fail(target, "Invalid language server frame: " + e.getMessage());
     }
   }
 
-  private void receive(Transport target, Map<String, Object> message) {
-    Object id = message.get("id");
-    if (id instanceof Number n && !message.containsKey("method")) {
-      if (n.longValue() == SHUTDOWN_ID) {
-        if (target.retiring) target.shutdownAnswered.complete(null);
-        return;
-      }
-      var f = target.requests.answer(n.longValue());
-      if (f != null) {
-        if (message.containsKey("error"))
-          f.completeExceptionally(ServeRefusal.of(message.get("error")));
-        else f.complete(message.get("result"));
-      }
-      return;
-    }
-    if (target != transport || target.retiring) return;
+  private void receive(ServeTransport target, Map<String, Object> message) {
+    // A reply completes its request here on the reader thread, before the next frame is read.
+    if (target.answer(message)) return;
+    if (target != transport || target.retiring()) return;
     if (!(message.get("method") instanceof String method)) return;
+    Object id = message.get("id");
     if (id != null) {
       // ae serve never sends a request, so a client that cannot answer one loses nothing.
       send(
@@ -923,7 +794,7 @@ public final class LiveLanguageServer implements LanguageServer {
     var handler = notifications.get(method);
     if (handler == null) return;
     try {
-      handler.accept(obj(message.get("params")), target.epoch);
+      handler.accept(obj(message.get("params")), target.epoch());
     } catch (RuntimeException malformed) {
       fail(target, "Invalid " + method + ": " + malformed.getMessage());
     }
@@ -1076,13 +947,14 @@ public final class LiveLanguageServer implements LanguageServer {
     var params = request.parameters();
     var target = transport;
     inputs.sent(request);
-    return sendRequest(target, "ae/setContext", params, null)
+    return target
+        .request("ae/setContext", params, null, false)
         .thenApply(LanguageContext::parse)
         .whenComplete((accepted, failure) -> finishSelection(target, request, accepted, failure));
   }
 
   private void finishSelection(
-      Transport target,
+      ServeTransport target,
       ContextSelection.Request request,
       LanguageContext accepted,
       Throwable failure) {
@@ -1129,7 +1001,7 @@ public final class LiveLanguageServer implements LanguageServer {
       changed();
       refreshElements(epoch, false);
     } catch (RuntimeException malformed) {
-      if (target.epoch == epoch) fail(target, "Invalid diagnostic: " + malformed.getMessage());
+      if (target.epoch() == epoch) fail(target, "Invalid diagnostic: " + malformed.getMessage());
     }
   }
 
@@ -1232,8 +1104,8 @@ public final class LiveLanguageServer implements LanguageServer {
     return epoch == generation
         && initialized
         && !closed
-        && !transport.retiring
-        && !transport.terminal;
+        && !transport.retiring()
+        && !transport.terminal();
   }
 
   private synchronized boolean currentRefresh(RefreshStamp stamp) {
@@ -1347,7 +1219,7 @@ public final class LiveLanguageServer implements LanguageServer {
           return CompletableFuture.completedFuture(Optional.empty());
         var cached = cachedCells.get(key);
         if (cached != null) return CompletableFuture.completedFuture(Optional.of(cached));
-        wire = sendRequest(transport, "ae/elementCells", cellArguments(key), null, true);
+        wire = transport.request("ae/elementCells", cellArguments(key), null, true);
       }
       // Whole-site reads belong to their consumer. Caching every reply here would notify every
       // language listener and refresh the entire workspace for each element.
@@ -1465,9 +1337,8 @@ public final class LiveLanguageServer implements LanguageServer {
           p,
           false,
           () ->
-              encode(
-                  notification(
-                      "textDocument/didSave", Map.of("textDocument", Map.of("uri", uri(p))))));
+              ServeTransport.notificationBody(
+                  "textDocument/didSave", Map.of("textDocument", Map.of("uri", uri(p)))));
     refreshForDesignCheck();
   }
 
@@ -1481,9 +1352,8 @@ public final class LiveLanguageServer implements LanguageServer {
           p,
           false,
           () ->
-              encode(
-                  notification(
-                      "textDocument/didClose", Map.of("textDocument", Map.of("uri", uri(p))))));
+              ServeTransport.notificationBody(
+                  "textDocument/didClose", Map.of("textDocument", Map.of("uri", uri(p)))));
     refreshForDesignCheck();
     if (documents.findingView() != before) changed();
   }
@@ -1494,20 +1364,19 @@ public final class LiveLanguageServer implements LanguageServer {
         false,
         () ->
             validText(d.text())
-                ? encode(
-                    notification(
-                        "textDocument/didOpen",
+                ? ServeTransport.notificationBody(
+                    "textDocument/didOpen",
+                    Map.of(
+                        "textDocument",
                         Map.of(
-                            "textDocument",
-                            Map.of(
-                                "uri",
-                                uri(p),
-                                "languageId",
-                                "ae",
-                                "version",
-                                d.version(),
-                                "text",
-                                d.text()))))
+                            "uri",
+                            uri(p),
+                            "languageId",
+                            "ae",
+                            "version",
+                            d.version(),
+                            "text",
+                            d.text())))
                 : null);
   }
 
@@ -1519,26 +1388,25 @@ public final class LiveLanguageServer implements LanguageServer {
         true,
         () ->
             validText(d.text())
-                ? encode(
-                    notification(
-                        "textDocument/didChange",
-                        Map.of(
-                            "textDocument",
-                            Map.of("uri", uri(p), "version", d.version()),
-                            "contentChanges",
-                            List.of(Map.of("text", d.text())))))
+                ? ServeTransport.notificationBody(
+                    "textDocument/didChange",
+                    Map.of(
+                        "textDocument",
+                        Map.of("uri", uri(p), "version", d.version()),
+                        "contentChanges",
+                        List.of(Map.of("text", d.text()))))
                 : null);
   }
 
   private void queueDocument(Path p, boolean replaceable, Supplier<byte[]> body) {
     var target = transport;
-    if (target == null || target.process == null) return;
-    enqueue(target, p, replaceable, new Out(false, body, () -> true, () -> {}));
+    if (target == null || target.process() == null) return;
+    target.queue(p, replaceable, body);
   }
 
   /// The number of messages waiting for the writer thread.
   int unsent() {
-    return transport.outbox.size();
+    return transport.unsent();
   }
 
   private static boolean validText(String text) {
@@ -1571,20 +1439,20 @@ public final class LiveLanguageServer implements LanguageServer {
   public CompletableFuture<Object> request(
       String method, Map<String, Object> params, long expectedGeneration) {
     var target = transport;
-    if (target == null || target.epoch != expectedGeneration)
+    if (target == null || target.epoch() != expectedGeneration)
       return CompletableFuture.failedFuture(new EngineRestartedException());
     return request(target, method, params, false);
   }
 
   private CompletableFuture<Object> request(
-      Transport target, String method, Map<String, Object> params, boolean background) {
+      ServeTransport target, String method, Map<String, Object> params, boolean background) {
     if (closed)
       return CompletableFuture.failedFuture(RequestFailure.ended(ConnectionEnding.CLOSED));
     if (!initialized || state == State.RELOADING)
       return CompletableFuture.failedFuture(
           new RequestFailure("The engine isn’t ready.", "Server not ready"));
     var stopped = notices.worker();
-    var result = sendRequest(target, method, params, null, background);
+    var result = target.request(method, params, null, background);
     if (stopped != null && (method.startsWith("ae/tool/") || method.startsWith("ae/job/"))) {
       result.thenRun(() -> {
         synchronized (this) {
@@ -1611,14 +1479,15 @@ public final class LiveLanguageServer implements LanguageServer {
     if (!method.startsWith("ae/tool/"))
       throw new IllegalArgumentException("Not a client notification: " + method);
     var target = transport;
-    if (target == null || target.epoch != expectedGeneration) return false;
+    if (target == null || target.epoch() != expectedGeneration) return false;
     return notify(target, method, params, coalesceKey);
   }
 
   private boolean notify(
-      Transport target, String method, Map<String, Object> params, Object coalesceKey) {
+      ServeTransport target, String method, Map<String, Object> params, Object coalesceKey) {
     if (!initialized || closed || state == State.RELOADING) return false;
-    return send(target, notification(method, params), coalesceKey, () -> true, () -> {});
+    return target.send(
+        ServeTransport.notification(method, params), coalesceKey, () -> true, () -> {});
   }
 
   @Override
@@ -1637,192 +1506,19 @@ public final class LiveLanguageServer implements LanguageServer {
     return sendRequest(method, params, null);
   }
 
-  /// Sends a request. With a `key`, an unsent request of the same key is replaced and fails.
+  /// Sends a request on the current connection. With a `key`, an unsent request of the same key is
+  /// replaced and fails.
   private CompletableFuture<Object> sendRequest(String method, Object params, Object key) {
-    return sendRequest(transport, method, params, key);
-  }
-
-  private CompletableFuture<Object> sendRequest(
-      Transport target, String method, Object params, Object key) {
-    return sendRequest(target, method, params, key, false);
-  }
-
-  private CompletableFuture<Object> sendRequest(
-      Transport target, String method, Object params, Object key, boolean background) {
-    long id = ids.incrementAndGet();
-    var requests = target.requests;
-    CompletableFuture<Object> f;
-    switch (requests.admit(id, background)) {
-      case PendingRequests.Admission.Admitted(var reply) -> f = reply;
-      case PendingRequests.Admission.Refused(var failure) -> {
-        return CompletableFuture.failedFuture(failure);
-      }
-    }
-    var activity =
-        StudioDiagnostics.activity(
-            method.matches("[a-zA-Z0-9_/$-]{1,80}") ? "rpc " + method : "rpc");
-    f.whenComplete((value, failure) -> activity.close());
-    try {
-      if (!send(
-          target,
-          request(id, method, params),
-          key,
-          () -> requests.waiting(id, f),
-          () -> {
-            if (requests.withdraw(id, f))
-              f.completeExceptionally(new IOException("Superseded by a newer request"));
-          })) {
-        if (requests.withdraw(id, f))
-          f.completeExceptionally(
-              new RequestFailure(
-                  "Studio couldn’t reach the engine.", "Unable to send language server request"));
-        return f;
-      }
-    } catch (RuntimeException e) {
-      if (requests.withdraw(id, f)) f.completeExceptionally(e);
-      return f;
-    }
-    // Initialize waits for the live process or a user stop, either of which ends it.
-    if (!method.equals("initialize")) armRequestTimeout(target, method, id, f);
-    return f;
-  }
-
-  private void armRequestTimeout(
-      Transport target, String method, long id, CompletableFuture<Object> f) {
-    var requests = target.requests;
-    final Runnable timeout;
-    try {
-      timeout =
-          timer.schedule(
-              () -> {
-                if (requests.withdraw(id, f)) {
-                  Thread.ofVirtual()
-                      .start(() -> {
-                        f.completeExceptionally(new RequestTimeout(method));
-                        send(
-                            target,
-                            notification("$/cancelRequest", Map.of("id", id)),
-                            null,
-                            () -> true,
-                            () -> {});
-                      });
-                }
-              },
-              Duration.ofSeconds(COMPILE_REQUEST_TIMEOUT_SECONDS));
-    } catch (RejectedExecutionException e) {
-      if (requests.withdraw(id, f)) f.completeExceptionally(e);
-      return;
-    }
-    f.whenComplete((v, e) -> {
-      timeout.run();
-      if (f.isCancelled() && requests.withdraw(id, f))
-        send(target, notification("$/cancelRequest", Map.of("id", id)), null, () -> true, () -> {});
-    });
-  }
-
-  private static Map<String, Object> request(long id, String method, Object params) {
-    var m = new LinkedHashMap<String, Object>();
-    m.put("jsonrpc", "2.0");
-    m.put("id", id);
-    m.put("method", method);
-    if (params != null) m.put("params", params);
-    return m;
-  }
-
-  private static Map<String, Object> notification(String method, Object params) {
-    var m = new LinkedHashMap<String, Object>();
-    m.put("jsonrpc", "2.0");
-    m.put("method", method);
-    if (params != null) m.put("params", params);
-    return m;
+    return transport.request(method, params, key, false);
   }
 
   private void notifyMessage(String method, Object params) {
-    send(notification(method, params));
+    send(ServeTransport.notification(method, params));
   }
 
   private boolean send(Map<String, Object> message) {
-    return send(message, null, () -> true, () -> {});
-  }
-
-  private boolean send(
-      Map<String, Object> message, Object key, BooleanSupplier live, Runnable dropped) {
-    return send(transport, message, key, live, dropped);
-  }
-
-  private boolean send(
-      Transport target,
-      Map<String, Object> message,
-      Object key,
-      BooleanSupplier live,
-      Runnable dropped) {
-    if (target == null || target.process == null || target.terminal) return false;
-    var method = message.get("method");
-    boolean shutdown = "shutdown".equals(method) || "exit".equals(method);
-    if (target.retiring && !shutdown) return false;
-    byte[] body;
-    try {
-      body = encode(message);
-    } catch (IllegalArgumentException failure) {
-      fail(target, failure.getMessage());
-      return false;
-    }
-    return enqueue(target, key, key != null, new Out(shutdown, () -> body, live, dropped));
-  }
-
-  private static byte[] encode(Map<String, Object> message) {
-    byte[] body = Json.encode(message).getBytes(StandardCharsets.UTF_8);
-    if (body.length > MAX_BODY)
-      throw new IllegalArgumentException("Language server message exceeds the 8 MiB limit");
-    return body;
-  }
-
-  private boolean enqueue(Transport target, Object key, boolean replaceable, Out out) {
-    if (target.terminal || target.retiring && !out.shutdown()) return false;
-    var offered = target.outbox.offer(key, replaceable, out);
-    if (offered.displaced() != null) Thread.ofVirtual().start(offered.displaced().dropped());
-    if (!offered.accepted()) {
-      fail(target, "Language server output queue is full");
-      return false;
-    }
-    if (offered.wake()) {
-      try {
-        target.writer.execute(() -> drain(target));
-      } catch (RejectedExecutionException rejected) {
-        fail(target, "The engine writer is no longer available");
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private void drain(Transport target) {
-    Optional<Out> next;
-    while (!target.terminal && (next = target.outbox.poll()).isPresent()) {
-      try {
-        write(target, next.get());
-      } catch (RuntimeException e) {
-        fail(target, "Unable to write to the language server: " + e.getMessage());
-        return;
-      }
-    }
-  }
-
-  private void write(Transport target, Out out) {
-    Process p = target.process;
-    if (!p.isAlive() || target.retiring && !out.shutdown() || !out.live().getAsBoolean()) return;
-    byte[] body = out.body().get();
-    if (target.terminal || target.retiring && !out.shutdown()) return;
-    try {
-      var stream = p.getOutputStream();
-      stream.write(
-          ("Content-Length: " + body.length + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
-      stream.write(body);
-      stream.flush();
-      if (out.written() != null) out.written().complete(null);
-    } catch (IOException e) {
-      kill(p);
-    }
+    var target = transport;
+    return target != null && target.send(message, null, () -> true, () -> {});
   }
 
   private static void kill(Process p) {
@@ -1833,16 +1529,18 @@ public final class LiveLanguageServer implements LanguageServer {
     fail(transport, message);
   }
 
-  private void fail(Transport target, String message) {
-    if (target == null || target.terminal || target.retiring) return;
+  /// A connection broke. Starts on another thread, since a write fails on the writer thread and an
+  /// enqueue may fail under this lock, and ends the process if `target` is still current.
+  private void fail(ServeTransport target, String message) {
+    if (target == null || target.terminal() || target.retiring()) return;
     Thread.ofVirtual()
         .start(() -> {
           Process p;
           synchronized (this) {
-            if (target != transport || target.terminal || target.retiring) return;
-            output.append(target.epoch, message);
-            target.retiring = true;
-            p = target.process;
+            if (target != transport || target.terminal() || target.retiring()) return;
+            output.append(target.epoch(), message);
+            target.abandon();
+            p = target.process();
           }
           if (p != null) kill(p);
           else startupFailed(target, START_FAILURE, null);
@@ -2025,10 +1723,10 @@ public final class LiveLanguageServer implements LanguageServer {
     if (closed) return;
     closed = true;
     var active = transport;
-    retire(active, initialized, ConnectionEnding.CLOSED);
+    active.retire(initialized, ConnectionEnding.CLOSED);
     initialized = false;
     siteWatch.release();
-    if (active.process == null) state = State.STOPPED;
+    if (active.process() == null) state = State.STOPPED;
     timer.shutdown();
   }
 
