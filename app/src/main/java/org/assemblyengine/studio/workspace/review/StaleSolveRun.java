@@ -7,7 +7,7 @@ import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.assemblyengine.studio.ui.StatusBar;
-import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.DesignDocuments;
 
 /// Solve everything out of date: the running `ae solve --stale` and the review set it opens.
 ///
@@ -17,7 +17,7 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel;
 final class StaleSolveRun {
   private final SolveResults results;
   private final SolveReviews solves;
-  private final EditorPanel editor;
+  private final DesignDocuments editor;
   private final StatusBar status;
   private final ReviewSteps steps;
   private final ReviewPane pane;
@@ -30,7 +30,7 @@ final class StaleSolveRun {
   StaleSolveRun(
       SolveResults results,
       SolveReviews solves,
-      EditorPanel editor,
+      DesignDocuments editor,
       StatusBar status,
       ReviewSteps steps,
       ReviewPane pane,
