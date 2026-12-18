@@ -95,20 +95,24 @@ class WorkspaceQuitTest {
     var secondStandIns = new StandIns();
     var second = workspace(secondStandIns);
     try {
+      var firstEditor = SwingTestSignals.onEdt(() -> find(first, EditorPanel.class));
+      var secondEditor = SwingTestSignals.onEdt(() -> find(second, EditorPanel.class));
+      var coordinator = new QuitCoordinator();
+      var closed = new AtomicBoolean();
+      var cancelled = new AtomicBoolean();
+      // A window answers a quit it agrees to only once its file operations are idle, in a later
+      // event when one is still running. Wait for the answer rather than expect it at once.
       SwingUtilities.invokeAndWait(() -> {
-        var firstEditor = find(first, EditorPanel.class);
-        var secondEditor = find(second, EditorPanel.class);
         area(firstEditor).setText("first edits");
         area(secondEditor).setText("second edits");
         firstStandIns.closeSite.set(() -> 1);
         secondStandIns.closeSite.set(() -> 2);
-        var coordinator = new QuitCoordinator();
-        var closed = new AtomicBoolean();
-        var cancelled = new AtomicBoolean();
         coordinator.register(done -> first.prepareQuit(done, () -> closed.set(true)));
         coordinator.register(done -> second.prepareQuit(done, () -> closed.set(true)));
         coordinator.requestQuit(() -> fail("quit completed"), () -> cancelled.set(true));
-        assertTrue(cancelled.get());
+      });
+      SwingTestSignals.awaitState(cancelled::get, "the quit to be cancelled", 30);
+      SwingUtilities.invokeAndWait(() -> {
         assertFalse(closed.get());
         assertEquals("first edits", area(firstEditor).getText());
         assertEquals("second edits", area(secondEditor).getText());
@@ -121,7 +125,9 @@ class WorkspaceQuitTest {
           return 1;
         });
         coordinator.requestQuit(() -> fail("quit completed"), () -> cancelled.set(true));
-        assertTrue(cancelled.get());
+      });
+      SwingTestSignals.awaitState(cancelled::get, "the late edit to cancel the quit", 30);
+      SwingUtilities.invokeAndWait(() -> {
         assertFalse(closed.get());
         assertEquals("newer edits", area(firstEditor).getText());
         assertEquals("second edits", area(secondEditor).getText());
