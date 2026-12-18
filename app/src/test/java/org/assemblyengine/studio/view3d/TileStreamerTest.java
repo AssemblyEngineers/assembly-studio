@@ -238,21 +238,24 @@ class TileStreamerTest {
     var second = new AtomicReference<String>();
     var held = new CountDownLatch(1);
     var release = new CountDownLatch(1);
+    var queued = new CountDownLatch(1);
     var streamer =
         new TileStreamer(
             new SceneClient(engine),
             config(64, 100, budget, 1, 2),
             (root, path) -> {
+              // The view's tiles come in four requests, and the nearest holds a corner. Until all
+              // nine wait, the one worker could read that corner before the sides of a later reply,
+              // and two corners would then be whole when the cache overflows. The first read
+              // waits for the rest so that the reads go nearest first.
+              boolean first = reads.isEmpty();
+              int times = reads.merge(path, 1, Integer::sum);
+              if (first) waitFor(queued);
               // The first file read a second time is that of the first tile to be made a skin after
               // it was whole, and that read waits, as a large tile's does.
-              if (reads.merge(path, 1, Integer::sum) == 2 && second.compareAndSet(null, path)) {
+              if (times == 2 && second.compareAndSet(null, path)) {
                 held.countDown();
-                try {
-                  if (!release.await(10, TimeUnit.SECONDS)) throw new IOException("Not released");
-                } catch (InterruptedException interrupted) {
-                  Thread.currentThread().interrupt();
-                  throw new IOException(interrupted);
-                }
+                waitFor(release);
               }
               return SceneTile.read(root, path);
             });
@@ -261,6 +264,8 @@ class TileStreamerTest {
     streamer.onFailure(failures::add);
     try {
       streamer.view(32, 32, 64);
+      await(() -> streamer.readsWaiting() == 8);
+      queued.countDown();
       assertTrue(held.await(10, TimeUnit.SECONDS));
 
       // The sixth whole tile did not fit. The farthest are the corners, so the corners are to be
@@ -295,7 +300,18 @@ class TileStreamerTest {
       assertEquals(9, progress.total());
       assertFalse(progress.loading());
     } finally {
+      queued.countDown();
       release.countDown();
+    }
+  }
+
+  /// Holds a tile read until the test lets it go.
+  private static void waitFor(CountDownLatch latch) throws IOException {
+    try {
+      if (!latch.await(10, TimeUnit.SECONDS)) throw new IOException("Not released");
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      throw new IOException(interrupted);
     }
   }
 

@@ -1097,6 +1097,12 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     return atlasMaking.getQueueLength();
   }
 
+  /// How many tile reads wait for a worker, for tests that hold the first read until every tile of
+  /// a view waits, so that the reads go nearest first whenever the engine's replies arrive.
+  int readsWaiting() {
+    return workers.getQueue().size();
+  }
+
   private void timeOut(Sent sent, String reason) {
     // Publish the timeout before cancelling so the cancellation callback cannot win settlement.
     failBatch(sent, new TimeoutException(reason));
