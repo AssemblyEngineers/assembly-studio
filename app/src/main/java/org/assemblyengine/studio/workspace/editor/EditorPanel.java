@@ -6,14 +6,10 @@ import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
-import java.awt.HeadlessException;
 import java.awt.KeyboardFocusManager;
 import java.awt.LayoutManager;
 import java.awt.Point;
-import java.awt.Toolkit;
 import java.awt.Window;
-import java.awt.datatransfer.DataFlavor;
-import java.awt.event.ActionEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
@@ -108,7 +104,6 @@ import org.assemblyengine.studio.workspace.editor.EditorOpen.Visit;
 import org.assemblyengine.studio.workspace.site.ElementLocation;
 import org.assemblyengine.studio.workspace.site.SiteDiskChange;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
-import org.fife.ui.rsyntaxtextarea.RSyntaxTextAreaEditorKit;
 
 /// The editor area: one tab per open design file.
 ///
@@ -141,6 +136,7 @@ public final class EditorPanel extends ToolWindow
   private final EditorFileOperations fileOperations;
   private final FormatSession.Participant formatParticipant;
   private final TabBuffers buffers;
+  private final EditorTextCommands textCommands;
   private final AtomicReference<Runnable> nextReviewAdmission = new AtomicReference<>();
   private final DiskActivity disk;
   private final EditorElementRename elementRename;
@@ -390,17 +386,16 @@ public final class EditorPanel extends ToolWindow
     this.caretStatus = caretStatus;
     caret =
         new CaretReport(
-            this::current,
-            languageServer,
-            editing,
-            this::comparing,
-            () -> {
-              if (!gate.closed()) placeChanged.run();
-            },
-            caretStatus);
+            this::current, languageServer, editing, this::comparing, this::placeMoved, caretStatus);
+    textCommands =
+        new EditorTextCommands(openFiles, gate, designHistory, comparison, menuSource, this);
     this.bannerFor = bannerFor;
     layOut();
     OPEN_EDITORS.add(this);
+  }
+
+  private void placeMoved() {
+    if (!gate.closed()) placeChanged.run();
   }
 
   /// The tab strip and its listeners, the empty state and the comparison that covers them, laid out
@@ -2662,55 +2657,12 @@ public final class EditorPanel extends ToolWindow
     focusText();
   }
 
-  private JTextComponent clipboardTarget() {
-    var menu = menuSource.active();
-    if (menu != null) return menu.editor().area();
-    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-    if (focus instanceof JTextComponent text && SwingUtilities.isDescendingFrom(text, this))
-      return text;
-    if (comparing()) return comparison.text();
-    var editor = selectedEditor();
-    return editor == null ? null : editor.area();
-  }
-
   public String clipboardUnavailableReason(String id) {
-    var target = clipboardTarget();
-    if (target == null || !target.isEnabled()) return "Focus a text field or open a file.";
-    if ((id.equals("edit.cut") || id.equals("edit.paste") || id.equals("edit.delete"))
-        && !clipboardEditable(target)) return "This text cannot be edited.";
-    if ((id.equals("edit.cut") || id.equals("edit.copy") || id.equals("edit.delete"))
-        && target.getSelectionStart() == target.getSelectionEnd()) return "Select text first.";
-    if (id.equals("edit.paste")) {
-      try {
-        if (!Toolkit.getDefaultToolkit()
-            .getSystemClipboard()
-            .isDataFlavorAvailable(DataFlavor.stringFlavor))
-          return "There is no text on the clipboard.";
-      } catch (HeadlessException | IllegalStateException | SecurityException unavailable) {
-        return "The clipboard is not available.";
-      }
-    }
-    return null;
-  }
-
-  /// The selected file can be write-locked even when its Swing text component is editable.
-  private boolean clipboardEditable(JTextComponent target) {
-    if (!target.isEditable()) return false;
-    var editor = selectedEditor();
-    return editor == null || target != editor.area() || canEdit(current());
+    return textCommands.clipboardUnavailableReason(id);
   }
 
   public void clipboardAction(String id) {
-    var target = clipboardTarget();
-    if (target == null) return;
-    switch (id) {
-      case "edit.cut" -> target.cut();
-      case "edit.copy" -> target.copy();
-      case "edit.paste" -> target.paste();
-      case "edit.delete" -> target.replaceSelection("");
-      case "edit.select-all" -> target.selectAll();
-      default -> throw new IllegalArgumentException(id);
-    }
+    textCommands.clipboardAction(id);
   }
 
   public boolean hasFindingAtAction() {
@@ -2744,65 +2696,44 @@ public final class EditorPanel extends ToolWindow
   }
 
   public boolean undoCurrent() {
-    if (!canUndoCurrent()) return false;
-    var tab = current();
-    tab.editor.area().undoLastAction();
-    return true;
+    return textCommands.undo();
   }
 
   public boolean redoCurrent() {
-    if (!canRedoCurrent()) return false;
-    var tab = current();
-    tab.editor.area().redoLastAction();
-    return true;
+    return textCommands.redo();
   }
 
   public boolean canUndoCurrent() {
-    var tab = current();
-    return !designHistory.replaying() && canEdit(tab) && tab.editor.area().canUndo();
+    return textCommands.canUndo();
   }
 
   public boolean canRedoCurrent() {
-    var tab = current();
-    return !designHistory.replaying() && canEdit(tab) && tab.editor.area().canRedo();
+    return textCommands.canRedo();
   }
 
   public boolean nextTab() {
-    return stepTab(1);
+    return textCommands.nextTab();
   }
 
   public boolean previousTab() {
-    return stepTab(-1);
-  }
-
-  /// Selects the neighbouring file, wrapping at the ends. A step out of a comparison that covers
-  /// the files only leaves it.
-  private boolean stepTab(int step) {
-    if (!canNextTab()) return false;
-    if (comparison.leaveBeforeNextTab(tabs.getTabCount())) return true;
-    tabs.setSelectedIndex(Math.floorMod(tabs.getSelectedIndex() + step, tabs.getTabCount()));
-    return true;
+    return textCommands.previousTab();
   }
 
   public boolean canNextTab() {
-    return !gate.closed() && tabs.getTabCount() >= (comparing() ? 1 : 2);
+    return textCommands.canNextTab();
   }
 
   public boolean canToggleCommentCurrent() {
-    var tab = current();
-    if (!currentIsDesignFile() || !canEdit(tab)) return false;
-    var action =
-        tab.editor.area().getActionMap().get(RSyntaxTextAreaEditorKit.rstaToggleCommentAction);
-    return action != null && action.isEnabled();
+    return textCommands.canToggleComment();
   }
 
   public boolean toggleCommentCurrent() {
-    if (!canToggleCommentCurrent()) return false;
-    var tab = current();
-    var action =
-        tab.editor.area().getActionMap().get(RSyntaxTextAreaEditorKit.rstaToggleCommentAction);
-    action.actionPerformed(new ActionEvent(tab.editor.area(), ActionEvent.ACTION_PERFORMED, ""));
-    return true;
+    return textCommands.toggleComment();
+  }
+
+  /// The text commands on the selected tab, for the window's command bindings.
+  public EditorTextCommands textCommands() {
+    return textCommands;
   }
 
   boolean canEdit(Tab tab) {
