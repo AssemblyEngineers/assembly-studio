@@ -1145,6 +1145,40 @@ class ToolSessionTest {
     });
   }
 
+  /// The channel reads notifications on its own thread. One read before a connection change but
+  /// still queued for the EDT when the change is handled belongs to the old connection, even when
+  /// the replacement reuses the same generation and session id.
+  @Test
+  void notificationsQueuedBeforeAConnectionChangeAreDroppedAfterIt() throws Exception {
+    var before = new AtomicReference<Point>();
+    edt(() -> {
+      begin();
+      before.set(session.handles().getFirst().position());
+      emitOffTheEdt("ae/tool/preview", preview("1", new Point(3500, 5000, 10000)));
+      emitOffTheEdt("ae/worker/stopped", stopped("exited", List.of("1"), List.of()));
+      session.connectionChanged(ToolSession.CONNECTION_CHANGED);
+      begin();
+      assertEquals("1", session.session());
+    });
+    edt(() -> {
+      assertEquals("1", session.session());
+      assertNotNull(session.tool());
+      assertEquals(before.get(), session.handles().getFirst().position());
+      assertNull(session.notice());
+    });
+  }
+
+  private void emitOffTheEdt(String method, Map<String, Object> params) {
+    var reader = new Thread(() -> channel.emit(method, params));
+    reader.start();
+    try {
+      reader.join();
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError(interrupted);
+    }
+  }
+
   @Test
   void workerStoppedUsesContractIdsAndReasonAndEndsToolAndPendingRequests() throws Exception {
     edt(() -> {
