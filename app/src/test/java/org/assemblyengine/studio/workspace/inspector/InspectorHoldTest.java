@@ -116,6 +116,28 @@ class InspectorHoldTest {
     });
   }
 
+  /// The window keeps its own state for what the pane shows, so it hears of a new held subject only
+  /// when the element changes, not when a pick or a return to the selection keeps the same one.
+  @Test
+  void theHostHearsOfAHeldSubjectOnlyWhenItBecomesAnotherElement() throws Exception {
+    onEdt(inspector -> {
+      var changes = new ArrayList<String>();
+      inspector.onHeldSubjectChanged(() -> changes.add(shownName(inspector)));
+      selection.select("grade", Path.of("grade.ae"));
+      inspector.hold();
+      selection.select("grade", Path.of("grade.ae"), ElementSelection.Origin.PICKED);
+      assertEquals(List.of(), changes);
+      selection.select("pad", Path.of("pad.ae"), ElementSelection.Origin.PICKED);
+      assertEquals(List.of("pad"), changes);
+      selection.select("grade", Path.of("grade.ae"));
+      inspector.follow();
+      assertEquals(List.of("pad", "grade"), changes);
+      inspector.hold();
+      inspector.follow();
+      assertEquals(List.of("pad", "grade"), changes);
+    });
+  }
+
   @Test
   void aMissingElementSaysWhatCanHaveHappenedToIt() throws Exception {
     onEdt(inspector -> {
