@@ -1283,6 +1283,33 @@ class JobResultWorkspaceTest {
     }
   }
 
+  // Plant: releasing the editor before the accepted solve is published lets another solve or a
+  // close start while the committed decision is still being recorded.
+  @Test
+  void theEditorStaysReservedWhileAnAcceptedSolveIsPublished() throws Exception {
+    preview(JobSite.DONE);
+    var duringPublication = new AtomicReference<EditorPanel.SolveAdmission>();
+    var busyDuringPublication = new AtomicReference<Boolean>();
+    var unsubscribe =
+        ui(() ->
+            view.onAvailabilityChanged(() -> {
+              // The review closes inside the acceptance's answer, before the editor releases.
+              if (duringPublication.get() == null && !view.proposals().isOpen()) {
+                duringPublication.set(view.editorPanel().solveAdmission());
+                busyDuringPublication.set(view.editorPanel().isBusy());
+              }
+            }));
+    try {
+      acceptSolve();
+    } finally {
+      SwingUtilities.invokeAndWait(unsubscribe);
+    }
+    assertEquals(EditorPanel.SolveAdmission.BUSY, duringPublication.get());
+    assertEquals(true, busyDuringPublication.get(), "the editor holds its reservation");
+    assertEquals(EditorPanel.SolveAdmission.READY, ui(() -> view.editorPanel().solveAdmission()));
+    assertFalse(ui(() -> view.editorPanel().isBusy()));
+  }
+
   @Test
   void acceptKeepsTheChangesAndSendsDiscardForTheJob() throws Exception {
     var decisions = new ArrayList<String>();
