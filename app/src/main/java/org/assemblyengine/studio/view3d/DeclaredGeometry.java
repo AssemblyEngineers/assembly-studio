@@ -20,6 +20,15 @@ import org.assemblyengine.studio.view3d.OutlineLayer.Identity;
 /// Reads declared members independently of design cells. One request at a time keeps the engine's
 /// request queue available to the editor even in a large site.
 final class DeclaredGeometry {
+  /// Where the outlines read from the design go.
+  interface Outlines {
+    /// Takes the declared elements' outlines when they change.
+    void use(List<Declaration> declarations);
+
+    /// The engine checked the design and found no element.
+    void noElements();
+  }
+
   private record Reading(
       long connection,
       long revision,
@@ -32,17 +41,17 @@ final class DeclaredGeometry {
   private final LanguageServer lsp;
   private final WorkspaceClient members;
   private final Path root;
-  private final View3dPane pane;
+  private final Outlines target;
   private Reading reading;
   private List<Declaration> outlines = List.of();
   private Reading addressed;
   private Map<Identity, Integer> lines = Map.of();
 
-  DeclaredGeometry(LanguageServer lsp, Path root, View3dPane pane) {
+  DeclaredGeometry(LanguageServer lsp, Path root, Outlines target) {
     this.lsp = lsp;
     this.members = new WorkspaceClient(ServeChannel.over(lsp));
     this.root = root;
-    this.pane = pane;
+    this.target = target;
   }
 
   void refresh(List<Path> files) {
@@ -56,7 +65,7 @@ final class DeclaredGeometry {
     var checked = lsp.completedDesignCheck();
     // A checked design with no element yet is the moment before a builder's first one, which the
     // view frames once it appears.
-    if (checked.isPresent() && lsp.elements().isEmpty()) pane.designHasNoElements();
+    if (checked.isPresent() && lsp.elements().isEmpty()) target.noElements();
     var next =
         new Reading(
             lsp.connectionGeneration(),
@@ -228,7 +237,7 @@ final class DeclaredGeometry {
     lines = Map.copyOf(unique);
     if (outlines.equals(next)) return;
     outlines = List.copyOf(next);
-    pane.useOutlines(outlines);
+    target.use(outlines);
   }
 
   void close() {

@@ -62,7 +62,6 @@ import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageServer;
-import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.schematic.MacGestures;
 import org.assemblyengine.studio.schematic.SchematicView;
@@ -296,15 +295,24 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         StudioTheme.px("space-8"));
   }
 
-  private DeclaredGeometry declaredGeometry;
-  private boolean olderBinding;
+  private final PreviewDesignCheck design =
+      new PreviewDesignCheck(
+          new DeclaredGeometry.Outlines() {
+            @Override
+            public void use(List<OutlineLayer.Declaration> declarations) {
+              useOutlines(declarations);
+            }
+
+            @Override
+            public void noElements() {
+              designHasNoElements();
+            }
+          });
   private DesignState.Facts designBase;
   private final JLabel updateBadge = Ui.small("Updating", "accent-text");
   private final JPanel sceneHeader = new StudioPanel(new BorderLayout());
   private final JPanel sceneTools = new StudioPanel(new BorderLayout());
   private boolean updating;
-  private boolean engineStarting;
-  private boolean engineStartingSlowly;
   private final WorldSlices terrain;
   private final ReadoutNotes notes = new ReadoutNotes(this::leadingNoticeEnded);
   private final ReadoutRow readout = new ReadoutRow(() -> getWidth() - 2 * PaneContent.inset());
@@ -444,8 +452,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           });
 
   private ActionContext actions;
-  private LanguageServer.Diagnostic blockingFinding;
-  private Consumer<LanguageServer.Diagnostic> openDesignFinding;
 
   public void attachActions(ActionContext actions) {
     disconnectAvailability.run();
@@ -869,7 +875,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private TerrainNotice terrainNotice() {
     var situation = selectionSituation();
     groundPaths.trackSelection(
-        updating || olderBinding || failure != null ? null : selection.terrainFootprint(situation));
+        updating || design.olderBinding() || failure != null
+            ? null
+            : selection.terrainFootprint(situation));
     if (!situation.showsScene()) return null;
     if (pose.seeThrough()) return TerrainNotice.SEE_THROUGH;
     if (siteOutOfView || openingShown()) return null;
@@ -1351,7 +1359,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     disconnectAvailability.run();
     compareReview(null, List.of(), ReviewMarks.NONE, null, false);
     extensionOverlays.close();
-    if (declaredGeometry != null) declaredGeometry.close();
+    design.close();
     profileFeeds.close();
     profile.setSeries(List.of());
     if (handles != null) handles.close();
@@ -2148,7 +2156,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void syncBadge() {
     updateBadge.setVisible(
         updating
-            && !engineStarting
+            && !design.engineStarting()
             && !openingShown()
             && (mode == ViewMode.SCENE || mode == ViewMode.PLAN || mode == ViewMode.ELEVATION));
   }
@@ -2283,63 +2291,35 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// presence of world tiles.
   public void refreshDesign(LanguageServer lsp, Path site, List<Path> files) {
     if (closed) return;
-    if (declaredGeometry == null) declaredGeometry = new DeclaredGeometry(lsp, site, this);
-    declaredGeometry.refresh(files);
-    // The engine's own flag stands in only while no check has been reported yet, and for the
-    // recorded demo. Once one has, a finding that is not a refused source (a pending solve, say)
-    // leaves the drawn design current.
-    boolean bound =
-        !lsp.checkingDesign()
-            && lsp.completedDesignCheck()
-                .map(LanguageServer.DesignCheck::bound)
-                .orElse(!lsp.elementsStale())
-            && lsp.elementVersions().equals(lsp.fileVersions());
-    boolean hasFindings = false;
-    blockingFinding = null;
-    for (var finding : lsp.diagnostics()) {
-      if (!SolveStanding.designError(finding)) continue;
-      hasFindings = true;
-      if (!finding.positioned()) continue;
-      blockingFinding = finding;
-      break;
-    }
-    engineStartingSlowly = lsp.startingSlowly();
-    slices.engineStartingSlowly(engineStartingSlowly);
-    var state = lsp.state();
-    boolean current =
-        bound && (state == LanguageServer.State.READY || state == LanguageServer.State.PAUSED);
-    selection.checkedCells(current ? lsp.elements() : List.of());
-    designCheck(state, hasFindings, !bound);
+    var check = design.read(lsp, site, files);
+    slices.engineStartingSlowly(check.startingSlowly());
+    selection.checkedCells(check.elements());
+    designCheck(check.state(), check.hasFindings(), !check.bound());
   }
 
   void designCheck(LanguageServer.State state, boolean findings, boolean stale) {
-    boolean starting = state == LanguageServer.State.RELOADING;
     // A starting engine hides the camera's numbers until the scene is placed.
-    boolean poseChanged = starting != engineStarting;
-    engineStarting = starting;
-    olderBinding = stale;
+    boolean poseChanged = design.checked(state, stale);
     updateFindingAction();
-    slices.designCheck(
-        state, findings, stale, blockingFinding == null ? null : blockingFinding.file());
+    slices.designCheck(state, findings, stale, design.blockingFile());
     refreshEmptyState();
     if (poseChanged) showReadout();
   }
 
   public void onBlockingFinding(Consumer<LanguageServer.Diagnostic> open) {
-    openDesignFinding = open;
+    design.onOpenFinding(open);
     updateFindingAction();
   }
 
   private void updateFindingAction() {
-    if (blockingFinding != null && openDesignFinding != null)
+    if (design.canOpenFinding())
       slices.onFindingAction(this::openBlockingFinding, "scene.open-blocking-finding");
     else if (actions != null)
       slices.onFindingAction(() -> MenuBars.dispatch(actions, "view.findings"), "view.findings");
   }
 
   public String blockingFindingUnavailable() {
-    return blockingFinding != null
-            && openDesignFinding != null
+    return design.canOpenFinding()
             && mode != ViewMode.PROFILE
             && mode != ViewMode.RENDER
             && !slices.isPlanShowing()
@@ -2348,7 +2328,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   public void openBlockingFinding() {
-    if (blockingFindingUnavailable() == null) openDesignFinding.accept(blockingFinding);
+    if (blockingFindingUnavailable() == null) design.openFinding();
   }
 
   /// The engine checked the design and found no element. The first one to appear after this is
@@ -2451,13 +2431,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     var cells = source.designCells();
     boolean oldCells =
         cells == SceneSource.DesignCells.OLDER
-            || cells == SceneSource.DesignCells.CURRENT && olderBinding;
-    boolean oldShapes = olderBinding && outlines.visible();
+            || cells == SceneSource.DesignCells.CURRENT && design.olderBinding();
+    boolean oldShapes = design.olderBinding() && outlines.visible();
     boolean older = failure == null && !cards.emptyShowing() && (oldCells || oldShapes);
     var caption =
         older
             ? OlderPreviewNotice.Caption.describing(
-                oldCells, oldShapes, engineStarting, designState())
+                oldCells, oldShapes, design.engineStarting(), designState())
             : null;
     checkedBar.present(caption, checkedFindingLink());
   }
@@ -2469,7 +2449,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private OlderPreviewNotice.FindingLink checkedFindingLink() {
     // While the engine starts there is no finding behind the drawing, only the wait.
-    if (engineStarting || actions == null) return null;
+    if (design.engineStarting() || actions == null) return null;
     return blockingFindingUnavailable() == null
         ? OlderPreviewNotice.FindingLink.BLOCKING
         : OlderPreviewNotice.FindingLink.ALL;
@@ -3266,14 +3246,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         && !elementPicker.isActive()
         && !hasToolSession()
         && declarationPick != null
-        && declaredGeometry != null
+        && design.reading()
         && (mode == ViewMode.SCENE ? outlines.hasSceneGeometry() : outlines.visible());
   }
 
   public boolean hasSceneDeclarationsToPick() {
     return sceneAllowsOverlayPicks()
         && declarationPickingAllowed()
-        && !declaredGeometry.sourceLines().isEmpty();
+        && !design.sourceLines().isEmpty();
   }
 
   /// The existing camera-target command uses the same declaration geometry as a pointer click.
@@ -3283,7 +3263,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private boolean pickSceneDeclaration(double x, double y, Ray ray) {
     if (!hasSceneDeclarationsToPick() || getWidth() < 1 || getHeight() < 1) return false;
-    var lines = declaredGeometry.sourceLines();
+    var lines = design.sourceLines();
     var identity =
         outlines.pickScene(
             x, y, ray, pose.camera(), getWidth(), getHeight(), editBounds(), lines::containsKey);
@@ -3295,7 +3275,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (hasToolSession() || elementPicker.isActive() || slices.isPlanShowing()) return false;
     int x = event.getX(), y = event.getY();
     if (declarationPickingAllowed()) {
-      var lines = declaredGeometry.sourceLines();
+      var lines = design.sourceLines();
       if (!lines.isEmpty() && chooseDeclaration(slices.pickDeclaration(x, y, lines::containsKey)))
         return true;
     }
@@ -3304,7 +3284,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private boolean chooseDeclaration(OutlineLayer.Identity identity) {
     if (identity == null) return false;
-    Integer line = declaredGeometry.sourceLines().get(identity);
+    Integer line = design.sourceLines().get(identity);
     if (line == null) return false;
     if (!outlines.isSelected(identity)) {
       declarationPick.accept(new DeclarationPick(identity.file(), identity.name(), line));
@@ -3488,7 +3468,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private SceneCards.Card emptySceneCard() {
-    return engineStartingSlowly && actions != null && failure == null
+    return design.engineStartingSlowly() && actions != null && failure == null
         ? SceneCards.Card.SLOW_ENGINE
         : SceneCards.Card.EMPTY;
   }
@@ -3565,7 +3545,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private boolean showsScenePose() {
-    return mode == ViewMode.SCENE && openingPreview.showsPose(engineStarting, drawingActive);
+    return mode == ViewMode.SCENE
+        && openingPreview.showsPose(design.engineStarting(), drawingActive);
   }
 
   private String[] readoutParts() {
