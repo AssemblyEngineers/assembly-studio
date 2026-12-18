@@ -45,7 +45,6 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
-import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Registration;
@@ -176,11 +175,7 @@ public final class MemberForm extends StudioPanel {
   private final Map<String, MemberValue> values = new LinkedHashMap<>();
   private final Map<String, MemberPresentation> labels = new HashMap<>();
   private final Map<String, JComponent> focusTargets = new HashMap<>();
-  private final Map<ShapeId, Refusal> errors = new LinkedHashMap<>();
-  private Prose saveStatus;
-  private JPanel saveRow;
-  private JButton cancelSave;
-  private String savingMember;
+  private final FieldRefusals refusals;
   private ShapeId changeAddress;
   private SubmittedInput submittedInput;
 
@@ -217,41 +212,6 @@ public final class MemberForm extends StudioPanel {
 
     boolean isCurrent() {
       return text.equals(field.getText());
-    }
-  }
-
-  private static final class Refusal {
-    final JPanel row;
-    final Prose text;
-    private JTextField source;
-    private String spelling;
-    private boolean submission;
-
-    Refusal(JPanel row, Prose text) {
-      this.row = row;
-      this.text = text;
-    }
-
-    void show(String message) {
-      show(message, null, false);
-    }
-
-    void show(String message, JTextField source, boolean submission) {
-      this.source = message == null ? null : source;
-      spelling = this.source == null ? null : source.getText();
-      this.submission = submission;
-      text.setText(message);
-      text.setToolTipText(message);
-      text.getAccessibleContext().setAccessibleName(message);
-      text.setVisible(message != null);
-      row.setVisible(message != null);
-    }
-
-    RejectedText forField(JTextField field, Span bounds) {
-      // A refusal can share a row with other fields, but it belongs to one spelling.
-      return field == source && field.getText().equals(spelling)
-          ? new RejectedText(text.getText(), bounds, submission)
-          : null;
     }
   }
 
@@ -408,6 +368,7 @@ public final class MemberForm extends StudioPanel {
     this.readOnly = readOnly;
     this.submit = submit;
     this.actions = actions;
+    refusals = new FieldRefusals(actions, addressTargets::get);
     this.presentation = presentation;
     this.drawing = drawing;
     this.requestFocus =
@@ -646,58 +607,12 @@ public final class MemberForm extends StudioPanel {
 
   /// Keeps save feedback with its setting, even when this form lays its fields out again.
   public void saveProgress(String member, EditSaveProgress progress) {
-    String message = progress.message();
     if (submittedInput != null)
       submittedInput.cancelWith(
           progress.awaitingPrint() && !disposed
               ? () -> actions.accept("design.cancel-save")
               : null);
-    savingMember = message == null || disposed ? null : member;
-    if (saveStatus == null) {
-      if (savingMember == null) return;
-      saveStatus = Prose.small("", "text-secondary");
-      saveStatus.setName("inspectorSavingEdit");
-      saveStatus.setFocusable(false);
-      cancelSave = Buttons.link("Cancel", Buttons.Height.COMPACT);
-      cancelSave.setName("inspectorCancelSave");
-      cancelSave.setActionCommand("design.cancel-save");
-      cancelSave.putClientProperty("studio.actionId", "design.cancel-save");
-      cancelSave.addActionListener(event -> actions.accept("design.cancel-save"));
-      saveRow = new StudioPanel(new BorderLayout(StudioTheme.px("space-6"), 0));
-      saveRow.setOpaque(false);
-      saveRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-      saveRow.add(saveStatus, BorderLayout.CENTER);
-      saveRow.add(cancelSave, BorderLayout.LINE_END);
-    }
-    saveStatus.setText(message);
-    saveStatus.getAccessibleContext().setAccessibleName(message);
-    cancelSave.setVisible(progress.showCancel() && savingMember != null);
-    mountSaveProgress();
-  }
-
-  private void mountSaveProgress() {
-    var refusal =
-        savingMember == null
-            ? null
-            : changeAddress != null && changeAddress.member().equals(savingMember)
-                ? refusalFor(changeAddress)
-                : errors.get(new ShapeId(savingMember, -1, null));
-    var row = refusal == null ? null : refusal.row;
-    var target = row == null ? null : row.getParent();
-    var previous = saveRow.getParent();
-    if (previous == target
-        && (target == null
-            || target.getComponentZOrder(saveRow) == target.getComponentZOrder(row) - 1)) return;
-    if (previous != null) {
-      previous.remove(saveRow);
-      previous.revalidate();
-      previous.repaint();
-    }
-    if (target != null) {
-      target.add(saveRow, target.getComponentZOrder(row));
-      target.revalidate();
-      target.repaint();
-    }
+    refusals.progress(disposed ? null : member, progress, changeAddress);
   }
 
   public long lastInteraction() {
@@ -870,7 +785,7 @@ public final class MemberForm extends StudioPanel {
       mountPicker(unset, disclosure);
     else renderSettings(unset);
     restoreInheritedInput(inheritedInput);
-    if (picker == null && savingMember != null) mountSaveProgress();
+    if (picker == null) refusals.remount(changeAddress);
     rendering = false;
     lastSelection = shapes.current().orElse(null);
     highlight();
@@ -920,7 +835,7 @@ public final class MemberForm extends StudioPanel {
     focusedShape = null;
     body.removeAll();
     shapeRows.clear();
-    errors.clear();
+    refusals.clear();
     addressTargets.clear();
     shapeRemoves.clear();
     guidance.resetHints();
@@ -944,7 +859,7 @@ public final class MemberForm extends StudioPanel {
 
           @Override
           public void refused(ShapeId address, String message) {
-            error(address, message);
+            refusals.show(address, message);
           }
 
           @Override
@@ -1164,7 +1079,7 @@ public final class MemberForm extends StudioPanel {
       scalarRows(rows, m, p, value, defaultValue, inactive);
     }
     FormGuidance.description(p, m.name()).ifPresent(rows::add);
-    if (!errors.containsKey(memberAddress)) rows.add(refusalRow(memberAddress, false));
+    if (!refusals.has(memberAddress)) rows.add(refusals.row(memberAddress, false));
     return Ui.column(0, rows.toArray(Component[]::new));
   }
 
@@ -1208,7 +1123,7 @@ public final class MemberForm extends StudioPanel {
       inactiveRows(rows, m, value);
     }
     rows.add(note(inactive));
-    rows.add(refusalRow(memberAddress, false));
+    rows.add(refusals.row(memberAddress, false));
     FormGuidance.description(p, m.name()).ifPresent(rows::add);
     return Ui.column(0, rows.toArray(Component[]::new));
   }
@@ -1393,7 +1308,7 @@ public final class MemberForm extends StudioPanel {
       ShapeId address) {
     if (cellBlock(m) && editor instanceof JTextField field && parts.size() == 2 && repair == null) {
       rows.add(cellControls.block(field, () -> blockText(m)));
-      rows.add(refusalRow(address, false));
+      rows.add(refusals.row(address, false));
       return true;
     }
     if (cellControls != null
@@ -1407,7 +1322,7 @@ public final class MemberForm extends StudioPanel {
         addressTargets.put(address, reset);
         rows.add(cellControls.adoption(reset, true));
       }
-      rows.add(refusalRow(address, false));
+      rows.add(refusals.row(address, false));
       return true;
     }
     return false;
@@ -1430,9 +1345,9 @@ public final class MemberForm extends StudioPanel {
     rows.add(reset != null ? line(heading, reset) : line(heading));
     if (reset != null) picker.onClear(() -> reset.doClick(0));
     rows.add(picker);
-    rows.add(refusalRow(address, false));
+    rows.add(refusals.row(address, false));
     if (inactive != null) rows.add(note(inactive));
-    if (repair != null) errors.get(address).show(repair.message());
+    if (repair != null) refusals.showAt(address, repair.message());
   }
 
   private void ordinaryScalarRows(
@@ -1458,10 +1373,10 @@ public final class MemberForm extends StudioPanel {
     }
     track(scalar.label(), m, -1, null, besideDescription(p));
     rows.add(scalar);
-    rows.add(refusalRow(address, false));
+    rows.add(refusals.row(address, false));
     addLevelNote(rows::add, editor, field, false);
     if (inactive != null) rows.add(note(inactive));
-    if (repair != null) errors.get(address).show(repair.message());
+    if (repair != null) refusals.showAt(address, repair.message());
   }
 
   private void inactiveRows(List<Component> rows, Member member, MemberValue value) {
@@ -1585,7 +1500,7 @@ public final class MemberForm extends StudioPanel {
     var row = inactive == null ? line : Ui.column(0, line, note(inactive));
     row.setAlignmentX(Component.LEFT_ALIGNMENT);
     add.accept(row);
-    add.accept(refusalRow(address, false));
+    add.accept(refusals.row(address, false));
     addLevelNote(add, control, binding, false);
     if (showDescriptionHere) FormGuidance.addFieldDescription(add, fp, address);
   }
@@ -1606,28 +1521,6 @@ public final class MemberForm extends StudioPanel {
         shapeOf(field.member(), row),
         besideDescription(field.presentation()));
     inputs.references.trackTarget(reference, reference);
-  }
-
-  /// A refusal sits directly under the row of the field it refuses, so it never reads as the next
-  /// row's.
-  private JComponent refusalRow(ShapeId address, boolean indent) {
-    var text = Prose.small("", "danger-text");
-    text.setName(
-        "refusal-"
-            + (address.row() < 0 && address.field() == null ? address.member() : suffix(address)));
-    text.setFocusable(false);
-    var icon = new JLabel(Icons.get("error", StudioTheme.px("icon-sm"), "danger-text"));
-    icon.setVerticalAlignment(SwingConstants.TOP);
-    var row = new StudioPanel(new BorderLayout(StudioTheme.px("space-4"), 0));
-    row.setOpaque(false);
-    row.add(icon, BorderLayout.LINE_START);
-    row.add(text, BorderLayout.CENTER);
-    if (indent) row.setBorder(Ui.pad(0, StudioTheme.px("space-24"), 0, 0));
-    row.setAlignmentX(Component.LEFT_ALIGNMENT);
-    var refusal = new Refusal(row, text);
-    refusal.show(null);
-    errors.put(address, refusal);
-    return row;
   }
 
   private JButton removeField(ShapeId address, MemberPresentation presentation) {
@@ -1869,7 +1762,7 @@ public final class MemberForm extends StudioPanel {
     editor.setAlignmentX(Component.LEFT_ALIGNMENT);
     inputs.trackEdits(editor, m);
     row.add(editor);
-    row.add(refusalRow(id, true));
+    row.add(refusals.row(id, true));
     trackTree(row, m, id.row(), id, besideDescription(presentation));
     addShapeRecordFields(row, m, id, record);
     shapeRows.put(id, row);
@@ -2447,25 +2340,6 @@ public final class MemberForm extends StudioPanel {
     inputChanged.run();
   }
 
-  private void error(ShapeId address, String message) {
-    var error = refusalFor(address);
-    if (error != null)
-      error.show(
-          message, addressTargets.get(address) instanceof JTextField field ? field : null, false);
-  }
-
-  /// The refusal row under the address's own field, or the setting's own when that field is not
-  /// shown.
-  private Refusal refusalFor(ShapeId address) {
-    var exact = errors.get(address);
-    return exact != null ? exact : errors.get(new ShapeId(address.member(), -1, null));
-  }
-
-  private void clearError(ShapeId address) {
-    error(address, null);
-    error(new ShapeId(address.member(), -1, null), null);
-  }
-
   private void change(Member m, MemberValue next, boolean structural) {
     submitEdit(m, MemberInputs.Edit.setting(m, next), structural);
   }
@@ -2494,7 +2368,7 @@ public final class MemberForm extends StudioPanel {
     }
     if (unchanged(m, next)) {
       if (edit.text() != null) ValueControl.accept(edit.text(), edit.text().getText());
-      clearError(address);
+      refusals.clear(address);
       return;
     }
     pending = true;
@@ -2527,7 +2401,7 @@ public final class MemberForm extends StudioPanel {
     expireShortenedListTarget(m, next);
     if (next == null) values.remove(m.name());
     else values.put(m.name(), next);
-    clearError(address);
+    refusals.clear(address);
     if (structural) {
       rebuildLocalShapes();
       render();
@@ -2586,7 +2460,7 @@ public final class MemberForm extends StudioPanel {
     if (next == null) values.remove(m.name());
     else values.put(m.name(), next);
     if (isDraft(m)) endDraft(SettingDraft.Ending.SAVED);
-    clearError(address);
+    refusals.clear(address);
     ValueControl.refreshDesignUndo(focusTargets.get(m.name()));
     if (input != null && cellBlock(m)) cellControls.blockSaved(input.field);
   }
@@ -2603,9 +2477,7 @@ public final class MemberForm extends StudioPanel {
       if (kit instanceof DescribedMenu<?> menu) menu.setInvalidMessage(result.inlineError());
       if (kit instanceof ReferenceList references)
         references.setInvalidMessage(result.inlineError());
-      var refusal = refusalFor(address);
-      if (refusal != null)
-        refusal.show(result.inlineError(), input == null ? null : input.field, true);
+      refusals.showSubmission(address, result.inlineError(), input == null ? null : input.field);
       guidance.show(result.inlineError());
     }
   }
@@ -3313,10 +3185,11 @@ public final class MemberForm extends StudioPanel {
     }
   }
 
-  private record RejectedText(String message, Span bounds, boolean submission) {}
-
   private record FocusedControl(
-      FocusTarget target, FieldSelection selection, TextBinding binding, RejectedText refusal) {}
+      FocusTarget target,
+      FieldSelection selection,
+      TextBinding binding,
+      FieldRefusals.RejectedText refusal) {}
 
   private FocusTarget focusTarget(Component component) {
     if (component == null || component.getName() == null || !ownsFocusTarget(component))
@@ -3344,12 +3217,11 @@ public final class MemberForm extends StudioPanel {
     var binding = textBinding(target.address());
     if (!(owner instanceof JTextField field))
       return new FocusedControl(target, null, binding, null);
-    var error = target.address() == null ? null : refusalFor(target.address());
     return new FocusedControl(
         target,
         new FieldSelection(field),
         binding,
-        error == null ? null : error.forField(field, siteBounds));
+        target.address() == null ? null : refusals.rejected(target.address(), field, siteBounds));
   }
 
   private TextBinding textBinding(ShapeId address) {
@@ -3436,9 +3308,8 @@ public final class MemberForm extends StudioPanel {
     return selection.apply(field) ? selection : null;
   }
 
-  private void restoreRefusal(ShapeId address, JTextField field, RejectedText saved) {
+  private void restoreRefusal(ShapeId address, JTextField field, FieldRefusals.RejectedText saved) {
     if (saved == null || !Objects.equals(siteBounds, saved.bounds())) return;
-    var refusal = refusalFor(address);
     var number = numberOf(field);
     if (number != null) {
       // A level's live range runs when its text is restored, using the successor's reachability.
@@ -3446,7 +3317,7 @@ public final class MemberForm extends StudioPanel {
         return;
       number.setInvalidMessage(saved.message());
     }
-    if (refusal != null) refusal.show(saved.message(), field, saved.submission());
+    refusals.restore(address, field, saved);
   }
 
   private static NumberField numberOf(JTextField field) {
