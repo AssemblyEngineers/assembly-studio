@@ -11,7 +11,6 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -25,7 +24,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -93,20 +91,13 @@ public final class LiveLanguageServer implements LanguageServer {
   private static final String INITIALIZE_FAILURE = "The engine didn’t finish starting.";
   private static final String START_FAILURE = "Studio couldn’t start the engine.";
 
-  /// How long a closed process may take to end before the next one of its site kills it: the polite
-  /// shutdown's deadline, after which [#retire] kills it anyway, and time for that kill.
-  private static final Duration SUCCESSION_WAIT = Duration.ofSeconds(3);
-
-  /// How long the next process then waits for the tree it killed.
-  private static final Duration SUCCESSION_KILL_WAIT = Duration.ofSeconds(1);
-
-  /// The processes of each site, by its real path, that are starting, running or not yet ended.
-  private static final ConcurrentHashMap<Path, Set<Transport>> SITES = new ConcurrentHashMap<>();
+  /// The processes of each site, shared by every server in the JVM.
+  private static final SiteSuccession SITES = new SiteSuccession();
 
   private final List<String> argv;
   private final Path cwd;
 
-  /// The site's real path, the key of [#SITES].
+  /// The site's real path, the key of its processes in [#SITES].
   private final Path site;
 
   /// The whole environment the process gets, or null to give it the one Studio has.
@@ -132,7 +123,7 @@ public final class LiveLanguageServer implements LanguageServer {
     Runnable schedule(Runnable slow, Runnable expired);
   }
 
-  private static final class Transport {
+  private static final class Transport implements SiteSuccession.Member {
     final long epoch;
     final StudioDiagnostics.Activity startup = StudioDiagnostics.activity("engine startup");
     final ExecutorService writer =
@@ -156,6 +147,21 @@ public final class LiveLanguageServer implements LanguageServer {
 
     Transport(long epoch) {
       this.epoch = epoch;
+    }
+
+    @Override
+    public boolean closing() {
+      return retiring || terminal;
+    }
+
+    @Override
+    public CompletableFuture<Void> ended() {
+      return ended;
+    }
+
+    @Override
+    public Process process() {
+      return process;
     }
   }
 
@@ -538,7 +544,7 @@ public final class LiveLanguageServer implements LanguageServer {
     initialized = false;
     var next = new Transport(++generation);
     transport = next;
-    var earlier = enter(next);
+    var earlier = SITES.enter(site, next);
     documents.inheritFindings();
     elementView = elementView.asStale();
     cachedCells.clear();
@@ -569,43 +575,10 @@ public final class LiveLanguageServer implements LanguageServer {
     }
   }
 
-  /// Counts the transport among its site's processes until it has ended, and returns the site's
-  /// processes that were closed or replaced and have not ended yet. A process still in use by
-  /// another server, such as a second window on the site, is not among them.
-  private List<Transport> enter(Transport next) {
-    SITES.compute(
-        site,
-        (key, transports) -> {
-          var set = transports != null ? transports : ConcurrentHashMap.<Transport>newKeySet();
-          set.add(next);
-          return set;
-        });
-    next.ended.whenComplete((ignored, failure) ->
-        SITES.computeIfPresent(
-            site,
-            (key, transports) -> {
-              transports.remove(next);
-              return transports.isEmpty() ? null : transports;
-            }));
-    return SITES.getOrDefault(site, Set.of()).stream()
-        .filter(other -> other != next && (other.retiring || other.terminal))
-        .filter(other -> !other.ended.isDone())
-        .toList();
-  }
-
   /// Starts the transport once the earlier processes of the site have ended. One that outlasts the
   /// bound of its polite shutdown is killed with its descendants, so the two never write together.
-  private void startAfter(Transport target, List<Transport> earlier) {
-    StudioDiagnostics.record(
-        "engine waits for closed engines generation=" + target.epoch + " count=" + earlier.size());
-    if (!awaitEnded(earlier, SUCCESSION_WAIT)) {
-      for (var other : earlier) {
-        var p = other.process;
-        if (p != null && !other.ended.isDone()) kill(p);
-      }
-      if (!awaitEnded(earlier, SUCCESSION_KILL_WAIT))
-        StudioDiagnostics.record("engine closed engine did not end generation=" + target.epoch);
-    }
+  private void startAfter(Transport target, List<SiteSuccession.Member> earlier) {
+    SITES.awaitPredecessors(earlier, target.epoch);
     try {
       LAUNCHERS.execute(() -> start(target));
     } catch (RuntimeException failure) {
@@ -614,31 +587,10 @@ public final class LiveLanguageServer implements LanguageServer {
     }
   }
 
-  private static boolean awaitEnded(Collection<Transport> transports, Duration time) {
-    try {
-      CompletableFuture.allOf(
-              transports.stream().map(t -> t.ended).toArray(CompletableFuture[]::new))
-          .get(time.toNanos(), TimeUnit.NANOSECONDS);
-      return true;
-    } catch (TimeoutException late) {
-      return false;
-    } catch (InterruptedException interrupted) {
-      Thread.currentThread().interrupt();
-      return false;
-    } catch (ExecutionException unreachable) {
-      return true;
-    }
-  }
-
   /// Waits up to `time` for every process Studio closed or replaced, and their descendants, to end,
   /// and returns whether they all did. A test calls it before deleting a site it worked in.
   public static boolean awaitClosed(Duration time) {
-    var closed =
-        SITES.values().stream()
-            .flatMap(Set::stream)
-            .filter(t -> (t.retiring || t.terminal) && !t.ended.isDone())
-            .toList();
-    return awaitEnded(closed, time);
+    return SITES.awaitClosed(time);
   }
 
   private static Path realPath(Path path) {
