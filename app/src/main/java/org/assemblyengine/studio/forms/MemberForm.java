@@ -20,7 +20,6 @@ import java.awt.event.FocusEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -152,18 +151,21 @@ public final class MemberForm extends StudioPanel {
   private JComponent givenFocus;
   private final boolean localShapes;
   private final FormValues values;
-  private final Map<String, JComponent> focusTargets = new HashMap<>();
+
+  /// The current tree's controls. Each render replaces it, so a detached control is never found.
+  private RenderedControls controls = new RenderedControls(this);
+
   private final FieldRefusals refusals;
   private ShapeId changeAddress;
   private SubmittedInput submittedInput;
 
   /// The submitted spelling identifies a save even when a relayout replaces its text field.
   private final class SubmittedInput {
-    final FocusTarget target;
+    final RenderedControls.FocusTarget target;
     final String text;
     JTextField field;
 
-    SubmittedInput(FocusTarget target, JTextField field) {
+    SubmittedInput(RenderedControls.FocusTarget target, JTextField field) {
       this.target = target;
       this.field = field;
       text = field.getText();
@@ -193,9 +195,6 @@ public final class MemberForm extends StudioPanel {
     }
   }
 
-  private final Map<ShapeId, JComponent> addressTargets = new HashMap<>();
-  private final Map<ShapeId, JPanel> shapeRows = new HashMap<>();
-  private final Map<ShapeId, JButton> shapeRemoves = new HashMap<>();
   private ShapeId lastSelection;
   private ShapeId focusedShape;
   private ShapeSummary columns;
@@ -261,7 +260,6 @@ public final class MemberForm extends StudioPanel {
   private boolean rendering;
   private boolean disposed;
   private SettingPicker picker;
-  private JButton addSetting;
   private final Consumer<JButton> headerAction;
 
   private InheritedSettingRequest inheritedRequest;
@@ -346,7 +344,7 @@ public final class MemberForm extends StudioPanel {
     this.readOnly = readOnly;
     this.submit = submit;
     this.actions = actions;
-    refusals = new FieldRefusals(actions, addressTargets::get);
+    refusals = new FieldRefusals(actions, address -> this.controls.address(address));
     this.presentation = presentation;
     this.drawing = drawing;
     this.requestFocus =
@@ -527,7 +525,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   public boolean revealShape(ShapeId id) {
-    if (picker == null ? !shapeRows.containsKey(id) : !canRevealPickerShape(id)) return false;
+    if (picker == null ? !controls.hasShapeRow(id) : !canRevealPickerShape(id)) return false;
     return revealAddress(id);
   }
 
@@ -540,11 +538,11 @@ public final class MemberForm extends StudioPanel {
     var member = values.member(id);
     if (disposed || member == null) return false;
     if (picker != null) render();
-    var target = addressTargets.get(id);
-    if (target == null) target = focusTargets.get(id.member());
+    var target = controls.address(id);
+    if (target == null) target = controls.focus(id.member());
     // A message can refer to an unset optional setting without writing it.
-    if (target == null && member == inlineAdoption) target = addSetting;
-    if (target == null && canAddSetting(member) && addSetting != null) {
+    if (target == null && member == inlineAdoption) target = controls.addSetting();
+    if (target == null && canAddSetting(member) && controls.addSetting() != null) {
       showPicker(p(member).label());
       return picker != null;
     }
@@ -701,7 +699,7 @@ public final class MemberForm extends StudioPanel {
     bindSetupCancel(page);
     body.add(page, BorderLayout.NORTH);
     if (submittedInput != null
-        && focusDestination(submittedInput.target) instanceof JTextField field
+        && controls.focusDestination(submittedInput.target) instanceof JTextField field
         && field.isEnabled()
         && field.isEditable()) submittedInput.rebind(field);
   }
@@ -709,15 +707,14 @@ public final class MemberForm extends StudioPanel {
   private InheritedSettingRequest.Input captureInheritedInput() {
     if (inheritedRequest == null) return null;
     var address = inheritedRequest.address();
-    return inheritedRequest.capture(
-        focusTargets.get(address.member()), values.textBinding(address));
+    return inheritedRequest.capture(controls.focus(address.member()), values.textBinding(address));
   }
 
   private void restoreInheritedInput(InheritedSettingRequest.Input previous) {
     if (inheritedRequest == null) return;
     var address = inheritedRequest.address();
     if (!inheritedRequest.bind(
-        focusTargets.get(address.member()), values.textBinding(address), previous))
+        controls.focus(address.member()), values.textBinding(address), previous))
       inheritedRequest = null;
   }
 
@@ -730,14 +727,10 @@ public final class MemberForm extends StudioPanel {
     inputs = newInputs();
     focusedShape = null;
     body.removeAll();
-    shapeRows.clear();
+    controls = new RenderedControls(this);
     refusals.clear();
-    addressTargets.clear();
-    shapeRemoves.clear();
     guidance.resetHints();
-    focusTargets.clear();
     drawGates.clear();
-    addSetting = null;
     picker = null;
   }
 
@@ -775,9 +768,10 @@ public final class MemberForm extends StudioPanel {
     if (setup.staging())
       rows.add(note("Fill in the required settings, then save them to settings.ae."));
     if (editable() && !unset.isEmpty()) {
-      addSetting =
+      var addSetting =
           Buttons.link(
               values.siteSettings() ? "Add site setting…" : "Add setting", Buttons.Height.COMPACT);
+      controls.addSetting(addSetting);
       addSetting.setName(values.siteSettings() ? "addSiteSetting" : "addSetting");
       onFormAction(addSetting, addSettingAction());
       if (set.isEmpty() && !values.siteSettings() && headerAction == null)
@@ -804,6 +798,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private void placeAddSetting(List<Component> rows, List<Member> set) {
+    var addSetting = controls.addSetting();
     if (inlineAdoption != null) {
       if (headerAction != null) headerAction.accept(null);
       rows.add(cellControls.adoption(addSetting, false));
@@ -845,12 +840,12 @@ public final class MemberForm extends StudioPanel {
 
       @Override
       public void focusFirst(String member) {
-        focusAfterLayout(focusTargets.get(member));
+        focusAfterLayout(controls.focus(member));
       }
 
       @Override
       public void focusAddSetting() {
-        focusAfterLayout(addSetting);
+        focusAfterLayout(controls.addSetting());
       }
 
       @Override
@@ -943,8 +938,8 @@ public final class MemberForm extends StudioPanel {
     if (p.inherits().isPresent())
       rows.add(line(title, valueSource(reference, p, m.type(), value, address)));
     else rows.add(line(title));
-    focusTargets.put(m.name(), reference.focusTarget());
-    addressTargets.put(address, reference.focusTarget());
+    controls.putFocus(m.name(), reference.focusTarget());
+    controls.putAddress(address, reference.focusTarget());
     rows.add(reference);
   }
 
@@ -953,7 +948,7 @@ public final class MemberForm extends StudioPanel {
         Buttons.secondary("Set " + p.label().toLowerCase(Locale.ROOT), Buttons.Height.COMPACT);
     add.setName("set-required-" + m.name());
     onRowAction(add, new ShapeId(m.name(), -1, null), "inspector.addRow");
-    focusTargets.put(m.name(), add);
+    controls.putFocus(m.name(), add);
     var label = line(add, Ui.small("Required", "text-secondary"));
     return FormGuidance.description(p, m.name())
         .map(description -> Ui.column(0, label, description))
@@ -1087,8 +1082,8 @@ public final class MemberForm extends StudioPanel {
       showPlaceholder(
           editor, p, m.type(), fallback.get(), FormValues.inherited(p, value).isPresent());
     parts.add(editor);
-    focusTargets.put(m.name(), target);
-    addressTargets.put(address, target);
+    controls.putFocus(m.name(), target);
+    controls.putAddress(address, target);
     track(target, m, -1, null, besideDescription(p));
     if (!(editor instanceof NumberField))
       p.unit().ifPresent(u -> parts.add(Ui.small(Html.literal(u), "text-secondary")));
@@ -1168,8 +1163,8 @@ public final class MemberForm extends StudioPanel {
         && text.text().equals("in_place")) {
       if (reset == null) adoptionStatus(rows, true, editAvailability.unavailable(m.name(), true));
       else {
-        focusTargets.put(m.name(), reset);
-        addressTargets.put(address, reset);
+        controls.putFocus(m.name(), reset);
+        controls.putAddress(address, reset);
         rows.add(cellControls.adoption(reset, true));
       }
       rows.add(refusals.row(address, false));
@@ -1322,7 +1317,7 @@ public final class MemberForm extends StudioPanel {
         inputs.create(binding, () -> values.valueAt(m, address), edit -> saveRecordField(m, edit));
     trackReference(binding, control);
     var target = MemberInputs.focusTarget(control);
-    addressTargets.put(address, target);
+    controls.putAddress(address, target);
     target.putClientProperty("address", address);
     String hint = besideDescription(fp);
     track(target, m, index, shapeOf(m, index), hint);
@@ -1439,7 +1434,7 @@ public final class MemberForm extends StudioPanel {
     onRowAction(
         button, new ShapeId(m.name(), -1, null), draw ? "inspector.addShape" : "inspector.addRow");
     if (draw) drawGates.add(() -> gate(button, drawing.addReason(m.name()), label));
-    focusTargets.putIfAbsent(m.name(), button);
+    controls.putFocusIfAbsent(m.name(), button);
     track(button, m, -1, null, besideDescription(p(m)));
     return button;
   }
@@ -1545,7 +1540,7 @@ public final class MemberForm extends StudioPanel {
     header.setAlignmentX(Component.LEFT_ALIGNMENT);
     row.add(header);
     if (remove != null) {
-      shapeRemoves.put(id, remove);
+      controls.putShapeRemove(id, remove);
       bind(
           row,
           "DELETE",
@@ -1553,7 +1548,7 @@ public final class MemberForm extends StudioPanel {
           () -> remove.doClick(0));
     }
     row.setName("shape-" + id.member() + "-" + id.row() + "-" + id.field());
-    focusTargets.putIfAbsent(m.name(), row);
+    controls.putFocusIfAbsent(m.name(), row);
     var editor = shapeEditor(m, id, name, geometry, footprint, inputs);
     var presentation = p(m);
     FormGuidance.describeShape(row, editor, presentation);
@@ -1563,8 +1558,8 @@ public final class MemberForm extends StudioPanel {
     row.add(refusals.row(id, true));
     trackTree(row, m, id.row(), id, besideDescription(presentation));
     addShapeRecordFields(row, m, id, record);
-    shapeRows.put(id, row);
-    addressTargets.put(id, row);
+    controls.putShapeRow(id, row);
+    controls.putAddress(id, row);
     return row;
   }
 
@@ -1671,7 +1666,7 @@ public final class MemberForm extends StudioPanel {
     var x = editor.axis(0).input();
     x.putClientProperty("address", address);
     editor.axis(2).input().putClientProperty("address", address);
-    addressTargets.put(address, x);
+    controls.putAddress(address, x);
     var sourceY = Prose.small("Y " + y + " in file", "text-secondary");
     sourceY.setName("source-y-" + address.member() + "-" + address.row());
     sourceY.setFocusable(false);
@@ -1905,7 +1900,7 @@ public final class MemberForm extends StudioPanel {
             givenFocus = null;
             selectAddress(componentAddress(c, m, index, id));
             if (id != null && !c.isFocusable() && SwingUtilities.isLeftMouseButton(e)) {
-              var row = shapeRows.get(id);
+              var row = controls.shapeRow(id);
               if (row != null) requestFocus.test(row);
             }
           }
@@ -1926,7 +1921,7 @@ public final class MemberForm extends StudioPanel {
       return;
     }
     var geometry = geometryAt(current);
-    var row = geometry == null ? addressTargets.get(current) : shapeRows.get(geometry.id());
+    var row = geometry == null ? controls.address(current) : controls.shapeRow(geometry.id());
     if (row != null) {
       showShapeTab.run();
       revealAfterLayout(row, false);
@@ -2027,11 +2022,11 @@ public final class MemberForm extends StudioPanel {
     var geometry = geometryAt(shapes.current().orElse(null));
     var selected = geometry == null ? null : geometry.id();
     var hover = shapes.hovered().orElse(null);
-    shapeRows.forEach((id, row) -> {
+    controls.forEachShapeRow((id, row) -> {
       boolean current = id.equals(selected);
       boolean hovered = id.equals(hover);
       StudioTheme.bg(row, current ? "surface-selected" : "surface-hover");
-      var remove = shapeRemoves.get(id);
+      var remove = controls.shapeRemove(id);
       if (remove != null) remove.setVisible(current || hovered || id.equals(focusedShape));
       row.setOpaque(current || hovered);
       row.repaint();
@@ -2080,7 +2075,9 @@ public final class MemberForm extends StudioPanel {
     write.begin();
     changeAddress = address;
     var input =
-        edit.text() == null ? null : new SubmittedInput(focusTarget(edit.text()), edit.text());
+        edit.text() == null
+            ? null
+            : new SubmittedInput(controls.focusTarget(edit.text()), edit.text());
     var number = input == null ? null : input.number();
     if (number != null) number.setPending(true);
     MemberInputs.pending(edit.kit(), true);
@@ -2090,7 +2087,7 @@ public final class MemberForm extends StudioPanel {
         () ->
             !disposed
                 && write.version(m.name()) == version
-                && (input == null || ownsFocusTarget(input.field) && input.isCurrent());
+                && (input == null || controls.owns(input.field) && input.isCurrent());
     submit.change(
         m.name(),
         Optional.ofNullable(next),
@@ -2110,7 +2107,7 @@ public final class MemberForm extends StudioPanel {
     if (structural) {
       rebuildLocalShapes();
       render();
-      focusAfterLayout(focusTargets.get(m.name()));
+      focusAfterLayout(controls.focus(m.name()));
     }
     setup.updateActions();
   }
@@ -2165,7 +2162,7 @@ public final class MemberForm extends StudioPanel {
     values.put(m, next);
     if (values.isDraft(m)) endDraft(SettingDraft.Ending.SAVED);
     refusals.clear(address);
-    ValueControl.refreshDesignUndo(focusTargets.get(m.name()));
+    ValueControl.refreshDesignUndo(controls.focus(m.name()));
     if (input != null && cellBlock(m)) cellControls.blockSaved(input.field);
   }
 
@@ -2202,10 +2199,7 @@ public final class MemberForm extends StudioPanel {
     var owner = focusOwner();
     // Unnamed controls, including the reset button, can own focus without a matching destination.
     return new StructuralFocus(
-        owner,
-        owner != null && ownsFocusTarget(owner),
-        captureFocus(owner),
-        captureInheritedInput());
+        owner, owner != null && controls.owns(owner), captureFocus(owner), captureInheritedInput());
   }
 
   private void refreshAfterStructuralChange(
@@ -2215,9 +2209,9 @@ public final class MemberForm extends StudioPanel {
     var displaced = DisplacedFocus.before(focus.owner(), body);
     render(null, focus.inheritedInput());
     var matching = structuralFocusDestination(m, removedPoints, focus.control());
-    var target = m.name().equals(requestedFocus) ? focusTargets.get(requestedFocus) : matching;
+    var target = m.name().equals(requestedFocus) ? controls.focus(requestedFocus) : matching;
     if (target == null && next == null && focus.insideForm())
-      target = focusTargets.getOrDefault(m.name(), addSetting);
+      target = controls.focusOrDefault(m.name(), controls.addSetting());
     restoreFocus(focus.control(), displaced, matching, target);
   }
 
@@ -2226,8 +2220,8 @@ public final class MemberForm extends StudioPanel {
     if (focused == null) return null;
     var target = focused.target();
     if (removedPoints && target.pointInPath() && pathPoint(m, target.address()))
-      return addressTargets.get(target.row());
-    return focusDestination(target);
+      return controls.address(target.row());
+    return controls.focusDestination(target);
   }
 
   private void resetPointSelection(Member member) {
@@ -2261,7 +2255,7 @@ public final class MemberForm extends StudioPanel {
       if (request != null && (request.wantsFocus() || selection != null)) request.prepare(field);
       else if (selection != null) {
         var lifetime = inputs;
-        selection.restoreOnFocus(field, () -> lifetime.isOpen() && ownsFocusTarget(field));
+        selection.restoreOnFocus(field, () -> lifetime.isOpen() && controls.owns(field));
       }
     }
     if (request != null) request.requesting(c);
@@ -2275,7 +2269,7 @@ public final class MemberForm extends StudioPanel {
     var request = inheritedRequest;
     return request != null
             && request.isWritten()
-            && target == focusTargets.get(request.address().member())
+            && target == controls.focus(request.address().member())
         ? request
         : null;
   }
@@ -2287,7 +2281,7 @@ public final class MemberForm extends StudioPanel {
 
   private void releaseInheritedField() {
     var request = inheritedRequest;
-    if (request != null && request.prepared() != null && ownsFocusTarget(request.prepared()))
+    if (request != null && request.prepared() != null && controls.owns(request.prepared()))
       request.restoreFocusPolicy();
   }
 
@@ -2303,7 +2297,7 @@ public final class MemberForm extends StudioPanel {
       JComponent c, boolean takeFocus, BooleanSupplier focusAvailable, FieldSelection selection) {
     if (c == null) return;
     SwingUtilities.invokeLater(() -> {
-      if (disposed || !ownsFocusTarget(c)) return;
+      if (disposed || !controls.owns(c)) return;
       if (takeFocus) {
         if (!focusAvailable.getAsBoolean()) return;
         focus(c, selection);
@@ -2315,17 +2309,13 @@ public final class MemberForm extends StudioPanel {
               public void componentResized(ComponentEvent event) {
                 if (c.getWidth() == 0 || c.getHeight() == 0) return;
                 c.removeComponentListener(this);
-                if (!disposed && ownsFocusTarget(c))
+                if (!disposed && controls.owns(c))
                   c.scrollRectToVisible(new Rectangle(0, 0, c.getWidth(), c.getHeight()));
               }
             });
       }
-      if (takeFocus && c == focusTargets.get(requestedFocus)) requestedFocus = null;
+      if (takeFocus && c == controls.focus(requestedFocus)) requestedFocus = null;
     });
-  }
-
-  private boolean ownsFocusTarget(Component c) {
-    return c == addSetting && c.getParent() != null || SwingUtilities.isDescendingFrom(c, this);
   }
 
   private void showPicker(String query) {
@@ -2352,7 +2342,7 @@ public final class MemberForm extends StudioPanel {
             () -> {
               if (!lifetime.isOpen() || picker == null) return;
               render();
-              if (addSetting != null) focus(addSetting);
+              if (controls.addSetting() != null) focus(controls.addSetting());
             });
     body.add(Ui.column(0, picker), BorderLayout.NORTH);
   }
@@ -2396,7 +2386,7 @@ public final class MemberForm extends StudioPanel {
           writeInheritedSetting(m, override.value(), owner);
       case SettingChoice.RevealExisting reveal -> {
         render();
-        var target = focusTargets.get(m.name());
+        var target = controls.focus(m.name());
         if (target != null) focusAfterLayout(target);
       }
       case SettingChoice.StartDrawing draw -> {
@@ -2438,7 +2428,7 @@ public final class MemberForm extends StudioPanel {
   private void startDraft(Member member, MemberValue initial) {
     values.startDraft(new SettingDraft(member, initial, p(member)));
     render();
-    if (initial == null) focusAfterLayout(focusTargets.get(member.name()));
+    if (initial == null) focusAfterLayout(controls.focus(member.name()));
     else change(member, initial, true);
   }
 
@@ -2493,7 +2483,7 @@ public final class MemberForm extends StudioPanel {
     if (id.equals(addSettingAction())) {
       var name = inlineAdoption == null ? null : "Adopt matching blocks";
       return FormAction.ready(name, setup.needed() ? setup::start : () -> showPicker(""))
-          .when(() -> addSetting != null);
+          .when(() -> controls.addSetting() != null);
     }
     return switch (id) {
       case "inspector.saveRequiredSiteSettings" -> FormAction.ready(setup::save).when(setup::ready);
@@ -2561,7 +2551,7 @@ public final class MemberForm extends StudioPanel {
       case CANCELED -> {
         inputChanged(ended.member(), null);
         render();
-        if (addSetting != null) focus(addSetting);
+        if (controls.addSetting() != null) focus(controls.addSetting());
       }
       case SUPERSEDED ->
           guidance.show(
@@ -2746,17 +2736,6 @@ public final class MemberForm extends StudioPanel {
     return name.toLowerCase(Locale.ROOT);
   }
 
-  private static JComponent named(Container parent, String name) {
-    for (var c : parent.getComponents()) {
-      if (c instanceof JComponent found && name.equals(c.getName())) return found;
-      if (c instanceof Container child) {
-        var found = named(child, name);
-        if (found != null) return found;
-      }
-    }
-    return null;
-  }
-
   private void restore(MemberForm previous) {
     var owner = focusOwner();
     var focused = previous.captureFocus(owner);
@@ -2781,7 +2760,7 @@ public final class MemberForm extends StudioPanel {
   private void observeInheritedReplacement(Component owner) {
     var request = inheritedRequest;
     var field =
-        !disposed && requestedFocus == null ? focusTargets.get(request.address().member()) : null;
+        !disposed && requestedFocus == null ? controls.focus(request.address().member()) : null;
     request.replacing(field, owner, body);
   }
 
@@ -2822,42 +2801,14 @@ public final class MemberForm extends StudioPanel {
     return KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
   }
 
-  /// A name locates the control within its row. The address prevents a matching name elsewhere from
-  /// inheriting either an edit or a queued save.
-  private record FocusTarget(String name, ShapeId row, ShapeId address) {
-    boolean pointInPath() {
-      return row != null && row.row() < 0 && address.row() >= 0 && address.field() == null;
-    }
-  }
-
   private record FocusedControl(
-      FocusTarget target,
+      RenderedControls.FocusTarget target,
       FieldSelection selection,
       FormValues.TextBinding binding,
       FieldRefusals.RejectedText refusal) {}
 
-  private FocusTarget focusTarget(Component component) {
-    if (component == null || component.getName() == null || !ownsFocusTarget(component))
-      return null;
-    var row =
-        shapeRows.entrySet().stream()
-            .filter(entry -> SwingUtilities.isDescendingFrom(component, entry.getValue()))
-            .map(Map.Entry::getKey)
-            .findFirst()
-            .orElse(null);
-    var address =
-        addressTargets.entrySet().stream()
-            .filter(entry -> component == entry.getValue())
-            .map(Map.Entry::getKey)
-            .findFirst()
-            .orElse(row);
-    if (component instanceof JComponent c && c.getClientProperty("address") instanceof ShapeId id)
-      address = id;
-    return new FocusTarget(component.getName(), row, address);
-  }
-
   private FocusedControl captureFocus(Component owner) {
-    var target = focusTarget(owner);
+    var target = controls.focusTarget(owner);
     if (target == null) return null;
     var binding = values.textBinding(target.address());
     if (!(owner instanceof JTextField field))
@@ -2873,7 +2824,7 @@ public final class MemberForm extends StudioPanel {
     var destination = restoredDestination(focused);
     var target = destination;
     if (picker == null && requestedFocus != null)
-      target = focusTargets.getOrDefault(requestedFocus, destination);
+      target = controls.focusOrDefault(requestedFocus, destination);
     restoreFocus(focused, displaced, destination, target);
   }
 
@@ -2906,7 +2857,7 @@ public final class MemberForm extends StudioPanel {
 
   private JComponent inheritedFocusDestination(InheritedSettingRequest request) {
     if (request == null || !request.isWritten() || !request.canTakeFocus()) return null;
-    var target = focusTargets.get(request.address().member());
+    var target = controls.focus(request.address().member());
     if (target != null && target.isEnabled()) return target;
     request.leave();
     return null;
@@ -2916,19 +2867,8 @@ public final class MemberForm extends StudioPanel {
     if (focused == null) return null;
     var target = focused.target();
     if (target.pointInPath() && !focused.binding().matches(values.textBinding(target.address())))
-      return addressTargets.get(target.row());
-    return focusDestination(target);
-  }
-
-  private JComponent focusDestination(FocusTarget target) {
-    if (target == null) return null;
-    if (target.equals(focusTarget(addSetting))) return addSetting;
-    var exact = addressTargets.get(target.address());
-    if (target.equals(focusTarget(exact))) return exact;
-    var scope = target.row() == null ? this : shapeRows.get(target.row());
-    if (scope == null) return null;
-    var found = target.name().equals(scope.getName()) ? scope : named(scope, target.name());
-    return target.equals(focusTarget(found)) ? found : null;
+      return controls.address(target.row());
+    return controls.focusDestination(target);
   }
 
   private FieldSelection restoreText(FocusedControl focused, JTextField field) {
