@@ -30,7 +30,6 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.swing.BorderFactory;
-import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -42,7 +41,6 @@ import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
-import org.assemblyengine.studio.api.Contributions.InspectorSection;
 import org.assemblyengine.studio.api.Contributions.LevelSettings;
 import org.assemblyengine.studio.api.Contributions.Picture;
 import org.assemblyengine.studio.api.Registration;
@@ -181,8 +179,7 @@ public final class ElementInspector extends ToolWindow {
   private MemberForm.ChoiceRepair choiceRepair;
 
   private final JTabbedPane tabs = Tabs.create();
-  private final JPanel extensionSections = new StudioPanel();
-  private final Map<String, JComponent> contributedSections = new LinkedHashMap<>();
+  private final ExtensionSections sections = new ExtensionSections(slots);
   private final InspectorEdits edits = new InspectorEdits(this::editable);
 
   private Consumer<MemberSelection> membersChanged = value -> {};
@@ -769,9 +766,6 @@ public final class ElementInspector extends ToolWindow {
     emptyAction.setVisible(false);
     content.setOpaque(false);
     body().add(elementTab, BorderLayout.CENTER);
-    extensionSections.setOpaque(false);
-    extensionSections.setLayout(new BoxLayout(extensionSections, BoxLayout.Y_AXIS));
-    extensionSections.setVisible(false);
 
     // Registered last, so a change that arrives while this is built finds every field set.
     unsubscribe =
@@ -934,50 +928,7 @@ public final class ElementInspector extends ToolWindow {
       JComponent section,
       boolean state,
       boolean message) {
-    if (contributedSections.containsKey(id))
-      throw new IllegalArgumentException("Duplicate inspector section " + id);
-    var target = state ? slots.stateLine() : message ? slots.repairMessage() : extensionSections;
-    String extensionName =
-        MemberNames.label(componentId.substring(componentId.lastIndexOf('.') + 1));
-    String attribution = "From the " + extensionName + " extension";
-    var wrapper =
-        new StudioPanel(new BorderLayout()) {
-          @Override
-          public boolean isVisible() {
-            return super.isVisible() && section.isVisible();
-          }
-        };
-    wrapper.setOpaque(false);
-    if (state || message) {
-      wrapper.add(section);
-    } else {
-      var header = Ui.title(Html.literal(title));
-      header.setName("extension-inspector-heading-" + id);
-      header.setToolTipText(Html.literal(attribution));
-      header.getAccessibleContext().setAccessibleDescription(attribution);
-      wrapper.add(Ui.column(StudioTheme.px("space-4"), header, section));
-    }
-    wrapper.setName("extension-inspector-" + id);
-    if (!state && !message)
-      wrapper.setBorder(
-          BorderFactory.createCompoundBorder(
-              Ui.line(StudioTheme.px("stroke-hairline"), 0, 0, 0),
-              Ui.pad(StudioTheme.px("space-6"), 0, StudioTheme.px("space-4"), 0)));
-    wrapper.getAccessibleContext().setAccessibleName(title);
-    wrapper.getAccessibleContext().setAccessibleDescription(attribution);
-    contributedSections.put(id, wrapper);
-    // A section loses this ancestor on removal, while moving the host between cards keeps it.
-    target.putClientProperty(InspectorSection.class, Boolean.TRUE);
-    target.add(wrapper);
-    target.setVisible(target != slots.repairMessage() || !slots.showsFinding());
-    target.revalidate();
-    return () -> {
-      if (!contributedSections.remove(id, wrapper)) return;
-      target.remove(wrapper);
-      target.setVisible(target.getComponentCount() != 0);
-      target.revalidate();
-      target.repaint();
-    };
+    return sections.add(id, componentId, title, section, state, message);
   }
 
   /// Shows an element's facts, or says why there is nothing to show.
@@ -1141,12 +1092,7 @@ public final class ElementInspector extends ToolWindow {
     if (card.getParent() != content) replace(content, card);
     boolean hasElement = card == detailContent;
     elementFacts.setVisible(hasElement);
-    var parent = hasElement ? details : elementPage;
-    if (extensionSections.getParent() != parent) {
-      int inset = hasElement ? 0 : PaneContent.inset();
-      extensionSections.setBorder(Ui.pad(0, inset, 0, inset));
-      parent.add(extensionSections, hasElement ? BorderLayout.NORTH : BorderLayout.SOUTH);
-    }
+    sections.place(hasElement, details, elementPage);
   }
 
   private void clearMembers() {
