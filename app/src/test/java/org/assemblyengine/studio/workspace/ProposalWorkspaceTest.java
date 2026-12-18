@@ -1903,6 +1903,39 @@ class ProposalWorkspaceTest {
     assertEquals(before, ui(editor::currentText), "Undo still belongs to the newer typing");
   }
 
+  // Plant: Review reserves the files before the editor agrees to the restore, so a refusal leaves
+  // Review changing files that nothing will ever finish.
+  @Test
+  void aRestoreTheEditorRefusesLeavesTheFilesAndReviewFree() throws Exception {
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    var proposed = GATE + "\n# Changed by the agent\n";
+    startProposal();
+    write("gate.ae", proposed);
+    SwingUtilities.invokeAndWait(
+        () -> proposals(view.proposals()).confirmationForTest((plan, dirty) -> true));
+    step("proposal.reject");
+    assertEquals(GATE, read("gate.ae"));
+    var editor = openForDecision("gate.ae");
+    var addition = "# typed while the recovery was being confirmed\n";
+    SwingUtilities.invokeAndWait(() ->
+        proposals(view.proposals())
+            .recoveryForTest(
+                saved -> Optional.of(saved.getFirst().id()),
+                (recovery, backup) -> {
+                  // The approval saw no unsaved edit to gate.ae; now there is one.
+                  editor.selectedEditor().area().append(addition);
+                  return true;
+                }));
+    step(ReviewTestHooks.RECOVER);
+    until(() ->
+        statusText().contains("The open files changed or are busy. Review them before restoring."));
+    assertEquals(GATE, read("gate.ae"));
+    assertEquals(GATE + addition, ui(editor::currentText));
+    assertFalse(ui(() -> view.proposals().changingFiles()));
+    assertFalse(ui(() -> proposals(view.proposals()).busy()));
+    assertFalse(ui(editor::isBusy));
+  }
+
   @Test
   void adoptingAnAgentTurnDoesNotTreatALaterSaveAsTheReviewedText() throws Exception {
     SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
