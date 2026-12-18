@@ -21,12 +21,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
-import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.ObjLongConsumer;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import javax.swing.AbstractAction;
@@ -1987,75 +1985,6 @@ public final class ToolPanel {
           view.focus();
         });
     presenter.show(scaffold, "Set tool corners", true);
-  }
-
-  /// A check or reconnect can intervene while the session reads the editor buffer or publishes its
-  /// starting state. A fresh start has to pass catalog eligibility at the send boundary too.
-  /// Operations on a bound drawing use the session's own pin.
-  private static final class StartChannel implements ServeChannel {
-    private final ServeChannel delegate;
-    private final DrawingToolCatalog catalog;
-    private DrawingToolCatalog.Choice starting;
-
-    StartChannel(ServeChannel delegate, DrawingToolCatalog catalog) {
-      this.delegate = delegate;
-      this.catalog = catalog;
-    }
-
-    void startWith(DrawingToolCatalog.Choice choice, Runnable start) {
-      var previous = starting;
-      starting = choice;
-      try {
-        start.run();
-      } finally {
-        starting = previous;
-      }
-    }
-
-    @Override
-    public long generation() {
-      return delegate.generation();
-    }
-
-    @Override
-    public CompletableFuture<Object> request(String method, Map<String, Object> params) {
-      return delegate.request(method, params);
-    }
-
-    @Override
-    public CompletableFuture<Object> request(
-        String method, Map<String, Object> params, long generation) {
-      if (starting != null) {
-        if (starting.workerGeneration() != generation)
-          return CompletableFuture.failedFuture(new LanguageServer.EngineRestartedException());
-        var reason = catalog.refusal(starting);
-        if (reason != null)
-          return CompletableFuture.failedFuture(new IllegalStateException(reason));
-      }
-      return delegate.request(method, params, generation);
-    }
-
-    @Override
-    public boolean notify(String method, Map<String, Object> params, Object coalesceKey) {
-      return delegate.notify(method, params, coalesceKey);
-    }
-
-    @Override
-    public boolean notify(
-        String method, Map<String, Object> params, Object coalesceKey, long generation) {
-      return delegate.notify(method, params, coalesceKey, generation);
-    }
-
-    @Override
-    public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
-      return delegate.subscribe(method, listener);
-    }
-
-    @Override
-    public Runnable subscribeWithGeneration(
-        String method, ObjLongConsumer<Map<String, Object>> listener) {
-      return delegate.subscribeWithGeneration(method, listener);
-    }
   }
 
   public void close() {
