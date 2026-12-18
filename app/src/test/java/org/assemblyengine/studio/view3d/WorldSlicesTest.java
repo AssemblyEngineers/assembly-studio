@@ -139,6 +139,36 @@ class WorldSlicesTest {
             mesh, null, new WorldSlices.Cut(Mode.ELEVATION, 132, NEUTRAL), () -> false));
   }
 
+  /// The world scene outlives a slice view, so closing the view takes back the listener it gave the
+  /// scene, and the scene no longer reaches the view's painter.
+  @Test
+  void closingTakesBackTheSceneListener() {
+    var listeners = new java.util.concurrent.CopyOnWriteArrayList<Runnable>();
+    var source =
+        new SceneSource() {
+          public List<TileMesh> meshes() {
+            return List.of();
+          }
+
+          public TextureAtlas atlas() {
+            return null;
+          }
+
+          public void onChange(Runnable listener) {
+            listeners.add(listener);
+          }
+
+          @Override
+          public void removeChangeListener(Runnable listener) {
+            listeners.remove(listener);
+          }
+        };
+    var slices = new WorldSlices(source, patches -> {});
+    assertEquals(1, listeners.size(), "the slices listen to the scene");
+    slices.close();
+    assertTrue(listeners.isEmpty(), "close takes back the listener");
+  }
+
   @Test
   void aSupersededProjectionNeverReachesTheCanvasAndHiddenSlicesReadNothing() throws Exception {
     var entered = new CountDownLatch(1);
