@@ -290,7 +290,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       commandWindows.dialog(dialog -> ((FormatRewritePanel) dialog.getContentPane()).close());
   private final CommandWindows.Slot<JDialog> standalonePlanDialog =
       commandWindows.dialog(dialog -> ((PlanBrowser) dialog.getContentPane()).close());
-  private JDialog elementDialog;
 
   public WorkspaceView(DemoSite site) {
     this(new Builder(site));
@@ -714,10 +713,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
   }
 
-  /// The owners of what a pick does to the shared selection, of showing it in the preview and of
-  /// acting at an address in it. Only the window holds them together.
+  /// The owners of what a pick does to the shared selection, of picking an element to go to, of
+  /// showing it in the preview and of acting at an address in it. Only the window holds them
+  /// together.
   private record Selections(
-      SourceSelection source, PreviewSelection preview, AddressActions addresses) {}
+      SourceSelection source,
+      ElementNavigator.Window elements,
+      PreviewSelection preview,
+      AddressActions addresses) {}
 
   private Selections createSelections() {
     var source =
@@ -745,7 +748,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             source::reveal,
             this::returnToDesign,
             this);
-    return new Selections(source, inPreview, addresses);
+    return new Selections(source, new ElementNavigator.Window(this, this), inPreview, addresses);
   }
 
   /// The owners of the command forms and of requests to make a plan, which opens its form through
@@ -2455,8 +2458,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void goToSolvingElement() {
     var owners = solveOwners.owners();
     if (owners.size() == 1) goToElement(owners.getFirst());
-    else if (elementDialog != null && elementDialog.isDisplayable()) elementDialog.toFront();
-    else elementDialog = ElementNavigator.open(this, owners, this::goToElement, this);
+    else selections.elements().show(owners, this::goToElement);
   }
 
   /// Says what is true of the design to the preview, which makes its sentences from it.
@@ -3611,18 +3613,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void showElementNavigator() {
-    if (elementDialog != null && elementDialog.isDisplayable()) {
-      elementDialog.toFront();
-      return;
-    }
-    elementDialog =
-        ElementNavigator.open(
-            this,
-            lsp.elements(),
-            element -> {
-              if (!disposed) goToElement(element);
-            },
-            this);
+    selections.elements().show(lsp.elements(), this::goToElement);
   }
 
   private void bindPanes() {
@@ -4158,7 +4149,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             built(selection, () -> selection.dispose()),
             built(dock, () -> dock.dispose()),
             built(status, () -> status.clear()),
-            this::closeElementDialogs,
+            built(selections, () -> selections.elements().close()),
             built(siteCommands, () -> siteCommands.engineConnection().close()))
         .then(
             "close command windows and runs",
@@ -4194,10 +4185,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// A step for a part the constructor may not have reached, which then has nothing to release.
   private static Teardown.Step built(Object part, Teardown.Step close) {
     return part == null ? () -> {} : close;
-  }
-
-  private void closeElementDialogs() {
-    if (elementDialog != null) elementDialog.dispose();
   }
 
   private void stopArtifactUpdates() {

@@ -25,6 +25,43 @@ final class ElementNavigator {
 
   private ElementNavigator() {}
 
+  /// A window's one element picker. Asking again while it is open brings it forward with the
+  /// elements it already lists; it closes with the window, after which a pick does nothing.
+  static final class Window {
+    private final Component parent;
+    private final ActionContext actions;
+    private JDialog dialog;
+    private boolean closed;
+
+    /// @param parent the component whose window the picker sits over
+    Window(Component parent, ActionContext actions) {
+      this.parent = parent;
+      this.actions = actions;
+    }
+
+    /// Brings the open picker forward, or opens one over `elements` that goes to the pick.
+    void show(List<Element> elements, Consumer<Element> open) {
+      if (closed) return;
+      if (dialog != null && dialog.isDisplayable()) {
+        dialog.toFront();
+        return;
+      }
+      dialog =
+          ElementNavigator.open(
+              parent,
+              elements,
+              element -> {
+                if (!closed) open.accept(element);
+              },
+              actions);
+    }
+
+    void close() {
+      closed = true;
+      if (dialog != null) dialog.dispose();
+    }
+  }
+
   /// Opens the popup over the window that holds `parent` and returns it.
   static JDialog open(Component parent, List<Element> elements, Consumer<Element> open) {
     return open(parent, elements, open, null);
