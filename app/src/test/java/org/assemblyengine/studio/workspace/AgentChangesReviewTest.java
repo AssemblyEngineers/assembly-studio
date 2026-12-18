@@ -1082,6 +1082,24 @@ class AgentChangesReviewTest {
     assertEquals(null, ui(() -> proposals(view.proposals()).acceptedChangesForTest(kept)));
   }
 
+  // Plant: an address answer that lands after the workspace closed lists changes in a pane that
+  // belongs to no open review.
+  @Test
+  void anAddressAnswerArrivingAfterCloseListsNothing() throws Exception {
+    selectTheArea();
+    var answers = new CompletableFuture<Void>();
+    agentMovesTheAreaWithHeldAnswers(answers, span(97, 107), MOVED);
+    assertEquals(List.of(), listed());
+
+    SwingUtilities.invokeAndWait(() -> view.proposals().close());
+    // Completing the engine answer posts its delivery ahead of the EDT checks below.
+    answers.complete(null);
+    SwingUtilities.invokeAndWait(() -> {});
+    SwingUtilities.invokeAndWait(() -> {});
+    assertEquals(List.of(), listed());
+    assertEquals(List.of(), ui(() -> proposals(view.proposals()).pane().addresses().changes()));
+  }
+
   @Test
   void keepingLeavesTheElementAndAddressAndAnUndoOfTheKeepReopensTheSameScreen() throws Exception {
     SwingUtilities.invokeAndWait(() -> view.selectElementForTest("gate"));
