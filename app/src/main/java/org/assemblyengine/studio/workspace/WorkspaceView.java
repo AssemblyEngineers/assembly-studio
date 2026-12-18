@@ -106,11 +106,9 @@ import org.assemblyengine.studio.view3d.ElementDiscovery;
 import org.assemblyengine.studio.view3d.HandleLayer;
 import org.assemblyengine.studio.view3d.LayeredScene;
 import org.assemblyengine.studio.view3d.Ray;
-import org.assemblyengine.studio.view3d.RecordedScene;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.TestProfile;
 import org.assemblyengine.studio.view3d.TileStreamer;
-import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.view3d.WorldCellPick;
@@ -266,8 +264,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final SiteCommands siteCommands;
   private final WorkspaceToolbar toolbar;
   private final AnnotationsPanel annotations;
-  // The demo's scene, or null. Closed with the window, since its meshes are direct memory.
-  private RecordedScene recordedScene;
+  // The demo's scene, or null on a local site.
+  private final RecordedPreview recordedPreview;
   private final LayeredScene layers;
   // The plan and finding layers draw over either scene, so a demo site gets them too.
   private final SceneMarks marks;
@@ -479,7 +477,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       var worldScene = new SwitchingScene(null);
       layers = new LayeredScene(worldScene);
       view3d = createSceneView();
-      configureSceneView(worldScene);
+      recordedPreview = configureSceneView(worldScene);
       planPane = createPlanPane();
       receiptSummary = createReceiptSummary();
       plans = createPlans();
@@ -1047,7 +1045,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         : new View3dPane(layers, this::notice, recording.home());
   }
 
-  private void configureSceneView(SwitchingScene worldScene) {
+  /// Configures the 3D view. A recorded demo's scene starts loading here, once the camera is framed
+  /// on it, and is returned for the window to close; a local site has none.
+  private RecordedPreview configureSceneView(SwitchingScene worldScene) {
     view3d.setName("view3d");
     view3d.attachActions(this);
     // A window with no preferences cannot remember that the hint has done its work, so it would
@@ -1055,14 +1055,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (preferences != null)
       view3d.cameraHint(() -> !preferences.viewControlsUsed(), preferences::markViewControlsUsed);
     view3d.onBlockingFinding(this::jumpTo);
+    RecordedPreview recorded = null;
     if (recording != null) {
       recording
           .frame()
           .ifPresent(frame ->
               view3d.frameCamera(frame.camera(), frame.extent().minY(), false, frame.extent()));
-      loadRecordedPreview(worldScene);
+      recorded = new RecordedPreview(recording::openScene, worldScene, view3d::showPreviewProgress);
+      recorded.load();
     }
     connectRenderActions();
+    return recorded;
   }
 
   private PlanPane createPlanPane() {
@@ -1985,51 +1988,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (recording != null && recording.diagnostic()) {
       site.demoLsp().setState(state);
     }
-  }
-
-  private void loadRecordedPreview(SwitchingScene source) {
-    if (disposed) return;
-    if (recordedScene != null) recordedScene.close();
-    Runnable retry = () -> loadRecordedPreview(source);
-    try {
-      var scene = recording.openScene();
-      recordedScene = scene;
-      source.use(scene);
-      view3d.showPreviewProgress(
-          new PreviewProgress(
-              "Loading the recorded preview…",
-              0,
-              0,
-              null,
-              () -> {
-                if (recordedScene != scene) return;
-                recordedScene = null;
-                scene.close();
-                source.use(null);
-                view3d.showPreviewProgress(
-                    new PreviewProgress(
-                        "Recorded preview loading cancelled.", 0, 0, null, null, retry));
-              },
-              null));
-      scene
-          .loaded()
-          .whenComplete((ignored, failure) ->
-              SwingUtilities.invokeLater(() -> {
-                if (disposed || recordedScene != scene) return;
-                if (failure == null) view3d.showPreviewProgress(null);
-                else recordedPreviewFailed(failure, retry);
-              }));
-    } catch (RuntimeException failure) {
-      recordedScene = null;
-      source.use(null);
-      recordedPreviewFailed(failure, retry);
-    }
-  }
-
-  private void recordedPreviewFailed(Throwable failure, Runnable retry) {
-    view3d.showPreviewProgress(
-        new PreviewProgress(
-            "Studio couldn’t load the recorded preview.", 0, 0, failure.toString(), null, retry));
   }
 
   /// The engine of this window, which every command runs with.
@@ -4297,9 +4255,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             },
             // Ends the render thread and its GL context, so neither outlives the window.
             built(view3d, () -> view3d.close()),
-            () -> {
-              if (recordedScene != null) recordedScene.close();
-            },
+            // The demo's meshes are direct memory.
+            built(recordedPreview, () -> recordedPreview.close()),
             built(marks, () -> marks.close()),
             built(layers, () -> layers.close()),
             built(findings, () -> findings.close()))
