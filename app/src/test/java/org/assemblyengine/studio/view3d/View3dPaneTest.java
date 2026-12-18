@@ -753,6 +753,24 @@ public class View3dPaneTest {
     });
   }
 
+  /// A world that arrives after close, from a load already under way, frames nothing and starts no
+  /// wait for outlines on the closed pane.
+  @Test
+  void aWorldArrivingAfterCloseStartsNoHeldFrameDeadline() throws Exception {
+    var framing = new Camera(7.5, -61, 7.5, 2.5, 0.5, 33);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new View3dPane(new EmptyScene(), ignored -> {});
+      pane.siteBounds(OutlineFramingTest.SITE);
+      pane.setSize(400, 820);
+      layoutAll(pane);
+      pane.siteOpening("site", false, 0, 0);
+      pane.close();
+      pane.frameCamera(framing, -61, true);
+      assertFalse(pane.heldFrameDeadlinePending(), "a closed pane waits for outlines");
+    });
+  }
+
   @Test
   void findingFramesFitCellsAndContextWithinTheUsableViewport() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
