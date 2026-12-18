@@ -202,6 +202,12 @@ public final class ProposalController implements AutoCloseable {
     results.setBindingsForTest(bindings);
   }
 
+  /// Whether the running solve of everything out of date was told to stop.
+  boolean staleSolveCancelledForTest() {
+    var run = results.running();
+    return run != null && run.command().cancelled();
+  }
+
   static final String NO_PROPOSAL = ReviewDecisions.NO_PROPOSAL;
   static final String SAVE_FIRST =
       "Save the open files first. A checkpoint copies the files on disk.";

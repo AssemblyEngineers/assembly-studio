@@ -378,6 +378,10 @@ public final class ReviewTestHooks {
     public void setBindingsForTest(Function<String, JobClient.Binding> bindings) {
       controller.setBindingsForTest(bindings);
     }
+
+    public boolean staleSolveCancelledForTest() {
+      return controller.staleSolveCancelledForTest();
+    }
   }
 
   /// The Review pane.

@@ -206,6 +206,37 @@ class SolveSetWorkspaceTest {
     assertEquals(before, files());
   }
 
+  // Plant: closing the workspace while a run is in flight leaves the engine's command running,
+  // and its set opens in a window that has gone.
+  @Test
+  void closingDuringARunCancelsItAndOpensNoSet() throws Exception {
+    var running = new java.util.concurrent.CountDownLatch(1);
+    var finish = new java.util.concurrent.CountDownLatch(1);
+    var outcome = StaleSolveEvents.parse(set.stdout(), 0);
+    SwingUtilities.invokeAndWait(() ->
+        proposals(view.proposals())
+            .staleSolveForTest(invocation -> {
+              running.countDown();
+              try {
+                finish.await();
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+              return outcome;
+            }));
+    runWhenAvailable(SOLVE);
+    assertTrue(running.await(20, java.util.concurrent.TimeUnit.SECONDS));
+    assertFalse(ui(() -> proposals(view.proposals()).staleSolveCancelledForTest()));
+    try {
+      SwingUtilities.invokeAndWait(() -> view.proposals().close());
+      assertTrue(ui(() -> proposals(view.proposals()).staleSolveCancelledForTest()));
+    } finally {
+      finish.countDown();
+    }
+    assertFalse(ui(() -> view.proposals().isOpen()), "no set opens");
+    assertEquals(List.of(), paneLabels("reviewSetElement"));
+  }
+
   // Plant: calling the jobs of a run that finished before the cancel came unfinished.
   @Test
   void cancelRacingAFinishedRunSaysTheJobsFinished() throws Exception {
