@@ -19,6 +19,7 @@ import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.drawing.DrawingTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -76,7 +77,7 @@ class EarthworksDrawingTargetTest {
     awaitState(
         () -> {
           var tools = view.toolsForTest();
-          var selection = tools.selection();
+          var selection = DrawingTestHooks.selection(tools);
           return !tools.loading()
               && selection != null
               && !selection.readOnly()

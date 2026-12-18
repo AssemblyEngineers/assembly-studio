@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.drawing;
 
 import java.awt.Component;
 import java.awt.KeyEventDispatcher;
@@ -81,7 +81,7 @@ import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 
 /// One worker session for toolbar commands, palette commands and the drawing in the view.
-final class ToolPanel {
+public final class ToolPanel {
   private static final List<String> RECOVERY_ACTIONS =
       List.of(
           "tools.retry-drawing",
@@ -186,7 +186,7 @@ final class ToolPanel {
 
   private record OpenedDrawing(ToolStart start, NewDrawing draft) {}
 
-  ToolPanel(
+  public ToolPanel(
       LanguageServer lsp,
       ServeChannel channel,
       SiteActions actions,
@@ -485,7 +485,7 @@ final class ToolPanel {
             });
   }
 
-  void watchDrawingEscape(JComponent workspace) {
+  public void watchDrawingEscape(JComponent workspace) {
     escapeFocus = KeyboardFocusManager.getCurrentKeyboardFocusManager();
     escapeDrawing = event -> dispatchWorkspaceDrawingKey(event, workspace);
     escapeFocus.addKeyEventDispatcher(escapeDrawing);
@@ -563,11 +563,11 @@ final class ToolPanel {
     };
   }
 
-  ToolLayer layer() {
+  public ToolLayer layer() {
     return layer;
   }
 
-  ToolSession session() {
+  public ToolSession session() {
     return session;
   }
 
@@ -627,7 +627,7 @@ final class ToolPanel {
     view.editSaveNotice(failure, current, session::commit);
   }
 
-  String drawingActionName(String id) {
+  public String drawingActionName(String id) {
     if (id.equals("tools.pick") && pickEditor != null) return "Preview selection";
     if (id.equals("tools.range") && rangeEditor != null) return "Preview range";
     if (id.equals("tools.cancel")) {
@@ -645,7 +645,7 @@ final class ToolPanel {
     };
   }
 
-  String drawingHistoryName() {
+  public String drawingHistoryName() {
     var draft = session.hostDraft();
     if (draft != null) return draft.title();
     if (moduleToolOwner != null) return moduleToolOwner.declaration.resultLabel();
@@ -654,7 +654,7 @@ final class ToolPanel {
   }
 
   /// Whether a tool, drawn or from a module, is active and so names the edit it makes.
-  boolean namesHistory() {
+  public boolean namesHistory() {
     return session.hostDraft() != null || moduleToolOwner != null || session.tool() != null;
   }
 
@@ -672,13 +672,14 @@ final class ToolPanel {
                     .equals(ModuleContext.toolId(componentId, toolId)));
   }
 
-  OptionalLong activeToolOwnership(String componentId, String toolId) {
+  public OptionalLong activeToolOwnership(String componentId, String toolId) {
     return ownsActiveTool(componentId, toolId)
         ? OptionalLong.of(session.ownership())
         : OptionalLong.empty();
   }
 
-  Viewport.ToolRegistration registerAuthoringTool(String componentId, Viewport.Tool declaration) {
+  public Viewport.ToolRegistration registerAuthoringTool(
+      String componentId, Viewport.Tool declaration) {
     if (!SwingUtilities.isEventDispatchThread())
       throw new IllegalStateException("Register tools on the event thread.");
     if (closed) throw new IllegalStateException("This workspace is closed.");
@@ -829,7 +830,7 @@ final class ToolPanel {
     return false;
   }
 
-  void select(ElementInspector.MemberSelection selected) {
+  public void select(ElementInspector.MemberSelection selected) {
     // The inspector reports members again on every engine update. Only a different selection
     // changes what tools are available, and each refresh rebuilds toolbar and menu state.
     if (Objects.equals(selection, selected)) return;
@@ -840,25 +841,25 @@ final class ToolPanel {
     changed.run();
   }
 
-  void levelSettingsChanged() {
+  public void levelSettingsChanged() {
     session.refreshLevelRange();
     layer.drawingInputChanged();
   }
 
-  boolean loading() {
+  public boolean loading() {
     return catalog.loading();
   }
 
-  void onStateChanged(Runnable listener) {
+  public void onStateChanged(Runnable listener) {
     changed = listener;
   }
 
   /// Runs once each time a drawing opens, whichever tool or form opened it.
-  void onDrawingOpened(Runnable listener) {
+  public void onDrawingOpened(Runnable listener) {
     drawingOpened = listener;
   }
 
-  void externalJobs(BooleanSupplier running, Supplier<String> name, Runnable cancel) {
+  public void externalJobs(BooleanSupplier running, Supplier<String> name, Runnable cancel) {
     externalJobs = running;
     externalJobName = name;
     cancelExternalJobs = cancel;
@@ -868,7 +869,7 @@ final class ToolPanel {
   }
 
   /// A queued solve blocks tools while the toolbar's run widget reports its pending status.
-  void externalJobWaits(BooleanSupplier waiting) {
+  public void externalJobWaits(BooleanSupplier waiting) {
     externalJobWaits = waiting;
     layer.externalJobWaits(waiting);
   }
@@ -965,15 +966,15 @@ final class ToolPanel {
     presenter.show(dialog, "Tool details", true);
   }
 
-  void openDesignFile(Consumer<Path> open) {
+  public void openDesignFile(Consumer<Path> open) {
     openDesignFile = open;
   }
 
-  void openDesignFileForDrawing(BiConsumer<Path, Runnable> open) {
+  public void openDesignFileForDrawing(BiConsumer<Path, Runnable> open) {
     openDesignFileForDrawing = open;
   }
 
-  void designFiles(Supplier<List<Path>> files) {
+  public void designFiles(Supplier<List<Path>> files) {
     designFiles = files;
   }
 
@@ -1032,7 +1033,7 @@ final class ToolPanel {
     return Character.toUpperCase(words.charAt(0)) + words.substring(1);
   }
 
-  ExtensionCommand command(String id) {
+  public ExtensionCommand command(String id) {
     for (var tool : moduleTools) if (tool.declaration.actionId().equals(id)) return tool.command;
     return null;
   }
@@ -1161,12 +1162,12 @@ final class ToolPanel {
                 selection.members().solved())));
   }
 
-  void workspaceSelection(ElementSelection workspace) {
+  public void workspaceSelection(ElementSelection workspace) {
     selectedName = workspace::current;
     selectionSnapshot = workspace.forExtension(lsp)::current;
   }
 
-  void onSelectElement(BiConsumer<Workspace.Element, WorkspaceEdit.Position> select) {
+  public void onSelectElement(BiConsumer<Workspace.Element, WorkspaceEdit.Position> select) {
     selectElement = select;
   }
 
@@ -1815,7 +1816,7 @@ final class ToolPanel {
     return session.unavailableReason("scratch");
   }
 
-  void activeFile(Supplier<String> file) {
+  public void activeFile(Supplier<String> file) {
     activeFile = file;
   }
 
@@ -2057,7 +2058,7 @@ final class ToolPanel {
     }
   }
 
-  void close() {
+  public void close() {
     if (closed) return;
     if (escapeFocus != null) escapeFocus.removeKeyEventDispatcher(escapeDrawing);
     clearDrawingActivation();

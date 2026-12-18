@@ -51,6 +51,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.kit.NumberField;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.drawing.DrawingTestHooks;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.review.ProposalController;
@@ -176,7 +177,7 @@ class EarthworksPadReachLiveTest {
                   .preferences(fixture.preferences())
                   .build();
           InspectorTestHooks.focusRequest(workspace.elementInspector(), window::grant);
-          workspace.toolsForTest().focusRequest(window::grant);
+          DrawingTestHooks.focusRequest(workspace.toolsForTest(), window::grant);
           return workspace;
         });
     var live =

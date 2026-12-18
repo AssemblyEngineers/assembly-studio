@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.drawing;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import java.awt.BorderLayout;

@@ -31,6 +31,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.EmptyState;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.drawing.ExtensionCommand;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;

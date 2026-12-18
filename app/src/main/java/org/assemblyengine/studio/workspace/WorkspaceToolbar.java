@@ -63,6 +63,7 @@ import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.command.CommandFlowFacts;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
+import org.assemblyengine.studio.workspace.drawing.ExtensionCommand;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 
 /// Site and snapshot choices stay on the left; only actionable next steps appear on the right.

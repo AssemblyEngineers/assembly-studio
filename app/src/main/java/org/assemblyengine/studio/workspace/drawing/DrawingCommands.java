@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.drawing;
 
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.view3d.HandleLayer;
@@ -7,8 +7,8 @@ import org.assemblyengine.studio.workspace.site.CommandBindings;
 
 /// A drawing command must read the current address when invoked. The Inspector and the preview can
 /// change the active shape independently while a menu remains open.
-record DrawingCommands(ToolPanel tools, ElementShapes shapes, HostShapeDrawing drawing) {
-  void bindTools(CommandBindings commands, HandleLayer handles, Runnable focusPreview) {
+public record DrawingCommands(ToolPanel tools, ElementShapes shapes, HostShapeDrawing drawing) {
+  public void bindTools(CommandBindings commands, HandleLayer handles, Runnable focusPreview) {
     commands.bind(
         "tools.select",
         () -> {
@@ -54,7 +54,7 @@ record DrawingCommands(ToolPanel tools, ElementShapes shapes, HostShapeDrawing d
         "handles.open-design-file", handles::openDesignFile, handles::openDesignFileUnavailable);
   }
 
-  void bindInspector(CommandBindings commands, ElementInspector inspector) {
+  public void bindInspector(CommandBindings commands, ElementInspector inspector) {
     commands.delegate(
         inspector::runRecovery,
         inspector::recoveryUnavailable,
@@ -115,7 +115,7 @@ record DrawingCommands(ToolPanel tools, ElementShapes shapes, HostShapeDrawing d
         .orElseGet(() -> shapes.current().orElse(null));
   }
 
-  ElementShapes.LevelId activeLevel() {
+  public ElementShapes.LevelId activeLevel() {
     return shapes.currentLevel().map(ElementShapes.Level::id).orElseGet(drawing::currentLevel);
   }
 }

@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.drawing;
 
 import java.util.Optional;
 
@@ -7,7 +7,7 @@ import java.util.Optional;
 /// A surface that lists tools shows the reason and, when the person presses the blocked tool, moves
 /// to the action named here. A reason from an extension or a transient wait has no entry, so
 /// pressing it explains the reason in text.
-enum ToolBlocker {
+public enum ToolBlocker {
   SELECT_ELEMENT(
       "Select an element first.", "go.element", "find an element", "Opening Find an element."),
   SELECT_COMPATIBLE(
@@ -34,12 +34,12 @@ enum ToolBlocker {
   }
 
   /// The step as a verb phrase, for "Press to ...".
-  String step() {
+  public String step() {
     return step;
   }
 
   /// What Studio says once it has moved to the prerequisite.
-  String opening() {
+  public String opening() {
     return opening;
   }
 
@@ -48,11 +48,11 @@ enum ToolBlocker {
   }
 
   /// The id of the action that satisfies this blocker.
-  String prerequisite() {
+  public String prerequisite() {
     return prerequisite;
   }
 
-  static Optional<ToolBlocker> of(String reason) {
+  public static Optional<ToolBlocker> of(String reason) {
     for (var blocker : values()) if (blocker.text.equals(reason)) return Optional.of(blocker);
     return Optional.empty();
   }

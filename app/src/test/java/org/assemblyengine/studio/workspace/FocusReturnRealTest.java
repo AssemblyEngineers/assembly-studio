@@ -46,6 +46,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.drawing.DrawingTestHooks;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -1005,7 +1006,7 @@ class FocusReturnRealTest {
                   .build();
           window.window = workspace;
           InspectorTestHooks.focusRequest(workspace.elementInspector(), window::grant);
-          workspace.toolsForTest().focusRequest(window::grant);
+          DrawingTestHooks.focusRequest(workspace.toolsForTest(), window::grant);
           return workspace;
         });
     var live = new Earthwork(fixture.site(), view, window);

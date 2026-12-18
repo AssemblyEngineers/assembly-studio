@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.drawing;
 
 import static org.assemblyengine.studio.WorkspaceTestSupport.component;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;

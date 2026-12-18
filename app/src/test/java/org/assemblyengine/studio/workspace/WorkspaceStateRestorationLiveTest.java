@@ -45,6 +45,7 @@ import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.dock.WindowPlacement;
+import org.assemblyengine.studio.workspace.drawing.DrawingTestHooks;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
@@ -130,7 +131,7 @@ class WorkspaceStateRestorationLiveTest {
                   .preferences(fixture.preferences())
                   .build();
           InspectorTestHooks.focusRequest(workspace.elementInspector(), window::grant);
-          workspace.toolsForTest().focusRequest(window::grant);
+          DrawingTestHooks.focusRequest(workspace.toolsForTest(), window::grant);
           return workspace;
         });
     var live = new Live(fixture.site(), view, (LanguageServerSession) model.lsp(), window);

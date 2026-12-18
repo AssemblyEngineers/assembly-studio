@@ -42,6 +42,8 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.drawing.DrawingTestHooks;
+import org.assemblyengine.studio.workspace.drawing.ToolPanel;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -344,7 +346,7 @@ class RealToolDiscoveryTest {
               public void run(String id) {
                 if (id.equals("scene.mode-3d")) view.setMode(ViewMode.SCENE);
                 else if (actions.has(id)) actions.run(id);
-                else panel.run(id);
+                else DrawingTestHooks.run(panel, id);
               }
 
               @Override
@@ -367,7 +369,7 @@ class RealToolDiscoveryTest {
               public String unavailableReason(String id) {
                 return actions.has(id)
                     ? actions.unavailableReason(id)
-                    : panel.unavailableReason(id);
+                    : DrawingTestHooks.unavailableReason(panel, id);
               }
             };
         panel =

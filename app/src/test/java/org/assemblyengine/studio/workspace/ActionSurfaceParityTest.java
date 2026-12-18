@@ -41,7 +41,7 @@ import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-final class ActionSurfaceParityTest {
+public final class ActionSurfaceParityTest {
   @TempDir Path temporaryDirectory;
 
   private static final String ACTION_ID = "plan.again";
@@ -296,7 +296,7 @@ final class ActionSurfaceParityTest {
     return found;
   }
 
-  static org.assemblyengine.studio.ui.QuickPicker<?> palette(ActionContext context) {
+  public static org.assemblyengine.studio.ui.QuickPicker<?> palette(ActionContext context) {
     try {
       // The public show method creates a native window, which cannot run in headless tests.
       Method createPicker =

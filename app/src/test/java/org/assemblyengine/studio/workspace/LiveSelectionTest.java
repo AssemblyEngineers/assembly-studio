@@ -62,6 +62,7 @@ import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.kit.ValueSource;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.drawing.DrawingTestHooks;
 import org.assemblyengine.studio.workspace.editor.SourceChangeMarks;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
@@ -1122,8 +1123,8 @@ class LiveSelectionTest {
     return null;
   }
 
-  private static ToolDrawingEditor drawingEntry(Component root) {
-    if (root instanceof ToolDrawingEditor field) return field;
+  private static JTextField drawingEntry(Component root) {
+    if (DrawingTestHooks.DRAWING_EDITOR.isInstance(root)) return (JTextField) root;
     if (root instanceof Container container)
       for (var child : container.getComponents()) {
         var field = drawingEntry(child);

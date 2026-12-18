@@ -29,6 +29,7 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.dock.PaneRegion;
 import org.assemblyengine.studio.workspace.dock.PaneSpec;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
+import org.assemblyengine.studio.workspace.drawing.ExtensionCommand;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Mounts each module's owned records into the same per-window registries as Studio's own UI.

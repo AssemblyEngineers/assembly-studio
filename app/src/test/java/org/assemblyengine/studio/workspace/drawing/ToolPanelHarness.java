@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.drawing;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
@@ -20,8 +20,8 @@ import org.assemblyengine.studio.view3d.ViewMode;
 
 /// Uses the action registry and panel dispatch together, as the workspace does. Construct on the
 /// EDT after deciding which source the tool is allowed to edit.
-final class ToolPanelHarness implements ActionContext, AutoCloseable {
-  interface DesignBuffer {
+public final class ToolPanelHarness implements ActionContext, AutoCloseable {
+  public interface DesignBuffer {
     String text(String path);
 
     default void apply(WorkspaceEdit edit, Consumer<String> done) {
@@ -29,17 +29,17 @@ final class ToolPanelHarness implements ActionContext, AutoCloseable {
     }
   }
 
-  final SiteActions actions = new SiteActions();
+  public final SiteActions actions = new SiteActions();
   final List<String> forwarded = new ArrayList<>();
-  final List<String> messages = new ArrayList<>();
-  final View3dPane view;
-  final ToolPanel panel;
+  public final List<String> messages = new ArrayList<>();
+  public final View3dPane view;
+  public final ToolPanel panel;
 
-  ToolPanelHarness(ServeChannel channel) {
+  public ToolPanelHarness(ServeChannel channel) {
     this(Theme.DARK, channel, path -> "original");
   }
 
-  ToolPanelHarness(Theme theme, ServeChannel channel, DesignBuffer source) {
+  public ToolPanelHarness(Theme theme, ServeChannel channel, DesignBuffer source) {
     this(theme, new CatalogLanguage().server, channel, source);
   }
 

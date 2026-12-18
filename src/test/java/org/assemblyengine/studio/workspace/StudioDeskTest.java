@@ -102,6 +102,7 @@ import org.assemblyengine.studio.workspace.dock.DockActions;
 import org.assemblyengine.studio.workspace.dock.LayoutStore;
 import org.assemblyengine.studio.workspace.dock.PaneLayout;
 import org.assemblyengine.studio.workspace.dock.PaneRegion;
+import org.assemblyengine.studio.workspace.drawing.DrawingTestHooks;
 import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.run.RunPane;
@@ -1829,7 +1830,7 @@ class StudioDeskTest {
       StudioTheme.switchTo(Theme.DARK);
       SwingUtilities.updateComponentTreeUI(owner);
       owner.dockHost().focusPane("explore");
-      if (focus != null) owner.toolsForTest().focusRequest(focus::grant);
+      if (focus != null) DrawingTestHooks.focusRequest(owner.toolsForTest(), focus::grant);
     });
     // Solve and Pad can be ready while Area still waits for the drawing catalog.
     await("Area ready in Explore", () -> clickAreaDescriptionIfReady(owner, area));
@@ -1876,7 +1877,7 @@ class StudioDeskTest {
     focus.grant(view.view3dPane());
     focus.type('7');
     resizeDesk(view, 1440, 900);
-    var field = find(view.view3dPane(), ToolDrawingEditor.class, null);
+    var field = find(view.view3dPane(), DrawingTestHooks.DRAWING_EDITOR, null);
     assertNotNull(field);
     focus.press(KeyEvent.VK_ENTER, '\n');
     String error = "Enter whole numbers for X, Y and Z within the coordinate range.";
@@ -1888,7 +1889,7 @@ class StudioDeskTest {
     resizeDesk(view, 960, 640);
     assertTrue(view.dockHost().isOpen("view3d"));
     assertFalse(view.dockHost().isOpen("editor"));
-    assertSame(field, find(view, ToolDrawingEditor.class, null));
+    assertSame(field, find(view, DrawingTestHooks.DRAWING_EDITOR, null));
     assertSame(field, focus.getPermanentFocusOwner());
     assertEquals("7", field.getSelectedText());
     assertEquals(error, field.getAccessibleContext().getAccessibleDescription());
@@ -1897,10 +1898,10 @@ class StudioDeskTest {
     assertEquals("8", field.getText());
 
     chooseSurface(view, "view.editor");
-    assertNull(find(view, ToolDrawingEditor.class, null));
+    assertNull(find(view, DrawingTestHooks.DRAWING_EDITOR, null));
     assertTrue(view.dockHost().isOpen("editor"));
     chooseSurface(view, DockActions.focusId("view3d"));
-    assertSame(field, find(view, ToolDrawingEditor.class, null));
+    assertSame(field, find(view, DrawingTestHooks.DRAWING_EDITOR, null));
     assertEquals("8", field.getText());
 
     resizeDesk(view, 1440, 900);

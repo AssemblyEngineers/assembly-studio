@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import javax.swing.AbstractButton;
 import javax.swing.JComponent;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -40,6 +41,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.dock.PaneLayout;
+import org.assemblyengine.studio.workspace.drawing.DrawingTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -100,7 +102,7 @@ class ToolCoordinateEntryTest {
     fixture.selectStoredInputs(engine);
     EarthworksWorkspaceFixture.awaitGrade(engine, 60);
     SwingUtilities.invokeAndWait(() -> {
-      view.toolsForTest().focusRequest(focus::grant);
+      DrawingTestHooks.focusRequest(view.toolsForTest(), focus::grant);
       view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1);
       view.reveal("grade");
       view.dockHost().showPane("inspector");
@@ -178,18 +180,18 @@ class ToolCoordinateEntryTest {
   private static void correctFirstCorner(WorkspaceView view, Focus focus) {
     var field = field(view);
     focus.press(KeyEvent.VK_ESCAPE, (char) 27);
-    assertFalse(field.isOpen());
+    assertFalse(DrawingTestHooks.isOpen(field));
     assertSame(view.view3dPane(), focus.getFocusOwner());
     assertTrue(view.toolsForTest().session().drawing().isEmpty());
     focus.type(KeyEvent.VK_7, '7');
     focus.press(KeyEvent.VK_BACK_SPACE, '\b');
     assertEquals("", field.getText());
-    assertTrue(field.isOpen());
+    assertTrue(DrawingTestHooks.isOpen(field));
     assertTrue(view.toolsForTest().session().drawing().isEmpty());
     field.setText("7,-63,7");
     focus.press(KeyEvent.VK_ENTER, '\n');
     assertEquals(List.of(new Point(7, -63, 7)), view.toolsForTest().session().drawing());
-    assertFalse(field.isOpen());
+    assertFalse(DrawingTestHooks.isOpen(field));
     assertSame(view.view3dPane(), focus.getFocusOwner());
   }
 
@@ -243,7 +245,7 @@ class ToolCoordinateEntryTest {
     field.setText("-59");
     focus.grant(submit);
     focus.press(KeyEvent.VK_ENTER, '\n');
-    assertFalse(field.isOpen());
+    assertFalse(DrawingTestHooks.isOpen(field));
     assertSame(view.view3dPane().sliceView(), focus.getFocusOwner());
     assertEquals(new Point(9, -59, 9), view.toolsForTest().session().drawing().getLast());
     assertNull(view.unavailableReason("tools.commit"));
@@ -311,8 +313,8 @@ class ToolCoordinateEntryTest {
         : component.getClass().getSimpleName();
   }
 
-  private static ToolDrawingEditor field(WorkspaceView view) {
-    return WorkspaceTestSupport.component(view.view3dPane(), ToolDrawingEditor.class);
+  private static JTextField field(WorkspaceView view) {
+    return WorkspaceTestSupport.component(view.view3dPane(), DrawingTestHooks.DRAWING_EDITOR);
   }
 
   private static DrawingPrompt prompt(WorkspaceView view) {

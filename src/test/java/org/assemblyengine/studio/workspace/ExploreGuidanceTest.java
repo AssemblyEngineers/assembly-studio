@@ -43,6 +43,8 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.drawing.DrawingTestHooks;
+import org.assemblyengine.studio.workspace.drawing.ToolBlocker;
 import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
@@ -170,7 +172,7 @@ class ExploreGuidanceTest {
             .siteActions()
             .register(
                 SiteAction.of(BLOCKED, "Fixture pad", () -> {})
-                    .availableWhen(ToolBlocker.NO_DESIGN_FILE::text));
+                    .availableWhen(() -> DrawingTestHooks.text(ToolBlocker.NO_DESIGN_FILE)));
         return null;
       });
       onEdt(() -> {
@@ -206,7 +208,7 @@ class ExploreGuidanceTest {
             .siteActions()
             .register(
                 SiteAction.of(BLOCKED, "Fixture pad", () -> {})
-                    .availableWhen(ToolBlocker.SELECT_ELEMENT::text));
+                    .availableWhen(() -> DrawingTestHooks.text(ToolBlocker.SELECT_ELEMENT)));
         return null;
       });
       onEdt(() -> {

@@ -48,6 +48,7 @@ import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.drawing.ToolBlocker;
 
 final class Explore extends StudioPanel {
   private static final String STUDIO = "Studio";

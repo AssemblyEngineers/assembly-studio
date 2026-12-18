@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.drawing;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -25,7 +25,7 @@ import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 
 /// Keeps a draft local to the view until its single whole-member print is confirmed.
-final class HostShapeDrawing implements ShapeDrawing {
+public final class HostShapeDrawing implements ShapeDrawing {
   private static final int MAX_DRAWING_POINTS = 4096;
   private static final Pattern CAPITALIZED_WORD = Pattern.compile("^\\p{Lu}\\p{Ll}+(?=\\b)");
 
@@ -37,11 +37,11 @@ final class HostShapeDrawing implements ShapeDrawing {
 
   /// The extension's range reader for this setting, or null when none is registered.
   @FunctionalInterface
-  interface LevelReaches {
+  public interface LevelReaches {
     ToolSession.LevelReach forLevel(String member, int row, String field);
   }
 
-  HostShapeDrawing(
+  public HostShapeDrawing(
       ToolPanel tools,
       ElementShapes shapes,
       ElementInspector inspector,
@@ -82,14 +82,14 @@ final class HostShapeDrawing implements ShapeDrawing {
         : "Select " + candidate.article() + " " + candidate.noun() + " first.";
   }
 
-  record LevelChoice(String label, String noun) {
+  public record LevelChoice(String label, String noun) {
     String article() {
       return "aeiou".indexOf(noun.charAt(0)) >= 0 ? "an" : "a";
     }
   }
 
   /// The contextual command is still searchable when its shape is not selected or drawn yet.
-  LevelChoice otherLevel() {
+  public LevelChoice otherLevel() {
     var selected = tools.selection();
     if (selected == null) return null;
     LevelChoice candidate = null;

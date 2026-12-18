@@ -19,6 +19,8 @@ import org.assemblyengine.studio.shapes.DesignAddress;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.ToolSession;
+import org.assemblyengine.studio.workspace.drawing.DrawingTestHooks;
+import org.assemblyengine.studio.workspace.drawing.ToolPanel;
 import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -64,18 +66,18 @@ class LeavePlanOnPickTest {
   @Test
   void startingADrawingLeavesThePlan() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      view.toolsForTest()
-          .startDrawing(
-              new ToolSession.HostDraft(
-                  "Add box",
-                  "",
-                  false,
-                  new ToolClient.Box(),
-                  List.of(),
-                  (points, value, done) -> done.accept(null),
-                  null,
-                  "Add box",
-                  null));
+      DrawingTestHooks.startDrawing(
+          view.toolsForTest(),
+          new ToolSession.HostDraft(
+              "Add box",
+              "",
+              false,
+              new ToolClient.Box(),
+              List.of(),
+              (points, value, done) -> done.accept(null),
+              null,
+              "Add box",
+              null));
       assertFalse(view.previewData().isPlanShowing());
     });
   }

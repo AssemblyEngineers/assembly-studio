@@ -40,6 +40,8 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.drawing.DrawingTestHooks;
+import org.assemblyengine.studio.workspace.drawing.ToolPanelHarness;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
@@ -614,7 +616,7 @@ class ExtensionEditsTest {
                   .findFirst()
                   .orElseThrow();
           tools.run(action.id());
-          assertTrue(tools.panel.ownsActiveTool("fixture.test", "reshape"));
+          assertTrue(DrawingTestHooks.ownsActiveTool(tools.panel, "fixture.test", "reshape"));
           String firstSession = tools.panel.session().session();
           module.oneUndoStep(
               "reshape",
@@ -624,7 +626,7 @@ class ExtensionEditsTest {
           tools.run("tools.cancel");
           assertNull(tools.panel.session().tool());
           tools.run(action.id());
-          assertTrue(tools.panel.ownsActiveTool("fixture.test", "reshape"));
+          assertTrue(DrawingTestHooks.ownsActiveTool(tools.panel, "fixture.test", "reshape"));
           assertEquals(
               firstSession, tools.panel.session().session(), "The replay reuses worker ids");
         });

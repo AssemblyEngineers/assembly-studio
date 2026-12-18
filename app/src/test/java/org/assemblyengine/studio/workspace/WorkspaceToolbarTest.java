@@ -55,6 +55,7 @@ import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.command.CommandFlowTest;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
+import org.assemblyengine.studio.workspace.drawing.ExtensionCommand;
 import org.junit.jupiter.api.Test;
 
 class WorkspaceToolbarTest {
