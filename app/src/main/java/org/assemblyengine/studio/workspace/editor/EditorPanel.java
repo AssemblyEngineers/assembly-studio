@@ -331,9 +331,6 @@ public final class EditorPanel extends ToolWindow
     openFiles = new OpenFiles(site.root(), gate::closed, gate::changed);
     tabs = openFiles.strip();
     openTabs = openFiles.all();
-    openFiles.onCloseRequested(tab -> {
-      if (!dirty(tab)) removeTab(tab);
-    });
     this.openDelivery = openDelivery;
     diagnosticDelivery = openDelivery::post;
     fileQueue = new EditorFileQueue(operations);
@@ -383,6 +380,8 @@ public final class EditorPanel extends ToolWindow
             fileQueue,
             openFiles,
             disk,
+            gate,
+            workspaceEditing,
             new RenameWrites());
     this.site = site;
     this.lsp = languageServer;
@@ -404,8 +403,12 @@ public final class EditorPanel extends ToolWindow
     OPEN_EDITORS.add(this);
   }
 
-  /// The tab strip, the empty state and the comparison that covers them, laid out once.
+  /// The tab strip and its listeners, the empty state and the comparison that covers them, laid out
+  /// once.
   private void layOut() {
+    openFiles.onCloseRequested(tab -> {
+      if (!dirty(tab)) removeTab(tab);
+    });
     StudioTheme.bg(this, "surface-editor");
     tabs.addChangeListener(e -> selectionChanged());
     authoring.add(search, BorderLayout.NORTH);
@@ -1393,22 +1396,6 @@ public final class EditorPanel extends ToolWindow
   /// The editor as an element rename writes through it.
   private final class RenameWrites implements EditorElementRename.Writes {
     @Override
-    public boolean blocked() {
-      return gate.closing() || isBusy() || workspaceEditing.drawing() || operations.pending();
-    }
-
-    @Override
-    public void setWriting(boolean writing) {
-      gate.setBusy(writing);
-      workspaceEditing.tabsEditable(!writing);
-    }
-
-    @Override
-    public void changed() {
-      gate.changed();
-    }
-
-    @Override
     public void publish(
         ElementRename edit, Map<Path, StudioDocument> documents, boolean replay, boolean forward) {
       for (var tab : openTabs) {
@@ -1559,33 +1546,23 @@ public final class EditorPanel extends ToolWindow
       boolean redo,
       CheckpointStore.Discard discard,
       Consumer<String> done) {
-    new CheckpointReplayRun(designHistory, openFiles, fileQueue, fileOperations, new Replay())
+    new CheckpointReplayRun(
+            designHistory,
+            openFiles,
+            fileQueue,
+            fileOperations,
+            gate,
+            workspaceEditing,
+            buffers,
+            new Replay())
         .start(proposal, decision, redo, discard, done);
   }
 
-  /// What a checkpoint replay holds and changes of this editor.
+  /// What a checkpoint replay changes of this editor's strip and tells the builder.
   private final class Replay implements CheckpointReplayRun.Host {
-    @Override
-    public void hold() {
-      gate.setBusy(true);
-      workspaceEditing.tabsEditable(false);
-    }
-
-    @Override
-    public void release() {
-      gate.setBusy(false);
-      workspaceEditing.tabsEditable(true);
-      gate.changed();
-    }
-
     @Override
     public void unmount(Tab tab) {
       unmountTab(tab);
-    }
-
-    @Override
-    public void reopen(Tab tab) {
-      buffers.reopen(tab);
     }
 
     @Override

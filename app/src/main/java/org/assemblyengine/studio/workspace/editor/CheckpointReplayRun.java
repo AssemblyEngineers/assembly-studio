@@ -22,17 +22,8 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
 final class CheckpointReplayRun {
   /// What a replay needs of the editor that runs it. All calls are made on the event thread.
   interface Host {
-    /// Reserves the editor and stops formatting edits for the replay.
-    void hold();
-
-    /// Ends the reservation [#hold] took.
-    void release();
-
     /// Takes a tab whose file the replay deleted out of the strip.
     void unmount(Tab tab);
-
-    /// Shows a parked tab again once its file is back.
-    void reopen(Tab tab);
 
     /// Reports the restored files and reloads their tabs, then answers `done` with failures.
     void syncAfterRestore(
@@ -61,6 +52,9 @@ final class CheckpointReplayRun {
   private final OpenFiles files;
   private final EditorFileQueue queue;
   private final EditorFileOperations fileOperations;
+  private final EditorGate gate;
+  private final WorkspaceEditing editing;
+  private final TabBuffers buffers;
   private final Host host;
 
   CheckpointReplayRun(
@@ -68,11 +62,17 @@ final class CheckpointReplayRun {
       OpenFiles files,
       EditorFileQueue queue,
       EditorFileOperations fileOperations,
+      EditorGate gate,
+      WorkspaceEditing editing,
+      TabBuffers buffers,
       Host host) {
     this.history = history;
     this.files = files;
     this.queue = queue;
     this.fileOperations = fileOperations;
+    this.gate = gate;
+    this.editing = editing;
+    this.buffers = buffers;
     this.host = host;
   }
 
@@ -112,7 +112,9 @@ final class CheckpointReplayRun {
                         ? !history.retainsVisibleReplayDraft(tab.editor.file())
                         : !OpenFiles.dirty(tab))
                 .toList());
-    host.hold();
+    // Reserve the editor and keep typing out of the tabs until the replay is published.
+    gate.setBusy(true);
+    editing.tabsEditable(false);
     queue.submit(deliver -> {
       var replay = restore(proposal, decision, redo, discard, retry);
       var observations =
@@ -202,7 +204,7 @@ final class CheckpointReplayRun {
 
   /// Replay confirmed deletion. Publish it before the draft can reopen against a recreated file.
   private void park(Tab tab) {
-    history.parkDeletedDraft(tab.editor, _ -> host.reopen(tab));
+    history.parkDeletedDraft(tab.editor, _ -> buffers.reopen(tab));
     tab.buffer.removedDuringEdit();
     host.unmount(tab);
   }
@@ -212,7 +214,9 @@ final class CheckpointReplayRun {
     try {
       done.accept(problem);
     } finally {
-      host.release();
+      gate.setBusy(false);
+      editing.tabsEditable(true);
+      gate.changed();
     }
   }
 }

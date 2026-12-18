@@ -25,15 +25,6 @@ public final class EditorElementRename {
 
   /// What a rename asks of the editor that shows its files. Calls are made on the event thread.
   interface Writes {
-    /// Whether another file operation, or the editor closing, keeps a rename from writing now.
-    boolean blocked();
-
-    /// Holds the editor's tabs read-only while a rename writes, and gives them back after.
-    void setWriting(boolean writing);
-
-    /// Something a command's availability depends on changed.
-    void changed();
-
     /// Puts the written documents in the open tabs that show them.
     ///
     /// @param replay whether this is an undo or redo, which shared history records the text of
@@ -65,6 +56,8 @@ public final class EditorElementRename {
   private final EditorFileQueue queue;
   private final OpenFiles files;
   private final DiskActivity disk;
+  private final EditorGate gate;
+  private final WorkspaceEditing editing;
   private final Writes writes;
   private Opening opening;
   private volatile boolean closed;
@@ -76,6 +69,8 @@ public final class EditorElementRename {
       EditorFileQueue queue,
       OpenFiles files,
       DiskActivity disk,
+      EditorGate gate,
+      WorkspaceEditing editing,
       Writes writes) {
     this.site = site;
     this.lsp = lsp;
@@ -83,12 +78,14 @@ public final class EditorElementRename {
     this.queue = queue;
     this.files = files;
     this.disk = disk;
+    this.gate = gate;
+    this.editing = editing;
     this.writes = writes;
   }
 
   /// Why no rename can start now, or null.
   String unavailableReason() {
-    if (awaitingSource() || writes.blocked()) return BUSY;
+    if (awaitingSource() || blocked()) return BUSY;
     if (files.hasUnsavedDesign()) return "Save all design files before renaming an element.";
     return null;
   }
@@ -343,7 +340,7 @@ public final class EditorElementRename {
 
   private void replay(
       Committed rename, boolean redo, DesignHistory.Discard discard, Consumer<String> done) {
-    if (writes.blocked() || awaitingSource()) {
+    if (blocked() || awaitingSource()) {
       done.accept(BUSY);
       return;
     }
@@ -377,14 +374,25 @@ public final class EditorElementRename {
   private record Result(Written written, Refused failure) {}
 
   private void write(Direction direction, Write work, Consumer<Refused> done) {
-    writes.setWriting(true);
+    setWriting(true);
     try {
       queue.submit(() -> attempt(direction, work), result -> finish(direction, result, done));
     } catch (RuntimeException failure) {
       finish(direction, new Result(null, refusal(failure, direction)), done);
       return;
     }
-    writes.changed();
+    gate.changed();
+  }
+
+  /// Whether another file operation, or the editor closing, keeps a rename from writing now.
+  private boolean blocked() {
+    return gate.closing() || gate.busy() || editing.drawing() || operations.pending();
+  }
+
+  /// Holds the editor's tabs read-only while a rename writes, and gives them back after.
+  private void setWriting(boolean writing) {
+    gate.setBusy(writing);
+    editing.tabsEditable(!writing);
   }
 
   private static Result attempt(Direction direction, Write work) {
@@ -404,8 +412,8 @@ public final class EditorElementRename {
       if (result.written() != null) publish(direction, result.written());
       else disk.recheck();
     } finally {
-      writes.setWriting(false);
-      writes.changed();
+      setWriting(false);
+      gate.changed();
       done.accept(result.failure());
     }
   }
