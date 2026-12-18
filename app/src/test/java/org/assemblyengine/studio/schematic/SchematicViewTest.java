@@ -453,6 +453,25 @@ class SchematicViewTest {
     assertArrayEquals(side, view.shapePixel(4, -50, 7), 0.001);
   }
 
+  /// A pane that closes before the view stops hearing of its changes, even from inside one.
+  @Test
+  void aRemovedViewListenerHearsNoMoreChanges() {
+    var view = new SchematicView();
+    var heard = new ArrayList<String>();
+    var removeSelf = new Runnable[1];
+    removeSelf[0] =
+        view.onViewChange(() -> {
+          heard.add("once");
+          removeSelf[0].run();
+        });
+    var removeOther = view.onViewChange(() -> heard.add("other"));
+    view.setLayerBelow(true);
+    assertEquals(List.of("once", "other"), heard);
+    removeOther.run();
+    view.setLayerBelow(false);
+    assertEquals(List.of("once", "other"), heard);
+  }
+
   @Test
   void aWideSliceFitsBothEndsWithoutChangingTheAvailableLayerRange() {
     var view = new SchematicView();

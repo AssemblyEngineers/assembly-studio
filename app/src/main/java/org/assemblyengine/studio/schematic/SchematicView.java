@@ -762,9 +762,10 @@ public final class SchematicView extends JComponent {
   }
 
   /// Adds a listener that runs when the mode, layer, section, zoom or a filter changes, so the
-  /// controls can follow.
-  public void onViewChange(Runnable listener) {
+  /// controls can follow. Returns what removes it, for a listener that closes before the view.
+  public Runnable onViewChange(Runnable listener) {
     viewListeners.add(listener);
+    return () -> viewListeners.remove(listener);
   }
 
   private final List<Runnable> panListeners = new ArrayList<>();
@@ -776,7 +777,8 @@ public final class SchematicView extends JComponent {
   }
 
   private void fireView() {
-    viewListeners.forEach(Runnable::run);
+    // A listener may remove itself, or another, while the view tells them of a change.
+    List.copyOf(viewListeners).forEach(Runnable::run);
   }
 
   /// Selects a design element from the editor, independently of a plan cell under inspection.

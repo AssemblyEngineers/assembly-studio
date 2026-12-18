@@ -97,6 +97,7 @@ public final class ElementInspector extends ToolWindow {
   private final ElementSelection selection;
   private final Runnable unsubscribe;
   private final Runnable unsubscribePicks;
+  private final Runnable unsubscribeView;
   private final HeldElement held;
   private final ElementFacts facts;
   private Path shownFile;
@@ -694,13 +695,14 @@ public final class ElementInspector extends ToolWindow {
           if (emptyContent.getParent() == null) StudioTheme.refreshTree(emptyContent);
         });
     // The totals include the visible cells in the current section.
-    view.onViewChange(() -> {
-      if (!disposed && shown != null)
-        lsp.elements().stream()
-            .filter(el -> shown.equals(el.name()))
-            .findFirst()
-            .ifPresent(facts::showPlacement);
-    });
+    unsubscribeView =
+        view.onViewChange(() -> {
+          if (!disposed && shown != null)
+            lsp.elements().stream()
+                .filter(el -> shown.equals(el.name()))
+                .findFirst()
+                .ifPresent(facts::showPlacement);
+        });
     show(selection.current());
   }
 
@@ -823,6 +825,7 @@ public final class ElementInspector extends ToolWindow {
     unsubscribeTheme.run();
     unsubscribe.run();
     unsubscribePicks.run();
+    unsubscribeView.run();
   }
 
   Registration extensionSection(String id, String componentId, String title, JComponent section) {
