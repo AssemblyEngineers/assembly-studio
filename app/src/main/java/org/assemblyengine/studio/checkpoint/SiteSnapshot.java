@@ -1,0 +1,142 @@
+package org.assemblyengine.studio.checkpoint;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.Stream;
+import org.assemblyengine.studio.checkpoint.CheckpointStore.StaleReview;
+import org.assemblyengine.studio.contracts.DurableFiles;
+import org.assemblyengine.studio.serve.DesignCellsFile;
+
+/// Copies a site's covered files into a new checkpoint folder. A checkpoint can become the only
+/// copy of the site's earlier files as soon as the site changes, so the folder is complete, with
+/// its manifest, and forced to disk before [#take] returns, and only then can the store name it. A
+/// failed copy leaves no folder behind.
+///
+/// It reads the site and writes only under `checkpoints/`. Not locked: the store calls it only
+/// under its own lock, and chooses the number and the store declarations.
+final class SiteSnapshot {
+  private final Path site;
+  private final Path checkpoints;
+
+  SiteSnapshot(Path site, Path checkpoints) {
+    this.site = site;
+    this.checkpoints = checkpoints;
+  }
+
+  /// Takes checkpoint `id` into `checkpoints/<id>`, replacing whatever that folder held.
+  ///
+  /// @param designCells the site-relative design cells file to keep, checked against the schema
+  /// @param storeDirectories the component store declarations to copy
+  /// @param scopedPaths data files a reviewed decision covers, kept even when no design names them
+  /// @param reviewed the digests a review showed; the copy must match them exactly
+  /// @throws StaleReview if the copied files differ from `reviewed`
+  /// @throws IOException if a file cannot be read or copied, or the cells are not valid
+  Checkpoint take(
+      long id,
+      Optional<String> designCells,
+      List<String> storeDirectories,
+      List<String> scopedPaths,
+      Optional<Map<String, String>> reviewed)
+      throws IOException {
+    var directory = checkpoints.resolve(Long.toString(id));
+    StoreFiles.deleteTree(directory);
+    try {
+      var files = directory.resolve("files");
+      Files.createDirectories(files);
+      var design = SiteFiles.designFiles(site);
+      var present = SiteFiles.dataFiles(site);
+      var data = snapshotData(design, present, scopedPaths);
+      var stored = SiteFiles.storeFiles(site, storeDirectories);
+      var digests = new LinkedHashMap<String, String>();
+      var paths = new ArrayList<String>(design.size() + data.size() + stored.size());
+      paths.addAll(design);
+      paths.addAll(data);
+      paths.addAll(stored);
+      for (var path : paths) {
+        var copy = SiteFiles.inside(files, path);
+        Files.createDirectories(copy.getParent());
+        SiteFiles.required(site, Path.of(path)).read(input -> Files.copy(input, copy));
+        digests.put(path, SiteFiles.digest(files, Path.of(path)));
+      }
+      if (reviewed.isPresent()) checkReviewedDigests(reviewed.get(), digests);
+      boolean cells = designCells.isPresent();
+      if (cells) {
+        // Reading it checks the path and the schema before anything is kept.
+        DesignCellsFile.read(site, designCells.get());
+        Files.copy(site.resolve(designCells.get()), directory.resolve(Checkpoint.CELLS));
+      }
+      var taken =
+          new Checkpoint(
+              id,
+              Instant.now(),
+              design,
+              data,
+              present,
+              storeDirectories,
+              stored,
+              Optional.of(SiteFiles.solveDirectories(site)),
+              digests,
+              cells,
+              directory);
+      taken.writeManifest();
+      // A checkpoint can become the only copy of the site's earlier files as soon as the site
+      // changes, so it is on disk before anything names it.
+      forceTree(directory);
+      DurableFiles.forceFolder(checkpoints);
+      return taken;
+    } catch (IOException | RuntimeException failed) {
+      try {
+        StoreFiles.deleteTree(directory);
+      } catch (IOException leftover) {
+        failed.addSuppressed(leftover);
+      }
+      throw failed;
+    }
+  }
+
+  private List<String> snapshotData(List<String> design, List<String> present, List<String> scope)
+      throws IOException {
+    var data = new TreeSet<>(SiteFiles.namedData(site, design, present));
+    // A reviewed edit can change a data file and remove its last reference in the same decision.
+    var existing = Set.copyOf(present);
+    for (var path : scope)
+      if (SiteFiles.namedDataPath(path) && existing.contains(path)) data.add(path);
+    return List.copyOf(data);
+  }
+
+  private static void checkReviewedDigests(Map<String, String> expected, Map<String, String> copied)
+      throws StaleReview {
+    if (expected.equals(copied)) return;
+    var paths = new TreeSet<>(expected.keySet());
+    paths.addAll(copied.keySet());
+    for (var path : paths) {
+      if (!Objects.equals(expected.get(path), copied.get(path)))
+        throw new StaleReview("The comparison did not show the saved version of " + path + ".");
+    }
+  }
+
+  /// Forces every file under `directory`, then every folder from the deepest up, so a folder is
+  /// forced after the names in it.
+  private static void forceTree(Path directory) throws IOException {
+    List<Path> all;
+    try (Stream<Path> walk = Files.walk(directory)) {
+      all = walk.sorted(Comparator.reverseOrder()).toList();
+    }
+    for (var path : all)
+      if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) DurableFiles.force(path);
+    for (var path : all)
+      if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) DurableFiles.forceFolder(path);
+  }
+}

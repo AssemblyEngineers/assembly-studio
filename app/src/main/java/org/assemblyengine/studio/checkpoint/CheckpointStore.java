@@ -32,7 +32,6 @@ import java.util.function.Predicate;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.SitePath;
-import org.assemblyengine.studio.serve.DesignCellsFile;
 
 /// The checkpoints of one site: Studio's copy of the design from before a turn, the one before that
 /// for undoing an accept, and the restore that puts a copy back.
@@ -162,6 +161,7 @@ public final class CheckpointStore {
   private final Path checkpoints;
   private final FileWrites writes;
   private final CheckpointRetention retention;
+  private final SiteSnapshot snapshots;
   private volatile List<String> storePaths = List.of();
   // The before side of a held review is always current. Only the accepted side needs another root.
   private StoreState state = StoreState.EMPTY;
@@ -179,6 +179,7 @@ public final class CheckpointStore {
     this.checkpoints = folder.resolve("checkpoints");
     this.writes = writes;
     this.retention = new CheckpointRetention(checkpoints);
+    this.snapshots = new SiteSnapshot(site, checkpoints);
   }
 
   /// Opens the store of `site` under `root` and checks any restore that a crash cut short. The
@@ -369,21 +370,14 @@ public final class CheckpointStore {
       throw new StaleReview("The checkpoint for this comparison changed.");
     requireNoUnfinishedRestore();
     var taken =
-        snapshot(
-            designCells, storePaths, current.dataFiles(), Optional.of(Map.copyOf(expectedDigests)));
+        snapshots.take(
+            state.next(),
+            designCells,
+            storePaths,
+            current.dataFiles(),
+            Optional.of(Map.copyOf(expectedDigests)));
     commit(taken, current);
     return taken;
-  }
-
-  private static void checkReviewedDigests(Map<String, String> expected, Map<String, String> copied)
-      throws StaleReview {
-    if (expected.equals(copied)) return;
-    var paths = new TreeSet<>(expected.keySet());
-    paths.addAll(copied.keySet());
-    for (var path : paths) {
-      if (!Objects.equals(expected.get(path), copied.get(path)))
-        throw new StaleReview("The comparison did not show the saved version of " + path + ".");
-    }
   }
 
   /// Goes back to the checkpoint before the last accept: it becomes current again and the accepted
@@ -577,7 +571,9 @@ public final class CheckpointStore {
       var directory = SiteFiles.coveringStore(from.storePaths(), path);
       if (directory != null) directories.add(directory);
     }
-    var copy = snapshot(Optional.empty(), List.copyOf(directories), paths, Optional.empty());
+    var copy =
+        snapshots.take(
+            state.next(), Optional.empty(), List.copyOf(directories), paths, Optional.empty());
     long following = copy.id() + 1;
     advanceNext(following);
     var destination = savedVersions(copy.id()).getParent();
@@ -601,19 +597,6 @@ public final class CheckpointStore {
       throw unpublished;
     }
     return readSaved(copy.id());
-  }
-
-  /// Forces every file under `directory`, then every folder from the deepest up, so a folder is
-  /// forced after the names in it.
-  private static void forceTree(Path directory) throws IOException {
-    List<Path> all;
-    try (Stream<Path> walk = Files.walk(directory)) {
-      all = walk.sorted(Comparator.reverseOrder()).toList();
-    }
-    for (var path : all)
-      if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) DurableFiles.force(path);
-    for (var path : all)
-      if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) DurableFiles.forceFolder(path);
   }
 
   private static void checkBackup(Checkpoint backup, Map<String, String> approved)
@@ -1358,81 +1341,9 @@ public final class CheckpointStore {
     }
   }
 
+  /// Takes a checkpoint of the site under the next number, with the active store declarations.
   private Checkpoint snapshot(Optional<String> designCells) throws IOException {
-    return snapshot(designCells, storePaths, List.of(), Optional.empty());
-  }
-
-  private Checkpoint snapshot(
-      Optional<String> designCells,
-      List<String> directories,
-      List<String> scopedPaths,
-      Optional<Map<String, String>> reviewedDigests)
-      throws IOException {
-    var id = state.next();
-    var directory = checkpoints.resolve(Long.toString(id));
-    deleteTree(directory);
-    try {
-      var files = directory.resolve("files");
-      Files.createDirectories(files);
-      var design = SiteFiles.designFiles(site);
-      var present = SiteFiles.dataFiles(site);
-      var data = snapshotData(design, present, scopedPaths);
-      var stored = SiteFiles.storeFiles(site, directories);
-      var digests = new LinkedHashMap<String, String>();
-      var paths = new ArrayList<String>(design.size() + data.size() + stored.size());
-      paths.addAll(design);
-      paths.addAll(data);
-      paths.addAll(stored);
-      for (var path : paths) {
-        var copy = SiteFiles.inside(files, path);
-        Files.createDirectories(copy.getParent());
-        SiteFiles.required(site, Path.of(path)).read(input -> Files.copy(input, copy));
-        digests.put(path, SiteFiles.digest(files, Path.of(path)));
-      }
-      if (reviewedDigests.isPresent()) checkReviewedDigests(reviewedDigests.get(), digests);
-      boolean cells = designCells.isPresent();
-      if (cells) {
-        // Reading it checks the path and the schema before anything is kept.
-        DesignCellsFile.read(site, designCells.get());
-        Files.copy(site.resolve(designCells.get()), directory.resolve(Checkpoint.CELLS));
-      }
-      var taken =
-          new Checkpoint(
-              id,
-              Instant.now(),
-              design,
-              data,
-              present,
-              directories,
-              stored,
-              Optional.of(SiteFiles.solveDirectories(site)),
-              digests,
-              cells,
-              directory);
-      taken.writeManifest();
-      // A checkpoint can become the only copy of the site's earlier files as soon as the site
-      // changes, so it is on disk before anything names it.
-      forceTree(directory);
-      DurableFiles.forceFolder(checkpoints);
-      return taken;
-    } catch (IOException | RuntimeException failed) {
-      try {
-        deleteTree(directory);
-      } catch (IOException leftover) {
-        failed.addSuppressed(leftover);
-      }
-      throw failed;
-    }
-  }
-
-  private List<String> snapshotData(List<String> design, List<String> present, List<String> scope)
-      throws IOException {
-    var data = new TreeSet<>(SiteFiles.namedData(site, design, present));
-    // A reviewed edit can change a data file and remove its last reference in the same decision.
-    var existing = Set.copyOf(present);
-    for (var path : scope)
-      if (SiteFiles.namedDataPath(path) && existing.contains(path)) data.add(path);
-    return List.copyOf(data);
+    return snapshots.take(state.next(), designCells, storePaths, List.of(), Optional.empty());
   }
 
   /// Makes `now` the current checkpoint and `before` the previous one, in the one write that
