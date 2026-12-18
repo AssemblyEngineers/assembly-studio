@@ -1,0 +1,360 @@
+package org.assemblyengine.studio.tools;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.function.Supplier;
+import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.serve.ToolClient;
+
+/// The points of a drawing in progress, the site they must fit and why they cannot be finished yet.
+///
+/// It keeps these rules, which no caller needs to repeat:
+/// - a box has at most two corners, and the second one marks the height step
+/// - removing the second corner restores the first one to the ground it was picked on
+/// - a height chosen with a click is not picked again by the next click
+/// - an error caused by a refused height stays until a valid height replaces it
+///
+/// The session decides whether a change is allowed now and reports each [DraftChange]. All calls
+/// belong on the EDT.
+final class DrawingDraft {
+  /// How far a newly drawn box reaches below and above the ground under its two corners. Enough to
+  /// cut a few blocks down and to clear grass and low growth; the third step adjusts it.
+  private static final long BOX_BELOW_GROUND = 4;
+
+  private static final long BOX_ABOVE_GROUND = 8;
+
+  /// What is being drawn, as the session knows it now.
+  ///
+  /// @param placement the gesture's shape, or null when it takes no points
+  /// @param host the drawing the host writes, or null for a worker tool
+  /// @param heightOnly whether only the height of an existing box is changing
+  record Kind(ToolClient.Placement placement, ToolSession.HostDraft host, boolean heightOnly) {
+    boolean box() {
+      return placement instanceof ToolClient.Box;
+    }
+
+    /// A saved box drawn again: its new corners keep the old box's bottom and top.
+    boolean redrawingBox() {
+      return host != null && host.placement() instanceof ToolClient.Box && !host.ghost().isEmpty();
+    }
+
+    /// A box whose height comes from a level or the design, not from a third click.
+    boolean footprint() {
+      return host != null && host.placement() instanceof ToolClient.Box && host.footprint() != null;
+    }
+
+    ToolSession.FootprintLevel footprintLevel() {
+      return footprint() ? host.footprint().level() : null;
+    }
+
+    /// Whether the host takes the drawing's height from elsewhere, so a typed Y is not checked.
+    boolean hostFootprint() {
+      return host != null && host.footprint() != null;
+    }
+  }
+
+  /// What a change did, for the session to report.
+  sealed interface DraftChange {
+    /// The change was refused. `repeated` says the same reason is already shown.
+    record Refused(String reason, boolean repeated) implements DraftChange {}
+
+    /// The draft says `message`, as when a point is placed.
+    record Placed(String message) implements DraftChange {}
+
+    /// The points moved. `footprintResized` says a footprint's corners changed, so its level is
+    /// read again.
+    record Moved(boolean footprintResized) implements DraftChange {}
+
+    /// Nothing changed.
+    record Same() implements DraftChange {}
+  }
+
+  private final Supplier<Kind> kind;
+  private final List<Point> points = new ArrayList<>();
+  private final List<Point> view = Collections.unmodifiableList(points);
+  private SiteLimits limits = SiteLimits.UNKNOWN;
+  private Point groundCorner;
+  private boolean heightFixed;
+  private boolean refusedHeight;
+  private String error;
+
+  DrawingDraft(Supplier<Kind> kind) {
+    this.kind = kind;
+  }
+
+  List<Point> points() {
+    return view;
+  }
+
+  Point groundCorner() {
+    return groundCorner;
+  }
+
+  boolean heightFixed() {
+    return heightFixed;
+  }
+
+  /// Why these points cannot be finished, or null.
+  String error() {
+    return error;
+  }
+
+  void error(String reason) {
+    error = reason;
+  }
+
+  void clearError() {
+    error = null;
+  }
+
+  /// Ends the drawing. The site's limits stay, as they belong to the site.
+  void clear() {
+    points.clear();
+    heightFixed = false;
+    refusedHeight = false;
+    groundCorner = null;
+    error = null;
+  }
+
+  /// Starts a height change with the box being changed.
+  void startHeight(List<Point> box) {
+    error = null;
+    points.addAll(box);
+  }
+
+  /// Keeps only `point`, as a picked level is written.
+  void only(Point point) {
+    points.clear();
+    points.add(point);
+  }
+
+  String heightError(long y) {
+    return limits.heightError(y);
+  }
+
+  /// Whether the third step of a box, its height, is open.
+  boolean heightStep() {
+    var now = kind.get();
+    return now.box() && points.size() == 2 && !now.redrawingBox() && !now.footprint();
+  }
+
+  DraftChange siteBounds(Span value) {
+    var next = new SiteLimits(value);
+    if (limits.equals(next)) return new DraftChange.Same();
+    limits = next;
+    if (!kind.get().box() || points.size() != 2) return new DraftChange.Same();
+    error = boxError();
+    return new DraftChange.Moved(false);
+  }
+
+  /// Why the two corners do not make a box that fits the site, or null.
+  String boxError() {
+    var now = kind.get();
+    var first = points.getFirst();
+    var last = points.getLast();
+    if (now.redrawingBox() || now.footprint()) return limits.footprintError(first, last);
+    if (now.heightOnly() && first.y() == last.y()) return limits.heightError(first.y());
+    return limits.boxError(first, last);
+  }
+
+  /// Why a finished box cannot be written: a refused height wins over the corners.
+  String finishError() {
+    return refusedHeight ? error : boxError();
+  }
+
+  String typedPointError(Point point) {
+    return limits.typedPointError(point, !kind.get().hostFootprint());
+  }
+
+  String typedHeightError(long y) {
+    return limits.typedHeightError(y);
+  }
+
+  DraftChange append(Point point) {
+    var now = kind.get();
+    if (points.size() >= now.placement().max())
+      return new DraftChange.Placed("Remove a point before adding another.");
+    if (now.box()) {
+      String reason = now.footprint() ? null : limits.heightError(point.y());
+      if (reason == null && !points.isEmpty())
+        reason = limits.footprintError(points.getFirst(), point);
+      if (reason != null) return new DraftChange.Refused(reason, false);
+      if (points.isEmpty()) groundCorner = point;
+    } else if (now.hostFootprint()) {
+      String reason = typedPointError(point);
+      if (reason != null) return new DraftChange.Refused(reason, false);
+    }
+    error = null;
+    points.add(point);
+    return new DraftChange.Placed(
+        now.box() && points.size() == 1
+            ? "Place the opposite corner."
+            : points.size() + (points.size() == 1 ? " point placed." : " points placed."));
+  }
+
+  DraftChange setHeight(long y, boolean fixed) {
+    var last = points.getLast();
+    long base = points.getFirst().y();
+    String reason = limits.heightError(y);
+    if (reason == null && (kind.get().heightOnly() ? y < base : y <= base))
+      reason = "Choose a top above the bottom.";
+    refusedHeight = reason != null;
+    if (reason != null) return new DraftChange.Refused(reason, reason.equals(error));
+    if (y == last.y() && error == null && !fixed) return new DraftChange.Same();
+    if (y != last.y()) points.set(1, new Point(last.x(), y, last.z()));
+    error = null;
+    heightFixed = fixed;
+    return new DraftChange.Moved(false);
+  }
+
+  DraftChange adjustBoxEdge(boolean bottom, long y) {
+    var first = points.getFirst();
+    var last = points.getLast();
+    int index = (first.y() <= last.y()) == bottom ? 0 : 1;
+    var current = points.get(index);
+    long other = points.get(1 - index).y();
+    String reason = limits.heightError(y);
+    if (reason == null
+        && ((bottom ? y > other : y < other) || y == other && !kind.get().heightOnly()))
+      reason = bottom ? "Choose a bottom below the top." : "Choose a top above the bottom.";
+    refusedHeight = reason != null;
+    if (reason != null) return new DraftChange.Refused(reason, reason.equals(error));
+    if (current.y() == y && error == null) return new DraftChange.Same();
+    points.set(index, new Point(current.x(), y, current.z()));
+    error = null;
+    return new DraftChange.Moved(false);
+  }
+
+  /// Moves the bottom or top by `delta`, unless that would leave the coordinate range.
+  DraftChange nudgeBoxEdge(boolean bottom, int delta) {
+    long a = points.getFirst().y(), b = points.getLast().y();
+    long y = bottom ? Math.min(a, b) : Math.max(a, b);
+    if (delta > 0 ? y < Long.MAX_VALUE : y > Long.MIN_VALUE)
+      return adjustBoxEdge(bottom, y + delta);
+    return new DraftChange.Same();
+  }
+
+  /// A corner of a redrawn box. It keeps the old box's bottom and top.
+  DraftChange redrawCorner(Point point) {
+    var old = kind.get().host().ghost();
+    if (points.isEmpty()) {
+      groundCorner = point;
+      error = null;
+      points.add(new Point(point.x(), old.getFirst().y(), point.z()));
+      return new DraftChange.Placed("Place the opposite corner.");
+    }
+    if (points.size() != 1) return new DraftChange.Same();
+    String reason = limits.footprintError(points.getFirst(), point);
+    if (reason != null) return new DraftChange.Refused(reason, false);
+    points.add(new Point(point.x(), old.getLast().y(), point.z()));
+    error = null;
+    return new DraftChange.Moved(false);
+  }
+
+  /// Why `point` cannot be the opposite corner of the first one, or null.
+  String oppositeCornerError(Point point) {
+    String reason = limits.footprintError(points.getFirst(), point);
+    if (reason == null && !kind.get().footprint()) reason = limits.heightError(point.y());
+    return reason;
+  }
+
+  /// A box drawn with two clicks gets a band around the ground the clicks landed on, not the site's
+  /// whole height: a full height box reaches bedrock and anything built far above. Lowers the first
+  /// corner to the band's floor and returns the opposite corner at its top.
+  Point band(Point point) {
+    var now = kind.get();
+    var first = points.getFirst();
+    long groundMin = Math.min(first.y(), point.y());
+    long groundMax = Math.max(first.y(), point.y());
+    long floor = Math.max(Long.MIN_VALUE + BOX_BELOW_GROUND, groundMin) - BOX_BELOW_GROUND;
+    long top = Math.min(Long.MAX_VALUE - BOX_ABOVE_GROUND, groundMax) + BOX_ABOVE_GROUND;
+    var heights = now.footprint() ? footprintHeights() : null;
+    if (heights != null) {
+      floor = heights.floor();
+      top = heights.ceiling();
+    } else if (limits.wholeHeight() != null && !now.footprint()) {
+      floor = Math.max(floor, limits.wholeHeight().floor());
+      top = Math.min(top, limits.wholeHeight().ceiling());
+    }
+    if (floor != first.y()) points.set(0, new Point(first.x(), floor, first.z()));
+    return new Point(point.x(), top, point.z());
+  }
+
+  /// The second corner of a footprint, which needs no height step.
+  DraftChange footprintCorner(Point corner) {
+    points.add(corner);
+    error = null;
+    return new DraftChange.Moved(true);
+  }
+
+  String boxDimensionsError(long width, long length) {
+    if (width < 1) return "Width must be at least 1 block.";
+    if (length < 1) return "Length must be at least 1 block.";
+    if (!kind.get().box() || points.isEmpty())
+      return "Choose a first corner before setting the box size.";
+    Point first = points.getFirst();
+    Point current = points.size() > 1 ? points.getLast() : first;
+    Point next;
+    try {
+      next =
+          new Point(
+              Math.addExact(first.x(), width - 1),
+              current.y(),
+              Math.addExact(first.z(), length - 1));
+    } catch (ArithmeticException overflow) {
+      return "The box size is outside the coordinate range.";
+    }
+    String reason = typedPointError(next);
+    if (reason == null) reason = limits.footprintError(first, next);
+    return reason;
+  }
+
+  /// The second corner for a box of this size. Call only when [#boxDimensionsError] is null.
+  Point sizedCorner(long width, long length) {
+    var first = points.getFirst();
+    var current = points.size() > 1 ? points.getLast() : first;
+    return new Point(first.x() + width - 1, current.y(), first.z() + length - 1);
+  }
+
+  /// Moves the second corner of a two-corner box to `next`.
+  DraftChange resize(Point next) {
+    if (points.getLast().equals(next) && error == null) return new DraftChange.Same();
+    points.set(1, next);
+    error = null;
+    refusedHeight = false;
+    return new DraftChange.Moved(true);
+  }
+
+  DraftChange removeLast() {
+    error = null;
+    refusedHeight = false;
+    if (points.size() == 2 && groundCorner != null && !kind.get().redrawingBox())
+      points.set(0, groundCorner);
+    heightFixed = false;
+    points.removeLast();
+    return new DraftChange.Placed("Last point removed.");
+  }
+
+  /// The points the gesture sends: a box as its lowest and highest corners.
+  List<Point> gesturePoints() {
+    var now = kind.get();
+    if (!now.box()) return List.copyOf(points);
+    Point a = points.getFirst(), b = points.getLast();
+    var heights = now.footprint() && !now.redrawingBox() ? footprintHeights() : null;
+    long floor = heights != null ? heights.floor() : Math.min(a.y(), b.y());
+    long ceiling = heights != null ? heights.ceiling() : Math.max(a.y(), b.y());
+    return List.of(
+        new Point(Math.min(a.x(), b.x()), floor, Math.min(a.z(), b.z())),
+        new Point(Math.max(a.x(), b.x()), ceiling, Math.max(a.z(), b.z())));
+  }
+
+  /// The Y extent of the box a footprint writes: the one the design's boxes of this kind already
+  /// have, else the whole height of the site; null when neither is known.
+  private ToolSession.Heights footprintHeights() {
+    var heights = kind.get().host().footprint().heights();
+    if (heights != null) return heights;
+    return limits.wholeHeight();
+  }
+}

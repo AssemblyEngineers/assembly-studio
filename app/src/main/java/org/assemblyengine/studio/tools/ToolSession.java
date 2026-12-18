@@ -3,7 +3,6 @@ package org.assemblyengine.studio.tools;
 import java.io.Serial;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -40,12 +39,6 @@ import org.assemblyengine.studio.shapes.LevelValidation;
 /// One workspace's worker interaction. All public calls and host calls belong on the EDT. The host
 /// routes the one returned commit edit through the workspace's shared undo owner.
 public final class ToolSession implements AutoCloseable {
-  /// How far a newly drawn box reaches below and above the ground under its two corners. Enough to
-  /// cut a few blocks down and to clear grass and low growth; the third step adjusts it.
-  private static final long BOX_BELOW_GROUND = 4;
-
-  private static final long BOX_ABOVE_GROUND = 8;
-
   /// `actionLabel` names the action where its registry name would describe a different job, as when
   /// Cancel tool job stops a module's solve. Null uses the strip's usual label.
   public record Notice(String text, String details, String actionId, String actionLabel) {
@@ -109,16 +102,10 @@ public final class ToolSession implements AutoCloseable {
   private Point pendingLevelPick;
   private Phase phase = Phase.IDLE;
   private ToolClient.ToolInfo tool;
-  private final List<Point> drawing = new ArrayList<>();
-  private final List<Point> drawingView = Collections.unmodifiableList(drawing);
-  private SiteLimits limits = SiteLimits.UNKNOWN;
-  private Point groundCorner;
+  private final DrawingDraft drawingDraft = new DrawingDraft(this::draftKind);
   // A drawing the host writes, or null for a worker tool or none.
   private HostDrawing hostDrawing;
-  private boolean heightFixed;
-  private boolean refusedHeight;
   private final LevelChoice levelChoice = new LevelChoice();
-  private String drawingError;
   private Reopen reopen;
   private Runnable retryStart;
   private String fileToOpen;
@@ -135,7 +122,7 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public boolean heightFixed() {
-    return heightFixed;
+    return drawingDraft.heightFixed();
   }
 
   @FunctionalInterface
@@ -297,8 +284,8 @@ public final class ToolSession implements AutoCloseable {
 
   private void checkFootprintLevel() {
     if (!footprintLevelStep()) return;
-    var first = drawing.getFirst();
-    var last = drawing.getLast();
+    var first = drawing().getFirst();
+    var last = drawing().getLast();
     var corners =
         new Contributions.Footprint(
             Math.min(first.x(), last.x()), Math.min(first.z(), last.z()),
@@ -333,24 +320,24 @@ public final class ToolSession implements AutoCloseable {
     return LevelValidation.refusal(y, levelRange().orElse(null));
   }
 
+  private DrawingDraft.Kind draftKind() {
+    return new DrawingDraft.Kind(placement(), hostDraft(), heightOnly());
+  }
+
   public boolean redrawingBox() {
-    return hostDraft() != null
-        && hostDraft().placement() instanceof ToolClient.Box
-        && !hostDraft().ghost().isEmpty();
+    return draftKind().redrawingBox();
   }
 
   public boolean drawingFootprint() {
-    return hostDraft() != null
-        && hostDraft().placement() instanceof ToolClient.Box
-        && hostDraft().footprint() != null;
+    return draftKind().footprint();
   }
 
   public FootprintLevel footprintLevel() {
-    return drawingFootprint() ? hostDraft().footprint().level() : null;
+    return draftKind().footprintLevel();
   }
 
   public boolean footprintLevelStep() {
-    return footprintLevel() != null && drawing.size() == 2;
+    return footprintLevel() != null && drawing().size() == 2;
   }
 
   public void footprintGroundAt(BiFunction<Point, Point, Point> sample) {
@@ -359,11 +346,12 @@ public final class ToolSession implements AutoCloseable {
 
   public void refreshFootprintGround() {
     if (footprintLevelStep()
-        && levelChoice.resample(footprintLevel(), drawing.getFirst(), drawing.getLast())) changed();
+        && levelChoice.resample(footprintLevel(), drawing().getFirst(), drawing().getLast()))
+      changed();
   }
 
   private void sampleFootprintGround() {
-    levelChoice.sample(footprintLevel(), drawing.getFirst(), drawing.getLast());
+    levelChoice.sample(footprintLevel(), drawing().getFirst(), drawing().getLast());
   }
 
   private MemberValue levelValue() {
@@ -398,14 +386,6 @@ public final class ToolSession implements AutoCloseable {
     };
   }
 
-  /// The Y extent of the box a footprint writes: the one the design's boxes of this kind already
-  /// have, else the whole height of the site; null when neither is known.
-  private Heights footprintHeights() {
-    var heights = hostDraft().footprint().heights();
-    if (heights != null) return heights;
-    return limits.wholeHeight();
-  }
-
   public long footprintY() {
     var redrawY = hostDraft().footprint().redrawY();
     if (redrawY != null) return redrawY;
@@ -414,18 +394,16 @@ public final class ToolSession implements AutoCloseable {
       if (value instanceof MemberValue.IntegerValue integer) return integer.value();
       if (value != null) return Math.round(ElementShapes.Level.height(value));
     }
+    var groundCorner = drawingDraft.groundCorner();
     return groundCorner == null ? 0 : groundCorner.y();
   }
 
   public boolean heightStep() {
-    return placement() instanceof ToolClient.Box
-        && drawing.size() == 2
-        && !redrawingBox()
-        && !drawingFootprint();
+    return drawingDraft.heightStep();
   }
 
   public boolean adjustableHeight() {
-    return heightStep() && !heightFixed && !busy();
+    return heightStep() && !drawingDraft.heightFixed() && !busy();
   }
 
   public boolean heightOnly() {
@@ -438,7 +416,7 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public String backReason() {
-    if (drawing.isEmpty() || heightOnly() && openHostDrawing().returnTo() == null)
+    if (drawing().isEmpty() || heightOnly() && openHostDrawing().returnTo() == null)
       return "There is no earlier drawing step.";
     return unavailableReason("place");
   }
@@ -470,8 +448,7 @@ public final class ToolSession implements AutoCloseable {
     ownership++;
     hostDrawing = new HostDrawing.Open(draft, box, returnTo);
     phase = Phase.ACTIVE;
-    drawingError = null;
-    drawing.addAll(box);
+    drawingDraft.startHeight(box);
     changed();
   }
 
@@ -487,50 +464,36 @@ public final class ToolSession implements AutoCloseable {
     ownership++;
     hostDrawing = HostDrawing.Open.of(draft);
     phase = Phase.ACTIVE;
-    drawingError = null;
+    drawingDraft.clearError();
     notice = null;
     if (draft.pickLevel()) levelCheck.begin(draft.reach(), Optional.empty());
     changed();
   }
 
   public Point groundCorner() {
-    return groundCorner;
+    return drawingDraft.groundCorner();
   }
 
   public void siteBounds(Span value) {
-    var next = new SiteLimits(value);
-    if (limits.equals(next)) return;
-    limits = next;
-    if (placement() instanceof ToolClient.Box && drawing.size() == 2) {
-      drawingError = draftBoxError();
-      changed();
-    }
-  }
-
-  private String draftBoxError() {
-    var first = drawing.getFirst();
-    var last = drawing.getLast();
-    if (redrawingBox() || drawingFootprint()) return limits.footprintError(first, last);
-    if (heightOnly() && first.y() == last.y()) return limits.heightError(first.y());
-    return limits.boxError(first, last);
+    show(drawingDraft.siteBounds(value));
   }
 
   public String typedPointError(Point point) {
-    return limits.typedPointError(point, hostDraft() == null || hostDraft().footprint() == null);
+    return drawingDraft.typedPointError(point);
   }
 
   public String typedHeightError(long y) {
-    String reason = limits.typedHeightError(y);
+    String reason = drawingDraft.typedHeightError(y);
     boolean level = footprintLevelStep() || hostDraft() != null && hostDraft().pickLevel();
     return reason == null && level ? levelError(y) : reason;
   }
 
   public String drawingError() {
-    return drawingError;
+    return drawingDraft.error();
   }
 
   public void drawingError(String reason) {
-    drawingError = reason;
+    drawingDraft.error(reason);
     if (notice != null && notice.text().equals(reason)) changed();
     else say(reason);
   }
@@ -541,14 +504,16 @@ public final class ToolSession implements AutoCloseable {
 
   public void dismissError() {
     if (!canDismissError()) return;
-    drawingError = null;
+    drawingDraft.clearError();
     retryStart = null;
     fileToOpen = null;
     say("");
   }
 
   public boolean canDismissError() {
-    return phase == Phase.IDLE && !solverJob.pending() && (drawingError != null || notice != null);
+    return phase == Phase.IDLE
+        && !solverJob.pending()
+        && (drawingError() != null || notice != null);
   }
 
   public Notice notice() {
@@ -562,7 +527,7 @@ public final class ToolSession implements AutoCloseable {
   public void designFileOpened() {
     if (fileToOpen() == null || host.text(fileToOpen) == null) return;
     fileToOpen = null;
-    drawingError = null;
+    drawingDraft.clearError();
     say("");
   }
 
@@ -580,7 +545,7 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public List<Point> drawing() {
-    return drawingView;
+    return drawingDraft.points();
   }
 
   public ToolClient.Placement placement() {
@@ -594,8 +559,7 @@ public final class ToolSession implements AutoCloseable {
       drawingError(reason);
       return;
     }
-    drawing.clear();
-    drawing.add(point);
+    drawingDraft.only(point);
     commit();
   }
 
@@ -610,58 +574,49 @@ public final class ToolSession implements AutoCloseable {
       return;
     }
     if (redrawingBox()) {
-      redrawCorner(point);
+      show(drawingDraft.redrawCorner(point));
       return;
     }
-    if (drawingFootprint() && drawing.size() == 1) {
+    if (drawingFootprint() && drawing().size() == 1) {
       oppositeCorner(point);
       return;
     }
-    if (heightStep() && !heightFixed) {
+    if (heightStep() && !drawingDraft.heightFixed()) {
       setHeight(point.y(), true);
       return;
     }
-    appendCell(point);
+    show(drawingDraft.append(point));
   }
 
-  private void appendCell(Point point) {
-    if (drawing.size() >= placement().max()) {
-      say("Remove a point before adding another.");
-      return;
-    }
-    if (placement() instanceof ToolClient.Box) {
-      String reason = drawingFootprint() ? null : limits.heightError(point.y());
-      if (reason == null && !drawing.isEmpty())
-        reason = limits.footprintError(drawing.getFirst(), point);
-      if (reason != null) {
-        drawingError(reason);
-        return;
+  /// Reports what a change to the draft did. A footprint whose corners changed reads its level
+  /// again, since the ground under it and the levels it can reach are no longer known.
+  private void show(DrawingDraft.DraftChange change) {
+    switch (change) {
+      case DrawingDraft.DraftChange.Refused refused -> {
+        if (!refused.repeated()) drawingError(refused.reason());
       }
-      if (drawing.isEmpty()) groundCorner = point;
-    } else if (hostDraft() != null && hostDraft().footprint() != null) {
-      String reason = typedPointError(point);
-      if (reason != null) {
-        drawingError(reason);
-        return;
+      case DrawingDraft.DraftChange.Placed placed -> say(placed.message());
+      case DrawingDraft.DraftChange.Moved moved -> {
+        if (moved.footprintResized() && footprintLevelStep()) {
+          levelChoice.unpick();
+          sampleFootprintGround();
+          checkFootprintLevel();
+        }
+        changed();
       }
+      case DrawingDraft.DraftChange.Same same -> {}
     }
-    drawingError = null;
-    drawing.add(point);
-    say(
-        placement() instanceof ToolClient.Box && drawing.size() == 1
-            ? "Place the opposite corner."
-            : drawing.size() + (drawing.size() == 1 ? " point placed." : " points placed."));
   }
 
   private void pickFootprintLevel(Point point) {
-    var reason = limits.heightError(point.y());
+    var reason = drawingDraft.heightError(point.y());
     if (reason == null) reason = levelError(point.y());
     if (reason != null) {
       drawingError(reason);
       return;
     }
     levelChoice.pick(footprintLevel(), point);
-    drawingError = null;
+    drawingDraft.clearError();
     changed();
   }
 
@@ -670,7 +625,7 @@ public final class ToolSession implements AutoCloseable {
     var range = levelRange();
     if (levelCheck.shouldWait(range)) {
       pendingLevelPick = point;
-      drawingError = null;
+      drawingDraft.clearError();
       changed();
       return;
     }
@@ -679,128 +634,36 @@ public final class ToolSession implements AutoCloseable {
 
   public void setHeight(long y, boolean fixed) {
     if (!adjustableHeight() || !available("place")) return;
-    var last = drawing.getLast();
-    long base = drawing.getFirst().y();
-    String reason = limits.heightError(y);
-    if (reason == null && (heightOnly() ? y < base : y <= base))
-      reason = "Choose a top above the bottom.";
-    refusedHeight = reason != null;
-    if (reason != null) {
-      if (!reason.equals(drawingError)) drawingError(reason);
-      return;
-    }
-    if (y == last.y() && drawingError == null && !fixed) return;
-    if (y != last.y()) drawing.set(1, new Point(last.x(), y, last.z()));
-    drawingError = null;
-    heightFixed = fixed;
-    changed();
+    show(drawingDraft.setHeight(y, fixed));
   }
 
   public void adjustBoxEdge(boolean bottom, long y) {
-    if (!adjustableHeight()) return;
-    var first = drawing.getFirst();
-    var last = drawing.getLast();
-    int index = (first.y() <= last.y()) == bottom ? 0 : 1;
-    var current = drawing.get(index);
-    long other = drawing.get(1 - index).y();
-    String reason = limits.heightError(y);
-    if (reason == null && ((bottom ? y > other : y < other) || y == other && !heightOnly()))
-      reason = bottom ? "Choose a bottom below the top." : "Choose a top above the bottom.";
-    refusedHeight = reason != null;
-    if (reason != null) {
-      if (!reason.equals(drawingError)) drawingError(reason);
-      return;
-    }
-    if (current.y() == y && drawingError == null) return;
-    drawing.set(index, new Point(current.x(), y, current.z()));
-    drawingError = null;
-    changed();
+    if (adjustableHeight()) show(drawingDraft.adjustBoxEdge(bottom, y));
   }
 
   public void nudgeBoxEdge(boolean bottom, int delta) {
-    if (!adjustableHeight()) return;
-    long a = drawing.getFirst().y(), b = drawing.getLast().y();
-    long y = bottom ? Math.min(a, b) : Math.max(a, b);
-    if (delta > 0 ? y < Long.MAX_VALUE : y > Long.MIN_VALUE) adjustBoxEdge(bottom, y + delta);
+    if (adjustableHeight()) show(drawingDraft.nudgeBoxEdge(bottom, delta));
   }
 
-  private void redrawCorner(Point point) {
-    var old = hostDraft().ghost();
-    if (drawing.isEmpty()) {
-      groundCorner = point;
-      drawingError = null;
-      drawing.add(new Point(point.x(), old.getFirst().y(), point.z()));
-      say("Place the opposite corner.");
-    } else if (drawing.size() == 1) {
-      String reason = limits.footprintError(drawing.getFirst(), point);
-      if (reason != null) {
-        drawingError(reason);
-        return;
-      }
-      drawing.add(new Point(point.x(), old.getLast().y(), point.z()));
-      drawingError = null;
-      changed();
-    }
-  }
-
-  /// A box drawn with two clicks gets a band around the ground the clicks landed on, not the site's
-  /// whole height: a full height box reaches bedrock and anything built far above.
   public void oppositeCorner(Point point) {
-    if (!available("place") || drawing.size() != 1) return;
+    if (!available("place") || drawing().size() != 1) return;
     if (redrawingBox()) {
-      redrawCorner(point);
+      show(drawingDraft.redrawCorner(point));
       return;
     }
-    var first = drawing.getFirst();
-    String reason = limits.footprintError(first, point);
-    if (reason == null && !drawingFootprint()) reason = limits.heightError(point.y());
+    String reason = drawingDraft.oppositeCornerError(point);
     if (reason != null) {
       drawingError(reason);
       return;
     }
-    long groundMin = Math.min(first.y(), point.y());
-    long groundMax = Math.max(first.y(), point.y());
-    long floor = Math.max(Long.MIN_VALUE + BOX_BELOW_GROUND, groundMin) - BOX_BELOW_GROUND;
-    long top = Math.min(Long.MAX_VALUE - BOX_ABOVE_GROUND, groundMax) + BOX_ABOVE_GROUND;
-    var heights = drawingFootprint() ? footprintHeights() : null;
-    if (heights != null) {
-      floor = heights.floor();
-      top = heights.ceiling();
-    } else if (limits.wholeHeight() != null && !drawingFootprint()) {
-      floor = Math.max(floor, limits.wholeHeight().floor());
-      top = Math.min(top, limits.wholeHeight().ceiling());
-    }
-    if (floor != first.y()) drawing.set(0, new Point(first.x(), floor, first.z()));
-    var last = new Point(point.x(), top, point.z());
-    if (drawingFootprint()) {
-      drawing.add(last);
-      if (footprintLevelStep()) sampleFootprintGround();
-      checkFootprintLevel();
-      drawingError = null;
-      changed();
-    } else addCell(last);
+    var last = drawingDraft.band(point);
+    // Any other box places its second corner, and then its height, the way a click does.
+    if (drawingFootprint()) show(drawingDraft.footprintCorner(last));
+    else addCell(last);
   }
 
   public String boxDimensionsError(long width, long length) {
-    if (width < 1) return "Width must be at least 1 block.";
-    if (length < 1) return "Length must be at least 1 block.";
-    if (!(placement() instanceof ToolClient.Box) || drawing.isEmpty())
-      return "Choose a first corner before setting the box size.";
-    Point first = drawing.getFirst();
-    Point current = drawing.size() > 1 ? drawing.getLast() : first;
-    Point next;
-    try {
-      next =
-          new Point(
-              Math.addExact(first.x(), width - 1),
-              current.y(),
-              Math.addExact(first.z(), length - 1));
-    } catch (ArithmeticException overflow) {
-      return "The box size is outside the coordinate range.";
-    }
-    String reason = typedPointError(next);
-    if (reason == null) reason = limits.footprintError(first, next);
-    return reason;
+    return drawingDraft.boxDimensionsError(width, length);
   }
 
   public boolean setBoxDimensions(long width, long length) {
@@ -810,23 +673,12 @@ public final class ToolSession implements AutoCloseable {
       drawingError(reason);
       return false;
     }
-    var first = drawing.getFirst();
-    var current = drawing.size() > 1 ? drawing.getLast() : first;
-    var next = new Point(first.x() + width - 1, current.y(), first.z() + length - 1);
-    if (drawing.size() == 1) {
+    var next = drawingDraft.sizedCorner(width, length);
+    if (drawing().size() == 1) {
       oppositeCorner(next);
-      return drawing.size() > 1;
+      return drawing().size() > 1;
     }
-    if (current.equals(next) && drawingError == null) return true;
-    drawing.set(1, next);
-    drawingError = null;
-    refusedHeight = false;
-    if (footprintLevelStep()) {
-      levelChoice.unpick();
-      sampleFootprintGround();
-      checkFootprintLevel();
-    }
-    changed();
+    show(drawingDraft.resize(next));
     return true;
   }
 
@@ -836,26 +688,9 @@ public final class ToolSession implements AutoCloseable {
       returnToRedrawnFootprint();
       return;
     }
-    drawingError = null;
-    refusedHeight = false;
-    if (drawing.size() == 2 && groundCorner != null && !redrawingBox())
-      drawing.set(0, groundCorner);
-    heightFixed = false;
     levelChoice.clear();
     levelCheck.clear();
-    drawing.removeLast();
-    say("Last point removed.");
-  }
-
-  private List<Point> gesturePoints() {
-    if (!(placement() instanceof ToolClient.Box)) return List.copyOf(drawing);
-    Point a = drawing.getFirst(), b = drawing.getLast();
-    var heights = drawingFootprint() && !redrawingBox() ? footprintHeights() : null;
-    long floor = heights != null ? heights.floor() : Math.min(a.y(), b.y());
-    long ceiling = heights != null ? heights.ceiling() : Math.max(a.y(), b.y());
-    return List.of(
-        new Point(Math.min(a.x(), b.x()), floor, Math.min(a.z(), b.z())),
-        new Point(Math.max(a.x(), b.x()), ceiling, Math.max(a.z(), b.z())));
+    show(drawingDraft.removeLast());
   }
 
   private void finishDrawing(boolean retried) {
@@ -865,8 +700,8 @@ public final class ToolSession implements AutoCloseable {
       return;
     }
     phase = Phase.CHANGING;
-    drawingError = null;
-    var points = gesturePoints();
+    drawingDraft.clearError();
+    var points = drawingDraft.gesturePoints();
     var shape = placement();
     changed();
     if (!ownsWorker(worker)) return;
@@ -894,7 +729,7 @@ public final class ToolSession implements AutoCloseable {
   // A gesture belongs to the text it started against. Never apply an edit with stale ranges.
   private void rebase(boolean finish) {
     phase = Phase.STARTING;
-    drawingError = null;
+    drawingDraft.clearError();
     long owner = ++ownership, connection = link.lifetime();
     var old = retireWorker();
     var client = new ToolClient(pinned(link.generation()));
@@ -1139,7 +974,7 @@ public final class ToolSession implements AutoCloseable {
 
   private String commitUnavailable() {
     if (footprintLevelStep() && checkingLevelRange()) return "Wait for the level check to finish.";
-    if (placement() != null && drawing.size() < placement().min()) {
+    if (placement() != null && drawing().size() < placement().min()) {
       int minimum = placement().min();
       return minimum == 1 ? "Place a point first." : "Place at least " + minimum + " points first.";
     }
@@ -1157,7 +992,7 @@ public final class ToolSession implements AutoCloseable {
 
   private String drawingCommitError() {
     if (placement() instanceof ToolClient.Box) {
-      String reason = refusedHeight ? drawingError : draftBoxError();
+      String reason = drawingDraft.finishError();
       if (reason != null) return reason;
     }
     return footprintLevelStep()
@@ -1261,7 +1096,7 @@ public final class ToolSession implements AutoCloseable {
     path = file;
     baseline = text;
     phase = Phase.STARTING;
-    drawingError = null;
+    drawingDraft.clearError();
     notice = null;
     fileToOpen = null;
     message = "";
@@ -1315,7 +1150,7 @@ public final class ToolSession implements AutoCloseable {
 
   public String drawingProgress(String title) {
     return switch (phase) {
-      case STARTING -> drawing.isEmpty() ? "Starting " + title + "…" : "Reopening the drawing…";
+      case STARTING -> drawing().isEmpty() ? "Starting " + title + "…" : "Reopening the drawing…";
       case COMMITTING ->
           host.editsDesign() ? "Preparing the edit to " + path + "…" : "Finishing " + title + "…";
       case APPLYING, FINISHING ->
@@ -1337,7 +1172,7 @@ public final class ToolSession implements AutoCloseable {
     if (notice != null && "tools.coordinates".equals(notice.actionId())) {
       notice = null;
       message = "";
-      drawingError = null;
+      drawingDraft.clearError();
     }
     changed();
   }
@@ -1519,7 +1354,7 @@ public final class ToolSession implements AutoCloseable {
 
   private void commitHostDraft() {
     var level = footprintLevelStep() ? levelValue() : null;
-    var points = gesturePoints();
+    var points = drawingDraft.gesturePoints();
     var open = (HostDrawing.Open) hostDrawing;
     if (open.unchanged(points)) {
       endTool();
@@ -1527,7 +1362,7 @@ public final class ToolSession implements AutoCloseable {
       return;
     }
     phase = Phase.APPLYING;
-    drawingError = null;
+    drawingDraft.clearError();
     long owner = ownership;
     var draft = open.draft();
     hostDrawing = new HostDrawing.Saving(open, link.lifetime());
@@ -1763,7 +1598,7 @@ public final class ToolSession implements AutoCloseable {
     boolean toolStopped = workerToolStopped(arrived, stop.sessions());
     boolean jobStopped = solverJob.workerStopped(arrived, stop.jobs());
     if (toolStopped) {
-      if (placement() != null && !drawing.isEmpty()) {
+      if (placement() != null && !drawing().isEmpty()) {
         keepDraft("The drawing tool stopped. Your draft hasn’t been saved.", reason);
         return;
       }
@@ -1840,14 +1675,10 @@ public final class ToolSession implements AutoCloseable {
     levelCheck.clear();
     pendingLevelPick = null;
     phase = Phase.IDLE;
-    drawing.clear();
+    drawingDraft.clear();
     tool = null;
-    heightFixed = false;
     hostDrawing = null;
-    refusedHeight = false;
-    groundCorner = null;
     levelChoice.clear();
-    drawingError = null;
     reopen = null;
     retryStart = null;
     fileToOpen = null;
@@ -1875,7 +1706,7 @@ public final class ToolSession implements AutoCloseable {
   private void problem(String text, String details, String action) {
     notice = new Notice(text, details, action);
     message = text;
-    if (placement() != null) drawingError = text;
+    if (placement() != null) drawingDraft.error(text);
     changed();
   }
 
@@ -1954,11 +1785,11 @@ public final class ToolSession implements AutoCloseable {
   }
 
   private boolean hasNotice() {
-    return notice != null || drawingError != null;
+    return notice != null || drawingError() != null;
   }
 
   private boolean hasWorkerDraft() {
-    return hostDraft() == null && placement() != null && !drawing.isEmpty();
+    return hostDraft() == null && placement() != null && !drawing().isEmpty();
   }
 
   /// Ends the engine session of a drawing but keeps its points, and offers to reopen it.
