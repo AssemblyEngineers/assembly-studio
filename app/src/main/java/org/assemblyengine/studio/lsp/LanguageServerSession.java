@@ -383,7 +383,7 @@ public final class LanguageServerSession implements LanguageServer {
   }
 
   /// The current worker or design check problem, as one report with stable identity.
-  public Optional<LiveLanguageServer.Notice> problemNotice() {
+  public Optional<EngineNotice> problemNotice() {
     return delegate instanceof LiveLanguageServer live
         ? Optional.ofNullable(live.problemNotice())
         : Optional.empty();

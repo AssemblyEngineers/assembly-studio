@@ -37,9 +37,9 @@ import org.assemblyengine.studio.artifacts.PlanDesignInputs;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lsp.EngineNotice;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Chip;
 import org.assemblyengine.studio.ui.Dates;
@@ -77,7 +77,7 @@ class PlanFreshnessWorkspaceTest {
     var engine = (LanguageServerSession) model.lsp();
     // A stop is cleared when the next check publishes, so a failure message that asks afterwards
     // finds nothing. The notice reads the engine's output when asked, so late lines are kept too.
-    var lastNotice = new AtomicReference<LiveLanguageServer.Notice>();
+    var lastNotice = new AtomicReference<EngineNotice>();
     var unwatch = engine.onChange(() -> engine.problemNotice().ifPresent(lastNotice::set));
     var forms = new LinkedBlockingQueue<PlanGenerationPanel>();
     try {
@@ -137,7 +137,7 @@ class PlanFreshnessWorkspaceTest {
 
   private static void awaitRepeatOutcome(
       WorkspaceView view,
-      AtomicReference<LiveLanguageServer.Notice> lastNotice,
+      AtomicReference<EngineNotice> lastNotice,
       LinkedBlockingQueue<PlanGenerationPanel> forms)
       throws Exception {
     try {
@@ -155,7 +155,7 @@ class PlanFreshnessWorkspaceTest {
                   + view.editorPanel().hasUnsavedDesignFiles()
                   + "\nLast engine notice details: "
                   + Optional.ofNullable(lastNotice.get())
-                      .map(LiveLanguageServer.Notice::details)
+                      .map(EngineNotice::details)
                       .orElse("none")),
           failure);
     }

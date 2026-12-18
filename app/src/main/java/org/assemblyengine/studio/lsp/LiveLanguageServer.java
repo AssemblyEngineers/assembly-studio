@@ -202,27 +202,7 @@ public final class LiveLanguageServer implements LanguageServer {
   private final ContextSelection inputs;
   private volatile List<String> namespaces = List.of();
   private volatile Status status;
-  private volatile Notice compileNotice;
-  private volatile Notice workerNotice;
-  private volatile String startupNotice;
-  private volatile boolean slowStart;
-
-  /// One reported stop. The same report remains current until it is cleared or replaced. The retry
-  /// flag describes the report. Availability also depends on the running service.
-  ///
-  /// `output` is read each time the details are, because the engine's stderr lines for a stop
-  /// arrive on another stream and may follow the notice. It yields nothing once a newer connection
-  /// has begun, so a stop never shows the output of a process that is not the one that stopped.
-  public record Notice(
-      String headline, String report, boolean retry, String reason, Supplier<List<String>> output) {
-    /// The report, then the recent engine output when there is any.
-    public String details() {
-      if (report == null) return null;
-      var lines = output.get();
-      if (lines.isEmpty()) return report;
-      return report + "\n\nRecent engine output:\n" + String.join("\n", lines);
-    }
-  }
+  private final EngineNotices notices = new EngineNotices();
 
   /// Keeps transport diagnostics separate from the explanation that belongs in the interface.
   public static final class RequestFailure extends IOException {
@@ -474,32 +454,23 @@ public final class LiveLanguageServer implements LanguageServer {
 
   @Override
   public Optional<String> notice() {
-    var failedStartup = startupNotice;
-    if (failedStartup != null) return Optional.of(failedStartup);
-    var current = currentNotice();
-    return current == null ? Optional.empty() : Optional.of(current.headline());
+    return notices.headline();
   }
 
   @Override
   public Optional<CheckStop> checkStop() {
-    var stopped = compileNotice;
+    var stopped = notices.compile();
     return stopped == null
         ? Optional.empty()
         : Optional.of(new CheckStop(stopped.headline(), stopped.reason(), canRetryDesignChecks()));
   }
 
-  private Notice currentNotice() {
-    var compile = compileNotice;
-    return compile == null ? workerNotice : compile;
-  }
-
   Optional<String> noticeDetails() {
-    var current = currentNotice();
-    return current == null ? Optional.empty() : Optional.ofNullable(current.details());
+    return notices.details();
   }
 
-  Notice problemNotice() {
-    return startupNotice == null ? currentNotice() : null;
+  EngineNotice problemNotice() {
+    return notices.problem();
   }
 
   @Override
@@ -521,7 +492,7 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   boolean canRetryDesignChecks() {
-    var current = compileNotice;
+    var current = notices.compile();
     return initialized && !closed && current != null && current.retry() && !checkingDesign();
   }
 
@@ -574,10 +545,7 @@ public final class LiveLanguageServer implements LanguageServer {
     status = null;
     statusVersions = null;
     refusedByStop = null;
-    compileNotice = null;
-    workerNotice = null;
-    startupNotice = null;
-    slowStart = false;
+    notices.begin();
     exit = null;
     namespaces = List.of();
     output.begin(next.epoch);
@@ -691,7 +659,7 @@ public final class LiveLanguageServer implements LanguageServer {
   private void markSlow(Transport target) {
     synchronized (this) {
       if (closed || target != transport || target.terminal || initialized) return;
-      slowStart = true;
+      notices.markSlow();
     }
     StudioDiagnostics.record("engine slow to start generation=" + target.epoch);
     changed();
@@ -699,7 +667,7 @@ public final class LiveLanguageServer implements LanguageServer {
 
   @Override
   public boolean startingSlowly() {
-    return slowStart && state == State.RELOADING;
+    return notices.slowStart() && state == State.RELOADING;
   }
 
   private void startupFailed(Transport target, String reason, Throwable failure) {
@@ -711,7 +679,7 @@ public final class LiveLanguageServer implements LanguageServer {
       var details = new ArrayList<>(output.snapshot());
       if (failure != null) details.add(failure.toString());
       exit = new Exit(String.join(" ", argv), cwd.toString(), -1, List.copyOf(details));
-      startupNotice = reason;
+      notices.startupFailed(reason);
       state = State.STOPPED;
       StudioDiagnostics.record(
           "engine startup failed generation="
@@ -911,7 +879,7 @@ public final class LiveLanguageServer implements LanguageServer {
       state = State.STOPPED;
       if (!target.retiring && !closed && hadStarted) {
         if (crashes.mayRetry()) startNew();
-        else startupNotice = GAVE_UP;
+        else notices.startupFailed(GAVE_UP);
       }
     }
     changed();
@@ -1072,7 +1040,7 @@ public final class LiveLanguageServer implements LanguageServer {
     if (!currentConnection(epoch)) return false;
     if (inputs.accountsForSavedInputs(report.context())
         && statusCoversOpenText(params.get("versions"))) documents.retireFindingsAwaitingStatus();
-    compileNotice = null;
+    notices.clearCompile();
     status = report;
     statusVersions = params.get("versions");
     return true;
@@ -1148,29 +1116,14 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   private void workerStopped(Map<String, Object> params, long epoch) {
-    var reason = params.get("reason");
-    if (!"cancel_timeout".equals(reason)) {
-      workerNotice =
-          new Notice(
-              ServeRefusal.workerStopped(reason),
-              "ae/worker/stopped\n" + Json.encode(params),
-              false,
-              null,
-              List::of);
-      changed();
-    }
+    if (notices.workerStopped(params)) changed();
     subscribers.publish("ae/worker/stopped", params, epoch);
   }
 
   private void recordCompileStop(CompileStop stop, String details, long epoch) {
     markStale();
     if (state == State.READY) state = State.PAUSED;
-    // ae/compile/stopped carries no identity of the inputs it was compiling. One that arrives late,
-    // for the inputs chosen before the current ones, cannot be told from one for the current
-    // inputs, so it sets this notice again after a change of inputs cleared it. The notice then
-    // stays until the next status clears it.
-    compileNotice =
-        new Notice(stop.sentence(), details, stop.retry(), stop.word(), () -> output.lines(epoch));
+    notices.compileStopped(stop, details, () -> output.lines(epoch));
   }
 
   /// Chooses the files the last process or connection had chosen. The service starts with none, and
@@ -1216,7 +1169,7 @@ public final class LiveLanguageServer implements LanguageServer {
                   "The engine restarted before it could use the selected files.",
                   "Engine restarted"));
         inputs.accepted(request, accepted);
-        compileNotice = null;
+        notices.clearCompile();
         markStale();
         // Start the check before a listener sees the accepted inputs beside the previous status.
         refreshForDesignCheck();
@@ -1380,7 +1333,7 @@ public final class LiveLanguageServer implements LanguageServer {
     elementView = retained;
     elementGeneration = stamp.generation();
     state = view.stale() ? State.PAUSED : State.READY;
-    if (!view.stale()) compileNotice = null;
+    if (!view.stale()) notices.clearCompile();
     return true;
   }
 
@@ -1733,13 +1686,12 @@ public final class LiveLanguageServer implements LanguageServer {
     if (!initialized || state == State.RELOADING)
       return CompletableFuture.failedFuture(
           new RequestFailure("The engine isn’t ready.", "Server not ready"));
-    var stopped = workerNotice;
+    var stopped = notices.worker();
     var result = sendRequest(target, method, params, null, background);
     if (stopped != null && (method.startsWith("ae/tool/") || method.startsWith("ae/job/"))) {
       result.thenRun(() -> {
         synchronized (this) {
-          if (transport != target || stopped != workerNotice) return;
-          workerNotice = null;
+          if (transport != target || !notices.clearWorker(stopped)) return;
         }
         changed();
       });
