@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.annotations;
 
 import java.awt.BorderLayout;
 import java.util.List;

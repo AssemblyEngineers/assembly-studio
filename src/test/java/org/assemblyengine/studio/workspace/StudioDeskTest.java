@@ -93,6 +93,8 @@ import org.assemblyengine.studio.ui.MarkdownPane;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.ui.kit.SegmentedChoice;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
+import org.assemblyengine.studio.workspace.annotations.AnnotationsTestHooks;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.dock.DockActions;
@@ -1072,9 +1074,11 @@ class StudioDeskTest {
           return (AnnotationsPanel) owner.extensionPanes().find("annotations").component();
         });
     // Keep the action on the test's timeline so a late load cannot select a note after teardown.
-    var entries = CellEditorWorkspaceTest.onEdt(notes::refresh).get(5, TimeUnit.SECONDS);
+    var entries =
+        CellEditorWorkspaceTest.onEdt(() -> AnnotationsTestHooks.refresh(notes))
+            .get(5, TimeUnit.SECONDS);
     SwingUtilities.invokeAndWait(() -> {
-      notes.select(entries.getFirst().id());
+      AnnotationsTestHooks.select(notes, entries.getFirst().id());
       owner.run("studio.discuss-note");
     });
   }
@@ -1985,13 +1989,13 @@ class StudioDeskTest {
     var owner = create.get();
     try {
       var notes = (AnnotationsPanel) owner.extensionPanes().find("annotations").component();
-      var loaded = new FutureTask<>(notes::refresh);
+      var loaded = new FutureTask<>(() -> AnnotationsTestHooks.refresh(notes));
       SwingUtilities.invokeAndWait(loaded);
       var entries = loaded.get().get(5, TimeUnit.SECONDS);
       assertTrue(entries.size() > 1);
       SwingUtilities.invokeAndWait(() -> {
         owner.run("view.annotations");
-        notes.select(entries.getFirst().id());
+        AnnotationsTestHooks.select(notes, entries.getFirst().id());
         assertNull(owner.unavailableReason("studio.discuss-note"));
         owner.run("studio.discuss-note");
         assertEquals("agent", owner.dockHost().selectedTaskPane());
@@ -2002,7 +2006,7 @@ class StudioDeskTest {
             AnnotationsPanel.copyText(entries.getFirst()),
             find(handoff, JTextArea.class, "noteSummary").getText());
         assertNotNull(owner.unavailableReason("studio.attach-note"));
-        notes.select(entries.get(1).id());
+        AnnotationsTestHooks.select(notes, entries.get(1).id());
         assertTrue(owner.unavailableReason("studio.attach-note").contains("changed"));
         owner.run("studio.dismiss-note");
         assertFalse(handoff.isVisible());

@@ -49,6 +49,8 @@ import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.VertexLayout;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
+import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
+import org.assemblyengine.studio.workspace.annotations.AnnotationsTestHooks;
 import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
 import org.assemblyengine.studio.workspace.preview.LocalScene;
 import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
@@ -155,7 +157,7 @@ class SceneDesignTest {
                 pane,
                 actions);
         annotations[0].picker(scene::annotationAt);
-        annotations[0].addPromptForTest(draft::set);
+        AnnotationsTestHooks.addPromptForTest(annotations[0], draft::set);
         annotations[0].run("annotations.add-by-click");
       });
       try {

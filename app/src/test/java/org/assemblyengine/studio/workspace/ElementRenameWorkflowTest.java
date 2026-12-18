@@ -29,6 +29,8 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
+import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
+import org.assemblyengine.studio.workspace.annotations.AnnotationsTestHooks;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -102,7 +104,7 @@ class ElementRenameWorkflowTest {
     Annotations.markLost(root, List.of(detached));
     SwingUtilities.invokeAndWait(() -> view.run("view.annotations"));
     var panel = onEdt(() -> WorkspaceTestSupport.component(view, AnnotationsPanel.class));
-    onEdt(panel::refresh).get(5, TimeUnit.SECONDS);
+    onEdt(() -> AnnotationsTestHooks.refresh(panel)).get(5, TimeUnit.SECONDS);
 
     var deliver = submitWhileOpening();
     SwingUtilities.invokeAndWait(deliver);

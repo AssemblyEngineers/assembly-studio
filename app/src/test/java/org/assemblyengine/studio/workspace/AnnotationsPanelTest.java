@@ -65,6 +65,8 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
+import org.assemblyengine.studio.workspace.annotations.AnnotationsTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -116,11 +118,13 @@ class AnnotationsPanelTest {
             padBox.id(), padBox.name(), padBox.role(), padBox.value(), false, true, -60, true);
     var box = shape("bounds", -1, null, 100, 2, 200, 104, 9, 206);
     assertEquals(
-        new Annotation.Position(7, -56, 7), AnnotationsPanel.shapePosition(area).orElseThrow());
+        new Annotation.Position(7, -56, 7), AnnotationsTestHooks.shapePosition(area).orElseThrow());
     assertEquals(
-        new Annotation.Position(-6, -60, -3), AnnotationsPanel.shapePosition(pad).orElseThrow());
+        new Annotation.Position(-6, -60, -3),
+        AnnotationsTestHooks.shapePosition(pad).orElseThrow());
     assertEquals(
-        new Annotation.Position(102, 9, 203), AnnotationsPanel.shapePosition(box).orElseThrow());
+        new Annotation.Position(102, 9, 203),
+        AnnotationsTestHooks.shapePosition(box).orElseThrow());
   }
 
   @Test
@@ -140,15 +144,15 @@ class AnnotationsPanelTest {
             Optional.of(part),
             "Check");
     assertTrue(
-        AnnotationsPanel.sameTarget(
+        AnnotationsTestHooks.sameTarget(
             note,
             new Annotations.Target("awning", Optional.of("first/piers.ae"), Optional.empty())));
     assertFalse(
-        AnnotationsPanel.sameTarget(
+        AnnotationsTestHooks.sameTarget(
             note,
             new Annotations.Target("awning", Optional.of("second/piers.ae"), Optional.of(part))));
     assertFalse(
-        AnnotationsPanel.sameTarget(
+        AnnotationsTestHooks.sameTarget(
             note,
             new Annotations.Target("shelter", Optional.of("first/piers.ae"), Optional.of(part))));
   }
@@ -156,7 +160,7 @@ class AnnotationsPanelTest {
   @Test
   void relinkUsesTheSelectedFileAndPreservesTheNoteAndPoint() throws Exception {
     open();
-    SwingUtilities.invokeAndWait(() -> panel.settledDesign(Optional::empty));
+    SwingUtilities.invokeAndWait(() -> AnnotationsTestHooks.settledDesign(panel, Optional::empty));
     Files.createDirectories(Annotations.file(root).getParent());
     Files.writeString(
         Annotations.file(root),
@@ -167,16 +171,20 @@ class AnnotationsPanelTest {
            "note":"Check the edge","status":"open"}
         ]}
         """);
-    panel.refresh().get(5, TimeUnit.SECONDS);
+    AnnotationsTestHooks.refresh(panel).get(5, TimeUnit.SECONDS);
     SwingUtilities.invokeAndWait(() -> {
-      panel.select("a1");
-      panel.selection(() ->
-          Optional.of(
-              new Annotations.Target("awning", Optional.of("old/piers.ae"), Optional.empty())));
+      AnnotationsTestHooks.select(panel, "a1");
+      AnnotationsTestHooks.selection(
+          panel,
+          () ->
+              Optional.of(
+                  new Annotations.Target("awning", Optional.of("old/piers.ae"), Optional.empty())));
       assertNotNull(panel.unavailableReason("annotations.relink"));
-      panel.selection(() ->
-          Optional.of(
-              new Annotations.Target("awning", Optional.of("new/piers.ae"), Optional.empty())));
+      AnnotationsTestHooks.selection(
+          panel,
+          () ->
+              Optional.of(
+                  new Annotations.Target("awning", Optional.of("new/piers.ae"), Optional.empty())));
       assertNull(panel.unavailableReason("annotations.relink"));
       panel.run("annotations.relink");
     });
@@ -197,30 +205,34 @@ class AnnotationsPanelTest {
     var target = new Annotations.Target("awning", Optional.of("a.ae"), Optional.empty());
     SwingUtilities.invokeAndWait(() -> {
       var awning = new LanguageServer.Element("awning", "cells", "core", "a.ae", 0, 0, null);
-      panel.settledDesign(() -> Optional.of(present.get() ? List.of(awning) : List.of()));
-      panel.selection(() -> Optional.of(target));
+      AnnotationsTestHooks.settledDesign(
+          panel, () -> Optional.of(present.get() ? List.of(awning) : List.of()));
+      AnnotationsTestHooks.selection(panel, () -> Optional.of(target));
     });
     var note =
-        edt(() -> panel.addAt(new Annotation.Position(15, 88, 100), "Check the edge"))
+        edt(() ->
+                AnnotationsTestHooks.addAt(
+                    panel, new Annotation.Position(15, 88, 100), "Check the edge"))
             .get(5, TimeUnit.SECONDS);
     SwingUtilities.invokeAndWait(() -> {
-      panel.select(note.id());
+      AnnotationsTestHooks.select(panel, note.id());
       present.set(false);
       panel.elementsChanged();
-      assertTrue(panel.lost(panel.selectedNote()));
+      assertTrue(AnnotationsTestHooks.lost(panel, panel.selectedNote()));
     });
     awaitAnnotation(() -> edtUnchecked(() -> panel.notes().getFirst().lostAssociation()));
     assertTrue(Annotations.read(root).getFirst().lostAssociation());
     SwingUtilities.invokeAndWait(() -> {
       present.set(true);
       panel.elementsChanged();
-      assertTrue(panel.lost(panel.selectedNote()));
+      assertTrue(AnnotationsTestHooks.lost(panel, panel.selectedNote()));
     });
     awaitAnnotation(
         () -> edtUnchecked(() -> panel.unavailableReason("annotations.relink") == null));
     SwingUtilities.invokeAndWait(() -> panel.run("annotations.relink"));
-    awaitAnnotation(
-        () -> edtUnchecked(() -> !panel.saving() && !panel.lost(panel.notes().getFirst())));
+    awaitAnnotation(() ->
+        edtUnchecked(
+            () -> !panel.saving() && !AnnotationsTestHooks.lost(panel, panel.notes().getFirst())));
     assertFalse(Annotations.read(root).getFirst().lostAssociation());
   }
 
@@ -236,11 +248,11 @@ class AnnotationsPanelTest {
         edt(
                 () -> {
                   view.selectElementForTest("awning");
-                  return panel.addAt(point, "Check the edge");
+                  return AnnotationsTestHooks.addAt(panel, point, "Check the edge");
                 })
             .get(5, TimeUnit.SECONDS);
     assertEquals(Optional.of("a.ae"), note.file());
-    assertFalse(edt(() -> panel.lost(note)));
+    assertFalse(edt(() -> AnnotationsTestHooks.lost(panel, note)));
 
     Files.writeString(root.resolve("a.ae"), "# The original declaration was removed\n");
     Files.writeString(root.resolve("b.ae"), "road awning {}\n");
@@ -248,9 +260,9 @@ class AnnotationsPanelTest {
       // The first settled reply after both edits already contains an awning.
       design.settle(
           new LanguageServer.Element("awning", "road", "example.road", "b.ae", 0, 0, null));
-      assertTrue(panel.lost(note));
+      assertTrue(AnnotationsTestHooks.lost(panel, note));
     });
-    var lost = panel.refresh().get(5, TimeUnit.SECONDS).getFirst();
+    var lost = AnnotationsTestHooks.refresh(panel).get(5, TimeUnit.SECONDS).getFirst();
     assertTrue(lost.lostAssociation());
 
     renameReplacement();
@@ -262,9 +274,9 @@ class AnnotationsPanelTest {
 
     open(design.site(), Theme.DARK);
     SwingUtilities.invokeAndWait(() -> {
-      panel.select(note.id());
+      AnnotationsTestHooks.select(panel, note.id());
       assertEquals(lost, panel.selectedNote());
-      assertTrue(panel.lost(panel.selectedNote()));
+      assertTrue(AnnotationsTestHooks.lost(panel, panel.selectedNote()));
       view.selectElementForTest("shelter");
       assertNull(view.unavailableReason("annotations.relink"));
       view.run("annotations.relink");
@@ -277,7 +289,7 @@ class AnnotationsPanelTest {
     assertEquals(Optional.of("shelter"), linked.element());
     assertEquals(Optional.of("b.ae"), linked.file());
     assertFalse(linked.lostAssociation());
-    assertFalse(edt(() -> panel.lost(linked)));
+    assertFalse(edt(() -> AnnotationsTestHooks.lost(panel, linked)));
   }
 
   /// Opens the site with `awning`, a `cells` element in a.ae, and a note on it.
@@ -290,12 +302,13 @@ class AnnotationsPanelTest {
         edt(
                 () -> {
                   view.selectElementForTest("awning");
-                  return panel.addAt(new Annotation.Position(15, 88, 100), "Check the edge");
+                  return AnnotationsTestHooks.addAt(
+                      panel, new Annotation.Position(15, 88, 100), "Check the edge");
                 })
             .get(5, TimeUnit.SECONDS);
     assertEquals(Optional.of("awning"), note.element());
-    assertEquals(NoteLink.Linked.class, edt(() -> panel.link(note)).getClass());
-    assertEquals("awning · a.ae", edt(() -> panel.linkText(note)));
+    assertEquals("Linked", edt(() -> AnnotationsTestHooks.link(panel, note)));
+    assertEquals("awning · a.ae", edt(() -> AnnotationsTestHooks.linkText(panel, note)));
     return note;
   }
 
@@ -321,12 +334,12 @@ class AnnotationsPanelTest {
     Files.writeString(root.resolve("a.ae"), "cells awning {}\n");
     renameReplacement();
     design.settle(new LanguageServer.Element("shelter", "cells", "core", "a.ae", 0, 0, null));
-    var renamed = panel.refresh().get(5, TimeUnit.SECONDS).getFirst();
+    var renamed = AnnotationsTestHooks.refresh(panel).get(5, TimeUnit.SECONDS).getFirst();
     assertKept(note, renamed);
     assertEquals(Optional.of("shelter"), renamed.element());
     SwingUtilities.invokeAndWait(() -> {
-      assertEquals(NoteLink.Linked.class, panel.link(renamed).getClass());
-      assertEquals("shelter · a.ae", panel.linkText(renamed));
+      assertEquals("Linked", AnnotationsTestHooks.link(panel, renamed));
+      assertEquals("shelter · a.ae", AnnotationsTestHooks.linkText(panel, renamed));
     });
   }
 
@@ -337,8 +350,10 @@ class AnnotationsPanelTest {
     Files.writeString(root.resolve("a.ae"), "cells gutter {}\n");
     SwingUtilities.invokeAndWait(() -> {
       design.settle(new LanguageServer.Element("gutter", "cells", "core", "a.ae", 0, 0, null));
-      assertEquals(new NoteLink.Missing(), panel.link(note));
-      assertEquals("Was on awning · a.ae. Link it to an element again.", panel.linkText(note));
+      assertEquals("Missing", AnnotationsTestHooks.link(panel, note));
+      assertEquals(
+          "Was on awning · a.ae. Link it to an element again.",
+          AnnotationsTestHooks.linkText(panel, note));
     });
     awaitAnnotation(() -> edtUnchecked(() -> panel.notes().getFirst().lostAssociation()));
     var lost = Annotations.read(root).getFirst();
@@ -358,12 +373,12 @@ class AnnotationsPanelTest {
       // One settled reply: the cells awning is gone and a road of the same name is in its place.
       design.settle(
           new LanguageServer.Element("awning", "road", "example.road", "a.ae", 0, 0, null));
-      assertEquals(NoteLink.Uncertain.class, panel.link(note).getClass());
+      assertEquals("Uncertain", AnnotationsTestHooks.link(panel, note));
       assertEquals(
           "On awning · a.ae? It is a road now, and the note was made on a cells element. Select the"
               + " element the note belongs to and link it.",
-          panel.linkText(note));
-      panel.select(note.id());
+          AnnotationsTestHooks.linkText(panel, note));
+      AnnotationsTestHooks.select(panel, note.id());
       view.selectElementForTest("awning");
     });
     // The doubt is saved, so reopening the site cannot attach the note silently.
@@ -373,11 +388,11 @@ class AnnotationsPanelTest {
 
     SwingUtilities.invokeAndWait(() -> view.run("annotations.relink"));
     awaitAnnotation(() -> edtUnchecked(() -> !panel.saving()));
-    var linked = panel.refresh().get(5, TimeUnit.SECONDS).getFirst();
+    var linked = AnnotationsTestHooks.refresh(panel).get(5, TimeUnit.SECONDS).getFirst();
     assertKept(note, linked);
     assertFalse(recordedLink(note).uncertain());
     assertEquals(Optional.of("road"), recordedLink(note).kind());
-    assertEquals(NoteLink.Linked.class, edt(() -> panel.link(linked)).getClass());
+    assertEquals("Linked", edt(() -> AnnotationsTestHooks.link(panel, linked)));
   }
 
   /// What cannot be detected: an element deleted and recreated with the same name, kind and file in
@@ -389,7 +404,7 @@ class AnnotationsPanelTest {
     Files.writeString(root.resolve("a.ae"), "cells awning { }\n");
     SwingUtilities.invokeAndWait(() -> {
       design.settle(new LanguageServer.Element("awning", "cells", "core", "a.ae", 0, 0, null));
-      assertEquals(NoteLink.Linked.class, panel.link(note).getClass());
+      assertEquals("Linked", AnnotationsTestHooks.link(panel, note));
     });
   }
 
@@ -497,7 +512,7 @@ class AnnotationsPanelTest {
           message.getFontMetrics(message.getFont()).stringWidth(message.getText())
               <= message.getWidth(),
           "the empty hint fits at a narrow dock size");
-      panel.addPromptForTest(form -> prompted.incrementAndGet());
+      AnnotationsTestHooks.addPromptForTest(panel, form -> prompted.incrementAndGet());
       var add = findNamed(panel, "annotationsEmptyAction");
       assertEquals("Add annotation…", add.getText());
       assertTrue(add.isEnabled());
@@ -558,7 +573,9 @@ class AnnotationsPanelTest {
     open();
     var save = new AtomicReference<CompletableFuture<Annotation>>();
     SwingUtilities.invokeAndWait(() ->
-        save.set(panel.addAt(new Annotation.Position(72, 68, 33), "This ramp stops in midair.")));
+        save.set(
+            AnnotationsTestHooks.addAt(
+                panel, new Annotation.Position(72, 68, 33), "This ramp stops in midair.")));
     var added = save.get().get(5, TimeUnit.SECONDS);
     var stored = Annotations.read(root);
     assertEquals(List.of(added), stored);
@@ -589,7 +606,7 @@ class AnnotationsPanelTest {
       var camera = view.view3dPane().camera();
       view.view3dPane()
           .moveTo(new Camera(camera.x(), camera.y(), camera.z(), camera.yaw(), -0.2, 2));
-      panel.select("a1");
+      AnnotationsTestHooks.select(panel, "a1");
       assertEquals(72, view.view3dPane().camera().x());
       assertEquals(68, view.view3dPane().camera().y());
       assertEquals(33, view.view3dPane().camera().z());
@@ -626,7 +643,7 @@ class AnnotationsPanelTest {
     open();
     SwingUtilities.invokeAndWait(() -> {
       assertEquals("Select an annotation first.", view.unavailableReason("annotations.frame"));
-      panel.select("a1");
+      AnnotationsTestHooks.select(panel, "a1");
       var camera = view.view3dPane().camera();
       view.view3dPane()
           .moveTo(new Camera(0, 0, 0, camera.yaw(), camera.pitch(), camera.distance()));
@@ -634,7 +651,7 @@ class AnnotationsPanelTest {
       view.run("annotations.frame");
       assertEquals(72, view.view3dPane().camera().x());
       assertEquals(33, view.view3dPane().camera().z());
-      panel.select("a2");
+      AnnotationsTestHooks.select(panel, "a2");
       assertEquals(
           "This annotation has no coordinates to frame.",
           view.unavailableReason("annotations.frame"));
@@ -859,20 +876,26 @@ class AnnotationsPanelTest {
     SwingUtilities.invokeAndWait(() -> {
       var list = find(panel, JList.class);
       list.setSize(320, 420);
-      panel.select("a3");
+      AnnotationsTestHooks.select(panel, "a3");
       assertNotNull(view.unavailableReason("annotations.mark-done"));
       var clicked = list.getCellBounds(1, 1);
-      var menu = panel.contextMenuAt(new java.awt.Point(5, clicked.y + clicked.height / 2));
+      var menu =
+          AnnotationsTestHooks.contextMenuAt(
+              panel, new java.awt.Point(5, clicked.y + clicked.height / 2));
       assertNotNull(menu);
       assertEquals("Edit annotation…", menuItem(menu, "annotations.edit").getText());
       assertTrue(menuItem(menu, "annotations.remove").isEnabled());
       var markDone = menuItem(menu, "annotations.mark-done");
       assertTrue(markDone.isEnabled());
       var done = list.getCellBounds(2, 2);
-      var doneMenu = panel.contextMenuAt(new java.awt.Point(5, done.y + done.height / 2));
+      var doneMenu =
+          AnnotationsTestHooks.contextMenuAt(
+              panel, new java.awt.Point(5, done.y + done.height / 2));
       assertTrue(menuItem(doneMenu, "annotations.reopen").isEnabled());
-      assertNull(panel.contextMenuAt(new java.awt.Point(5, done.y + done.height + 5)));
-      panel.select("a1");
+      assertNull(
+          AnnotationsTestHooks.contextMenuAt(
+              panel, new java.awt.Point(5, done.y + done.height + 5)));
+      AnnotationsTestHooks.select(panel, "a1");
       panel.onChanged(() -> {
         if (panel.notes().get(1).status() == Annotation.Status.DONE) changed.complete(null);
       });
@@ -892,7 +915,7 @@ class AnnotationsPanelTest {
     var dialog =
         edt(() -> {
           var note = new JTextArea(4, 24);
-          var draft = panel.addForm(note);
+          var draft = AnnotationsTestHooks.addForm(panel, note);
           var form = find(draft, FormLayout.Form.class);
           var x = (JTextField) form.fieldAt(0, 0);
           var y = (JTextField) form.fieldAt(1, 0);
@@ -937,7 +960,7 @@ class AnnotationsPanelTest {
     var list =
         edt(() -> {
           view.run("view.annotations");
-          panel.select(annotation.id());
+          AnnotationsTestHooks.select(panel, annotation.id());
           return find(panel, JList.class);
         });
     ReviewScreenshotTest.shoot("annotations-addressed", theme, panel, new Dimension(340, 320));
@@ -948,7 +971,8 @@ class AnnotationsPanelTest {
           assertTrue(row.getAccessibleDescription().contains("grade › Area 1"));
           assertTrue(row.getAccessibleDescription().contains("X 6  Y -60  Z 7"));
           assertEquals("annotations.edit", list.getInputMap().get(KeyStroke.getKeyStroke("ENTER")));
-          return panel.editForm(annotation, new JTextArea("Check the revised grade level.", 4, 24));
+          return AnnotationsTestHooks.editForm(
+              panel, annotation, new JTextArea("Check the revised grade level.", 4, 24));
         });
     ReviewScreenshotTest.shoot("annotations-edit", theme, form, edt(form::getPreferredSize));
     SwingUtilities.invokeAndWait(form.primaryButton()::doClick);
@@ -1003,7 +1027,9 @@ class AnnotationsPanelTest {
     var original = edt(() -> panel.notes().getFirst());
     assertEquals(id, original.id());
     assertEquals(Annotation.Status.DONE, original.status());
-    var dialog = edt(() -> panel.editForm(original, new JTextArea(original.note(), 4, 24)));
+    var dialog =
+        edt(() ->
+            AnnotationsTestHooks.editForm(panel, original, new JTextArea(original.note(), 4, 24)));
     var x =
         edt(() -> {
           var form = find(dialog, FormLayout.Form.class);
@@ -1036,7 +1062,8 @@ class AnnotationsPanelTest {
   }
 
   private Annotation addGradeAnnotation(Annotation.Position at) throws Exception {
-    var dialog = edt(() -> panel.addForm(new JTextArea("Check grade level.")));
+    var dialog =
+        edt(() -> AnnotationsTestHooks.addForm(panel, new JTextArea("Check grade level.")));
     SwingUtilities.invokeAndWait(() -> {
       var form = find(dialog, FormLayout.Form.class);
       var x = (JTextField) form.fieldAt(0, 0);

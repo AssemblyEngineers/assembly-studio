@@ -61,7 +61,7 @@ class InterfaceGuardTest {
               "workspace/review/ReviewPane.java",
               List.of("PaneContent", "ListRows", "EmptyState", "Buttons")),
           Map.entry(
-              "workspace/AnnotationsPanel.java",
+              "workspace/annotations/AnnotationsPanel.java",
               List.of("PaneContent", "ListRows", "EmptyState", "Buttons")),
           Map.entry(
               "workspace/PlanPane.java", List.of("PaneContent", "Tabs", "EmptyState", "Buttons")),

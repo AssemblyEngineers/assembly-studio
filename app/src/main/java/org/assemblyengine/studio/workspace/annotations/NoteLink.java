@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.annotations;
 
 import org.assemblyengine.studio.lsp.LanguageServer;
 

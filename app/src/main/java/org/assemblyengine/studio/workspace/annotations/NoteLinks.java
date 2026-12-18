@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.annotations;
 
 import java.util.Collection;
 import java.util.HashMap;

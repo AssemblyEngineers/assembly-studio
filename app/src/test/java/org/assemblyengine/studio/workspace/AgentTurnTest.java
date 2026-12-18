@@ -59,6 +59,8 @@ import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
+import org.assemblyengine.studio.workspace.annotations.AnnotationsTestHooks;
 import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.AfterEach;
@@ -810,11 +812,12 @@ class AgentTurnTest {
     }
     var notes = find(view, AnnotationsPanel.class);
     var created = new AtomicReference<CompletableFuture<Annotation>>();
-    SwingUtilities.invokeAndWait(
-        () -> created.set(notes.addAt(new Annotation.Position(4, 69, 8), "Platform edge")));
+    SwingUtilities.invokeAndWait(() ->
+        created.set(
+            AnnotationsTestHooks.addAt(notes, new Annotation.Position(4, 69, 8), "Platform edge")));
     var note = created.get().get(5, TimeUnit.SECONDS);
     SwingUtilities.invokeAndWait(() -> {
-      notes.select(note.id());
+      AnnotationsTestHooks.select(notes, note.id());
       expectedContext();
     });
     fixture(
@@ -843,7 +846,7 @@ class AgentTurnTest {
     openSession();
     ReviewScreenshotTest.shoot("agent-compose", theme, pane, new Dimension(320, 270));
     SwingUtilities.invokeAndWait(() -> {
-      notes.select(note.id());
+      AnnotationsTestHooks.select(notes, note.id());
       view.run("agent.attach-annotation");
       area("agentComposer").setText("Check this edge");
       assertTrue(
@@ -873,9 +876,9 @@ class AgentTurnTest {
     fixture(List.of());
     openSession();
     SwingUtilities.invokeAndWait(() -> {
-      notes.select(first.id());
+      AnnotationsTestHooks.select(notes, first.id());
       view.run("agent.attach-annotation");
-      notes.select(second.id());
+      AnnotationsTestHooks.select(notes, second.id());
       assertNotNull(named(pane, "agentAttachment:" + first.id()), "the first note stays attached");
       assertNull(named(pane, "agentAttachment:" + second.id()), "a selection attaches nothing");
       view.run("agent.attach-annotation");
@@ -892,7 +895,7 @@ class AgentTurnTest {
       } catch (IOException failure) {
         throw new AssertionError(failure);
       }
-      notes.refresh();
+      AnnotationsTestHooks.refresh(notes);
     });
     await(() -> {
       var problem = named(pane, "agentAttachmentProblem");
@@ -928,7 +931,7 @@ class AgentTurnTest {
     settled();
     SwingUtilities.invokeAndWait(() -> {
       area("agentComposer").setText("A draft I have not sent");
-      notes.select(note.id());
+      AnnotationsTestHooks.select(notes, note.id());
       view.run("agent.attach-annotation");
       view.run("view.agent");
     });
@@ -1026,7 +1029,7 @@ class AgentTurnTest {
     openSession();
     var attached = new AtomicLong();
     SwingUtilities.invokeAndWait(() -> {
-      notes.select(note.id());
+      AnnotationsTestHooks.select(notes, note.id());
       view.run("agent.attach-annotation");
       attached.set(System.nanoTime());
       try {
@@ -1034,7 +1037,7 @@ class AgentTurnTest {
       } catch (IOException failure) {
         throw new AssertionError(failure);
       }
-      notes.refresh();
+      AnnotationsTestHooks.refresh(notes);
     });
     await(() -> named(pane, "agentAttachmentProblem") instanceof JTextArea);
     long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - attached.get());
@@ -1044,8 +1047,8 @@ class AgentTurnTest {
   private Annotation addNote(AnnotationsPanel notes, int x, int y, int z, String words)
       throws Exception {
     var created = new AtomicReference<CompletableFuture<Annotation>>();
-    SwingUtilities.invokeAndWait(
-        () -> created.set(notes.addAt(new Annotation.Position(x, y, z), words)));
+    SwingUtilities.invokeAndWait(() ->
+        created.set(AnnotationsTestHooks.addAt(notes, new Annotation.Position(x, y, z), words)));
     return created.get().get(5, TimeUnit.SECONDS);
   }
 

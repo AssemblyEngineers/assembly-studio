@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import org.assemblyengine.studio.serve.SceneTile.Layer;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
 import org.assemblyengine.studio.workspace.dock.DockHost;
 import org.assemblyengine.studio.workspace.preview.LocalScene;
 import org.assemblyengine.studio.workspace.preview.SceneMarks;

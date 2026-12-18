@@ -46,6 +46,8 @@ import org.assemblyengine.studio.view3d.DesignLayer;
 import org.assemblyengine.studio.view3d.SliceSource;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
+import org.assemblyengine.studio.workspace.annotations.AnnotationsTestHooks;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
@@ -231,7 +233,7 @@ class RealDeclarationPickTest {
     view.run("view.annotations");
     layout(view);
     var panel = WorkspaceTestSupport.component(view, AnnotationsPanel.class);
-    panel.addPromptForTest(draft::set);
+    AnnotationsTestHooks.addPromptForTest(panel, draft::set);
     assertSelected(view, "nw", 6);
     var member = view.elementInspector().currentAddress();
     assertNotNull(member);

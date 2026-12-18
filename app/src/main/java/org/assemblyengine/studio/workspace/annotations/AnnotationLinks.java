@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.annotations;
 
 import java.util.List;
 import java.util.Optional;
@@ -14,7 +14,7 @@ import org.assemblyengine.studio.workspace.site.ElementSelection;
 /// Decides what a new spatial note is placed on: the selected element, its design file, its kind as
 /// evidence of which element it was, and the part the Inspector shows when the Inspector's reply is
 /// for that same element in that same file.
-final class AnnotationLinks {
+public final class AnnotationLinks {
   private final ElementSelection selection;
   private final LanguageServer lsp;
   private final Supplier<ElementInspector.MemberSelection> members;
@@ -22,7 +22,7 @@ final class AnnotationLinks {
 
   /// @param members the Inspector's current reply, or its form's while a check has withdrawn it
   /// @param address the part the Inspector shows, or null
-  AnnotationLinks(
+  public AnnotationLinks(
       ElementSelection selection,
       LanguageServer lsp,
       Supplier<ElementInspector.MemberSelection> members,
@@ -34,7 +34,7 @@ final class AnnotationLinks {
   }
 
   /// Gives the panel its targets and the design it checks notes against.
-  void connect(AnnotationsPanel annotations, ElementShapes shapes) {
+  public void connect(AnnotationsPanel annotations, ElementShapes shapes) {
     annotations.selection(this::target);
     annotations.settledDesign(
         () -> lsp.designCurrent() ? Optional.of(lsp.elements()) : Optional.empty());

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
 import org.assemblyengine.studio.workspace.editor.DesignHistory;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.inspector.DesignMessages;

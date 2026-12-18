@@ -10,6 +10,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
 
 final class NoteHandoff extends StudioPanel {
   private final WorkspaceView owner;

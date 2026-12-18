@@ -82,6 +82,8 @@ import org.assemblyengine.studio.view3d.TestScene;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
+import org.assemblyengine.studio.workspace.annotations.AnnotationsTestHooks;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.EditorSearch;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
@@ -3224,7 +3226,7 @@ class ProposalWorkspaceTest {
     run("view.annotations");
     var panel = ui(() -> WorkspaceTestSupport.component(view, AnnotationsPanel.class));
     until(() -> !ui(panel::loading));
-    SwingUtilities.invokeAndWait(() -> panel.select("a1"));
+    SwingUtilities.invokeAndWait(() -> AnnotationsTestHooks.select(panel, "a1"));
     assertNull(reason("annotations.reopen"));
     run("annotations.reopen");
     until(() -> Annotations.read(site).getFirst().status() == Annotation.Status.OPEN);

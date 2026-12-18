@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.annotations;
 
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
@@ -81,7 +81,7 @@ import org.assemblyengine.studio.workspace.editor.DesignHistory;
 
 /// The working notes beside the Inspector, with one serial background owner for file reads and
 /// merge writes. Polling also sees replacements made by an agent, not just in-place edits.
-final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
+public final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
   private static final String EMPTY_TEXT = "Add a note for this site.";
   private static final String DISCUSS = "agent.attach-annotation";
   private final DemoSite site;
@@ -154,7 +154,8 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
   private final KeyEventDispatcher cancelPickOnEscape = this::cancelPickOnEscape;
   private volatile boolean closed;
 
-  AnnotationsPanel(DemoSite site, AnnotationLayer layer, View3dPane scene, ActionContext actions) {
+  public AnnotationsPanel(
+      DemoSite site, AnnotationLayer layer, View3dPane scene, ActionContext actions) {
     super(new BorderLayout());
     this.site = site;
     this.layer = layer;
@@ -355,11 +356,11 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
     buttons.put(id, button);
   }
 
-  void picker(Function<Ray, Optional<Annotation.Position>> picker) {
+  public void picker(Function<Ray, Optional<Annotation.Position>> picker) {
     this.picker = picker;
   }
 
-  void onChanged(Runnable listener) {
+  public void onChanged(Runnable listener) {
     changed = listener;
   }
 
@@ -367,7 +368,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
   /// wrote the file or another process did.
   ///
   /// @return a handle that removes the listener
-  Runnable onNotesChanged(Runnable listener) {
+  public Runnable onNotesChanged(Runnable listener) {
     notesChanged.add(listener);
     return () -> notesChanged.remove(listener);
   }
@@ -379,7 +380,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
     elementsChanged();
   }
 
-  void elementsChanged() {
+  public void elementsChanged() {
     rememberLinks();
     list.repaint();
     refreshButtons();
@@ -482,11 +483,11 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
     addressedShape = lookup;
   }
 
-  void onHistory(BiConsumer<String, DesignHistory.Replay> listener) {
+  public void onHistory(BiConsumer<String, DesignHistory.Replay> listener) {
     history = listener;
   }
 
-  boolean saving() {
+  public boolean saving() {
     return writing;
   }
 
@@ -494,19 +495,19 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
     addPrompt = prompt;
   }
 
-  boolean loading() {
+  public boolean loading() {
     return loading;
   }
 
-  List<Annotation> notes() {
+  public List<Annotation> notes() {
     return notes;
   }
 
-  Annotation selectedNote() {
+  public Annotation selectedNote() {
     return list.getSelectedValue();
   }
 
-  Runnable onNoteSelection(Runnable listener) {
+  public Runnable onNoteSelection(Runnable listener) {
     ListSelectionListener changed =
         event -> {
           if (!event.getValueIsAdjusting()) listener.run();
@@ -524,7 +525,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
       }
   }
 
-  String unavailableReason(String id) {
+  public String unavailableReason(String id) {
     if (closed) return "This site is closed.";
     return switch (id) {
       case "annotations.refresh" -> null;
@@ -578,7 +579,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
                 .equals(target.part().map(Annotation.MemberAddress::part)));
   }
 
-  void run(String id) {
+  public void run(String id) {
     switch (id) {
       case "annotations.refresh" -> refresh();
       case "scene.toggle-annotations" -> layer.setVisible(!layer.isVisible());
@@ -851,7 +852,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
         () -> Annotations.edit(site.root(), original, draft.position(), text));
   }
 
-  static String copyText(Annotation note) {
+  public static String copyText(Annotation note) {
     return note.at().map(at -> at.x() + " " + at.y() + " " + at.z() + ": ").orElse("")
         + note.note();
   }
