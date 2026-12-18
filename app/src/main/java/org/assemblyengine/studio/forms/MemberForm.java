@@ -67,7 +67,6 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.kit.BoxField;
 import org.assemblyengine.studio.ui.kit.CoordinateField;
-import org.assemblyengine.studio.ui.kit.DescribedMenu;
 import org.assemblyengine.studio.ui.kit.FormRow;
 import org.assemblyengine.studio.ui.kit.NumberField;
 import org.assemblyengine.studio.ui.kit.PicturePicker;
@@ -156,44 +155,7 @@ public final class MemberForm extends StudioPanel {
   private RenderedControls controls = new RenderedControls(this);
 
   private final FieldRefusals refusals;
-  private ShapeId changeAddress;
-  private SubmittedInput submittedInput;
-
-  /// The submitted spelling identifies a save even when a relayout replaces its text field.
-  private final class SubmittedInput {
-    final RenderedControls.FocusTarget target;
-    final String text;
-    JTextField field;
-
-    SubmittedInput(RenderedControls.FocusTarget target, JTextField field) {
-      this.target = target;
-      this.field = field;
-      text = field.getText();
-    }
-
-    void rebind(JTextField replacement) {
-      var previous = field;
-      boolean focused = previous.isFocusOwner();
-      var lifetime = inputs;
-      // Replace the target before copying the text. Its document events belong to this save.
-      field = replacement;
-      var selection = ValueControl.restoreSaveInput(previous, replacement);
-      if (focused && selection != null)
-        selection.restoreOnFocus(replacement, () -> lifetime.isOpen() && field == replacement);
-    }
-
-    void cancelWith(Runnable cancel) {
-      ValueControl.cancelPendingSave(field, text, cancel);
-    }
-
-    NumberField number() {
-      return numberOf(field);
-    }
-
-    boolean isCurrent() {
-      return text.equals(field.getText());
-    }
-  }
+  private final EditSubmissions submissions;
 
   private ShapeId lastSelection;
   private ShapeId focusedShape;
@@ -355,6 +317,9 @@ public final class MemberForm extends StudioPanel {
               return true;
             };
     values = new FormValues(members, presentation, siteValues);
+    submissions =
+        new EditSubmissions(
+            submit, values, write, refusals, () -> this.controls, submissionOutcome());
     setup =
         required.isEmpty()
             ? RequiredSetup.NONE
@@ -504,10 +469,8 @@ public final class MemberForm extends StudioPanel {
     render();
   }
 
-  private Runnable uncheckedLevel = () -> {};
-
   public void onUncheckedLevel(Runnable listener) {
-    uncheckedLevel = listener;
+    submissions.onUncheckedLevel(listener);
   }
 
   public void onShapeFocus(Runnable showTab) {
@@ -563,19 +526,16 @@ public final class MemberForm extends StudioPanel {
     if (!inheritedFocusTransferred) cancelInheritedSettingFocus();
     releaseInheritedField();
     inputs.close();
-    if (submittedInput != null) submittedInput.cancelWith(null);
+    submissions.close();
     inputChanged.run();
     unsubscribe.run();
   }
 
   /// Keeps save feedback with its setting, even when this form lays its fields out again.
   public void saveProgress(String member, EditSaveProgress progress) {
-    if (submittedInput != null)
-      submittedInput.cancelWith(
-          progress.awaitingPrint() && !disposed
-              ? () -> actions.accept("design.cancel-save")
-              : null);
-    refusals.progress(disposed ? null : member, progress, changeAddress);
+    submissions.cancelWith(
+        progress.awaitingPrint() && !disposed ? () -> actions.accept("design.cancel-save") : null);
+    refusals.progress(disposed ? null : member, progress, submissions.changeAddress());
   }
 
   public long lastInteraction() {
@@ -676,7 +636,7 @@ public final class MemberForm extends StudioPanel {
       mountPicker(unset, disclosure);
     else renderSettings(unset);
     restoreInheritedInput(inheritedInput);
-    if (picker == null) refusals.remount(changeAddress);
+    if (picker == null) refusals.remount(submissions.changeAddress());
     rendering = false;
     lastSelection = shapes.current().orElse(null);
     highlight();
@@ -698,10 +658,9 @@ public final class MemberForm extends StudioPanel {
     var page = Ui.column(StudioTheme.px("space-2"), rows.toArray(Component[]::new));
     bindSetupCancel(page);
     body.add(page, BorderLayout.NORTH);
-    if (submittedInput != null
-        && controls.focusDestination(submittedInput.target) instanceof JTextField field
-        && field.isEnabled()
-        && field.isEditable()) submittedInput.rebind(field);
+    // Bound to this render's lifetime, not whichever render is current later.
+    var lifetime = inputs;
+    submissions.rebind(controls::focusDestination, lifetime::isOpen);
   }
 
   private InheritedSettingRequest.Input captureInheritedInput() {
@@ -933,7 +892,7 @@ public final class MemberForm extends StudioPanel {
     var address = new ShapeId(m.name(), -1, null);
     var title = Ui.small(Html.literal(p.label()), "text-secondary");
     var field = MemberInputs.Field.scalar(m, p, refs, Optional.empty(), true);
-    var reference = inputs.referenceList(field, edit -> submitEdit(m, edit, true));
+    var reference = inputs.referenceList(field, edit -> submissions.submit(m, edit, true));
     trackReference(field, reference);
     if (p.inherits().isPresent())
       rows.add(line(title, valueSource(reference, p, m.type(), value, address)));
@@ -1129,7 +1088,7 @@ public final class MemberForm extends StudioPanel {
             field,
             () -> value(member),
             edit ->
-                submitEdit(
+                submissions.submit(
                     member,
                     edit,
                     !setup.staging()
@@ -1400,7 +1359,7 @@ public final class MemberForm extends StudioPanel {
             || p(m).field(address.field()).inherits().isPresent()
             || next instanceof MemberValue.BoxValue
             || next instanceof MemberValue.PositionsValue;
-    submitEdit(
+    submissions.submit(
         m,
         edit.withValue(MemberCollections.setField(records, address.row(), address.field(), next)),
         structural);
@@ -1729,7 +1688,7 @@ public final class MemberForm extends StudioPanel {
       Member member, ShapeId id, MemberInputs lifetime, JTextField field, MemberValue next) {
     if (!lifetime.isOpen()) return;
     var edit = new MemberInputs.Edit(id, field, null, next, false);
-    if (id.row() < 0) submitEdit(member, edit, true);
+    if (id.row() < 0) submissions.submit(member, edit, true);
     else saveRecordField(member, edit);
   }
 
@@ -2034,70 +1993,54 @@ public final class MemberForm extends StudioPanel {
   }
 
   private void inputChanged(Member member, Component field) {
-    if (rendering && submittedInput != null && field == submittedInput.field) return;
+    if (rendering && submissions.submits(field)) return;
     if (!rendering) cancelInheritedSettingFocus();
-    if (field == null || submittedInput == null || field != submittedInput.field)
-      write.edited(member.name());
+    if (field == null || !submissions.submits(field)) write.edited(member.name());
     inputChanged.run();
   }
 
   private void change(Member m, MemberValue next, boolean structural) {
-    submitEdit(m, MemberInputs.Edit.setting(m, next), structural);
+    submissions.submit(m, MemberInputs.Edit.setting(m, next), structural);
   }
 
-  private boolean canSubmit(Member member, MemberValue next) {
-    return !disposed
-        && !rendering
-        && canEditValues()
-        && editAvailability.unavailable(member.name(), next == null) == null
-        && !write.pending();
-  }
+  private EditSubmissions.Outcome submissionOutcome() {
+    return new EditSubmissions.Outcome() {
+      @Override
+      public boolean accepting(Member member, MemberValue next) {
+        return !disposed
+            && !rendering
+            && canEditValues()
+            && editAvailability.unavailable(member.name(), next == null) == null;
+      }
 
-  private void submitEdit(Member m, MemberInputs.Edit edit, boolean structural) {
-    var next = edit.value();
-    if (!canSubmit(m, next)) {
-      var number = numberOf(edit.text());
-      if (number != null) number.submissionDeclined();
-      return;
-    }
-    var address = edit.address();
-    if (setup.staging()) {
-      if (edit.text() != null || edit.kit() != null)
-        setup.accepted(MemberInputs.fieldName(address));
-      stageChange(m, next, structural, address);
-      return;
-    }
-    if (unchanged(m, next)) {
-      if (edit.text() != null) ValueControl.accept(edit.text(), edit.text().getText());
-      refusals.clear(address);
-      return;
-    }
-    write.begin();
-    changeAddress = address;
-    var input =
-        edit.text() == null
-            ? null
-            : new SubmittedInput(controls.focusTarget(edit.text()), edit.text());
-    var number = input == null ? null : input.number();
-    if (number != null) number.setPending(true);
-    MemberInputs.pending(edit.kit(), true);
-    submittedInput = input;
-    int version = write.version(m.name());
-    BooleanSupplier current =
-        () ->
-            !disposed
-                && write.version(m.name()) == version
-                && (input == null || controls.owns(input.field) && input.isCurrent());
-    submit.change(
-        m.name(),
-        Optional.ofNullable(next),
-        current,
-        result -> finishChange(m, edit, structural, input, current.getAsBoolean(), result));
-  }
+      @Override
+      public boolean staging() {
+        return setup.staging();
+      }
 
-  private boolean unchanged(Member member, MemberValue next) {
-    return (next == null && values.isDraft(member))
-        || (Objects.equals(value(member), next) && !values.isDraft(member));
+      @Override
+      public void staged(MemberInputs.Edit edit, Member member, boolean structural) {
+        if (edit.text() != null || edit.kit() != null)
+          setup.accepted(MemberInputs.fieldName(edit.address()));
+        stageChange(member, edit.value(), structural, edit.address());
+      }
+
+      @Override
+      public void accepted(EditSubmissions.Accepted accepted) {
+        applyChange(accepted);
+      }
+
+      @Override
+      public void settled(MemberInputs.Edit edit, boolean applied) {
+        if (inheritedRequest != null && !inheritedRequest.keepAfter(edit, applied))
+          inheritedRequest = null;
+      }
+
+      @Override
+      public void refused(String message) {
+        guidance.show(message);
+      }
+    };
   }
 
   private void stageChange(Member m, MemberValue next, boolean structural, ShapeId address) {
@@ -2112,75 +2055,25 @@ public final class MemberForm extends StudioPanel {
     setup.updateActions();
   }
 
-  private void finishChange(
-      Member m,
-      MemberInputs.Edit edit,
-      boolean structural,
-      SubmittedInput input,
-      boolean current,
-      Submission result) {
-    write.end();
-    var address = edit.address();
-    var kit = edit.kit();
-    var next = edit.value();
-    var currentNumber = input == null ? null : input.number();
-    if (currentNumber != null) currentNumber.setPending(false);
-    MemberInputs.pending(kit, false);
-    if (edit.unchecked() && result.applied()) uncheckedLevel.run();
-    if (inheritedRequest != null && !inheritedRequest.keepAfter(edit, result.applied()))
-      inheritedRequest = null;
-    if (disposed) return;
-    if (!result.applied()) {
-      refuseChange(address, input, kit, currentNumber, current, result);
-      return;
-    }
-    if (currentNumber != null) currentNumber.acceptInput();
-    if (kit instanceof ReferenceList references
-        && references.getClientProperty("studio.acceptReference") instanceof Runnable accept)
-      accept.run();
-    applyChange(m, address, next, structural, input);
-    if (submittedInput == input) submittedInput = null;
-  }
-
-  private void applyChange(
-      Member m, ShapeId address, MemberValue next, boolean structural, SubmittedInput input) {
+  private void applyChange(EditSubmissions.Accepted accepted) {
+    var m = accepted.member();
+    var next = accepted.value();
     // The existing controls are bound to the values before this save is applied.
-    var focus = structural ? captureStructuralFocus() : null;
+    var focus = accepted.structural() ? captureStructuralFocus() : null;
     boolean removedPoints = shortenedPath(m, next);
     expireShortenedListTarget(m, next);
-    // A text save can change the rows while the writer is finishing. Rebind its field through that
-    // render so a later draft and selection survive alongside the now-accepted spelling.
-    if (submittedInput == input
-        && (!structural || input == null || !ValueControl.tracksText(input.field)))
-      submittedInput = null;
-    acceptValue(m, address, next, input);
+    acceptValue(accepted);
     if (focus != null) refreshAfterStructuralChange(m, next, removedPoints, focus);
   }
 
-  private void acceptValue(Member m, ShapeId address, MemberValue next, SubmittedInput input) {
-    if (input != null) ValueControl.accept(input.field, input.text);
-    values.put(m, next);
+  private void acceptValue(EditSubmissions.Accepted accepted) {
+    var m = accepted.member();
+    if (accepted.field() != null) ValueControl.accept(accepted.field(), accepted.text());
+    values.put(m, accepted.value());
     if (values.isDraft(m)) endDraft(SettingDraft.Ending.SAVED);
-    refusals.clear(address);
+    refusals.clear(accepted.address());
     ValueControl.refreshDesignUndo(controls.focus(m.name()));
-    if (input != null && cellBlock(m)) cellControls.blockSaved(input.field);
-  }
-
-  private void refuseChange(
-      ShapeId address,
-      SubmittedInput input,
-      JComponent kit,
-      NumberField currentNumber,
-      boolean current,
-      Submission result) {
-    if (result.inlineError() != null && (input == null || current)) {
-      if (currentNumber != null) currentNumber.setInvalidMessage(result.inlineError());
-      if (kit instanceof DescribedMenu<?> menu) menu.setInvalidMessage(result.inlineError());
-      if (kit instanceof ReferenceList references)
-        references.setInvalidMessage(result.inlineError());
-      refusals.showSubmission(address, result.inlineError(), input == null ? null : input.field);
-      guidance.show(result.inlineError());
-    }
+    if (accepted.field() != null && cellBlock(m)) cellControls.blockSaved(accepted.field());
   }
 
   private boolean shortenedPath(Member member, MemberValue next) {
@@ -2414,7 +2307,7 @@ public final class MemberForm extends StudioPanel {
     if (owner == null || picker != null && picker.isAncestorOf(owner))
       inheritedRequest.focusFrom(owner);
     render();
-    submitEdit(member, edit, true);
+    submissions.submit(member, edit, true);
   }
 
   private boolean canChooseSetting(Member member) {
@@ -2888,7 +2781,7 @@ public final class MemberForm extends StudioPanel {
 
   private void restoreRefusal(ShapeId address, JTextField field, FieldRefusals.RejectedText saved) {
     if (saved == null || !Objects.equals(siteBounds, saved.bounds())) return;
-    var number = numberOf(field);
+    var number = EditSubmissions.numberOf(field);
     if (number != null) {
       // A level's live range runs when its text is restored, using the successor's reachability.
       if ((!saved.submission() && values.levelAt(address) != null)
@@ -2896,12 +2789,5 @@ public final class MemberForm extends StudioPanel {
       number.setInvalidMessage(saved.message());
     }
     refusals.restore(address, field, saved);
-  }
-
-  private static NumberField numberOf(JTextField field) {
-    return field != null
-            && field.getClientProperty("studio.numberField") instanceof NumberField number
-        ? number
-        : null;
   }
 }
