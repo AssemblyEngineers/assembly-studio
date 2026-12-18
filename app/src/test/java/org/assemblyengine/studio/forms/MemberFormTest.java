@@ -751,6 +751,104 @@ class MemberFormTest {
   }
 
   @Test
+  void onlyAnAppliedUncheckedLevelTellsTheHost() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var initial = Optional.of(EarthworkFixture.written(new MemberValue.NumberValue("1/2")));
+      var member = new Member("level", MemberType.NUMBER, true, List.of(), List.of(), initial);
+      var answers = new ArrayList<Consumer<MemberForm.Submission>>();
+      var form =
+          new MemberForm(
+              List.of(member),
+              List.of(),
+              null,
+              (name, value, current, done) -> answers.add(done),
+              id -> fail("No action expected"),
+              ignored -> levelPresentation(),
+              null,
+              levelDrawing(new Contributions.UncheckedLevel("Solve to check the level.")));
+      var unchecked = new AtomicInteger();
+      form.onUncheckedLevel(unchecked::incrementAndGet);
+      try {
+        var level = named(form, "field-level", JTextField.class);
+        level.setText("6/4");
+        level.postActionEvent();
+        assertEquals(1, answers.size());
+        assertEquals(0, unchecked.get(), "Nothing is applied yet");
+        answers.getLast().accept(MemberForm.Submission.APPLIED);
+        assertEquals(1, unchecked.get());
+
+        level = named(form, "field-level", JTextField.class);
+        level.setText("7/4");
+        level.postActionEvent();
+        assertEquals(2, answers.size());
+        answers.getLast().accept(new MemberForm.Submission(false, "The design changed."));
+        assertEquals(1, unchecked.get(), "A refused level was not written");
+      } finally {
+        form.dispose();
+      }
+    });
+  }
+
+  @Test
+  void aRefusalAnsweredInsideTheSubmitLeavesTheFormReadyAndExplains() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var initial = Optional.of(EarthworkFixture.written(new MemberValue.IntegerValue(2)));
+      var member = new Member("depth", MemberType.INTEGER, false, List.of(), List.of(), initial);
+      var sent = new ArrayList<MemberValue>();
+      var form =
+          new MemberForm(
+              List.of(member),
+              List.of(),
+              null,
+              (name, value, current, done) -> {
+                sent.add(value.orElseThrow());
+                done.accept(new MemberForm.Submission(false, "The design changed."));
+              },
+              id -> fail("No action expected"));
+      try {
+        var depth = named(form, "field-depth", JTextField.class);
+        depth.setText("3");
+        depth.postActionEvent();
+        assertEquals(List.of(new MemberValue.IntegerValue(3)), sent);
+        assertTrue(depth.isEditable(), "The answer already arrived, so nothing is pending");
+        var refusal = named(form, "refusal-depth", JTextComponent.class);
+        assertTrue(refusal.isVisible());
+        assertEquals("The design changed.", refusal.getText());
+        assertEquals("3", depth.getText());
+
+        depth.setText("4");
+        depth.postActionEvent();
+        assertEquals(
+            List.of(new MemberValue.IntegerValue(3), new MemberValue.IntegerValue(4)),
+            sent,
+            "The next edit is sent because no write is in flight");
+      } finally {
+        form.dispose();
+      }
+    });
+  }
+
+  private static MemberPresentation levelPresentation() {
+    var empty = Optional.<String>empty();
+    return new MemberPresentation(
+        "Level",
+        empty,
+        empty,
+        empty,
+        Optional.empty(),
+        empty,
+        Optional.empty(),
+        Optional.empty(),
+        List.of(),
+        Map.of(),
+        Optional.of("y"),
+        empty,
+        Optional.empty());
+  }
+
+  @Test
   void fractionalLevelRefreshKeepsExactDraftAndSubmissionChecksAgain() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
