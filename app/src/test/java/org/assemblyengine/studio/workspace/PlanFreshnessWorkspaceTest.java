@@ -55,6 +55,7 @@ import org.assemblyengine.studio.workspace.command.PlanOutOfDate;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.plan.PlanGenerationPanel;
 import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
+import org.assemblyengine.studio.workspace.site.PendingSolves;
 import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
 import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.io.TempDir;
@@ -241,7 +242,7 @@ class PlanFreshnessWorkspaceTest {
     SwingUtilities.invokeAndWait(() -> standIns.catalog.set(catalogs::add));
     runWhenAvailable(view, "edit.redo-workspace-edit");
     var afterRedo = nextCatalog(catalogs);
-    awaitState(() -> !needsSolve(engine), "Redo to restore the solved design", 60);
+    awaitState(() -> solved(engine), "Redo to restore the solved design", 60);
     onEdt(() -> {
       assertChecking(view, plan);
       assertEquals(PlanDesignMatch.CHECKING.note(), view.currentDesignPlan().text());
@@ -294,10 +295,7 @@ class PlanFreshnessWorkspaceTest {
     runWhenAvailable(view, "solve.for-plan");
     runWhenAvailable(view, "proposal.accept");
     awaitState(
-        () ->
-            !needsSolve(engine)
-                && !view.proposals().isOpen()
-                && view.primaryCommand(CommandFlow.PLAN),
+        () -> solved(engine) && !view.proposals().isOpen() && view.primaryCommand(CommandFlow.PLAN),
         "the accepted solve to be ready for planning",
         60);
   }
@@ -327,7 +325,19 @@ class PlanFreshnessWorkspaceTest {
     editor.setText(wider);
   }
 
+  /// Whether the findings and the engine's status both say the design waits for a solve. They
+  /// arrive in separate notifications, and the window reads the status count when there is one, so
+  /// waiting for the findings alone can leave the window on the earlier count.
   private static boolean needsSolve(LanguageServer engine) {
+    return solveFinding(engine) && new PendingSolves(engine).any();
+  }
+
+  /// Whether the findings and the engine's status both say no solve is pending.
+  private static boolean solved(LanguageServer engine) {
+    return !solveFinding(engine) && !new PendingSolves(engine).any();
+  }
+
+  private static boolean solveFinding(LanguageServer engine) {
     return engine.diagnostics().stream().anyMatch(d -> "AE3005".equals(d.code()));
   }
 
