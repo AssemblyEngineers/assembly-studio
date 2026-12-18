@@ -453,7 +453,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   public void designMessage(JComponent message) {
     previewNotices.designMessage(message);
-    refreshNoticeSlot();
   }
 
   /// Shows a stop with the setting it names, framed together; `setting` is null when it names none.
@@ -542,7 +541,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   public void selectionNotice(SelectionNotice notice) {
     previewNotices.selectionOverride(notice);
-    refreshNoticeSlot();
   }
 
   private record SelectionVisibility(
@@ -953,7 +951,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             new PickPresentation());
     picks = new ScenePicks(design, outlines, viewport, slices, elementPicker, this::pickNote);
     navigation = buildNavigation();
-    previewNotices = new PreviewNotices(this, slices, this::dispatchPreviewAction);
+    previewNotices =
+        new PreviewNotices(this, slices, this::dispatchPreviewAction, this::refreshNoticeSlot);
     slices.outlines(outlines, this::toggleOutlines);
     slices.overlays(extensionOverlays);
     terrain = new WorldSlices(source, this::worldSlicePainted, this::worldSliceFailed);
@@ -1639,7 +1638,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   public void editSaveNotice(String message, BooleanSupplier stillCurrent, Runnable retry) {
     previewNotices.editSave(message, stillCurrent, retry);
-    refreshNoticeSlot();
   }
 
   public void clearObsoleteEditRetry() {
@@ -2310,7 +2308,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     selectedWithoutOwnSolve = withoutOwnSolve;
     slices.selectedHasOwnSolve(!withoutOwnSolve);
     previewNotices.solveOwners(owners);
-    refreshNoticeSlot();
   }
 
   /// Takes what the workspace knows of the design's standing, which the preview's sentences are

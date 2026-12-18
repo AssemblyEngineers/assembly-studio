@@ -153,11 +153,20 @@ final class PreviewNotices {
   private final PaneContent solveBar =
       PaneContent.bar(new WrappingNoticeRow(solveText, Ui.row(0, solveAction)));
   private boolean hasSolveOwners;
+  private final Runnable refreshSlot;
 
-  PreviewNotices(JComponent owner, SlicePane slices, BiConsumer<String, Runnable> dispatch) {
+  /// @param refreshSlot lays the footer's slot out again from the whole view's state. The design
+  ///   message, the selection override, the edit's save line and the solve owners run it once they
+  ///   change, so whoever sets one need not.
+  PreviewNotices(
+      JComponent owner,
+      SlicePane slices,
+      BiConsumer<String, Runnable> dispatch,
+      Runnable refreshSlot) {
     this.owner = owner;
     this.slices = slices;
     this.dispatch = dispatch;
+    this.refreshSlot = refreshSlot;
     slot.setOpaque(false);
     slot.setVisible(false);
     FocusReturn.install(slot);
@@ -272,6 +281,7 @@ final class PreviewNotices {
     slices.findingNotice(designFinding);
     address.revalidate();
     address.repaint();
+    refreshSlot.run();
   }
 
   void solveOwners(List<String> owners) {
@@ -279,6 +289,7 @@ final class PreviewNotices {
     solveText.setText(SolveOwnerText.preview(owners));
     solveText.getAccessibleContext().setAccessibleName(solveText.getText());
     solveAction.setText(owners.size() > 1 ? "Go to element…" : "Go to element");
+    refreshSlot.run();
   }
 
   void selection(String name, String message) {
@@ -291,6 +302,7 @@ final class PreviewNotices {
   void selectionOverride(SelectionNotice notice) {
     selectionOverride = notice;
     updateSelectionRow();
+    refreshSlot.run();
   }
 
   /// Says why the selection has no place to show, or clears it with null. It carries no action:
@@ -340,6 +352,7 @@ final class PreviewNotices {
     saveText.setText(message == null ? "" : message);
     saveText.getAccessibleContext().setAccessibleName(message);
     saveRetry.setVisible(retry != null);
+    refreshSlot.run();
   }
 
   void saveCancel(boolean visible) {

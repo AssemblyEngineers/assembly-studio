@@ -408,7 +408,7 @@ class PreviewNoticesTest {
     private final SlicePane slices = new SlicePane(ignored -> {}, ignored -> {});
     private final JPanel readout = new JPanel();
     private final PreviewNotices notices =
-        new PreviewNotices(new JPanel(), slices, (id, fallback) -> fallback.run());
+        new PreviewNotices(new JPanel(), slices, (id, fallback) -> fallback.run(), () -> {});
 
     private void refresh(boolean leads) {
       refresh(
