@@ -146,7 +146,6 @@ public final class CheckpointStore {
   }
 
   private static final String STATE = "state.json";
-  private static final String RECORD = "restore.json";
   private static final Restoration NO_STEPS = new Restoration(List.of(), List.of());
 
   /// The approved version of a path that had no file when it was reviewed.
@@ -158,6 +157,7 @@ public final class CheckpointStore {
   // Replaced only by a test that injects a failing writer into a store a proposal opened.
   private SiteRestore siteRestore;
   private final RestoreScope restoreScope;
+  private final RestoreRecord restoreRecord;
   private final CheckpointRetention retention;
   private final SiteSnapshot snapshots;
   private volatile List<String> storePaths = List.of();
@@ -177,6 +177,7 @@ public final class CheckpointStore {
     this.checkpoints = folder.resolve("checkpoints");
     this.siteRestore = new SiteRestore(site, folder, writes);
     this.restoreScope = new RestoreScope(site, folder);
+    this.restoreRecord = new RestoreRecord(folder);
     this.retention = new CheckpointRetention(checkpoints);
     this.snapshots = new SiteSnapshot(site, checkpoints);
   }
@@ -266,7 +267,7 @@ public final class CheckpointStore {
     var journal = readJournal();
     if (journal != null && journal.publishes(held.after(), state.current().id(), null)) {
       // Letting go settles the stopped Keep. There are no remaining writes to attempt.
-      Files.deleteIfExists(folder.resolve(RECORD));
+      restoreRecord.delete();
       interruptedRestore = null;
     }
     commit(state.current(), null);
@@ -860,8 +861,7 @@ public final class CheckpointStore {
 
   private RestoreJournal readReplayApproval(PendingReplay retry, RestoreAttempt attempt)
       throws PendingReplay {
-    var record = folder.resolve(RECORD);
-    if (Files.notExists(record, LinkOption.NOFOLLOW_LINKS)) return null;
+    if (restoreRecord.absent()) return null;
     try {
       var journal = readJournal();
       if (journal == null) throw new IOException("Studio couldn’t read the pending restore.");
@@ -1159,16 +1159,11 @@ public final class CheckpointStore {
   }
 
   private RestoreJournal readJournal() throws IOException {
-    var record = folder.resolve(RECORD);
-    return Files.isRegularFile(record) ? RestoreJournal.read(record) : null;
+    return restoreRecord.read();
   }
 
   private void requireNoUnfinishedRestore() throws IOException {
-    var record = folder.resolve(RECORD);
-    if (Files.notExists(record, LinkOption.NOFOLLOW_LINKS)) return;
-    var journal = readJournal();
-    if (journal == null || journal.conflict() == null)
-      throw new IOException("An earlier restore is still pending. Nothing changed.");
+    restoreRecord.requireNone();
   }
 
   private Restoration restoreRecorded(Checkpoint from, RestoreJournal journal) throws IOException {
@@ -1178,7 +1173,7 @@ public final class CheckpointStore {
   }
 
   private void recordRestore(RestoreJournal journal) throws IOException {
-    replace(folder.resolve(RECORD), journal.text());
+    restoreRecord.record(journal);
     pendingHistoryReplay = null;
     interruptedRestore = null;
   }
@@ -1375,21 +1370,14 @@ public final class CheckpointStore {
       this.progress = progress;
     }
 
-    private void requireRecord(RestoreJournal expected) throws IOException {
-      if (!expected.equals(readJournal()))
-        throw new IOException("The pending restore changed before Studio could record progress.");
-    }
-
     private void publish(RestoreJournal expected, RestoreJournal next) throws IOException {
-      requireRecord(expected);
-      if (expected.equals(next)) return;
-      replace(folder.resolve(RECORD), next.text());
-      recorded = next;
+      restoreRecord.replace(expected, next);
+      // Publishing an equal record writes nothing, so what this attempt last wrote stays the same.
+      if (!expected.equals(next)) recorded = next;
     }
 
     private void retire(RestoreJournal expected) throws IOException {
-      requireRecord(expected);
-      Files.delete(folder.resolve(RECORD));
+      restoreRecord.retire(expected);
     }
 
     private void confirm(Checkpoint source, Restoration completed) {
