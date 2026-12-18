@@ -350,7 +350,10 @@ public final class EditorPanel extends ToolWindow
     diagnosticDelivery = openDelivery::post;
     fileQueue = new EditorFileQueue(operations);
     confirmations = new HistoryConfirmations(site.root(), fileQueue, this::historySavedText, this);
-    fileOperations = new EditorFileOperations(this, fileQueue, languageServer);
+    var shown = new FileOperationTabs();
+    fileOperations =
+        new EditorFileOperations(
+            fileQueue, languageServer, operations, openFiles, disk, shown, shown);
     elementRename =
         new EditorElementRename(
             site.root(),
@@ -2023,7 +2026,7 @@ public final class EditorPanel extends ToolWindow
     fileOperations.reloadRestored(files, approved, keepHistory, done);
   }
 
-  void showRestored(Tab tab, boolean keepHistory) {
+  private void showRestored(Tab tab, boolean keepHistory) {
     String prior = tab.buffer.liveText();
     tab.editor.withoutHistory(
         () -> replaceChangedMiddle(tab.editor.area(), prior, tab.buffer.savedText()));
@@ -2342,6 +2345,65 @@ public final class EditorPanel extends ToolWindow
     busy = value;
   }
 
+  /// The editor as saves, reloads and disk following see it.
+  private final class FileOperationTabs
+      implements EditorFileOperations.Display, EditorFileOperations.Gate {
+    @Override
+    public void showReloaded(Tab tab) {
+      EditorPanel.this.showReloaded(tab);
+    }
+
+    @Override
+    public void showRestored(Tab tab, boolean keepHistory) {
+      EditorPanel.this.showRestored(tab, keepHistory);
+    }
+
+    @Override
+    public void showDiscardedReload(Tab tab, ReloadState kept) {
+      EditorPanel.this.showDiscardedReload(tab, kept);
+    }
+
+    @Override
+    public void refresh(Tab tab) {
+      refreshTab(tab);
+    }
+
+    @Override
+    public void remove(Tab tab) {
+      removeTab(tab);
+    }
+
+    @Override
+    public boolean blocked() {
+      return fileOperationBlocked();
+    }
+
+    @Override
+    public void setBusy(boolean value) {
+      busy = value;
+    }
+
+    @Override
+    public boolean closed() {
+      return disposed;
+    }
+
+    @Override
+    public boolean closing() {
+      return disposed || disposeRequested;
+    }
+
+    @Override
+    public long selectionGeneration() {
+      return navigation.generation();
+    }
+
+    @Override
+    public void changed() {
+      stateChanged.run();
+    }
+  }
+
   boolean disposalDeferred() {
     return disposeRequested;
   }
@@ -2352,10 +2414,6 @@ public final class EditorPanel extends ToolWindow
 
   public boolean hasOpenTab(Tab tab) {
     return openFiles.contains(tab);
-  }
-
-  void notifyStateChanged() {
-    stateChanged.run();
   }
 
   public Path formatSite() {
@@ -2406,7 +2464,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   /// Puts the document's newly read text in the tab's editor, keeping the caret where it was.
-  void showReloaded(Tab tab) {
+  private void showReloaded(Tab tab) {
     var area = tab.editor.area();
     String previous = area.getText();
     String reloaded = tab.buffer.savedText();
@@ -3184,7 +3242,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   /// A discarded buffer is one undo step, keeping the earlier history in place.
-  void showDiscardedReload(Tab tab, ReloadState kept) {
+  private void showDiscardedReload(Tab tab, ReloadState kept) {
     tab.editor.withoutHistory(
         () -> replaceChangedMiddle(tab.editor.area(), kept.text(), tab.buffer.savedText()));
     rememberReload(tab, kept, tab.buffer.reloadState());

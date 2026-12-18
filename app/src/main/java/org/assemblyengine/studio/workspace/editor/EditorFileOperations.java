@@ -27,6 +27,7 @@ import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.DiskCheck;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Review;
+import org.assemblyengine.studio.workspace.editor.EditorBuffer.ReloadState;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.FormatRead;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.FormatTab;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.SaveCompletion;
@@ -36,9 +37,53 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
 /// Coordinates local saves and reloads. The worker gets only captured document handles and text.
 /// The event thread decides what a completed operation means for the open buffers.
 final class EditorFileOperations {
-  private final EditorPanel editor;
+  /// How the editor shows what a file operation did to its tabs. Calls are made on the event
+  /// thread.
+  interface Display {
+    /// Puts a tab's newly read saved text in its editor, keeping the caret where it was.
+    void showReloaded(Tab tab);
+
+    /// Puts a tab's restored saved text in its editor, as one step or with its history dropped.
+    void showRestored(Tab tab, boolean keepHistory);
+
+    /// Puts a discarded buffer's reloaded text in its editor as one undo step.
+    void showDiscardedReload(Tab tab, ReloadState kept);
+
+    /// Redraws a tab's banner and marks.
+    void refresh(Tab tab);
+
+    /// Closes a tab without asking.
+    void remove(Tab tab);
+  }
+
+  /// The editor's gate on file operations. Calls are made on the event thread.
+  interface Gate {
+    /// Whether the editor is closed, busy or formatting, so no file operation may start.
+    boolean blocked();
+
+    /// Holds or releases the editor for a file operation.
+    void setBusy(boolean busy);
+
+    /// Whether the editor has closed.
+    boolean closed();
+
+    /// Whether the editor has closed or waits to close once formatting finishes.
+    boolean closing();
+
+    /// The selection generation a reload guard is taken against.
+    long selectionGeneration();
+
+    /// Something a command's availability depends on changed.
+    void changed();
+  }
+
   private final EditorFileQueue queue;
   private final LanguageServer lsp;
+  private final SessionOperations operations;
+  private final OpenFiles openFiles;
+  private final DiskActivity diskActivity;
+  private final Display display;
+  private final Gate gate;
   private Consumer<Runnable> saveDelivery = SwingUtilities::invokeLater;
   private volatile SaveWrite saveWrite = SaveWrite.DISK;
   private Consumer<Runnable> reloadDelivery = SwingUtilities::invokeLater;
@@ -59,10 +104,21 @@ final class EditorFileOperations {
 
   private record DiskWait(SessionOperations operations, Runnable unsubscribe) {}
 
-  EditorFileOperations(EditorPanel editor, EditorFileQueue queue, LanguageServer lsp) {
-    this.editor = editor;
+  EditorFileOperations(
+      EditorFileQueue queue,
+      LanguageServer lsp,
+      SessionOperations operations,
+      OpenFiles openFiles,
+      DiskActivity diskActivity,
+      Display display,
+      Gate gate) {
     this.queue = queue;
     this.lsp = lsp;
+    this.operations = operations;
+    this.openFiles = openFiles;
+    this.diskActivity = diskActivity;
+    this.display = display;
+    this.gate = gate;
   }
 
   void saveDeliveryForTest(Consumer<Runnable> delivery) {
@@ -116,17 +172,17 @@ final class EditorFileOperations {
       Tab tab, SaveConflict approved, Supplier<String> hold, Consumer<SaveOutcome> done) {
     if (tab == null) return;
     var file = tab.editor.file();
-    if (editor.fileOperationBlocked()) {
+    if (gate.blocked()) {
       done.accept(saveNotStarted(file));
       return;
     }
     var snapshot = tab.buffer.captureSave();
-    editor.setFileOperationBusy(true);
+    gate.setBusy(true);
     tab.saving(true);
-    editor.notifyStateChanged();
+    gate.changed();
     // The notification can dispose the editor and shut down its queue before submission.
-    if (editor.formatDisposed()) {
-      editor.setFileOperationBusy(false);
+    if (gate.closed()) {
+      gate.setBusy(false);
       done.accept(saveNotStarted(file));
       return;
     }
@@ -137,10 +193,7 @@ final class EditorFileOperations {
   }
 
   private SaveOutcome saveNotStarted(Path file) {
-    var reason =
-        editor.formatDisposed() || editor.disposalDeferred()
-            ? "This site is closed."
-            : "Wait for the current file operation.";
+    var reason = gate.closing() ? "This site is closed." : "Wait for the current file operation.";
     return new SaveOutcome(file, null, new IOException(reason), null, SaveCompletion.NOT_STARTED);
   }
 
@@ -167,10 +220,10 @@ final class EditorFileOperations {
 
   private void finishSave(
       Tab tab, StudioDocument document, SaveOutcome outcome, Consumer<SaveOutcome> done) {
-    if (editor.formatDisposed()) return;
+    if (gate.closed()) return;
     // A save can publish identical bytes. Request a check before the buffer becomes clean.
-    if (outcome.result() == SaveResult.SAVED) editor.recheckSiteFiles(List.of(outcome.path()));
-    editor.setFileOperationBusy(false);
+    if (outcome.result() == SaveResult.SAVED) diskActivity.recheck(List.of(outcome.path()));
+    gate.setBusy(false);
     tab.saving(false);
     if (outcome.result() == SaveResult.SAVED) {
       tab.buffer.saved(outcome.snapshot());
@@ -178,8 +231,8 @@ final class EditorFileOperations {
     }
     // Save acknowledges the text that reached disk. Typing can continue during the write.
     document.setText(tab.buffer.liveText());
-    editor.refreshTab(tab);
-    editor.notifyStateChanged();
+    display.refresh(tab);
+    gate.changed();
     completeFileOperation(outcome, done);
   }
 
@@ -189,7 +242,7 @@ final class EditorFileOperations {
 
   void saveAll(Predicate<Tab> needsSave, TabRevisions approval, Consumer<SaveOutcome> done) {
     var dirty =
-        editor.openTabs().stream()
+        openFiles.all().stream()
             .filter(tab -> approval == null || approval.containsTab(tab))
             .filter(needsSave)
             .toList();
@@ -200,8 +253,8 @@ final class EditorFileOperations {
         targets,
         outcome -> {
           // Edits outside the captured revisions also prevent close, quit or planning.
-          if (outcome.result() == SaveResult.SAVED
-              && editor.openTabs().stream().anyMatch(needsSave)) done.accept(newerEdits(null));
+          if (outcome.result() == SaveResult.SAVED && openFiles.all().stream().anyMatch(needsSave))
+            done.accept(newerEdits(null));
           else done.accept(outcome);
         });
   }
@@ -227,7 +280,7 @@ final class EditorFileOperations {
     }
     var target = remaining.next();
     var tab = target.tab();
-    if (!editor.hasOpenTab(tab) || !target.approved().getAsBoolean()) {
+    if (!openFiles.contains(tab) || !target.approved().getAsBoolean()) {
       done.accept(newerEdits(tab.editor.file()));
       return;
     }
@@ -255,15 +308,15 @@ final class EditorFileOperations {
       boolean discard,
       Predicate<StudioDocument.ReloadSnapshot> approved,
       Consumer<SaveOutcome> done) {
-    if (tab == null || editor.fileOperationBlocked()) return;
+    if (tab == null || gate.blocked()) return;
     if (!discard && tab.buffer.dirty()) {
       done.accept(new SaveOutcome(tab.editor.file(), SaveResult.CONFLICT, null));
       return;
     }
-    editor.setFileOperationBusy(true);
-    var guard = tab.buffer.guardReload(editor.selectionGeneration());
+    gate.setBusy(true);
+    var guard = tab.buffer.guardReload(gate.selectionGeneration());
     tab.editor.area().setEditable(false);
-    editor.notifyStateChanged();
+    gate.changed();
     queue.read(
         () -> readReload(guard.document(), approved),
         reloadDelivery,
@@ -297,11 +350,11 @@ final class EditorFileOperations {
       EditorBuffer.ReloadGuard guard,
       ReloadRead read,
       Consumer<SaveOutcome> done) {
-    if (editor.formatDisposed()) return;
-    editor.setFileOperationBusy(false);
-    var selected = editor.current();
+    if (gate.closed()) return;
+    gate.setBusy(false);
+    var selected = openFiles.current();
     boolean stale =
-        !guard.appliesTo(selected == null ? null : selected.buffer, editor.selectionGeneration());
+        !guard.appliesTo(selected == null ? null : selected.buffer, gate.selectionGeneration());
     if (read.staged() != null && !stale) {
       publishReload(tab, discard, read.staged());
     } else if (stale && tab.buffer.document() == guard.document()) {
@@ -309,14 +362,14 @@ final class EditorFileOperations {
       guard.document().setText(tab.buffer.liveText());
     }
     tab.editor.area().setEditable(true);
-    editor.refreshTab(tab);
-    editor.notifyStateChanged();
+    display.refresh(tab);
+    gate.changed();
     var result =
         read.error() != null
             ? null
             : stale || read.changedOnDisk() ? SaveResult.CONFLICT : SaveResult.SAVED;
     completeFileOperation(new SaveOutcome(tab.editor.file(), result, read.error()), done);
-    if (read.changedOnDisk()) editor.followDisk();
+    if (read.changedOnDisk()) followDisk(operations);
   }
 
   private void completeFileOperation(SaveOutcome outcome, Consumer<SaveOutcome> done) {
@@ -332,12 +385,12 @@ final class EditorFileOperations {
   private void publishReload(Tab tab, boolean discard, StudioDocument.ReloadSnapshot staged) {
     var kept = discard && tab.buffer.dirty() ? tab.buffer.reloadState() : null;
     tab.buffer.publishReload(staged);
-    if (kept == null) editor.showReloaded(tab);
-    else editor.showDiscardedReload(tab, kept);
+    if (kept == null) display.showReloaded(tab);
+    else display.showDiscardedReload(tab, kept);
   }
 
   List<FormatTab> formatSnapshot() {
-    return editor.openTabs().stream()
+    return openFiles.all().stream()
         .filter(tab -> tab.editor.isDesignFile())
         .map(EditorFileOperations::formatTab)
         .toList();
@@ -372,16 +425,15 @@ final class EditorFileOperations {
     var file = tab.editor.file();
     if (read.error() != null)
       return "Studio couldn’t reload " + file + " after formatting. " + read.error();
-    if (editor.formatDisposed()
-        || editor.disposalDeferred()
-        || !editor.hasOpenTab(tab)
+    if (gate.closing()
+        || !openFiles.contains(tab)
         || !tab.buffer.stillClean(snapshot.generation(), snapshot.text(), snapshot.savedText()))
       return "Studio didn’t reload " + file + " because its editor changed or closed.";
     var document = tab.buffer.document();
     if (!document.adoptReload(snapshot.baseline(), read.staged()))
       return "Studio didn’t reload " + file + " because the editor’s saved version changed.";
     tab.buffer.saved(document.text());
-    editor.showReloaded(tab);
+    display.showReloaded(tab);
     return "Reloaded " + file + ".";
   }
 
@@ -399,7 +451,7 @@ final class EditorFileOperations {
     for (var file : files) byPath.put(Path.of(file.path()), file);
     var changed = new LinkedHashMap<FormatTab, StudioDocument>();
     var deleted = new ArrayList<ProposedDeletion>();
-    for (var tab : List.copyOf(editor.openTabs())) {
+    for (var tab : List.copyOf(openFiles.all())) {
       var path = tab.editor.file();
       var file = byPath.get(path);
       if (file == null) continue;
@@ -428,8 +480,8 @@ final class EditorFileOperations {
         },
         reloadDelivery,
         staged -> {
-          if (editor.formatDisposed()) return;
-          if (!editor.disposalDeferred()) closeAbsentTabs(staged.absent());
+          if (gate.closed()) return;
+          if (!gate.closing()) closeAbsentTabs(staged.absent());
           publishProposedText(staged.changed(), changed, byPath);
           done.run();
         });
@@ -476,14 +528,14 @@ final class EditorFileOperations {
   /// @param deleted the open tabs whose files are gone, as the caller observed them
   /// @param covered whether the caller's approval lets a tab close
   void reconcileDeleted(List<Tab> deleted, Predicate<Tab> covered) {
-    if (editor.formatDisposed()) return;
+    if (gate.closed()) return;
     for (var tab : deleted) {
-      if (!editor.hasOpenTab(tab)) continue;
+      if (!openFiles.contains(tab)) continue;
       if (covered.test(tab)) {
-        editor.removeTab(tab);
+        display.remove(tab);
       } else {
         tab.buffer.removedDuringEdit();
-        editor.refreshTab(tab);
+        display.refresh(tab);
       }
     }
   }
@@ -501,7 +553,7 @@ final class EditorFileOperations {
       boolean keepHistory,
       Consumer<List<String>> done) {
     var targets = new ArrayList<RestoredDocument>();
-    for (var tab : editor.openTabs()) {
+    for (var tab : openFiles.all()) {
       var source = files.written().get(tab.editor.file());
       if (source != null) targets.add(new RestoredDocument(OpenDocument.capture(tab), source));
     }
@@ -541,7 +593,7 @@ final class EditorFileOperations {
       TabRevisions approved,
       boolean keepHistory,
       Consumer<List<String>> done) {
-    if (editor.formatDisposed()) return;
+    if (gate.closed()) return;
     var failures = new ArrayList<String>();
     for (var read : reads) {
       var target = read.target();
@@ -554,11 +606,11 @@ final class EditorFileOperations {
       // Advance the saved version without replacing newer typing or its Undo history.
       boolean replace = approved.includes(tab);
       tab.buffer.publishReload(read.written());
-      if (replace) editor.showRestored(tab, keepHistory);
-      else editor.refreshTab(tab);
+      if (replace) display.showRestored(tab, keepHistory);
+      else display.refresh(tab);
       if (read.later() != null) showDiskChange(tab, read.later());
     }
-    editor.notifyStateChanged();
+    gate.changed();
     done.accept(List.copyOf(failures));
   }
 
@@ -599,13 +651,13 @@ final class EditorFileOperations {
   }
 
   void startFollowingDisk(SessionOperations operations) {
-    if (editor.formatDisposed() || editor.disposalDeferred()) {
+    if (gate.closing()) {
       pendingDisk = null;
       stopWaitingForDisk();
       return;
     }
     if (pendingDisk == null || readingDisk) return;
-    if (editor.fileOperationBlocked()) {
+    if (gate.blocked()) {
       // File operations release availability after publication. Keep one request until then.
       if (diskWait == null)
         diskWait =
@@ -617,7 +669,7 @@ final class EditorFileOperations {
     var request = pendingDisk;
     pendingDisk = null;
     var decisions = new LinkedHashMap<OpenDocument, Long>();
-    for (var tab : editor.openTabs()) {
+    for (var tab : openFiles.all()) {
       decisions.put(OpenDocument.capture(tab), tab.buffer.diskDecisionRevision());
     }
     if (decisions.isEmpty()) {
@@ -660,8 +712,8 @@ final class EditorFileOperations {
       Map<OpenDocument, Long> decisions,
       List<DiskRead> reads) {
     try {
-      if (editor.formatDisposed() || editor.disposalDeferred()) return;
-      if (editor.fileOperationBlocked()) {
+      if (gate.closing()) return;
+      if (gate.blocked()) {
         // The next read must see the bytes after the operation, so discard this staged read.
         rememberDiskRequest(request);
         return;
@@ -675,7 +727,7 @@ final class EditorFileOperations {
   }
 
   private void recheckAfterRefresh(DiskRequest request) {
-    if (request == DiskRequest.REFRESH && !editor.formatDisposed()) lsp.watchedFilesChanged();
+    if (request == DiskRequest.REFRESH && !gate.closed()) lsp.watchedFilesChanged();
   }
 
   /// Reports whether a later disk decision requires another read before the engine refresh.
@@ -694,7 +746,7 @@ final class EditorFileOperations {
       if (read.staged() != null)
         reloaded |= settleDisk(tab, target.document(), read.staged()) == DiskCheck.RELOADED;
     }
-    if (reloaded) editor.notifyStateChanged();
+    if (reloaded) gate.changed();
     return superseded;
   }
 
@@ -703,13 +755,13 @@ final class EditorFileOperations {
   DiskCheck settleDisk(Tab tab, StudioDocument document, StudioDocument.ReloadSnapshot disk) {
     var prior = tab.buffer.conflict();
     var result = observeDisk(tab, document, disk, DiskPolicy.FOLLOW);
-    if (tab.buffer.conflict() != prior) editor.notifyStateChanged();
+    if (tab.buffer.conflict() != prior) gate.changed();
     return result;
   }
 
   private DiskCheck observeDisk(
       Tab tab, StudioDocument document, StudioDocument.ReloadSnapshot disk, DiskPolicy policy) {
-    if (editor.formatDisposed() || !stillOpen(tab, document)) return DiskCheck.SAME;
+    if (gate.closed() || !stillOpen(tab, document)) return DiskCheck.SAME;
     var buffer = tab.buffer;
     var text = disk.text();
     if (document.holds(disk) || buffer.keptOver(text)) {
@@ -721,11 +773,11 @@ final class EditorFileOperations {
       // A clean buffer may have a draft on Redo. An unresolved conflict protects that history.
       if (!dirty && buffer.conflict() == null) {
         buffer.publishReload(disk);
-        editor.showReloaded(tab);
+        display.showReloaded(tab);
         externalReload.accept(tab.editor.file(), text);
         return DiskCheck.RELOADED;
       }
-      if (dirty && editor.diskOwnedElsewhere()) {
+      if (dirty && diskActivity.ownedElsewhere()) {
         buffer.keepOver(text);
         refreshDiskChange(tab, null);
         return DiskCheck.SAME;
@@ -736,16 +788,16 @@ final class EditorFileOperations {
   }
 
   private boolean stillOpen(Tab tab, StudioDocument expected) {
-    return editor.hasOpenTab(tab) && tab.buffer.document() == expected;
+    return openFiles.contains(tab) && tab.buffer.document() == expected;
   }
 
   private void showDiskChange(Tab tab, String disk) {
-    if (refreshDiskChange(tab, disk)) editor.notifyStateChanged();
+    if (refreshDiskChange(tab, disk)) gate.changed();
   }
 
   private boolean refreshDiskChange(Tab tab, String disk) {
     if (!tab.buffer.showDiskChange(disk)) return false;
-    editor.refreshTab(tab);
+    display.refresh(tab);
     return true;
   }
 
