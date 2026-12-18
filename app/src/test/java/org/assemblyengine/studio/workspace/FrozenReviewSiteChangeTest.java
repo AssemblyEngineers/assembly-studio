@@ -455,6 +455,45 @@ class FrozenReviewSiteChangeTest {
     }
   }
 
+  @Test
+  void aCheckThatAnswersAfterTheFormClosedChangesNothingItShows() throws Exception {
+    var panel = reviewed();
+    var check = new AtomicReference<Thread>();
+    var started = new CountDownLatch(1);
+    var finish = new CountDownLatch(1);
+    var before = new AtomicReference<String>();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        WorldChangeTestHooks.inputCheckForTest(
+            panel,
+            frozen -> {
+              check.set(Thread.currentThread());
+              started.countDown();
+              waitFor(finish);
+              return MutationReview.Part.SITE;
+            });
+        panel.siteFilesMayHaveChanged(null);
+      });
+      assertTrue(started.await(10, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(() -> {
+        panel.close();
+        before.set(((JTextComponent) find(panel, "mutationSummary")).getText());
+      });
+      finish.countDown();
+      check.get().join(TimeUnit.SECONDS.toMillis(10));
+      assertFalse(check.get().isAlive());
+      // The answer is queued on the event thread after the check returns; let it run.
+      SwingUtilities.invokeAndWait(() -> {});
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(before.get(), ((JTextComponent) find(panel, "mutationSummary")).getText());
+        assertFalse(ended(panel), "a closed form is not sent back to its inputs");
+      });
+    } finally {
+      finish.countDown();
+      SwingUtilities.invokeAndWait(panel::close);
+    }
+  }
+
   private static void assertActionsBlocked(MutationPanel panel) {
     assertFalse(find(panel, "mutationAcknowledgement").isEnabled());
     assertFalse(find(panel, "mutationSubmit").isEnabled());
