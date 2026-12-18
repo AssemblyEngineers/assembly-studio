@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
@@ -39,8 +40,8 @@ class AgentSiteContextTest {
   }
 
   @Test
-  void theOpenFileIsNamedFromTheSiteAndTheFindingsAreListed() {
-    selection.select("tower");
+  void theOpenFileIsNamedFromTheSiteAndTheFindingsAreListed() throws Exception {
+    SwingUtilities.invokeAndWait(() -> selection.select("tower"));
     file.set(ROOT.resolve("plots/yard.ae"));
     used.set(new CommandFlow.Inputs("snap-1", "reg-1"));
     findings.set(
