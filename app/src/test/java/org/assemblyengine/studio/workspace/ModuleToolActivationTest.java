@@ -33,7 +33,7 @@ class ModuleToolActivationTest {
       awaitState(() -> !ui.panel.loading(), "module worker catalog");
       SwingUtilities.invokeAndWait(() -> {
         var jobs = new AtomicBoolean();
-        ui.panel.externalJobs(jobs::get, () -> {});
+        ui.panel.externalJobs(jobs::get, () -> null, () -> {});
         var registration = register(ui.panel, "fixture.test", "Reshape from module", ACTIVATE);
         assertActivationGuards(ui, worker, registration, members, jobs);
         assertTogglesWorker(ui, worker, registration, members);
@@ -101,7 +101,7 @@ class ModuleToolActivationTest {
     assertEquals(0, worker.count("ae/tool/begin"));
     ui.panel.select(new ElementInspector.MemberSelection(PIECE, members, false));
     externalJob.set(true);
-    assertTrue(registration.unavailableReason().orElseThrow().contains("job"));
+    assertTrue(registration.unavailableReason().orElseThrow().contains("solve"));
     registration.requestActivation();
     assertEquals(0, worker.count("ae/tool/begin"));
     externalJob.set(false);

@@ -383,6 +383,15 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
     return jobs.values().stream().anyMatch(ExtensionJobs::busy);
   }
 
+  /// What the first active module job is doing, such as "Solving grade", or null when none runs.
+  String activeJob() {
+    for (var job : jobs.values()) {
+      var active = job.activeJob();
+      if (active != null) return active;
+    }
+    return null;
+  }
+
   /// Whether a module's solve is held until the design check in flight settles.
   boolean solveWaitingForCheck() {
     return jobs.values().stream().anyMatch(ExtensionJobs::waitingForCheck);

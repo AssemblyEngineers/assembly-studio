@@ -80,8 +80,6 @@ import org.assemblyengine.studio.workspace.site.EngineReadiness;
 
 /// One worker session for toolbar commands, palette commands and the drawing in the view.
 final class ToolPanel {
-  private static final ToolSession.Notice RUNNING_JOB =
-      new ToolSession.Notice("An extension job is running.", null, "tools.cancel-job");
   private static final List<String> RECOVERY_ACTIONS =
       List.of(
           "tools.retry-drawing",
@@ -105,6 +103,9 @@ final class ToolPanel {
   private Runnable changed = () -> {};
   private BooleanSupplier externalJobs = () -> false;
   private BooleanSupplier externalJobWaits = () -> false;
+  private Supplier<String> externalJobName = () -> null;
+  private static final String TOOL_JOB_RUNNING = "A tool job is running.";
+  private static final String CANCEL_SOLVE = "Cancel solve";
   private KeyboardFocusManager escapeFocus;
   private KeyEventDispatcher escapeDrawing;
   private Runnable cancelExternalJobs = () -> {};
@@ -855,10 +856,12 @@ final class ToolPanel {
     drawingOpened = listener;
   }
 
-  void externalJobs(BooleanSupplier running, Runnable cancel) {
+  void externalJobs(BooleanSupplier running, Supplier<String> name, Runnable cancel) {
     externalJobs = running;
+    externalJobName = name;
     cancelExternalJobs = cancel;
     layer.externalJobs(running);
+    layer.externalJobName(name);
     layer.drawingInputChanged();
   }
 
@@ -874,7 +877,20 @@ final class ToolPanel {
   }
 
   private String externalJobReason() {
-    return externalJobWaits.getAsBoolean() ? ToolLayer.SOLVE_WAITS : RUNNING_JOB.text();
+    return externalJobWaits.getAsBoolean()
+        ? ToolLayer.SOLVE_WAITS
+        : ToolLayer.externalJobRunning(externalJobName.get());
+  }
+
+  /// The strip names the running solve, as the Inspector does, and stops it with Cancel solve.
+  private ToolSession.Notice runningJobNotice() {
+    if (!externalJobRunning())
+      return new ToolSession.Notice(TOOL_JOB_RUNNING, null, "tools.cancel-job");
+    return new ToolSession.Notice(
+        ToolLayer.externalJobRunning(externalJobName.get()),
+        null,
+        "tools.cancel-job",
+        CANCEL_SOLVE);
   }
 
   private void registerRecoveryActions() {
@@ -914,7 +930,8 @@ final class ToolPanel {
   }
 
   private ToolSession.Notice externalNotice() {
-    if (externalJobRunning() || session.unavailableReason("cancel-job") == null) return RUNNING_JOB;
+    if (externalJobRunning() || session.unavailableReason("cancel-job") == null)
+      return runningJobNotice();
     if (session.tool() != null || session.hostDraft() != null || session.hasRedrawHeightOffer())
       return null;
     return catalog.problem();

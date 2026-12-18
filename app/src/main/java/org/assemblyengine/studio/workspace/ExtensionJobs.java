@@ -268,6 +268,12 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
     return active != null;
   }
 
+  /// What this module's job is doing, such as "Solving grade", or null when no job is active.
+  String activeJob() {
+    requireEdt();
+    return active == null ? null : active.solving();
+  }
+
   boolean presentationFailed() {
     return presentationFailed;
   }

@@ -1427,7 +1427,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           .layer()
           .terrain(() -> localScene.streamer().map(TileStreamer::meshes).orElseGet(List::of));
     }
-    tools.externalJobs(this::hasExtensionJobs, this::cancelExtensionJobs);
+    tools.externalJobs(
+        this::hasExtensionJobs,
+        () -> extensions == null ? null : extensions.activeJob(),
+        this::cancelExtensionJobs);
     tools.externalJobWaits(() -> siteCommands.solveAvailability().waitingForCheck());
     tools.activeFile(() -> {
       var file = editor.currentFile();

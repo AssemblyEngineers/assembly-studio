@@ -40,6 +40,9 @@ public final class ToolLayer {
   /// Why drawing waits while a module's solve is held for the design check: nothing runs yet.
   public static final String SOLVE_WAITS = "Waiting for the design check before the solve starts.";
 
+  /// The active tool's own worker job, which Cancel tool job stops.
+  private static final String TOOL_JOB_RUNNING = "A tool job is running.";
+
   private final View3dPane pane;
   private final ToolSession session;
   private int focused;
@@ -53,6 +56,7 @@ public final class ToolLayer {
   private boolean moved;
   private BooleanSupplier externalJobs = () -> false;
   private BooleanSupplier externalJobWaits = () -> false;
+  private Supplier<String> externalJobName = () -> null;
   private final Path2D.Double overlayPath = new Path2D.Double();
   private final double[] segment = new double[8];
   private BasicStroke overlayStroke;
@@ -443,8 +447,7 @@ public final class ToolLayer {
   }
 
   private String drawingReason(String id) {
-    if (externalJobs.getAsBoolean())
-      return externalJobWaits.getAsBoolean() ? SOLVE_WAITS : "Wait for the running job.";
+    if (externalJobs.getAsBoolean()) return externalJobReason();
     return switch (id) {
       case "tools.commit" -> finishRefusal();
       case "tools.draw-remove" -> session.backReason();
@@ -555,6 +558,23 @@ public final class ToolLayer {
     externalJobs = running;
   }
 
+  /// What the module job that blocks drawing is doing, such as "Solving grade", or null.
+  public void externalJobName(Supplier<String> name) {
+    externalJobName = Objects.requireNonNull(name);
+  }
+
+  /// Module jobs are solves, so drawing says so in the words the Inspector uses for the same job,
+  /// and names the element when Studio knows it.
+  public static String externalJobRunning(String activeJob) {
+    return activeJob == null ? "A solve is running." : activeJob + "…";
+  }
+
+  private String externalJobReason() {
+    return externalJobWaits.getAsBoolean()
+        ? SOLVE_WAITS
+        : externalJobRunning(externalJobName.get());
+  }
+
   /// A module job held before it starts. Drawing still waits for it, and says why.
   public void externalJobWaits(BooleanSupplier waiting) {
     externalJobWaits = waiting;
@@ -599,9 +619,8 @@ public final class ToolLayer {
 
   String accessibleHandleUnavailableReason(int index) {
     if (accessibleHandleIndex(index) < 0) return "This handle is not visible in the current view.";
-    if (session.jobPending()) return "An extension job is running.";
-    if (externalJobs.getAsBoolean())
-      return externalJobWaits.getAsBoolean() ? SOLVE_WAITS : "An extension job is running.";
+    if (session.jobPending()) return TOOL_JOB_RUNNING;
+    if (externalJobs.getAsBoolean()) return externalJobReason();
     if (session.busy()) return "Wait for the tool operation to finish.";
     if (dragging >= 0 && dragging != index) return "Finish or cancel the current drag first.";
     return null;
@@ -628,9 +647,8 @@ public final class ToolLayer {
 
   public String unavailableReason(String id) {
     if (!active()) return "Start a tool first.";
-    if (session.jobPending()) return "An extension job is running.";
-    if (externalJobs.getAsBoolean())
-      return externalJobWaits.getAsBoolean() ? SOLVE_WAITS : "An extension job is running.";
+    if (session.jobPending()) return TOOL_JOB_RUNNING;
+    if (externalJobs.getAsBoolean()) return externalJobReason();
     if (pane.mode() != ViewMode.SCENE || !pane.isFocusOwner()) return "Focus a tool grip in 3D.";
     if (session.busy()) return "Wait for the tool operation to finish.";
     if (dragging >= 0 && !id.equals("handles.cancel"))

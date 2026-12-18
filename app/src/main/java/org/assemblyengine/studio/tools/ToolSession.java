@@ -46,7 +46,13 @@ public final class ToolSession implements AutoCloseable {
 
   private static final long BOX_ABOVE_GROUND = 8;
 
-  public record Notice(String text, String details, String actionId) {}
+  /// `actionLabel` names the action where its registry name would describe a different job, as when
+  /// Cancel tool job stops a module's solve. Null uses the strip's usual label.
+  public record Notice(String text, String details, String actionId, String actionLabel) {
+    public Notice(String text, String details, String actionId) {
+      this(text, details, actionId, null);
+    }
+  }
 
   public interface Host {
     /// Resolves the original drawing's element in the current binding, or returns null while it has
@@ -1106,7 +1112,7 @@ public final class ToolSession implements AutoCloseable {
     requireEdt();
     if (closed) return "This tool is closed.";
     if (operation.equals("cancel-job")) return solverJob.cancelUnavailableReason();
-    if (solverJob.pending()) return "Wait for the extension job to finish.";
+    if (solverJob.pending()) return "Wait for the tool job to finish.";
     return switch (operation) {
       case "begin", "scratch", "job" ->
           phase == Phase.IDLE ? null : "Finish or cancel the current edit first.";

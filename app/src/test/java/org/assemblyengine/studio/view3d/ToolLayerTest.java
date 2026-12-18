@@ -111,7 +111,7 @@ class ToolLayerTest {
         session.begin(tool, Target.of("piece.ae", new WorkspaceEdit.Position(0, 0)));
         var externalJob = new AtomicBoolean(true);
         layer.externalJobs(externalJob::get);
-        assertTrue(layer.unavailableReason("handles.right").contains("job"));
+        assertEquals("A solve is running.", layer.unavailableReason("handles.right"));
         key(focus, pane, KeyEvent.VK_RIGHT, 0);
         assertEquals(new Point(2000, 4000, 4000), session.handles().getFirst().position());
       } finally {

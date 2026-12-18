@@ -55,7 +55,7 @@ class SolveAndCheckpointReviewLiveTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
   private static final String SOLVE = "extension.earthworks.action.solve";
   private static final String CANCEL_SOLVE = "solve.cancel";
-  private static final String RUNNING_JOB = "An extension job is running.";
+  private static final String RUNNING_JOB = "Solving grade…";
   private static final String CANCEL_TOOL_JOB = "tools.cancel-job";
   @TempDir Path temporary;
   private WorkspaceView view;

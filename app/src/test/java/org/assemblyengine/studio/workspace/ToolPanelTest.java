@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
@@ -425,8 +426,26 @@ class ToolPanelTest {
     assertFalse(panel.ownsActiveTool("fixture.test", "reshape"));
     var job = new AtomicBoolean(true);
     var cancelled = new AtomicBoolean();
-    panel.externalJobs(job::get, () -> cancelled.set(true));
-    assertTrue(actions.unavailableReason(start).contains("job"));
+    var running = new AtomicReference<>("Solving piece");
+    panel.externalJobs(job::get, running::get, () -> cancelled.set(true));
+    // The strip and the reasons name the solve as the Inspector does, not as a tool job.
+    assertEquals("Solving piece…", actions.unavailableReason(start));
+    assertEquals(
+        List.of("Cancel solve"),
+        descendants(ui.view).stream()
+            .filter(AbstractButton.class::isInstance)
+            .map(AbstractButton.class::cast)
+            .filter(Component::isVisible)
+            .filter(button -> "tools.cancel-job".equals(button.getActionCommand()))
+            .map(AbstractButton::getText)
+            .toList());
+    assertTrue(
+        descendants(ui.view).stream()
+            .filter(DrawingPrompt.class::isInstance)
+            .map(prompt -> prompt.getAccessibleContext().getAccessibleName())
+            .anyMatch(name -> name != null && name.contains("Solving piece…")));
+    running.set(null);
+    assertEquals("A solve is running.", actions.unavailableReason(start));
     assertNull(panel.unavailableReason("tools.cancel-job"));
     panel.run("tools.cancel-job");
     assertTrue(cancelled.get());

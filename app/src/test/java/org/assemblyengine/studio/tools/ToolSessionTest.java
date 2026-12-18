@@ -1243,7 +1243,7 @@ class ToolSessionTest {
       assertEquals("No tool job is running.", session.unavailableReason("cancel-job"));
       session.runJob(SOLVER, JOB_TARGET);
       assertTrue(session.busy());
-      assertEquals("Wait for the extension job to finish.", session.unavailableReason("begin"));
+      assertEquals("Wait for the tool job to finish.", session.unavailableReason("begin"));
       for (String operation :
           List.of("scratch", "move", "insert", "remove", "commit", "cancel", "job"))
         assertNotNull(session.unavailableReason(operation));

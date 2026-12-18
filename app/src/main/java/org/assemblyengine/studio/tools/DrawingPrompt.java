@@ -507,6 +507,11 @@ public final class DrawingPrompt extends StudioPanel {
     externalNotice = next;
   }
 
+  private static String noticeLabel(ToolSession.Notice notice) {
+    if (notice == null) return null;
+    return notice.actionLabel() != null ? notice.actionLabel() : noticeLabel(notice.actionId());
+  }
+
   private static String noticeLabel(String action) {
     return switch (action == null ? "" : action) {
       case "tools.retry-drawing", "tools.retry-list" -> "Retry";
@@ -520,7 +525,7 @@ public final class DrawingPrompt extends StudioPanel {
 
   private void noticeControls(ToolSession session, ToolSession.Notice notice) {
     String action = notice == null ? null : notice.actionId();
-    String label = noticeLabel(action);
+    String label = noticeLabel(notice);
     String reason = label == null || refusal == null ? null : refusal.apply(action);
     nextStep.setVisible(label != null && reason == null);
     if (nextStep.isVisible()) {
