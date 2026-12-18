@@ -658,6 +658,10 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
       listeners.add(listener);
     }
 
+    public void removeChangeListener(Runnable listener) {
+      listeners.remove(listener);
+    }
+
     RenderThread.Sink attachFrameSink(Consumer<RenderThread.Frame> recycle) {
       return frameMailbox.attach(recycle);
     }

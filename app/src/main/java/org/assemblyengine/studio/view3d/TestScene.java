@@ -68,6 +68,11 @@ public final class TestScene implements SceneSource {
     listeners.add(listener);
   }
 
+  @Override
+  public void removeChangeListener(Runnable listener) {
+    listeners.remove(listener);
+  }
+
   /// The voxels of one tile, turned into the quads of their exposed faces.
   private static final class Tile {
     private final int originX;

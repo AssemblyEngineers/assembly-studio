@@ -723,6 +723,11 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     listeners.add(listener);
   }
 
+  @Override
+  public void removeChangeListener(Runnable listener) {
+    listeners.remove(listener);
+  }
+
   /// Calls `listener` with the reason a request or a tile failed. The tile is asked for again the
   /// next time it comes into view.
   public void onFailure(Consumer<Throwable> listener) {

@@ -126,4 +126,9 @@ public final class LayeredScene implements SceneSource, AutoCloseable {
   public void onChange(Runnable listener) {
     listeners.add(listener);
   }
+
+  @Override
+  public void removeChangeListener(Runnable listener) {
+    listeners.remove(listener);
+  }
 }

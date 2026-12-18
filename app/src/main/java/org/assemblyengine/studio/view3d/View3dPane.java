@@ -118,6 +118,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private static final String RENDER_CARD = "render";
 
   private final SceneSource source;
+  // The one instance given to the source, so close can take it back.
+  private final Runnable sourceChanged = this::sceneSourceChanged;
   private final Consumer<String> status;
   private final FrameMailbox frameMailbox = new FrameMailbox(this::presentLatestFrame, this::fail);
   private final DisplayedFrame displayed = new DisplayedFrame();
@@ -1026,7 +1028,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     getAccessibleContext().setAccessibleName("3D view");
     outlines.groundPaths(groundPaths);
     groundPaths.connect(source, this::groundPathsChanged, this::refreshNoticeSlot);
-    source.onChange(this::sceneSourceChanged);
+    source.onChange(sourceChanged);
   }
 
   private StudioPanel buildSceneCard() {
@@ -1328,6 +1330,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (closed) return;
     closed = true;
     frameMailbox.close(null);
+    // A notice already on its way from the publishing thread still finds the pane closed.
+    source.removeChangeListener(sourceChanged);
     groundPaths.close();
     newElementsNotice.close();
     framing.cancelWait();

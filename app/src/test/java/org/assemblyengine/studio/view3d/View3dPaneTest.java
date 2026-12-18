@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -644,6 +645,44 @@ public class View3dPaneTest {
       } finally {
         pane.close();
       }
+    });
+  }
+
+  /// The scene can outlive the pane, so closing the pane takes back the listener it gave the scene.
+  /// Other parts of the pane may still listen.
+  @Test
+  void closingThePaneStopsListeningToItsScene() throws Exception {
+    var listeners = new CopyOnWriteArrayList<Runnable>();
+    var scene =
+        new SceneSource() {
+          @Override
+          public TextureAtlas atlas() {
+            return null;
+          }
+
+          @Override
+          public List<TileMesh> meshes() {
+            return List.of();
+          }
+
+          @Override
+          public void onChange(Runnable listener) {
+            listeners.add(listener);
+          }
+
+          @Override
+          public void removeChangeListener(Runnable listener) {
+            listeners.remove(listener);
+          }
+        };
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new View3dPane(scene, ignored -> {});
+      var subscribed = List.copyOf(listeners);
+      assertFalse(subscribed.isEmpty(), "the pane listens to its scene");
+      pane.close();
+      assertEquals(subscribed.size() - 1, listeners.size(), "close takes back the pane's listener");
+      for (var listener : listeners) assertTrue(subscribed.contains(listener));
     });
   }
 

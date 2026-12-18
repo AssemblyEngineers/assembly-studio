@@ -64,4 +64,9 @@ public interface SceneSource {
 
   /// Registers a listener for scene updates. It can run on the event thread or a background thread.
   void onChange(Runnable listener);
+
+  /// Stops calling `listener`, the same instance given to [#onChange]. A call already under way on
+  /// another thread may still finish, so a listener that must not run after its owner closes keeps
+  /// its own guard. A source that keeps no listeners has none to remove.
+  default void removeChangeListener(Runnable listener) {}
 }

@@ -261,4 +261,9 @@ public final class RecordedScene implements SceneSource, AutoCloseable {
     // A view that subscribes after the tiles came in would otherwise never hear of them.
     if (loaded.isDone() && !loaded.isCompletedExceptionally()) Thread.startVirtualThread(listener);
   }
+
+  @Override
+  public void removeChangeListener(Runnable listener) {
+    listeners.remove(listener);
+  }
 }
