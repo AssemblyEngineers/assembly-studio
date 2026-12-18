@@ -40,6 +40,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -151,7 +152,7 @@ class CompareAvailabilityTest {
     await(
         () -> left.getItemCount() == 2 && left.getSelectedItem() == null,
         "the removed plan to leave its choice");
-    assertNotNull(edt(() -> view.unavailableReason(PlanComparisonBrowser.SWAP)));
+    assertNotNull(edt(() -> view.unavailableReason(PlanTestHooks.COMPARE_SWAP)));
   }
 
   @Test

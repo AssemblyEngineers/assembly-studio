@@ -17,6 +17,11 @@ import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.editor.DesignDocuments;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.engine.SiteInputs;
+import org.assemblyengine.studio.workspace.plan.FinishedPlans;
+import org.assemblyengine.studio.workspace.plan.PlanForm;
+import org.assemblyengine.studio.workspace.plan.PlanGenerationPanel;
+import org.assemblyengine.studio.workspace.plan.PlanSource;
+import org.assemblyengine.studio.workspace.plan.PlanStanding;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.PendingSolves;
 

@@ -45,6 +45,8 @@ import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.plan.PlanSource;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -228,10 +230,10 @@ class WorkspaceFlowTest {
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       awaitNext(view, "workspacePlanAgain");
-      await(() -> !view.planPane().planLead().sentence().isEmpty());
+      await(() -> !PlanTestHooks.planLead(view.planPane()).sentence().isEmpty());
       SwingUtilities.invokeAndWait(() -> {
-        var lead = view.planPane().planLead();
-        assertTrue(lead.isVisible());
+        var lead = PlanTestHooks.planLead(view.planPane());
+        assertTrue(lead.component().isVisible());
         assertEquals(view.currentDesignPlan().text(), lead.sentence());
         assertEquals("Apply asks for a server. None is chosen for this site.", lead.destination());
         assertEquals("Create plan…", lead.step().getText());
@@ -345,8 +347,8 @@ class WorkspaceFlowTest {
       SwingUtilities.invokeAndWait(() -> {
         var step = button(view, "workspacePlanAgain");
         assertTrue(step.isVisible());
-        assertEquals(PlanSource.FIX_DESIGN_ERRORS, step.getToolTipText());
-        assertEquals(PlanSource.FIX_DESIGN_ERRORS, view.unavailableReason("plan.again"));
+        assertEquals(PlanTestHooks.FIX_DESIGN_ERRORS, step.getToolTipText());
+        assertEquals(PlanTestHooks.FIX_DESIGN_ERRORS, view.unavailableReason("plan.again"));
         assertEquals(1, visibleSteps(view), "nothing else takes its place");
       });
       diagnostics.set(List.of());
@@ -429,8 +431,8 @@ class WorkspaceFlowTest {
         // The compile process exits: no check runs, and waiting would not start one.
         server.request("test/compile-stopped", Map.of()).get(3, TimeUnit.SECONDS);
         await(() ->
-            PlanSource.CHECK_STOPPED_RETRY.equals(view.unavailableReason("plan.again"))
-                && PlanSource.CHECK_STOPPED_RETRY.equals(
+            PlanTestHooks.CHECK_STOPPED_RETRY.equals(view.unavailableReason("plan.again"))
+                && PlanTestHooks.CHECK_STOPPED_RETRY.equals(
                     button(view, "workspacePlanAgain").getToolTipText()));
         assertTrue(server.holdingBackErrors(), "the typed-over error is still held");
       } finally {

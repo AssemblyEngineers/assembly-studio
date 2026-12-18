@@ -38,6 +38,7 @@ import org.assemblyengine.studio.workspace.command.CommandFixture;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.FileBrowser;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -128,20 +129,21 @@ class SceneArchiveIntegrationTest {
     }
   }
 
-  private static RenderAllPanel renderForm(WorkspaceView view, Path root, Path replacement) {
+  private static LocalCommandPanel renderForm(WorkspaceView view, Path root, Path replacement) {
     var manifest = new PlanInspection.Manifest(PLAN, false, 1, null, List.of("iso", "top"));
     var panel =
-        new RenderAllPanel(
+        PlanTestHooks.renderAllPanel(
             root,
             () -> {},
             (site, plan) ->
                 new PlanInspection.Result(PlanInspection.Status.UNVERIFIED, "Test plan", manifest),
             commands -> fail("Changing the archive must not start a render"));
-    panel.shareArchiveChoice(view.localScene().archiveChoices());
+    PlanTestHooks.shareArchiveChoice(panel, view.localScene().archiveChoices());
     LocalCommandPanel.withEngine(panel, view.engines());
     LocalCommandPanel.withDefaults(
         panel, new CommandFixture(root).plans(List.of(PLAN), PLAN).build());
-    panel.archiveBrowser(
+    PlanTestHooks.archiveBrowser(
+        panel,
         new FileBrowser() {
           public Optional<Path> folder(Component parent, String title, String result, Path start) {
             return fail("Render chooses an archive file");
@@ -155,12 +157,15 @@ class SceneArchiveIntegrationTest {
     return panel;
   }
 
-  private static void assertReviewedArchive(RenderAllPanel panel, Path archive) throws Exception {
+  private static void assertReviewedArchive(LocalCommandPanel panel, Path archive)
+      throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(Buttons.acts(button(panel, "renderAllRun")));
       assertEquals(
           List.of(archive.toString(), archive.toString()),
-          panel.invocations().stream().map(invocation -> invocation.arguments().get(4)).toList());
+          PlanTestHooks.invocations(panel).stream()
+              .map(invocation -> invocation.arguments().get(4))
+              .toList());
     });
   }
 

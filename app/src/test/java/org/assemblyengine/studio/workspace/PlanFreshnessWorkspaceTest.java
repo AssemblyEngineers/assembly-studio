@@ -53,6 +53,8 @@ import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
 import org.assemblyengine.studio.workspace.command.PlanOutOfDate;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.plan.PlanGenerationPanel;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
 import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.io.TempDir;
@@ -82,7 +84,7 @@ class PlanFreshnessWorkspaceTest {
       openGrade(view, engine, fixture);
       SwingUtilities.invokeAndWait(() ->
           view.configurePlanPanel(path -> {
-            var panel = new PlanGenerationPanel(path, () -> {});
+            var panel = PlanTestHooks.planGenerationPanel(path, () -> {});
             forms.add(panel);
             return panel;
           }));
@@ -105,7 +107,7 @@ class PlanFreshnessWorkspaceTest {
         runWhenAvailable(view, "plan.repeat");
       } else {
         onEdt(() -> {
-          assertEquals(PlanFreshness.PLAN_IS_CURRENT, view.unavailableReason("plan.repeat"));
+          assertEquals(PlanTestHooks.PLAN_IS_CURRENT, view.unavailableReason("plan.repeat"));
           widenGrade(view);
           assertTrue(view.editorPanel().hasUnsavedDesignFiles());
           view.run("plan.repeat");
@@ -347,7 +349,8 @@ class PlanFreshnessWorkspaceTest {
 
   private static String createPlan(WorkspaceView view, Path site) throws Exception {
     var defaults = openForm(view, CommandForm.PLAN, CommandFlow.PLAN, null);
-    var panel = onEdt(() -> prepare(new PlanGenerationPanel(site, () -> {}), view, defaults));
+    var panel =
+        onEdt(() -> prepare(PlanTestHooks.planGenerationPanel(site, () -> {}), view, defaults));
     try {
       SwingUtilities.invokeAndWait(() -> field(panel, "planGenerationStage").setText("5"));
       startForm(panel, "planGenerationRun");
@@ -371,7 +374,7 @@ class PlanFreshnessWorkspaceTest {
                     "app/src/test/resources/org/assemblyengine/studio/view3d/scene-tiles/assets.zip");
     var panel =
         onEdt(() -> {
-          var render = prepare(new RenderAllPanel(site, () -> {}), view, defaults);
+          var render = prepare(PlanTestHooks.renderAllPanel(site, () -> {}), view, defaults);
           field(render, "renderAllAssets").setText(assets.toString());
           ((JButton) named(render, "renderAllLoad")).doClick(0);
           return render;

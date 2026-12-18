@@ -13,6 +13,8 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
+import org.assemblyengine.studio.workspace.plan.PlanFreshness;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -81,7 +83,8 @@ class OlderPlanDesignTest {
             Instant.parse("2026-12-10T20:36:00Z").toEpochMilli());
     // The older plan's manifest is newer than the design file, and still of another design.
     var evidence = freshness(designs, confirmed);
-    assertEquals(PlanDesignMatch.CHANGED.note(), evidence.compare(OLDER, false).sentence());
+    assertEquals(
+        PlanDesignMatch.CHANGED.note(), PlanTestHooks.compare(evidence, OLDER, false).sentence());
   }
 
   @Test
@@ -115,7 +118,8 @@ class OlderPlanDesignTest {
     Files.setLastModifiedTime(data, FileTime.from(before));
     var changed = freshness(designs, confirmed);
     assertEquals(PlanDesignMatch.CHANGED, changed.facts().design(NEWEST));
-    assertEquals(PlanDesignMatch.CHANGED.note(), changed.compare(NEWEST, false).sentence());
+    assertEquals(
+        PlanDesignMatch.CHANGED.note(), PlanTestHooks.compare(changed, NEWEST, false).sentence());
 
     Files.writeString(data, "{}");
     Files.setLastModifiedTime(data, FileTime.from(newer.plusSeconds(60)));
@@ -123,6 +127,8 @@ class OlderPlanDesignTest {
     var evidence = freshness(designs, confirmed);
     assertEquals(PlanDesignMatch.CONFIRMED, evidence.facts().design(NEWEST));
     assertEquals(PlanDesignMatch.NEWER_FILES, evidence.facts().design(OLDER));
-    assertEquals(evidence.designNote(OLDER, false), evidence.compare(OLDER, false).sentence());
+    assertEquals(
+        PlanTestHooks.designNote(evidence, OLDER, false),
+        PlanTestHooks.compare(evidence, OLDER, false).sentence());
   }
 }

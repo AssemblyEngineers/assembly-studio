@@ -22,6 +22,8 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.workspace.command.CommandFixture;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.assemblyengine.studio.workspace.worldchange.RecoveryPanel;
 import org.junit.jupiter.api.AfterEach;
@@ -76,9 +78,9 @@ class CommandWindowTest {
       check(FIRST);
       check(SECOND);
     });
-    awaitState(() -> showing(CheckEvidencePanel.class), "the Check receipt form");
+    awaitState(() -> showing(PlanTestHooks.checkEvidencePanelClass()), "the Check receipt form");
     var dialog = onEdt(() -> onlyDialog());
-    var panel = onEdt(() -> (CheckEvidencePanel) dialog.getContentPane());
+    var panel = onEdt(() -> (LocalCommandPanel) dialog.getContentPane());
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(SECOND, CommandTestHooks.selectedTarget(panel));
       check(FIRST);
@@ -108,7 +110,8 @@ class CommandWindowTest {
     awaitState(
         () -> workspace.statusBar().message().startsWith("The receipt file is not valid."),
         "the refusal for a noncanonical receipt");
-    SwingUtilities.invokeAndWait(() -> assertFalse(showing(CheckEvidencePanel.class)));
+    SwingUtilities.invokeAndWait(
+        () -> assertFalse(showing(PlanTestHooks.checkEvidencePanelClass())));
   }
 
   @Test

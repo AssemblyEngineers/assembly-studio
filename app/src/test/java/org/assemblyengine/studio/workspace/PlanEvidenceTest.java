@@ -16,6 +16,8 @@ import org.assemblyengine.studio.workspace.command.PlanEvidence;
 import org.assemblyengine.studio.workspace.command.PlanEvidence.Findings;
 import org.assemblyengine.studio.workspace.command.PlanEvidence.Recovery;
 import org.assemblyengine.studio.workspace.command.PlanHistory.World;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
+import org.assemblyengine.studio.workspace.plan.PlanUse;
 import org.junit.jupiter.api.Test;
 
 class PlanEvidenceTest {
@@ -124,7 +126,7 @@ class PlanEvidenceTest {
     var pending = new PlanUse(PLAN, null, true);
     assertTrue(pending.waitingForRead());
     assertFalse(pending.omitRender());
-    assertEquals(PlanUse.PLAN_NEEDS_ATTENTION, pending.applyPreflight(null, catalog));
+    assertEquals(PlanTestHooks.PLAN_NEEDS_ATTENTION, pending.applyPreflight(null, catalog));
     assertEquals("Engine unavailable", pending.applyPreflight("Engine unavailable", catalog));
 
     var inspected = PlanEvidence.inspect(noCells(false, true));

@@ -64,8 +64,9 @@ class InterfaceGuardTest {
               "workspace/annotations/AnnotationsPanel.java",
               List.of("PaneContent", "ListRows", "EmptyState", "Buttons")),
           Map.entry(
-              "workspace/PlanPane.java", List.of("PaneContent", "Tabs", "EmptyState", "Buttons")),
-          Map.entry("workspace/ReceiptSummary.java", List.of("PaneContent", "Buttons")),
+              "workspace/plan/PlanPane.java",
+              List.of("PaneContent", "Tabs", "EmptyState", "Buttons")),
+          Map.entry("workspace/plan/ReceiptSummary.java", List.of("PaneContent", "Buttons")),
           Map.entry(
               "workspace/editor/EditorPanel.java", List.of("PaneContent", "EmptyState", "Tabs")),
           Map.entry("workspace/editor/FileTabs.java", List.of("Tabs")),

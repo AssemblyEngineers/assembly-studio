@@ -6,6 +6,7 @@ import java.util.function.Supplier;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.plan.FormSlots;
 
 /// Says why a site can't close while a command holds it, and offers the way to that command.
 ///

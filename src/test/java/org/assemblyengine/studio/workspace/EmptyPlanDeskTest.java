@@ -57,6 +57,8 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.PlanEvidence;
+import org.assemblyengine.studio.workspace.plan.PlanGenerationPanel;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -260,8 +262,8 @@ class EmptyPlanDeskTest {
     edt(() -> {
       var records = rows(view);
       for (int index = 0; index < records.getModel().getSize(); index++) {
-        var row = (PlanList.Row) records.getModel().getElementAt(index);
-        if (row.id().equals(id)) {
+        var row = PlanTestHooks.rowId(records.getModel().getElementAt(index));
+        if (row.equals(id)) {
           records.setSelectedIndex(index);
           return;
         }
@@ -292,7 +294,7 @@ class EmptyPlanDeskTest {
       button.doClick(0);
       assertEquals(0, pressed.get(), name);
     }
-    assertTrue(selectedRowDescription(rows(view)).contains(PlanList.IN_WORLD));
+    assertTrue(selectedRowDescription(rows(view)).contains(PlanTestHooks.IN_WORLD));
     assertNoToolbarCellActions(view);
   }
 
@@ -476,11 +478,11 @@ class EmptyPlanDeskTest {
                   });
     }
 
-    void createPlan(WorkspaceView view, PlanGenerationPanel.Run worker) throws Exception {
+    void createPlan(WorkspaceView view, PlanTestHooks.GenerationRun worker) throws Exception {
       var exported = new LinkedBlockingQueue<PlanGenerationPanel>();
       edt(() -> {
         view.configurePlanPanel(path -> {
-          var panel = new PlanGenerationPanel(path, () -> worker, () -> {});
+          var panel = PlanTestHooks.planGenerationPanel(path, () -> worker, () -> {});
           exported.add(panel);
           return panel;
         });
@@ -501,8 +503,8 @@ class EmptyPlanDeskTest {
       }
     }
 
-    PlanGenerationPanel.Run publish(SavedPlan plan, List<Map<String, Object>> findings) {
-      return new PlanGenerationPanel.Run() {
+    PlanTestHooks.GenerationRun publish(SavedPlan plan, List<Map<String, Object>> findings) {
+      return new PlanTestHooks.GenerationRun() {
         @Override
         public CommandReport run(Invocation invocation) {
           try {

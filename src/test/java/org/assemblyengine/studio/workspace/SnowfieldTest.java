@@ -46,6 +46,7 @@ import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.command.ReceiptNotePanel;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -128,7 +129,7 @@ class SnowfieldTest {
 
   private static String assertRemovedPostWrites(Path site, String before, String after)
       throws Exception {
-    var comparison = PlanCellComparison.describe(site, before, after);
+    var comparison = PlanTestHooks.describe(site, before, after);
     assertTrue(comparison.contains("Only in From: 4"), comparison);
     assertTrue(comparison.contains("Only in To: 0"), comparison);
     assertTrue(comparison.contains("Different in both plans: 0"), comparison);

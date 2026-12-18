@@ -61,6 +61,7 @@ import org.assemblyengine.studio.workspace.command.CommandTarget;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
 import org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture;
@@ -279,7 +280,7 @@ class StagedOperationChainTest {
     awaitState(
         () ->
             apply
-                ? view.planPane().readWhole(id)
+                ? PlanTestHooks.readWhole(view.planPane(), id)
                 : button(view.planPane(), "receiptRollback").isEnabled(),
         "the inspected target " + id);
     var target = reviewTarget(form, id);
@@ -414,7 +415,7 @@ class StagedOperationChainTest {
     assertEquals(eligible, Set.copyOf(choices.receipts().rollbackIds()));
     var before = fixture.arguments();
     SwingUtilities.invokeAndWait(() -> {
-      var panel = new CheckEvidencePanel(fixture.site, () -> {});
+      var panel = PlanTestHooks.checkEvidencePanel(fixture.site, () -> {});
       try {
         LocalCommandPanel.withOwner(panel, view.commandRuns());
         LocalCommandPanel.withEngine(panel, fixture.engines);
@@ -429,7 +430,7 @@ class StagedOperationChainTest {
   }
 
   private static void assertCheckChoices(
-      CheckEvidencePanel panel, Set<String> eligible, List<Stage> rolledBack) {
+      LocalCommandPanel panel, Set<String> eligible, List<Stage> rolledBack) {
     var picker = picker(panel, "checkEvidenceReceiptPicker");
     var run = button(panel, "checkEvidenceRun");
     var shown = new ArrayList<String>();

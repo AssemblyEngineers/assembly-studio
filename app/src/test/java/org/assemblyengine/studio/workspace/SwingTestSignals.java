@@ -44,7 +44,7 @@ public final class SwingTestSignals {
     };
   }
 
-  static void awaitText(
+  public static void awaitText(
       JTextComponent text, Predicate<String> matches, Runnable action, String expected)
       throws Exception {
     var published = new CountDownLatch(1);
@@ -90,7 +90,7 @@ public final class SwingTestSignals {
     }
   }
 
-  static void awaitListSize(ListModel<?> model, int expected) throws Exception {
+  public static void awaitListSize(ListModel<?> model, int expected) throws Exception {
     var published = new CountDownLatch(1);
     Runnable check =
         () -> {
@@ -124,7 +124,7 @@ public final class SwingTestSignals {
     }
   }
 
-  static void awaitEnabled(AbstractButton control) throws Exception {
+  public static void awaitEnabled(AbstractButton control) throws Exception {
     var enabled = new CountDownLatch(1);
     PropertyChangeListener listener =
         event -> {

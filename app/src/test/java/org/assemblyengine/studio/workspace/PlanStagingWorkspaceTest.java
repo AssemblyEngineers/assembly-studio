@@ -79,6 +79,9 @@ import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.plan.PlanGenerationPanel;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
+import org.assemblyengine.studio.workspace.plan.PlanUse;
 import org.assemblyengine.studio.workspace.run.RunLog;
 import org.assemblyengine.studio.workspace.run.RunPane;
 import org.assemblyengine.studio.workspace.run.RunTestHooks;
@@ -227,7 +230,7 @@ class PlanStagingWorkspaceTest {
               view,
               () -> MenuBars.dispatch(view, CommandFlow.PLAN),
               () ->
-                  new PlanGenerationPanel.Run() {
+                  new PlanTestHooks.GenerationRun() {
                     public CommandReport run(Invocation invocation) {
                       attempts.add(invocation);
                       return report;
@@ -317,7 +320,7 @@ class PlanStagingWorkspaceTest {
       SwingUtilities.invokeAndWait(() -> {
         EditorTestHooks.saveDelivery(view.editorPanel(), saves::add);
         view.configurePlanPanel(path -> {
-          var panel = new PlanGenerationPanel(path, site::adapter, () -> {});
+          var panel = PlanTestHooks.planGenerationPanel(path, site::adapter, () -> {});
           forms.add(panel);
           view.run("plan.repeat");
           return panel;
@@ -400,7 +403,7 @@ class PlanStagingWorkspaceTest {
       SwingUtilities.invokeAndWait(() -> {
         EditorTestHooks.saveDelivery(view.editorPanel(), saves::add);
         view.configurePlanPanel(path -> {
-          var panel = new PlanGenerationPanel(path, site::adapter, () -> {});
+          var panel = PlanTestHooks.planGenerationPanel(path, site::adapter, () -> {});
           forms.add(panel);
           if (handoff == RepeatHandoff.SUBMISSION) publish.run();
           return panel;
@@ -693,7 +696,7 @@ class PlanStagingWorkspaceTest {
     SwingUtilities.invokeAndWait(() -> {
       lateInspection.run();
       assertEquals(receipt, view.selectedReceiptId());
-      assertTrue(view.planPane().isReceiptShowing());
+      assertTrue(PlanTestHooks.isReceiptShowing(view.planPane()));
       assertEquals(id, view.newestPlanId());
       assertEquals(version, view.planFreshness().planVersion(id));
       assertEquals(version, view.commandTarget(CommandForm.RENDER, id).version());
@@ -723,7 +726,7 @@ class PlanStagingWorkspaceTest {
     });
     SwingUtilities.invokeAndWait(nextDetail(details));
     SwingUtilities.invokeAndWait(() -> {
-      assertFalse(view.planPane().isReceiptShowing());
+      assertFalse(PlanTestHooks.isReceiptShowing(view.planPane()));
       assertEquals(version, displayedVersion(view, id));
       assertRow(view, id, ", Has block changes");
       assertNull(view.toolbarWaitReason(CommandFlow.APPLY));
@@ -821,7 +824,7 @@ class PlanStagingWorkspaceTest {
   private static int rowIndex(WorkspaceView view, String id) {
     var model = planRows(view).getModel();
     for (int i = 0; i < model.getSize(); i++)
-      if (model.getElementAt(i) instanceof PlanList.Row row && row.id().equals(id)) return i;
+      if (PlanTestHooks.isRow(model.getElementAt(i), id)) return i;
     throw new AssertionError("No row for " + id);
   }
 
@@ -848,7 +851,7 @@ class PlanStagingWorkspaceTest {
       site.create(view, CommandFlow.PLAN, "", SINGLE);
       site.awaitCurrent(view, SINGLE);
       assertEquals(
-          PlanFreshness.PLAN_IS_CURRENT, onEdt(() -> view.unavailableReason("plan.repeat")));
+          PlanTestHooks.PLAN_IS_CURRENT, onEdt(() -> view.unavailableReason("plan.repeat")));
       site.create(view, CommandFlow.STAGING, SINGLE, LIMIT);
       site.awaitCurrent(view, LIMIT);
       assertEquals(
@@ -861,7 +864,7 @@ class PlanStagingWorkspaceTest {
       assertEquals(
           PlanDesignMatch.CONFIRMED,
           onEdt(() -> view.planFreshness().facts().design(site.id(LIMIT))));
-      assertNull(onEdt(() -> view.planFreshness().compare(site.id(LIMIT), false)));
+      assertNull(onEdt(() -> PlanTestHooks.compare(view.planFreshness(), site.id(LIMIT), false)));
       site.reopenChoice(view, WIDER, LIMIT);
       assertEquals(first.createdAt(), onEdt(() -> view.siteMemory().state().planned().createdAt()));
       assertEquals(
@@ -891,11 +894,14 @@ class PlanStagingWorkspaceTest {
     var version = PlanDesignInputs.read(site.root(), site.id(LIMIT)).manifestFingerprint();
     var view = site.open(Theme.LIGHT);
     try {
-      awaitState(() -> view.planPane().readWhole(site.id(WIDER)), "the default saved plan");
+      awaitState(
+          () -> PlanTestHooks.readWhole(view.planPane(), site.id(WIDER)), "the default saved plan");
       var preview = onEdt(() -> view.previewData().displayedPlan());
       site.completeInBackground(view, LIMIT);
       site.awaitCurrent(view, LIMIT);
-      awaitState(() -> view.planPane().readWhole(site.id(LIMIT)), "the reused plan in the summary");
+      awaitState(
+          () -> PlanTestHooks.readWhole(view.planPane(), site.id(LIMIT)),
+          "the reused plan in the summary");
       assertEquals(olderDate, Files.getLastModifiedTime(older));
       assertEquals(
           version, PlanDesignInputs.read(site.root(), site.id(LIMIT)).manifestFingerprint());
@@ -1040,7 +1046,7 @@ class PlanStagingWorkspaceTest {
           button(panel, "OpenSaved").doClick(0);
           return null;
         });
-        awaitState(() -> result(panel).contains(PlanOptions.CHANGED), "the changed-plan refusal");
+        awaitState(() -> result(panel).contains(PlanTestHooks.CHANGED), "the changed-plan refusal");
         assertTrue(site.runs().isEmpty(), "Opening a matching plan must never launch ae.");
         assertFalse(onEdt(panel::dismissed));
       } finally {
@@ -1133,7 +1139,7 @@ class PlanStagingWorkspaceTest {
       var completed = new LinkedBlockingQueue<Runnable>();
       try {
         SwingUtilities.invokeAndWait(() -> {
-          panel.reuseDeliveryForTest(completed::add);
+          PlanTestHooks.reuseDeliveryForTest(panel, completed::add);
           limit(panel).setText(LIMIT);
           button(panel, "OpenSaved").doClick(0);
         });
@@ -1172,7 +1178,7 @@ class PlanStagingWorkspaceTest {
       var completed = new LinkedBlockingQueue<Runnable>();
       try {
         SwingUtilities.invokeAndWait(() -> {
-          panel.reuseDeliveryForTest(completed::add);
+          PlanTestHooks.reuseDeliveryForTest(panel, completed::add);
           limit(panel).setText(LIMIT);
           button(panel, "OpenSaved").doClick(0);
         });
@@ -1185,7 +1191,9 @@ class PlanStagingWorkspaceTest {
         awaitState(
             () ->
                 version.equals(
-                    view.planFreshness().plan(site.id(WIDER)).designInputs().manifestFingerprint()),
+                    PlanTestHooks.plan(view.planFreshness(), site.id(WIDER))
+                        .designInputs()
+                        .manifestFingerprint()),
             "the replacement origin to reach the workspace");
         SwingUtilities.invokeAndWait(before);
         assertFalse(onEdt(panel::dismissed));
@@ -1218,7 +1226,7 @@ class PlanStagingWorkspaceTest {
                 && view.planFreshness().facts().design(plan) == PlanDesignMatch.CONFIRMED,
         "the current confirmed plan " + plan);
     assertEquals(
-        PlanFreshness.PLAN_IS_CURRENT, onEdt(() -> view.unavailableReason(CommandFlow.PLAN)));
+        PlanTestHooks.PLAN_IS_CURRENT, onEdt(() -> view.unavailableReason(CommandFlow.PLAN)));
     assertNull(onEdt(() -> view.unavailableReason(CommandFlow.STAGING)));
   }
 
@@ -1353,12 +1361,12 @@ class PlanStagingWorkspaceTest {
     }
 
     PlanGenerationPanel form(
-        WorkspaceView view, Runnable action, Supplier<PlanGenerationPanel.Run> worker)
+        WorkspaceView view, Runnable action, Supplier<PlanTestHooks.GenerationRun> worker)
         throws Exception {
       var panels = new LinkedBlockingQueue<PlanGenerationPanel>();
       SwingUtilities.invokeAndWait(() -> {
         view.configurePlanPanel(path -> {
-          var panel = new PlanGenerationPanel(path, worker, () -> {});
+          var panel = PlanTestHooks.planGenerationPanel(path, worker, () -> {});
           panels.add(panel);
           return panel;
         });
@@ -1400,7 +1408,7 @@ class PlanStagingWorkspaceTest {
                   .submit(
                       "planGeneration",
                       invocation,
-                      new PlanGenerationPanel.Run() {
+                      new PlanTestHooks.GenerationRun() {
                         @Override
                         public CommandReport run(Invocation requested) {
                           try {
@@ -1567,12 +1575,12 @@ class PlanStagingWorkspaceTest {
       }
     }
 
-    private PlanGenerationPanel.Run adapter() {
+    private PlanTestHooks.GenerationRun adapter() {
       return adapterReturning(null);
     }
 
-    private PlanGenerationPanel.Run adapterReturning(String returnedStage) {
-      return new PlanGenerationPanel.Run() {
+    private PlanTestHooks.GenerationRun adapterReturning(String returnedStage) {
+      return new PlanTestHooks.GenerationRun() {
         @Override
         public CommandReport run(Invocation invocation) {
           assertFalse(SwingUtilities.isEventDispatchThread());

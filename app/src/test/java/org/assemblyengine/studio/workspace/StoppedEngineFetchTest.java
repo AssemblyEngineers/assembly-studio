@@ -33,6 +33,7 @@ import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -180,7 +181,7 @@ class StoppedEngineFetchTest {
       fetch();
 
       await(() -> summaryButton(view).getParent().isVisible());
-      assertTrue(summary(view).endsWith(" " + PlanSource.PLAN_NEEDS_ENGINE), summary(view));
+      assertTrue(summary(view).endsWith(" " + PlanTestHooks.PLAN_NEEDS_ENGINE), summary(view));
       assertEquals("Restart engine", onEventThread(() -> summaryButton(view).getText()));
       assertTrue(onEventThread(() -> Buttons.acts(summaryButton(view))));
       assertEquals(
@@ -279,8 +280,8 @@ class StoppedEngineFetchTest {
       await(() -> session.savedInputFailure().isPresent());
       assertFalse(onEventThread(() -> view.usesSnapshot(gone)));
       assertEquals(
-          PlanFreshness.SITE_INPUTS_UNKNOWN,
-          PlanFreshness.currentReason(
+          PlanTestHooks.SITE_INPUTS_UNKNOWN,
+          PlanTestHooks.currentReason(
               new CommandFlow.Inputs(gone, FETCHED_LIST),
               onEventThread(view::usedInputsForTest),
               true),

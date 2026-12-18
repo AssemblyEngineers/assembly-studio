@@ -30,6 +30,7 @@ import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.ServerChoices;
 import org.assemblyengine.studio.workspace.command.ServerInputs;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.assemblyengine.studio.workspace.worldchange.ApplyDryRunPanel;
 import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
@@ -138,7 +139,7 @@ class ServerInputsTest {
     for (var form :
         List.of(
             WorldChangeTestHooks.dryRunPanel(site, preferences, () -> {}),
-            new FetchWorldPanel(
+            PlanTestHooks.fetchWorldPanel(
                 site, preferences, () -> {}, ignored -> fail("No fetch should run")))) {
       var prefix = form instanceof ApplyDryRunPanel ? "applyDryRun" : "fetchWorld";
       CommandTestHooks.attachEngine(form, engine);

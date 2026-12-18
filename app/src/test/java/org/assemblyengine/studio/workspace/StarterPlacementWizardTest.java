@@ -30,6 +30,9 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
+import org.assemblyengine.studio.workspace.plan.ArtifactBrowserTest;
+import org.assemblyengine.studio.workspace.plan.PlanGenerationPanel;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -243,7 +246,7 @@ class StarterPlacementWizardTest {
     var panel = new AtomicReference<PlanGenerationPanel>();
     StartHarness.onEdt(() -> {
       view.configurePlanPanel(path -> {
-        var form = new PlanGenerationPanel(path, () -> {});
+        var form = PlanTestHooks.planGenerationPanel(path, () -> {});
         panel.set(form);
         return form;
       });

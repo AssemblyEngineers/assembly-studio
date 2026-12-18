@@ -53,6 +53,7 @@ import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
 import org.assemblyengine.studio.workspace.command.SnapshotAge;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
 import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
@@ -230,21 +231,21 @@ class PlanSnapshotLineTest {
     // which side is not, and what would make it known.
     var unknown = CommandFlow.Inputs.UNKNOWN;
     assertEquals(
-        PlanFreshness.PLAN_IS_CURRENT, PlanFreshness.currentReason(planned, planned, true));
+        PlanTestHooks.PLAN_IS_CURRENT, PlanTestHooks.currentReason(planned, planned, true));
     for (var used : List.of(unknown, new CommandFlow.Inputs(MADE_FROM, null))) {
-      String open = PlanFreshness.currentReason(planned, used, true);
+      String open = PlanTestHooks.currentReason(planned, used, true);
       assertTrue(open.startsWith(PlanDesignMatch.CONFIRMED.note()));
       assertTrue(open.contains("can’t confirm both the world snapshot and the block list"));
       assertTrue(
           open.endsWith("Use Change world snapshot… and Change block list… to choose them."), open);
       assertTrue(
-          PlanFreshness.currentReason(planned, used, false)
+          PlanTestHooks.currentReason(planned, used, false)
               .endsWith("Trust this site so the engine can report them."));
     }
     // A plan that does not record what it was made from cannot be shown to be current, so with
     // the site's side known Create plan is allowed: a new plan records them.
-    assertNull(PlanFreshness.currentReason(unknown, planned, true));
-    assertNull(PlanFreshness.currentReason(new CommandFlow.Inputs(MADE_FROM, null), planned, true));
+    assertNull(PlanTestHooks.currentReason(unknown, planned, true));
+    assertNull(PlanTestHooks.currentReason(new CommandFlow.Inputs(MADE_FROM, null), planned, true));
     assertFalse(CommandFlow.current(facts, false, new CommandFlow.Inputs(FETCHED_LATER, null)));
   }
 
@@ -476,7 +477,7 @@ class PlanSnapshotLineTest {
       awaitLine(view[0], plain);
       // The design is as it was when the plan was made, and so is everything else.
       SwingUtilities.invokeAndWait(() -> {
-        assertEquals(PlanFreshness.PLAN_DATES_CURRENT, view[0].unavailableReason("plan.again"));
+        assertEquals(PlanTestHooks.PLAN_DATES_CURRENT, view[0].unavailableReason("plan.again"));
         assertEquals(List.of("plan.render", "server.apply"), view[0].toolbarCommands());
         view[0].view3dPane().renders().showPlan(PLAN);
       });
@@ -527,7 +528,7 @@ class PlanSnapshotLineTest {
       list.set(LIST);
       listeners.forEach(Runnable::run);
       SwingUtilities.invokeAndWait(() -> {
-        assertEquals(PlanFreshness.PLAN_DATES_CURRENT, view[0].unavailableReason("plan.again"));
+        assertEquals(PlanTestHooks.PLAN_DATES_CURRENT, view[0].unavailableReason("plan.again"));
         assertEquals(List.of("plan.render", "server.apply"), view[0].toolbarCommands());
       });
     } finally {
@@ -583,14 +584,14 @@ class PlanSnapshotLineTest {
 
   /// A stopped engine leaves the selected snapshot in place and Create plan waiting.
   private static void assertOlderSnapshotWaitsForEngine(WorkspaceView view) {
-    assertEquals(PlanSource.PLAN_NEEDS_ENGINE, view.unavailableReason("plan.again"));
+    assertEquals(PlanTestHooks.PLAN_NEEDS_ENGINE, view.unavailableReason("plan.again"));
     assertEquals(List.of(), view.toolbarCommands());
-    assertEquals(PlanSource.PLAN_NEEDS_ENGINE, view.toolbarWaitReason("plan.again"));
+    assertEquals(PlanTestHooks.PLAN_NEEDS_ENGINE, view.toolbarWaitReason("plan.again"));
     assertOlderSnapshotRow(view);
     var line = ((JTextComponent) find(view, "selectedPlanSnapshotLine")).getText();
     assertTrue(line.contains("The site now uses a newer world snapshot"));
     assertTrue(
-        line.endsWith(PLAN_AGAIN + " " + PlanSource.PLAN_NEEDS_ENGINE),
+        line.endsWith(PLAN_AGAIN + " " + PlanTestHooks.PLAN_NEEDS_ENGINE),
         "the summary explains why the plan cannot be made now");
     // This site has no engine to start, so no button offers to.
     assertTrue(view.unavailableReason("language.restart") != null);
@@ -726,7 +727,7 @@ class PlanSnapshotLineTest {
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       SwingUtilities.invokeAndWait(() -> {
-        assertEquals(PlanFreshness.PLAN_DATES_CURRENT, view.unavailableReason("plan.again"));
+        assertEquals(PlanTestHooks.PLAN_DATES_CURRENT, view.unavailableReason("plan.again"));
         var rows = (JList<?>) find(view, "planRecords");
         assertEquals(2, rows.getModel().getSize());
         rows.setSelectedIndex(1);
@@ -841,19 +842,20 @@ class PlanSnapshotLineTest {
       awaitRolledBack(view, line -> line.startsWith("Rolled back by receipt r-2, "));
       SwingUtilities.invokeAndWait(() -> {
         BlockedButtons.assertInert((AbstractButton) find(view, "applyPlan"));
-        assertEquals(PlanList.ROLLED_BACK, rowChip(view));
+        assertEquals(PlanTestHooks.ROLLED_BACK, rowChip(view));
         assertNoReapply(rowName(view));
         assertNoReapply(rolledBackSentence(view));
       });
       // With an engine Apply opens, and both say it can be applied again.
       SwingUtilities.invokeAndWait(() -> engines.use(new Engine(site.resolve("ae"))));
-      awaitRow(view, name -> name.endsWith(". " + PlanList.APPLY_AGAIN));
-      awaitRolledBack(view, line -> line.endsWith(" " + PlanList.APPLY_AGAIN));
+      awaitRow(view, name -> name.endsWith(". " + PlanTestHooks.APPLY_AGAIN));
+      awaitRolledBack(view, line -> line.endsWith(" " + PlanTestHooks.APPLY_AGAIN));
       SwingUtilities.invokeAndWait(() -> {
         assertTrue(Buttons.acts((AbstractButton) find(view, "applyPlan")));
         var chip = rowChip(view);
         assertTrue(
-            chip.equals(PlanList.ROLLED_BACK_AGAIN) || chip.equals(PlanList.CAN_REAPPLY), chip);
+            chip.equals(PlanTestHooks.ROLLED_BACK_AGAIN) || chip.equals(PlanTestHooks.CAN_REAPPLY),
+            chip);
       });
       // A fetch: the plan is from an older world snapshot, which the row says first, and nothing
       // says it can be applied again.
@@ -864,10 +866,10 @@ class PlanSnapshotLineTest {
           name ->
               name.contains(
                   ". This plan was made from an older world snapshot than the site uses now."));
-      awaitRolledBack(view, line -> !line.contains(PlanList.APPLY_AGAIN));
+      awaitRolledBack(view, line -> !line.contains(PlanTestHooks.APPLY_AGAIN));
       SwingUtilities.invokeAndWait(() -> {
         var chip = rowChip(view);
-        assertTrue(chip.equals("Older snapshot") || chip.equals(PlanList.OUT_OF_DATE), chip);
+        assertTrue(chip.equals("Older snapshot") || chip.equals(PlanTestHooks.OUT_OF_DATE), chip);
         assertNoReapply(rowName(view));
         assertNoReapply(rolledBackSentence(view));
       });

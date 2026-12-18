@@ -87,6 +87,8 @@ import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.CommandTarget;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
+import org.assemblyengine.studio.workspace.plan.ReceiptSummary;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
 import org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture;
@@ -1079,7 +1081,7 @@ class StagedOperationTest {
 
   private static void assertVisibleReceipt(WorkspaceView view, String receipt) {
     assertEquals(receipt, view.selectedReceiptId());
-    assertTrue(view.planPane().isReceiptShowing());
+    assertTrue(PlanTestHooks.isReceiptShowing(view.planPane()));
     assertEquals(
         receipt,
         named(view.planPane(), JLabel.class, c -> "receiptId".equals(c.getName()))
@@ -1100,7 +1102,7 @@ class StagedOperationTest {
     });
   }
 
-  private static void assertPickerRefusal(CheckEvidencePanel panel, String receipt, String reason) {
+  private static void assertPickerRefusal(LocalCommandPanel panel, String receipt, String reason) {
     var picker = picker(panel, "checkEvidenceReceiptPicker");
     picker.setSelectedItem(receipt);
     assertEquals(receipt, picker.getSelectedItem());
@@ -1132,15 +1134,15 @@ class StagedOperationTest {
     return choices;
   }
 
-  private CheckEvidencePanel checkPanel(CommandDefaults choices) throws Exception {
+  private LocalCommandPanel checkPanel(CommandDefaults choices) throws Exception {
     return onEdt(() -> {
-      var check = new CheckEvidencePanel(fixture.site, () -> {});
+      var check = PlanTestHooks.checkEvidencePanel(fixture.site, () -> {});
       LocalCommandPanel.withEngine(check, fixture.engines);
       return LocalCommandPanel.withDefaults(check, choices);
     });
   }
 
-  private void checkSnapshot(CheckEvidencePanel panel, String digest, String expected)
+  private void checkSnapshot(LocalCommandPanel panel, String digest, String expected)
       throws Exception {
     var arguments = List.of("--json", "check", THIRD, "--snapshot", digest);
     var result = onEdt(() -> text(panel, "checkEvidenceSummary"));

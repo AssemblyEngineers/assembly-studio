@@ -68,6 +68,7 @@ import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough;
@@ -595,7 +596,7 @@ final class OperationReadRunnerTest {
     var panel =
         onEdt(() -> {
           var fetch =
-              new FetchWorldPanel(
+              PlanTestHooks.fetchWorldPanel(
                   fixture.site, preferences, () -> {}, OperationReadRunnerTest::batch);
           CommandTestHooks.remember(fetch, view.siteMemory());
           LocalCommandPanel.withOwner(fetch, view.commandRuns());
@@ -641,7 +642,7 @@ final class OperationReadRunnerTest {
   }
 
   private static void assertFetchPreview(
-      StagedOperationFixture fixture, FetchWorldPanel panel, String kind, String name) {
+      StagedOperationFixture fixture, LocalCommandPanel panel, String kind, String name) {
     assertEquals(
         CommandConfirmation.commands(List.of(fixture.invocation(fixture.fetchArguments(kind)))),
         text(panel, name).getText());

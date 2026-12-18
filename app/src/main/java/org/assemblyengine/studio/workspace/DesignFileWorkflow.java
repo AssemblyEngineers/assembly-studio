@@ -18,6 +18,7 @@ import org.assemblyengine.studio.view3d.ElementDiscovery;
 import org.assemblyengine.studio.workspace.editor.BlockMove;
 import org.assemblyengine.studio.workspace.editor.DesignFileEditing;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.plan.SavedFileRefresh;
 import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.assemblyengine.studio.workspace.site.SiteDiskChange;
 

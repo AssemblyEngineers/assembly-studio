@@ -1,8 +1,8 @@
 package org.assemblyengine.studio.workspace;
 
-import static org.assemblyengine.studio.workspace.ArtifactBrowserTest.named;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.plan.ArtifactBrowserTest.named;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -43,6 +43,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.preview.DemoSlices;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -305,8 +306,7 @@ class PlanSliceHistoryTest {
 
   private static int rowIndex(JList<?> rows, String id) {
     for (int index = 0; index < rows.getModel().getSize(); index++) {
-      if (rows.getModel().getElementAt(index) instanceof PlanList.Row row && row.id().equals(id))
-        return index;
+      if (PlanTestHooks.isRow(rows.getModel().getElementAt(index), id)) return index;
     }
     return -1;
   }

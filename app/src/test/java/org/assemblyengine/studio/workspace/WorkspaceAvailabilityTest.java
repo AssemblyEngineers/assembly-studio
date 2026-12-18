@@ -41,6 +41,7 @@ import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -518,7 +519,7 @@ class WorkspaceAvailabilityTest {
     var view = views[0];
     try {
       SwingUtilities.invokeAndWait(() -> {
-        assertEquals(KnownPlans.READING, view.unavailableReason("plan.compare"));
+        assertEquals(PlanTestHooks.READING, view.unavailableReason("plan.compare"));
         assertNull(view.unavailableReason("plan.render"));
       });
       var first = held.poll(30, TimeUnit.SECONDS);
@@ -709,7 +710,7 @@ class WorkspaceAvailabilityTest {
     classified.addAll(toolRecoveries);
     var comparisonCommands =
         Set.of(
-            PlanComparisonBrowser.APPLY, PlanComparisonBrowser.RENDER, PlanComparisonBrowser.SWAP);
+            PlanTestHooks.COMPARE_APPLY, PlanTestHooks.COMPARE_RENDER, PlanTestHooks.COMPARE_SWAP);
     classified.addAll(comparisonCommands);
     for (String id : comparisonCommands) {
       assertEquals("Open a comparison of two saved plans first.", view.unavailableReason(id), id);

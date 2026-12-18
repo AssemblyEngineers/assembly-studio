@@ -57,6 +57,8 @@ import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
+import org.assemblyengine.studio.workspace.plan.PlanComparisonBrowser;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -87,10 +89,11 @@ class ArtifactDispatchTest {
       SwingUtilities.invokeAndWait(() -> {
         var records = named(view.planPane(), "planRecords", JList.class);
         int index = chooseNewest ? 0 : 1;
-        assertEquals(selected, ((PlanList.Row) records.getModel().getElementAt(index)).id());
+        assertEquals(selected, PlanTestHooks.rowId(records.getModel().getElementAt(index)));
         records.setSelectedIndex(index);
       });
-      awaitState(() -> view.planPane().readWhole(selected), "the plan selected in History");
+      awaitState(
+          () -> PlanTestHooks.readWhole(view.planPane(), selected), "the plan selected in History");
       var comparison =
           onEdt(() -> {
             view.run("plan.compare");
@@ -130,33 +133,35 @@ class ArtifactDispatchTest {
     var view = workspace(site);
     try {
       awaitLoaded(view);
-      awaitState(() -> view.planPane().readWhole(BOX), "the newest plan in the Plan pane");
+      awaitState(
+          () -> PlanTestHooks.readWhole(view.planPane(), BOX), "the newest plan in the Plan pane");
       var comparison =
           onEdt(() -> {
-            assertFalse(view.planPane().readWhole(empty));
+            assertFalse(PlanTestHooks.readWhole(view.planPane(), empty));
             view.run("plan.compare");
             return view.activeComparison();
           });
       selectComparison(comparison, BOX, empty);
       SwingUtilities.invokeAndWait(() -> {
         assertNotEquals(empty, view.selectedPlanId());
-        assertFalse(view.planPane().readWhole(empty));
+        assertFalse(PlanTestHooks.readWhole(view.planPane(), empty));
         assertAll(
             () ->
                 assertEquals(
-                    CommandTestHooks.NO_CELLS, view.unavailableReason(PlanComparisonBrowser.APPLY)),
+                    CommandTestHooks.NO_CELLS, view.unavailableReason(PlanTestHooks.COMPARE_APPLY)),
             () ->
                 assertEquals(
                     "This plan has no cells to render.",
-                    view.unavailableReason(PlanComparisonBrowser.RENDER)));
-        view.run(PlanComparisonBrowser.APPLY);
+                    view.unavailableReason(PlanTestHooks.COMPARE_RENDER)));
+        view.run(PlanTestHooks.COMPARE_APPLY);
         assertEquals(CommandTestHooks.NO_CELLS, view.statusBar().message());
-        view.run(PlanComparisonBrowser.RENDER);
+        view.run(PlanTestHooks.COMPARE_RENDER);
         assertEquals("This plan has no cells to render.", view.statusBar().message());
       });
       var reviews = new ArrayList<String>();
       SwingUtilities.invokeAndWait(() -> selectWhileKeepingToolbarTarget(view, empty, reviews));
-      awaitState(() -> view.planPane().readWhole(empty), "the empty plan in the Plan pane");
+      awaitState(
+          () -> PlanTestHooks.readWhole(view.planPane(), empty), "the empty plan in the Plan pane");
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(
             CommandTestHooks.NO_CELLS,
@@ -167,7 +172,7 @@ class ArtifactDispatchTest {
         view.run(CommandFlow.APPLY);
         assertEquals(CommandTestHooks.NO_CELLS, view.statusBar().message());
         assertEquals(
-            CommandTestHooks.NO_CELLS, view.unavailableReason(PlanComparisonBrowser.APPLY));
+            CommandTestHooks.NO_CELLS, view.unavailableReason(PlanTestHooks.COMPARE_APPLY));
         assertNull(view.toolbarWaitReason(CommandFlow.APPLY));
         assertEquals(List.of(BOX), reviews);
       });
@@ -211,7 +216,8 @@ class ArtifactDispatchTest {
     var view = workspace(site);
     try {
       awaitLoaded(view);
-      awaitState(() -> view.planPane().readWhole(BOX), "the newest plan in the Plan pane");
+      awaitState(
+          () -> PlanTestHooks.readWhole(view.planPane(), BOX), "the newest plan in the Plan pane");
       var opens = new LinkedBlockingQueue<CommandDefaults>();
       var comparison =
           onEdt(() -> {
@@ -225,13 +231,13 @@ class ArtifactDispatchTest {
       selectComparison(comparison, BOX, STAGED);
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(BOX, view.selectedPlanId());
-        assertFalse(view.planPane().readWhole(STAGED));
+        assertFalse(PlanTestHooks.readWhole(view.planPane(), STAGED));
         assertEquals(
             "256 writes, 0 clears",
             named(view.planPane(), "selectedPlanSummary", JTextArea.class).getText());
-        assertNull(view.unavailableReason(PlanComparisonBrowser.APPLY));
-        assertNull(view.unavailableReason(PlanComparisonBrowser.RENDER));
-        view.run(PlanComparisonBrowser.RENDER);
+        assertNull(view.unavailableReason(PlanTestHooks.COMPARE_APPLY));
+        assertNull(view.unavailableReason(PlanTestHooks.COMPARE_RENDER));
+        view.run(PlanTestHooks.COMPARE_RENDER);
       });
       var opened = opens.poll(5, TimeUnit.SECONDS);
       assertNotNull(opened);
@@ -239,14 +245,14 @@ class ArtifactDispatchTest {
       assertEquals(STAGED, opened.plans().preferred());
 
       replaceSnapshot(manifest);
-      SwingUtilities.invokeAndWait(() -> view.run(PlanComparisonBrowser.RENDER));
+      SwingUtilities.invokeAndWait(() -> view.run(PlanTestHooks.COMPARE_RENDER));
       awaitState(
           () -> view.statusBar().message().startsWith("This plan changed."),
           "a recompiled destination refusal");
       assertTrue(opens.isEmpty());
 
       Files.writeString(staged.resolve("stages.json"), "{\"max_cells\":0,\"stages\":[]}");
-      SwingUtilities.invokeAndWait(() -> view.run(PlanComparisonBrowser.RENDER));
+      SwingUtilities.invokeAndWait(() -> view.run(PlanTestHooks.COMPARE_RENDER));
       awaitState(
           () -> "The saved plan is not valid.".equals(view.statusBar().message()),
           "an invalid stage companion refusal");
@@ -265,7 +271,7 @@ class ArtifactDispatchTest {
     var view = workspace(stoppedWithSnapshot(site, REPLACEMENT_SNAPSHOT), null);
     try {
       awaitLoaded(view);
-      awaitState(() -> view.planPane().readWhole(BOX), "the default plan");
+      awaitState(() -> PlanTestHooks.readWhole(view.planPane(), BOX), "the default plan");
       SwingUtilities.invokeAndWait(() -> view.run("view.show-selection"));
       awaitState(() -> view.view3dPane().mode() == ViewMode.PLAN, "the plan cells in Top");
 
@@ -389,7 +395,7 @@ class ArtifactDispatchTest {
     var view = workspace(site, preferences);
     try {
       awaitLoaded(view);
-      awaitState(() -> view.planPane().readWhole(BOX), "the default plan");
+      awaitState(() -> PlanTestHooks.readWhole(view.planPane(), BOX), "the default plan");
       var catalogs = new LinkedBlockingQueue<Runnable>();
       SwingUtilities.invokeAndWait(() -> {
         view.stopWatchingSiteForTest();
@@ -432,7 +438,7 @@ class ArtifactDispatchTest {
     var view = workspace(site);
     try {
       awaitLoaded(view);
-      awaitState(() -> view.planPane().readWhole(BOX), "the first default plan");
+      awaitState(() -> PlanTestHooks.readWhole(view.planPane(), BOX), "the first default plan");
       var details = new LinkedBlockingQueue<Runnable>();
       SwingUtilities.invokeAndWait(() -> {
         view.stopWatchingSiteForTest();
@@ -470,7 +476,7 @@ class ArtifactDispatchTest {
       SwingUtilities.invokeAndWait(() -> {
         inspectedPlan.run();
         oldReceipt.run();
-        assertFalse(view.planPane().isReceiptShowing());
+        assertFalse(PlanTestHooks.isReceiptShowing(view.planPane()));
         assertEquals(empty, view.planPane().selectedPlanId());
         assertEquals(empty, view.previewData().displayedPlan().id());
         view.run("go.newest-receipt");
@@ -479,7 +485,7 @@ class ArtifactDispatchTest {
       var reopened = completedRead(details);
       SwingUtilities.invokeAndWait(() -> {
         reopened.run();
-        assertTrue(view.planPane().isReceiptShowing());
+        assertTrue(PlanTestHooks.isReceiptShowing(view.planPane()));
         assertEquals(ROLLBACK, named(view.planPane(), "receiptId", JLabel.class).getToolTipText());
         assertEquals(CommandTestHooks.CHECK_ROLLBACK, view.unavailableReason("server.check"));
       });
@@ -503,7 +509,7 @@ class ArtifactDispatchTest {
       defaultPlan.run();
       queuedPreview.run();
       assertEquals(ROLLBACK, view.selectedReceiptId());
-      assertTrue(view.planPane().isReceiptShowing());
+      assertTrue(PlanTestHooks.isReceiptShowing(view.planPane()));
       assertEquals(previewMode, view.view3dPane().mode());
     });
   }
@@ -559,7 +565,7 @@ class ArtifactDispatchTest {
     var view = workspace(site);
     try {
       awaitLoaded(view);
-      awaitState(() -> view.planPane().readWhole(BOX), "the first default plan");
+      awaitState(() -> PlanTestHooks.readWhole(view.planPane(), BOX), "the first default plan");
       var details = new LinkedBlockingQueue<Runnable>();
       SwingUtilities.invokeAndWait(() -> {
         view.stopWatchingSiteForTest();
@@ -586,7 +592,7 @@ class ArtifactDispatchTest {
     var view = workspace(site);
     try {
       awaitLoaded(view);
-      awaitState(() -> view.planPane().readWhole(BOX), "the first default plan");
+      awaitState(() -> PlanTestHooks.readWhole(view.planPane(), BOX), "the first default plan");
       var details = new LinkedBlockingQueue<Runnable>();
       SwingUtilities.invokeAndWait(() -> {
         view.stopWatchingSiteForTest();
@@ -625,7 +631,7 @@ class ArtifactDispatchTest {
     var view = workspace(site);
     try {
       awaitLoaded(view);
-      awaitState(() -> view.planPane().readWhole(BOX), "the first default plan");
+      awaitState(() -> PlanTestHooks.readWhole(view.planPane(), BOX), "the first default plan");
       var details = new LinkedBlockingQueue<Runnable>();
       var catalogs = new LinkedBlockingQueue<Runnable>();
       SwingUtilities.invokeAndWait(() -> {
@@ -642,7 +648,7 @@ class ArtifactDispatchTest {
       SwingUtilities.invokeAndWait(() -> {
         again.run();
         assertEquals(ROLLBACK, view.selectedReceiptId());
-        assertTrue(view.planPane().isReceiptShowing());
+        assertTrue(PlanTestHooks.isReceiptShowing(view.planPane()));
       });
       SwingUtilities.invokeAndWait(drained(details));
     } finally {
@@ -662,7 +668,7 @@ class ArtifactDispatchTest {
     var catalogs = new LinkedBlockingQueue<Runnable>();
     try {
       awaitLoaded(view);
-      awaitState(() -> view.planPane().readWhole(BOX), "the first default plan");
+      awaitState(() -> PlanTestHooks.readWhole(view.planPane(), BOX), "the first default plan");
       SwingUtilities.invokeAndWait(() -> {
         view.stopWatchingSiteForTest();
         standIns.detail.set(details::add);

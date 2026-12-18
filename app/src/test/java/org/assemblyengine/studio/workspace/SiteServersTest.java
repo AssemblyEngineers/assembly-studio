@@ -62,6 +62,7 @@ import org.assemblyengine.studio.workspace.command.ServerChoices;
 import org.assemblyengine.studio.workspace.command.ServerFileLocation;
 import org.assemblyengine.studio.workspace.command.ServerInputs;
 import org.assemblyengine.studio.workspace.command.SiteServerChoice;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
@@ -742,7 +743,7 @@ class SiteServersTest {
         SiteMemory.open(
             SiteMemory.prepare(temp.resolve("config/sites"), site), 10, (failure, retry) -> {});
     var owner = new LocalCommandRuns();
-    var panel = new AtomicReference<FetchWorldPanel>();
+    var panel = new AtomicReference<LocalCommandPanel>();
     onEdt(() -> {
       memory.begin(state -> state);
       memory.update(state ->
@@ -752,7 +753,7 @@ class SiteServersTest {
     });
     var defaults = CommandTestHooks.loadDefaults(site, null, null, null, null, memory.state());
     onEdt(() -> {
-      panel.set(new FetchWorldPanel(site, null, () -> {}, SiteServersTest::succeeding));
+      panel.set(PlanTestHooks.fetchWorldPanel(site, null, () -> {}, SiteServersTest::succeeding));
       var p = LocalCommandPanel.withOwner(panel.get(), owner);
       CommandTestHooks.remember(p, memory);
       LocalCommandPanel.withEngine(p, WorkspaceEngine.fixed(new Engine(temp.resolve("ae"))));
@@ -1475,7 +1476,7 @@ class SiteServersTest {
       }
       default -> {
         var panel =
-            new FetchWorldPanel(
+            PlanTestHooks.fetchWorldPanel(
                 site, preferences, () -> {}, ignored -> fail("No fetch should run"));
         CommandTestHooks.attachEngine(panel, engine);
         return new Form(prefix, panel);

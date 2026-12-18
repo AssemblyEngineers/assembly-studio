@@ -17,6 +17,9 @@ import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.plan.PlanPane;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
+import org.assemblyengine.studio.workspace.plan.ReceiptSummary;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -55,10 +58,12 @@ class ExtensionReceiptTest {
       assertThrows(IllegalStateException.class, () -> files.openReceipt(latest));
       edt(() -> {
         assertThrows(IllegalStateException.class, () -> files.appliedReceipt("doorway"));
-        assertFalse(WorkspaceTestSupport.component(view, PlanPane.class).isReceiptShowing());
+        assertFalse(
+            PlanTestHooks.isReceiptShowing(WorkspaceTestSupport.component(view, PlanPane.class)));
         assertFalse(files.openReceipt("r-000000000042"));
         assertTrue(files.openReceipt(applied.receiptId()));
-        assertTrue(WorkspaceTestSupport.component(view, PlanPane.class).isReceiptShowing());
+        assertTrue(
+            PlanTestHooks.isReceiptShowing(WorkspaceTestSupport.component(view, PlanPane.class)));
         var receipt = WorkspaceTestSupport.component(view, ReceiptSummary.class);
         var id = (JLabel) ExtensionUiFixture.named(receipt, "receiptId");
         assertEquals(latest, id.getToolTipText());

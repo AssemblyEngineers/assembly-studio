@@ -45,6 +45,10 @@ import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.dock.DockArea;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
+import org.assemblyengine.studio.workspace.plan.PlanBrowser;
+import org.assemblyengine.studio.workspace.plan.PlanPane;
+import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
+import org.assemblyengine.studio.workspace.plan.ReceiptSummary;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -106,7 +110,7 @@ class WorkspaceDemoPlansTest {
         assertEquals("Material", tabs.getTitleAt(tabs.getSelectedIndex()));
         select(records, RECEIPT);
       });
-      await(pane::isReceiptShowing);
+      await(() -> PlanTestHooks.isReceiptShowing(pane));
       SwingUtilities.invokeAndWait(() -> {
         assertSame(
             pane, assertInstanceOf(JTabbedPane.class, pane.getParent()).getSelectedComponent());
@@ -117,7 +121,7 @@ class WorkspaceDemoPlansTest {
         CommandPaletteTest.chooseWithoutShortcut(view, "go.newest-plan");
       });
       await(() ->
-          !pane.isReceiptShowing()
+          !PlanTestHooks.isReceiptShowing(pane)
               && catalog.plans().getFirst().id().equals(pane.selectedPlanId()));
       SwingUtilities.invokeAndWait(() -> {
         assertEquals("Plan", pane.getAccessibleContext().getAccessibleName());
@@ -155,8 +159,7 @@ class WorkspaceDemoPlansTest {
 
   private static void select(JList<?> records, String id) {
     for (int index = 0; index < records.getModel().getSize(); index++) {
-      if (records.getModel().getElementAt(index) instanceof PlanList.Row row
-          && row.id().equals(id)) {
+      if (PlanTestHooks.isRow(records.getModel().getElementAt(index), id)) {
         records.clearSelection();
         records.setSelectedIndex(index);
         return;
@@ -187,13 +190,13 @@ class WorkspaceDemoPlansTest {
             view.run("scene.mode-plan");
             select(component(pane.records, JList.class), PLAN);
           });
-          await(() -> PLAN.equals(pane.selectedPlanId()) && !pane.isReceiptShowing());
+          await(() -> PLAN.equals(pane.selectedPlanId()) && !PlanTestHooks.isReceiptShowing(pane));
           onEdt(pane::refreshRenders).get(5, TimeUnit.SECONDS);
           var suffix = size.width == 960 ? "-minimum" : "";
           ReviewScreenshotTest.shoot("site-plan-workspace" + suffix, theme, view, size);
           SwingUtilities.invokeAndWait(() -> view.run("go.newest-receipt"));
           await(() ->
-              pane.isReceiptShowing()
+              PlanTestHooks.isReceiptShowing(pane)
                   && !component(component(pane, ReceiptSummary.class), JButton.class)
                       .getToolTipText()
                       .startsWith("Reading"));
@@ -223,10 +226,10 @@ class WorkspaceDemoPlansTest {
     var other = new Invocation(SITE.resolve("ae"), SITE, List.of("render", PLAN));
     assertEquals(
         "Render finished. It shows in Render and under Renders in the Plan pane.",
-        FinishedPlans.renderSentence(List.of(other)));
+        PlanTestHooks.renderSentence(List.of(other)));
     assertEquals(
         "Render finished: 2 views. They show in Render and under Renders in the Plan pane.",
-        FinishedPlans.renderSentence(List.of(other, other)));
+        PlanTestHooks.renderSentence(List.of(other, other)));
   }
 
   /// The status bar identifies the finished render after the Render form closes.
