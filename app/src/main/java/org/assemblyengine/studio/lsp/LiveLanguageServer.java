@@ -43,6 +43,7 @@ import java.util.function.Supplier;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
+import org.assemblyengine.studio.lsp.CheckProgress.RefreshStamp;
 import org.assemblyengine.studio.lsp.DocumentLifecycle.Buffer;
 import org.assemblyengine.studio.lsp.DocumentLifecycle.Publication;
 
@@ -279,24 +280,16 @@ public final class LiveLanguageServer implements LanguageServer {
   private record CellRead(long generation, ElementSnapshot.Binding binding, ElementKey key) {}
 
   private volatile ElementSnapshot elementView = ElementSnapshot.EMPTY;
-  // Under this server's lock: the versions of the latest status, the query a stop refused that
-  // waits for the stop's announcement, and the compile whose elements were last asked for again
-  // after its process ended between checks.
+  // Under this server's lock: the versions of the latest status.
   private Object statusVersions;
-  private RefreshStamp refusedByStop;
-  // The refresh sequence when the latest stop was announced. A refusal of an earlier query came
-  // after its announcement, against the engine's order, and is not held for another.
-  private long announcedThrough;
-  private long rereadCompile = -1;
+  // Its held query and announcements are used under this server's lock.
+  private final CheckProgress progress = new CheckProgress();
   // Under this server's lock, the cache belongs to elementView's binding and generation.
   private final Map<ElementKey, ElementCells> cachedCells = new HashMap<>();
   private final Set<CellRead> loadingCells = ConcurrentHashMap.newKeySet();
   // Rows can remain visible during a restart. Only a report from the new engine can back reads.
   private long elementGeneration;
   private volatile long generation;
-  private final AtomicLong refreshSequence = new AtomicLong();
-  private final AtomicLong designCheckSequence = new AtomicLong();
-  private final AtomicLong settledRefresh = new AtomicLong();
   private volatile boolean initialized;
   private volatile boolean closed;
 
@@ -544,7 +537,7 @@ public final class LiveLanguageServer implements LanguageServer {
     inputs.reconnecting();
     status = null;
     statusVersions = null;
-    refusedByStop = null;
+    progress.reconnected();
     notices.begin();
     exit = null;
     namespaces = List.of();
@@ -1078,17 +1071,14 @@ public final class LiveLanguageServer implements LanguageServer {
     boolean askAgain;
     synchronized (this) {
       if (!currentConnection(epoch)) return;
-      refused = refusedByStop;
-      refusedByStop = null;
-      announcedThrough = refreshSequence.get();
+      refused = progress.announce();
       if (publishedText(params.get("versions"))) {
         // The process ended between checks. The engine keeps what the last check published and
         // seeds its next process from it, so no check was stopped. A query it refused only
         // missed that check's elements, and is asked once more for each published check, which
         // starts the next process. A process that ends again surfaces as a stop.
-        askAgain = refused != null && status.compile() != rereadCompile;
+        askAgain = refused != null && progress.askAgain(status.compile());
         if (refused != null && !askAgain) recordCompileStop(stop, details(params), epoch);
-        if (askAgain) rereadCompile = status.compile();
         StudioDiagnostics.record(
             "engine compile process ended between checks reason=" + params.get("reason"));
       } else {
@@ -1227,8 +1217,6 @@ public final class LiveLanguageServer implements LanguageServer {
     return currentConnection(epoch) && documents.finishPublication(publication, list);
   }
 
-  private record RefreshStamp(long generation, long sequence, Map<String, Integer> versions) {}
-
   private void refreshForDesignCheck() {
     refreshElements(generation, true);
   }
@@ -1240,10 +1228,10 @@ public final class LiveLanguageServer implements LanguageServer {
     synchronized (this) {
       if (epoch != generation || closed) return;
       // The results of one check can trigger several reads as diagnostics and status arrive.
-      if (newCheck) designCheckSequence.incrementAndGet();
+      if (newCheck) progress.newCheck();
       if (!currentConnection(epoch)) return;
       boolean wasChecking = checkingDesign();
-      stamp = new RefreshStamp(epoch, refreshSequence.incrementAndGet(), fileVersions());
+      stamp = progress.next(epoch, fileVersions());
       beganChecking = !wasChecking && checkingDesign();
       // The outbox replaces unsent queries in enqueue order. Taking the stamp and enqueueing
       // together prevents an older refresh from replacing the only one that can publish.
@@ -1279,11 +1267,8 @@ public final class LiveLanguageServer implements LanguageServer {
   /// time limit is the exception: a process that keeps inputs blocked after one refuses them with
   /// no announcement, so only the reply explains that stop.
   private synchronized boolean awaitAnnouncement(RefreshStamp stamp, ServeRefusal refusal) {
-    if (CompileStop.of(refusal.data().get("reason")) == CompileStop.TIME_LIMIT
-        || stamp.sequence() <= announcedThrough
-        || !currentRefresh(stamp)) return false;
-    refusedByStop = stamp;
-    return true;
+    return currentRefresh(stamp)
+        && progress.hold(stamp, CompileStop.of(refusal.data().get("reason")));
   }
 
   private void publishRefreshStop(RefreshStamp stamp, ServeRefusal refusal) {
@@ -1300,7 +1285,7 @@ public final class LiveLanguageServer implements LanguageServer {
     synchronized (this) {
       if (stamp.generation() != generation) return;
       boolean wasWaiting = checkingDesign();
-      settledRefresh.accumulateAndGet(stamp.sequence(), Math::max);
+      progress.settle(stamp);
       finished = wasWaiting && !checkingDesign();
     }
     if (finished) changed();
@@ -1317,7 +1302,7 @@ public final class LiveLanguageServer implements LanguageServer {
 
   private synchronized boolean currentRefresh(RefreshStamp stamp) {
     return currentConnection(stamp.generation())
-        && stamp.sequence() == refreshSequence.get()
+        && progress.latest(stamp)
         && stamp.versions().equals(fileVersions());
   }
 
@@ -2054,17 +2039,17 @@ public final class LiveLanguageServer implements LanguageServer {
 
   @Override
   public boolean checkingDesign() {
-    return initialized && elementView.stale() && settledRefresh.get() < refreshSequence.get();
+    return initialized && elementView.stale() && progress.unsettled();
   }
 
   @Override
   public long elementsRevision() {
-    return refreshSequence.get();
+    return progress.elementsRevision();
   }
 
   @Override
   public long designCheckRevision() {
-    return designCheckSequence.get();
+    return progress.designCheckRevision();
   }
 
   @Override
