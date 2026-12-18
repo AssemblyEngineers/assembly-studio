@@ -567,6 +567,63 @@ class MutationPanelTest {
     return null;
   }
 
+  @Test
+  void aFrozenReviewLocksTheInputsAndTheirPickersUntilEditInputs(@TempDir Path temporary)
+      throws Exception {
+    var fixture = reviewFixture(temporary);
+    var defaults =
+        new CommandFixture(fixture.site())
+            .plans(List.of("p-49bcd844612d72ac"), "p-49bcd844612d72ac")
+            .servers(fixture.config(), List.of("sandbox"), "sandbox")
+            .build();
+    var panel = new MutationPanel[1];
+    SwingUtilities.invokeAndWait(() -> {
+      panel[0] =
+          new MutationPanel(
+              fixture.site(),
+              new MutationRuns(),
+              MutationReview.Mode.APPLY,
+              WorkspaceEngine.fixed(new Engine(fixture.exe())),
+              MutationReview::capture);
+      panel[0].refreshDefaults(defaults);
+      assertInputsEnabled(panel[0], true);
+      ((JButton) named(panel[0], "mutationReview")).doClick();
+    });
+    try {
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      var ready = new AtomicBoolean();
+      while (System.nanoTime() < deadline && !ready.get()) {
+        SwingUtilities.invokeAndWait(
+            () -> ready.set(((JButton) named(panel[0], "mutationEdit")).isEnabled()));
+        if (!ready.get()) Thread.sleep(10);
+      }
+      assertTrue(ready.get(), "the review was not shown");
+      SwingUtilities.invokeAndWait(() -> {
+        assertInputsEnabled(panel[0], false);
+        ((JButton) named(panel[0], "mutationEdit")).doClick();
+        assertInputsEnabled(panel[0], true);
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(panel[0]::close);
+    }
+  }
+
+  private void assertInputsEnabled(MutationPanel panel, boolean enabled) {
+    for (var name : List.of("mutationConfiguration", "mutationServer", "mutationArtifact"))
+      assertEquals(enabled, named(panel, name).isEnabled(), name);
+    var pickers = new ArrayList<Component>();
+    var pending = new ArrayList<Component>(List.of(panel));
+    while (!pending.isEmpty()) {
+      var next = pending.removeLast();
+      if (next.getName() != null
+          && next.getName().startsWith("mutation")
+          && next.getName().endsWith("Picker")) pickers.add(next);
+      if (next instanceof Container nested) pending.addAll(List.of(nested.getComponents()));
+    }
+    assertFalse(pickers.isEmpty(), "the site's choices are offered in pickers");
+    for (var picker : pickers) assertEquals(enabled, picker.isEnabled(), picker.getName());
+  }
+
   private void setReviewInputs(MutationPanel panel, Path config) {
     ((JTextField) named(panel, "mutationConfiguration")).setText(config.toString());
     ((JTextField) named(panel, "mutationServer")).setText("sandbox");
