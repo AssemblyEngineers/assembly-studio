@@ -61,6 +61,13 @@ record EditorCommands(EditorPanel editor, LanguageServer lsp, boolean demo) {
         () -> editor.canGoForward() ? null : "No next editor location.");
     commands.bind(
         "go.source-change", editor::revealSourceChange, editor::sourceChangeUnavailableReason);
+    commands.bind(
+        "finding.open-line",
+        editor::openFindingAtAction,
+        () -> {
+          if (editor.isBusy()) return "Wait for the current file operation.";
+          return editor.hasFindingAtAction() ? null : "There is no finding on this line.";
+        });
     service(commands, "edit.complete", editor::complete);
     service(commands, "edit.format-document", editor::formatDocument);
     service(commands, "go.definition", editor::definition);

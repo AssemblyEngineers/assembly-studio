@@ -3464,13 +3464,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "finding.open-element",
         () -> jumpTo(inspector.firstFinding()),
         () -> inspector.firstFinding() == null ? "The selected element has no finding." : null);
-    commands.bind(
-        "finding.open-line",
-        editor::openFindingAtAction,
-        () -> {
-          if (editor.isBusy()) return "Wait for the current file operation.";
-          return editor.hasFindingAtAction() ? null : "There is no finding on this line.";
-        });
     inline.bind(commands);
   }
 
