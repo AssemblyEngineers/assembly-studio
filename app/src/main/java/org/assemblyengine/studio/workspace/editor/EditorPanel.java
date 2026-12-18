@@ -41,7 +41,6 @@ import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
@@ -189,8 +188,7 @@ public final class EditorPanel extends ToolWindow
   private final CaretReport caret;
   private final Function<Path, JComponent> bannerFor;
 
-  /// The settings files edits made here created, which an edit that empties one removes again.
-  private final Set<Path> createdSettings = ConcurrentHashMap.newKeySet();
+  private final WorkspaceEditing workspaceEditing;
 
   private final HistoryConfirmations confirmations;
   private final DesignHistory designHistory =
@@ -350,6 +348,9 @@ public final class EditorPanel extends ToolWindow
     diagnosticDelivery = openDelivery::post;
     fileQueue = new EditorFileQueue(operations);
     confirmations = new HistoryConfirmations(site.root(), fileQueue, this::historySavedText, this);
+    workspaceEditing =
+        new WorkspaceEditing(
+            site.root(), this::historyReplaying, fileQueue, disk, new WorkspaceEditHost());
     var shown = new FileOperationTabs();
     fileOperations =
         new EditorFileOperations(
@@ -1102,85 +1103,60 @@ public final class EditorPanel extends ToolWindow
     return tab == null ? null : tab.editor;
   }
 
-  // The worker edit and a synchronous finish listener's requests share both the native
-  // editor compound edit and the workspace undo. Hold only affected buffers while a joined
-  // request is checked off the EDT, so typing can never leak into that compound edit.
-  private DrawingEdit drawingEdit;
+  /// A module's share of a drawing in progress, which it must release. [WorkspaceEditing] owns the
+  /// drawing itself.
+  public static final class DrawingEdit {
+    private final WorkspaceEditing.Drawing drawing;
 
-  /// An edit from a drawing tool that joins the editor's undo history, held open until every owner
-  /// releases it.
-  public final class DrawingEdit {
-    private final Set<Tab> held = new HashSet<>();
-    private final String title;
-    private WorkspaceEditApplier.Applied result;
-    private int owners = 1;
-    private boolean delivering;
-
-    DrawingEdit(String title) {
-      this.title = title;
+    private DrawingEdit(WorkspaceEditing.Drawing drawing) {
+      this.drawing = drawing;
     }
 
     public void apply(WorkspaceEdit edit, Consumer<WorkspaceEditApplier.Outcome> done) {
-      apply(edit, done, false);
-    }
-
-    private void apply(
-        WorkspaceEdit edit, Consumer<WorkspaceEditApplier.Outcome> done, boolean printed) {
-      applyWorkspaceEdit(
-          edit,
-          outcome -> {
-            if (outcome instanceof WorkspaceEditApplier.Applied applied
-                && !applied.files().isEmpty())
-              result = result == null ? applied : result.followedBy(applied);
-            done.accept(outcome);
-          },
-          this,
-          printed);
+      drawing.apply(edit, done);
     }
 
     public void release() {
-      if (--owners != 0) return;
-      for (var tab : held) {
-        tab.editor.area().setEditable(!disposed && !operations.formatLocked());
-      }
-      drawingEdit = null;
-      held.clear();
-      if (result != null) rememberWorkspaceEdit(title, result);
-    }
-
-    private void hold(Tab tab) {
-      if (held.add(tab)) {
-        tab.editor.area().setEditable(false);
-      }
+      drawing.release();
     }
   }
 
   public DrawingEdit joinDrawing() {
-    if (drawingEdit == null || !drawingEdit.delivering) return null;
-    drawingEdit.owners++;
-    return drawingEdit;
+    var joined = workspaceEditing.join();
+    return joined == null ? null : new DrawingEdit(joined);
   }
 
   public void applyDrawing(
       WorkspaceEdit edit, String title, Consumer<WorkspaceEditApplier.Outcome> done) {
-    if (drawingEdit != null || designHistory.replaying()) {
-      done.accept(new WorkspaceEditApplier.Refused("Wait for the current drawing to finish."));
-      return;
+    workspaceEditing.applyDrawing(edit, title, done);
+  }
+
+  private boolean historyReplaying() {
+    return designHistory.replaying();
+  }
+
+  /// The editor as workspace edits change its tabs and history.
+  private final class WorkspaceEditHost implements WorkspaceEditing.Host {
+    @Override
+    public Optional<WorkspaceEditApplier.OpenBuffer> openBuffer(
+        Path file, WorkspaceEditing.Drawing group) {
+      return EditorPanel.this.openBuffer(file, group);
     }
-    var group = new DrawingEdit(title);
-    drawingEdit = group;
-    group.apply(
-        edit,
-        outcome -> {
-          group.delivering = outcome instanceof WorkspaceEditApplier.Applied;
-          try {
-            done.accept(outcome);
-          } finally {
-            group.delivering = false;
-            group.release();
-          }
-        },
-        true);
+
+    @Override
+    public boolean blocked() {
+      return disposed || isBusy();
+    }
+
+    @Override
+    public void release(Tab tab) {
+      tab.editor.area().setEditable(!disposed && !operations.formatLocked());
+    }
+
+    @Override
+    public void remember(String title, WorkspaceEditApplier.Applied edit) {
+      rememberWorkspaceEdit(title, edit);
+    }
   }
 
   /// Applies a workspace edit across the site's files as one step, with the open tabs changed by
@@ -1207,7 +1183,7 @@ public final class EditorPanel extends ToolWindow
       String title,
       Consumer<WorkspaceEditApplier.Outcome> done,
       boolean printed) {
-    applyNamedEdit(edit, title, done, printed, null);
+    workspaceEditing.apply(edit, title, done, printed);
   }
 
   private void applyNamedEdit(
@@ -1216,25 +1192,14 @@ public final class EditorPanel extends ToolWindow
       Consumer<WorkspaceEditApplier.Outcome> done,
       boolean printed,
       WorkspaceEditApplier applier) {
-    if (designHistory.replaying()) {
-      done.accept(new WorkspaceEditApplier.Refused(historyBusyReason()));
-      return;
-    }
-    Consumer<WorkspaceEditApplier.Outcome> remember =
-        outcome -> {
-          if (outcome instanceof WorkspaceEditApplier.Applied applied && !applied.files().isEmpty())
-            rememberWorkspaceEdit(title, applied);
-          done.accept(outcome);
-        };
-    if (applier == null) applyWorkspaceEdit(edit, remember, null, printed);
-    else applyWorkspaceEdit(edit, remember, null, printed, applier, false);
+    workspaceEditing.apply(edit, title, done, printed, applier);
   }
 
   /// A local proposal owns its listed files only. Keep typing available while the worker writes
   /// them. A newer revision stays in its tab above the exact saved version.
   public void saveReviewDraft(
       WorkspaceEdit edit, BooleanSupplier active, Consumer<ReviewDraft> done) {
-    if (disposed || isBusy() || drawingEdit != null || designHistory.replaying()) {
+    if (disposed || isBusy() || workspaceEditing.drawing() || designHistory.replaying()) {
       done.accept(
           ReviewDraft.refused(
               new WorkspaceEditApplier.Refused("Finish the current edit before starting Review.")));
@@ -1432,7 +1397,7 @@ public final class EditorPanel extends ToolWindow
   private String historyBusyReason() {
     return isBusy()
             || disposed
-            || drawingEdit != null
+            || workspaceEditing.drawing()
             || operations.writing()
             || designHistory.replaying()
         ? "Wait for the current file operation."
@@ -1471,52 +1436,6 @@ public final class EditorPanel extends ToolWindow
 
   public CompletableFuture<Optional<String>> replayDesign(boolean redo) {
     return designHistory.replay(designHistory.latest(redo), redo);
-  }
-
-  private void applyWorkspaceEdit(
-      WorkspaceEdit edit,
-      Consumer<WorkspaceEditApplier.Outcome> done,
-      DrawingEdit group,
-      boolean printed) {
-    var applier =
-        new WorkspaceEditApplier(site.root(), file -> openBuffer(file, group), createdSettings);
-    applyWorkspaceEdit(edit, done, group, printed, applier, true);
-  }
-
-  private void applyWorkspaceEdit(
-      WorkspaceEdit edit,
-      Consumer<WorkspaceEditApplier.Outcome> done,
-      DrawingEdit group,
-      boolean printed,
-      WorkspaceEditApplier applier,
-      boolean publishDiskEffects) {
-    if (disposed || isBusy() || drawingEdit != group) {
-      done.accept(
-          new WorkspaceEditApplier.Refused(
-              "Studio couldn’t apply the edit while the editor was busy."));
-      return;
-    }
-    fileQueue.submit(deliver -> {
-      WorkspaceEditApplier.Outcome outcome;
-      try {
-        outcome = printed ? applier.applyPrinted(edit) : applier.apply(edit);
-      } catch (RuntimeException e) {
-        outcome =
-            new WorkspaceEditApplier.Refused(
-                "Studio couldn’t apply the design edit.", e.toString());
-      }
-      var result = outcome;
-      deliver.accept(
-          SwingUtilities::invokeLater,
-          () -> {
-            if (publishDiskEffects) {
-              if (result instanceof WorkspaceEditApplier.Applied applied)
-                publishDiskWrites(applied.diskWrites());
-              else recheckSiteFiles();
-            }
-            done.accept(result);
-          });
-    });
   }
 
   /// A bad choice can be repaired in its exact open buffer without printing an unbound design.
@@ -1620,7 +1539,7 @@ public final class EditorPanel extends ToolWindow
   String moveBlocked() {
     if (site.isDemo()) return "A recorded site’s files are not changed.";
     if (disposed || disposeRequested) return "This site is closed.";
-    if (isBusy() || drawingEdit != null || designHistory.replaying())
+    if (isBusy() || workspaceEditing.drawing() || designHistory.replaying())
       return "Wait for the current file operation.";
     return null;
   }
@@ -1638,7 +1557,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   WorkspaceEditApplier workspaceApplier(WorkspaceEditApplier.OpenBuffers buffers) {
-    return new WorkspaceEditApplier(site.root(), buffers, createdSettings);
+    return workspaceEditing.applier(buffers);
   }
 
   /// The tab's text as a workspace edit sees it, from any thread, writable only while `writable`
@@ -1699,7 +1618,8 @@ public final class EditorPanel extends ToolWindow
     return openBuffer(file, null);
   }
 
-  private Optional<WorkspaceEditApplier.OpenBuffer> openBuffer(Path file, DrawingEdit group) {
+  private Optional<WorkspaceEditApplier.OpenBuffer> openBuffer(
+      Path file, WorkspaceEditing.Drawing group) {
     return onEventThread(() -> {
       int index = indexOf(file);
       return index < 0
@@ -1725,14 +1645,14 @@ public final class EditorPanel extends ToolWindow
   /// One tab's text as a workspace edit sees it. Every call hops to the UI thread.
   private class TabBuffer implements WorkspaceEditApplier.RemovableBuffer {
     private final Tab tab;
-    private final DrawingEdit group;
+    private final WorkspaceEditing.Drawing group;
     private final FindingFixGuard fixGuard;
 
-    TabBuffer(Tab tab, DrawingEdit group) {
+    TabBuffer(Tab tab, WorkspaceEditing.Drawing group) {
       this(tab, group, null);
     }
 
-    TabBuffer(Tab tab, DrawingEdit group, FindingFixGuard fixGuard) {
+    TabBuffer(Tab tab, WorkspaceEditing.Drawing group, FindingFixGuard fixGuard) {
       this.group = group;
       this.tab = tab;
       this.fixGuard = fixGuard;
@@ -1756,11 +1676,7 @@ public final class EditorPanel extends ToolWindow
       return onEventThread(() ->
           canEdit(tab)
               || designHistory.replaying() && !isBusy() && !disposed
-              || group != null
-                  && group == drawingEdit
-                  && group.held.contains(tab)
-                  && !isBusy()
-                  && !disposed);
+              || group != null && group.active() && group.holds(tab) && !isBusy() && !disposed);
     }
 
     @Override
@@ -1807,7 +1723,7 @@ public final class EditorPanel extends ToolWindow
             || !editable()
             || !area.getText().equals(expected)
             || fixGuard != null && !fixGuard.current().getAsBoolean()) return false;
-        if (group == drawingEdit && group != null) group.hold(tab);
+        if (group != null && group.active()) group.hold(tab);
         boolean showChange = patch != null && !designHistory.replaying();
         var caret = (DefaultCaret) area.getCaret();
         int caretPolicy = caret.getUpdatePolicy();
@@ -1891,7 +1807,7 @@ public final class EditorPanel extends ToolWindow
       return disposed
           || disposeRequested
           || isBusy()
-          || drawingEdit != null
+          || workspaceEditing.drawing()
           || operations.pending();
     }
 
@@ -2421,10 +2337,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   void formatEditing(boolean enabled) {
-    for (var tab : openTabs)
-      tab.editor
-          .area()
-          .setEditable(enabled && (drawingEdit == null || !drawingEdit.held.contains(tab)));
+    for (var tab : openTabs) tab.editor.area().setEditable(enabled && !workspaceEditing.holds(tab));
   }
 
   void formatNotify() {
