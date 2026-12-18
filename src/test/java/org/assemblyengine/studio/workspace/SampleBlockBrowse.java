@@ -15,7 +15,7 @@ public final class SampleBlockBrowse {
 
   public static CompletableFuture<QuickPicker<String>> observe(WorkspaceView workspace) {
     var opened = new CompletableFuture<QuickPicker<String>>();
-    var cells = (CellEditor) workspace.elementInspector().cellControls;
+    var cells = (CellEditor) workspace.elementInspector().cellControls();
     cells.pickerDisplayForTest((picker, anchor) -> {
       opened.complete(picker);
       return null;

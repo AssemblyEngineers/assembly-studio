@@ -196,7 +196,7 @@ public final class ElementInspector extends ToolWindow {
   private final ElementFormState formState = new ElementFormState();
   private MemberForm elementForm;
   private MemberForm retiredForm;
-  public MemberForm.CellControls cellControls;
+  private MemberForm.CellControls cellControls;
   private final Prose settingHelp = Prose.small("", "text-secondary");
   private final JPanel settingAction = new StudioPanel(new BorderLayout());
 
@@ -424,6 +424,17 @@ public final class ElementInspector extends ToolWindow {
     body().add(siteSettings.setupProgress(this::cancelSave), BorderLayout.NORTH);
     // The model changes before Swing transfers focus into the newly selected tab.
     tabs.getModel().addChangeListener(e -> siteSettings.selected(siteTabSelected()));
+  }
+
+  /// Gives the forms of cells elements the desk's cell controls. Forms built before this call keep
+  /// the controls they were built with.
+  public void useCellControls(MemberForm.CellControls controls) {
+    cellControls = controls;
+  }
+
+  /// The cell controls the desk gave, or null before it did.
+  public MemberForm.CellControls cellControls() {
+    return cellControls;
   }
 
   public void trustState(BooleanSupplier trusted) {

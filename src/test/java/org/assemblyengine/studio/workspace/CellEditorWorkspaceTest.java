@@ -770,7 +770,7 @@ class CellEditorWorkspaceTest {
       layout(view);
       var picker = new AtomicReference<QuickPicker<String>>();
       if (capturePicker)
-        ((CellEditor) view.elementInspector().cellControls)
+        ((CellEditor) view.elementInspector().cellControls())
             .pickerDisplayForTest((content, anchor) -> {
               assertTrue(SwingUtilities.isDescendingFrom(anchor, view.elementInspector()));
               picker.set(content);

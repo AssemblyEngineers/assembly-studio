@@ -159,7 +159,7 @@ public final class StudioDesk extends StudioPanel
             : prefs.onSidebarLabelsChanged(() -> applyLabels(prefs.sidebarLabels()));
     var notes = (AnnotationsPanel) registry.find("annotations").component();
     cells = new CellEditor(owner);
-    owner.elementInspector().cellControls = cells;
+    owner.elementInspector().useCellControls(cells);
     explore = new Explore(owner, this::scheduleRefresh);
     var actions = owner.siteActions();
     actions.register(
