@@ -76,6 +76,8 @@ public final class ToolLayer {
   private long heightStart;
   private boolean trackingHeight;
   private boolean measurementPointer;
+  // Whether the last paint put the measurement chip beside the pointer, for tests.
+  private boolean pointerMeasurementPainted;
   private boolean footprintLevelPress;
   private Point sampledCorner;
   private Point sampledOpposite;
@@ -782,6 +784,10 @@ public final class ToolLayer {
     measurementPointer = true;
   }
 
+  boolean pointerMeasurementPainted() {
+    return pointerMeasurementPainted;
+  }
+
   private boolean heightUsesInset(boolean slice) {
     return session.heightStep() && (session.heightOnly() || slice && pane.mode() == ViewMode.PLAN);
   }
@@ -1020,6 +1026,7 @@ public final class ToolLayer {
   private void paintPlacedPoints(
       Graphics2D g, Projection projection, boolean footprint, long footprintY) {
     var points = session.drawing();
+    pointerMeasurementPainted = false;
     g.setColor(StudioTheme.color("cad-snap"));
     g.setStroke(draftStroke);
     Point firstPoint = points.isEmpty() ? null : points.getFirst();
@@ -1031,9 +1038,14 @@ public final class ToolLayer {
     var previous = paintDraftPoints(g, projection, points, footprint, footprintY, radius);
     // The elevation inset already gives measurements for Top and explicit height edits.
     if (heightUsesInset(true)) return;
-    if (box && firstPoint != null && end != null)
-      paintBoxMeasurements(g, projection, firstPoint, end, footprint, footprintY);
-    paintMeasurement(g);
+    boolean elevation =
+        box
+            && firstPoint != null
+            && end != null
+            && paintBoxMeasurements(g, projection, firstPoint, end, footprint, footprintY);
+    // The elevation names the height beside the pointer, where the pointer's own chip would cover
+    // it. The prompt's Height field keeps what is typed and why it was refused.
+    if (!elevation) paintMeasurement(g);
     paintPlacementPointer(g, projection, points, previous, box, radius);
   }
 
@@ -1130,7 +1142,9 @@ public final class ToolLayer {
     }
   }
 
-  private void paintBoxMeasurements(
+  /// Paints the box's size and, in the height step, its elevation, and says whether the elevation
+  /// was painted.
+  private boolean paintBoxMeasurements(
       Graphics2D g,
       Projection projection,
       Point firstPoint,
@@ -1140,21 +1154,20 @@ public final class ToolLayer {
     var a =
         projection.pixel(firstPoint.x(), footprint ? footprintY : firstPoint.y(), firstPoint.z());
     var b = projection.pixel(end.x(), footprint ? footprintY : end.y(), end.z());
-    if (a != null && b != null) {
-      var anchor = DrawingMeasurements.size(g, firstPoint, end, a, b, footprint);
-      if (session.heightStep()) {
-        sampleGround(firstPoint, end);
-        DrawingMeasurements.elevation(
-            g,
-            anchor,
-            hover == null ? (int) b[0] : pointerX,
-            hover == null ? (int) b[1] : pointerY,
-            firstPoint,
-            end,
-            terrainLevel,
-            session.groundCorner());
-      }
-    }
+    if (a == null || b == null) return false;
+    var anchor = DrawingMeasurements.size(g, firstPoint, end, a, b, footprint);
+    if (!session.heightStep()) return false;
+    sampleGround(firstPoint, end);
+    DrawingMeasurements.elevation(
+        g,
+        anchor,
+        hover == null ? (int) b[0] : pointerX,
+        hover == null ? (int) b[1] : pointerY,
+        firstPoint,
+        end,
+        terrainLevel,
+        session.groundCorner());
+    return true;
   }
 
   private void paintPlacementPointer(
@@ -1216,6 +1229,7 @@ public final class ToolLayer {
   private void paintMeasurement(Graphics2D g) {
     var state = measurement.state();
     if (!state.visible() || !measurementPointer) return;
+    pointerMeasurementPainted = true;
 
     var labelFont = StudioTheme.font("ui-caption");
     var valueFont = StudioTheme.font("numeric");

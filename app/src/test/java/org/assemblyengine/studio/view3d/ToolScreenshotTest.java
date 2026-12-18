@@ -192,14 +192,15 @@ class ToolScreenshotTest {
   void boxPromptAndRubberBandFollowEachCornerAndTheHeightStep(Theme theme) throws Exception {
     var pane = new View3dPane[1];
     var session = new ToolSession[1];
+    var layer = new ToolLayer[1];
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
       pane[0] = View3dPaneTest.sized(new TestScene());
       pane[0].moveTo(new Camera(5, 4, 6, Math.toRadians(145), Math.toRadians(30), 26));
       session[0] = new ToolSession(boxWorker(), recordedHost());
-      var layer = new ToolLayer(pane[0], session[0]);
-      layer.title("Grade area");
-      layer.siteBounds(new Span(new Point(-32, 2, -32), new Point(32, 9, 32)));
+      layer[0] = new ToolLayer(pane[0], session[0]);
+      layer[0].title("Grade area");
+      layer[0].siteBounds(new Span(new Point(-32, 2, -32), new Point(32, 9, 32)));
       session[0].begin(
           new ToolClient.ToolInfo(
               "earthworks",
@@ -230,6 +231,9 @@ class ToolScreenshotTest {
                 + List.of("first", "opposite", "height").get(step)
                 + "-"
                 + theme.id());
+        // The elevation beside the pointer names the height, so no second height chip covers it.
+        if (step == 2)
+          assertFalse(layer[0].pointerMeasurementPainted(), "One height label beside the pointer");
       }
       SwingUtilities.invokeAndWait(() -> {
         session[0].cancel();
