@@ -187,6 +187,7 @@ import org.assemblyengine.studio.workspace.plan.SavedArtifactCatalog;
 import org.assemblyengine.studio.workspace.plan.SavedArtifactSelection;
 import org.assemblyengine.studio.workspace.plan.SavedArtifactSelection.PlanPresentation;
 import org.assemblyengine.studio.workspace.plan.SavedFileRefresh;
+import org.assemblyengine.studio.workspace.plan.SavedPlanCommands;
 import org.assemblyengine.studio.workspace.plan.SavedPlanDisplay;
 import org.assemblyengine.studio.workspace.plan.WorldChangeCommands;
 import org.assemblyengine.studio.workspace.plan.WorldChangeReview;
@@ -845,7 +846,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// The owners of the command forms, of requests to make a plan, which opens its form through
-  /// them, and of the world-change commands that open them. Only the window holds them together.
+  /// them, and of the world-change and saved-plan commands that open them. Only the window holds
+  /// them together.
   private record Forms(
       FormSlots slots,
       WorldChangeReview review,
@@ -853,7 +855,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       PlanForm plan,
       PlanWorkflow planning,
       PlanStaging staging,
-      WorldChangeCommands worldChanges) {
+      WorldChangeCommands worldChanges,
+      SavedPlanCommands savedPlans) {
     /// Ends the plan requests before the forms they open, then the reads still to arrive, then the
     /// review, then every form in [CommandForm] order, then the Recovery window.
     void close() {
@@ -923,7 +926,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             site.isDemo(),
             () -> RecoveryPanel.show(this, site.root(), mutationRuns),
             status::message);
-    return new Forms(slots, review, local, plan, planning, staging, worldChanges);
+    var savedPlans =
+        new SavedPlanCommands(
+            plans.targets(), local, plans.comparison(), this::knownPlans, site.isDemo());
+    return new Forms(slots, review, local, plan, planning, staging, worldChanges, savedPlans);
   }
 
   /// What an Apply or Roll back review reads from the site and where it reports.
@@ -3760,30 +3766,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void bindPlans() {
-    commands.bindPlan(
-        "plan.compare", plan -> plans.comparison().open(plan), () -> knownPlans().compareReason());
+    forms.savedPlans().bind(commands);
     plans.display().bind(commands);
     planPane.bind(commands, () -> plans.display().displayed() != null);
     forms.planning().bind(commands);
     commands.bind(CommandFlow.STAGING, forms.staging()::open, this::stagingReason);
-    commands.bindPlan(
-        "plan.render",
-        plan -> openLocal(CommandForm.RENDER, plan),
-        () ->
-            site.isDemo()
-                ? "Studio shows saved renders in the demo. Open a local site to create new renders."
-                : savedPlanReason("render"));
-    commands.bindPlan(
-        "plan.note",
-        plan -> openLocal(CommandForm.NOTE, plan),
-        () ->
-            site.isDemo()
-                ? "Adding a receipt note requires a local site."
-                : savedPlanReason("record renders for"));
-  }
-
-  private String savedPlanReason(String verb) {
-    return knownPlans().noneReason(verb);
   }
 
   /// The plans the last read listed, and those created or selected since that it may not list yet.
@@ -3809,11 +3796,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void openComparedPlan(CommandForm form, PlanComparisonBrowser.PlanRead plan) {
     openPlanCommand(form, new CommandTarget(site.root(), plan.id(), plan.result().version()));
-  }
-
-  /// Opens a local command form on the plan or receipt `id`, whose target is captured now.
-  private void openLocal(CommandForm form, String id) {
-    forms.local().open(form, commandTarget(form, id));
   }
 
   private void openPlanCommand(CommandForm form, CommandTarget target) {
