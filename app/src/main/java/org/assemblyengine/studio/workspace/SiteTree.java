@@ -73,6 +73,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.SiteStatus;
 
 /// The Site tool window: site files, elements and components.
@@ -518,6 +519,11 @@ final class SiteTree extends ToolWindow {
     command.setActionCommand(id);
     command.addActionListener(event -> run.run());
     menu.add(command);
+  }
+
+  /// Binds Open and Copy relative path for the row selected in the tree.
+  void bind(CommandBindings commands) {
+    commands.delegate(this::run, id -> unavailableReason(), OPEN_FILE, COPY_PATH);
   }
 
   String unavailableReason() {
