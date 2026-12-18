@@ -1472,6 +1472,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// @param ground the site's area at its ground, or null when there is none to fit
   public void frameCamera(
       Camera suggestion, double groundHeight, boolean outlinesComing, SliceSource.Extent ground) {
+    // A closed pane has stopped its deadline and must not start another.
+    if (closed) return;
     if (!framing.worldArrived(
         suggestion,
         groundHeight,
