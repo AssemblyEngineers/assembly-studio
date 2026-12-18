@@ -24,7 +24,7 @@ final class EditNotice extends StudioPanel {
   }
 
   DesignMessage.Action action(String id) {
-    return ElementInspector.matchingAction(action, id);
+    return DesignMessage.Action.matching(action, id);
   }
 
   void begin(Request request) {
@@ -45,7 +45,7 @@ final class EditNotice extends StudioPanel {
     update = null;
     if (action == null) return;
     action = null;
-    ElementInspector.replace(this, null);
+    DesignMessagePanel.replace(this, null);
   }
 
   void refresh() {
@@ -61,7 +61,7 @@ final class EditNotice extends StudioPanel {
               id.equals(RETRY_EDIT)
                   ? new DesignMessage.Action(RETRY_EDIT, "Retry", retry)
                   : new DesignMessage.Action(RECOVER_SETTING, "Go to setting", go);
-          ElementInspector.replace(
+          DesignMessagePanel.replace(
               this,
               new DesignMessagePanel(
                   new DesignMessage(

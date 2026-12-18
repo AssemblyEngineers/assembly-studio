@@ -1,5 +1,12 @@
 package org.assemblyengine.studio.workspace.inspector;
 
+import static org.assemblyengine.studio.workspace.inspector.InspectorEdits.diagnostic;
+import static org.assemblyengine.studio.workspace.inspector.InspectorEdits.knownReason;
+import static org.assemblyengine.studio.workspace.inspector.InspectorEdits.unwrap;
+
+import org.assemblyengine.studio.demo.RecordedServe;
+import org.assemblyengine.studio.serve.ServeError;
+
 /// Builder-facing explanation and one repair, with verbatim details kept out of the main line.
 ///
 /// A stop that names a setting offers that setting's own action first, and may also offer to show
@@ -59,5 +66,32 @@ public record DesignMessage(
     public Action(String id, String label, Runnable run) {
       this(id, label, run, null);
     }
+
+    /// `action` when it has the id `id`, or null.
+    static Action matching(Action action, String id) {
+      return action != null && action.id().equals(id) ? action : null;
+    }
+  }
+
+  /// The id of the action that reads settings again after a read failed.
+  static final String RETRY_SETTINGS = "inspector.retry-settings";
+
+  /// Says why settings could not be read, or null for a superseded reply that a request for the
+  /// next snapshot will replace.
+  static DesignMessage loadProblem(Throwable failure, String headline, Runnable retry) {
+    var cause = unwrap(failure);
+    if (cause instanceof ServeError.ContentModified) return null;
+    if (cause instanceof RecordedServe.MissingRecording missing) {
+      return new DesignMessage(
+          Kind.PROBLEM,
+          "The demo does not include these settings.",
+          missing.getMessage() + "\n" + missing.details(),
+          null);
+    }
+    return new DesignMessage(
+        Kind.PROBLEM,
+        headline + knownReason(cause),
+        diagnostic(cause),
+        new Action(RETRY_SETTINGS, "Retry", retry));
   }
 }

@@ -1,22 +1,13 @@
 package org.assemblyengine.studio.workspace.inspector;
 
-import static org.assemblyengine.studio.workspace.inspector.ElementInspector.OPEN_BLOCKING_FINDING;
-import static org.assemblyengine.studio.workspace.inspector.ElementInspector.OPEN_SETTINGS_FILE;
-import static org.assemblyengine.studio.workspace.inspector.ElementInspector.blockingFinding;
-import static org.assemblyengine.studio.workspace.inspector.ElementInspector.detailsOf;
-import static org.assemblyengine.studio.workspace.inspector.ElementInspector.findForm;
-import static org.assemblyengine.studio.workspace.inspector.ElementInspector.loadProblem;
-import static org.assemblyengine.studio.workspace.inspector.ElementInspector.locked;
-import static org.assemblyengine.studio.workspace.inspector.ElementInspector.lockedReason;
-import static org.assemblyengine.studio.workspace.inspector.ElementInspector.matchingAction;
-import static org.assemblyengine.studio.workspace.inspector.ElementInspector.outdated;
-import static org.assemblyengine.studio.workspace.inspector.ElementInspector.printMember;
-import static org.assemblyengine.studio.workspace.inspector.ElementInspector.readOnlyReason;
-import static org.assemblyengine.studio.workspace.inspector.ElementInspector.recoveryButton;
-import static org.assemblyengine.studio.workspace.inspector.ElementInspector.referenceDetails;
-import static org.assemblyengine.studio.workspace.inspector.ElementInspector.replace;
+import static org.assemblyengine.studio.workspace.inspector.DesignMessagePanel.detailsOf;
+import static org.assemblyengine.studio.workspace.inspector.DesignMessagePanel.recoveryButton;
+import static org.assemblyengine.studio.workspace.inspector.DesignMessagePanel.replace;
+import static org.assemblyengine.studio.workspace.inspector.RecoveryNavigation.OPEN_BLOCKING_FINDING;
+import static org.assemblyengine.studio.workspace.inspector.RecoveryNavigation.OPEN_SETTINGS_FILE;
 
 import java.awt.BorderLayout;
+import java.awt.Container;
 import java.awt.KeyboardFocusManager;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -62,6 +53,7 @@ import org.assemblyengine.studio.ui.Ui;
 /// Extensions can read the accepted reply before any settings controls have been built.
 final class SiteSettingsPage extends StudioPanel {
   private final LanguageServer lsp;
+  private final SettingsAccess access;
   private final WorkspaceClient workspace;
   private final Consumer<String> actions;
   private final Consumer<Edit> edit;
@@ -134,12 +126,14 @@ final class SiteSettingsPage extends StudioPanel {
 
   SiteSettingsPage(
       LanguageServer lsp,
+      SettingsAccess access,
       WorkspaceClient workspace,
       Consumer<String> actions,
       Consumer<Edit> edit,
       Runnable levelSettingsChanged) {
     super(new BorderLayout());
     this.lsp = lsp;
+    this.access = access;
     this.workspace = workspace;
     this.actions = actions;
     this.edit = edit;
@@ -228,7 +222,7 @@ final class SiteSettingsPage extends StudioPanel {
       loadFailure =
           failure == null
               ? null
-              : loadProblem(
+              : DesignMessage.loadProblem(
                   failure,
                   "Studio couldn’t load site settings.",
                   () -> request(ReadState.capture(lsp, requested.trusted()), true));
@@ -316,10 +310,27 @@ final class SiteSettingsPage extends StudioPanel {
     return findForm(content);
   }
 
+  /// The form that holds focus under `parent`, or else the one used most recently.
+  private static MemberForm findForm(Container parent) {
+    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+    MemberForm latest = null;
+    for (var child : parent.getComponents()) {
+      if (child instanceof MemberForm form) {
+        if (focus != null && SwingUtilities.isDescendingFrom(focus, form)) return form;
+        if (latest == null || form.lastInteraction() > latest.lastInteraction()) latest = form;
+      } else if (child instanceof Container container) {
+        var found = findForm(container);
+        if (found != null && (latest == null || found.lastInteraction() > latest.lastInteraction()))
+          latest = found;
+      }
+    }
+    return latest;
+  }
+
   DesignMessage.Action recovery(String id) {
     var action = notice.action(id);
     return action == null && loadFailure != null
-        ? matchingAction(loadFailure.action(), id)
+        ? DesignMessage.Action.matching(loadFailure.action(), id)
         : action;
   }
 
@@ -354,7 +365,7 @@ final class SiteSettingsPage extends StudioPanel {
     var references =
         new MemberForm.References(
             elements.stream().map(Element::name).toList(),
-            referenceDetails(elements),
+            DesignNames.references(elements),
             MemberForm.SettingPictures.NONE,
             picker);
     var groups = new ArrayList<GroupKey>();
@@ -412,11 +423,12 @@ final class SiteSettingsPage extends StudioPanel {
 
   /// A locked library takes precedence over a stale binding or an unsupported file creation.
   private Access access(SettingsGroup group, Retained retained) {
-    var lockedBlock = group.block().filter(block -> locked(block.path()));
-    if (lockedBlock.isPresent()) return new Access(lockedReason(lockedBlock.orElseThrow().path()));
-    if (outdated(lsp, retained)) {
-      var finding = blockingFinding(lsp, retained);
-      return new Access(readOnlyReason(finding), finding, navigation.openFinding(), null);
+    var lockedBlock = group.block().filter(block -> SettingsAccess.locked(block.path()));
+    if (lockedBlock.isPresent())
+      return new Access(SettingsAccess.lockedReason(lockedBlock.orElseThrow().path()));
+    if (access.outdated(retained)) {
+      var finding = access.blockingFinding(retained);
+      return new Access(access.readOnlyReason(finding), finding, navigation.openFinding(), null);
     }
     if (group.block().isPresent() || group.supportsCreation()) return Access.EDITABLE;
     return navigation.hasSettingsFile().getAsBoolean()
@@ -555,7 +567,7 @@ final class SiteSettingsPage extends StudioPanel {
               target, member, value, Optional.of(reply.settings().retained().snapshot()));
       edit.accept(
           new Edit(
-              () -> printMember(workspace, request, declarations),
+              () -> MemberPrint.print(workspace, request, declarations),
               reply.source(),
               access.reason(),
               "Set " + label,

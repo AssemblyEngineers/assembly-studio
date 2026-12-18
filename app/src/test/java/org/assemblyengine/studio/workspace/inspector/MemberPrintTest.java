@@ -89,7 +89,7 @@ class MemberPrintTest {
             Optional.of(new Member.Written(new MemberValue.IntegerValue(3), VALUE)));
     var target = new WorkspaceClient.ElementTarget("piece.ae", new Position(1, 0));
     var request = PrintRequest.set(target, "rise", new MemberValue.IntegerValue(4)).at(SNAPSHOT);
-    return ElementInspector.printMember(new WorkspaceClient(channel), request, List.of(member));
+    return MemberPrint.print(new WorkspaceClient(channel), request, List.of(member));
   }
 
   private static Map<String, Object> edit(Range range, String text) {

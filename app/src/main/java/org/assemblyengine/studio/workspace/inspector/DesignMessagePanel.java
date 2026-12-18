@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.inspector;
 
 import java.awt.BorderLayout;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.event.FocusListener;
 import javax.swing.AbstractButton;
@@ -8,6 +9,7 @@ import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JPanel;
 import javax.swing.JTextArea;
 import javax.swing.JToggleButton;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -279,5 +281,30 @@ public final class DesignMessagePanel extends StudioPanel {
     }
     if (available < Integer.MAX_VALUE) return available;
     return getWidth() > 0 ? getWidth() : StudioTheme.px("dock-navigation-min-width");
+  }
+
+  /// Shows `component` alone in `area`, or empties it for null.
+  static void replace(JPanel area, Component component) {
+    area.removeAll();
+    if (component != null) area.add(component, BorderLayout.CENTER);
+    area.revalidate();
+    area.repaint();
+  }
+
+  /// The message in `area` when it has details to show, or null.
+  static DesignMessagePanel detailsOf(JPanel area) {
+    return area.getComponentCount() > 0
+            && area.getComponent(0) instanceof DesignMessagePanel panel
+            && panel.hasDetails()
+        ? panel
+        : null;
+  }
+
+  /// A recovery command that sits beside a settings message and runs `run`.
+  static JButton recoveryButton(String id, String label, Runnable run) {
+    var button = Buttons.secondary(label, Buttons.Height.COMPACT);
+    button.setActionCommand(id);
+    button.addActionListener(event -> run.run());
+    return button;
   }
 }

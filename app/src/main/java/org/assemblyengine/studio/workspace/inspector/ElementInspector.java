@@ -1,18 +1,15 @@
 package org.assemblyengine.studio.workspace.inspector;
 
-import static org.assemblyengine.studio.workspace.inspector.InspectorEdits.diagnostic;
-import static org.assemblyengine.studio.workspace.inspector.InspectorEdits.knownReason;
-import static org.assemblyengine.studio.workspace.inspector.InspectorEdits.unwrap;
+import static org.assemblyengine.studio.workspace.inspector.DesignMessagePanel.detailsOf;
+import static org.assemblyengine.studio.workspace.inspector.DesignMessagePanel.recoveryButton;
+import static org.assemblyengine.studio.workspace.inspector.DesignMessagePanel.replace;
 
 import java.awt.BorderLayout;
-import java.awt.Component;
-import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
-import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.nio.file.InvalidPathException;
@@ -49,7 +46,6 @@ import org.assemblyengine.studio.api.Contributions.InspectorSection;
 import org.assemblyengine.studio.api.Contributions.LevelSettings;
 import org.assemblyengine.studio.api.Contributions.Picture;
 import org.assemblyengine.studio.api.Registration;
-import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.forms.MemberForm;
@@ -66,7 +62,6 @@ import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Retained;
-import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceClient.PrintRequest;
@@ -87,9 +82,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
-import org.assemblyengine.studio.ui.kit.ReferenceList.Reference;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
-import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
 import org.assemblyengine.studio.workspace.inspector.ElementFormState.Binding;
 import org.assemblyengine.studio.workspace.inspector.ElementFormState.Declaration;
 import org.assemblyengine.studio.workspace.inspector.ElementFormState.Form;
@@ -114,13 +107,8 @@ import org.assemblyengine.studio.workspace.site.SaveClock;
 /// Only an [ElementSelection.Origin#PICKED] selection replaces a held element, and a held element
 /// that leaves the design is reported where it was, never exchanged for another.
 public final class ElementInspector extends ToolWindow {
-  private static final String OUTDATED_SETTINGS =
-      "These settings can’t be edited until the design errors are fixed.";
-  private static final String RETRY_SETTINGS = "inspector.retry-settings";
-  static final String OPEN_BLOCKING_FINDING = "inspector.open-blocking-finding";
-  static final String OPEN_SETTINGS_FILE = "inspector.open-settings-file";
-
   private final LanguageServer lsp;
+  private final SettingsAccess access;
   private final SchematicView view;
   private final ElementSelection selection;
   private final Runnable unsubscribe;
@@ -363,7 +351,7 @@ public final class ElementInspector extends ToolWindow {
   private void mountSiteSettings() {
     siteSettings =
         new SiteSettingsPage(
-            lsp, workspace, actions, this::editSiteSetting, this::levelSettingsChanged);
+            lsp, access, workspace, actions, this::editSiteSetting, this::levelSettingsChanged);
     var settingsPage = new InspectorPage(PaneContent.fill(siteSettings.content()));
     siteSettings.add(scrollPage(settingsPage), BorderLayout.CENTER);
     tabs.addTab("Site settings", siteSettings);
@@ -434,19 +422,12 @@ public final class ElementInspector extends ToolWindow {
     return notice == null ? detailsOf(memberArea) : notice;
   }
 
-  static DesignMessagePanel detailsOf(JPanel area) {
-    return area.getComponentCount() > 0
-            && area.getComponent(0) instanceof DesignMessagePanel panel
-            && panel.hasDetails()
-        ? panel
-        : null;
-  }
-
   private DesignMessage.Action recovery(String id) {
     if (disposed) return null;
     var recovery = siteTabSelected() ? siteSettings.recovery(id) : memberRecovery(id);
     if (recovery != null) return recovery;
-    if (id.equals(OPEN_BLOCKING_FINDING) || id.equals(OPEN_SETTINGS_FILE)) {
+    if (id.equals(RecoveryNavigation.OPEN_BLOCKING_FINDING)
+        || id.equals(RecoveryNavigation.OPEN_SETTINGS_FILE)) {
       var form = activeForm();
       if (form != null && form.canRunAction(id))
         return new DesignMessage.Action(id, "", () -> form.runAction(id));
@@ -456,11 +437,7 @@ public final class ElementInspector extends ToolWindow {
 
   private DesignMessage.Action memberRecovery(String id) {
     var notice = memberEditNotice.action(id);
-    return notice == null ? matchingAction(memberLoadRecovery, id) : notice;
-  }
-
-  static DesignMessage.Action matchingAction(DesignMessage.Action action, String id) {
-    return action != null && action.id().equals(id) ? action : null;
+    return notice == null ? DesignMessage.Action.matching(memberLoadRecovery, id) : notice;
   }
 
   public void onMembers(Consumer<MemberSelection> listener) {
@@ -536,7 +513,7 @@ public final class ElementInspector extends ToolWindow {
             label,
             act + " " + label,
             null,
-            () -> printMember(workspace, request, selected.members().members())),
+            () -> MemberPrint.print(workspace, request, selected.members().members())),
         previewSaving,
         failure -> {
           if (failure == null) memberWritten(selected.members(), member, value);
@@ -835,27 +812,12 @@ public final class ElementInspector extends ToolWindow {
     return siteSettings != null && tabs.getSelectedComponent() == siteSettings;
   }
 
-  static MemberForm findForm(Container parent) {
-    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-    MemberForm latest = null;
-    for (var child : parent.getComponents()) {
-      if (child instanceof MemberForm form) {
-        if (focus != null && SwingUtilities.isDescendingFrom(focus, form)) return form;
-        if (latest == null || form.lastInteraction() > latest.lastInteraction()) latest = form;
-      } else if (child instanceof Container container) {
-        var found = findForm(container);
-        if (found != null && (latest == null || found.lastInteraction() > latest.lastInteraction()))
-          latest = found;
-      }
-    }
-    return latest;
-  }
-
   /// @param view the schematic whose current slice the run count refers to
   /// @param selection the selection to follow; the inspector stops following it on [#dispose]
   ElementInspector(LanguageServer lsp, SchematicView view, ElementSelection selection) {
     super("inspector", "Inspector", "inspect");
     this.lsp = lsp;
+    access = new SettingsAccess(lsp);
     this.view = view;
     this.selection = selection;
     buildElementHeader();
@@ -1436,7 +1398,7 @@ public final class ElementInspector extends ToolWindow {
     if (failure != null) {
       memberReadFailed(
           read,
-          loadProblem(
+          DesignMessage.loadProblem(
               failure,
               "Studio couldn’t load the settings for " + read.declaration().element().name() + ".",
               () -> retryMembers(read)));
@@ -1449,7 +1411,8 @@ public final class ElementInspector extends ToolWindow {
               DesignMessage.Kind.PROBLEM,
               "The engine returned settings for a different element or design.",
               "",
-              new DesignMessage.Action(RETRY_SETTINGS, "Retry", () -> retryMembers(read))));
+              new DesignMessage.Action(
+                  DesignMessage.RETRY_SETTINGS, "Retry", () -> retryMembers(read))));
       return;
     }
     if (reply.retained().stale() && lsp.checkingDesign()) {
@@ -1476,8 +1439,8 @@ public final class ElementInspector extends ToolWindow {
 
   private void installMembers(Read read, WorkspaceClient.Members reply) {
     var target = read.declaration().target();
-    boolean locked = locked(target.path());
-    boolean outdated = outdated(lsp, reply.retained());
+    boolean locked = SettingsAccess.locked(target.path());
+    boolean outdated = access.outdated(reply.retained());
     var next = new MemberSelection(target, reply, locked || outdated, memberPrints(target, reply));
     var binding =
         new Binding(
@@ -1532,15 +1495,8 @@ public final class ElementInspector extends ToolWindow {
     return workspace.canPrintSet(target, member.name(), snapshot);
   }
 
-  private String retainedReadOnly(MemberSelection selected) {
-    var path = selected.target().path();
-    if (locked(path)) return lockedReason(path);
-    var retained = selected.members().retained();
-    return outdated(lsp, retained) ? readOnlyReason(blockingFinding(lsp, retained)) : null;
-  }
-
   private String formReadOnly(MemberSelection selected) {
-    var reason = retainedReadOnly(selected);
+    var reason = access.readOnly(selected);
     if (reason != null) return reason;
     return selected.prints().readOnly(selected.members().members()) ? DEMO_CELLS_READ_ONLY : null;
   }
@@ -1552,7 +1508,7 @@ public final class ElementInspector extends ToolWindow {
   }
 
   private String editUnavailable(MemberSelection selected, PrintRequest request) {
-    var reason = retainedReadOnly(selected);
+    var reason = access.readOnly(selected);
     if (reason != null) return reason;
     var unavailable = selected.printUnavailable(request.member(), request.value().isEmpty());
     return unavailable == null ? recordedValueUnavailable(selected, request) : unavailable;
@@ -1572,7 +1528,7 @@ public final class ElementInspector extends ToolWindow {
     var references =
         new MemberForm.References(
             binding.elements(),
-            referenceDetails(lsp.elements()),
+            DesignNames.references(lsp.elements()),
             settingPictures(owner.kind()),
             pickReference);
     var form =
@@ -1643,25 +1599,13 @@ public final class ElementInspector extends ToolWindow {
   }
 
   private JButton blockingFindingAction(Retained retained) {
-    var blocking = blockingFinding(lsp, retained);
+    var blocking = access.blockingFinding(retained);
     return blocking == null || navigation.openFinding() == null
         ? null
         : recoveryButton(
-            OPEN_BLOCKING_FINDING, "Open finding", () -> navigation.openFinding().accept(blocking));
-  }
-
-  static Map<String, Reference> referenceDetails(List<Element> elements) {
-    var details = new LinkedHashMap<String, Reference>();
-    for (var element : elements) {
-      details.put(
-          element.name(),
-          new Reference(
-              element.name(),
-              element.kind(),
-              element.kind() + " in " + displayPath(element.path()),
-              false));
-    }
-    return Map.copyOf(details);
+            RecoveryNavigation.OPEN_BLOCKING_FINDING,
+            "Open finding",
+            () -> navigation.openFinding().accept(blocking));
   }
 
   private void finishMembers(
@@ -1721,7 +1665,7 @@ public final class ElementInspector extends ToolWindow {
             label,
             useSiteValue ? "Use site value for " + label : "Set " + label,
             useSiteValue ? label + " uses the site value again." : label + " updated.",
-            () -> printMember(workspace, request, reply.members())),
+            () -> MemberPrint.print(workspace, request, reply.members())),
         progress -> inputForm.saveProgress(member, progress),
         () -> recoverMemberSetting(address),
         result -> {
@@ -1809,94 +1753,6 @@ public final class ElementInspector extends ToolWindow {
         edit.done());
   }
 
-  static DesignMessage loadProblem(Throwable failure, String headline, Runnable retry) {
-    var cause = unwrap(failure);
-    // A request for the next snapshot will replace a superseded reply.
-    if (cause instanceof ServeError.ContentModified) return null;
-    if (cause instanceof RecordedServe.MissingRecording missing) {
-      return new DesignMessage(
-          DesignMessage.Kind.PROBLEM,
-          "The demo does not include these settings.",
-          missing.getMessage() + "\n" + missing.details(),
-          null);
-    }
-    return new DesignMessage(
-        DesignMessage.Kind.PROBLEM,
-        headline + knownReason(cause),
-        diagnostic(cause),
-        new DesignMessage.Action(RETRY_SETTINGS, "Retry", retry));
-  }
-
-  static String readOnlyReason(Diagnostic blocking) {
-    return blocking != null
-        ? OUTDATED_SETTINGS
-        : "These settings are from an earlier version of the design and can’t be edited yet.";
-  }
-
-  static Diagnostic blockingFinding(LanguageServer lsp, Retained retained) {
-    var versions = lsp.fileVersions();
-    return lsp.diagnostics().stream()
-        .filter(Diagnostic::error)
-        .filter(finding -> !SolveStanding.of(finding).needed())
-        .filter(finding ->
-            !Objects.equals(retained.versions().get(finding.file()), versions.get(finding.file())))
-        .filter(finding -> DiagnosticLocation.from(finding).isPresent())
-        .findFirst()
-        .orElse(null);
-  }
-
-  static JButton recoveryButton(String id, String label, Runnable run) {
-    var button = Buttons.secondary(label, Buttons.Height.COMPACT);
-    button.setActionCommand(id);
-    button.addActionListener(event -> run.run());
-    return button;
-  }
-
-  static CompletableFuture<WorkspaceClient.PrintResult> printMember(
-      WorkspaceClient workspace, WorkspaceClient.PrintRequest request, List<Member> declarations) {
-    var written =
-        declarations.stream()
-            .filter(member -> member.name().equals(request.member()))
-            .findFirst()
-            .flatMap(Member::written)
-            .orElse(null);
-    var result = workspace.print(request);
-    if (written == null || request.value().isEmpty()) return result;
-    var rewritten =
-        result.thenApply(print -> {
-          // Older engines return a canonical block. The member reply already identifies the
-          // value, so the transaction never has to touch siblings to apply a replacement.
-          if (print.text().isEmpty()
-              || print.edit().changes().size() != 1
-              || !(print.edit().changes().getFirst() instanceof WorkspaceEdit.FileEdit file)
-              || file.edits().size() != 1) return print;
-          var replacement = file.edits().getFirst();
-          if (replacement.newText().equals(print.text().orElseThrow())) return print;
-          var block = replacement.range();
-          var value = written.range();
-          if (before(value.start(), block.start()) || before(block.end(), value.end()))
-            return print;
-          return new WorkspaceClient.PrintResult(
-              print.retained(),
-              print.text(),
-              new WorkspaceEdit(
-                  List.of(
-                      new WorkspaceEdit.FileEdit(
-                          file.uri(),
-                          file.version(),
-                          List.of(
-                              new WorkspaceEdit.TextEdit(value, print.text().orElseThrow()))))));
-        });
-    rewritten.whenComplete((print, failure) -> {
-      if (rewritten.isCancelled()) result.cancel(false);
-    });
-    return rewritten;
-  }
-
-  private static boolean before(WorkspaceEdit.Position a, WorkspaceEdit.Position b) {
-    return a.line() < b.line() || a.line() == b.line() && a.character() < b.character();
-  }
-
   private void editSetting(
       EditNotice notice,
       Request request,
@@ -1950,21 +1806,6 @@ public final class ElementInspector extends ToolWindow {
 
   private boolean current(Read read) {
     return formState.owns(read) && editable(read.source());
-  }
-
-  /// Whether a reply comes from text other than what the editor last sent. The engine marks every
-  /// reply stale while the design has findings, even when its binding is of the current text, and
-  /// settings bound from the current text stay editable so a finding can be fixed from here.
-  static boolean outdated(LanguageServer lsp, Retained retained) {
-    return retained.stale() && !retained.versions().equals(lsp.fileVersions());
-  }
-
-  static boolean locked(String path) {
-    return path.replace('\\', '/').startsWith(".ae/libraries/");
-  }
-
-  static String lockedReason(String path) {
-    return displayPath(path) + " is in a locked library and can’t be edited here.";
   }
 
   private static JComponent formContent(JComponent form) {
@@ -2024,13 +1865,6 @@ public final class ElementInspector extends ToolWindow {
     }
   }
 
-  static void replace(JPanel area, Component component) {
-    area.removeAll();
-    if (component != null) area.add(component, BorderLayout.CENTER);
-    area.revalidate();
-    area.repaint();
-  }
-
   private String whatText(Element el) {
     var component =
         lsp.components().stream()
@@ -2042,7 +1876,7 @@ public final class ElementInspector extends ToolWindow {
   }
 
   private static String fileAndLine(Element el) {
-    return displayPath(el.path()) + ":" + (el.first() + 1);
+    return DesignNames.fileName(el.path()) + ":" + (el.first() + 1);
   }
 
   private static String boxText(Box b) {
@@ -2117,15 +1951,6 @@ public final class ElementInspector extends ToolWindow {
 
   public Diagnostic firstFinding() {
     return firstFinding;
-  }
-
-  private static String displayPath(String path) {
-    try {
-      var fileName = Path.of(path).getFileName();
-      return fileName == null || fileName.toString().isEmpty() ? path : fileName.toString();
-    } catch (InvalidPathException e) {
-      return path;
-    }
   }
 
   private JComponent headerFacts() {
