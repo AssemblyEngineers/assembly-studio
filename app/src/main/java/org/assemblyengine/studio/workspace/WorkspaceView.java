@@ -181,7 +181,6 @@ import org.assemblyengine.studio.workspace.plan.PlanPane;
 import org.assemblyengine.studio.workspace.plan.PlanSource;
 import org.assemblyengine.studio.workspace.plan.PlanStaging;
 import org.assemblyengine.studio.workspace.plan.PlanStanding;
-import org.assemblyengine.studio.workspace.plan.PlanUse;
 import org.assemblyengine.studio.workspace.plan.ReceiptSummary;
 import org.assemblyengine.studio.workspace.plan.SavedArtifactCatalog;
 import org.assemblyengine.studio.workspace.plan.SavedArtifactSelection;
@@ -328,9 +327,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final ConflictPreview conflicts;
   private final PreviewData preview;
   private final PlanPane planPane;
-  private final ReceiptSummary receiptSummary;
+  private final ReceiptSummary receiptSummary = createReceiptSummary();
   private final SavedArtifactCatalog savedArtifacts = new SavedArtifactCatalog();
   private final Plans plans;
+  private final NextStep nextStep;
   private final Runs runs;
   private Runnable unsubscribeCommandRuns = () -> {};
   private Runnable unsubscribeOperations = () -> {};
@@ -553,6 +553,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       editor = new EditorPanel(site, status::message, banners::bannerFor, operations);
       documents = createDocumentActions(prompts, deliveries.reloadAfterSave());
       closing = createClosing();
+      nextStep = createNextStep();
       configureEditorActions();
       engineStage = new EngineState(site, lsp, startup, this.engines, this::localScene);
       tree = createSiteTree(mode());
@@ -563,7 +564,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       view3d = createSceneView();
       recordedPreview = configureSceneView(worldScene);
       planPane = createPlanPane();
-      receiptSummary = createReceiptSummary();
       plans = createPlans();
       annotations = createAnnotations();
       marks = new SceneMarks(view3d, layers);
@@ -1274,6 +1274,23 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             site.root(), engines, memory, preferences, savedArtifacts, display::openReceipt);
     return new Plans(
         standing, display, savedFiles, notices, comparison, confirmed, finished, extensionReceipts);
+  }
+
+  /// The plans, review and the agent are built later, so the step asks for them when it weighs. It
+  /// is built before the editor's actions attach, since the Run pane asks it for a step then.
+  private NextStep createNextStep() {
+    return new NextStep(
+        site.isDemo(),
+        engines,
+        lsp,
+        new NextStep.Design(editor::hasUnsavedDesignFiles, editor::restoring, editor::opening),
+        savedArtifacts,
+        inputs,
+        pendingSolves,
+        () -> plans.standing(),
+        new NextStep.Busy(
+            () -> agent != null && agent.turnRunning(),
+            () -> proposals != null && proposals.isOpen()));
   }
 
   private ReceiptSummary createReceiptSummary() {
@@ -2422,69 +2439,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   @Override
   public List<String> toolbarCommands() {
-    if (site.isDemo() || engines.current().isEmpty()) return List.of();
-    var next = nextCommands();
-    // The other steps work on saved files. Only a plan waits for the engine's check of the design.
-    return PlanSource.check(lsp) == PlanSource.Check.AVAILABLE
-        ? next
-        : next.stream().filter(id -> !id.equals(CommandFlow.PLAN)).toList();
-  }
-
-  private String applyWaitReason(String id) {
-    if (!nextCommands().contains(id)) return null;
-    var freshness = planFreshness();
-    var plan = plans.standing().catalogUse(freshness, freshness.facts().newestPlan());
-    return plan.waitingForRead() ? PlanUse.READING_PLAN : null;
+    return nextStep.commands();
   }
 
   @Override
   public String toolbarWaitReason(String id) {
-    if (site.isDemo() || engines.current().isEmpty()) return null;
-    if (id.equals(CommandFlow.APPLY)) return applyWaitReason(id);
-    if (!id.equals(CommandFlow.PLAN)) return null;
-    var source = PlanSource.read(lsp);
-    return source.toolbarWait(commandFlow(source.errors()));
-  }
-
-  private CommandFlow commandFlow(boolean designErrors) {
-    var design =
-        editor.hasUnsavedDesignFiles()
-            ? CommandFlow.Design.EDITED
-            : noAuthoredElements() ? CommandFlow.Design.EMPTY : CommandFlow.Design.SAVED;
-    return new CommandFlow(savedArtifacts.facts(), inputs.used(), activity(designErrors), design);
-  }
-
-  private CommandFlow.Activity activity(boolean designErrors) {
-    if (!savedArtifacts.loaded() || editor.restoring() || editor.opening())
-      return CommandFlow.Activity.OPENING;
-    if (agent != null && agent.turnRunning()) return CommandFlow.Activity.AGENT_TURN;
-    if (proposals != null && proposals.isOpen()) return CommandFlow.Activity.REVIEW;
-    if (pendingSolves.any()) return CommandFlow.Activity.PENDING_SOLVE;
-    return designErrors ? CommandFlow.Activity.DESIGN_ERRORS : CommandFlow.Activity.READY;
-  }
-
-  private List<String> nextCommands() {
-    var next = commandFlow(PlanSource.hasErrors(lsp)).next();
-    if (!next.contains(CommandFlow.RENDER)) return next;
-    var freshness = planFreshness();
-    var plan = plans.standing().catalogUse(freshness, freshness.facts().newestPlan());
-    return next.stream()
-        .filter(action ->
-            switch (action) {
-              case CommandFlow.APPLY ->
-                  plan.waitingForRead()
-                      || plan.applyPreflight(planPane.applyReason(plan, null), freshness.catalog())
-                          == null;
-              case CommandFlow.RENDER -> !plan.omitRender();
-              default -> true;
-            })
-        .toList();
-  }
-
-  /// Whether the engine has checked the design as it stands and found no element in it, which is a
-  /// site with only its settings. Unknown until a check has bound, so nothing is said on a guess.
-  private boolean noAuthoredElements() {
-    return lsp.designCurrent() && lsp.elements().isEmpty() && !editor.hasUnsavedDesignFiles();
+    return nextStep.waitReason(id);
   }
 
   /// The component that owns the selected element, or empty when none is selected.
@@ -2643,12 +2603,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Resolve both the ID and the version from the publication that supplied the toolbar choice.
   private String openToolbarPlanCommand(String id, PlanFreshness freshness) {
-    var plan = freshness.facts().newestPlan();
-    var reason = commands.unavailableReason(id);
-    var form = id.equals(CommandFlow.APPLY) ? CommandForm.APPLY : CommandForm.RENDER;
-    if (form == CommandForm.APPLY)
-      reason = plans.standing().catalogApplyReason(freshness, plan, reason);
-    if (reason == null) openPlanCommand(form, catalogPlanTarget(freshness, plan));
+    var reason = nextStep.planCommandRefusal(id, freshness, commands.unavailableReason(id));
+    if (reason == null)
+      openPlanCommand(
+          NextStep.planForm(id), catalogPlanTarget(freshness, freshness.facts().newestPlan()));
     return reason;
   }
 
@@ -3909,7 +3867,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (preparation != null) return preparation;
     if (pendingSolves.any()) return pendingSolves.nextStep();
     if (editor.hasUnsavedDesignFiles()) return "Save the design before changing the stage limit.";
-    if (noAuthoredElements()) return "Add a design file before changing the stage limit.";
+    if (nextStep.noAuthoredElements()) return "Add a design file before changing the stage limit.";
     return planFreshness().stagingPlan() != null
         ? null
         : "Create a plan for the saved design and the chosen world data first.";
