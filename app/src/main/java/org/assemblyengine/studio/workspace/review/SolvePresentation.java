@@ -159,6 +159,12 @@ final class SolvePresentation {
     clearNotice();
   }
 
+  /// Cancels a press of Accept that waits for the editor, and ends its progress.
+  void cancelWaiting() {
+    var waiting = reviews.cancelDeferred();
+    if (waiting != null) endProgress(waiting.review());
+  }
+
   void accepted(DesignHistory.Step step, long designGeneration) {
     var saved = Ui.small("Solve accepted.", "text-secondary");
     saved.setName("solveAcceptanceComplete");

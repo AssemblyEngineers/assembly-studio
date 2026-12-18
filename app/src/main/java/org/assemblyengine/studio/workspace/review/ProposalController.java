@@ -327,7 +327,7 @@ public final class ProposalController implements AutoCloseable {
             this::agentReturnAvailable,
             links,
             comparison);
-    this.jobs = new JobResultOpening(results, solves, lsp, status, steps, pane, new JobReview());
+    this.jobs = jobResults();
     this.staleRun =
         new StaleSolveRun(
             results, solves, editor, status, steps, pane, scene, solveView, open, reviewReturn);
@@ -342,6 +342,23 @@ public final class ProposalController implements AutoCloseable {
     scene.onPick(this::picked);
     if (!site.isDemo() && preferences != null) results.connect();
     followPaneVisibility();
+  }
+
+  /// Built once Review can be brought forward and the solve view exists. Whether a result may open
+  /// and how it is shown stay the controller's.
+  private JobResultOpening jobResults() {
+    return new JobResultOpening(
+        results,
+        solves,
+        lsp,
+        status,
+        steps,
+        pane,
+        solveView,
+        open,
+        reviewReturn,
+        () -> unavailableReason(PREVIEW_JOB),
+        this::showJobReview);
   }
 
   /// Built once the decision's return and the job results exist, which a restore ends and offers.
@@ -1140,9 +1157,9 @@ public final class ProposalController implements AutoCloseable {
   private void runStoreCommand(String id) {
     switch (id) {
       case REVIEW, PREVIEW_JOB -> reviewReturn.showReview(true);
-      case REJECT -> declineStore();
+      case REJECT -> jobs.decline("Job result rejected. No files changed.");
       case CANCEL_ACCEPT -> {
-        clearDeferredSolveAcceptance();
+        solveView.cancelWaiting();
         endReviewDecision();
         open.refreshActions();
         open.changed();
@@ -1240,44 +1257,6 @@ public final class ProposalController implements AutoCloseable {
   /// a module holds Solve until its result is decided, so a result must never wait unseen.
   public void offerJob(String jobId) {
     jobs.offer(jobId);
-  }
-
-  /// What opening a job's result reads and changes of Review.
-  private final class JobReview implements JobResultOpening.Review {
-    @Override
-    public String unavailable() {
-      return unavailableReason(PREVIEW_JOB);
-    }
-
-    @Override
-    public boolean decisionOpen() {
-      return isOpen();
-    }
-
-    @Override
-    public void showOpen() {
-      reviewReturn.showReview(true);
-    }
-
-    @Override
-    public void replaceOutOfDate(String outcome) {
-      declineStore(outcome);
-    }
-
-    @Override
-    public void show(SolveResults.PreviewResult prepared, JobPreviews.Data data) {
-      showJobReview(prepared, data);
-    }
-
-    @Override
-    public Proposal proposal() {
-      return open.proposal();
-    }
-
-    @Override
-    public void changed() {
-      open.changed();
-    }
   }
 
   /// The extension can leave at any point. Until a write succeeds, this checkpoint is provisional
@@ -1469,11 +1448,6 @@ public final class ProposalController implements AutoCloseable {
     open.changed();
     // The check might have finished between the original refusal and queuing the press.
     SwingUtilities.invokeLater(() -> resumeSolveAcceptance(waiting));
-  }
-
-  private void clearDeferredSolveAcceptance() {
-    var waiting = solves.cancelDeferred();
-    if (waiting != null) solveView.endProgress(waiting.review());
   }
 
   private void resumeSolveAcceptance(SolveReviews.Deferred waiting) {
@@ -1725,49 +1699,6 @@ public final class ProposalController implements AutoCloseable {
   private void refreshUndo() {
     var proposal = proposal();
     solveView.refreshUndo(history.last(), !isOpen() && proposal != null && proposal.canUndoSolve());
-  }
-
-  private void declineStore() {
-    declineStore("Job result rejected. No files changed.");
-  }
-
-  private void declineStore(String outcome) {
-    if (solveAcceptanceDeferred()) clearDeferredSolveAcceptance();
-    var review = solves.single();
-    if (retired(review)) return;
-    steps.background(
-        () -> results.discard(review).join(),
-        discarded -> {
-          if (retired(review)) return;
-          previews.decide(review.offer().job(), review.origin(), "rejected");
-          if (open.closed() || solves.single() != review) return;
-          solves.clear();
-          closeReview();
-          status.message(outcome);
-        },
-        failure -> {
-          if (!retired(review)) {
-            endReviewDecision();
-            steps.problem(
-                "The engine couldn’t discard this job. Try Reject again.",
-                failure.toString(),
-                null,
-                null,
-                null);
-          }
-        });
-  }
-
-  private boolean retired(SolveReviews.Single review) {
-    if (solves.single() != review) return true;
-    if (results.owns(review)) return false;
-    previews.revokeData(review.offer().job(), review.origin(), "discarded");
-    if (open.closed() || solves.single() != review) return true;
-    solves.clear();
-    closeReview();
-    steps.clearProblem();
-    status.message("This solve was replaced or disconnected. No files changed.");
-    return true;
   }
 
   private void decide(Command command) {

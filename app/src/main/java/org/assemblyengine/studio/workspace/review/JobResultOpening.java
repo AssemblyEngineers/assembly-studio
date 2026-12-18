@@ -4,10 +4,11 @@ import java.awt.Component;
 import java.awt.GraphicsEnvironment;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.lsp.LanguageServer;
-import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Messages;
@@ -30,30 +31,6 @@ final class JobResultOpening {
     Optional<String> job(String suggested);
   }
 
-  /// What of Review the opening reads and changes.
-  interface Review {
-    /// Why Review cannot preview a job's result now, or null when it can.
-    String unavailable();
-
-    /// Whether a review is open.
-    boolean decisionOpen();
-
-    /// Brings Review forward with keyboard focus.
-    void showOpen();
-
-    /// Rejects the open solve, which can no longer be accepted, saying `outcome`.
-    void replaceOutOfDate(String outcome);
-
-    /// Shows a fetched result in Review.
-    void show(SolveResults.PreviewResult prepared, JobPreviews.Data data);
-
-    /// The proposal the result is checked against.
-    Proposal proposal();
-
-    /// Tells the window that what the commands can do may have changed.
-    void changed();
-  }
-
   private final SolveResults results;
   private final JobPreviews previews;
   private final SolveReviews solves;
@@ -61,12 +38,18 @@ final class JobResultOpening {
   private final StatusBar status;
   private final ReviewSteps steps;
   private final Component dialogParent;
-  private final Review review;
+  private final SolvePresentation solveView;
+  private final OpenReview review;
+  private final ReviewReturn tabs;
+  private final Supplier<String> unavailable;
+  private final BiConsumer<SolveResults.PreviewResult, JobPreviews.Data> show;
   private SolveResults.JobQuery opening;
   private boolean waitingQueued;
   private Choice choice = this::ask;
-  private boolean closed;
 
+  /// @param tabs brings Review forward to an open result, and ends a reject the engine refused
+  /// @param unavailable why Review cannot preview a job's result now, or null when it can
+  /// @param show shows a fetched result in Review
   JobResultOpening(
       SolveResults results,
       SolveReviews solves,
@@ -74,7 +57,11 @@ final class JobResultOpening {
       StatusBar status,
       ReviewSteps steps,
       Component dialogParent,
-      Review review) {
+      SolvePresentation solveView,
+      OpenReview review,
+      ReviewReturn tabs,
+      Supplier<String> unavailable,
+      BiConsumer<SolveResults.PreviewResult, JobPreviews.Data> show) {
     this.results = results;
     this.previews = results.previews();
     this.solves = solves;
@@ -82,7 +69,11 @@ final class JobResultOpening {
     this.status = status;
     this.steps = steps;
     this.dialogParent = dialogParent;
+    this.solveView = solveView;
     this.review = review;
+    this.tabs = tabs;
+    this.unavailable = unavailable;
+    this.show = show;
   }
 
   /// Opens the review of a completed, module-owned job right away, through the same steps as
@@ -92,7 +83,7 @@ final class JobResultOpening {
   void offer(String jobId) {
     if (!SwingUtilities.isEventDispatchThread())
       throw new IllegalStateException("Job results must be offered on the event thread.");
-    if (closed) return;
+    if (review.closed()) return;
     if (jobId == null || !JOB_ID.matcher(jobId).matches())
       throw new IllegalArgumentException("A job’s id is 64 lowercase hexadecimal digits.");
     results.suggest(jobId);
@@ -103,7 +94,7 @@ final class JobResultOpening {
     // A solve Review can no longer accept says "Solve again", so the new result takes its place.
     var open = solves.single();
     if (open != null && (solves.needsRerun() || !results.owns(open)) && !steps.busy()) {
-      review.replaceOutOfDate(title + " replaced the out-of-date solve. No files changed.");
+      decline(title + " replaced the out-of-date solve. No files changed.");
       return;
     }
     status.message(title + " is ready and opens in Review next. " + why);
@@ -113,11 +104,11 @@ final class JobResultOpening {
   /// Opens a result that finished while Review was busy, once nothing holds Review. Reads the live
   /// offer each time, so a result that was decided or replaced meanwhile is never opened.
   void scheduleWaiting() {
-    if (closed || waitingQueued) return;
+    if (review.closed() || waitingQueued) return;
     waitingQueued = true;
     SwingUtilities.invokeLater(() -> {
       waitingQueued = false;
-      if (closed) return;
+      if (review.closed()) return;
       var waiting = previews.waiting(lsp.connectionGeneration());
       if (waiting != null) preview(waiting);
     });
@@ -127,7 +118,7 @@ final class JobResultOpening {
   void choose() {
     long connection = lsp.connectionGeneration();
     var chosen = choice.job(results.lastJob());
-    if (closed || chosen.isEmpty()) return;
+    if (review.closed() || chosen.isEmpty()) return;
     if (connection != lsp.connectionGeneration()) {
       status.message("The engine connection changed. Choose a job from the current connection.");
       return;
@@ -148,13 +139,13 @@ final class JobResultOpening {
         && opening.id().equals(id)
         && results.current(opening)
         && (opening.data() == null || opening.data().pending())) return null;
-    var reason = review.unavailable();
+    var reason = unavailable.get();
     if (reason != null) return reason;
     var open = solves.single();
     if (open != null) {
       if (!open.offer().job().equals(id) || !results.owns(open))
         return "Accept or discard the open job result first.";
-      review.showOpen();
+      tabs.showReview(true);
       return null;
     }
     var query = results.query(id);
@@ -182,14 +173,14 @@ final class JobResultOpening {
       return query.data() != null && !query.data().pending();
     }
     previews.revokeData(query.id(), query.origin(), "discarded");
-    if (!closed && previews.waiting(lsp.connectionGeneration()) == null)
+    if (!review.closed() && previews.waiting(lsp.connectionGeneration()) == null)
       status.message("This solve was replaced or disconnected. Solve again.");
     return true;
   }
 
   private void showFailure(SolveResults.JobQuery query, Throwable problem) {
     previews.decide(query.id(), query.origin(), "discarded");
-    if (closed || opening != null || review.decisionOpen()) return;
+    if (review.closed() || opening != null || review.isOpen()) return;
     var shortId = query.id().substring(0, SolveResults.SHORT_JOB);
     if (problem instanceof ServeError.Unknown) {
       steps.problem(
@@ -229,10 +220,10 @@ final class JobResultOpening {
     var offered =
         query.data() == null ? previews.offered(report.job(), query.origin()) : query.data();
     var data = previews.reviewing(offered, fetched.edit());
-    if (closed || !results.current(query)) return;
+    if (review.closed() || !results.current(query)) return;
     if (data == null && previews.offered(report.job(), query.origin()) != null) return;
     if (fetched.store() != null) {
-      review.show(prepared, data);
+      show.accept(prepared, data);
       return;
     }
     status.message(report.reason());
@@ -256,7 +247,7 @@ final class JobResultOpening {
   private void finishUnchanged(SolveResults.JobQuery query, Throwable failure) {
     if (retired(query)) return;
     previews.decide(query.id(), query.origin(), "discarded");
-    if (closed || opening != null || review.decisionOpen()) return;
+    if (review.closed() || opening != null || review.isOpen()) return;
     String outcome = "Solved. Same result as before.";
     if (failure == null) status.message(outcome);
     else
@@ -282,14 +273,57 @@ final class JobResultOpening {
     return Optional.ofNullable(accepted.get());
   }
 
+  /// Rejects the open job result, saying `outcome` once the engine has discarded its job. A press
+  /// of Accept that waits for the editor is cancelled first.
+  void decline(String outcome) {
+    if (solves.deferred()) solveView.cancelWaiting();
+    var open = solves.single();
+    if (retiredOffer(open)) return;
+    steps.background(
+        () -> results.discard(open).join(),
+        discarded -> {
+          if (retiredOffer(open)) return;
+          previews.decide(open.offer().job(), open.origin(), "rejected");
+          if (review.closed() || solves.single() != open) return;
+          solves.clear();
+          review.end();
+          status.message(outcome);
+        },
+        failure -> {
+          if (!retiredOffer(open)) {
+            tabs.endDecision();
+            steps.problem(
+                "The engine couldn’t discard this job. Try Reject again.",
+                failure.toString(),
+                null,
+                null,
+                null);
+          }
+        });
+  }
+
+  /// Whether `open` is no longer the result Review can decide. One the engine no longer owns is
+  /// closed here, without a word from the engine.
+  private boolean retiredOffer(SolveReviews.Single open) {
+    if (solves.single() != open) return true;
+    if (results.owns(open)) return false;
+    previews.revokeData(open.offer().job(), open.origin(), "discarded");
+    if (review.closed() || solves.single() != open) return true;
+    solves.clear();
+    review.end();
+    steps.clearProblem();
+    status.message("This solve was replaced or disconnected. No files changed.");
+    return true;
+  }
+
   /// Replaces the question that names the job to preview, for a test with no window.
   void choiceForTest(Choice next) {
     choice = next;
   }
 
-  /// The window closed: the query in flight is forgotten and a waiting result stays unopened.
+  /// The window closed, which [OpenReview#close] has already recorded: the query in flight is
+  /// forgotten and a waiting result stays unopened.
   void close() {
-    closed = true;
     opening = null;
   }
 }
