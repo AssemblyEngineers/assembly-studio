@@ -3820,22 +3820,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   public void requestClose(Runnable close, Runnable cancelled) {
-    String title = "Close site";
-    closing.request(
-        title,
-        () -> decideClose(title),
-        state ->
-            dialogs.askVerificationClose(
-                title,
-                "Close without saving progress",
-                site.root(),
-                OperationFollowThrough.pending(state)),
-        close,
-        cancelled);
-  }
-
-  private int decideClose(String title) {
-    return dialogs.decideCloseSite(title, site.root(), editor.dirtyFiles(), closing.unsavedKit());
+    closing.requestClose(close, cancelled);
   }
 
   private ClosePolicy closePolicy() {
@@ -3874,18 +3859,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   public void prepareQuit(Consumer<QuitCoordinator.PreparedClose> done, Runnable commit) {
-    String title = "Quit Assembly Studio";
-    closing.prepareQuit(
-        title,
-        () -> decideClose(title),
-        state ->
-            dialogs.askVerificationClose(
-                title,
-                "Quit without saving progress",
-                site.root(),
-                OperationFollowThrough.pending(state)),
-        done,
-        commit);
+    closing.prepareQuit(done, commit);
   }
 
   boolean inspectorPinned() {

@@ -14,6 +14,7 @@ import org.assemblyengine.studio.workspace.editor.DesignHistory.ParkedDraftSnaps
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.editor.TabRevisions;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.State;
 import org.assemblyengine.studio.workspace.worldchange.SiteOperationVerification;
 import org.assemblyengine.studio.workspace.worldchange.SiteOperationVerification.Checkpoint;
@@ -92,13 +93,25 @@ final class WorkspaceClosing implements AutoCloseable {
     this.retryQuit = retryQuit;
   }
 
-  void request(
-      String title,
-      IntSupplier decide,
-      Function<State, VerificationClose> decideProgress,
-      Runnable accept,
-      Runnable cancel) {
-    request(title, decide, decideProgress, approval -> accept.run(), cancel);
+  /// Asks to close the site, deciding unsaved files and unsaved progress with the builder.
+  void requestClose(Runnable accept, Runnable cancel) {
+    var title = "Close site";
+    request(
+        title,
+        () -> decideUnsaved(title),
+        progress(title, "Close without saving progress"),
+        approval -> accept.run(),
+        cancel);
+  }
+
+  private int decideUnsaved(String title) {
+    return dialogs.decideCloseSite(title, siteRoot, editor.dirtyFiles(), unsavedKit());
+  }
+
+  private Function<State, VerificationClose> progress(String title, String withoutSaving) {
+    return state ->
+        dialogs.askVerificationClose(
+            title, withoutSaving, siteRoot, OperationFollowThrough.pending(state));
   }
 
   private void request(
@@ -286,16 +299,15 @@ final class WorkspaceClosing implements AutoCloseable {
     return true;
   }
 
-  void prepareQuit(
-      String title,
-      IntSupplier decide,
-      Function<State, VerificationClose> decideProgress,
-      Consumer<QuitCoordinator.PreparedClose> done,
-      Runnable commit) {
+  /// Asks to quit, as one window of a multi-window quit.
+  ///
+  /// @param done receives the prepared close, or null when the builder or a block cancelled it
+  void prepareQuit(Consumer<QuitCoordinator.PreparedClose> done, Runnable commit) {
+    var title = "Quit Assembly Studio";
     request(
         title,
-        decide,
-        decideProgress,
+        () -> decideUnsaved(title),
+        progress(title, "Quit without saving progress"),
         approved -> {
           var prepared = new QuitCoordinator.PreparedClose(() -> canCommit(approved), commit);
           operations.whenIdle(() -> done.accept(prepared));
