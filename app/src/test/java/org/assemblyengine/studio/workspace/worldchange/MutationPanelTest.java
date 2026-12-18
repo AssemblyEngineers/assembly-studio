@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -251,6 +252,138 @@ class MutationPanelTest {
     SwingUtilities.invokeAndWait(
         () -> assertFalse(((JButton) named(panel[0], "mutationSubmit")).isEnabled()));
     assertTrue(runs.history(Path.of("/site")).isEmpty());
+  }
+
+  @Test
+  void closingWhilePreparingCancelsTheCaptureAndLeavesNothingRunning() throws Exception {
+    var started = new CountDownLatch(1);
+    var interrupted = new CountDownLatch(1);
+    var panel = new MutationPanel[1];
+    SwingUtilities.invokeAndWait(() -> {
+      panel[0] =
+          new MutationPanel(
+              Path.of("/site"),
+              new MutationRuns(),
+              MutationReview.Mode.APPLY,
+              WorkspaceEngine.fixed(new Engine(Path.of("/stand-in-engine/ae"))),
+              (mode, exe, site, config, server, id) -> {
+                started.countDown();
+                try {
+                  new CountDownLatch(1).await();
+                } catch (InterruptedException ex) {
+                  interrupted.countDown();
+                }
+                return null;
+              });
+      ((JTextField) named(panel[0], "mutationConfiguration")).setText("/config");
+      ((JTextField) named(panel[0], "mutationServer")).setText("sandbox");
+      ((JTextField) named(panel[0], "mutationArtifact")).setText("p-49bcd844612d72ac");
+      ((JButton) named(panel[0], "mutationReview")).doClick();
+    });
+    assertTrue(started.await(5, TimeUnit.SECONDS));
+    SwingUtilities.invokeAndWait(panel[0]::close);
+    assertTrue(interrupted.await(5, TimeUnit.SECONDS), "close cancels the preparation's worker");
+    // The capture has returned; let whatever its worker queued run on the event thread.
+    SwingUtilities.invokeAndWait(() -> {});
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(named(panel[0], "mutationSubmit").isVisible(), "no review is shown");
+      assertFalse(panel[0].busyDialog());
+      assertTrue(named(panel[0], "mutationInputFields").isVisible());
+    });
+  }
+
+  /// What each way a review can fail to be prepared says, character for character.
+  @Test
+  void eachPreparationFailureSaysItsOwnSentence() throws Exception {
+    String general = "Review could not be prepared. Check the inputs and local files.";
+    var apply = MutationReview.Mode.APPLY;
+    var rollback = MutationReview.Mode.ROLLBACK;
+    var expected = new LinkedHashMap<MutationReview.Failure, String>();
+    expected.put(MutationReview.Failure.LINK, "Engine says link.");
+    expected.put(
+        MutationReview.Failure.LIMIT, "Engine says limit.\n\n" + MutationPanel.LIMIT_LEFT_OUT);
+    expected.put(
+        MutationReview.Failure.CHANGED,
+        "A file changed while Studio was preparing the review. Review the command again.");
+    expected.put(
+        MutationReview.Failure.INVALID_CONFIGURATION,
+        "Server configuration is invalid or unavailable for this operation.");
+    expected.put(
+        MutationReview.Failure.INVALID_ARTIFACT,
+        "The selected plan or receipt could not be read. Choose another file and review the"
+            + " command again.");
+    expected.put(
+        MutationReview.Failure.LATER_STAGE,
+        "A later stage is still applied. Choose its receipt or roll back all completed stages.");
+    expected.put(
+        MutationReview.Failure.RECONCILIATION_REQUIRED,
+        "Earlier receipts or the ownership index need repair. Inspect the site’s records before"
+            + " reviewing another world command. Studio has not repaired them.");
+    expected.put(
+        MutationReview.Failure.INVALID_INPUT,
+        "Check the paths, server name, and full plan or receipt ID.");
+    expected.put(MutationReview.Failure.UNAVAILABLE, general);
+    expected.put(MutationReview.Failure.INCOMPLETE_ROLLBACK, general);
+    expected.put(MutationReview.Failure.ALREADY_USED, general);
+    assertEquals(MutationReview.Failure.values().length, expected.size());
+    for (var entry : expected.entrySet()) {
+      var failure = entry.getKey();
+      var message = "Engine says " + failure.name().toLowerCase(Locale.ROOT) + ".";
+      assertEquals(entry.getValue(), preparationFailure(apply, reviewException(failure, message)));
+    }
+    assertEquals(
+        "Engine says the receipt is unreadable.",
+        preparationFailure(
+            rollback,
+            reviewException(
+                MutationReview.Failure.INVALID_ARTIFACT,
+                "Engine says the receipt is unreadable.")));
+    assertEquals(general, preparationFailure(apply, new IllegalStateException("not a review")));
+  }
+
+  private static MutationReview.ReviewException reviewException(
+      MutationReview.Failure failure, String message) throws Exception {
+    var constructor =
+        MutationReview.ReviewException.class.getDeclaredConstructor(
+            MutationReview.Failure.class, String.class);
+    constructor.setAccessible(true);
+    return constructor.newInstance(failure, message);
+  }
+
+  /// The full details a form shows when its capture throws the problem.
+  private String preparationFailure(MutationReview.Mode mode, Exception problem) throws Exception {
+    var panel = new MutationPanel[1];
+    SwingUtilities.invokeAndWait(() -> {
+      panel[0] =
+          new MutationPanel(
+              Path.of("/site"),
+              new MutationRuns(),
+              mode,
+              WorkspaceEngine.fixed(new Engine(Path.of("/stand-in-engine/ae"))),
+              (selected, exe, site, config, server, id) -> {
+                throw problem;
+              });
+      ((JTextField) named(panel[0], "mutationConfiguration")).setText("/config");
+      ((JTextField) named(panel[0], "mutationServer")).setText("sandbox");
+      ((JTextField) named(panel[0], "mutationArtifact"))
+          .setText(mode == MutationReview.Mode.APPLY ? "p-49bcd844612d72ac" : "r-000000000001");
+      ((JButton) named(panel[0], "mutationReview")).doClick();
+    });
+    try {
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      var shown = new AtomicReference<String>("");
+      while (System.nanoTime() < deadline) {
+        SwingUtilities.invokeAndWait(() -> {
+          if (named(panel[0], "mutationSummary").isVisible())
+            shown.set(commandBlock(panel[0], "mutationPreview").details().getText());
+        });
+        if (!shown.get().isEmpty()) return shown.get();
+        Thread.sleep(10);
+      }
+      throw new AssertionError("timed out waiting for the failure to be shown");
+    } finally {
+      SwingUtilities.invokeAndWait(panel[0]::close);
+    }
   }
 
   private record ReviewFixture(Path site, Path exe, Path config) {}
