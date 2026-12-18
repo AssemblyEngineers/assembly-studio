@@ -77,7 +77,11 @@ class SlowEngineWorkspaceTest {
       stop = open(EarthworksSite.copyTo(temporary.resolve("stop/site")), engine, clock);
       acknowledge =
           open(EarthworksSite.copyTo(temporary.resolve("keep-waiting/site")), engine, clock);
-      for (var each : List.of(workspace, stop, acknowledge)) await(each.session()::connected, 45);
+      // A session is connected before its process has launched. Moving the clock past the launch
+      // deadline first would rightly stop an engine whose launch had not returned yet, so wait
+      // until each process is attached.
+      for (var each : List.of(workspace, stop, acknowledge))
+        await(() -> each.session().connection().isPresent(), 45);
       long generation = verifySlowStart(workspace.session(), settings, clock);
       verifyWaitingWorkspace(workspace);
       stopEngine(stop, clock);
