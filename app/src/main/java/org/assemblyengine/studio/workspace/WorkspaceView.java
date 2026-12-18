@@ -560,6 +560,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       layers = new LayeredScene(worldScene);
       view3d = createSceneView();
       recordedPreview = configureSceneView(worldScene);
+      extensions = createLocalExtensions();
       planPane = createPlanPane();
       plans = createPlans();
       annotations = createAnnotations();
@@ -592,7 +593,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       forms = createForms();
       toolbar = createToolbar(mode());
       unsubscribeWorkspace = mountAndObserveWorkspace();
-      extensions = createLocalExtensions();
       startWorkspace();
     } catch (RuntimeException | Error failure) {
       releaseAfterFailedStart(failure);
@@ -708,7 +708,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             solves,
             selection,
             solveOwners,
-            () -> extensions,
+            this::solvingExtensions,
             this::solveEngine,
             this::agentWriting);
     var solve =
@@ -716,7 +716,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             site,
             solves,
             solveAvailability,
-            () -> extensions,
+            this::solvingExtensions,
             engines,
             proposals,
             status,
@@ -1801,7 +1801,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         }));
   }
 
+  /// Every part exists now, so the extensions get their places before anything starts.
   private void startWorkspace() {
+    if (extensions != null) extensions.mount(extensionHost);
     presentation.restore(dock);
     workspaceLayout.restore();
     scheduleWorkspaceStartup();
@@ -1815,9 +1817,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             preferences.directory(),
             selection,
             lsp,
-            extensionHost,
-            () -> startup != null && startup.initialTrustGranted())
+            view3d,
+            () -> startup != null && startup.initialTrustGranted(),
+            this::refreshExtensionAvailability)
         : null;
+  }
+
+  /// The extensions that answer for solves, once they are mounted. Before that, as in a window with
+  /// none, no extension owns a solve.
+  private ExtensionWorkspace solvingExtensions() {
+    return extensions != null && extensions.mounted() ? extensions : null;
   }
 
   private void watchWorkspaceInputs() {
@@ -2575,7 +2584,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private ElementSolveWorkflow createElementSolves() {
     return new ElementSolveWorkflow(
-        lsp, pendingSolves, selection, siteActions, () -> extensions, this::agentWriting);
+        lsp, pendingSolves, selection, siteActions, this::solvingExtensions, this::agentWriting);
   }
 
   // A test reads what was copied here, where a headless run has no clipboard.
@@ -4049,6 +4058,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   @Override
   public SiteActions siteActions() {
     return siteActions;
+  }
+
+  /// The extensions this window hosts, for tests.
+  ExtensionWorkspace extensions() {
+    return extensions;
   }
 
   ExtensionSession extensionSession() {

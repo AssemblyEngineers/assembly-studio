@@ -64,8 +64,10 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
   private final ExtensionSession session;
   private final ModuleHost moduleHost;
   private final Map<String, ExtensionJobs> jobs = new LinkedHashMap<>();
-  private final ExtensionPresentation presentation;
-  private final ExtensionHost host;
+  private ExtensionPresentation presentation;
+  // Given by mount, once every place a module mounts into exists; null until then.
+  private ExtensionHost host;
+  private final Runnable refreshAvailability;
   private final LanguageServer language;
   private final ElementSelection selection;
   private final WorkspaceSolverCatalog solvers;
@@ -107,21 +109,26 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
     }
   }
 
+  /// Built before the parts that ask it about loaded modules, which it answers with none until a
+  /// module loads. No module loads before `mount` gives it the places modules mount into.
+  ///
   /// @param trusted whether the builder's first answer about trusting the site granted it
+  /// @param refreshAvailability asks every surface that offers an extension's commands to say again
+  ///   whether they can run
   ExtensionWorkspace(
       Path site,
       Path preferencesDirectory,
       ElementSelection selection,
       LanguageServer lsp,
-      ExtensionHost host,
-      BooleanSupplier trusted) {
-    this.host = host;
+      View3dPane view,
+      BooleanSupplier trusted,
+      Runnable refreshAvailability) {
     this.trusted = trusted;
     this.language = lsp;
     this.selection = selection;
-    solvers = new WorkspaceSolverCatalog(lsp, host::refreshAvailability);
-    view = host.view();
-    presentation = new ExtensionPresentation(host, selection, lsp);
+    this.view = view;
+    this.refreshAvailability = refreshAvailability;
+    solvers = new WorkspaceSolverCatalog(lsp, refreshAvailability);
     var selected = selection.forExtension(lsp);
     camera = new ExtensionCamera(view);
     moduleHost = new ModuleHost(site, selected);
@@ -134,7 +141,7 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
             problem -> showLoadNotices(List.of(problem)));
     session.recoveryCopies(EditorPanel::allRecoverySnapshots);
     // Mounting contributions can refresh the toolbar before the session publishes the module.
-    session.onAvailabilityChanged(host::refreshAvailability);
+    session.onAvailabilityChanged(refreshAvailability);
     unsubscribe = lsp.onChange(() -> SwingUtilities.invokeLater(this::connectionChanged));
   }
 
@@ -395,8 +402,29 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
     startWhenReady();
   }
 
+  /// Gives the modules the window's places, once every one of them exists. The session starts only
+  /// after this, so no module mounts into a window that is still being built.
+  void mount(ExtensionHost host) {
+    if (this.host != null) throw new IllegalStateException("The extensions are already mounted");
+    this.host = host;
+    presentation = new ExtensionPresentation(host, selection, language);
+    startWhenReady();
+  }
+
+  /// Whether `mount` has run. Until then the solve questions belong to nobody.
+  boolean mounted() {
+    return host != null;
+  }
+
+  /// Starts the mounted session at once, for a test whose transport opens no checkpoints.
+  void startNowForTest() {
+    if (host == null) throw new IllegalStateException("Mount the extensions first");
+    session.start(moduleHost);
+  }
+
   private void startWhenReady() {
-    if (!closed && checkpointsOpened && trusted.getAsBoolean()) session.start(moduleHost);
+    if (!closed && host != null && checkpointsOpened && trusted.getAsBoolean())
+      session.start(moduleHost);
   }
 
   ExtensionSession session() {
@@ -866,7 +894,7 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
     solvers.close();
     unsubscribe.run();
     session.close();
-    presentation.close();
+    if (presentation != null) presentation.close();
     camera.close();
   }
 

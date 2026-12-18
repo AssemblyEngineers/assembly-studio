@@ -4,6 +4,7 @@ import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
@@ -13,7 +14,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
-import java.util.Set;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -29,7 +29,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 /// The inspector, tools and design messages ask the extensions questions from the moment they are
 /// built, before any module has loaded. Those answers come from the loaded modules and their jobs
-/// alone, so they are "none" without asking the window anything.
+/// alone, so they are "none" without asking the window anything. The session starts only once the
+/// window has mounted the extensions into its places.
 @Timeout(30)
 class ExtensionWorkspaceBeforeMountTest {
   @TempDir Path temporary;
@@ -56,6 +57,7 @@ class ExtensionWorkspaceBeforeMountTest {
             @Override
             public void status(String text) {}
           };
+      var toolbar = new WorkspaceToolbar("site", WorkspaceToolbar.Mode.LOCAL, commands);
       var host =
           (ExtensionHost)
               Proxy.newProxyInstance(
@@ -66,6 +68,7 @@ class ExtensionWorkspaceBeforeMountTest {
                     return switch (method.getName()) {
                       case "view" -> view;
                       case "commands" -> commands;
+                      case "toolbar" -> toolbar;
                       default -> null;
                     };
                   });
@@ -75,12 +78,10 @@ class ExtensionWorkspaceBeforeMountTest {
               temporary.resolve("state"),
               new ElementSelection(),
               recorded.lsp(),
-              host,
-              () -> true);
+              view,
+              () -> true,
+              () -> {});
       try {
-        // Building it reaches for the scene view and the window's commands, and nothing else.
-        assertTrue(Set.of("view", "commands").containsAll(asked), asked::toString);
-        asked.clear();
         var element = recorded.lsp().elements().getFirst();
         var address =
             new Jobs.Subject(element.name(), "solution", OptionalInt.empty(), Optional.empty());
@@ -97,10 +98,18 @@ class ExtensionWorkspaceBeforeMountTest {
         assertFalse(extensions.solveWaitingForCheck());
         extensions.cancelRunning();
         extensions.cancelSolveWait();
+        assertFalse(extensions.mounted());
+        assertNull(extensions.presentation());
+        // Checkpoints and trust are both settled, yet nothing starts before the places exist.
+        extensions.trustGranted();
+        extensions.checkpointsOpened();
+        assertFalse(extensions.session().ready().isDone());
         assertEquals(List.of(), asked);
+        extensions.mount(host);
+        assertTrue(extensions.mounted());
+        assertThrows(IllegalStateException.class, () -> extensions.mount(host));
       } finally {
-        // Closing retires the presentation, which clears the window's toolbar; this host has none.
-        extensions.session().close();
+        extensions.close();
         view.close();
       }
       return null;

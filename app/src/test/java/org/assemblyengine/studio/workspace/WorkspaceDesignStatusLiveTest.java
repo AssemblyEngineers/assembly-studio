@@ -119,8 +119,7 @@ class WorkspaceDesignStatusLiveTest {
       var view = fixture.open(Theme.DARK, withHeldCatalog(model, catalog));
       try {
         // The test transport supplies the connection, so start the already trusted module here.
-        var session = edt(view::extensionSession);
-        SwingUtilities.invokeAndWait(session::start);
+        SwingUtilities.invokeAndWait(view.extensions()::startNowForTest);
         var scenario = new DesignWords(Theme.DARK, fixture.site(), view, engine);
         scenario.openSolvedDesign(fixture.savedInputs());
         assertRerun(view, "Solved. Loading solve options for grade.", null);
