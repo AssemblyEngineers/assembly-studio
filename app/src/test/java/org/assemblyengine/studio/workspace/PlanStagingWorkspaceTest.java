@@ -881,6 +881,36 @@ class PlanStagingWorkspaceTest {
   }
 
   @Test
+  void newestPlanGoesToTheReusedPlanRatherThanTheFirstListed() throws Exception {
+    var site = Site.create(temporary);
+    site.write(LIMIT);
+    site.write(WIDER);
+    Files.setLastModifiedTime(
+        site.planFile(LIMIT, "manifest.json"), FileTime.from(Instant.ofEpochSecond(1)));
+    Files.setLastModifiedTime(
+        site.planFile(WIDER, "manifest.json"), FileTime.from(Instant.ofEpochSecond(2)));
+    var view = site.open(Theme.LIGHT);
+    try {
+      awaitState(
+          () -> PlanTestHooks.readWhole(view.planPane(), site.id(WIDER)), "the default saved plan");
+      site.completeInBackground(view, LIMIT);
+      site.awaitCurrent(view, LIMIT);
+      openPlanRow(view, site.id(WIDER));
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(
+            site.id(WIDER),
+            SiteArtifacts.read(site.root()).plans().getFirst().id(),
+            "the first listed plan");
+        assertEquals(site.id(LIMIT), view.newestPlanId());
+        view.run("go.newest-plan");
+        assertEquals(site.id(LIMIT), view.selectedPlanId());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
   void aCompletedPlanCanReuseAnOlderPublicationWithoutTakingOverDeliberateBrowsing()
       throws Exception {
     var site = Site.create(temporary);
