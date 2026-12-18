@@ -92,13 +92,6 @@ public final class ToolSession implements AutoCloseable {
   public static final String CONNECTION_CHANGED =
       "The engine connection changed. The tool session ended.";
 
-  private static final String HOST_DRAWING_KEPT =
-      "The engine connection changed. Your drawing is kept.";
-
-  private static final String HOST_SAVE_UNCONFIRMED =
-      "The engine connection changed while saving. Wait for the result, or cancel to stop"
-          + " waiting.";
-
   private static final String STOPPED_WAITING =
       "Studio stopped waiting for the save. Check the design file to see whether the edit was"
           + " saved.";
@@ -459,25 +452,13 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public String redrawHeightFacts() {
-    var points = ((HostDrawing.HeightOffer) hostDrawing).footprint();
-    return "Box bottom Y " + points.getFirst().y() + " · Box top Y " + points.getLast().y();
+    return ((HostDrawing.HeightOffer) hostDrawing).facts();
   }
 
   public void changeHeight() {
     if (!hasRedrawHeightOffer() || !available("begin")) return;
     var redraw = (HostDrawing.HeightOffer) hostDrawing;
-    startHeight(
-        new HostDraft(
-            "Change height (" + redraw.draft().finishLabel().replaceFirst("^Update ", "") + ")",
-            "",
-            false,
-            redraw.draft().placement(),
-            List.of(),
-            (points, done) -> redraw.draft().heightPrint().print(redraw.footprint(), points, done),
-            null,
-            redraw.draft().finishLabel()),
-        redraw.footprint(),
-        redraw);
+    startHeight(redraw.changeHeightDraft(), redraw.footprint(), redraw);
   }
 
   public void beginHeight(HostDraft draft, List<Point> box) {
@@ -1540,7 +1521,7 @@ public final class ToolSession implements AutoCloseable {
     var level = footprintLevelStep() ? levelValue() : null;
     var points = gesturePoints();
     var open = (HostDrawing.Open) hostDrawing;
-    if (open.heightOnly() && points.equals(open.heightOf())) {
+    if (open.unchanged(points)) {
       endTool();
       say("Drawing finished.");
       return;
@@ -1848,11 +1829,8 @@ public final class ToolSession implements AutoCloseable {
     return link.retire();
   }
 
-  /// Whether a host save outlived the connection it began on. Its print may never answer, so the
-  /// person can stop waiting for it.
   private boolean hostSaveOrphaned() {
-    return hostDrawing instanceof HostDrawing.Saving saving
-        && saving.connection() != link.lifetime();
+    return hostDrawing instanceof HostDrawing.Saving saving && saving.orphanedBy(link.lifetime());
   }
 
   private void endTool() {
@@ -1965,12 +1943,8 @@ public final class ToolSession implements AutoCloseable {
   private void keepHostDrawing() {
     link.rebind(channel.generation());
     levelCheck.refresh();
-    // A finished drawing with only its height offer left was saved already, so nothing changed.
-    switch (hostDrawing) {
-      case HostDrawing.Open open -> say(HOST_DRAWING_KEPT);
-      case HostDrawing.Saving saving -> say(HOST_SAVE_UNCONFIRMED);
-      case HostDrawing.HeightOffer offer -> {}
-    }
+    var kept = hostDrawing.keptNotice();
+    if (kept != null) say(kept);
   }
 
   private void keepDisconnectedDraft(String refusal) {
