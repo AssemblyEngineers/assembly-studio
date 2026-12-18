@@ -5,7 +5,7 @@ import java.awt.Component;
 import java.awt.Container;
 import javax.swing.JComponent;
 import javax.swing.JTextField;
-import org.assemblyengine.studio.forms.MemberForm.TextBinding;
+import org.assemblyengine.studio.forms.FormValues.TextBinding;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 
