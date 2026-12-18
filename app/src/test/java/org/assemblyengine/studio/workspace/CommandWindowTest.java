@@ -23,6 +23,8 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.workspace.command.CommandFixture;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.plan.FormatCheckPanel;
+import org.assemblyengine.studio.workspace.plan.FormatRewritePanel;
 import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.assemblyengine.studio.workspace.worldchange.RecoveryPanel;
@@ -125,6 +127,30 @@ class CommandWindowTest {
       workspace.dispose();
       workspace = null;
       assertFalse(dialog.isDisplayable());
+    });
+  }
+
+  @Test
+  void formattingReusesEachWindowAndClosingTheSiteClosesBoth() throws Exception {
+    SwingUtilities.invokeAndWait(() -> workspace.run("edit.format"));
+    awaitState(() -> showing(FormatRewritePanel.class), "the Format site form");
+    var rewrite = onEdt(() -> onlyDialog());
+    SwingUtilities.invokeAndWait(() -> {
+      workspace.run("edit.format");
+      assertSame(rewrite, onlyDialog());
+      workspace.run("edit.check-format");
+    });
+    awaitState(() -> showing(FormatCheckPanel.class), "the Check formatting form");
+    SwingUtilities.invokeAndWait(() -> {
+      var check =
+          Arrays.stream(frame.getOwnedWindows())
+              .filter(window -> window != rewrite && window.isShowing())
+              .findFirst()
+              .orElseThrow();
+      workspace.dispose();
+      workspace = null;
+      assertFalse(rewrite.isDisplayable());
+      assertFalse(check.isDisplayable());
     });
   }
 
