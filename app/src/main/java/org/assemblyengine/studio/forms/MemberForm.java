@@ -26,7 +26,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BiFunction;
-import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -156,6 +155,7 @@ public final class MemberForm extends StudioPanel {
 
   private final FieldRefusals refusals;
   private final ShapeAddresses addresses;
+  private final FormCommands commands;
   private final EditSubmissions submissions;
 
   private ShapeId lastSelection;
@@ -166,47 +166,6 @@ public final class MemberForm extends StudioPanel {
   private Runnable unsubscribe = () -> {};
   private final JPanel body = new StudioPanel(new BorderLayout());
 
-  /// The address is the Inspector's exact selection. Its preview geometry may have another address.
-  private record ActionTarget(Member member, ShapeId address) {
-    int row() {
-      return address.row();
-    }
-
-    boolean existsIn(MemberValue value) {
-      if (row() < 0) return row() == -1 && address.field() == null;
-      return hasRow(value) && (address.field() == null || field() != null);
-    }
-
-    boolean hasRow(MemberValue value) {
-      return row() >= 0 && row() < FormValues.rowCount(value);
-    }
-
-    Member.Field removableField(MemberValue value) {
-      var field = field();
-      return field != null
-              && !field.required()
-              && FormValues.recordAt(value, row()).containsKey(field.name())
-          ? field
-          : null;
-    }
-
-    Member.Field missingShapeField(MemberValue value) {
-      var field = field();
-      return field != null
-              && ShapeAddresses.spatial(field.type())
-              && value instanceof MemberValue.RecordsValue
-              && hasRow(value)
-              && !FormValues.recordAt(value, row()).containsKey(field.name())
-          ? field
-          : null;
-    }
-
-    private Member.Field field() {
-      return address.field() == null ? null : FormValues.declaredField(member, address.field());
-    }
-  }
-
-  private ActionTarget activeTarget;
   private Runnable showShapeTab = () -> {};
   private MemberInputs inputs;
   private References references;
@@ -331,6 +290,16 @@ public final class MemberForm extends StudioPanel {
       this.shapes.rebuild(
           members, (m, s) -> s ? p(m).singularLabel() : p(m).label(), m -> p(m)::level);
     addresses = new ShapeAddresses(this.shapes, values);
+    commands =
+        new FormCommands(
+            values,
+            addresses,
+            drawing,
+            editAvailability,
+            this::canEditValues,
+            setup,
+            () -> references.elements(),
+            commandEdits());
     setName("memberForm");
     setOpaque(false);
     body.setOpaque(false);
@@ -1753,12 +1722,6 @@ public final class MemberForm extends StudioPanel {
     return shape == null ? new ShapeId(member.name(), row, null) : shape;
   }
 
-  private void target(ActionTarget selection) {
-    touch();
-    inputs.references.clearTarget();
-    activeTarget = selection;
-  }
-
   private void trackTree(Component c, Member m, int index, ShapeId id, String hint) {
     track(
         c,
@@ -1848,7 +1811,7 @@ public final class MemberForm extends StudioPanel {
     if (source == this || source == model) return;
     if (!changed && source != ElementShapes.SelectionOrigin.CANVAS) return;
     if (current == null || !selectAddress(current)) {
-      target(null);
+      commands.target(null);
       return;
     }
     var geometry = addresses.geometryAt(current);
@@ -1864,24 +1827,17 @@ public final class MemberForm extends StudioPanel {
   }
 
   private boolean selectAddress(ShapeId address, ShapeId previewAddress) {
-    var selection = targetAt(address);
+    var selection = commands.at(address);
     if (selection == null) return false;
     selectTarget(selection, previewAddress);
     return true;
   }
 
-  private void selectTarget(ActionTarget selection, ShapeId previewAddress) {
-    target(selection);
+  private void selectTarget(FormCommands.ActionTarget selection, ShapeId previewAddress) {
+    commands.target(selection);
     var member = selection.member();
     boolean level = values.levelAt(member, previewAddress) != null;
     select(previewAddress, level || addresses.geometryAt(member, previewAddress, false) != null);
-  }
-
-  private ActionTarget targetAt(ShapeId address) {
-    var member = values.member(address);
-    if (member == null) return null;
-    var target = new ActionTarget(member, address);
-    return target.existsIn(value(member)) ? target : null;
   }
 
   /// Reaching a whole setting or a whole list that is no shape (the shape choice, a slope, the
@@ -1894,14 +1850,14 @@ public final class MemberForm extends StudioPanel {
 
   public boolean runAddressAction(ShapeId address, String action) {
     if (disposed) return false;
-    var target = targetAt(address);
+    var target = commands.at(address);
     if (target == null) return false;
     if (picker != null) render();
     selectTarget(target, address);
     if ("inspector.editWithKeys".equals(action)) {
       // This address selects the grip's shape. The workspace command owns the focus transfer.
       if (!acceptsCommands()
-          || !canSet(target.member())
+          || !commands.canSet(target.member())
           || gripFocusReason == null
           || gripFocusReason.get() != null) return false;
     } else if (!canRunAction(action)) return false;
@@ -1976,7 +1932,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private void stageChange(Member m, MemberValue next, boolean structural, ShapeId address) {
-    expireShortenedListTarget(m, next);
+    commands.expireShortenedList(m, next);
     values.put(m, next);
     refusals.clear(address);
     if (structural) {
@@ -1993,7 +1949,7 @@ public final class MemberForm extends StudioPanel {
     // The existing controls are bound to the values before this save is applied.
     var focus = accepted.structural() ? captureStructuralFocus() : null;
     boolean removedPoints = shortenedPath(m, next);
-    expireShortenedListTarget(m, next);
+    commands.expireShortenedList(m, next);
     acceptValue(accepted);
     if (focus != null) refreshAfterStructuralChange(m, next, removedPoints, focus);
   }
@@ -2055,15 +2011,6 @@ public final class MemberForm extends StudioPanel {
         .current()
         .filter(id -> addresses.pathPoint(member, id))
         .ifPresent(id -> shapes.select(path, this));
-  }
-
-  private void expireShortenedListTarget(Member member, MemberValue next) {
-    // A shorter list can reuse the index of a removed row. The next row command needs a selection.
-    if (activeTarget != null
-        && activeTarget.member() == member
-        && activeTarget.row() >= 0
-        && FormValues.rowCount(next) < values.rowCount(member))
-      target(new ActionTarget(member, new ShapeId(member.name(), -1, null)));
   }
 
   private void rebuildLocalShapes() {
@@ -2260,26 +2207,6 @@ public final class MemberForm extends StudioPanel {
     else change(member, initial, true);
   }
 
-  /// A choice lives for one query or dispatch. Reading its label never checks the view or builds
-  /// the next collection value.
-  private record FormAction(String label, Supplier<Runnable> resolve) {
-    static FormAction ready(Runnable command) {
-      return ready(null, command);
-    }
-
-    static FormAction ready(String label, Runnable command) {
-      return new FormAction(label, () -> command);
-    }
-
-    static FormAction deferred(Supplier<Runnable> resolve) {
-      return new FormAction(null, resolve);
-    }
-
-    FormAction when(BooleanSupplier available) {
-      return new FormAction(label, () -> available.getAsBoolean() ? resolve.get() : null);
-    }
-  }
-
   public boolean canRunAction(String id) {
     return currentCommand(id) != null;
   }
@@ -2304,70 +2231,56 @@ public final class MemberForm extends StudioPanel {
     return action == null ? null : action.resolve().get();
   }
 
-  private FormAction actionChoice(String id) {
+  private FormCommands.FormAction actionChoice(String id) {
     var recovery = readOnlyAction;
     if (recovery != null && id.equals(recovery.getActionCommand()))
-      return FormAction.ready(() -> recovery.doClick(0));
+      return FormCommands.FormAction.ready(() -> recovery.doClick(0));
     if (id.equals(addSettingAction())) {
       var name = inlineAdoption == null ? null : "Adopt matching blocks";
-      return FormAction.ready(name, setup.needed() ? setup::start : () -> showPicker(""))
+      return FormCommands.FormAction.ready(
+              name, setup.needed() ? setup::start : () -> showPicker(""))
           .when(() -> controls.addSetting() != null);
     }
     return switch (id) {
-      case "inspector.saveRequiredSiteSettings" -> FormAction.ready(setup::save).when(setup::ready);
+      case "inspector.saveRequiredSiteSettings" ->
+          FormCommands.FormAction.ready(setup::save).when(setup::ready);
       case "inspector.cancelRequiredSiteSettings" ->
-          FormAction.ready(setup::cancel).when(setup::staging);
-      default -> settingAction(id, activeTarget);
+          FormCommands.FormAction.ready(setup::cancel).when(setup::staging);
+      default -> commands.choice(id);
     };
   }
 
-  private FormAction settingAction(String id, ActionTarget target) {
-    return switch (id) {
-      case "inspector.addReference",
-          "inspector.removeReference",
-          "inspector.pickReference",
-          "inspector.cancelPick" ->
-          referenceChoice(id, target);
-      case "inspector.cancelSettingDraft" -> cancelDraftChoice(target);
-      case "inspector.removeSetting" -> removeSettingChoice(target, false);
-      case "inspector.removeSiteSetting" -> removeSettingChoice(target, true);
-      case "inspector.removeField" -> removeFieldChoice(target, true);
-      case "inspector.resetToSite" -> resetToSiteChoice(target);
-      case "inspector.removeRow" -> removeRowChoice(target);
-      case "inspector.addRow" -> addRowChoice(target);
-      case "inspector.addShape" -> addShapeChoice(target);
-      default -> spatialChoice(id, target);
+  private FormCommands.Edits commandEdits() {
+    return new FormCommands.Edits() {
+      @Override
+      public void change(Member member, MemberValue next) {
+        MemberForm.this.change(member, next, true);
+      }
+
+      @Override
+      public void changeField(FormCommands.ActionTarget target, MemberValue next) {
+        // A list command reports its save against the setting. A field input has its own refusal
+        // row.
+        var member = target.member();
+        saveRecordField(member, target.address(), MemberInputs.Edit.setting(member, next));
+      }
+
+      @Override
+      public void endDraft(SettingDraft.Ending ending) {
+        MemberForm.this.endDraft(ending);
+      }
+
+      @Override
+      public ReferenceList activeReference() {
+        return inputs.references.active();
+      }
+
+      @Override
+      public void targeted() {
+        touch();
+        inputs.references.clearTarget();
+      }
     };
-  }
-
-  private boolean canEditTarget(Member member) {
-    return member != null && canEditValues() && (!setup.staging() || setup.requires(member));
-  }
-
-  private boolean canSet(Member member) {
-    return canEditTarget(member) && editAvailability.unavailable(member.name(), false) == null;
-  }
-
-  private boolean canRemove(Member member) {
-    return canEditTarget(member) && editAvailability.unavailable(member.name(), true) == null;
-  }
-
-  private FormAction referenceChoice(String id, ActionTarget target) {
-    return FormAction.deferred(() -> {
-      if (!(target == null ? canEditValues() : canSet(target.member()))) return null;
-      var reference = inputs.references.active();
-      return reference != null && reference.canRunAction(id) ? () -> reference.runAction(id) : null;
-    });
-  }
-
-  private FormAction cancelDraftChoice(ActionTarget target) {
-    if (target == null || !values.isDraft(target.member())) return null;
-    var cancelled = values.draft();
-    return FormAction.ready(
-            () -> {
-              if (values.draft() == cancelled) endDraft(SettingDraft.Ending.CANCELED);
-            })
-        .when(() -> canSet(cancelled.member()));
   }
 
   /// The one place a draft ends. Each ending's effect on typed text and focus is stated on
@@ -2389,184 +2302,6 @@ public final class MemberForm extends StudioPanel {
     }
   }
 
-  private FormAction removeSettingChoice(ActionTarget target, boolean fromSite) {
-    if (target == null || values.isDraft(target.member())) return null;
-    var member = target.member();
-    var current = value(member);
-    boolean rows =
-        (current instanceof MemberValue.RecordsValue
-                || current instanceof MemberValue.ElementsValue)
-            && FormValues.rowCount(current) > 0;
-    return FormAction.ready(values.resetLabel(member), () -> change(member, null, true))
-        .when(() ->
-            values.siteSettings() == fromSite
-                && current != null
-                && !member.required()
-                && canRemove(member)
-                && (fromSite || !rows || !values.applies(member)));
-  }
-
-  private FormAction resetToSiteChoice(ActionTarget target) {
-    if (target == null) return null;
-    if (target.row() >= 0) return removeFieldChoice(target, false);
-    var member = target.member();
-    return FormAction.ready(() -> change(member, null, true))
-        .when(() -> !member.required() && value(member) != null && canRemove(member));
-  }
-
-  private FormAction removeFieldChoice(ActionTarget target, boolean nameInPalette) {
-    if (target == null) return null;
-    var member = target.member();
-    var field = target.removableField(value(member));
-    if (field == null) return null;
-    var label = nameInPalette ? FormValues.settingVerb(p(member).field(field.name()), false) : null;
-    // Removing a field replaces the written record list, so it uses the setting's set permission.
-    return FormAction.ready(label, () -> changeRecordField(target, null))
-        .when(() -> canSet(member));
-  }
-
-  private void changeRecordField(ActionTarget target, MemberValue next) {
-    // A list command reports its save against the setting. A field input has its own refusal row.
-    var member = target.member();
-    saveRecordField(member, target.address(), MemberInputs.Edit.setting(member, next));
-  }
-
-  private FormAction removeRowChoice(ActionTarget target) {
-    if (target == null || target.row() < 0) return null;
-    var member = target.member();
-    var current = value(member);
-    var label =
-        member.type() == MemberType.POSITIONS ? "Remove point" : values.rowRemoveLabel(member);
-    return FormAction.ready(label, () -> editList(member, current, target.row(), false))
-        .when(() -> target.hasRow(current) && canSet(member));
-  }
-
-  private FormAction addRowChoice(ActionTarget target) {
-    if (target == null) return null;
-    var member = target.member();
-    var current = value(member);
-    boolean first = setup.staging() && current == null && !FormValues.scalar(member.type());
-    var label = first ? "Set " + lower(p(member).label()) : values.listAddLabel(member);
-    return FormAction.ready(
-            label,
-            first
-                ? () -> change(member, p(member).initial(member.type(), member.words()), true)
-                : () -> editList(member, current, target.row(), true))
-        .when(() ->
-            (first || isRowList(current))
-                && canSet(member)
-                && (drawing == null || !ShapeAddresses.draws(member)));
-  }
-
-  private static boolean isRowList(MemberValue value) {
-    return value instanceof MemberValue.RecordsValue
-        || value instanceof MemberValue.ElementsValue
-        || value instanceof MemberValue.PositionsValue;
-  }
-
-  private void editList(Member member, MemberValue current, int row, boolean add) {
-    var defaults =
-        add && current instanceof MemberValue.RecordsValue
-            ? p(member).recordDefaults(member)
-            : Map.<String, MemberValue>of();
-    change(
-        member,
-        MemberCollections.editRow(current, row, add, defaults, references.elements()),
-        true);
-  }
-
-  private FormAction addShapeChoice(ActionTarget target) {
-    if (target == null) return null;
-    var member = target.member();
-    var field = target.missingShapeField(value(member));
-    if (field != null) {
-      var address = target.address();
-      var presentation = p(member).field(field.name());
-      return FormAction.ready(
-              "Add " + lower(presentation.label()),
-              drawing == null
-                  ? () ->
-                      changeRecordField(target, presentation.initial(field.type(), field.words()))
-                  : () -> drawing.redraw(address))
-          .when(() -> canSet(member) && (drawing == null || drawing.pickReason(address) == null));
-    }
-    var label =
-        member.type() == MemberType.RECORDS
-            ? values.listAddLabel(member)
-            : "Add " + lower(p(member).label());
-    return FormAction.ready(label, () -> drawing.add(member.name()))
-        .when(() ->
-            drawing != null
-                && canSet(member)
-                && ShapeAddresses.draws(member)
-                && drawing.addReason(member.name()) == null);
-  }
-
-  private FormAction spatialChoice(String id, ActionTarget selection) {
-    if (drawing == null) return null;
-    return switch (id) {
-      case "inspector.redraw" ->
-          shapeChoice(
-              selection,
-              (member, shape) -> drawing.pickReason(shape.id()) == null,
-              drawing::redraw);
-      case "inspector.changeHeight" ->
-          shapeChoice(selection, this::canChangeHeight, drawing::changeHeight);
-      case "inspector.addPoint" ->
-          shapeChoice(
-              selection,
-              (member, shape) -> drawing.addPointReason(shape.id()) == null,
-              drawing::addPoint);
-      case "inspector.pickLevel" -> FormAction.deferred(() -> levelCommand(selection));
-      default -> null;
-    };
-  }
-
-  private FormAction shapeChoice(
-      ActionTarget selection,
-      BiPredicate<Member, ElementShapes.Shape> allowed,
-      Consumer<ShapeId> draw) {
-    return FormAction.deferred(() -> {
-      var target = spatialTarget(selection);
-      if (target == null || !canSet(target.member())) return null;
-      var member = target.member();
-      var address = target.address();
-      boolean recordLevel = address.field() != null && values.levelAt(member, address) != null;
-      var shape = addresses.geometryAt(member, address, recordLevel);
-      return shape != null && allowed.test(member, shape) ? () -> draw.accept(shape.id()) : null;
-    });
-  }
-
-  private boolean canChangeHeight(Member member, ElementShapes.Shape geometry) {
-    return !(geometry.kind() == ElementShapes.ShapeKind.BOX
-            && addresses.boxFootprint(member, geometry.id()))
-        && !addresses.horizontalPath(member)
-        && drawing.changeHeightReason(geometry.id()) == null;
-  }
-
-  private Runnable levelCommand(ActionTarget selection) {
-    var target = spatialTarget(selection);
-    if (target == null || !canSet(target.member())) return null;
-    var member = target.member();
-    var level = values.levelAt(member, target.address());
-    if (level == null && selection != null) {
-      var geometry = addresses.geometryAt(member, target.address(), false);
-      if (geometry != null) level = values.rowLevel(member, geometry.id());
-    }
-    if (level == null) return null;
-    var id = level.id();
-    if (!id.member().equals(member.name()) && !canSet(values.member(id.address()))) return null;
-    return drawing.pickLevelReason(id) == null ? () -> drawing.pickLevel(id) : null;
-  }
-
-  private ActionTarget spatialTarget(ActionTarget selection) {
-    return selection == null ? targetAt(shapes.current().orElse(null)) : selection;
-  }
-
-  private static String lower(String name) {
-    return name.toLowerCase(Locale.ROOT);
-  }
-
   private void restore(MemberForm previous) {
     var owner = focusOwner();
     var focused = previous.captureFocus(owner);
@@ -2574,7 +2309,7 @@ public final class MemberForm extends StudioPanel {
     var displaced = DisplacedFocus.before(owner, previous);
     if (editable()) setup.restore(previous.setup, previous.values);
     restoreDraft(previous);
-    restoreActionTarget(previous);
+    commands.restore(previous.commands, previous.values);
     requestedFocus = previous.requestedFocus;
     inheritedRequest = previous.inheritedRequest;
     if (inheritedRequest != null) {
@@ -2612,20 +2347,6 @@ public final class MemberForm extends StudioPanel {
         endDraft(ending);
       }
     }
-  }
-
-  private void restoreActionTarget(MemberForm previous) {
-    var selection = previous.activeTarget;
-    if (selection == null) return;
-    var member = values.matchingMember(selection.member());
-    if (member == null || !(values.visible(member) || setup.staging() && setup.requires(member)))
-      return;
-    var address = selection.address();
-    // A replacement cannot prove which row an index now denotes if the list changed.
-    if (selection.row() >= 0
-        && !previous.values.textBinding(address).matches(values.textBinding(address)))
-      address = new ShapeId(member.name(), -1, null);
-    activeTarget = new ActionTarget(member, address);
   }
 
   private static Component focusOwner() {
