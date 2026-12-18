@@ -301,7 +301,7 @@ class MutationPanelTest {
     var expected = new LinkedHashMap<MutationReview.Failure, String>();
     expected.put(MutationReview.Failure.LINK, "Engine says link.");
     expected.put(
-        MutationReview.Failure.LIMIT, "Engine says limit.\n\n" + MutationPanel.LIMIT_LEFT_OUT);
+        MutationReview.Failure.LIMIT, "Engine says limit.\n\n" + ReviewPreparation.LIMIT_LEFT_OUT);
     expected.put(
         MutationReview.Failure.CHANGED,
         "A file changed while Studio was preparing the review. Review the command again.");
@@ -478,12 +478,12 @@ class MutationPanelTest {
     SwingUtilities.invokeAndWait(() -> {
       var block = commandBlock(panel[0], "mutationPreview");
       assertTrue(
-          block.details().getText().contains(MutationPanel.LIMIT_LEFT_OUT),
+          block.details().getText().contains(ReviewPreparation.LIMIT_LEFT_OUT),
           block.details().getText());
       // The review did not finish, so it does not say that Studio checked the files.
       assertFalse(block.details().getText().contains("Studio checked"), block.details().getText());
       assertTrue(
-          MutationPanel.LIMIT_LEFT_OUT.startsWith(
+          ReviewPreparation.LIMIT_LEFT_OUT.startsWith(
               "Studio stopped before it had checked all of the site’s saved files"));
       // The folder is named first, and the next step refers to it.
       assertTrue(block.details().getText().startsWith(expected), block.details().getText());

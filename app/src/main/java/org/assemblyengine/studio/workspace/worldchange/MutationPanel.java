@@ -4,15 +4,11 @@ import java.awt.BorderLayout;
 import java.awt.event.ActionListener;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
@@ -21,8 +17,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.ExecutionException;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -41,7 +35,6 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.MenuBars;
-import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.cli.ApplyDryRun;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
@@ -73,10 +66,7 @@ import org.assemblyengine.studio.workspace.command.CommandPickers;
 import org.assemblyengine.studio.workspace.command.CommandTarget;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
-import org.assemblyengine.studio.workspace.command.ServerChoices;
-import org.assemblyengine.studio.workspace.command.ServerFileLocation;
 import org.assemblyengine.studio.workspace.command.ServerInputs;
-import org.assemblyengine.studio.workspace.command.SnapshotAge;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.assemblyengine.studio.workspace.worldchange.MutationAdmission.Activity;
 import org.assemblyengine.studio.workspace.worldchange.MutationAdmission.Refusal;
@@ -98,25 +88,14 @@ public final class MutationPanel extends DialogScaffold {
         throws Exception;
   }
 
-  // What MutationReview.unread leaves out, in the words the review's details use.
-  private static final String LEFT_OUT_FILES =
-      "caches and annotations, engine job files, stores named by their contents such as snapshots, unfinished fetches, the plan’s renders, a top-level .git folder, and any plan this command does not apply";
-
   static final String LEFT_OUT =
       "Studio checked the engine, the servers file and the site’s saved files, and checks them again just before the command runs. It leaves out "
-          + LEFT_OUT_FILES
+          + ReviewPreparation.LEFT_OUT_FILES
           + ".";
-
-  // A review that reached a limit did not finish, so it cannot say that Studio checked the files.
-  // The limit's own message, shown first, names the folder or file where the review stopped.
-  static final String LIMIT_LEFT_OUT =
-      "Studio stopped before it had checked all of the site’s saved files, so this review cannot run the command. A review already leaves out "
-          + LEFT_OUT_FILES
-          + ", so the limit was reached in files it has to check. Move the folder named above out of the site, or the files in it that do not belong to the site, then review the command again.";
 
   private final Path site;
   private final MutationRuns runs;
-  private final Capture capture;
+  private final ReviewPreparation preparation;
   private final Consumer<JButton> focusReviewCancel;
   private final WorkspaceEngine engines;
   private final Runnable unsubscribeEngine;
@@ -149,24 +128,6 @@ public final class MutationPanel extends DialogScaffold {
   private Supplier<CommandFlow.Inputs> siteUses = () -> CommandFlow.Inputs.UNKNOWN;
   private final MutationReviewLifetime lifetime = new MutationReviewLifetime();
   private String reportedReceipt;
-
-  /// This plan's earlier Apply on the server, which a roll back undid, or null.
-  ///
-  /// @param rollback the receipt of the finished roll back, or null when none is on record
-  /// @param modified that receipt file's date, or null
-  private record RolledBack(String apply, String rollback, Instant modified) {}
-
-  private record PriorApply(String activeReceipt, RolledBack reversed) {
-    private static final PriorApply NONE = new PriorApply("", null);
-  }
-
-  /// File-derived facts travel with the frozen command so a discarded worker cannot update the UI.
-  private record PreparedReview(
-      MutationReview command,
-      String serverNotice,
-      String snapshotAge,
-      String recordDate,
-      PriorApply priorApply) {}
 
   private BiFunction<String, Instant, String> receiptDate =
       (receipt, modified) -> ArtifactDate.fileTime(modified);
@@ -207,7 +168,6 @@ public final class MutationPanel extends DialogScaffold {
   private final JButton next = Buttons.secondary("Plan");
   private String nextAction = "plan.again";
   private boolean inspectionNeeded;
-  private SwingWorker<PreparedReview, Void> preparationWorker;
   private MutationRuns.Run shown;
   private boolean followingRun;
   private boolean closed;
@@ -239,32 +199,9 @@ public final class MutationPanel extends DialogScaffold {
         && facts.planFreshness(reviewedPlan(command).map(planNotice).orElse(""))) fit();
   }
 
-  private static Instant modified(Path file) {
-    try {
-      return Files.getLastModifiedTime(file, LinkOption.NOFOLLOW_LINKS).toInstant();
-    } catch (IOException unavailable) {
-      return null;
-    }
-  }
-
   /// How the site names a receipt's date: when Studio saw it recorded, or its file date.
   public void receiptDate(BiFunction<String, Instant, String> date) {
     receiptDate = Objects.requireNonNull(date);
-  }
-
-  /// Names the earlier Apply a roll back undid, and which receipt did and when, as the Plan pane's
-  /// own history does.
-  private String rolledBack(RolledBack earlier) {
-    String apply = "Apply " + CommandDefaults.shortId(earlier.apply()) + " was rolled back";
-    if (earlier.rollback() == null) return apply + ".";
-    var when = receiptDate.apply(earlier.rollback(), earlier.modified());
-    return apply
-        + " by receipt "
-        + CommandDefaults.shortId(earlier.rollback())
-        + ", "
-        + Character.toLowerCase(when.charAt(0))
-        + when.substring(1)
-        + ".";
   }
 
   /// Supplies the earlier run's provenance for the plan version frozen in an Apply review.
@@ -296,7 +233,7 @@ public final class MutationPanel extends DialogScaffold {
     super(Width.COMPACT, Risk.WORLD_OR_SERVER);
     this.site = site.toAbsolutePath().normalize();
     this.runs = runs;
-    this.capture = Objects.requireNonNull(capture);
+    this.preparation = new ReviewPreparation(this.site, capture);
     this.focusReviewCancel = focusReviewCancel;
     this.engines = Objects.requireNonNull(engines);
     mode = initialMode;
@@ -1126,15 +1063,6 @@ public final class MutationPanel extends DialogScaffold {
     return Activity.current(siteBusy() || (shown != null && shown.running()), rehearsal != null);
   }
 
-  /// The chosen servers file is in the site, where no review reads one.
-  private static final class SiteRefusal extends Exception {
-    private static final long serialVersionUID = 1L;
-
-    SiteRefusal(String message) {
-      super(message);
-    }
-  }
-
   private void prepare() {
     if (closed || currentStep() != Step.INPUTS) return;
     var engine = engines.current().orElse(null);
@@ -1154,117 +1082,27 @@ public final class MutationPanel extends DialogScaffold {
                 : MutationReview.Mode.ROLLBACK;
     var remembered = serverInputs.remembered();
     var request = lifetime.begin(engine.executable(), currentRegion());
-    var job =
-        new SwingWorker<PreparedReview, Void>() {
-          @Override
-          protected PreparedReview doInBackground() throws Exception {
-            return captureReview(selected, engine, configuration, name, target, remembered);
-          }
-
-          @Override
-          protected void done() {
-            completePreparation(request, this);
-          }
-        };
-    preparationWorker = job;
     updateButtons();
-    job.execute();
+    preparation.start(
+        new ReviewPreparation.Request(selected, engine, configuration, name, target, remembered),
+        outcome -> completePreparation(request, outcome));
   }
 
-  private PreparedReview captureReview(
-      MutationReview.Mode selected,
-      Engine engine,
-      Path configuration,
-      String name,
-      CommandTarget target,
-      SiteState remembered)
-      throws Exception {
-    // A review reads server keys, so the server file must be outside the site.
-    var refusal = ServerFileLocation.refusal(site, configuration, false);
-    if (refusal != null) throw new SiteRefusal(refusal);
-    var id = target.id();
-    var frozen = capture.capture(selected, engine, site, configuration, name, id);
-    verifySelectedArtifact(target, frozen);
-    var serverNotice =
-        ServerChoices.changedSince(
-            remembered, frozen.config(), frozen.server().name(), facts(frozen));
-    var snapshotAge =
-        frozen.planMetadata().map(plan -> SnapshotAge.describe(site, plan.snapshot())).orElse("");
-    boolean applying = selected == MutationReview.Mode.APPLY;
-    var record =
-        applying
-            ? site.resolve(".ae/plans").resolve(id).resolve("manifest.json")
-            : site.resolve("receipts").resolve(id).resolve("receipt.json");
-    return new PreparedReview(
-        frozen,
-        serverNotice,
-        snapshotAge,
-        CommandDefaults.modified(record),
-        applying ? priorApply(frozen, name, id) : PriorApply.NONE);
-  }
-
-  private static void verifySelectedArtifact(CommandTarget target, MutationReview frozen)
-      throws SiteRefusal, MutationReview.ReviewException {
-    if (target.version() == null) return;
-    if (frozen.mode() == MutationReview.Mode.APPLY) {
-      var current = PlanInspection.inspect(target.site(), target.id());
-      if (target.changed(current.version()))
-        throw new SiteRefusal(CommandForm.APPLY.selectionChangedReason());
-      // Match the read to the capture before publishing it. The run revalidates the capture
-      // again at launch, including the manifest and every file it recorded for this plan.
-      frozen.checkInputs();
-    } else {
-      var record = Path.of("receipts", target.id(), "receipt.json").toString();
-      var fingerprint = frozen.receiptFileFingerprints().get(record);
-      if (fingerprint == null || target.changed("sha256:" + fingerprint))
-        throw new SiteRefusal(CommandForm.ROLLBACK.selectionChangedReason());
-    }
-  }
-
-  private PriorApply priorApply(MutationReview frozen, String name, String id) {
-    var receipts = frozen.receiptStore().receipts();
-    var earlier =
-        receipts.stream()
-            .filter(receipt ->
-                id.equals(receipt.planId())
-                    && name.equals(receipt.server())
-                    && receipt.kind().equals("apply")
-                    && (receipt.state().equals("done") || receipt.state().equals("rolled_back")))
-            .max(Comparator.comparing(receipt -> receipt.id()));
-    if (earlier.isEmpty()) return PriorApply.NONE;
-
-    var apply = earlier.get().id();
-    // A finished rollback counts even if the engine stopped before updating the Apply receipt.
-    var rollback =
-        receipts.stream()
-            .filter(receipt ->
-                apply.equals(receipt.rollsBack())
-                    && receipt.kind().equals("rollback")
-                    && receipt.state().equals("done"))
-            .max(Comparator.comparing(receipt -> receipt.id()));
-    if (rollback.isPresent()) {
-      var receipt = rollback.get().id();
-      var date = modified(site.resolve("receipts").resolve(receipt).resolve("receipt.json"));
-      return new PriorApply("", new RolledBack(apply, receipt, date));
-    }
-    return earlier.get().state().equals("done")
-        ? new PriorApply(apply, null)
-        : new PriorApply("", new RolledBack(apply, null, null));
-  }
-
-  private void completePreparation(
-      Preparation request, SwingWorker<PreparedReview, Void> completed) {
-    preparationWorker = null;
+  /// Shows what a preparation found, when the review it was for is still the one being prepared.
+  private void completePreparation(Preparation request, ReviewPreparation.Outcome outcome) {
     Reviewed reviewed = null;
     try {
-      if (lifetime.accepts(request)) reviewed = showPreparedReview(request, completed.get());
-    } catch (ExecutionException ex) {
-      showPreparationFailure(ex.getCause());
-    } catch (InterruptedException ex) {
-      Thread.currentThread().interrupt();
-      setDetails("Review was interrupted.");
-    } catch (CancellationException ex) {
-      setDetails("Review was cancelled.");
+      if (lifetime.accepts(request)) {
+        switch (outcome) {
+          case ReviewPreparation.Prepared prepared ->
+              reviewed = showPreparedReview(request, prepared.review());
+          case ReviewPreparation.Failed failed -> {
+            if (failed.reason() != null)
+              inspectionNeeded = failed.reason() == MutationReview.Failure.RECONCILIATION_REQUIRED;
+            setDetails(failed.text());
+          }
+        }
+      }
     } finally {
       lifetime.finishPreparation(request);
     }
@@ -1273,7 +1111,8 @@ public final class MutationPanel extends DialogScaffold {
     if (reviewed != null) focusReviewCancel(reviewed);
   }
 
-  private Reviewed showPreparedReview(Preparation request, PreparedReview review) {
+  private Reviewed showPreparedReview(
+      Preparation request, ReviewPreparation.PreparedReview review) {
     var current = currentReviewInputs();
     var command = review.command();
     var inputs = request.inputs(command, current);
@@ -1317,41 +1156,6 @@ public final class MutationPanel extends DialogScaffold {
         + " belongs to. The server may change before this runs. The engine checks again. Refusal,"
         + " failure or cancellation can happen after some changes; a staged command may change only"
         + " part of the world.";
-  }
-
-  private void showPreparationFailure(Throwable problem) {
-    if (problem instanceof SiteRefusal refused) {
-      setDetails(refused.getMessage());
-      return;
-    }
-    String general = "Review could not be prepared. Check the inputs and local files.";
-    if (!(problem instanceof MutationReview.ReviewException failure)) {
-      setDetails(general);
-      return;
-    }
-    inspectionNeeded = failure.reason() == MutationReview.Failure.RECONCILIATION_REQUIRED;
-    setDetails(
-        switch (failure.reason()) {
-          case LINK -> failure.getMessage();
-          case LIMIT -> failure.getMessage() + "\n\n" + LIMIT_LEFT_OUT;
-          case CHANGED ->
-              "A file changed while Studio was preparing the review. Review the command again.";
-          case INVALID_CONFIGURATION ->
-              "Server configuration is invalid or unavailable for this operation.";
-          case INVALID_ARTIFACT ->
-              mode == MutationReview.Mode.APPLY
-                  ? "The selected plan or receipt could not be read. Choose another file and review the"
-                      + " command again."
-                  : failure.getMessage();
-          case LATER_STAGE ->
-              "A later stage is still applied. Choose its receipt or roll back all completed"
-                  + " stages.";
-          case RECONCILIATION_REQUIRED ->
-              "Earlier receipts or the ownership index need repair. Inspect the site’s records"
-                  + " before reviewing another world command. Studio has not repaired them.";
-          case INVALID_INPUT -> "Check the paths, server name, and full plan or receipt ID.";
-          default -> general;
-        });
   }
 
   private void focusReviewCancel(Reviewed reviewed) {
@@ -1432,7 +1236,7 @@ public final class MutationPanel extends DialogScaffold {
     say(followNote, reads.note());
   }
 
-  private void presentReview(PreparedReview review) {
+  private void presentReview(ReviewPreparation.PreparedReview review) {
     var frozen = review.command();
     boolean apply = frozen.mode() == MutationReview.Mode.APPLY;
     var target = reviewedPlan(frozen);
@@ -1444,7 +1248,7 @@ public final class MutationPanel extends DialogScaffold {
         target.map(planNotice).orElse(""),
         review.recordDate(),
         prior.activeReceipt(),
-        prior.reversed() == null ? "" : rolledBack(prior.reversed()),
+        prior.reversed() == null ? "" : prior.reversed().describe(receiptDate),
         fetchFirst,
         review.serverNotice());
     summary.setVisible(false);
@@ -1971,7 +1775,7 @@ public final class MutationPanel extends DialogScaffold {
     progressTimer.stop();
     lifetime.discard();
     inputCheck.close();
-    if (preparationWorker != null) preparationWorker.cancel(true);
+    preparation.close();
     if (historyWorker != null) historyWorker.cancel(true);
     unsubscribeAvailability.run();
     unsubscribeEngine.run();
