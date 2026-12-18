@@ -198,7 +198,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     // Grips keep their gesture priority. A new press on a member outline goes to the armed pick.
     if (mode == ViewMode.SCENE
         && event.getID() == MouseEvent.MOUSE_PRESSED
-        && annotationLocationArmed.getAsBoolean()) return false;
+        && picks.annotationArmed()) return false;
     boolean showsOutline =
         mode == ViewMode.SCENE ? outlines.hasSceneGeometry() : sliceView().hasOutlineInSlice();
     return showsOutline && outlines.mouse(event);
@@ -403,16 +403,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final List<Runnable> optionListeners = new CopyOnWriteArrayList<>();
 
   private final List<Consumer<Camera>> cameraListeners = new CopyOnWriteArrayList<>();
-  private BiConsumer<Ray, Boolean> scenePick;
-  private Consumer<DeclarationPick> declarationPick;
-  private BooleanSupplier annotationLocationArmed = () -> false;
-  private Consumer<Optional<Ray>> annotationLocationClick = ray -> {};
-
-  private record ScenePickClaim(Predicate<Ray> pick, BooleanSupplier building) {}
-
-  private final List<ScenePickClaim> pickClaims = new CopyOnWriteArrayList<>();
-  private Supplier<List<String>> sceneElementNames = List::of;
-  private Function<Ray, Optional<DesignLayer.Picked>> sceneElementAt = ray -> Optional.empty();
+  private final ScenePicks picks = new ScenePicks(design, outlines, this::pickNote);
   private final ElementPicker elementPicker;
   private final PointerOwnership pointerOwnership = new PointerOwnership();
 
@@ -1807,28 +1798,27 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// A layer that builds independently can defer mesh-backed clicks until its new markers are
   /// ready. A miss during that handoff could otherwise select a cell behind a retained marker.
   public void onPickClaim(Predicate<Ray> claim, BooleanSupplier building) {
-    pickClaims.add(new ScenePickClaim(claim, building));
+    picks.onPickClaim(claim, building);
   }
 
   /// Routes completed 3D canvas clicks to the armed annotation command ahead of marker and
   /// declaration picks. The ray is present only when the current frame and its pick layers can
   /// answer it. Otherwise the command can offer coordinates without querying a cell.
   public void onAnnotationLocationClick(BooleanSupplier armed, Consumer<Optional<Ray>> click) {
-    annotationLocationArmed = Objects.requireNonNull(armed);
-    annotationLocationClick = Objects.requireNonNull(click);
+    picks.onAnnotationLocationClick(armed, click);
   }
 
   /// Offers the clicked ray to the live design, after marker claims. A near miss can retain the
   /// selected element without preventing a real cell of another element from being picked.
   public void onScenePick(BiConsumer<Ray, Boolean> pick) {
-    scenePick = pick;
+    picks.onScenePick(pick);
   }
 
   /// The current source address of a declaration selected in the preview. Lines are zero-based.
   public record DeclarationPick(Path file, String name, int line) {}
 
   public void onDeclarationPick(Consumer<DeclarationPick> pick) {
-    declarationPick = Objects.requireNonNull(pick);
+    picks.onDeclarationPick(pick);
   }
 
   /// Turns around the target by steps of ten degrees. Positive yaw swings the camera toward
@@ -2622,8 +2612,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   public void elementPickSource(
       Supplier<List<String>> names, Function<Ray, Optional<DesignLayer.Picked>> atRay) {
     requirePickEdt();
-    sceneElementNames = Objects.requireNonNull(names);
-    sceneElementAt = Objects.requireNonNull(atRay);
+    picks.elementSource(names, atRay);
     elementPicker.clearTarget();
   }
 
@@ -2655,7 +2644,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (comparison != null) return List.of();
     return mode == ViewMode.PLAN || mode == ViewMode.ELEVATION
         ? sliceView().visible().stream().map(mark -> mark.element()).toList()
-        : sceneElementNames.get();
+        : picks.elementNames();
   }
 
   private void cancelElementPick() {
@@ -3204,31 +3193,23 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       return;
     }
     if (claimAnnotationLocation(x, y)) return;
-    if (scenePick == null && declarationPick == null && pickClaims.isEmpty()) return;
+    if (!picks.listening()) return;
     if (!sceneAllowsOverlayPicks()) return;
     var ray = rayAt(x, y);
-    if (claimSceneClick(ray)) return;
+    if (canClickSceneMeshes() && picks.claim(ray)) return;
     if (pickSceneDeclaration(x + 0.5, y + 0.5, ray)) return;
-    if (scenePick != null && canClickSceneMeshes())
-      scenePick.accept(ray, !hasToolSession() && outlines.protectsScene(x, y, ray));
+    if (picks.hasScenePick() && canClickSceneMeshes())
+      picks.pickScene(ray, !hasToolSession() && outlines.protectsScene(x, y, ray));
   }
 
   private boolean claimAnnotationLocation(int x, int y) {
-    if (!sceneAvailableForInput() || !annotationLocationArmed.getAsBoolean()) return false;
-    annotationLocationClick.accept(
-        canClickSceneMeshes() ? Optional.of(rayAt(x, y)) : Optional.empty());
+    if (!sceneAvailableForInput() || !picks.annotationArmed()) return false;
+    picks.annotationClicked(canClickSceneMeshes() ? Optional.of(rayAt(x, y)) : Optional.empty());
     return true;
   }
 
-  private boolean claimSceneClick(Ray ray) {
-    if (!canClickSceneMeshes()) return false;
-    for (var claim : pickClaims) if (claim.pick().test(ray)) return true;
-    return false;
-  }
-
   private boolean canClickSceneMeshes() {
-    for (var claim : pickClaims) if (claim.building().getAsBoolean()) return false;
-    return canPickSceneCells();
+    return !picks.claimsBuilding() && canPickSceneCells();
   }
 
   private boolean sceneAllowsOverlayPicks() {
@@ -3242,15 +3223,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         && comparison == null
         && !elementPicker.isActive()
         && !hasToolSession()
-        && declarationPick != null
-        && design.reading()
+        && picks.takesDeclarations()
         && (mode == ViewMode.SCENE ? outlines.hasSceneGeometry() : outlines.visible());
   }
 
   public boolean hasSceneDeclarationsToPick() {
     return sceneAllowsOverlayPicks()
         && declarationPickingAllowed()
-        && !design.sourceLines().isEmpty();
+        && !picks.declarationLines().isEmpty();
   }
 
   /// The existing camera-target command uses the same declaration geometry as a pointer click.
@@ -3260,34 +3240,23 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private boolean pickSceneDeclaration(double x, double y, Ray ray) {
     if (!hasSceneDeclarationsToPick() || getWidth() < 1 || getHeight() < 1) return false;
-    var lines = design.sourceLines();
+    var lines = picks.declarationLines();
     var identity =
         outlines.pickScene(
             x, y, ray, pose.camera(), getWidth(), getHeight(), editBounds(), lines::containsKey);
     // The existing scene picker owns real cells, including their ordering and conflict readout.
-    return identity != null && pickDrawnElement(ray).isEmpty() && chooseDeclaration(identity);
+    return identity != null && pickDrawnElement(ray).isEmpty() && picks.chooseDeclaration(identity);
   }
 
   private boolean pickSliceOutline(MouseEvent event) {
     if (hasToolSession() || elementPicker.isActive() || slices.isPlanShowing()) return false;
     int x = event.getX(), y = event.getY();
     if (declarationPickingAllowed()) {
-      var lines = design.sourceLines();
-      if (!lines.isEmpty() && chooseDeclaration(slices.pickDeclaration(x, y, lines::containsKey)))
-        return true;
+      var lines = picks.declarationLines();
+      if (!lines.isEmpty()
+          && picks.chooseDeclaration(slices.pickDeclaration(x, y, lines::containsKey))) return true;
     }
     return outlines.protectsSlice(x, y, sliceView().placementCell(x, y));
-  }
-
-  private boolean chooseDeclaration(OutlineLayer.Identity identity) {
-    if (identity == null) return false;
-    Integer line = design.sourceLines().get(identity);
-    if (line == null) return false;
-    if (!outlines.isSelected(identity)) {
-      declarationPick.accept(new DeclarationPick(identity.file(), identity.name(), line));
-      pickNote("Selected " + identity.name() + ".");
-    }
-    return true;
   }
 
   private boolean canPickSceneElementAt(int x, int y) {
@@ -3318,7 +3287,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private Optional<DesignLayer.Picked> pickDrawnElement(Ray ray) {
-    return canPickSceneCells() ? sceneElementAt.apply(ray) : Optional.empty();
+    return canPickSceneCells() ? picks.elementAt(ray) : Optional.empty();
   }
 
   Ray rayAt(int x, int y) {
