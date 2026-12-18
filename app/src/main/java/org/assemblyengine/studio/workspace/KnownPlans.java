@@ -1,7 +1,12 @@
 package org.assemblyengine.studio.workspace;
 
+import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.cli.CommandReport;
+import org.assemblyengine.studio.cli.PlanEvents;
 
 /// The saved plans of a site as far as Studio can vouch for them: the ones the last completed read
 /// listed, and the ones created or opened since, which that read may not list yet.
@@ -22,6 +27,32 @@ record KnownPlans(boolean read, boolean reading, Set<String> listed, Set<String>
   KnownPlans {
     listed = Set.copyOf(listed);
     unlisted = Set.copyOf(unlisted);
+  }
+
+  /// The plans the last read listed, and those created or selected since that it may not list yet.
+  ///
+  /// @param selected the plan selected in the Plan pane, or null
+  /// @param reading whether a read is in flight
+  /// @param planRuns the site's plan runs. Run history outlives a deleted plan, so a finished run
+  ///   counts only while a read is in flight, which settles it.
+  static KnownPlans of(
+      SavedArtifactCatalog saved,
+      String selected,
+      boolean reading,
+      Supplier<List<LocalCommandRuns.Entry>> planRuns) {
+    var listed = new HashSet<String>();
+    for (var plan : saved.artifacts().plans()) listed.add(plan.id());
+    var unlisted = new HashSet<String>();
+    if (selected != null) unlisted.add(selected);
+    if (reading)
+      for (var entry : planRuns.get())
+        if (!entry.running()
+            && entry.report() != null
+            && entry.report().observation() instanceof CommandReport.Plan plan
+            && plan.result() instanceof PlanEvents.Finished finished)
+          unlisted.add(finished.planId());
+    unlisted.removeAll(listed);
+    return new KnownPlans(saved.loaded(), reading, listed, unlisted);
   }
 
   /// Why a command that works on one saved plan has nothing to work on, or null. Only a read that

@@ -13,7 +13,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -55,11 +54,9 @@ import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.artifacts.PlanInspection;
-import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.FetchSnapshot;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
-import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.cli.RenderBatch;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -3764,21 +3761,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// The plans the last read listed, and those created or selected since that it may not list yet.
   /// Run history outlives a deleted plan, so it counts only until the read in flight can settle it.
   private KnownPlans knownPlans() {
-    var listed = new HashSet<String>();
-    for (var plan : savedArtifacts.artifacts().plans()) listed.add(plan.id());
-    var unlisted = new HashSet<String>();
-    var selected = selectedPlanId();
-    if (selected != null) unlisted.add(selected);
-    boolean reading = artifactReads.scanning();
-    if (reading)
-      for (var entry : localCommandRuns.historyForCanonical(site.root(), "planGeneration"))
-        if (!entry.running()
-            && entry.report() != null
-            && entry.report().observation() instanceof CommandReport.Plan plan
-            && plan.result() instanceof PlanEvents.Finished finished)
-          unlisted.add(finished.planId());
-    unlisted.removeAll(listed);
-    return new KnownPlans(savedArtifacts.loaded(), reading, listed, unlisted);
+    return KnownPlans.of(
+        savedArtifacts,
+        selectedPlanId(),
+        artifactReads.scanning(),
+        () -> localCommandRuns.historyForCanonical(site.root(), "planGeneration"));
   }
 
   private String planReadRetryReason() {

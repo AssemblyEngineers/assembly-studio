@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -35,6 +36,27 @@ class KnownPlansTest {
     var second = new KnownPlans(true, true, Set.of("p-old"), Set.of("p-new"));
     assertEquals(KnownPlans.READING, second.compareReason());
     assertNull(new KnownPlans(true, true, Set.of("a", "b"), Set.of("c")).compareReason());
+  }
+
+  @Test
+  void aSelectedPlanCountsBeforeAnyReadListsIt() {
+    var known = KnownPlans.of(new SavedArtifactCatalog(), "p-new", false, List::of);
+    assertEquals(new KnownPlans(false, false, Set.of(), Set.of("p-new")), known);
+    assertEquals(
+        new KnownPlans(false, false, Set.of(), Set.of()),
+        KnownPlans.of(new SavedArtifactCatalog(), null, false, List::of));
+  }
+
+  @Test
+  void runHistoryIsReadOnlyWhileAReadCanSettleIt() {
+    KnownPlans.of(
+        new SavedArtifactCatalog(),
+        null,
+        false,
+        () -> {
+          throw new AssertionError("a settled list does not consult run history");
+        });
+    assertTrue(KnownPlans.of(new SavedArtifactCatalog(), null, true, List::of).reading());
   }
 
   @Test
