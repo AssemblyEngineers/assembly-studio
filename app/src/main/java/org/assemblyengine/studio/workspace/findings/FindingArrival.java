@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.findings;
 
 import java.awt.Window;
 import java.nio.file.Path;
@@ -19,7 +19,7 @@ import org.assemblyengine.studio.workspace.site.ElementSelection;
 /// forward, opens the finding's card when it was asked for and the engine still reports the
 /// finding, moves the Inspector to the element at the caret, and gives keyboard focus to the card
 /// or the caret, across windows when the jump came from a floating pane.
-final class FindingArrival {
+public final class FindingArrival {
   /// Where a jump puts the builder: on the source line, or on the finding's card beside it.
   enum Presentation {
     SOURCE,
@@ -41,7 +41,7 @@ final class FindingArrival {
   /// @param marks the preview's finding marks, told which finding's source was opened
   /// @param leavePlan returns the preview to the design when it shows a plan
   /// @param window the window that holds the editor, or null while it is not in one
-  FindingArrival(
+  public FindingArrival(
       EditorPanel editor,
       LanguageServer lsp,
       StatusBar status,

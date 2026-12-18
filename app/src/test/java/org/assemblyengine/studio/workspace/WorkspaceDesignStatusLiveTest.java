@@ -47,6 +47,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.engine.ServerStatus;
+import org.assemblyengine.studio.workspace.findings.FindingCount;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;

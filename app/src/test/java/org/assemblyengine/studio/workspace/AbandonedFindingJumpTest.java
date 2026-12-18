@@ -17,6 +17,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -79,7 +80,8 @@ class AbandonedFindingJumpTest {
     // With no finding selected in the list, the engine's change leaves the builder where they were,
     // so only the finding's going can stop the jump.
     SwingUtilities.invokeAndWait(() -> {
-      WorkspaceTestSupport.component(view.allFindings().surface(), JList.class).clearSelection();
+      WorkspaceTestSupport.component(FindingsTestHooks.surface(view.allFindings()), JList.class)
+          .clearSelection();
       site.demoLsp().setState(LanguageServer.State.READY);
     });
     SwingUtilities.invokeAndWait(() -> assertNull(view.allFindings().selectedFinding()));

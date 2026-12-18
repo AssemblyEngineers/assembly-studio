@@ -1,13 +1,13 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.findings;
 
 import java.util.Optional;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.lsp.LanguageServer;
-import org.assemblyengine.studio.workspace.FindingArrival.Presentation;
 import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.WorkPlace;
+import org.assemblyengine.studio.workspace.findings.FindingArrival.Presentation;
 
 /// Jumps from a finding or a diagnostic to its place in a design file.
 ///
@@ -16,7 +16,7 @@ import org.assemblyengine.studio.workspace.editor.WorkPlace;
 /// it at the time of asking, and [#close] has not been called. Otherwise the jump is dropped and
 /// nothing changes: no caret, open file, message or focus. A finding the engine no longer reported
 /// when asked is opened at its primary place, since its exact range may no longer fit the file.
-final class FindingNavigation {
+public final class FindingNavigation {
   private final EditorPanel editor;
   private final LanguageServer lsp;
   private final AllFindings findings;
@@ -27,7 +27,7 @@ final class FindingNavigation {
   /// @param findings the listed findings, which [#jumpTo] looks a diagnostic up in
   /// @param place where the builder is working now
   /// @param arrival what a jump shows once the editor has answered it
-  FindingNavigation(
+  public FindingNavigation(
       EditorPanel editor,
       LanguageServer lsp,
       AllFindings findings,
@@ -41,7 +41,7 @@ final class FindingNavigation {
   }
 
   /// Opens a finding on its card beside the source, or at its source when it has no diagnostic.
-  void open(Findings.Finding finding) {
+  public void open(Findings.Finding finding) {
     navigate(
         DiagnosticLocation.fromFinding(finding),
         finding.diagnostic(),
@@ -50,7 +50,7 @@ final class FindingNavigation {
   }
 
   /// Opens a finding at its source line, with no card.
-  void openSource(Findings.Finding finding) {
+  public void openSource(Findings.Finding finding) {
     navigate(
         DiagnosticLocation.fromFinding(finding),
         finding.diagnostic(),
@@ -59,13 +59,13 @@ final class FindingNavigation {
   }
 
   /// Opens the diagnostic's file with the caret on the start of its range.
-  void goTo(LanguageServer.Diagnostic diagnostic) {
+  public void goTo(LanguageServer.Diagnostic diagnostic) {
     navigate(DiagnosticLocation.from(diagnostic), diagnostic, null, Presentation.SOURCE);
   }
 
   /// Opens the listed finding of this diagnostic as [#open] does, or its source when none is
   /// listed.
-  void jumpTo(LanguageServer.Diagnostic diagnostic) {
+  public void jumpTo(LanguageServer.Diagnostic diagnostic) {
     for (var finding : findings.live()) {
       if (finding.diagnostic().equals(diagnostic)) {
         open(finding);
@@ -76,7 +76,7 @@ final class FindingNavigation {
   }
 
   /// Drops every jump still waiting for its file, and ignores later ones.
-  void close() {
+  public void close() {
     closed = true;
   }
 

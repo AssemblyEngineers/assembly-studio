@@ -52,6 +52,7 @@ import org.assemblyengine.studio.view3d.TileMesh;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
 import org.assemblyengine.studio.view3d.WorldCellPick;
 import org.assemblyengine.studio.workspace.editor.FindingFix;
+import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -80,7 +81,7 @@ class FindingRepairNavigationTest {
           () ->
               WEST.equals(view.editorPanel().currentFile())
                   && !site.lsp().checkingDesign()
-                  && view.allFindings().live().size() == 4,
+                  && FindingsTestHooks.live(view.allFindings()).size() == 4,
           "The open design and all four Engine findings");
 
       filterFindings(view);
@@ -252,7 +253,7 @@ class FindingRepairNavigationTest {
     int warningBottom = SwingUtilities.convertPoint(bar, 0, bar.getHeight(), preview).y;
     assertEquals(warningBottom, preview.editBounds().y);
     assertTrue(preview.editBounds().height > bar.getHeight());
-    assertTrue(view.allFindings().surface().getHeight() > 0);
+    assertTrue(FindingsTestHooks.surface(view.allFindings()).getHeight() > 0);
     return wrapsWithoutClipping(caption);
   }
 
@@ -344,7 +345,7 @@ class FindingRepairNavigationTest {
   private static void filterFindings(WorkspaceView view) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       view.run("view.findings");
-      var surface = view.allFindings().surface();
+      var surface = FindingsTestHooks.surface(view.allFindings());
       assertInstanceOf(JTextField.class, named(surface, "findingsQuery")).setText("stnoe");
       var rows = WorkspaceTestSupport.component(surface, JList.class).getAccessibleContext();
       var places = List.of(EAST + ":4", MID + ":6", WEST + ":3");
@@ -392,7 +393,8 @@ class FindingRepairNavigationTest {
       editor.area().setCaretPosition(0);
       var source =
           assertInstanceOf(
-              JButton.class, named(view.allFindings().surface(), "designMessageAction"));
+              JButton.class,
+              named(FindingsTestHooks.surface(view.allFindings()), "designMessageAction"));
       assertEquals("Go to source", source.getText());
       source.doClick();
       assertSource(view, 6);

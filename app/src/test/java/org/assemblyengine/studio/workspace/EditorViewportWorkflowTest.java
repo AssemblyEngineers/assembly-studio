@@ -20,6 +20,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.editor.AeEditor;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -94,12 +95,14 @@ class EditorViewportWorkflowTest {
   private static void openFindings(WorkspaceView view) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       ReviewScreenshotTest.capture(view, WIDE, () -> view.run("view.findings"));
-      var query = WorkspaceTestSupport.component(view.allFindings().surface(), JTextField.class);
+      var query =
+          WorkspaceTestSupport.component(
+              FindingsTestHooks.surface(view.allFindings()), JTextField.class);
       query.setText("stnoe");
     });
     awaitState(
         () ->
-            view.allFindings().navigable().stream()
+            FindingsTestHooks.navigable(view.allFindings()).stream()
                     .anyMatch(finding -> PIERS.toString().equals(finding.diagnostic().file()))
                 && view.editorPanel().currentFile() != null
                 && !view.editorPanel().isBusy(),
@@ -124,17 +127,17 @@ class EditorViewportWorkflowTest {
         "F8 to reach the pier block");
     awaitState(
         () -> {
-          if (view.unavailableReason(FindingFixPresenter.REVIEW) != null) return false;
-          view.run(FindingFixPresenter.REVIEW);
+          if (view.unavailableReason(FindingsTestHooks.REVIEW) != null) return false;
+          view.run(FindingsTestHooks.REVIEW);
           return view.editorPanel().comparing();
         },
         "the fix comparison",
         20);
     awaitState(
-        () -> view.unavailableReason(FindingFixPresenter.APPLY) == null, "the proposed block fix");
+        () -> view.unavailableReason(FindingsTestHooks.APPLY) == null, "the proposed block fix");
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(view.editorPanel().comparing());
-      view.run(FindingFixPresenter.CLOSE);
+      view.run(FindingsTestHooks.CLOSE);
       assertFalse(view.editorPanel().comparing());
     });
     return onEdt(() -> view.editorPanel().selectedEditor());

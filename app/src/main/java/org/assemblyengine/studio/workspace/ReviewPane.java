@@ -80,6 +80,7 @@ import org.assemblyengine.studio.ui.WrapRow;
 import org.assemblyengine.studio.workspace.ReviewScene.CellNotice;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.findings.SeverityStyle;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.assemblyengine.studio.workspace.run.JobReport;
 import org.assemblyengine.studio.workspace.site.ElementSelection;

@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.findings;
 
 import java.io.IOException;
 import java.nio.file.Path;

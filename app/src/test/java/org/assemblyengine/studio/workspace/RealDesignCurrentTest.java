@@ -27,6 +27,8 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.engine.ServerStatus;
+import org.assemblyengine.studio.workspace.findings.FindingCount;
+import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.fife.ui.rsyntaxtextarea.RSyntaxDocument;
@@ -322,8 +324,8 @@ class RealDesignCurrentTest {
               .size();
       return new Counted(
           bar == null ? null : bar.getText(),
-          view.allFindings().countChips(),
-          view.allFindings().live().stream().map(f -> f.severity()).toList(),
+          FindingsTestHooks.countChips(view.allFindings()),
+          FindingsTestHooks.live(view.allFindings()).stream().map(f -> f.severity()).toList(),
           file.note(),
           file.description(),
           file.finding() == null ? null : file.finding().name(),

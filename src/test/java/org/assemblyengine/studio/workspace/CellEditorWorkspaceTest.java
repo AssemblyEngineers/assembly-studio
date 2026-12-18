@@ -59,6 +59,7 @@ import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
+import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -283,7 +284,7 @@ class CellEditorWorkspaceTest {
         assertEquals("blocks.ae:3", view.caretPlace());
         assertSame(block, surface.block(), "The finding should leave the Block field mounted");
 
-        var card = find(view.editorPanel(), FindingCard.class, null);
+        var card = find(view.editorPanel(), FindingsTestHooks.CARD, null);
         assertNotNull(card);
         var blur = new FocusEvent(block, FocusEvent.FOCUS_LOST, false, card);
         for (var listener : block.getFocusListeners()) listener.focusLost(blur);
@@ -374,7 +375,7 @@ class CellEditorWorkspaceTest {
 
   private static void verifyFindingKeys(
       Surface surface, JFrame window, FindingDirection direction, boolean draft) throws Exception {
-    var findings = onEdt(() -> surface.view().allFindings().navigable());
+    var findings = onEdt(() -> FindingsTestHooks.navigable(surface.view().allFindings()));
     var same = findings.get(direction.index);
     var other = findings.get(1 - direction.index);
     var expected = draft ? STONE : UNLISTED;
@@ -428,8 +429,9 @@ class CellEditorWorkspaceTest {
     await(
         "source focus for the finding on " + element,
         () ->
-            finding.equals(view.allFindings().selectedLiveFinding())
-                && permanentFocusOwner() instanceof FindingCard card
+            finding.equals(FindingsTestHooks.selectedLiveFinding(view.allFindings()))
+                && permanentFocusOwner() instanceof JComponent card
+                && FindingsTestHooks.CARD.isInstance(card)
                 && SwingUtilities.isDescendingFrom(card, view.editorPanel())
                 && card.isFocusOwner()
                 && inspectorShowsBlock(surface, element, expectedBlock));
@@ -722,7 +724,9 @@ class CellEditorWorkspaceTest {
       connect(model)
           .setContext(Change.select(snapshot), Change.select(registry))
           .get(12, TimeUnit.SECONDS);
-      await("two block findings", () -> surface.view().allFindings().navigable().size() == 2);
+      await(
+          "two block findings",
+          () -> FindingsTestHooks.navigable(surface.view().allFindings()).size() == 2);
       return surface;
     } catch (Exception | AssertionError failure) {
       surface.close();

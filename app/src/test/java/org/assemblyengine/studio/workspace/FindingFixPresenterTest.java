@@ -42,14 +42,11 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.CommandPaletteTest;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diff.DiffView;
-import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
-import org.assemblyengine.studio.serve.WorkspaceEdit.Range;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
-import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
@@ -59,9 +56,9 @@ import org.assemblyengine.studio.workspace.dock.DockArea;
 import org.assemblyengine.studio.workspace.dock.DockHost;
 import org.assemblyengine.studio.workspace.dock.PaneRegistry;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
-import org.assemblyengine.studio.workspace.editor.FindingFix;
 import org.assemblyengine.studio.workspace.editor.RetainedDeclaration;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.AfterEach;
@@ -99,13 +96,13 @@ class FindingFixPresenterTest {
   @Test
   void filteredFindingsReviewOneFixInAnotherFileAndKeepItUndoable() throws Exception {
     open();
-    var review = onEdt(() -> reviewButton(FindingFixPresenter.REVIEW));
+    var review = onEdt(() -> reviewButton(FindingsTestHooks.REVIEW));
     SwingUtilities.invokeAndWait(() -> {
       BlockedButtons.assertInert(review);
       query().setText("repairs/");
     });
     startReadyReview(() -> {
-      assertNull(view.allFindings().selectedLiveFinding());
+      assertNull(FindingsTestHooks.selectedLiveFinding(view.allFindings()));
       query().setText("no matching finding");
       BlockedButtons.assertInert(review);
       query().setText("repairs/");
@@ -115,8 +112,8 @@ class FindingFixPresenterTest {
       BlockedButtons.assertInert(review);
       sources().setSelectedItem("Live and saved");
       assertTrue(Buttons.acts(review), review::getToolTipText);
-      assertEquals(3, view.allFindings().navigable().size());
-      assertNull(view.allFindings().selectedLiveFinding());
+      assertEquals(3, FindingsTestHooks.navigable(view.allFindings()).size());
+      assertNull(FindingsTestHooks.selectedLiveFinding(view.allFindings()));
       review.doClick(0);
     });
     awaitOffer();
@@ -134,8 +131,8 @@ class FindingFixPresenterTest {
     assertFixPath(SECOND);
     press("go.next-finding");
     assertFixPath(EXCLUDED);
-    BlockedButtons.assertInert(reviewButton(FindingFixPresenter.APPLY));
-    assertTrue(Buttons.acts(reviewButton(FindingFixPresenter.SOURCE)));
+    BlockedButtons.assertInert(reviewButton(FindingsTestHooks.APPLY));
+    assertTrue(Buttons.acts(reviewButton(FindingsTestHooks.SOURCE)));
     assertTrue(textVisible(comparison(), "The engine offers no automatic fix for this finding."));
     press("go.next-finding");
     assertFixPath(FIRST);
@@ -176,13 +173,13 @@ class FindingFixPresenterTest {
     SwingUtilities.invokeAndWait(() -> {
       focus.move(query());
       query().setText(filter);
-      assertEquals(1, view.allFindings().navigable().size());
+      assertEquals(1, FindingsTestHooks.navigable(view.allFindings()).size());
     });
-    startReadyReview(() -> press(FindingFixPresenter.REVIEW));
+    startReadyReview(() -> press(FindingsTestHooks.REVIEW));
     awaitOffer();
     SwingUtilities.invokeAndWait(() -> {
-      assertTrue(comparison().controlsFocusTarget().isFocusOwner());
-      beginHandoff(FindingFixPresenter.APPLY);
+      assertTrue(FindingsTestHooks.controlsFocusTarget(comparison()).isFocusOwner());
+      beginHandoff(FindingsTestHooks.APPLY);
     });
     SwingUtilities.invokeAndWait(() -> finishHandoff(SITE_FILE));
 
@@ -199,7 +196,8 @@ class FindingFixPresenterTest {
   }
 
   private Container emptyFindings() {
-    return (Container) ExtensionUiFixture.named(view.allFindings().surface(), "findingsEmpty");
+    return (Container)
+        ExtensionUiFixture.named(FindingsTestHooks.surface(view.allFindings()), "findingsEmpty");
   }
 
   private void assertEmptyHint(String hint) {
@@ -220,7 +218,7 @@ class FindingFixPresenterTest {
     SwingUtilities.invokeAndWait(() -> {
       focus.move(query());
       query().setText("repairs/");
-      assertNull(view.allFindings().selectedLiveFinding());
+      assertNull(FindingsTestHooks.selectedLiveFinding(view.allFindings()));
       press("go.next-finding");
     });
     awaitWorkingSource(FIRST, FIRST_ELEMENT);
@@ -233,19 +231,19 @@ class FindingFixPresenterTest {
         () -> textVisible(view.view3dPane(), "Unlisted block in west_edge"),
         "the working preview notice");
 
-    startReadyReview(() -> press(FindingFixPresenter.REVIEW));
+    startReadyReview(() -> press(FindingsTestHooks.REVIEW));
     awaitOffer();
     SwingUtilities.invokeAndWait(this::checkComparisonContext);
     ReviewScreenshotTest.shootEveryTheme("fix-review-working-preview-960x640", view, COMPACT);
     SwingUtilities.invokeAndWait(this::assertWrappedTarget);
 
-    SwingUtilities.invokeAndWait(() -> reviewButton(FindingFixPresenter.SOURCE).doClick(0));
+    SwingUtilities.invokeAndWait(() -> reviewButton(FindingsTestHooks.SOURCE).doClick(0));
     awaitWorkingSource(FIRST, FIRST_ELEMENT);
     SwingUtilities.invokeAndWait(() -> assertFalse(view.editorPanel().comparing()));
   }
 
   private void assertConciseBlockFinding() {
-    var drawer = view.allFindings().surface();
+    var drawer = FindingsTestHooks.surface(view.allFindings());
     var title = namedText(drawer, "designMessageText");
     assertEquals("Unlisted block in " + FIRST_ELEMENT, title.getText());
     assertFalse(title.getText().contains("selected registry"));
@@ -253,7 +251,7 @@ class FindingFixPresenterTest {
     assertFalse(details.isSelected());
     details.doClick(0);
     assertEquals(
-        FindingCopy.details(view.allFindings().selectedLiveFinding()),
+        FindingCopy.details(FindingsTestHooks.selectedLiveFinding(view.allFindings())),
         namedText(drawer, "designMessageRaw").getText());
     assertTrue(textVisible(view.editorPanel(), "Use minecraft:stone"));
   }
@@ -290,7 +288,7 @@ class FindingFixPresenterTest {
       query().setText(WEST);
     });
 
-    startReadyReview(() -> press(FindingFixPresenter.REVIEW));
+    startReadyReview(() -> press(FindingsTestHooks.REVIEW));
     awaitOffer();
     SwingUtilities.invokeAndWait(() -> {
       var westDeclaration = RetainedDeclaration.find(engine, WEST, SECOND);
@@ -300,7 +298,7 @@ class FindingFixPresenterTest {
           new Position(
               westDeclaration.element().first(), westDeclaration.element().firstCharacter()));
       assertEquals(source.length(), westDeclaration.element().endCharacter());
-      var diagnostic = view.allFindings().selectedLiveFinding().diagnostic();
+      var diagnostic = FindingsTestHooks.selectedLiveFinding(view.allFindings()).diagnostic();
       var nameStart = source.indexOf(WEST);
       assertEquals(
           new Diagnostic.SourceRange(0, nameStart, nameStart + WEST.length()),
@@ -406,36 +404,12 @@ class FindingFixPresenterTest {
     assertEquals(SECOND.toString(), editor.current().crumb.getText());
   }
 
-  @Test
-  void aFixWithoutAKnownDeclarationShowsItsFullPathAndExactRange() throws Exception {
-    SwingUtilities.invokeAndWait(() -> {
-      StudioTheme.install(Theme.DARK);
-      var diagnostic =
-          new Diagnostic(FIRST.toString(), 2, 4, 7, 1, "AE1001", null, null, "Unexpected text.");
-      var edit =
-          new FindingFix.Snippet(new Range(new Position(2, 4), new Position(2, 7)), "bad", "");
-      var row = new FindingFixReview.Row(diagnostic, "Remove text", List.of(edit), List.of(), null);
-      var comparison = new FindingFixComparison(id -> {});
-      comparison.show(
-          Findings.fromDiagnostic(diagnostic),
-          row,
-          new FindingFixReview.Update(List.of(row), false, null),
-          null,
-          "Preview selection stays on west_edge in " + SECOND + ".",
-          null,
-          null);
-      assertNull(namedText(comparison, "findingFixTarget"));
-      assertEquals(FIRST.toString(), namedText(comparison, "findingFixPath").getText());
-      assertTrue(textVisible(comparison, "Line 3, columns 5 to 7"));
-    });
-  }
-
   private void checkComparisonContext() {
     assertFixPath(SECOND);
     assertFalse(textVisible(comparison(), "Preview selection stays on"));
     var camera = view.view3dPane().camera();
     var sizes = view.dockHost().sizes();
-    var drawer = view.allFindings().surface();
+    var drawer = FindingsTestHooks.surface(view.allFindings());
     focus.move(WorkspaceTestSupport.component(drawer, JToggleButton.class));
     press("go.prev-finding");
     assertEquals(WorkspaceTestSupport.component(drawer, JList.class), focus.getFocusOwner());
@@ -495,7 +469,7 @@ class FindingFixPresenterTest {
     });
     ReviewScreenshotTest.shoot(
         "fix-review-excluded-960x640", Theme.DARK, view, new Dimension(960, 640));
-    SwingUtilities.invokeAndWait(() -> beginHandoff(FindingFixPresenter.SOURCE));
+    SwingUtilities.invokeAndWait(() -> beginHandoff(FindingsTestHooks.SOURCE));
     SwingUtilities.invokeAndWait(() -> finishHandoff(SITE_FILE));
     awaitState(
         () -> EXCLUDED.equals(view.editorPanel().currentFile()), "the excluded finding source");
@@ -503,7 +477,7 @@ class FindingFixPresenterTest {
       assertFalse(view.editorPanel().comparing());
       assertEquals("repairs/", query().getText());
     });
-    startReadyReview(() -> press(FindingFixPresenter.REVIEW));
+    startReadyReview(() -> press(FindingsTestHooks.REVIEW));
     SwingUtilities.invokeAndWait(() -> press("go.prev-finding"));
     awaitOffer();
     SwingUtilities.invokeAndWait(() -> assertFixPath(SECOND));
@@ -517,13 +491,13 @@ class FindingFixPresenterTest {
           EditorTestHooks.diagnosticDelivery(view.editorPanel(), delivery::add);
           return compactFindings();
         });
-    SwingUtilities.invokeAndWait(() -> beginHandoff(FindingFixPresenter.APPLY));
+    SwingUtilities.invokeAndWait(() -> beginHandoff(FindingsTestHooks.APPLY));
     SwingUtilities.invokeAndWait(() -> finishHandoff(EXCLUDED));
     var mount = delivery.poll(10, TimeUnit.SECONDS);
     assertNotNull(mount, "The selected fix opens its target file");
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(filterBounds, compactFindings());
-      assertTrue(Buttons.acts(reviewButton(FindingFixPresenter.CLOSE)));
+      assertTrue(Buttons.acts(reviewButton(FindingsTestHooks.CLOSE)));
       assertTrue(view.statusBar().message().contains("Rechecking"));
     });
     ReviewScreenshotTest.shoot("fix-review-applying-960x640", Theme.DARK, view, COMPACT);
@@ -573,7 +547,7 @@ class FindingFixPresenterTest {
   private void checkAppliedLayout(Rectangle filterBounds) throws Exception {
     awaitState(
         () ->
-            view.allFindings().navigable().stream()
+            FindingsTestHooks.navigable(view.allFindings()).stream()
                 .noneMatch(finding ->
                     SECOND.toString().equals(finding.diagnostic().file())
                         && finding.message().contains("stnoe")),
@@ -581,7 +555,7 @@ class FindingFixPresenterTest {
     awaitState(() -> view.statusBar().message().contains("Fix applied"), "the one fix result");
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(filterBounds, compactFindings());
-      assertFalse(textVisible(view.allFindings().surface(), "Fix applied"));
+      assertFalse(textVisible(FindingsTestHooks.surface(view.allFindings()), "Fix applied"));
     });
     ReviewScreenshotTest.shoot("fix-review-applied-960x640", Theme.DARK, view, COMPACT);
   }
@@ -602,7 +576,7 @@ class FindingFixPresenterTest {
       assertTrue(view.dockHost().isFloating("findings"));
       press("go.prev-finding");
       assertFixPath(EXCLUDED);
-      beginHandoff(FindingFixPresenter.SOURCE);
+      beginHandoff(FindingsTestHooks.SOURCE);
     });
     SwingUtilities.invokeAndWait(() -> finishHandoff(SITE_FILE));
     awaitState(
@@ -636,7 +610,7 @@ class FindingFixPresenterTest {
 
   private Rectangle compactFindings() {
     ReviewScreenshotTest.capture(view, COMPACT, () -> {});
-    var pane = view.allFindings().surface();
+    var pane = FindingsTestHooks.surface(view.allFindings());
     var list = WorkspaceTestSupport.component(pane, JList.class);
     var viewport = (JViewport) list.getParent();
     assertTrue(
@@ -650,7 +624,7 @@ class FindingFixPresenterTest {
   void anExpiredOrSupersededFocusRequestCannotApplyWhenFocusEventuallyArrives() throws Exception {
     open();
     showFirstOffer();
-    SwingUtilities.invokeAndWait(() -> beginHandoff(FindingFixPresenter.APPLY));
+    SwingUtilities.invokeAndWait(() -> beginHandoff(FindingsTestHooks.APPLY));
     awaitState(
         () -> view.statusBar().message().contains("couldn’t focus Findings"),
         "the focus request expires");
@@ -658,7 +632,7 @@ class FindingFixPresenterTest {
     SwingUtilities.invokeAndWait(this::assertFirstFixStillPending);
 
     SwingUtilities.invokeAndWait(() -> {
-      beginHandoff(FindingFixPresenter.APPLY);
+      beginHandoff(FindingsTestHooks.APPLY);
       view.run("view.theme-dark");
       focus.deliver();
     });
@@ -675,7 +649,7 @@ class FindingFixPresenterTest {
   void aDelayedFocusGrantCannotResumeAnAbandonedDecision() throws Exception {
     open();
     showFirstOffer();
-    SwingUtilities.invokeAndWait(() -> beginHandoff(FindingFixPresenter.APPLY));
+    SwingUtilities.invokeAndWait(() -> beginHandoff(FindingsTestHooks.APPLY));
     var grant =
         onEdt(() -> {
           assertTrue(
@@ -690,7 +664,7 @@ class FindingFixPresenterTest {
     SwingUtilities.invokeAndWait(() -> {
       grant.run();
       assertFirstFixStillPending();
-      beginHandoff(FindingFixPresenter.APPLY);
+      beginHandoff(FindingsTestHooks.APPLY);
     });
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(view.editorPanel().comparing());
@@ -705,7 +679,7 @@ class FindingFixPresenterTest {
     SwingUtilities.invokeAndWait(() -> {
       if (query().getText().isEmpty()) query().setText("repairs/");
     });
-    startReadyReview(() -> press(FindingFixPresenter.REVIEW));
+    startReadyReview(() -> press(FindingsTestHooks.REVIEW));
     awaitOffer();
   }
 
@@ -714,7 +688,7 @@ class FindingFixPresenterTest {
     // Ask once, in the event thread turn which observes the same readiness as the real command.
     awaitState(
         () -> {
-          if (view.unavailableReason(FindingFixPresenter.REVIEW) != null) return false;
+          if (view.unavailableReason(FindingsTestHooks.REVIEW) != null) return false;
           start.run();
           assertTrue(view.editorPanel().comparing(), view.statusBar()::message);
           return true;
@@ -756,15 +730,15 @@ class FindingFixPresenterTest {
     open();
     SwingUtilities.invokeAndWait(() -> query().setText("repairs/"));
     checkComparisonOwnership();
-    startReadyReview(() -> press(FindingFixPresenter.REVIEW));
+    startReadyReview(() -> press(FindingsTestHooks.REVIEW));
     awaitOffer();
     SwingUtilities.invokeAndWait(
         () -> view.editorPanel().selectedEditor().area().append("\n// Unsaved note\n"));
-    awaitState(() -> !Buttons.acts(reviewButton(FindingFixPresenter.APPLY)), "the expired offer");
+    awaitState(() -> !Buttons.acts(reviewButton(FindingsTestHooks.APPLY)), "the expired offer");
     SwingUtilities.invokeAndWait(() -> {
-      view.run(FindingFixPresenter.APPLY);
+      view.run(FindingsTestHooks.APPLY);
       assertFalse(view.editorPanel().dirtyFiles().contains(FIRST));
-      view.run(FindingFixPresenter.CLOSE);
+      view.run(FindingsTestHooks.CLOSE);
       assertFalse(view.editorPanel().comparing());
       assertEquals(SITE_FILE, view.editorPanel().currentFile());
       assertEquals("repairs/", query().getText());
@@ -774,25 +748,25 @@ class FindingFixPresenterTest {
   private void checkComparisonOwnership() throws Exception {
     awaitState(
         () -> {
-          if (view.unavailableReason(FindingFixPresenter.REVIEW) != null) return false;
+          if (view.unavailableReason(FindingsTestHooks.REVIEW) != null) return false;
           var editor = view.editorPanel();
           var other = new DiffView("other.ae", "before", "after");
           editor.reviewDiff(other);
           assertEquals(
               "Pause the open comparison to review fixes.",
-              view.unavailableReason(FindingFixPresenter.REVIEW));
-          view.run(FindingFixPresenter.REVIEW);
+              view.unavailableReason(FindingsTestHooks.REVIEW));
+          view.run(FindingsTestHooks.REVIEW);
           assertEquals(1, other.changeCount());
           assertTrue(SwingUtilities.isDescendingFrom(other, editor));
           editor.reviewDiff(null);
-          view.run(FindingFixPresenter.REVIEW);
+          view.run(FindingsTestHooks.REVIEW);
           assertTrue(editor.comparing());
           editor.reviewDiff(null);
           assertTrue(editor.comparing());
           editor.reviewDiff(other);
           assertTrue(SwingUtilities.isDescendingFrom(other, editor));
-          assertNotNull(view.unavailableReason(FindingFixPresenter.APPLY));
-          assertNotNull(view.unavailableReason(FindingFixPresenter.CLOSE));
+          assertNotNull(view.unavailableReason(FindingsTestHooks.APPLY));
+          assertNotNull(view.unavailableReason(FindingsTestHooks.CLOSE));
           editor.reviewDiff(null);
           return true;
         },
@@ -823,7 +797,7 @@ class FindingFixPresenterTest {
     });
     awaitState(
         () ->
-            view.allFindings().live().stream()
+            FindingsTestHooks.live(view.allFindings()).stream()
                 .anyMatch(f ->
                     f.diagnostic().file().equals(SECOND.toString())
                         && !f.diagnostic().fixTitle().isBlank()),
@@ -851,7 +825,7 @@ class FindingFixPresenterTest {
   private void awaitOffer() throws Exception {
     awaitState(
         () -> {
-          var apply = findButton(view, FindingFixPresenter.APPLY);
+          var apply = findButton(view, FindingsTestHooks.APPLY);
           return apply != null && Buttons.acts(apply);
         },
         "the proposed edit",
@@ -859,19 +833,21 @@ class FindingFixPresenterTest {
   }
 
   private JTextField query() {
-    return WorkspaceTestSupport.component(view.allFindings().surface(), JTextField.class);
+    return WorkspaceTestSupport.component(
+        FindingsTestHooks.surface(view.allFindings()), JTextField.class);
   }
 
   private JComboBox<?> sources() {
-    return WorkspaceTestSupport.component(view.allFindings().surface(), JComboBox.class);
+    return WorkspaceTestSupport.component(
+        FindingsTestHooks.surface(view.allFindings()), JComboBox.class);
   }
 
   private void assertFixPath(Path path) {
     assertTrue(textVisible(comparison(), path.toString()), () -> "Missing comparison for " + path);
   }
 
-  private FindingFixComparison comparison() {
-    return WorkspaceTestSupport.component(view.editorPanel(), FindingFixComparison.class);
+  private JComponent comparison() {
+    return WorkspaceTestSupport.component(view.editorPanel(), FindingsTestHooks.COMPARISON);
   }
 
   private void press(String id) {

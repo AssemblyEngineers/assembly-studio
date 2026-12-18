@@ -38,6 +38,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -190,7 +191,7 @@ class WorkspaceCommandSitesTest {
   }
 
   private static JButton findingButton(WorkspaceView window) {
-    return findingButton(window.allFindings().surface());
+    return findingButton(FindingsTestHooks.surface(window.allFindings()));
   }
 
   private static JButton findingButton(Component component) {

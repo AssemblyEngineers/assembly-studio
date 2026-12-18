@@ -35,6 +35,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Popover;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.EditorSearch;
+import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -157,7 +158,9 @@ class SiteTextWorkspaceTest {
       var original = Files.readString(fixture.site().resolve(SITE));
       SwingUtilities.invokeAndWait(() -> replaceBoundsWithUnexpectedToken(view, original));
       awaitState(
-          () -> view.allFindings().live().stream().anyMatch(SiteTextWorkspaceTest::unexpectedAt),
+          () ->
+              FindingsTestHooks.live(view.allFindings()).stream()
+                  .anyMatch(SiteTextWorkspaceTest::unexpectedAt),
           "the engine finding Unexpected @ on site.ae",
           15);
       SwingUtilities.invokeAndWait(() -> {
@@ -193,12 +196,12 @@ class SiteTextWorkspaceTest {
   private static void openUnexpectedTokenFinding(WorkspaceView view) {
     var findings = view.allFindings();
     var problem =
-        findings.live().stream()
+        FindingsTestHooks.live(findings).stream()
             .filter(SiteTextWorkspaceTest::unexpectedAt)
             .findFirst()
             .orElseThrow();
     assertTrue(findings.select(problem));
-    var goToSource = findButton(findings.surface(), "Go to source");
+    var goToSource = findButton(FindingsTestHooks.surface(findings), "Go to source");
     assertNotNull(goToSource);
     goToSource.doClick(0);
   }

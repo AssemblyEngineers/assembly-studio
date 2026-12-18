@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.findings;
 
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
@@ -71,7 +71,7 @@ import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 
 /** The source picker changes the list, never what counts as a current diagnostic. */
-final class AllFindings {
+public final class AllFindings {
   /// Rows the list shows before it scrolls, so a long list leaves room for the selected detail.
   private static final int MAX_ROWS = 6;
 
@@ -185,7 +185,7 @@ final class AllFindings {
   private JComponent docBody;
   private final JComponent heading = Ui.heading("Findings");
 
-  AllFindings(
+  public AllFindings(
       DemoSite site,
       LocalCommandRuns runs,
       Consumer<Finding> open,
@@ -328,7 +328,7 @@ final class AllFindings {
 
   /// Moves the findings out of the popover into a drawer tab, which `reveal` opens and focuses. The
   /// drawer is wide and short, so the selected finding's detail sits beside the list, not under it.
-  JComponent pane(Runnable reveal) {
+  public JComponent pane(Runnable reveal) {
     if (docked != null) return docked;
     this.reveal = reveal;
     popover.dismiss();
@@ -382,7 +382,7 @@ final class AllFindings {
     return docked != null;
   }
 
-  void present(Function<Finding, DesignMessage> presenter) {
+  public void present(Function<Finding, DesignMessage> presenter) {
     this.present = presenter;
   }
 
@@ -396,7 +396,7 @@ final class AllFindings {
     }
   }
 
-  void refresh() {
+  public void refresh() {
     var all = new ArrayList<Row>();
     live = Findings.of(site, Findings.Source.LIVE);
     for (var f : live) all.add(new Row(f, "Live", null));
@@ -440,20 +440,20 @@ final class AllFindings {
   }
 
   /// The findings the list holds, before its filter, as [#onShown] last reported them.
-  List<Finding> listed() {
+  public List<Finding> listed() {
     return rows.stream().map(Row::finding).toList();
   }
 
-  void onShown(Consumer<List<Finding>> callback) {
+  public void onShown(Consumer<List<Finding>> callback) {
     shown = callback;
     callback.accept(rows.stream().map(Row::finding).toList());
   }
 
-  void onFindingSelected(Consumer<Finding> callback) {
+  public void onFindingSelected(Consumer<Finding> callback) {
     selection = callback;
   }
 
-  void onShowInView(Consumer<Finding> callback) {
+  public void onShowInView(Consumer<Finding> callback) {
     showInView = callback;
   }
 
@@ -611,7 +611,7 @@ final class AllFindings {
   }
 
   /// What the filter is, for the empty-state message, or empty with no filter.
-  String filterText() {
+  public String filterText() {
     return query.getText().strip();
   }
 
@@ -828,7 +828,7 @@ final class AllFindings {
         kind, FindingCopy.title(finding), FindingCopy.details(finding), action);
   }
 
-  boolean select(Finding finding) {
+  public boolean select(Finding finding) {
     for (var r : rows)
       if (r.finding().equals(finding)) {
         boolean alreadySelected = Objects.equals(list.getSelectedValue(), r);
@@ -845,7 +845,7 @@ final class AllFindings {
     if (!comparingFixes.getAsBoolean()) selection.accept(finding);
   }
 
-  Finding selectedFinding() {
+  public Finding selectedFinding() {
     return selected;
   }
 
@@ -861,7 +861,7 @@ final class AllFindings {
         .toList();
   }
 
-  boolean canNavigateFinding() {
+  public boolean canNavigateFinding() {
     return !navigable().isEmpty();
   }
 
@@ -902,7 +902,7 @@ final class AllFindings {
     return true;
   }
 
-  void show(JComponent status) {
+  public void show(JComponent status) {
     if (docked != null) {
       refresh();
       reveal.run();
@@ -928,7 +928,7 @@ final class AllFindings {
     return null;
   }
 
-  void showEarlier(LocalCommandRuns.Entry entry, JComponent anchor) {
+  public void showEarlier(LocalCommandRuns.Entry entry, JComponent anchor) {
     filter.setSelectedIndex(0);
     show(anchor);
     for (var row : rows)
@@ -943,7 +943,7 @@ final class AllFindings {
     return docked != null ? docked : popover;
   }
 
-  void close() {
+  public void close() {
     popover.dismiss();
   }
 }

@@ -65,6 +65,7 @@ import org.assemblyengine.studio.ui.kit.DescribedMenu;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.dock.DockingHost;
 import org.assemblyengine.studio.workspace.dock.WorkspaceFit;
+import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
@@ -492,7 +493,7 @@ class NeedsSolveScreenshotTest {
     assertTrue(engine.diagnostics().stream().allMatch(d -> SolveStanding.of(d).needed()));
     SwingUtilities.invokeAndWait(() -> {
       view.view3dPane().sliceView().setLayerY(-60);
-      var finding = view.allFindings().live().getFirst();
+      var finding = FindingsTestHooks.live(view.allFindings()).getFirst();
       assertEquals("Changed since the last solve", FindingCopy.title(finding));
       assertTrue(FindingCopy.details(finding).startsWith("AE3005\n"));
       MenuBars.dispatch(view, "plan.again");

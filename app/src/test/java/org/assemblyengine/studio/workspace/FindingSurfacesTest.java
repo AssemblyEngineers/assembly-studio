@@ -52,6 +52,8 @@ import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.command.PlanHistory;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.findings.FindingCount;
+import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
@@ -224,7 +226,7 @@ class FindingSurfacesTest {
       var marker = assertInstanceOf(JLabel.class, source.getAccessibleChild(0));
       // The line beside the source is plain text, so the catalog's backticks are left out.
       assertEquals(FindingCopy.plain(headline), marker.getText(), "editor problem line");
-      var problems = view.allFindings().surface();
+      var problems = FindingsTestHooks.surface(view.allFindings());
       var list = problemList(problems);
       assertEquals(listTitle + ", " + location, firstProblemLabel(list), "Problems list");
       list.setSelectedIndex(0);
@@ -527,7 +529,9 @@ class FindingSurfacesTest {
       assertNull(named(surface.problems(), "designMessage"), "no finding in the Inspector");
       assertNull(named(surface.preview(), "designMessage"), "no notice in the preview");
       assertNull(FindingCount.item(surface.language.server, null), "the status bar counts nothing");
-      assertTrue(surface.view.allFindings().live().isEmpty(), "the findings list stays empty");
+      assertTrue(
+          FindingsTestHooks.live(surface.view.allFindings()).isEmpty(),
+          "the findings list stays empty");
       surface.captureInspector(
           "finding-quiet-outcome", theme, named(surface.inspector(), "inspectorStateNote"));
 

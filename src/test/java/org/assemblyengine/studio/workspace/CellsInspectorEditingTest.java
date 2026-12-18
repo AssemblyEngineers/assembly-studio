@@ -46,6 +46,7 @@ import org.assemblyengine.studio.lsp.LanguageContext.Change;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -201,7 +202,8 @@ class CellsInspectorEditingTest {
     var filter =
         onEdt(() -> {
           find(view, JButton.class, "view.findings").doClick(0);
-          return find(view.allFindings().surface(), JTextField.class, "findingsQuery");
+          return find(
+              FindingsTestHooks.surface(view.allFindings()), JTextField.class, "findingsQuery");
         });
     await("empty Findings filter focus", () -> filter.isFocusOwner() && filter.getText().isEmpty());
     var search = openNativeBlockPicker(surface, window);

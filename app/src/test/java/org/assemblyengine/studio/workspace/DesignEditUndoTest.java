@@ -32,7 +32,7 @@ import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-class DesignEditUndoTest {
+public class DesignEditUndoTest {
   @TempDir Path root;
 
   @Test
@@ -88,7 +88,7 @@ class DesignEditUndoTest {
     }
   }
 
-  static void awaitIdle(SessionOperations operations) throws Exception {
+  public static void awaitIdle(SessionOperations operations) throws Exception {
     var idle = new CompletableFuture<Void>();
     SwingUtilities.invokeAndWait(() -> operations.whenIdle(() -> idle.complete(null)));
     idle.get(5, TimeUnit.SECONDS);

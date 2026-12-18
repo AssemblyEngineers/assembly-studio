@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.findings;
 
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
@@ -6,11 +6,11 @@ import org.assemblyengine.studio.findings.Findings.Finding;
 /// How the findings list and the finding detail color and mark a finding by its severity.
 ///
 /// Keeps the list and detail presentation consistent without assigning a missing severity.
-final class SeverityStyle {
+public final class SeverityStyle {
   private SeverityStyle() {}
 
   /// The color token of the finding's severity text and icon.
-  static String textToken(Finding finding) {
+  public static String textToken(Finding finding) {
     return switch (finding.severity()) {
       case Findings.ERROR -> "danger-text";
       case Findings.WARNING -> "warning-text";
@@ -21,7 +21,7 @@ final class SeverityStyle {
   }
 
   /// The name of the icon that marks the finding's severity.
-  static String iconName(Finding finding) {
+  public static String iconName(Finding finding) {
     return switch (finding.severity()) {
       case Findings.ERROR -> "error";
       case Findings.WARNING -> "warning";

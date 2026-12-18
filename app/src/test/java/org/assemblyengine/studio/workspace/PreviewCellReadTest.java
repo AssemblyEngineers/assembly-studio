@@ -30,6 +30,7 @@ import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.assemblyengine.studio.workspace.preview.PreviewData;
 import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.junit.jupiter.api.Test;
@@ -213,7 +214,7 @@ class PreviewCellReadTest {
 
   private static void showFirstFinding(WorkspaceView view) {
     var findings = view.allFindings();
-    assertTrue(findings.select(findings.live().getFirst()));
+    assertTrue(findings.select(FindingsTestHooks.live(findings).getFirst()));
     view.run("scene.show-finding");
   }
 

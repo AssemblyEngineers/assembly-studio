@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.findings;
 
 import javax.swing.JLabel;
 import org.assemblyengine.studio.lsp.DesignState;
@@ -7,7 +7,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Ui;
 
-final class FindingCount {
+public final class FindingCount {
   private FindingCount() {}
 
   static String words(int count, String severity) {
@@ -17,7 +17,7 @@ final class FindingCount {
     return count + " " + noun + (count == 1 ? "" : "s");
   }
 
-  static JLabel item(LanguageServer lsp, Runnable open) {
+  public static JLabel item(LanguageServer lsp, Runnable open) {
     if (lsp.state() != LanguageServer.State.READY && lsp.state() != LanguageServer.State.PAUSED)
       return null;
     var facts = DesignState.site(lsp, false);

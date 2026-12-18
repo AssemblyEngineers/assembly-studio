@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.findings;
 
 import java.awt.Component;
 import java.awt.KeyboardFocusManager;
@@ -29,7 +29,7 @@ import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Findings owns selection and filtering. This presenter holds the editor comparison and the
 /// published row objects for one invocation. FindingFixReview owns every request and decision.
-final class FindingFixPresenter implements AutoCloseable {
+public final class FindingFixPresenter implements AutoCloseable {
   static final String REVIEW = "finding.review-fixes";
   static final String APPLY = "finding.apply-reviewed-fix";
   static final String SOURCE = "finding.open-reviewed-source";
@@ -51,7 +51,7 @@ final class FindingFixPresenter implements AutoCloseable {
   private final Timer focusWait = new Timer(FOCUS_WAIT_MILLIS, event -> focusTimedOut());
   private Session session;
 
-  FindingFixPresenter(
+  public FindingFixPresenter(
       DemoSite site,
       AllFindings findings,
       EditorPanel editor,
@@ -78,7 +78,7 @@ final class FindingFixPresenter implements AutoCloseable {
         });
   }
 
-  void bind(CommandBindings commands) {
+  public void bind(CommandBindings commands) {
     commands.bind(REVIEW, this::start, this::startReason);
     commands.bind(APPLY, this::apply, this::applyReason);
     commands.bind(SOURCE, this::openSource, this::sourceReason);
@@ -183,11 +183,11 @@ final class FindingFixPresenter implements AutoCloseable {
     refreshControls();
   }
 
-  void commandStarted() {
+  public void commandStarted() {
     retireHandoff();
   }
 
-  void placementChanged() {
+  public void placementChanged() {
     if (session != null && !placementCurrent()) end(null);
     if (session != null
         && session.handoff != null
@@ -195,7 +195,7 @@ final class FindingFixPresenter implements AutoCloseable {
     refreshControls();
   }
 
-  void focusChanged(Component focus) {
+  public void focusChanged(Component focus) {
     var current = session;
     if (current == null) return;
     var handoff = current.handoff;
@@ -421,7 +421,7 @@ final class FindingFixPresenter implements AutoCloseable {
     if (focused && !reviewSelected()) editor.focusText();
   }
 
-  void navigate(int direction, Finding current) {
+  public void navigate(int direction, Finding current) {
     if (comparingFixes()) {
       findings.step(direction, findings.selectedLiveFinding());
       return;

@@ -27,6 +27,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -76,7 +77,7 @@ class ComparisonSourceReturnTest {
         assertEquals(MESSAGE, view.statusBar().message());
         assertTrue(find(view, "editorSearch").isVisible());
         assertEquals("Original", searchQuery(view).getText());
-        assertTrue(view.allFindings().surface().isVisible());
+        assertTrue(FindingsTestHooks.surface(view.allFindings()).isVisible());
       });
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);

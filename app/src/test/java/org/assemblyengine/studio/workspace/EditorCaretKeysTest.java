@@ -23,6 +23,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.assemblyengine.studio.workspace.inspector.DesignMessage;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
@@ -55,19 +56,19 @@ class EditorCaretKeysTest {
         layout(view);
         view.run("go.next-finding");
         layout(view);
-        var card = find(view, FindingCard.class);
+        var card = find(view, FindingsTestHooks.CARD);
         assertNotNull(card, "Next finding opens the demo site's first finding");
         var area = (RSyntaxTextArea) card.getParent();
 
         assertCaretKeysMove(area);
 
         press(area, KeyEvent.VK_ESCAPE, 0);
-        assertNull(find(view, FindingCard.class), "Escape in the editor closes the finding");
+        assertNull(find(view, FindingsTestHooks.CARD), "Escape in the editor closes the finding");
         assertCaretKeysMove(area);
         assertTextKeysType(area);
 
         press(area, KeyEvent.VK_F8, 0);
-        var next = find(view, FindingCard.class);
+        var next = find(view, FindingsTestHooks.CARD);
         assertNotNull(next, "Next finding still runs from the editor");
         assertNotSame(card, next);
         return null;
@@ -110,14 +111,14 @@ class EditorCaretKeysTest {
 
         var finding = Findings.of(demo, Findings.Source.LIVE).getFirst();
         var card =
-            new FindingCard(
+            FindingsTestHooks.card(
                 new DesignMessage(
                     DesignMessage.Kind.FINDING,
                     FindingCopy.title(finding),
                     FindingCopy.details(finding),
                     null),
-                () -> view.run("finding.close"));
-        card.bindFindingKeys(view::run);
+                () -> view.run("finding.close"),
+                view::run);
         editor.showCard(2, card, false);
         layout(view);
         assertTrue(editor.cardOpen());

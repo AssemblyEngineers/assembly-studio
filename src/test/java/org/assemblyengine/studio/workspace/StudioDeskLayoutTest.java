@@ -58,6 +58,7 @@ import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.dock.DockActions;
 import org.assemblyengine.studio.workspace.dock.PaneLayout;
+import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -268,9 +269,9 @@ class StudioDeskLayoutTest {
         resize(owner, 1440, 900);
         var findings = owner.allFindings();
         owner.dockHost().focusPane("findings");
-        assertEquals(findings.listFocusTarget(), focus.granted);
+        assertEquals(FindingsTestHooks.listFocusTarget(findings), focus.granted);
         // The person moves to the filter, looks at Run, then chooses Findings again.
-        var control = comboIn(findings.surface());
+        var control = comboIn(FindingsTestHooks.surface(findings));
         for (var listener : control.getFocusListeners())
           listener.focusGained(new FocusEvent(control, FocusEvent.FOCUS_GAINED));
         owner.dockHost().focusPane("run");
@@ -406,8 +407,9 @@ class StudioDeskLayoutTest {
     openProfile(theme);
     SwingUtilities.invokeAndWait(() -> {
       owner.run("view.findings");
-      assertEquals(List.of("2 errors", "1 warning"), owner.allFindings().countChips());
-      var pane = owner.allFindings().surface();
+      assertEquals(
+          List.of("2 errors", "1 warning"), FindingsTestHooks.countChips(owner.allFindings()));
+      var pane = FindingsTestHooks.surface(owner.allFindings());
       find(pane, JList.class, null).setSelectedIndex(0);
       for (var width : List.of(960, 1024)) {
         resize(owner, width, width == 960 ? 640 : 680);
@@ -504,7 +506,7 @@ class StudioDeskLayoutTest {
     assertTrue(copy.isFocusable());
     assertEquals("Copy details", copy.getAccessibleContext().getAccessibleName());
     assertTrue(viewport.getViewRect().contains(boundsIn(copy, viewport.getView())));
-    var row = (AllFindings.Row) find(pane, JList.class, null).getSelectedValue();
+    var row = FindingsTestHooks.row(find(pane, JList.class, null).getSelectedValue());
     var raw = find(pane, JTextComponent.class, "designMessageRaw");
     assertEquals(FindingCopy.details(row.finding()), raw.getText());
     for (var listener : details.getFocusListeners())

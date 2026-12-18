@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.findings;
 
 import java.awt.Rectangle;
 import java.util.HashMap;
@@ -19,7 +19,7 @@ import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 /// At most one card is open. It belongs to one finding in one editor at one line, and it closes
 /// when the editor changes, the finding moves to another line, or the engine stops reporting it.
 /// Its Apply fix button acts only while the card still shows the finding it was made for.
-final class InlineFindings {
+public final class InlineFindings {
   private final EditorPanel editor;
   private final LanguageServer lsp;
   private final AllFindings findings;
@@ -34,7 +34,7 @@ final class InlineFindings {
 
   /// @param run runs a window action, as a key or button in the card would
   /// @param open opens a finding from its mark
-  InlineFindings(
+  public InlineFindings(
       EditorPanel editor,
       LanguageServer lsp,
       AllFindings findings,
@@ -50,13 +50,13 @@ final class InlineFindings {
   }
 
   /// The finding whose card is open, or null.
-  Findings.Finding finding() {
+  public Findings.Finding finding() {
     return finding;
   }
 
   /// Closes a card that no longer matches the selected editor or the engine's findings, and
   /// refreshes the marks in the selected editor.
-  void sync() {
+  public void sync() {
     var active = editor.selectedEditor();
     var text = active == null ? null : repairText(active);
     if (shownIn != null && (shownIn != active || !current(text))) {
@@ -88,15 +88,15 @@ final class InlineFindings {
     return opened;
   }
 
-  void close() {
+  public void close() {
     shownIn.closeCard();
   }
 
-  String closeReason() {
+  public String closeReason() {
     return shownIn == null || finding == null || !shownIn.cardOpen() ? "No finding is open." : null;
   }
 
-  String fixReason() {
+  public String fixReason() {
     var reason = closeReason();
     if (reason != null) return reason;
     if (finding.diagnostic().fixTitle().isBlank()) return "This finding has no fix.";
@@ -104,7 +104,7 @@ final class InlineFindings {
     return editor.isBusy() ? "Wait for the current file operation." : null;
   }
 
-  void fix() {
+  public void fix() {
     editor.applyFindingFix(finding.diagnostic());
   }
 

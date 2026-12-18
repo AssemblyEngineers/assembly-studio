@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.findings;
 
 import static org.assemblyengine.studio.WorkspaceTestSupport.component;
 import static org.junit.jupiter.api.Assertions.assertEquals;

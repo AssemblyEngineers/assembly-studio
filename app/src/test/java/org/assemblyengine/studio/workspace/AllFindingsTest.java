@@ -5,7 +5,6 @@ import static org.assemblyengine.studio.workspace.command.CommandRunTestSignals.
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -50,6 +49,9 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.findings.AllFindings;
+import org.assemblyengine.studio.workspace.findings.FindingCount;
+import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
@@ -164,9 +166,9 @@ class AllFindingsTest {
         verifySavedRenderPopover(site, workspace, runs, earlier, theme);
         assertEquals("2 errors", FindingCount.item(site.lsp(), null).getText());
         workspace.run("finding.close");
-        assertNull(find(workspace, FindingCard.class));
+        assertNull(find(workspace, FindingsTestHooks.CARD));
         workspace.run("go.prev-finding");
-        assertNotNull(find(workspace, FindingCard.class));
+        assertNotNull(find(workspace, FindingsTestHooks.CARD));
         return null;
       });
     } finally {
@@ -212,10 +214,10 @@ class AllFindingsTest {
       throws Exception {
     workspace.setSize(1440, 900);
     layout(workspace);
-    assertNull(find(workspace, FindingCard.class), "Findings arrive without a card");
+    assertNull(find(workspace, FindingsTestHooks.CARD), "Findings arrive without a card");
     workspace.run("go.next-finding");
     layout(workspace);
-    var card = find(workspace, FindingCard.class);
+    var card = find(workspace, FindingsTestHooks.CARD);
     assertNotNull(card);
     assertTrue(card.getWidth() > 0);
     assertTrue(card.isFocusable());
@@ -249,7 +251,7 @@ class AllFindingsTest {
     var next = card.getInputMap().get(shortcut);
     assertEquals("go.next-finding", next);
     card.getActionMap().get(next).actionPerformed(null);
-    assertNotSame(card, find(workspace, FindingCard.class));
+    assertNotSame(card, find(workspace, FindingsTestHooks.CARD));
   }
 
   private static void verifySavedRenderPopover(
@@ -262,7 +264,7 @@ class AllFindingsTest {
     var recording = new AtomicReference<LocalCommandRuns.Entry>();
     var all = new AllFindings(site, runs, f -> {}, recording::set);
     try {
-      var surface = all.surface();
+      var surface = FindingsTestHooks.surface(all);
       JList<?> list = find(surface, JList.class);
       assertNotNull(list);
       var filter = find(surface, JComboBox.class);
@@ -272,7 +274,8 @@ class AllFindingsTest {
       assertEquals(site.lsp().diagnostics().size(), list.getModel().getSize());
       filter.setSelectedItem("Live and saved");
       all.showEarlier(earlier, workspace);
-      var row = assertInstanceOf(AllFindings.Row.class, list.getSelectedValue());
+      assertTrue(FindingsTestHooks.isRow(list.getSelectedValue()));
+      var row = FindingsTestHooks.row(list.getSelectedValue());
       assertSame(earlier, row.run());
       assertEquals("Earlier render", row.source());
       surface.setSize(surface.getPreferredSize());
@@ -293,10 +296,10 @@ class AllFindingsTest {
     var liveRow =
         IntStream.range(0, list.getModel().getSize())
             .mapToObj(i -> list.getModel().getElementAt(i))
-            .filter(row -> row instanceof AllFindings.Row finding && finding.live())
+            .filter(row -> FindingsTestHooks.isRow(row) && FindingsTestHooks.row(row).live())
             .findFirst()
             .orElseThrow();
-    var row = (AllFindings.Row) liveRow;
+    var row = FindingsTestHooks.row(liveRow);
     var rendered =
         list.getCellRenderer().getListCellRendererComponent(list, liveRow, 0, false, false);
     var location =
@@ -343,10 +346,10 @@ class AllFindingsTest {
   @Test
   void findingsCountToggleClosesOnlyAnOpenPopover() {
     var dismissed = new AtomicBoolean();
-    assertTrue(AllFindings.dismissIfOpen(true, () -> dismissed.set(true)));
+    assertTrue(FindingsTestHooks.dismissIfOpen(true, () -> dismissed.set(true)));
     assertTrue(dismissed.get());
     dismissed.set(false);
-    assertFalse(AllFindings.dismissIfOpen(false, () -> dismissed.set(true)));
+    assertFalse(FindingsTestHooks.dismissIfOpen(false, () -> dismissed.set(true)));
     assertFalse(dismissed.get());
   }
 
@@ -358,7 +361,7 @@ class AllFindingsTest {
       var other = theme == Theme.DARK ? Theme.LIGHT : Theme.DARK;
       StudioTheme.install(other);
       var findings = new AllFindings(site, new LocalCommandRuns(), f -> {}, r -> {});
-      var surface = findings.surface();
+      var surface = FindingsTestHooks.surface(findings);
       StudioTheme.switchTo(theme);
       surface.addNotify();
       try {

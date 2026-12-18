@@ -45,8 +45,10 @@ class InterfaceGuardTest {
   private static final Map<String, List<String>> PANE_PRIMITIVES =
       Map.ofEntries(
           Map.entry("workspace/SiteTree.java", List.of("PaneContent", "ListRows")),
-          Map.entry("workspace/AllFindings.java", List.of("Popover", "ListRows", "Buttons")),
-          Map.entry("workspace/FindingCard.java", List.of("DesignMessagePanel", "Buttons")),
+          Map.entry(
+              "workspace/findings/AllFindings.java", List.of("Popover", "ListRows", "Buttons")),
+          Map.entry(
+              "workspace/findings/FindingCard.java", List.of("DesignMessagePanel", "Buttons")),
           Map.entry("workspace/inspector/DesignMessagePanel.java", List.of("Prose", "Buttons")),
           Map.entry(
               "workspace/run/RunPane.java",

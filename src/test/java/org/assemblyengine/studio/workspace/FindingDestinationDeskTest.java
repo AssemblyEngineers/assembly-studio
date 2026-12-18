@@ -55,6 +55,7 @@ import org.assemblyengine.studio.workspace.dock.DockHost;
 import org.assemblyengine.studio.workspace.dock.PaneLayout;
 import org.assemblyengine.studio.workspace.dock.PaneRegistry;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.assemblyengine.studio.workspace.preview.PreviewData;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -141,7 +142,7 @@ class FindingDestinationDeskTest {
       area.replaceSelection("\n// Unsaved work\n");
       var workingText = area.getText();
       click(view, "view.findings");
-      var drawer = view.allFindings().surface();
+      var drawer = FindingsTestHooks.surface(view.allFindings());
       find(drawer, JList.class, list -> true).setSelectedIndex(0);
       assertTrue(dock.isOpen("view3d"));
       assertEquals(sizes, dock.sizes());
@@ -256,7 +257,7 @@ class FindingDestinationDeskTest {
       var sizes = dock.sizes();
       resize(960, 400);
       assertTrue(dock.bottomExpanded());
-      var list = find(view.allFindings().surface(), JList.class, item -> true);
+      var list = find(FindingsTestHooks.surface(view.allFindings()), JList.class, item -> true);
       assertNotNull(list);
       list.setSelectedIndex(0);
       focus.grant(list);
@@ -270,7 +271,7 @@ class FindingDestinationDeskTest {
       assertNull(dock.selectedDrawerPane());
       assertEquals("plots/east.ae:7", view.caretPlace());
       assertEquals(6, view.editorPanel().caretColumn());
-      var card = assertInstanceOf(FindingCard.class, focus.getFocusOwner());
+      var card = assertInstanceOf(FindingsTestHooks.CARD, focus.getFocusOwner());
       assertTrue(SwingUtilities.isDescendingFrom(card, sourceArea()));
       assertEquals(sizes, dock.sizes());
     });
@@ -287,11 +288,11 @@ class FindingDestinationDeskTest {
       selectYardFinding();
       assertFalse(yardIsOpen());
       EditorTestHooks.diagnosticDelivery(view.editorPanel(), replies::add);
-      click(view.allFindings().surface(), SOURCE);
+      click(FindingsTestHooks.surface(view.allFindings()), SOURCE);
     });
     var oldReply = nextReply(replies);
     SwingUtilities.invokeAndWait(() -> {
-      var list = find(view.allFindings().surface(), JList.class, item -> true);
+      var list = find(FindingsTestHooks.surface(view.allFindings()), JList.class, item -> true);
       assertNotNull(list);
       list.setSelectedIndex(0);
       focus.grant(list);
@@ -302,7 +303,7 @@ class FindingDestinationDeskTest {
       assertTrue(view.dockHost().isOpen("view3d"));
       assertSame(list, focus.getFocusOwner());
 
-      click(view.allFindings().surface(), SOURCE);
+      click(FindingsTestHooks.surface(view.allFindings()), SOURCE);
       assertSourceVisible();
     });
   }
@@ -571,9 +572,9 @@ class FindingDestinationDeskTest {
     assertFalse(view.dockHost().isOpen("review"));
     assertFalse(view.proposals().pane().isShowing());
     assertEquals("findings", view.dockHost().selectedDrawerPane());
-    assertTrue(view.allFindings().surface().isVisible());
+    assertTrue(FindingsTestHooks.surface(view.allFindings()).isVisible());
     assertFalse(view.editorPanel().comparing());
-    return PaletteSelection.open(view, view.allFindings().surface());
+    return PaletteSelection.open(view, FindingsTestHooks.surface(view.allFindings()));
   }
 
   private void chooseResumeComparison(QuickPicker<StudioAction> picker) {
@@ -629,7 +630,7 @@ class FindingDestinationDeskTest {
       view.run("file.close-tab");
       view.run("view.findings");
       layout(view);
-      var list = find(view.allFindings().surface(), JList.class, item -> true);
+      var list = find(FindingsTestHooks.surface(view.allFindings()), JList.class, item -> true);
       assertNotNull(list);
       list.setSelectedIndex(0);
       focus.grant(list);
@@ -652,7 +653,7 @@ class FindingDestinationDeskTest {
       layout(view);
       assertEquals("plots/east.ae:7", view.caretPlace());
       assertEquals(6, view.editorPanel().caretColumn());
-      assertInstanceOf(FindingCard.class, focus.getFocusOwner());
+      assertInstanceOf(FindingsTestHooks.CARD, focus.getFocusOwner());
       assertEquals("findings", view.dockHost().selectedDrawerPane());
       assertFalse(view.editorPanel().opening());
     });
@@ -670,7 +671,7 @@ class FindingDestinationDeskTest {
       click(view, "view.findings");
       selectYardFinding();
       EditorTestHooks.diagnosticDelivery(view.editorPanel(), replies::add);
-      click(view.allFindings().surface(), SOURCE);
+      click(FindingsTestHooks.surface(view.allFindings()), SOURCE);
     });
     var reply = nextReply(replies);
     SwingUtilities.invokeAndWait(() -> {
@@ -693,7 +694,7 @@ class FindingDestinationDeskTest {
 
   private void selectYardFinding() {
     var yard =
-        view.allFindings().live().stream()
+        FindingsTestHooks.live(view.allFindings()).stream()
             .filter(finding -> finding.diagnostic().file().equals("plots/yard.ae"))
             .findFirst()
             .orElseThrow();

@@ -47,6 +47,7 @@ import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.dock.DockActions;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -101,7 +102,7 @@ class StudioDeskFloatingPaneTest {
   }
 
   private enum FindingAction {
-    OPEN_FINDING(FindingCard.class),
+    OPEN_FINDING(FindingsTestHooks.CARD),
     GO_TO_SOURCE(JTextComponent.class);
 
     private final Class<? extends JComponent> focusTarget;
@@ -313,8 +314,8 @@ class StudioDeskFloatingPaneTest {
     CellEditorWorkspaceTest.await(
         "three live findings ready for review",
         () ->
-            view.allFindings().navigable().size() == 3
-                && view.unavailableReason(FindingFixPresenter.REVIEW) == null);
+            FindingsTestHooks.navigable(view.allFindings()).size() == 3
+                && view.unavailableReason(FindingsTestHooks.REVIEW) == null);
     SwingUtilities.invokeAndWait(this::reviewFromFloatingFindings);
   }
 
@@ -353,7 +354,7 @@ class StudioDeskFloatingPaneTest {
     var dialog = floatPane("findings");
     var query = findingsQuery();
     var review =
-        CellEditorWorkspaceTest.find(dialog, AbstractButton.class, FindingFixPresenter.REVIEW);
+        CellEditorWorkspaceTest.find(dialog, AbstractButton.class, FindingsTestHooks.REVIEW);
     assertPaneShownIn(query, dialog);
     assertPaneShownIn(review, dialog);
     try (var focus = new WindowKeys()) {
@@ -362,16 +363,15 @@ class StudioDeskFloatingPaneTest {
       focus.moveTo(review);
       focus.press(KeyEvent.VK_SPACE, 0, ' ');
       frame.validate();
-      var comparison = StudioDeskTest.find(view, FindingFixComparison.class, null);
+      var comparison = StudioDeskTest.find(view, FindingsTestHooks.COMPARISON, null);
       assertPaneShownIn(comparison, frame);
       var source =
-          CellEditorWorkspaceTest.find(
-              comparison, AbstractButton.class, FindingFixPresenter.SOURCE);
+          CellEditorWorkspaceTest.find(comparison, AbstractButton.class, FindingsTestHooks.SOURCE);
       assertPaneShownIn(source, frame);
       focus.followRequest(source);
       focus.press(KeyEvent.VK_TAB, 0, '\t');
       var close =
-          CellEditorWorkspaceTest.find(comparison, AbstractButton.class, FindingFixPresenter.CLOSE);
+          CellEditorWorkspaceTest.find(comparison, AbstractButton.class, FindingsTestHooks.CLOSE);
       assertPaneShownIn(close, frame);
       focus.followRequest(close);
       verifyFloatingFindingKeys(focus, query);
@@ -380,18 +380,19 @@ class StudioDeskFloatingPaneTest {
 
   private void verifyFloatingFindingKeys(WindowKeys focus, JTextField query) {
     var findings = view.allFindings();
-    var rows = findings.navigable();
-    assertEquals(rows.getFirst(), findings.selectedLiveFinding());
+    var rows = FindingsTestHooks.navigable(findings);
+    assertEquals(rows.getFirst(), FindingsTestHooks.selectedLiveFinding(findings));
     focus.moveTo(query);
     focus.press(KeyEvent.VK_F8, 0, KeyEvent.CHAR_UNDEFINED);
-    assertEquals(rows.get(1), findings.selectedLiveFinding());
+    assertEquals(rows.get(1), FindingsTestHooks.selectedLiveFinding(findings));
     focus.press(KeyEvent.VK_F8, InputEvent.SHIFT_DOWN_MASK, KeyEvent.CHAR_UNDEFINED);
-    assertEquals(rows.getFirst(), findings.selectedLiveFinding());
+    assertEquals(rows.getFirst(), FindingsTestHooks.selectedLiveFinding(findings));
     assertSame(query, focus.getFocusOwner());
   }
 
   private JTextField findingsQuery() {
-    return StudioDeskTest.find(view.allFindings().surface(), JTextField.class, "findingsQuery");
+    return StudioDeskTest.find(
+        FindingsTestHooks.surface(view.allFindings()), JTextField.class, "findingsQuery");
   }
 
   private void openWorkspace() throws Exception {
@@ -437,7 +438,7 @@ class StudioDeskFloatingPaneTest {
   }
 
   private JList<?> findingsList() {
-    return StudioDeskTest.find(view.allFindings().surface(), JList.class, null);
+    return StudioDeskTest.find(FindingsTestHooks.surface(view.allFindings()), JList.class, null);
   }
 
   private static AbstractButton button(Container root, String action) {
