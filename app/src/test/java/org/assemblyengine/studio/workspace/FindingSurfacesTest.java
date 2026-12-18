@@ -462,7 +462,7 @@ class FindingSurfacesTest {
 
       // Any registered id stands in for an extension's tool.
       var tool =
-          new WorkspaceToolbar.ExtensionCommand(
+          new ExtensionCommand(
               "view.zoom-in", "Grade area", "Set a grade.", "area", "A", () -> false);
       SwingUtilities.invokeAndWait(() -> {
         surface

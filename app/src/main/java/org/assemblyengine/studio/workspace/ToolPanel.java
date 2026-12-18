@@ -696,14 +696,14 @@ final class ToolPanel {
     private final String component;
     private final Viewport.Tool declaration;
     private final List<Consumer<Viewport.Finished>> listeners = new ArrayList<>();
-    private final WorkspaceToolbar.ExtensionCommand command;
+    private final ExtensionCommand command;
     private boolean removed;
 
     RegisteredTool(String component, Viewport.Tool declaration) {
       this.component = Objects.requireNonNull(component);
       this.declaration = Objects.requireNonNull(declaration);
       this.command =
-          new WorkspaceToolbar.ExtensionCommand(
+          new ExtensionCommand(
               declaration.actionId(),
               declaration.title(),
               declaration.description(),
@@ -1032,7 +1032,7 @@ final class ToolPanel {
     return Character.toUpperCase(words.charAt(0)) + words.substring(1);
   }
 
-  WorkspaceToolbar.ExtensionCommand command(String id) {
+  ExtensionCommand command(String id) {
     for (var tool : moduleTools) if (tool.declaration.actionId().equals(id)) return tool.command;
     return null;
   }

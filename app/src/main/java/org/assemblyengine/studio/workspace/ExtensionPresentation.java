@@ -92,7 +92,7 @@ final class ExtensionPresentation implements AutoCloseable {
     for (var module : modules.values()) {
       if (module.closed || module.context.isClosed()) continue;
       for (var group : module.context.toolbarGroups()) {
-        var commands = new ArrayList<WorkspaceToolbar.ExtensionCommand>();
+        var commands = new ArrayList<ExtensionCommand>();
         for (String localId : group.actionIds()) {
           String id = actionId(module.componentId, localId);
           var action = host.commands().siteActions().find(id);
@@ -106,7 +106,7 @@ final class ExtensionPresentation implements AutoCloseable {
           } else if (contribution != null) {
             var declared = contribution.value();
             commands.add(
-                new WorkspaceToolbar.ExtensionCommand(
+                new ExtensionCommand(
                     id,
                     declared.title(),
                     declared.description(),

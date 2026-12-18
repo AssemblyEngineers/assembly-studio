@@ -66,7 +66,7 @@ interface ExtensionHost {
   void showProblem(String key, String title, String headline, Throwable failure, Runnable retry);
 
   /// The drawing tool `id` as the toolbar shows it, or null when no tool has that id.
-  WorkspaceToolbar.ExtensionCommand toolCommand(String id);
+  ExtensionCommand toolCommand(String id);
 
   /// Starts an extension's solve, which supersedes the window's own pending solves.
   Jobs.OwnedJob startJob(ExtensionJobs jobs, Jobs.Request request);

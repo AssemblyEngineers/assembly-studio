@@ -110,14 +110,6 @@ final class WorkspaceToolbar extends StudioPanel {
   private final Mode mode;
   private List<ExtensionGroup> extensionGroups = List.of();
 
-  record ExtensionCommand(
-      String id,
-      String title,
-      String description,
-      String icon,
-      String shortcut,
-      BooleanSupplier active) {}
-
   record ExtensionGroup(String componentId, String title, List<ExtensionCommand> commands) {
     ExtensionGroup {
       commands = List.copyOf(commands);

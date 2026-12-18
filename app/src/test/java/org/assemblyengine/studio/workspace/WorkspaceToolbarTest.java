@@ -180,7 +180,7 @@ class WorkspaceToolbarTest {
                 "earthworks",
                 "Earthworks",
                 List.of(
-                    new WorkspaceToolbar.ExtensionCommand(
+                    new ExtensionCommand(
                         "extension.test.section",
                         "Section",
                         "Cut a section.",
@@ -385,11 +385,11 @@ class WorkspaceToolbarTest {
         "earthworks",
         "Earthworks",
         List.of(
-            new WorkspaceToolbar.ExtensionCommand(
+            new ExtensionCommand(
                 "extension.test.grade", "Grade area", "Set a grade.", "area", "A", gradeActive),
-            new WorkspaceToolbar.ExtensionCommand(
+            new ExtensionCommand(
                 "extension.test.terrace", "Terrace", "Make levels.", "area", "T", () -> false),
-            new WorkspaceToolbar.ExtensionCommand(
+            new ExtensionCommand(
                 "extension.test.slope", "Trim slope", "Shape a slope.", "area", "S", () -> false)));
   }
 
@@ -603,7 +603,7 @@ class WorkspaceToolbarTest {
         "test",
         "Test",
         List.of(
-            new WorkspaceToolbar.ExtensionCommand(
+            new ExtensionCommand(
                 "extension.test.grade", "Grade area", description, icon, shortcut, active::get)));
   }
 

@@ -173,7 +173,7 @@ class ExtensionScreenshotTest {
                     "fixture.rail-state-probe",
                     "Fixture state probe",
                     List.of(
-                        new WorkspaceToolbar.ExtensionCommand(
+                        new ExtensionCommand(
                             id,
                             "Rail state probe",
                             "A test command whose active state changes.",

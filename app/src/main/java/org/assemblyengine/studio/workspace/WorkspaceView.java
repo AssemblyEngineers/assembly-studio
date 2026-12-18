@@ -4425,7 +4425,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return extensions != null && extensions.busy();
   }
 
-  WorkspaceToolbar.ExtensionCommand toolCommand(String id) {
+  ExtensionCommand toolCommand(String id) {
     return tools == null ? null : tools.command(id);
   }
 
@@ -4559,7 +4559,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public WorkspaceToolbar.ExtensionCommand toolCommand(String id) {
+    public ExtensionCommand toolCommand(String id) {
       return WorkspaceView.this.toolCommand(id);
     }
 
