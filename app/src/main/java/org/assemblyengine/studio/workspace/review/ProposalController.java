@@ -39,7 +39,6 @@ import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.documents.ReviewDraft;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.findings.Findings.Finding;
-import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.AgentHandoff;
 import org.assemblyengine.studio.proposal.Proposal;
@@ -125,17 +124,8 @@ public final class ProposalController implements AutoCloseable {
 
   /// What the controller asks of its window.
   public interface Links extends SolvePresentation.Surface, ReviewReturn.Panes {
-    /// Takes the files of the design after a restore, and tells everything that lists them.
-    void sitePublished(DemoSite.Listing files);
-
     /// Opens the place of a finding in the editor.
     void openFinding(Finding finding);
-
-    /// The findings now listed, which are the live ones.
-    List<Finding> findings();
-
-    /// A separate check that never sees the builder's open buffers.
-    LanguageServer openReviewEngine(LanguageContext context);
 
     /// The action the run widget runs to solve the selected element, or null when it has none.
     String solveAction();
@@ -201,6 +191,7 @@ public final class ProposalController implements AutoCloseable {
   private final StatusBar status;
   private final ElementSelection selection;
   private final ReviewScene scene;
+  private final ReviewSite reviewSite;
   private final Links links;
   private final ReviewPane pane;
   private final SolvePresentation solveView;
@@ -238,6 +229,7 @@ public final class ProposalController implements AutoCloseable {
       StatusBar status,
       ElementSelection selection,
       ReviewScene scene,
+      ReviewSite reviewSite,
       Links links) {
     this.site = site;
     results = new SolveResults(site.root(), lsp);
@@ -248,6 +240,7 @@ public final class ProposalController implements AutoCloseable {
     this.status = status;
     this.selection = selection;
     this.scene = scene;
+    this.reviewSite = reviewSite;
     this.links = links;
     this.open = new OpenReview(solves, links::changed);
     this.reviewNavigation = new ReviewNavigation(editor, selection, links::selectedTaskPane);
@@ -255,13 +248,13 @@ public final class ProposalController implements AutoCloseable {
         new CheckpointReview(
             site,
             lsp,
-            context -> site.isDemo() ? null : links.openReviewEngine(context),
+            context -> site.isDemo() ? null : reviewSite.openEngine(context),
             () -> SwingUtilities.invokeLater(this::refreshSoon));
     this.addresses =
         new ReviewAddresses(
             ReviewAddresses.Source.of(lsp),
             !site.isDemo() && preferences != null,
-            links::openReviewEngine);
+            reviewSite::openEngine);
     this.history = new ProposalHistory(editor, lsp, reviewSession, addresses, new HistoryView());
     this.pane = new ReviewPane(links.actions(), new PaneHost());
     this.steps =
@@ -347,7 +340,7 @@ public final class ProposalController implements AutoCloseable {
         lsp,
         addresses,
         solves,
-        links::findings);
+        reviewSite::liveFindings);
   }
 
   /// The comparison was built before the review it shows, so it reaches the review on screen
@@ -383,7 +376,7 @@ public final class ProposalController implements AutoCloseable {
         steps,
         status,
         dialogs,
-        links::sitePublished,
+        reviewSite::published,
         jobs::scheduleWaiting,
         this::restoreBlocked);
   }
@@ -892,7 +885,7 @@ public final class ProposalController implements AutoCloseable {
           finished.liveChanges(),
           () -> {
             if (!reviewSession.finishAdoption(adopting) || open.closed() || !isOpen()) return;
-            links.sitePublished(finished.files());
+            reviewSite.published(finished.files());
             refreshSoon();
             if (review() != null) displayed.requests().load(review());
           });
@@ -1218,7 +1211,7 @@ public final class ProposalController implements AutoCloseable {
         files -> {
           steps.endFileChange();
           reviewSession.clearReview();
-          links.sitePublished(files);
+          reviewSite.published(files);
           reviewReturn.showReview(true);
           status.message(
               result

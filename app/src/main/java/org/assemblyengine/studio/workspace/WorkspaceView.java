@@ -66,7 +66,6 @@ import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.serve.ServeChannel;
@@ -206,7 +205,6 @@ import org.assemblyengine.studio.workspace.setup.StartFromServer;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.CommandWindows;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
-import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.site.PendingSolves;
 import org.assemblyengine.studio.workspace.site.SiteDiskChange;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
@@ -1677,8 +1675,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private ProposalController createReview() {
     var scene = new ReviewScene(view3d, layers, marks);
+    var reviewSite = new ReviewSiteAccess(site, tree, lsp, engines, () -> disposed);
     return new ProposalController(
-        site, preferences, lsp, editor, status, selection, scene, new ProposalLinks());
+        site, preferences, lsp, editor, status, selection, scene, reviewSite, new ProposalLinks());
   }
 
   private FindingFixPresenter createFindingFixes() {
@@ -2320,21 +2319,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public void sitePublished(DemoSite.Listing files) {
-      if (disposed) return;
-      site.publishDesignFiles(files);
-      tree.refresh();
-      lsp.watchedFilesChanged();
-    }
-
-    @Override
     public void openFinding(Findings.Finding finding) {
       if (!disposed && finding.diagnostic() != null) WorkspaceView.this.openFinding(finding);
-    }
-
-    @Override
-    public List<Findings.Finding> findings() {
-      return Findings.of(site, Findings.Source.LIVE);
     }
 
     @Override
@@ -2348,20 +2334,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       dock.showPane("camera");
       returnToDesign();
       view3d.revealProposalOverlay(slices);
-    }
-
-    @Override
-    public LanguageServer openReviewEngine(LanguageContext context) {
-      if (disposed || !EngineReadiness.accepts(lsp.state())) return null;
-      return engines
-          .current()
-          .map(engine ->
-              new LiveLanguageServer(
-                  List.of(engine.executable().toString(), "serve"),
-                  site.root(),
-                  engine.environment(),
-                  context))
-          .orElse(null);
     }
 
     @Override

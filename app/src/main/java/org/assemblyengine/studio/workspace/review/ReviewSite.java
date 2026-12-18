@@ -1,0 +1,20 @@
+package org.assemblyengine.studio.workspace.review;
+
+import java.util.List;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.lsp.LanguageContext;
+import org.assemblyengine.studio.lsp.LanguageServer;
+
+/// The site as Review reaches it outside the window's panes: its design files after a restore, the
+/// findings now listed, and a separate check of the files Review compares.
+public interface ReviewSite {
+  /// Takes the files of the design after a restore, and tells everything that lists them.
+  void published(DemoSite.Listing files);
+
+  /// The findings now listed, which are the live ones.
+  List<Finding> liveFindings();
+
+  /// A separate check that never sees the builder's open buffers, or null when none can start.
+  LanguageServer openEngine(LanguageContext context);
+}
