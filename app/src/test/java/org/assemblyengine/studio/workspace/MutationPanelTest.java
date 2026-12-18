@@ -1126,6 +1126,52 @@ class MutationPanelTest {
     SwingUtilities.invokeAndWait(panel[0]::close);
   }
 
+  /// The line beside the buttons names what blocks the review. When that is the receipt field, the
+  /// hint under the field would be the same sentence a second time, so the field keeps its outline
+  /// and its description and the sentence is said once.
+  @Test
+  void aProblemWithTheChosenReceiptIsSaidOnce(@TempDir Path temporary) throws Exception {
+    Path temp = temporary.toRealPath(), site = Files.createDirectory(temp.resolve("site"));
+    Path machine = Files.createDirectory(temp.resolve("machine"));
+    Path config = machine.resolve("servers.json");
+    Files.writeString(
+        config,
+        "{\"sandbox\":{\"key\":\"fixture-only\",\"port\":1,\"sandbox\":true,\"sites\":[\"/site\"]}}");
+    Path engine = temp.resolve("ae");
+    Files.writeString(engine, "#!/bin/sh\n");
+    assertTrue(engine.toFile().setExecutable(true));
+    SwingUtilities.invokeAndWait(() -> {
+      var p =
+          new MutationPanel(
+              site,
+              null,
+              new MutationRuns(),
+              MutationReview.Mode.ROLLBACK,
+              WorkspaceEngine.fixed(new Engine(engine)),
+              MutationReview::capture);
+      p.refreshDefaults(rollBackChoices(site, config, List.of("r-000000000001")));
+      p.setSize(compact(), 640);
+      var field = (JTextField) named(p, "mutationArtifact");
+      for (var problem :
+          Map.of("", "Choose a saved receipt.", "r-1", "Enter a full receipt ID.").entrySet()) {
+        field.setText(problem.getKey());
+        layoutAll(p);
+        assertEquals(problem.getValue(), ((JTextArea) named(p, "mutationRunReason")).getText());
+        assertEquals(1, timesShown(p, problem.getValue()), problem.getValue());
+        assertEquals(problem.getValue(), field.getAccessibleContext().getAccessibleDescription());
+      }
+      p.close();
+    });
+  }
+
+  private static int timesShown(Component root, String words) {
+    if (!root.isVisible()) return 0;
+    int shown = root instanceof JTextComponent text && text.getText().equals(words) ? 1 : 0;
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) shown += timesShown(child, words);
+    return shown;
+  }
+
   /// A roll back writes a receipt, and the receipt it rolled back can no longer be rolled back. The
   /// form's choices are read again when the site changes, so the finished command's result has to
   /// stay on show although its receipt has left the list.

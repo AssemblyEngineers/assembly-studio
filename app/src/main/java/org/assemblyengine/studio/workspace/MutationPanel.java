@@ -1153,6 +1153,10 @@ final class MutationPanel extends DialogScaffold {
         noPlans() || noReceipts() || rollbackStoreProblem() != null ? null : artifactProblem();
     LocalCommandPanel.inputHint(
         artifactHint, artifact, reason, reason != null && !artifact.getText().isBlank());
+    // The same holds when the field itself is what blocks the review. The field keeps its outline
+    // and its description, and the line beside the buttons, set before this, says the sentence.
+    if (buttonReason.isVisible() && buttonReason.getText().equals(reason))
+      artifactHint.setVisible(false);
   }
 
   private boolean updateSelectedPlanNotice() {
