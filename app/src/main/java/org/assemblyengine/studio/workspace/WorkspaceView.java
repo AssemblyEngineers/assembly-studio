@@ -215,7 +215,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final SelectionReveal selectionReveal;
   private final Selections selections;
 
-  private JDialog languageDialog;
   private final DocumentDialogs dialogs;
   private final DocumentActions documents;
   private final WorkspaceClosing closing;
@@ -596,6 +595,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       SolveCommands solve,
       SolveOptions solveOptions,
       SnapshotChoice snapshots,
+      EngineConnectionWindow engineConnection,
       EngineProblems engineProblems,
       ServerCommands servers) {}
 
@@ -655,11 +655,18 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             this,
             this,
             this::refreshArtifacts);
+    var engineConnection = new EngineConnectionWindow(this, site.isDemo(), this::engineConnection);
     var engineProblems =
         new EngineProblems(
-            engineIssues, status, problems, this, snapshots::choose, this::engineSettingsPanel);
+            engineIssues, status, problems, this, snapshots::choose, engineConnection::panel);
     return new SiteCommands(
-        solveAvailability, solve, solveOptions, snapshots, engineProblems, servers);
+        solveAvailability,
+        solve,
+        solveOptions,
+        snapshots,
+        engineConnection,
+        engineProblems,
+        servers);
   }
 
   /// The toolbar's world snapshot chip. The toolbar is built after the commands are bound.
@@ -2310,19 +2317,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     settingsOpener = opener;
   }
 
-  private void openEngineSettings(LanguageConnectionPanel.Input input) {
-    if (site.isDemo()) return;
-    if (languageDialog != null && languageDialog.isDisplayable()) {
-      if (input != null)
-        ((LanguageConnectionPanel) languageDialog.getContentPane()).focusInput(input);
-      languageDialog.toFront();
-      return;
-    }
-    languageDialog = engineConnection().show(this, "Engine connection");
-    if (input != null)
-      ((LanguageConnectionPanel) languageDialog.getContentPane()).focusInput(input);
-  }
-
   /// The engine connection dialog's content for this site, as Change world snapshot… opens it.
   LanguageConnectionPanel engineConnection() {
     var panel =
@@ -2782,8 +2776,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     site.publishDesignFiles(state.designs());
     tree.setDeclaredComponents(state.components());
     tree.refresh();
-    if (languageDialog != null && languageDialog.isDisplayable())
-      ((LanguageConnectionPanel) languageDialog.getContentPane()).refreshStored();
+    siteCommands.engineConnection().refreshStored();
     planPane.refreshRenders();
     view3d.renders().refresh();
     plans.display().refresh();
@@ -2969,12 +2962,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     refreshTasks();
     status.setFindings(FindingCount.item(lsp, () -> run("view.findings")));
     fillAgentStatus();
-  }
-
-  private LanguageConnectionPanel engineSettingsPanel() {
-    return languageDialog != null && languageDialog.isDisplayable()
-        ? (LanguageConnectionPanel) languageDialog.getContentPane()
-        : null;
   }
 
   private void refreshEnginePopover(ServerStatus.State state) {
@@ -3726,13 +3713,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void bindEngine() {
-    var connection =
-        new EngineCommands(lsp, startup, engines, site.isDemo(), this::engineSettingsPanel);
+    var window = siteCommands.engineConnection();
+    var connection = new EngineCommands(lsp, startup, engines, site.isDemo(), window::panel);
     connection.bind(
         commands,
         engineStage::restart,
         () -> showSettings(SettingsDialog.Page.ENGINE),
-        this::openEngineSettings);
+        window::open);
     siteCommands.engineProblems().bind(commands);
     commands.bind(
         "engine.settings",
@@ -4235,7 +4222,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             built(selection, () -> selection.dispose()),
             built(dock, () -> dock.dispose()),
             built(status, () -> status.clear()),
-            this::closeElementDialogs)
+            this::closeElementDialogs,
+            built(siteCommands, () -> siteCommands.engineConnection().close()))
         .then(
             "close command windows and runs",
             built(unsubscribeWorkspace, () -> unsubscribeWorkspace.run()),
@@ -4274,10 +4262,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void closeElementDialogs() {
     if (elementDialog != null) elementDialog.dispose();
-    if (languageDialog != null) {
-      ((LanguageConnectionPanel) languageDialog.getContentPane()).close();
-      languageDialog.dispose();
-    }
   }
 
   private void stopArtifactUpdates() {
