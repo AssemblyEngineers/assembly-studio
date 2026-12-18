@@ -3471,8 +3471,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           if (editor.isBusy()) return "Wait for the current file operation.";
           return editor.hasFindingAtAction() ? null : "There is no finding on this line.";
         });
-    commands.bind("finding.close", inline::close, inline::closeReason);
-    commands.bind("finding.fix", inline::fix, inline::fixReason);
+    inline.bind(commands);
   }
 
   private void bindFiles(EditorCommands text) {

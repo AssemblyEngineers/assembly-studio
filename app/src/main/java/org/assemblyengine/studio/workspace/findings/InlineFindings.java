@@ -13,6 +13,7 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.inspector.DesignMessage;
 import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
 
 /// The finding card open in the source editor, and the finding marks beside its lines.
 ///
@@ -106,6 +107,12 @@ public final class InlineFindings {
 
   public void fix() {
     editor.applyFindingFix(finding.diagnostic());
+  }
+
+  /// Binds the open card's Close and Apply fix.
+  public void bind(CommandBindings commands) {
+    commands.bind("finding.close", this::close, this::closeReason);
+    commands.bind("finding.fix", this::fix, this::fixReason);
   }
 
   private String repairText(AeEditor active) {
