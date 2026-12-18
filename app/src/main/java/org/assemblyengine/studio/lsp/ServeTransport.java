@@ -23,10 +23,11 @@ import org.assemblyengine.studio.lsp.LiveLanguageServer.RequestTimeout;
 /// One connection to an `ae serve` process: its framing, its writer thread, the requests it has
 /// sent and not seen answered, and the order in which it ends.
 ///
-/// Nothing here takes the server's lock. The server calls in while it holds its lock, so every
-/// method only touches this connection's memory, its [Outbox] and its [PendingRequests], and hands
-/// writes to the writer thread. What needs the server goes through [Owner], whose methods start
-/// their work on another thread.
+/// Nothing here takes the server's lock. The server calls in while it holds its lock, and the timer
+/// that ends an unanswered shutdown calls [#finish] without it, so every method only touches this
+/// connection's memory, its [Outbox] and its [PendingRequests], and hands writes to the writer
+/// thread. What needs the server goes through [Owner], whose methods start their work on another
+/// thread.
 ///
 /// Replies are completed on the reader thread, in the order they are read, by [#answer]. A
 /// continuation of one reply therefore runs before the next reply is read.
