@@ -42,7 +42,6 @@ import java.util.function.Supplier;
 import javax.accessibility.Accessible;
 import javax.accessibility.AccessibleContext;
 import javax.swing.AbstractAction;
-import javax.swing.JButton;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -75,7 +74,6 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.EditSaveProgress;
-import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.PaneContent;
@@ -149,20 +147,26 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private Runnable disconnectAvailability = () -> {};
-  private final JLabel planState = Ui.small("", "text-secondary");
 
+  /// The remedy the plan source row over Top and Side offers.
   public enum SliceNotice {
     DETAILS,
     PLAN_AGAIN
   }
 
-  private SliceNotice sliceNotice = SliceNotice.DETAILS;
-  private final JButton sourceAction =
-      Buttons.quiet(Icons.get("info"), "Preview details", Buttons.Height.COMPACT);
-  private final JButton cellDetails = Buttons.quiet("Cell details", Buttons.Height.COMPACT);
-  private final JPanel sourceRow = new StudioPanel(new BorderLayout(StudioTheme.px("space-4"), 0));
-  private final PaneContent planStateBar =
-      StudioTheme.bg(PaneContent.bar(sourceRow), "surface-header");
+  private final PlanSourceBar planBar =
+      new PlanSourceBar(
+          this,
+          this::shownPlanCell,
+          () -> {
+            if (this.actions == null) return false;
+            MenuBars.dispatch(this.actions, "plan.again");
+            return true;
+          },
+          () -> {
+            if (this.actions == null) showPlanCellDetails();
+            else MenuBars.dispatch(this.actions, "scene.plan-cell-details");
+          });
   private final JLabel outlineSetupNotice = Ui.small(null, "text-secondary");
   private final OlderPreviewNotice checkedBar =
       new OlderPreviewNotice(this::previewContentWidth, this::showCheckedFinding);
@@ -1088,27 +1092,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void mountPreviewCards() {
     var sliceCard = new StudioPanel(new BorderLayout());
     sliceCard.setOpaque(false);
-    sourceRow.setOpaque(false);
-    planState.setName("previewSourceState");
-    planState.putClientProperty("html.disable", true);
-    sourceAction.setFocusable(true);
-    sourceAction.addActionListener(event -> {
-      if (sliceNotice == SliceNotice.PLAN_AGAIN && actions != null)
-        MenuBars.dispatch(actions, "plan.again");
-      else
-        Messages.inform(
-            this, "Preview details", planState.getAccessibleContext().getAccessibleDescription());
-    });
-    sourceRow.add(planState, BorderLayout.CENTER);
-    cellDetails.setVisible(false);
-    cellDetails.putClientProperty("studio.actionId", "scene.plan-cell-details");
-    cellDetails.addActionListener(event -> {
-      if (actions == null) showPlanCellDetails();
-      else MenuBars.dispatch(actions, "scene.plan-cell-details");
-    });
-    sourceRow.add(Ui.row(StudioTheme.px("space-4"), sourceAction, cellDetails), BorderLayout.EAST);
-    planStateBar.setVisible(false);
-    sliceCard.add(planStateBar, BorderLayout.NORTH);
+    sliceCard.add(planBar.component(), BorderLayout.NORTH);
     sliceCard.add(slices, BorderLayout.CENTER);
     center.add(sliceCard, SLICES_CARD);
     center.add(profile, PROFILE_CARD);
@@ -2526,28 +2510,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// A single scan line. The complete source, caveat and refusal remain available by keyboard.
   public void showPlanState(String summary, String detail, SliceNotice remedy) {
-    if (remedy == sliceNotice
-        && planState.getText().equals(summary)
-        && detail.equals(planState.getAccessibleContext().getAccessibleDescription())) return;
-    sliceNotice = remedy;
-    boolean plan = remedy == SliceNotice.PLAN_AGAIN;
-    String actionName = plan ? "Create plan…" : "Preview details";
-    sourceAction.setIcon(Icons.get(plan ? "plan-again" : "info"));
-    sourceAction.getAccessibleContext().setAccessibleName(actionName);
-    sourceAction.getAccessibleContext().setAccessibleDescription(detail);
-    sourceAction.setToolTipText(actionName);
-    planState.setText(summary);
-    planState.setToolTipText("<html>" + Html.escape(detail).replace("\n", "<br>") + "</html>");
-    planState.getAccessibleContext().setAccessibleName(summary);
-    planState.getAccessibleContext().setAccessibleDescription(detail);
-    refreshPlanStateBar();
+    planBar.show(summary, detail, remedy);
   }
 
   private void refreshPlanStateBar() {
-    sourceAction.setVisible(!planState.getText().isBlank());
-    cellDetails.setVisible(shownPlanCell() != null);
-    planStateBar.setVisible(sourceAction.isVisible() || cellDetails.isVisible());
-    revalidate();
+    planBar.refresh();
   }
 
   private PlanCells.Cell shownPlanCell() {
