@@ -3,11 +3,15 @@ package org.assemblyengine.studio.view3d;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import javax.swing.Timer;
 import org.assemblyengine.studio.view3d.SliceSource.Extent;
 
 /// Decides when site and design inputs may place the 3D camera. The pane owns the live transform
 /// and applies placements synchronously on the event thread. A builder placement protects that
 /// transform from arrivals. Reset releases that protection and can wait for a usable home.
+///
+/// A first frame held for the design's outlines has a deadline, so a check that never comes cannot
+/// hold the scene back. A cancelled wait has no deadline: every way the wait ends stops it.
 final class SceneFraming {
   /// The persistent scene area excludes chrome that also has to fit around the reset pose.
   record View(ViewMode mode, SceneProjection projection, int padding) {
@@ -50,12 +54,19 @@ final class SceneFraming {
   private Camera extentFrame;
   private boolean extentFitted;
   private Camera heldSuggestion;
+  private final Timer outlineDeadline;
 
-  SceneFraming(Camera home, boolean homeReady, Consumer<Camera> place) {
+  /// @param outlineDeadlinePassed runs on the event thread when a held first frame has waited for
+  ///   outlines as long as it may
+  SceneFraming(
+      Camera home, boolean homeReady, Consumer<Camera> place, Runnable outlineDeadlinePassed) {
     this.home = home;
     this.homeReady = homeReady;
     this.framed = homeReady;
     this.place = place;
+    // Long enough for a check on a busy machine; only a check that never comes waits it out.
+    outlineDeadline = new Timer(10_000, event -> outlineDeadlinePassed.run());
+    outlineDeadline.setRepeats(false);
   }
 
   void builderMoved() {
@@ -118,7 +129,7 @@ final class SceneFraming {
     return true;
   }
 
-  /// Returns whether the pane should start or restart its outline deadline.
+  /// Returns whether the first frame now waits for outlines, with its deadline running.
   boolean worldArrived(
       Camera suggestion,
       double height,
@@ -135,6 +146,7 @@ final class SceneFraming {
       homeReady = true;
       homeProvisional = false;
       heldSuggestion = suggestion;
+      if (!outlineDeadline.isRunning()) outlineDeadline.start();
       return true;
     } else if (ground == null || outlinesExpected) {
       offer(suggestion);
@@ -150,6 +162,17 @@ final class SceneFraming {
 
   void cancelWait() {
     heldSuggestion = null;
+    outlineDeadline.stop();
+  }
+
+  /// How long a held first frame waits for outlines, for tests.
+  void outlineDeadline(int millis) {
+    outlineDeadline.setInitialDelay(millis);
+  }
+
+  /// Whether a held first frame's deadline is running, for tests.
+  boolean outlineDeadlineRunning() {
+    return outlineDeadline.isRunning();
   }
 
   void finishWaitingForOutlines(Extent authored, View view) {

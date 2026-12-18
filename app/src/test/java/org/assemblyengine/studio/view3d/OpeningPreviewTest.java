@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 
 class OpeningPreviewTest {
   private final Camera initial = Camera.initial();
-  private final SceneFraming framing = new SceneFraming(initial, false, ignored -> {});
+  private final SceneFraming framing = new SceneFraming(initial, false, ignored -> {}, () -> {});
   private final OpeningPreview opening = new OpeningPreview(framing, initial);
 
   @Test

@@ -975,7 +975,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     this.source = source;
     this.status = status;
     pose = new ViewPose(home);
-    framing = new SceneFraming(home, homeReady, this::place);
+    framing = new SceneFraming(home, homeReady, this::place, this::outlineDeadlinePassed);
     openingPreview = new OpeningPreview(framing, home);
     setFocusable(true);
     // A card layout asks for the largest size of its cards, and the mode bar and the controls above
@@ -1389,7 +1389,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     frameMailbox.close(null);
     groundPaths.close();
     sightRecheck.stop();
-    heldFrameDeadline.stop();
     framing.cancelWait();
     pointer.close();
     previewNotices.close();
@@ -1538,47 +1537,35 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// @param ground the site's area at its ground, or null when there is none to fit
   public void frameCamera(
       Camera suggestion, double groundHeight, boolean outlinesComing, SliceSource.Extent ground) {
-    if (framing.worldArrived(
+    if (!framing.worldArrived(
         suggestion,
         groundHeight,
         outlinesComing,
         ground,
         outlines.authoredFramingExtent(),
-        framingView())) {
-      if (!heldFrameDeadline.isRunning()) heldFrameDeadline.start();
-    } else finishFrameWait();
+        framingView())) finishFrameWait();
     refreshEmptyState();
   }
 
-  private final Timer heldFrameDeadline = heldFrameDeadline();
-
-  private Timer heldFrameDeadline() {
-    // Long enough for a check on a busy machine; only a check that never comes waits it out.
-    var timer =
-        new Timer(
-            10_000,
-            event -> {
-              framing.finishWaitingForOutlines(outlines.authoredFramingExtent(), framingView());
-              finishFrameWait();
-              refreshEmptyState();
-            });
-    timer.setRepeats(false);
-    return timer;
+  private void outlineDeadlinePassed() {
+    framing.finishWaitingForOutlines(outlines.authoredFramingExtent(), framingView());
+    finishFrameWait();
+    refreshEmptyState();
   }
 
   /// How long the first frame waits for the design's outlines, for tests.
   void heldFrameDeadline(int millis) {
-    heldFrameDeadline.setInitialDelay(millis);
+    framing.outlineDeadline(millis);
   }
 
   /// Whether the first frame's wait for the design's outlines has a deadline running, for tests.
   boolean heldFrameDeadlinePending() {
-    return heldFrameDeadline.isRunning();
+    return framing.outlineDeadlineRunning();
   }
 
+  // The framing stops the deadline whenever the wait ends, so only the opening is left to settle.
   private void finishFrameWait() {
     if (framing.waitingForOutlines()) return;
-    heldFrameDeadline.stop();
     openingPreview.outlinesSettled();
   }
 
@@ -1719,7 +1706,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// startup camera.
   public void finishSceneOpening() {
     framing.cancelWait();
-    heldFrameDeadline.stop();
     if (openingPreview.finish()) {
       showReadout();
       refreshEmptyState();

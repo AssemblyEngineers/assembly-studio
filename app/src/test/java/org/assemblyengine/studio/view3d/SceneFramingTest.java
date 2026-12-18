@@ -25,7 +25,8 @@ class SceneFramingTest {
           next -> {
             pose = next;
             placements.add(next);
-          });
+          },
+          () -> {});
 
   @Test
   void worldBeforeOutlinesNeverShowsTheRoughSuggestion() {
