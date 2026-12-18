@@ -120,6 +120,7 @@ final class MemberInputs {
   private final Consumer<String> actions;
   private final Observer observer;
   private final MemberNumberInputs numbers;
+  private final MemberShapeInputs shapes;
   final MemberReferenceInputs references;
   private boolean open = true;
 
@@ -129,12 +130,14 @@ final class MemberInputs {
       Consumer<String> actions,
       Observer observer,
       MemberNumberInputs numbers,
+      MemberShapeInputs shapes,
       MemberForm.References references) {
     this.staged = staged;
     this.unavailable = unavailable;
     this.actions = actions;
     this.observer = observer;
     this.numbers = numbers;
+    this.shapes = shapes;
     this.references = new MemberReferenceInputs(references);
   }
 
@@ -176,6 +179,12 @@ final class MemberInputs {
     if (!(control instanceof ReferenceList)) trackEdits(control, field.member());
     bindText(control, binding, written);
     return control;
+  }
+
+  /// A box's or point list's coordinate editor. Its commits stop when these inputs close.
+  JComponent shape(
+      MemberShapeInputs.Shape shape, MemberShapeInputs.Rows rows, Consumer<Edit> save) {
+    return shapes.create(shape, rows, this::isOpen, save);
   }
 
   ReferenceList referenceList(Field field, Consumer<Edit> save) {

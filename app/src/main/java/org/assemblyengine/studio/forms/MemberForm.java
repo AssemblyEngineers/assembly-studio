@@ -47,7 +47,6 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
-import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient.SettingValue;
 import org.assemblyengine.studio.shapes.ElementShapes;
@@ -61,7 +60,6 @@ import org.assemblyengine.studio.ui.EditSaveProgress;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.ProblemDetails;
-import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.kit.BoxField;
@@ -687,6 +685,7 @@ public final class MemberForm extends StudioPanel {
           }
         },
         numbers,
+        new MemberShapeInputs(() -> siteBounds, actions, drawGates::add),
         references);
   }
 
@@ -1465,7 +1464,7 @@ public final class MemberForm extends StudioPanel {
     }
     row.setName("shape-" + id.member() + "-" + id.row() + "-" + id.field());
     controls.putFocusIfAbsent(m.name(), row);
-    var editor = shapeEditor(m, id, name, geometry, footprint, inputs);
+    var editor = shapeEditor(m, id, name, geometry, footprint);
     var presentation = p(m);
     FormGuidance.describeShape(row, editor, presentation);
     editor.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -1496,101 +1495,30 @@ public final class MemberForm extends StudioPanel {
   }
 
   private JComponent shapeEditor(
-      Member member,
-      ShapeId id,
-      String name,
-      MemberValue geometry,
-      boolean footprint,
-      MemberInputs lifetime) {
-    return switch (geometry) {
-      case MemberValue.BoxValue box -> boxEditor(member, id, name, box, footprint, lifetime);
-      case MemberValue.PositionsValue positions ->
-          positionsEditor(member, id, name, positions.points(), footprint, lifetime);
-      default -> throw new IllegalArgumentException("Not a shape");
+      Member m, ShapeId id, String name, MemberValue geometry, boolean footprint) {
+    return inputs.shape(
+        new MemberShapeInputs.Shape(id, name, geometry, footprint, setUnavailable(m)),
+        shapeRows(),
+        edit -> {
+          if (id.row() < 0) submissions.submit(m, edit, true);
+          else saveRecordField(m, edit);
+        });
+  }
+
+  private MemberShapeInputs.Rows shapeRows() {
+    return new MemberShapeInputs.Rows() {
+      @Override
+      public JComponent removePoint(ShapeId path, int index, ShapeId pointAddress) {
+        return canEditValues() && path.row() < 0
+            ? MemberForm.this.removePoint(path, index, pointAddress)
+            : null;
+      }
+
+      @Override
+      public void address(ShapeId address, JComponent target) {
+        controls.putAddress(address, target);
+      }
     };
-  }
-
-  private BoxField boxEditor(
-      Member member,
-      ShapeId id,
-      String name,
-      MemberValue.BoxValue box,
-      boolean footprint,
-      MemberInputs lifetime) {
-    var lo = box.span().min();
-    var hi = box.span().max();
-    var editor =
-        new BoxField(
-            name,
-            new BoxField.Point(lo.x(), lo.y(), lo.z()),
-            new BoxField.Point(hi.x(), hi.y(), hi.z()));
-    configureCoordinates(editor.minimum(), name + " Min", footprint, setUnavailable(member));
-    configureCoordinates(editor.maximum(), name + " Max", footprint, setUnavailable(member));
-    editor.onCommit((min, max) -> {
-      var low = new Point(min.x(), min.y(), min.z());
-      var high = new Point(max.x(), max.y(), max.z());
-      var changed = !low.equals(lo) ? editor.minimum() : editor.maximum();
-      var old = !low.equals(lo) ? lo : hi;
-      var next = !low.equals(lo) ? low : high;
-      int axis = old.x() != next.x() ? 0 : old.y() != next.y() ? 1 : 2;
-      submitShape(
-          member,
-          id,
-          lifetime,
-          changed.axis(axis).input(),
-          new MemberValue.BoxValue(new Span(low, high)));
-    });
-    return editor;
-  }
-
-  private JComponent positionsEditor(
-      Member member,
-      ShapeId id,
-      String name,
-      List<Point> points,
-      boolean horizontal,
-      MemberInputs lifetime) {
-    var rows = new ArrayList<Component>();
-    for (int i = 0; i < points.size(); i++) {
-      int index = i;
-      var point = points.get(i);
-      String label = "Point " + (i + 1);
-      String title = name + " " + label;
-      var editor = new CoordinateField(title, point.x(), point.y(), point.z());
-      var pointAddress = horizontal ? new ShapeId(member.name(), index, null) : null;
-      configureCoordinates(editor, title, horizontal, setUnavailable(member));
-      editor.onCommit((axis, value) -> {
-        // A horizontal edit replaces one coordinate in the full authored point.
-        if (horizontal && axis == 1) return;
-        submitShape(
-            member,
-            id,
-            lifetime,
-            editor.axis(axis).input(),
-            MemberCollections.setCoordinate(points, index, axis, value));
-      });
-      var field = horizontal ? horizontalPoint(editor, pointAddress, title, point.y()) : editor;
-      var line = new FormRow(label, field);
-      if (canEditValues() && id.row() < 0) line.setMeta(removePoint(id, index, pointAddress));
-      rows.add(line);
-    }
-    return Ui.column(StudioTheme.px("space-4"), rows.toArray(Component[]::new));
-  }
-
-  private JComponent horizontalPoint(
-      CoordinateField editor, ShapeId address, String title, long y) {
-    var x = editor.axis(0).input();
-    x.putClientProperty("address", address);
-    editor.axis(2).input().putClientProperty("address", address);
-    controls.putAddress(address, x);
-    var sourceY = Prose.small("Y " + y + " in file", "text-secondary");
-    sourceY.setName("source-y-" + address.member() + "-" + address.row());
-    sourceY.setFocusable(false);
-    sourceY.getAccessibleContext().setAccessibleName(title + " Y in file, " + y);
-    String reason = "Only X and Z shape the path. Y stays as written.";
-    sourceY.getAccessibleContext().setAccessibleDescription(reason);
-    sourceY.setToolTipText(reason);
-    return Ui.column(StudioTheme.px("space-2"), editor, sourceY);
   }
 
   private JButton removePoint(ShapeId path, int index, ShapeId pointAddress) {
@@ -1611,42 +1539,6 @@ public final class MemberForm extends StudioPanel {
     button.setName("remove-point-" + pointAddress.member() + "-" + index);
     bind(button, "DELETE", action, () -> button.doClick(0));
     return button;
-  }
-
-  private void configureCoordinates(
-      CoordinateField coordinates, String title, boolean hideY, String disabled) {
-    for (int axis = 0; axis < 3; axis++) {
-      int index = axis;
-      NumberField number = coordinates.axis(axis);
-      var input = number.input();
-      input.putClientProperty("studio.numberField", number);
-      input.setName(title + " " + "XYZ".charAt(axis));
-      String written = input.getText();
-      ValueControl.designUndo(input, () -> written, actions);
-      if (hideY && axis == 1) coordinates.setAxisVisible(axis, false);
-      if (disabled != null) number.setDisabledReason(disabled);
-      Runnable bounds =
-          () -> {
-            if (siteBounds == null) {
-              number.clearRange();
-              return;
-            }
-            var lo = siteBounds.min();
-            var hi = siteBounds.max();
-            number.setRange(
-                index == 0 ? lo.x() : index == 1 ? lo.y() : lo.z(),
-                index == 0 ? hi.x() : index == 1 ? hi.y() : hi.z());
-          };
-      drawGates.add(bounds);
-    }
-  }
-
-  private void submitShape(
-      Member member, ShapeId id, MemberInputs lifetime, JTextField field, MemberValue next) {
-    if (!lifetime.isOpen()) return;
-    var edit = new MemberInputs.Edit(id, field, null, next, false);
-    if (id.row() < 0) submissions.submit(member, edit, true);
-    else saveRecordField(member, edit);
   }
 
   private static void bind(JComponent owner, String key, String action, Runnable run) {
