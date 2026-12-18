@@ -2838,10 +2838,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     plans.display().open(id);
   }
 
-  private void selectStoredPlan(String id, Runnable afterSelection) {
-    plans.display().open(id, afterSelection);
-  }
-
   private void renderPlan(String id) {
     run("plan.render", id);
   }
