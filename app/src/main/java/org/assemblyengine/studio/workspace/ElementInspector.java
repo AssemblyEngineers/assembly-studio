@@ -1142,15 +1142,6 @@ final class ElementInspector extends ToolWindow {
     if (tabs.getTabCount() != 0) tabs.setSelectedIndex(0);
   }
 
-  /// Whether a diagnostic is the conflict finding that names an element.
-  ///
-  /// The server gives the element only inside the message, so this matches on the text `element
-  /// <name> `, with the trailing space keeping `deck` from matching `deck_2`.
-  static boolean isConflictOn(Diagnostic diagnostic, String element) {
-    return diagnostic.code().equals(SchematicView.CONFLICT_CODE)
-        && diagnostic.message().contains("element " + element + " ");
-  }
-
   /// Reads the selected element's facts again, for a server or a slice that has changed.
   void refresh() {
     show(subject(), readState(), true);
@@ -2202,7 +2193,7 @@ final class ElementInspector extends ToolWindow {
       if ((diagnostic.file().equals(element.path())
               && diagnostic.line() >= element.first()
               && diagnostic.line() <= element.last())
-          || isConflictOn(diagnostic, element.name())) {
+          || PreviewData.isConflictOn(diagnostic, element.name())) {
         if (firstFinding == null || (!firstFinding.error() && diagnostic.error())) {
           firstFinding = diagnostic;
         }

@@ -149,8 +149,7 @@ final class PreviewData {
     return diagnostics.stream()
         .filter(PreviewData::isConflict)
         .flatMap(diagnostic ->
-            elements.stream()
-                .filter(element -> ElementInspector.isConflictOn(diagnostic, element.name())))
+            elements.stream().filter(element -> isConflictOn(diagnostic, element.name())))
         .map(Element::name)
         .distinct()
         .toList();
@@ -158,6 +157,15 @@ final class PreviewData {
 
   static boolean isConflict(Diagnostic finding) {
     return finding != null && SchematicView.CONFLICT_CODE.equals(finding.code());
+  }
+
+  /// Whether a diagnostic is the conflict finding that names an element.
+  ///
+  /// The server gives the element only inside the message, so this matches on the text `element
+  /// <name> `, with the trailing space keeping `deck` from matching `deck_2`.
+  static boolean isConflictOn(Diagnostic diagnostic, String element) {
+    return diagnostic.code().equals(SchematicView.CONFLICT_CODE)
+        && diagnostic.message().contains("element " + element + " ");
   }
 
   void close() {
