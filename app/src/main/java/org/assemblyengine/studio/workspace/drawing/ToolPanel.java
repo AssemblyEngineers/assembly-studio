@@ -10,11 +10,9 @@ import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.event.WindowFocusListener;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -95,7 +93,7 @@ public final class ToolPanel {
   private final View3dPane view;
   private final ToolSession session;
   private final ToolLayer layer;
-  private List<ToolClient.ToolInfo> declared = List.of();
+  private final DiscoveredToolActions discovered;
   private final DrawingSelection selection;
   private static final String CHOOSE_AGAIN = "The drawing tools changed. Choose a tool again.";
   private boolean closed;
@@ -197,6 +195,13 @@ public final class ToolPanel {
     presenter = this::showDialog;
     catalog =
         new DrawingToolCatalog(lsp, channel, this::toolConnectionChanged, this::catalogChanged);
+    discovered =
+        new DiscoveredToolActions(
+            actions,
+            () -> closed ? List.of() : catalog.lastKnown(),
+            this::declaredByModule,
+            this::startReason,
+            this::startDiscovered);
     worker = new StartChannel(channel, catalog);
     session = createSession(worker, apply);
     layer = new ToolLayer(view, session);
@@ -981,19 +986,7 @@ public final class ToolPanel {
   }
 
   private void refreshDiscovered() {
-    var available =
-        closed
-            ? List.<ToolClient.ToolInfo>of()
-            : catalog.lastKnown().stream().filter(tool -> !declaredByModule(tool)).toList();
-    if (declared.equals(available)) return;
-    for (var tool : declared) actions.remove(declaredId(tool));
-    declared = available;
-    for (var tool : declared) {
-      actions.register(
-          SiteActions.SiteAction.of(
-                  declaredId(tool), humanTitle(tool.name()), () -> startDiscovered(tool))
-              .availableWhen(() -> startReason(tool)));
-    }
+    discovered.refresh();
   }
 
   private boolean declaredByModule(ToolClient.ToolInfo tool) {
@@ -1015,12 +1008,6 @@ public final class ToolPanel {
   public ExtensionCommand command(String id) {
     for (var tool : moduleTools) if (tool.declaration.actionId().equals(id)) return tool.command;
     return null;
-  }
-
-  private static String declaredId(ToolClient.ToolInfo tool) {
-    return "tools.start.x"
-        + HexFormat.of()
-            .formatHex((tool.component() + "\0" + tool.name()).getBytes(StandardCharsets.UTF_8));
   }
 
   private String startReason(ToolClient.ToolInfo tool) {
@@ -1922,7 +1909,7 @@ public final class ToolPanel {
     if (pointEntry != null) pointEntry.dialog().dismiss();
     closeGestureEditors();
     while (!moduleTools.isEmpty()) moduleTools.getLast().close();
-    refreshDiscovered();
+    discovered.close();
     for (String id : RECOVERY_ACTIONS) actions.remove(id);
     session.close();
   }
