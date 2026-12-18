@@ -195,9 +195,7 @@ public final class LiveLanguageServer implements LanguageServer {
   private final SavedDocumentWrites written;
   private final EngineOutput output = new EngineOutput();
   private volatile Process process;
-  private volatile SiteWatcher watcher;
-  private volatile BiConsumer<List<Map<String, Object>>, List<Map<String, Object>>>
-      watchedBatchProcessed = (observed, forwarded) -> {};
+  private final SiteWatch siteWatch;
   private volatile State state = State.RELOADING;
   private volatile Exit exit;
   private final ContextSelection inputs;
@@ -408,6 +406,16 @@ public final class LiveLanguageServer implements LanguageServer {
     this.cwd = cwd.toAbsolutePath().normalize();
     this.site = realPath(this.cwd);
     this.decoder = new DiagnosticDecoder(site);
+    this.siteWatch =
+        new SiteWatch(
+            site,
+            written,
+            relative -> {
+              synchronized (this) {
+                return documents.buffer(relative);
+              }
+            },
+            watchedChanges());
     this.inputs = new ContextSelection(inherited);
     restart();
   }
@@ -524,7 +532,7 @@ public final class LiveLanguageServer implements LanguageServer {
   private void startNew() {
     var previous = transport;
     if (previous != null) retire(previous, initialized, ConnectionEnding.REPLACED);
-    releaseWatcher();
+    siteWatch.release();
     process = null;
     state = State.RELOADING;
     initialized = false;
@@ -667,7 +675,7 @@ public final class LiveLanguageServer implements LanguageServer {
     synchronized (this) {
       if (closed || target != transport || target.terminal || initialized) return;
       finishTransport(target, ConnectionEnding.EXITED);
-      releaseWatcher();
+      siteWatch.release();
       process = null;
       var details = new ArrayList<>(output.snapshot());
       if (failure != null) details.add(failure.toString());
@@ -814,7 +822,7 @@ public final class LiveLanguageServer implements LanguageServer {
     StudioDiagnostics.record("engine initialize generation=" + target.epoch + " pid=" + p.pid());
     Thread.ofVirtual().start(() -> read(p, target));
     Thread.ofVirtual().start(() -> output.read(p.getErrorStream(), epoch));
-    Thread.ofVirtual().start(() -> watchSite(p, target));
+    Thread.ofVirtual().start(() -> siteWatch.watch(p, epoch, target.watchesRegistered));
     Thread.ofVirtual()
         .start(() -> {
           try {
@@ -866,7 +874,7 @@ public final class LiveLanguageServer implements LanguageServer {
       if (target != transport || p != process) return;
       boolean hadStarted = initialized;
       initialized = false;
-      releaseWatcher();
+      siteWatch.release();
       process = null;
       exit = new Exit(String.join(" ", argv), cwd.toString(), status, output.snapshot());
       state = State.STOPPED;
@@ -878,68 +886,44 @@ public final class LiveLanguageServer implements LanguageServer {
     changed();
   }
 
-  /// Closes the watcher on another thread, since closing a watch service can wait on its poller.
-  private void releaseWatcher() {
-    var old = watcher;
-    watcher = null;
-    if (old == null) return;
-    Thread.ofVirtual()
-        .start(() -> {
-          try {
-            old.close();
-          } catch (IOException ignored) {
-          }
-        });
-  }
+  /// The server's side of the site watch: which connection owns a batch, under this lock.
+  private SiteWatch.Changes watchedChanges() {
+    return new SiteWatch.Changes() {
+      @Override
+      public boolean accepting(long epoch) {
+        return epoch == generation && initialized && !closed;
+      }
 
-  private void watchSite(Process p, Transport target) {
-    long epoch = target.epoch;
-    try {
-      var active =
-          new SiteWatcher(
-              site,
-              reported -> {
-                watchedSiteChanges(reported, epoch);
-                if (reported.isEmpty()) target.watchesRegistered.complete(null);
-              },
-              () -> {
-                if (epoch == generation && p.isAlive()) kill(p);
-              },
-              failure -> {
-                if (epoch == generation && p.isAlive() && !closed) kill(p);
-              });
-      boolean stale;
-      synchronized (this) {
-        stale = epoch != generation || closed || p != process;
-        if (!stale) watcher = active;
+      @Override
+      public boolean adopt(long epoch, Process p, Runnable install) {
+        synchronized (LiveLanguageServer.this) {
+          if (epoch != generation || closed || p != process) return false;
+          install.run();
+          return true;
+        }
       }
-      if (stale) {
-        active.close();
-        return;
+
+      @Override
+      public void fault(long epoch, Process p, boolean overflow) {
+        if (epoch == generation && p.isAlive() && (overflow || !closed)) kill(p);
       }
-      active.run();
-    } catch (IOException e) {
-      if (epoch == generation && p.isAlive() && !closed) kill(p);
-    }
+
+      @Override
+      public boolean report(List<Map<String, Object>> changes, boolean sourceChanged, long epoch) {
+        return reportWatchedChanges(changes, sourceChanged, epoch);
+      }
+
+      @Override
+      public void rescan(long epoch) {
+        rescanSite(epoch);
+      }
+    };
   }
 
   CompletableFuture<Void> watchedBatchProcessedForTest(
       BiConsumer<List<Map<String, Object>>, List<Map<String, Object>>> listener) {
-    watchedBatchProcessed = listener;
+    siteWatch.onBatchForTest(listener);
     return transport.watchesRegistered.copy();
-  }
-
-  private void watchedSiteChanges(List<Map<String, Object>> reported, long epoch) {
-    if (epoch != generation || !initialized || closed) return;
-    if (reported.isEmpty()) {
-      rescanSite(epoch);
-      return;
-    }
-    var changes = reported.stream().filter(change -> !ownWrite(change)).toList();
-    if (!changes.isEmpty()
-        && !reportWatchedChanges(
-            changes, changes.stream().anyMatch(this::designSourceEvent), epoch)) return;
-    watchedBatchProcessed.accept(reported, changes);
   }
 
   private void read(Process p, Transport target) {
@@ -1495,25 +1479,6 @@ public final class LiveLanguageServer implements LanguageServer {
         List.of(Map.of("uri", uri(path(file)), "type", event.wire)), false, generation);
   }
 
-  private boolean designSourceEvent(Map<String, Object> change) {
-    var file = Path.of(URI.create((String) change.get("uri")));
-    String name = file.getFileName().toString();
-    if (!name.endsWith(".ae")) return name.equals("ae.lock") || name.endsWith(".jar");
-    Buffer open;
-    synchronized (this) {
-      open = documents.buffer(site.relativize(file));
-    }
-    // Studio saving an already checked open buffer is not a second source edit.
-    if (open == null
-        || !java.nio.file.Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS))
-      return true;
-    try {
-      return !open.text().equals(java.nio.file.Files.readString(file));
-    } catch (IOException unreadable) {
-      return true;
-    }
-  }
-
   private boolean reportWatchedChanges(
       List<Map<String, Object>> changes, boolean sourceChanged, long epoch) {
     synchronized (this) {
@@ -1552,11 +1517,6 @@ public final class LiveLanguageServer implements LanguageServer {
                   notification(
                       "textDocument/didSave", Map.of("textDocument", Map.of("uri", uri(p))))));
     refreshForDesignCheck();
-  }
-
-  private boolean ownWrite(Map<String, Object> change) {
-    var file = Path.of(URI.create((String) change.get("uri"))).toAbsolutePath().normalize();
-    return written.isEcho(site, file, Objects.equals(change.get("type"), FileEvent.DELETED.wire));
   }
 
   @Override
@@ -2115,7 +2075,7 @@ public final class LiveLanguageServer implements LanguageServer {
     var active = transport;
     retire(active, initialized, ConnectionEnding.CLOSED);
     initialized = false;
-    releaseWatcher();
+    siteWatch.release();
     if (active.process == null) state = State.STOPPED;
     timer.shutdown();
   }
