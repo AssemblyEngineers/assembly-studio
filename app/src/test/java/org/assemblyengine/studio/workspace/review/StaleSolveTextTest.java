@@ -19,13 +19,13 @@ class StaleSolveTextTest {
   void progressNamesTheElementItsPlaceAndItsStep() {
     assertEquals(
         "Solving trunk (element 1).",
-        ProposalController.progressText(new StaleSolveEvents.Progress("trunk", 1, -1, -1)));
+        StaleSolveRun.progressText(new StaleSolveEvents.Progress("trunk", 1, -1, -1)));
     assertEquals(
         "Solving bridge (element 2). 3 of 5 done.",
-        ProposalController.progressText(new StaleSolveEvents.Progress("bridge", 2, 3, 5)));
+        StaleSolveRun.progressText(new StaleSolveEvents.Progress("bridge", 2, 3, 5)));
     assertEquals(
         "Solving cut (element 3).",
-        ProposalController.progressText(new StaleSolveEvents.Progress("cut", 3, 1, -1)));
+        StaleSolveRun.progressText(new StaleSolveEvents.Progress("cut", 3, 1, -1)));
   }
 
   // Plant: a message that calls every cancelled run's jobs unfinished misdescribes a run that
@@ -35,7 +35,7 @@ class StaleSolveTextTest {
     assertEquals(
         "Solve cancelled. No files changed. The finished solves of trunk, bridge stay in"
             + " .ae/jobs.",
-        ProposalController.cancelledText(
+        StaleSolveRun.cancelledText(
             new StaleSolveEvents.Cancelled(List.of(job("trunk"), job("bridge")), true)));
   }
 
@@ -45,15 +45,14 @@ class StaleSolveTextTest {
   void cancelledSaysNothingChangedAndWhatWasLeft() {
     assertEquals(
         "Solve cancelled. No files changed.",
-        ProposalController.cancelledText(new StaleSolveEvents.Cancelled(List.of(), false)));
+        StaleSolveRun.cancelledText(new StaleSolveEvents.Cancelled(List.of(), false)));
     assertEquals(
         "Solve cancelled. No files changed. The unfinished solve of trunk stays in .ae/jobs.",
-        ProposalController.cancelledText(
-            new StaleSolveEvents.Cancelled(List.of(job("trunk")), false)));
+        StaleSolveRun.cancelledText(new StaleSolveEvents.Cancelled(List.of(job("trunk")), false)));
     assertEquals(
         "Solve cancelled. No files changed. The unfinished solves of trunk, bridge stay in"
             + " .ae/jobs.",
-        ProposalController.cancelledText(
+        StaleSolveRun.cancelledText(
             new StaleSolveEvents.Cancelled(List.of(job("trunk"), job("bridge")), false)));
   }
 }

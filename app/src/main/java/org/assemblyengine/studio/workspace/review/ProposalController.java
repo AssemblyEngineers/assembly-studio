@@ -11,7 +11,6 @@ import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -191,6 +190,7 @@ public final class ProposalController implements AutoCloseable {
   private final SolveReviews solves = new SolveReviews();
   private final SolveResults results;
   private final JobResultOpening jobs;
+  private final StaleSolveRun staleRun;
 
   /// Answers `ae solve --stale` in place of the engine.
   void staleSolveForTest(Function<Invocation, StaleSolveEvents.Outcome> runner) {
@@ -204,8 +204,7 @@ public final class ProposalController implements AutoCloseable {
 
   /// Whether the running solve of everything out of date was told to stop.
   boolean staleSolveCancelledForTest() {
-    var run = results.running();
-    return run != null && run.command().cancelled();
+    return staleRun.cancelledForTest();
   }
 
   static final String NO_PROPOSAL = ReviewDecisions.NO_PROPOSAL;
@@ -310,6 +309,8 @@ public final class ProposalController implements AutoCloseable {
             this::reviewStepStarted,
             this::reviewStepSettled);
     this.jobs = new JobResultOpening(results, solves, lsp, status, steps, pane, new JobReview());
+    this.staleRun =
+        new StaleSolveRun(results, solves, editor, status, steps, pane, scene, new StaleReview());
     this.solveView = new SolvePresentation(solves, pane, status, links);
     this.addressRequests =
         new ReviewAddressRequests(
@@ -340,18 +341,23 @@ public final class ProposalController implements AutoCloseable {
     undoConfirmation = dialogs::confirmUndo;
     recoveryChoice = dialogs::chooseSavedCopy;
     recoveryConfirmation = dialogs::confirmRecovery;
-    editor.comparisonActions(links.actions(), comparison::openSource, comparison::pause);
-    pane.proposalFiles.selected =
-        () -> {
-          pane.updateAbout();
-          comparison.show();
-        };
+    connectComparison();
     this.unsubscribeAvailability = links.actions().onAvailabilityChanged(this::refreshActions);
     this.refreshTimer = new Timer(REFRESH_DELAY_MILLIS, event -> refresh());
     refreshTimer.setRepeats(false);
     scene.onPick(this::picked);
     if (!site.isDemo() && preferences != null) results.connect();
     followPaneVisibility();
+  }
+
+  /// The editor's comparison commands and the pane's file list both act on the comparison.
+  private void connectComparison() {
+    editor.comparisonActions(links.actions(), comparison::openSource, comparison::pause);
+    pane.proposalFiles.selected =
+        () -> {
+          pane.updateAbout();
+          comparison.show();
+        };
   }
 
   /// A pane that becomes visible shows what the site is now, not what it was when last looked at.
@@ -394,7 +400,7 @@ public final class ProposalController implements AutoCloseable {
     if (closed) return;
     lastDesignChange = observedAt;
     solveView.designFileChanged(observedAt);
-    if (!steps.changingFiles() && solves.designFileChanged(observedAt)) noteSetChanged();
+    if (!steps.changingFiles() && solves.designFileChanged(observedAt)) staleRun.noteChanged();
   }
 
   public JobPreviews previews() {
@@ -1139,7 +1145,7 @@ public final class ProposalController implements AutoCloseable {
     switch (id) {
       case REVIEW -> showReviewTab(true);
       case ACCEPT -> acceptSolve(solves.batch(), editor.designEditGeneration());
-      case REJECT -> declineSet("Solves rejected. No files changed.");
+      case REJECT -> staleRun.decline("Solves rejected. No files changed.");
       default -> {}
     }
   }
@@ -1670,161 +1676,55 @@ public final class ProposalController implements AutoCloseable {
   /// Runs `ae solve --stale` and opens its review set. A set that can no longer be accepted is
   /// replaced; nothing is written until Accept.
   public void solveOutOfDate(Invocation invocation) {
-    var why = solveOutOfDateReason(invocation != null);
-    if (why != null) {
-      status.message(why);
-      return;
-    }
-    if (solves.batch() != null) {
-      solves.clear();
-      closeReview();
-    }
-    var run = results.startRun(editor.designEditGeneration(), System.nanoTime());
-    solveStarted();
-    status.message("Checking what is out of date.");
-    steps.background(
-        () ->
-            results.prepareSet(
-                proposal,
-                run,
-                invocation,
-                progress -> {
-                  if (!closed && results.running() == run) status.message(progressText(progress));
-                }),
-        prepared -> {
-          if (results.finishRun(run)) showSet(prepared.afterCancellation(run), run);
-        },
-        problem -> {
-          if (!results.finishRun(run)) return;
-          steps.problem(
-              "Studio couldn’t open these solves. No files changed. Solve again.",
-              problem.toString(),
-              null,
-              null,
-              null);
-        });
+    staleRun.start(invocation);
   }
 
   /// Whether a solve of everything out of date is running, which Cancel solve stops.
   public boolean staleSolveRunning() {
-    return results.running() != null;
+    return staleRun.running();
   }
 
-  /// Stops a running solve of everything out of date, from Cancel solve or when the workspace
-  /// closes. The run then ends as [StaleSolveEvents.Cancelled] and offers nothing.
+  /// Stops a running solve of everything out of date, from Cancel solve.
   public void cancelStaleSolve() {
-    var run = results.running();
-    if (run == null) return;
-    if (!closed) status.message("Cancelling the solve.");
-    run.command().cancel();
+    staleRun.cancel();
   }
 
-  /// Where the run is, from its events. The run does not say how many elements it will solve before
-  /// it ends, so only the element and its place so far are given.
-  static String progressText(StaleSolveEvents.Progress progress) {
-    var text = "Solving " + progress.element() + " (element " + progress.job() + ")";
-    if (progress.done() >= 0 && progress.total() > 0)
-      return text + ". " + progress.done() + " of " + progress.total() + " done.";
-    return text + ".";
-  }
-
-  private void showSet(SolveResults.PreparedSet prepared, SolveResults.Run run) {
-    switch (prepared.outcome()) {
-      case StaleSolveEvents.ReviewSet set when set.jobs().isEmpty() ->
-          status.message("Nothing is out of date. No files changed.");
-      case StaleSolveEvents.ReviewSet set -> {
-        StudioDiagnostics.interaction(Interaction.SOLVE_REVIEW);
-        solves.show(
-            new SolveReviews.Batch(prepared.members(), run.designGeneration(), run.started()));
-        scene.clear();
-        steps.retireRefresh();
-        var entries = new ArrayList<ReviewPane.SetEntry>();
-        for (var member : prepared.members())
-          entries.add(
-              new ReviewPane.SetEntry(
-                  member.job().element(),
-                  new ReviewPane.Source(member.job().element(), member.job().component()),
-                  member.report(),
-                  member.offer().store(),
-                  member.files()));
-        pane.showStoreSet(entries);
-        showReviewTab(true);
-        status.message(
-            set.jobs().size() == 1
-                ? "1 solve is ready for review."
-                : set.jobs().size()
-                    + " solves are ready for review. Accept or reject them together.");
-        noteSetChanged();
-      }
-      case StaleSolveEvents.Refused refused -> showRefusedSet(refused);
-      case StaleSolveEvents.Cancelled cancelled -> status.message(cancelledText(cancelled));
-      case StaleSolveEvents.Failed failed ->
-          steps.problem(
-              "The solve failed. No proposal is open for review.",
-              failed.message(),
-              null,
-              null,
-              null);
-      case StaleSolveEvents.Invalid invalid ->
-          steps.problem(
-              "Studio couldn’t read the engine’s solve output. No proposal is open for review.",
-              invalid.reason(),
-              null,
-              null,
-              null);
+  /// What a solve of everything out of date reads and changes of Review.
+  private final class StaleReview implements StaleSolveRun.Review {
+    @Override
+    public String reason(boolean engineReady) {
+      return solveOutOfDateReason(engineReady);
     }
-    links.changed();
-  }
 
-  /// A cancelled run offers nothing. The engine could not tidy up, so the folders of the jobs it
-  /// started stay, and the builder is told where.
-  static String cancelledText(StaleSolveEvents.Cancelled cancelled) {
-    if (cancelled.jobs().isEmpty()) return "Solve cancelled. No files changed.";
-    var elements = cancelled.jobs().stream().map(StaleSolveEvents.Job::element).toList();
-    return "Solve cancelled. No files changed. The "
-        + (cancelled.finished() ? "finished " : "unfinished ")
-        + (elements.size() == 1 ? "solve of " : "solves of ")
-        + String.join(", ", elements)
-        + (elements.size() == 1 ? " stays" : " stay")
-        + " in .ae/jobs.";
-  }
+    @Override
+    public void solveStarted() {
+      ProposalController.this.solveStarted();
+    }
 
-  /// A run that ended without a review set offers nothing to accept, not even the jobs that were
-  /// done before the one that stopped.
-  private void showRefusedSet(StaleSolveEvents.Refused refused) {
-    var details = new StringBuilder();
-    for (var finding : refused.findings())
-      details
-          .append(finding.code())
-          .append(' ')
-          .append(finding.cause())
-          .append(": ")
-          .append(finding.message())
-          .append('\n');
-    var ended = refused.ended();
-    if (ended.isPresent()) {
-      var report = ended.get().result().orElseThrow().report();
-      details.append('\n').append(report.summary()).append('\n');
-      for (var stop : report.stops()) details.append(stop.reason()).append('\n');
+    @Override
+    public void closeOpenSet() {
+      closeReview();
     }
-    String headline;
-    if (!refused.cycles().isEmpty()) {
-      headline =
-          "Nothing was solved. These elements read each other’s results in a loop, so none can be"
-              + " solved first: "
-              + String.join("; ", refused.cycles().stream().map(f -> f.name()).toList())
-              + ".";
-    } else if (ended.isPresent()) {
-      headline =
-          "Nothing was solved for review. "
-              + ended.get().element()
-              + " "
-              + ended.get().result().orElseThrow().outcome().name().toLowerCase(Locale.ROOT)
-              + ", so no solve is offered.";
-    } else {
-      headline = "Nothing was solved. " + refused.findings().getFirst().message();
+
+    @Override
+    public void opened() {
+      showReviewTab(true);
     }
-    steps.problem(headline, details.toString(), null, null, null);
+
+    @Override
+    public void refreshActions() {
+      ProposalController.this.refreshActions();
+    }
+
+    @Override
+    public Proposal proposal() {
+      return proposal;
+    }
+
+    @Override
+    public void changed() {
+      links.changed();
+    }
   }
 
   private SetBlock setAcceptBlock() {
@@ -1848,29 +1748,10 @@ public final class ProposalController implements AutoCloseable {
     };
   }
 
-  private void declineSet(String outcome) {
-    solves.clear();
-    closeReview();
-    status.message(outcome);
-    links.changed();
-  }
-
-  /// A design edit after the run means the set no longer matches the design, so Review says so at
-  /// once and offers to solve again, as a single solve's Review does.
-  private void noteSetChanged() {
-    var set = solves.batch();
-    if (set == null || steps.changingFiles()) return;
-    if (!solves.outOfDate(set, editor.designEditGeneration())) return;
-    solves.requireRerun(set);
-    pane.solveOutOfDate(SET_CHANGED);
-    refreshActions();
-    links.changed();
-  }
-
   public void fileOperationsChanged() {
     if (closed) return;
     invalidateSavedEvidence();
-    noteSetChanged();
+    staleRun.noteChanged();
     solveView.designEdited(editor.designEditGeneration());
     noteDesignChangedAfterSolve();
     refreshActions();
@@ -2460,7 +2341,7 @@ public final class ProposalController implements AutoCloseable {
         // Keyboard history can replay an earlier solve while another result is in Review.
         // Its receipt must not replace that review's pane or release its comparison.
         if (!solves.open()) showIdleReview();
-        noteSetChanged();
+        staleRun.noteChanged();
         noteDesignChangedAfterSolve();
         status.message(
             redo ? "Solve accepted again." : "Solve undone. The earlier files are back in place.");
@@ -3156,7 +3037,7 @@ public final class ProposalController implements AutoCloseable {
     reviewReturn.close();
     editor.reviewDiff(null);
     jobs.close();
-    cancelStaleSolve();
+    staleRun.close();
     solves.cancelDeferred();
     solves.clear();
     solveView.clear();
