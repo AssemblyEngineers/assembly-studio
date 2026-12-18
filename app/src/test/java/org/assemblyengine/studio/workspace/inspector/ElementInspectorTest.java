@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -1169,6 +1170,37 @@ public class ElementInspectorTest {
           "png",
           output.resolve("element-inspector-empty-native-" + theme.id() + ".png").toFile());
     }
+  }
+
+  /// The state line shows only while it holds a section, and each id names one section.
+  @Test
+  void removingTheLastStateSectionHidesTheStateLineAndADuplicateIdIsRefused() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var element = new Element("site", "structure", "kernel", "site.ae", 0, 0, null);
+      var selection = new ElementSelection();
+      var inspector =
+          new ElementInspector(
+              fakeLanguageServer(element, null, "site.ae"), new SchematicView(), selection);
+      selection.select("site");
+      var stateLine = ExtensionUiFixture.named(inspector, "inspectorStateLine");
+      var first =
+          inspector.extensionSection("first", "fixture.test", "First", new JLabel("First"), true);
+      var second =
+          inspector.extensionSection(
+              "second", "fixture.test", "Second", new JLabel("Second"), true);
+      assertTrue(stateLine.isVisible());
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> inspector.extensionSection("first", "fixture.test", "Again", new JLabel(), true));
+      first.close();
+      assertTrue(stateLine.isVisible(), "one section is left");
+      second.close();
+      assertFalse(stateLine.isVisible());
+      first.close();
+      assertFalse(stateLine.isVisible());
+      inspector.dispose();
+    });
   }
 
   @Test
