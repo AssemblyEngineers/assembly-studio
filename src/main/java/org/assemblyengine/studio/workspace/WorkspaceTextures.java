@@ -36,6 +36,7 @@ import org.assemblyengine.studio.workspace.command.GameAssets;
 import org.assemblyengine.studio.workspace.preview.LocalScene;
 import org.assemblyengine.studio.workspace.preview.SceneAssets;
 import org.assemblyengine.studio.workspace.run.RunLog;
+import org.assemblyengine.studio.workspace.setup.StartProblems;
 
 /// Per-window texture setup. All archive reads and builds run away from the event thread.
 final class WorkspaceTextures {

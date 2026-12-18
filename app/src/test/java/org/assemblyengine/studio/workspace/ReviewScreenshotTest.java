@@ -73,7 +73,8 @@ public class ReviewScreenshotTest {
     return image;
   }
 
-  static void writeCapture(String name, Theme theme, BufferedImage image) throws IOException {
+  public static void writeCapture(String name, Theme theme, BufferedImage image)
+      throws IOException {
     Files.createDirectories(OUT);
     ImageIO.write(image, "png", OUT.resolve(name + "-" + theme.id() + ".png").toFile());
     var colors = new HashSet<Integer>();

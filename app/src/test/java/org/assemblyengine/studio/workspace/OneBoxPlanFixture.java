@@ -6,7 +6,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Objects;
 
-final class OneBoxPlanFixture {
+public final class OneBoxPlanFixture {
   private OneBoxPlanFixture() {}
 
   static Path directory() throws Exception {
@@ -21,7 +21,7 @@ final class OneBoxPlanFixture {
     }
   }
 
-  static Path copyDirectoryTo(Path targetParent) throws Exception {
+  public static Path copyDirectoryTo(Path targetParent) throws Exception {
     Path source = directory();
     Path destination = targetParent.resolve(source.getFileName());
     try (var paths = Files.walk(source)) {

@@ -33,6 +33,7 @@ import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.plan.ArtifactBrowserTest;
 import org.assemblyengine.studio.workspace.plan.PlanGenerationPanel;
 import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
+import org.assemblyengine.studio.workspace.setup.StartHarness;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -107,12 +108,12 @@ class StarterPlacementWizardTest {
   private Path useProbeFixture(StartHarness wizard, String mode) throws Exception {
     var folder = Files.createDirectory(temporary.resolve("probe"));
     var executable = folder.resolve("ae");
-    try (var fixture = getClass().getResourceAsStream("starter-probe-ae.py")) {
+    try (var fixture = getClass().getResourceAsStream("setup/starter-probe-ae.py")) {
       Files.copy(fixture, executable);
     }
     assertTrue(executable.toFile().setExecutable(true));
     Files.writeString(folder.resolve("mode"), mode);
-    StartHarness.onEdt(() -> wizard.journey.engine = Engine.of(executable));
+    StartHarness.onEdt(() -> wizard.useEngine(Engine.of(executable)));
     return folder.resolve("wire.jsonl");
   }
 
@@ -121,11 +122,8 @@ class StarterPlacementWizardTest {
     var wizard = new StartHarness(temporary, true);
     try {
       fetch(wizard, new Terrain(0, 80, false));
-      StartHarness.onEdt(() ->
-          wizard.journey.starterProbe =
-              (engine, site, query) -> {
-                throw ServeError.of(-32601, "Method not found", Map.of());
-              });
+      StartHarness.onEdt(
+          () -> wizard.failStarterProbe(() -> ServeError.of(-32601, "Method not found", Map.of())));
       wizard.click("startAddExample");
       wizard.await(
           "the older Engine limitation",
@@ -144,7 +142,7 @@ class StarterPlacementWizardTest {
     Inputs inputs;
     try {
       inputs = fetch(wizard, terrain);
-      StartHarness.onEdt(() -> wizard.journey.engine = Engine.of(AE));
+      StartHarness.onEdt(() -> wizard.useEngine(Engine.of(AE)));
       var offered = wizard.text("startExampleNote");
       assertTrue(
           StartHarness.onEdt(() -> wizard.find(JButton.class, "startAddExample").isVisible()),

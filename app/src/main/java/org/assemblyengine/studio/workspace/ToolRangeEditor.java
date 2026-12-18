@@ -11,6 +11,7 @@ import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
+import org.assemblyengine.studio.workspace.setup.WizardStep;
 
 /// Endpoints stay as text so an exact fraction never makes a round trip through floating point.
 final class ToolRangeEditor extends DialogScaffold {

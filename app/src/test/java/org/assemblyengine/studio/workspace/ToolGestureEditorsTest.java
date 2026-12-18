@@ -44,6 +44,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.workspace.setup.StartHarness;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;

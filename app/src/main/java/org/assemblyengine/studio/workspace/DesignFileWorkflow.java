@@ -20,6 +20,7 @@ import org.assemblyengine.studio.workspace.editor.DesignFileEditing;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.plan.SavedFileRefresh;
 import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.assemblyengine.studio.workspace.setup.ExampleDesign;
 import org.assemblyengine.studio.workspace.site.SiteDiskChange;
 
 /// Creates and publishes a site's design files, including those made when moving a block. All

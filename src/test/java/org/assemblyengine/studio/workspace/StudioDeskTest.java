@@ -105,6 +105,7 @@ import org.assemblyengine.studio.workspace.dock.PaneRegion;
 import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.run.RunPane;
+import org.assemblyengine.studio.workspace.setup.SetupTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough;
 import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
@@ -1749,11 +1750,12 @@ class StudioDeskTest {
         """);
     var region = new SiteState.Region("minecraft:overworld", -1, -1, 1, 1);
     var starter =
-        StarterExample.create(site, region, new ServerInfo.Dimension(region.dimension(), -64, 384));
+        SetupTestHooks.createStarterExample(
+            site, region, new ServerInfo.Dimension(region.dimension(), -64, 384));
     var preferences = new StudioPreferences(directory.resolve("settings/preferences.properties"));
     preferences.setEnginePath(Path.of(System.getenv("AE_TEST_RUNTIME"), "ae").toAbsolutePath());
     preferences.setSiteTrust(site, true);
-    var state = starter.firstView(SiteState.empty().withRegion(region));
+    var state = starter.apply(SiteState.empty().withRegion(region));
     SiteStateStore.open(preferences.siteStatesDirectory(), site)
         .queueSave(state)
         .get(5, TimeUnit.SECONDS);

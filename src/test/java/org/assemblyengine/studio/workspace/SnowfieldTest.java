@@ -47,6 +47,7 @@ import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.command.ReceiptNotePanel;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
+import org.assemblyengine.studio.workspace.setup.SetupTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -61,7 +62,8 @@ class SnowfieldTest {
     var site = directory.toRealPath();
     copyCapturedInputs(Path.of(System.getenv("STUDIO_NEXT_SNOWFIELD")), site);
     var region = new SiteState.Region("minecraft:overworld", 0, 0, 16, 16);
-    StarterExample.create(site, region, new ServerInfo.Dimension(region.dimension(), -64, 384));
+    SetupTestHooks.createStarterExample(
+        site, region, new ServerInfo.Dimension(region.dimension(), -64, 384));
 
     var inputs = StoredInputs.list(site);
     var snapshot = CommandTestHooks.newestSnapshot(inputs).orElseThrow().digest();

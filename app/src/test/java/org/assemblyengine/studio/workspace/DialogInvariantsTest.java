@@ -25,6 +25,7 @@ import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.workspace.setup.SetupTestHooks;
 import org.assemblyengine.studio.workspace.site.TrustDialog;
 import org.junit.jupiter.api.Test;
 
@@ -53,7 +54,7 @@ class DialogInvariantsTest {
         () ->
             ExtensionWorkspace.loadConfirmation(
                 "Earthworks", "da40775adb27bde6a491fd9aefc35e6890cbbd10c70317a8d5d7354c88365e76"));
-    dialogs.put("servers", () -> new ServerConfigurationPanel(null));
+    dialogs.put("servers", () -> SetupTestHooks.serverConfigurationPanel(null));
     dialogs.put("about", () -> HelpDialogs.createAboutPanel());
     dialogs.put("shortcuts", () -> HelpDialogs.createShortcutsPanel(ACTIONS));
     dialogs.put("view-controls", () -> HelpDialogs.createViewControlsPanel(() -> {}));
