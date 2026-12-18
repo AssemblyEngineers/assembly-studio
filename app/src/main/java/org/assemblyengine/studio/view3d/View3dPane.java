@@ -1474,6 +1474,17 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     start();
   }
 
+  /// Attaches a producer to the pane's frame mailbox in place of a render thread, for tests that
+  /// deliver synthetic readbacks with no graphics driver.
+  RenderThread.Sink attachFrameSinkForTest(Consumer<RenderThread.Frame> recycle) {
+    return frameMailbox.attach(recycle);
+  }
+
+  /// Takes the readback the event thread has yet to present, or null, for tests.
+  RenderThread.Frame takePendingFrameForTest() {
+    return frameMailbox.take();
+  }
+
   // ---- camera, as the actions use it ----
 
   /// The camera now.

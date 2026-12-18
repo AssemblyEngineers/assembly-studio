@@ -59,7 +59,7 @@ class View3dFrameDeliveryTest {
       delivery.sink().frame(late);
       SwingUtilities.invokeAndWait(() -> {
         assertFalse(pane.hasFrame());
-        assertNull(delivery.mailbox().take());
+        assertNull(delivery.pane().takePendingFrameForTest());
         assertEquals(List.of(queued, late), delivery.recycled());
       });
     } finally {
@@ -85,11 +85,11 @@ class View3dFrameDeliveryTest {
       sink.failed(new IllegalStateException("fixture graphics failure"));
       SwingUtilities.invokeAndWait(() -> {
         assertNotNull(pane.failure());
-        assertNull(delivery.mailbox().take());
+        assertNull(delivery.pane().takePendingFrameForTest());
       });
       sink.frame(late);
       SwingUtilities.invokeAndWait(() -> {
-        assertNull(delivery.mailbox().take());
+        assertNull(delivery.pane().takePendingFrameForTest());
         assertEquals(List.of(held, shown, late), delivery.recycled());
       });
     } finally {
@@ -113,7 +113,7 @@ class View3dFrameDeliveryTest {
       delivery.sink().frame(late);
       SwingUtilities.invokeAndWait(() -> {
         assertFalse(pane.hasFrame());
-        assertNull(delivery.mailbox().take());
+        assertNull(delivery.pane().takePendingFrameForTest());
         assertTrue(delivery.recycled().containsAll(List.of(held, late)));
       });
     } finally {
@@ -139,7 +139,7 @@ class View3dFrameDeliveryTest {
       delivery.sink().frame(late);
       SwingUtilities.invokeAndWait(() -> {
         assertFalse(pane.hasFrame(), "a late frame cannot install after close");
-        assertNull(delivery.mailbox().take());
+        assertNull(delivery.pane().takePendingFrameForTest());
         assertEquals(List.of(late), delivery.recycled());
       });
     } finally {
@@ -147,8 +147,7 @@ class View3dFrameDeliveryTest {
     }
   }
 
-  private record Delivery(
-      View3dPane pane, FrameMailbox mailbox, RenderThread.Sink sink, List<Frame> recycled) {}
+  private record Delivery(View3dPane pane, RenderThread.Sink sink, List<Frame> recycled) {}
 
   // Use the production sink with synthetic readbacks so the event thread needs no graphics driver.
   private static Delivery openPane() throws Exception {
@@ -158,18 +157,11 @@ class View3dFrameDeliveryTest {
           var pane = new View3dPane(new TestScene(), ignored -> {});
           pane.setSize(420, 280);
           View3dPaneTest.layoutAfresh(pane);
-          var mailbox = frameMailbox(pane);
           var recycled = new ArrayList<Frame>();
-          return new Delivery(pane, mailbox, mailbox.attach(recycled::add), recycled);
+          return new Delivery(pane, pane.attachFrameSinkForTest(recycled::add), recycled);
         });
     SwingUtilities.invokeAndWait(open);
     return open.get();
-  }
-
-  private static FrameMailbox frameMailbox(View3dPane pane) throws ReflectiveOperationException {
-    var mailbox = View3dPane.class.getDeclaredField("frameMailbox");
-    mailbox.setAccessible(true);
-    return (FrameMailbox) mailbox.get(pane);
   }
 
   private static Frame frame(View3dPane pane, boolean empty) throws ReflectiveOperationException {
