@@ -115,6 +115,20 @@ class CommandWindowTest {
   }
 
   @Test
+  void recoveryReusesOneWindowAndClosingTheSiteClosesIt() throws Exception {
+    SwingUtilities.invokeAndWait(() -> workspace.run("server.recovery"));
+    awaitState(() -> showing(RecoveryPanel.class), "the Recovery form");
+    var dialog = onEdt(() -> onlyDialog());
+    SwingUtilities.invokeAndWait(() -> {
+      workspace.run("server.recovery");
+      assertSame(dialog, onlyDialog());
+      workspace.dispose();
+      workspace = null;
+      assertFalse(dialog.isDisplayable());
+    });
+  }
+
+  @Test
   void changingThemeRecolorsTheRunningRecoveryDialog() throws Exception {
     SwingUtilities.invokeAndWait(() -> workspace.run("server.recovery"));
     awaitState(() -> showing(RecoveryPanel.class), "the Recovery form");
