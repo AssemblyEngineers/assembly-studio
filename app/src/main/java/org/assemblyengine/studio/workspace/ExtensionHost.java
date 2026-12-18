@@ -40,9 +40,6 @@ interface ExtensionHost {
   /// Where an extension's jobs are listed with the window's other runs.
   RunLog runLog();
 
-  /// Asks every surface that offers an extension's commands to say again whether they can run.
-  void refreshAvailability();
-
   /// Shows what went wrong with the extensions above the workspace, or nothing for an empty list.
   void showNotices(List<? extends JComponent> notices);
 

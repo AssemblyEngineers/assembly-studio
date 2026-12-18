@@ -4212,11 +4212,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public void refreshAvailability() {
-      refreshExtensionAvailability();
-    }
-
-    @Override
     public void showNotices(List<? extends JComponent> notices) {
       showExtensionNotices(notices);
     }

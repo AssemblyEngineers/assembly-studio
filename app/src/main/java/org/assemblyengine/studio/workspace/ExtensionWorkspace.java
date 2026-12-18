@@ -172,7 +172,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
               host.commands()::status,
               problem -> jobNotice(componentId, problem),
               host.review()::offerJob,
-              host::refreshAvailability);
+              refreshAvailability);
       var edit =
           new ExtensionEdits(
               componentId,
@@ -254,7 +254,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
       jobNotice(componentId, null);
       job.close();
       jobs.remove(componentId);
-      host.refreshAvailability();
+      refreshAvailability.run();
     }
   }
 
