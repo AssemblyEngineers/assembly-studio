@@ -11,16 +11,20 @@ import java.awt.event.ActionEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
+import javax.swing.JComponent;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.Engine;
@@ -34,6 +38,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Progress;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.workspace.command.CommandFixture;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
@@ -502,6 +507,96 @@ class MutationAuthorizationTest {
           2, WorldChangeTestHooks.commandRunsForTest(panel).history(site, "applyDryRun").size());
     });
     SwingTestSignals.awaitEnabled(dry);
+  }
+
+  @Test
+  void aDryRunThatAnswersAfterItsReviewEndedShowsNothingAndReleasesTheForm() throws Exception {
+    var gate = useEngineThatWaitsFor("gate-ended");
+    prepare();
+    var dry = SwingTestSignals.onEdt(() -> button("mutationDryRun"));
+    SwingUtilities.invokeAndWait(() -> {
+      dispatch(dry);
+      assertTrue(panel.busyDialog(), "a running dry run keeps the form open");
+      panel.siteFilesWritten(List.of(site.resolve("site.ae")));
+      assertTrue(named(panel, "mutationInputFields", JComponent.class).isVisible());
+    });
+    Files.writeString(gate, "");
+    var entry =
+        SwingTestSignals.onEdt(() ->
+            WorldChangeTestHooks.commandRunsForTest(panel).history(site, "applyDryRun").getFirst());
+    awaitDryWorker(entry);
+    awaitOnEdt(() -> !panel.busyDialog());
+    SwingUtilities.invokeAndWait(() -> {
+      var result = named(panel, "mutationDryResult", Prose.class);
+      assertEquals("", result.getText(), "the result belonged to the review that ended");
+      assertFalse(result.isVisible());
+      assertFalse(dryRunProgress().isVisible());
+    });
+  }
+
+  @Test
+  void aDryRunThatAnswersAfterTheFormClosedDoesNotRefreshIt() throws Exception {
+    var gate = useEngineThatWaitsFor("gate-closed");
+    prepare();
+    var dry = SwingTestSignals.onEdt(() -> button("mutationDryRun"));
+    var entry = new AtomicReference<LocalCommandRuns.Entry>();
+    SwingUtilities.invokeAndWait(() -> {
+      dispatch(dry);
+      entry.set(
+          WorldChangeTestHooks.commandRunsForTest(panel).history(site, "applyDryRun").getFirst());
+      panel.close();
+      // Closing refreshes the form once, while the dry run is still running.
+      assertTrue(dryRunProgress().isVisible());
+    });
+    Files.writeString(gate, "");
+    awaitDryWorker(entry.get());
+    // Let the dry run's own answer, queued on the event thread, run first.
+    Thread.sleep(100);
+    SwingUtilities.invokeAndWait(() -> {});
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(dryRunProgress().isVisible(), "a closed form is not refreshed again");
+      assertEquals(
+          "Dry run: asking the server…", named(panel, "mutationDryResult", Prose.class).getText());
+    });
+  }
+
+  /// Gives the form an engine whose every command waits until the returned file exists.
+  private Path useEngineThatWaitsFor(String name) throws Exception {
+    var root = directory.toRealPath();
+    var gate = root.resolve(name);
+    var executable =
+        Files.writeString(
+            root.resolve("ae-" + name),
+            "#!/bin/sh\nwhile [ ! -e '" + gate + "' ]; do sleep 0.02; done\nexit 1\n");
+    assertTrue(executable.toFile().setExecutable(true));
+    engines = WorkspaceEngine.fixed(new Engine(executable));
+    return gate;
+  }
+
+  /// The dry run's progress strip, found by the activity it names.
+  private Component dryRunProgress() {
+    var pending = new ArrayList<Component>(List.of(panel));
+    while (!pending.isEmpty()) {
+      var next = pending.removeLast();
+      if (next instanceof Progress progress) {
+        for (var child : progress.getComponents())
+          if ("Apply dry run".equals(child.getAccessibleContext().getAccessibleName()))
+            return progress;
+      }
+      if (next instanceof Container nested) pending.addAll(List.of(nested.getComponents()));
+    }
+    throw new AssertionError("no dry run progress");
+  }
+
+  private static void awaitOnEdt(BooleanSupplier condition) throws Exception {
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    var met = new AtomicBoolean();
+    while (System.nanoTime() < end) {
+      SwingUtilities.invokeAndWait(() -> met.set(condition.getAsBoolean()));
+      if (met.get()) return;
+      Thread.sleep(10);
+    }
+    throw new AssertionError("timed out");
   }
 
   private static void awaitDryWorker(LocalCommandRuns.Entry entry) {
