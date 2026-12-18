@@ -136,6 +136,130 @@ class ArchitectureTest {
     assertTrue(forbidden(edges).contains(new Edge(STUDIO + ".api", "org.assemblyengine.engine")));
   }
 
+  /**
+   * Classes outside a big class's own package that keep it whole, as a field or a constructor
+   * parameter. Each one makes every public method a forward that cannot be deleted. The budget is
+   * the count when the rule landed; it may only go down.
+   */
+  @Test
+  void bigClassesGainNoNewHolders() throws Exception {
+    Path main = Path.of(Screens.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+    Path desktop = Path.of(System.getProperty("studio.desktop.compileJava"));
+    Map<String, Integer> budget =
+        Map.of(
+            STUDIO + ".workspace.editor.EditorPanel", 23,
+            STUDIO + ".view3d.View3dPane", 18,
+            STUDIO + ".workspace.review.ProposalController", 6);
+    List<String> problems = new ArrayList<>();
+    for (Map.Entry<String, Integer> entry : budget.entrySet()) {
+      Set<String> holders = new java.util.TreeSet<>(holders(main, entry.getKey()));
+      holders.addAll(holders(desktop, entry.getKey()));
+      String simple = entry.getKey().substring(entry.getKey().lastIndexOf('.') + 1);
+      if (holders.size() > entry.getValue()) {
+        problems.add(
+            simple
+                + " has "
+                + holders.size()
+                + " holders, budget "
+                + entry.getValue()
+                + ". A new class takes it whole as a field or constructor parameter. Give that"
+                + " class the owner it uses instead (for example editorPanel().openFiles() or a"
+                + " narrow interface it defines), built in WorkspaceView. Holders: "
+                + holders);
+      } else if (holders.size() < entry.getValue()) {
+        problems.add(
+            simple
+                + " now has "
+                + holders.size()
+                + " holders, budget "
+                + entry.getValue()
+                + ". Lower its budget in ArchitectureTest to "
+                + holders.size()
+                + " so the removed holder cannot come back. Holders: "
+                + holders);
+      }
+    }
+    assertEquals(List.of(), problems);
+  }
+
+  @Test
+  void holderRuleSeesFieldsAndConstructorParameters(@TempDir Path dir) throws Exception {
+    Path big = dir.resolve("Big.java");
+    Path field = dir.resolve("FieldHolder.java");
+    Path parameter = dir.resolve("ParameterHolder.java");
+    Path same = dir.resolve("SamePackage.java");
+    Path user = dir.resolve("MethodUser.java");
+    Files.writeString(big, "package org.assemblyengine.studio.big; public class Big {}");
+    Files.writeString(
+        same, "package org.assemblyengine.studio.big; class SamePackage { Big big; }");
+    Files.writeString(
+        field,
+        "package org.assemblyengine.studio.a; class FieldHolder {"
+            + " static class Inner { org.assemblyengine.studio.big.Big big; } }");
+    Files.writeString(
+        parameter,
+        "package org.assemblyengine.studio.a; class ParameterHolder {"
+            + " ParameterHolder(org.assemblyengine.studio.big.Big big) {} }");
+    Files.writeString(
+        user,
+        "package org.assemblyengine.studio.a; class MethodUser {"
+            + " void use(org.assemblyengine.studio.big.Big big) {} }");
+    assertEquals(
+        0,
+        ToolProvider.getSystemJavaCompiler()
+            .run(
+                null,
+                null,
+                null,
+                "-d",
+                dir.toString(),
+                big.toString(),
+                same.toString(),
+                field.toString(),
+                parameter.toString(),
+                user.toString()));
+    assertEquals(
+        Set.of(STUDIO + ".a.FieldHolder", STUDIO + ".a.ParameterHolder"),
+        holders(dir, STUDIO + ".big.Big"));
+  }
+
+  /**
+   * Top-level classes that hold {@code target} in a field or constructor parameter, counting their
+   * nested classes. The target's own package and the composition roots are allowed.
+   */
+  private static Set<String> holders(Path classes, String target) throws Exception {
+    String descriptor = "L" + target.replace('.', '/') + ";";
+    String ownPackage = target.substring(0, target.lastIndexOf('.'));
+    Set<String> allowed =
+        Set.of(
+            STUDIO + ".workspace.WorkspaceView",
+            STUDIO + ".workspace.StudioDesk",
+            STUDIO + ".workspace.CellEditor");
+    Set<String> result = new HashSet<>();
+    // The test runtime may see the main classes as a jar rather than a directory.
+    try (var jar =
+            Files.isDirectory(classes) ? null : java.nio.file.FileSystems.newFileSystem(classes);
+        var files = Files.walk(jar == null ? classes : jar.getPath("/"))) {
+      for (Path file : files.filter(path -> path.toString().endsWith(".class")).toList()) {
+        java.lang.classfile.ClassModel model =
+            java.lang.classfile.ClassFile.of().parse(Files.readAllBytes(file));
+        String name = model.thisClass().asInternalName().replace('/', '.');
+        String topLevel = name.contains("$") ? name.substring(0, name.indexOf('$')) : name;
+        String pkg = topLevel.substring(0, Math.max(0, topLevel.lastIndexOf('.')));
+        if (pkg.equals(ownPackage) || allowed.contains(topLevel)) continue;
+        boolean field =
+            model.fields().stream()
+                .anyMatch(candidate -> candidate.fieldType().stringValue().equals(descriptor));
+        boolean parameter =
+            model.methods().stream()
+                .filter(method -> method.methodName().stringValue().equals("<init>"))
+                .anyMatch(method -> method.methodType().stringValue().contains(descriptor));
+        if (field || parameter) result.add(topLevel);
+      }
+    }
+    return result;
+  }
+
   private static List<Edge> dependencies(Path classes) throws Exception {
     Path jdeps = Path.of(System.getProperty("java.home"), "bin", "jdeps");
     Path outputFile = Files.createTempFile("studio-jdeps", ".txt");
