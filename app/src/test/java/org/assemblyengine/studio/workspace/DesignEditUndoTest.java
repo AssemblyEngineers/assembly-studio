@@ -220,6 +220,12 @@ public class DesignEditUndoTest {
         }
       });
       awaitText(second, "# second\n");
+      // The step undoes second.ae on disk first, then first.ae in its open tab, unsaved. Closing
+      // the window does not stop an undo it already admitted, and a part still to run then finds
+      // no open tab and writes first.ae into the folder being deleted. Wait for the whole step.
+      awaitOpenText(view, Path.of("first.ae"), "# first\n");
+      awaitIdle(operations);
+      assertEquals("# moved first\n", Files.readString(first));
       SwingUtilities.invokeAndWait(() ->
           assertEquals("site sample {}\n# unrelated typing\n", view.editorPanel().currentText()));
     } finally {
@@ -247,6 +253,16 @@ public class DesignEditUndoTest {
       Thread.sleep(10);
     }
     fail("Editor did not show " + file + ": " + text);
+  }
+
+  private static void awaitOpenText(WorkspaceView view, Path file, String text) throws Exception {
+    var open = new AtomicReference<java.util.Optional<String>>();
+    for (int tries = 0; tries < 500; tries++) {
+      SwingUtilities.invokeAndWait(() -> open.set(view.editorPanel().openDesignText(file)));
+      if (open.get().filter(text::equals).isPresent()) return;
+      Thread.sleep(10);
+    }
+    assertEquals(java.util.Optional.of(text), open.get(), "the open tab of " + file);
   }
 
   static java.util.Optional<String> replay(WorkspaceView view, boolean redo) throws Exception {
