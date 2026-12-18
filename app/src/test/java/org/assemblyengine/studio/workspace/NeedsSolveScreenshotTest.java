@@ -978,15 +978,19 @@ class NeedsSolveScreenshotTest {
       view.view3dPane().setMode(ViewMode.ELEVATION);
     });
     String solveAction = "extension.earthworks.action.solve";
+    // A design check can start between a look at Solve and the run, and Solve then only explains
+    // why it cannot run. Run it in the event that finds it available.
     await(
-        () -> edt(() -> view.unavailableReason(solveAction) == null),
+        () ->
+            edt(() -> {
+              if (view.unavailableReason(solveAction) != null) return false;
+              view.run(solveAction);
+              assertFalse(
+                  text(view.elementInspector(), "designMessageText").startsWith("Last attempt: "),
+                  "A new solve clears the previous attempt.");
+              return true;
+            }),
         () -> edt(() -> view.unavailableReason(solveAction)));
-    SwingUtilities.invokeAndWait(() -> {
-      view.run(solveAction);
-      assertFalse(
-          text(view.elementInspector(), "designMessageText").startsWith("Last attempt: "),
-          "A new solve clears the previous attempt.");
-    });
     await(
         () -> edt(() -> readyMessages(view, "Pick pad level")),
         () -> "The real pad stop was not addressed: " + edt(() -> text(view, "designMessageText")));
