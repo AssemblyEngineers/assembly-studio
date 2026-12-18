@@ -69,7 +69,6 @@ import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultCaret;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.ActionContext;
-import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
@@ -213,11 +212,7 @@ public final class EditorPanel extends ToolWindow
         else sheet.show(this, "Undo design edit");
       };
   private final JPanel authoring = new StudioPanel(new BorderLayout());
-  // A block move that stopped partway leaves the two files in a state the builder must act on, so
-  // its words stay above the tabs, whichever tab is selected, until a later move moves the block
-  // or the builder dismisses them.
-  private final JPanel moveNoticeSlot = new StudioPanel(new BorderLayout());
-  private String moveNotice;
+  private final MoveNotice moveNotice = new MoveNotice(() -> actionContext);
   private final EditorComparison comparison = new EditorComparison(this, authoring);
 
   public void reviewDiff(JComponent next) {
@@ -354,11 +349,9 @@ public final class EditorPanel extends ToolWindow
     content.add(empty, "empty");
     content.add(tabs, "files");
     contentCards.show(content, "empty");
-    moveNoticeSlot.setOpaque(false);
-    FocusReturn.install(moveNoticeSlot);
     var files = new StudioPanel(new BorderLayout());
     files.setOpaque(false);
-    files.add(moveNoticeSlot, BorderLayout.NORTH);
+    files.add(moveNotice.component(), BorderLayout.NORTH);
     files.add(content, BorderLayout.CENTER);
     authoring.add(files, BorderLayout.CENTER);
     body().add(comparison.view(), BorderLayout.CENTER);
@@ -1623,7 +1616,7 @@ public final class EditorPanel extends ToolWindow
               // A declined move changed nothing, so the earlier message still describes the files.
               switch (outcome) {
                 case BlockMove.Outcome.MovedNotSaved partial -> moveStopped(partial.message());
-                case BlockMove.Outcome.Saved saved -> showMoveNotice(null);
+                case BlockMove.Outcome.Saved saved -> dismissMoveNotice();
                 case BlockMove.Outcome.Declined declined -> {}
               }
               done.accept(outcome);
@@ -1631,42 +1624,20 @@ public final class EditorPanel extends ToolWindow
         .start();
   }
 
-  public static final String DISMISS_MOVE_NOTICE = "file.dismiss-move-notice";
+  public static final String DISMISS_MOVE_NOTICE = MoveNotice.DISMISS;
 
   /// The words of the last block move that stopped partway, while they are shown.
   public Optional<String> moveNotice() {
-    return Optional.ofNullable(moveNotice);
+    return moveNotice.message();
   }
 
   /// Says above the tabs that a block move stopped partway, in the words its outcome gives.
   public void moveStopped(String words) {
-    showMoveNotice(Objects.requireNonNull(words));
+    moveNotice.stopped(words);
   }
 
   public void dismissMoveNotice() {
-    showMoveNotice(null);
-  }
-
-  private void showMoveNotice(String message) {
-    if (Objects.equals(moveNotice, message)) return;
-    moveNotice = message;
-    moveNoticeSlot.removeAll();
-    if (message != null) {
-      var dismiss = Buttons.secondary("Dismiss", Buttons.Height.COMPACT);
-      dismiss.getAccessibleContext().setAccessibleName(Actions.get(DISMISS_MOVE_NOTICE).name());
-      dismiss.putClientProperty("studio.actionId", DISMISS_MOVE_NOTICE);
-      dismiss.addActionListener(event -> {
-        if (actionContext != null) MenuBars.dispatch(actionContext, DISMISS_MOVE_NOTICE);
-        else dismissMoveNotice();
-      });
-      var banner =
-          new Banner(
-              Banner.Kind.WARN, "The block move stopped partway.", message, null, null, dismiss);
-      banner.setName("editorMoveStopped");
-      moveNoticeSlot.add(banner, BorderLayout.CENTER);
-    }
-    moveNoticeSlot.revalidate();
-    moveNoticeSlot.repaint();
+    moveNotice.dismiss();
   }
 
   /// Why no Move block can start now, or null.
