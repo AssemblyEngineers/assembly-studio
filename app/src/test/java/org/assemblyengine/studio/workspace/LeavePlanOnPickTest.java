@@ -6,11 +6,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
+import java.util.function.BiConsumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.serve.ToolClient;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.shapes.DesignAddress;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -73,6 +77,31 @@ class LeavePlanOnPickTest {
                   null));
       assertFalse(view.previewData().isPlanShowing());
     });
+  }
+
+  /// A drawing can finish after a plan was put back on show, so the result it selects must leave
+  /// the plan too. The demo engine serves no drawing tools, so the test calls the callback the
+  /// workspace registers with the tool panel, which the panel runs for a finished drawing.
+  @Test
+  void finishingADrawingLeavesThePlan() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var field = selectElementCallback();
+      var element = new Workspace.Element("platform_deck", Optional.of("plots/east.ae"));
+      field.accept(element, new WorkspaceEdit.Position(0, 0));
+      assertEquals("platform_deck", view.selectedElementForTest());
+      assertFalse(view.previewData().isPlanShowing());
+    });
+  }
+
+  @SuppressWarnings("unchecked")
+  private BiConsumer<Workspace.Element, WorkspaceEdit.Position> selectElementCallback() {
+    try {
+      var field = ToolPanel.class.getDeclaredField("selectElement");
+      field.setAccessible(true);
+      return (BiConsumer<Workspace.Element, WorkspaceEdit.Position>) field.get(view.toolsForTest());
+    } catch (ReflectiveOperationException e) {
+      throw new AssertionError(e);
+    }
   }
 
   @Test
