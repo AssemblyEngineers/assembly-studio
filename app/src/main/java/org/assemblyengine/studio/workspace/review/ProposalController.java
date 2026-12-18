@@ -274,6 +274,7 @@ public final class ProposalController implements AutoCloseable {
   private CellNotice cellNotice = CellNotice.SHARED;
   private final SavedReviewEvidence savedEvidence;
   private final ReviewAddresses addresses;
+  private final ReviewAddressRequests addressRequests;
   private final CheckpointReview checkpoints;
   private final ReviewNavigation reviewNavigation;
   private final ReviewReturn reviewReturn;
@@ -315,6 +316,9 @@ public final class ProposalController implements AutoCloseable {
     this.history = new ProposalHistory(editor, lsp, reviewSession, addresses, new HistoryView());
     this.pane = new ReviewPane(links.actions(), new PaneHost());
     this.solveView = new SolvePresentation(solves, pane, status, links);
+    this.addressRequests =
+        new ReviewAddressRequests(
+            addresses, reviewSession, savedEvidence, lsp, pane.proposalFiles, new AddressView());
     this.comparison =
         new ReviewComparison(
             pane,
@@ -1002,7 +1006,7 @@ public final class ProposalController implements AutoCloseable {
             if (!reviewSession.finishAdoption(adopting) || closed || !isOpen()) return;
             links.sitePublished(finished.files());
             refreshSoon();
-            if (review() != null) loadAddresses(review());
+            if (review() != null) addressRequests.load(review());
           });
       show(finished.review(), finished.compile(), proposal.view());
       if (openNow) showReviewTab(false);
@@ -1210,7 +1214,7 @@ public final class ProposalController implements AutoCloseable {
               .thenRun(() -> {
                 var made = review();
                 if (!closed && made != null && made.checkpoint() == idSaved)
-                  present(() -> loadAddresses(made));
+                  present(() -> addressRequests.load(made));
               });
           showIdleReview();
           status.message("Checkpoint " + idSaved + " saved.");
@@ -2202,7 +2206,7 @@ public final class ProposalController implements AutoCloseable {
     boolean agent = decision.view().agentReview();
     // The check can become usable between publishing Review and pressing Keep. Give history the
     // address request while the accepted files still describe that check.
-    if (!agent) present(() -> loadAddressesBeforeKeep(published));
+    if (!agent) present(() -> addressRequests.loadBeforeKeep(published));
     keepWithEditorApproval(
         subject,
         Set.copyOf(subject.paths()),
@@ -2212,7 +2216,7 @@ public final class ProposalController implements AutoCloseable {
               return checkpoints.accept(owner, published);
             },
         kept -> {
-          if (!agent) present(() -> loadAcceptedAddresses(published));
+          if (!agent) present(() -> addressRequests.loadAccepted(published));
           history.remember(owner, kept.value(), List.of(), kept.admission());
           closeReview();
           decided(agent, "Changes kept.");
@@ -2837,14 +2841,11 @@ public final class ProposalController implements AutoCloseable {
   public void languageChanged() {
     if (closed) return;
     previews.languageChanged(lsp);
-    addresses.languageChanged();
+    addressRequests.languageChanged();
     invalidateSavedEvidence();
     if (isOpen() && (proposal.reopened() || comparison.reviewSelected() || pane.showingAgent()))
       refreshSoon();
-    if (isOpen()
-        && review() != null
-        && addresses.ready()
-        && !addresses.snapshot().equals(reviewSession.snapshotAsked())) loadAddresses(review());
+    addressRequests.askAgainIfStale(review());
   }
 
   private void show(Review made, Optional<ReviewCompile> cellsCompile, ProposalView state) {
@@ -2889,7 +2890,7 @@ public final class ProposalController implements AutoCloseable {
               savedReviewText(made),
               !state.agentReview()));
     }
-    loadAddresses(review());
+    addressRequests.load(review());
     comparison.show();
     updateAgentReviewNotice();
     links.changed();
@@ -3285,89 +3286,43 @@ public final class ProposalController implements AutoCloseable {
     return review() != null && reviewDecisions().conflict(editor.dirtyFiles()) != null;
   }
 
-  private void loadSavedAddresses(Review made) {
-    if (reviewSession.readingSaved() || !reviewSession.changes().isEmpty()) return;
-    var request = addresses.savedChanges(made, lsp.context().orElse(null));
-    reviewSession.trackSaved(request);
-    pane.proposalFiles.savedAddressesNote("Reading addresses in the agent’s saved files…");
-    request.whenComplete((found, failure) ->
-        SwingUtilities.invokeLater(() -> {
-          if (closed || !isOpen() || !reviewSession.isSavedRequest(request) || !conflicted())
-            return;
-          pane.proposalFiles.savedAddressesNote(
-              failure == null
-                  ? ""
-                  : "Studio couldn’t read addresses in the agent’s saved files."
-                      + " Refresh review retries the read.");
-          if (failure == null) showAddresses(found);
-        }));
-  }
-
-  private void showAddresses(List<AddressChanges.Change> found) {
-    if (!reviewSession.updateChanges(found)) return;
-    pane.setAddresses(found);
-    comparison.show();
-  }
-
-  /// Asks the engine what the changed files hold, once it has checked them, and lists the changes
-  /// by address. Before that the list is empty, and it never stops the review.
-  private void loadAddresses(Review made) {
-    if (proposal.reopened() || reviewSession.adopting() || !addresses.canCompare(made.checkpoint()))
-      return;
-    if (conflicted()) {
-      loadSavedAddresses(made);
-      return;
+  /// What the address requests read of the displayed review, and where their answers go.
+  private final class AddressView implements ReviewAddressRequests.Shown {
+    @Override
+    public boolean open() {
+      return isOpen();
     }
-    reviewSession.cancelSaved();
-    if (!addresses.ready()) return;
-    var snapshot = addresses.snapshot();
-    if (reviewingSavedFiles() && !savedEvidence.addressesCurrent(savedReviewText(made), snapshot))
-      return;
-    requestAddresses(made, snapshot);
-  }
 
-  private void loadAddressesBeforeKeep(Review made) {
-    if (!reviewSession.snapshotAsked().equals(addresses.snapshot())) loadAddresses(made);
-  }
-
-  private void loadAcceptedAddresses(Review made) {
-    if (!addresses.canCompare(made.checkpoint()) || !addresses.ready()) return;
-    var snapshot = addresses.snapshot();
-    var text = savedReviewText(made);
-    if (!savedEvidence.addressesCurrent(text, snapshot)) {
-      if (!savedEvidence.canReadAcceptedAddresses(text, snapshot)) return;
-      reviewSession.discardLiveAddresses();
+    @Override
+    public boolean conflicted() {
+      return ProposalController.this.conflicted();
     }
-    if (!reviewSession.snapshotAsked().equals(snapshot)) requestAddresses(made, snapshot);
-  }
 
-  private void requestAddresses(Review made, Optional<String> snapshot) {
-    var request = reviewSession.requestAddresses(snapshot);
-    addresses
-        .changes(made, snapshot)
-        .thenAccept(
-            found -> SwingUtilities.invokeLater(() -> completeAddressReview(request, found)));
-  }
+    @Override
+    public boolean reopened() {
+      return proposal.reopened();
+    }
 
-  private void completeAddressReview(
-      ReviewSession.AddressRequest request, List<AddressChanges.Change> found) {
-    if (closed) return;
-    if (reviewSession.completeKept(request, found, history.reopened())) showAddresses(found);
-    if (!reviewSession.isCurrent(request)) return;
-    if (!addresses.ready()
-        || !addresses.snapshot().equals(request.snapshot())
-        || conflicted()
-        || isOpen()
-            && reviewingSavedFiles()
-            && !savedEvidence.addressesCurrent(savedReviewText(review()), request.snapshot())) {
-      reviewSession.retire(request);
-      return;
+    @Override
+    public boolean reviewingSaved() {
+      return reviewingSavedFiles();
     }
-    if (!isOpen()) {
-      reviewSession.answerDuringDecision(found);
-      return;
+
+    @Override
+    public SavedText savedText(Review made) {
+      return savedReviewText(made);
     }
-    showAddresses(found);
+
+    @Override
+    public DesignHistory.Step held() {
+      return history.reopened();
+    }
+
+    @Override
+    public void shown(List<AddressChanges.Change> found) {
+      pane.setAddresses(found);
+      comparison.show();
+    }
   }
 
   // ---- helpers and test hooks ----
@@ -3459,8 +3414,7 @@ public final class ProposalController implements AutoCloseable {
     solves.cancelDeferred();
     solves.clear();
     solveView.clear();
-    reviewSession.cancelSaved();
-    addresses.close();
+    addressRequests.close();
     checkpoints.closeCells();
     previews.discardAll();
     history.close();
