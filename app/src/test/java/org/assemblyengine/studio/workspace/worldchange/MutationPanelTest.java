@@ -64,6 +64,7 @@ import org.assemblyengine.studio.cli.MutationTestRuns;
 import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.RecoveryInspection;
+import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -990,6 +991,70 @@ class MutationPanelTest {
     });
     awaitHistory(resultPanel, 2);
     assertReopenedResult(resultPanel, runs.history(site).get(0));
+  }
+
+  @Test
+  void aRunThatFinishesAfterTheFormClosedStartsNoHistoryRead(@TempDir Path temporary)
+      throws Exception {
+    Path temp = temporary.toRealPath(), site = Files.createDirectory(temp.resolve("site"));
+    copyMutationFixture(
+        Path.of("src/test/resources/contracts/plan-directory/one-box/.ae"), site.resolve(".ae"));
+    Path exe = temp.resolve("exe"), config = temp.resolve("config");
+    Files.writeString(exe, "fake");
+    assertTrue(exe.toFile().setExecutable(true));
+    Files.writeString(
+        config,
+        "{\"sandbox\":{\"key\":\"private\",\"port\":1,\"sandbox\":true,\"sites\":[\"/site\"]}}");
+    // A history read resolves the site on a worker; other resolutions happen elsewhere.
+    var historyReads = new AtomicInteger();
+    var ownership =
+        new SiteCommandOwnership(path -> {
+          if (!SwingUtilities.isEventDispatchThread()
+              && Thread.currentThread().getName().startsWith("SwingWorker"))
+            historyReads.incrementAndGet();
+          return path.toRealPath();
+        });
+    var started = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var runs =
+        MutationTestRuns.create(
+            ownership,
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    started.countDown();
+                    try {
+                      release.await();
+                    } catch (InterruptedException e) {
+                      Thread.currentThread().interrupt();
+                    }
+                    return new ProcessRunner.Nonzero(
+                        1,
+                        RecoveryPanelTest.stagedRefusal(),
+                        "private credential",
+                        ProcessLifecycleFixtures.exited());
+                  }
+
+                  public void cancel() {}
+                },
+            Duration.ofMinutes(1));
+    try {
+      submitAndDetach(site, config, exe, runs);
+      assertTrue(started.await(5, TimeUnit.SECONDS));
+      var panel = openApplyHistory(site, exe, runs);
+      awaitHistory(panel, 1);
+      SwingUtilities.invokeAndWait(panel::close);
+      int before = historyReads.get();
+      release.countDown();
+      runs.history(site).get(0).completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+      // The completion is answered on the event thread; let it and anything it queues run.
+      Thread.sleep(100);
+      SwingUtilities.invokeAndWait(() -> {});
+      Thread.sleep(100);
+      assertEquals(before, historyReads.get(), "a closed form reads no more history");
+    } finally {
+      release.countDown();
+    }
   }
 
   private static MutationRuns detachedFailureRuns(
