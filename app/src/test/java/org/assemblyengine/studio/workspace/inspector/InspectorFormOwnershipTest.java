@@ -370,6 +370,78 @@ class InspectorFormOwnershipTest {
     }
   }
 
+  /// Moving between elements while nothing the engine reports has changed reuses the settings
+  /// already read. A forced refresh reads again.
+  @Test
+  void settingsReadOnceAreReusedUntilARefreshIsForced(@TempDir Path site) throws Exception {
+    var fixture = open(site);
+    try {
+      SwingUtilities.invokeAndWait(() -> assertEquals(1, fixture.reads));
+      SwingUtilities.invokeAndWait(() -> fixture.selection.select("ramp", Path.of(PATH)));
+      SwingUtilities.invokeAndWait(() -> fixture.selection.select("deck", Path.of(PATH)));
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(2, fixture.reads);
+        assertEquals("deck", fixture.inspector.currentMembers().members().element().name());
+        fixture.inspector.refresh();
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(3, fixture.reads);
+        assertEquals("deck", fixture.inspector.currentMembers().members().element().name());
+      });
+    } finally {
+      fixture.close();
+    }
+  }
+
+  /// A stale reply may be bound from older text, so the next visit reads the element again.
+  @Test
+  void aStaleReplyIsNotReused(@TempDir Path site) throws Exception {
+    var fixture = open(site);
+    try {
+      var stale = new LinkedHashMap<>(memberReply("ramp", SNAPSHOT, 1, 1));
+      stale.put("stale", true);
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.nextRead = CompletableFuture.completedFuture(stale);
+        fixture.selection.select("ramp", Path.of(PATH));
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals("ramp", fixture.inspector.currentMembers().members().element().name());
+        fixture.selection.select("deck", Path.of(PATH));
+      });
+      SwingUtilities.invokeAndWait(() -> fixture.selection.select("ramp", Path.of(PATH)));
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(3, fixture.reads);
+        assertEquals("ramp", fixture.inspector.currentMembers().members().element().name());
+      });
+    } finally {
+      fixture.close();
+    }
+  }
+
+  @Test
+  void settingsThatArriveAfterTheInspectorClosesInstallNothing(@TempDir Path site)
+      throws Exception {
+    var fixture = open(site);
+    try {
+      var delayed = new CompletableFuture<Object>();
+      var published = new ArrayList<ElementInspector.MemberSelection>();
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.nextRead = delayed;
+        fixture.selection.select("ramp", Path.of(PATH));
+        fixture.inspector.onMembers(published::add);
+        published.clear();
+        fixture.inspector.dispose();
+      });
+      delayed.complete(memberReply("ramp", SNAPSHOT, 1, 1));
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(List.of(), published);
+        assertNull(fixture.inspector.currentMembers());
+      });
+    } finally {
+      fixture.close();
+    }
+  }
+
   @Test
   void anUnusableReplyWithdrawsTheFormAndOffersRetry(@TempDir Path site) throws Exception {
     var fixture = open(site);
@@ -495,6 +567,7 @@ class InspectorFormOwnershipTest {
     long compile = 1;
     long rise = 1;
     CompletableFuture<Object> nextRead;
+    int reads;
     WorkspaceEdit edit;
     Consumer<WorkspaceEditApplier.Outcome> write;
 
@@ -590,6 +663,7 @@ class InspectorFormOwnershipTest {
     }
 
     private CompletableFuture<Object> readMembers(Map<String, Object> params) {
+      reads++;
       if (nextRead != null) {
         var delayed = nextRead;
         nextRead = null;
