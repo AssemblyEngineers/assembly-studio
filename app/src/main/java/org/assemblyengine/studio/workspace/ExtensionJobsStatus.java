@@ -1,0 +1,24 @@
+package org.assemblyengine.studio.workspace;
+
+import java.util.Optional;
+import org.assemblyengine.studio.api.Jobs;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
+
+/// What the window's tools and status ask about the solves extension modules run. Before a module
+/// loads, and in a window that hosts no extensions, no job runs.
+interface ExtensionJobsStatus {
+  /// Whether a module's solve is running.
+  boolean busy();
+
+  /// What the first active module job is doing, such as "Solving grade", or null when none runs.
+  String activeJob();
+
+  /// Stops every module's running solve.
+  void cancelRunning();
+
+  /// Tells the jobs a member was written, and says whether one of them changed its answers.
+  boolean memberWritten(ElementInspector.MemberChange change);
+
+  /// The newest stop of any element's solve, for the design as a whole.
+  Optional<Jobs.StopAge> anyStop();
+}

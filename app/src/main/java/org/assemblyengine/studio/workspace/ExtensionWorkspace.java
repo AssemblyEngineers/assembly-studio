@@ -56,7 +56,7 @@ import org.assemblyengine.studio.workspace.inspector.ReportedStop;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Keeps extension navigation on the same selection and camera as the workspace's built-in UI.
-final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.Solver {
+final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkflow.Solver {
   private static final String WORKSPACE_UNDO = "edit.undo-workspace-edit";
 
   private final ExtensionCamera camera;
@@ -391,20 +391,23 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
 
   /// The site's checkpoints have opened. Recovery can move the lock file, so the session starts
   /// only after this, and only once the site is trusted.
-  void checkpointsOpened() {
+  @Override
+  public void checkpointsOpened() {
     checkpointsOpened = true;
     startWhenReady();
   }
 
   /// The builder trusted the site. Trust must be settled before even remembered extensions can be
   /// discovered and loaded, and it can come before or after the checkpoints open.
-  void trustGranted() {
+  @Override
+  public void trustGranted() {
     startWhenReady();
   }
 
   /// Gives the modules the window's places, once every one of them exists. The session starts only
   /// after this, so no module mounts into a window that is still being built.
-  void mount(ExtensionHost host) {
+  @Override
+  public void mount(ExtensionHost host) {
     if (this.host != null) throw new IllegalStateException("The extensions are already mounted");
     this.host = host;
     presentation = new ExtensionPresentation(host, selection, language);
@@ -414,6 +417,11 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
   /// Whether `mount` has run. Until then the solve questions belong to nobody.
   boolean mounted() {
     return host != null;
+  }
+
+  @Override
+  public ExtensionWorkspace solving() {
+    return mounted() ? this : null;
   }
 
   /// Starts the mounted session at once, for a test whose transport opens no checkpoints.
@@ -427,20 +435,24 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
       session.start(moduleHost);
   }
 
-  ExtensionSession session() {
+  @Override
+  public ExtensionSession session() {
     return session;
   }
 
-  ExtensionPresentation presentation() {
+  @Override
+  public ExtensionPresentation presentation() {
     return presentation;
   }
 
-  boolean busy() {
+  @Override
+  public boolean busy() {
     return jobs.values().stream().anyMatch(ExtensionJobs::busy);
   }
 
   /// What the first active module job is doing, such as "Solving grade", or null when none runs.
-  String activeJob() {
+  @Override
+  public String activeJob() {
     for (var job : jobs.values()) {
       var active = job.activeJob();
       if (active != null) return active;
@@ -459,7 +471,8 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
   }
 
   /// The newest stop of any element's solve, for the design as a whole.
-  Optional<Jobs.StopAge> anyStop() {
+  @Override
+  public Optional<Jobs.StopAge> anyStop() {
     Optional<Jobs.StopAge> found = Optional.empty();
     for (var job : jobs.values()) {
       var stop = job.anyStop();
@@ -831,7 +844,8 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
             site.drawingTools()));
   }
 
-  Map<Viewport.CellRole, String> cellRoleNames(String component) {
+  @Override
+  public Map<Viewport.CellRole, String> cellRoleNames(String component) {
     for (var module : session.loadedModules()) {
       if (module.name().equals(component)) return module.context().cellRoleNames();
     }
@@ -840,7 +854,9 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
 
   /// The pictures of the first loaded module that pictures the setting `member` of a `kind`
   /// element, or empty when none does.
-  Optional<Function<String, Optional<Contributions.Picture>>> pictures(String kind, String member) {
+  @Override
+  public Optional<Function<String, Optional<Contributions.Picture>>> pictures(
+      String kind, String member) {
     for (var module : session.loadedModules()) {
       var pictures = module.context().pictures(kind, member);
       if (pictures.isPresent()) return pictures;
@@ -849,7 +865,8 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
   }
 
   /// A range reader bound to one address, or null if its extension contributes no ranges.
-  ToolSession.LevelReach levelReach(String component, Jobs.Subject address) {
+  @Override
+  public ToolSession.LevelReach levelReach(String component, Jobs.Subject address) {
     for (var module : session.loadedModules()) {
       if (module.name().equals(component))
         return module.context().levelRangeQuery(address).map(LevelPicker::new).orElse(null);
@@ -870,7 +887,8 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
     }
   }
 
-  List<ReportedStop> stopsFor(String element) {
+  @Override
+  public List<ReportedStop> stopsFor(String element) {
     for (var job : jobs.values()) {
       var stops = job.stopsFor(element);
       if (!stops.isEmpty()) return stops;
@@ -878,13 +896,15 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
     return List.of();
   }
 
-  boolean memberWritten(ElementInspector.MemberChange edit) {
+  @Override
+  public boolean memberWritten(ElementInspector.MemberChange edit) {
     boolean changed = false;
     for (var job : jobs.values()) changed |= job.memberWritten(edit);
     return changed;
   }
 
-  void cancelRunning() {
+  @Override
+  public void cancelRunning() {
     for (var job : List.copyOf(jobs.values())) job.cancelRunning();
   }
 

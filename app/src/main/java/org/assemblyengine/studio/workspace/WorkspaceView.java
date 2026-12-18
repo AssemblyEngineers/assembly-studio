@@ -286,7 +286,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   // Read off the event thread too, as when Review starts a second engine.
   private volatile boolean disposed;
   private final AtomicBoolean serverUpdateQueued = new AtomicBoolean();
-  private final ExtensionWorkspace extensions;
+  private final WorkspaceExtensions extensions;
   private KitPanes kitPanes;
   private final ExtensionHost extensionHost = new HostedExtensions();
   private final JPanel extensionNotices = new StudioPanel();
@@ -559,8 +559,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       preview = new PreviewData(lsp, site.isDemo());
       layers = new LayeredScene(worldScene);
       view3d = createSceneView();
-      recordedPreview = configureSceneView(worldScene);
       extensions = createLocalExtensions();
+      recordedPreview = configureSceneView(worldScene);
       planPane = createPlanPane();
       plans = createPlans();
       annotations = createAnnotations();
@@ -708,7 +708,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             solves,
             selection,
             solveOwners,
-            this::solvingExtensions,
+            () -> extensions.solving(),
             this::solveEngine,
             this::agentWriting);
     var solve =
@@ -716,7 +716,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             site,
             solves,
             solveAvailability,
-            this::solvingExtensions,
+            () -> extensions.solving(),
             engines,
             proposals,
             status,
@@ -1584,9 +1584,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           .terrain(() -> localScene.streamer().map(TileStreamer::meshes).orElseGet(List::of));
     }
     tools.externalJobs(
-        this::hasExtensionJobs,
-        () -> extensions == null ? null : extensions.activeJob(),
-        this::cancelExtensionJobs);
+        this::hasExtensionJobs, () -> extensions.activeJob(), this::cancelExtensionJobs);
     tools.externalJobWaits(() -> siteCommands.solveAvailability().waitingForCheck());
     tools.activeFile(() -> drawingFile.enginePath(editor.currentFile()));
   }
@@ -1790,27 +1788,27 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (startup != null) {
       startup.onChange(this::serverChanged);
       startup.onTrustGranted(() -> {
-        if (extensions != null) extensions.trustGranted();
+        extensions.trustGranted();
       });
       // After the window is shown, so a question has a window to sit over.
       SwingUtilities.invokeLater(startup::begin);
     }
     SwingUtilities.invokeLater(() ->
         proposals.begin(() -> {
-          if (extensions != null) extensions.checkpointsOpened();
+          extensions.checkpointsOpened();
         }));
   }
 
   /// Every part exists now, so the extensions get their places before anything starts.
   private void startWorkspace() {
-    if (extensions != null) extensions.mount(extensionHost);
+    extensions.mount(extensionHost);
     presentation.restore(dock);
     workspaceLayout.restore();
     scheduleWorkspaceStartup();
     watchWorkspaceInputs();
   }
 
-  private ExtensionWorkspace createLocalExtensions() {
+  private WorkspaceExtensions createLocalExtensions() {
     return preferences != null && !site.isDemo()
         ? new ExtensionWorkspace(
             site.root(),
@@ -1820,13 +1818,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             view3d,
             () -> startup != null && startup.initialTrustGranted(),
             this::refreshExtensionAvailability)
-        : null;
-  }
-
-  /// The extensions that answer for solves, once they are mounted. Before that, as in a window with
-  /// none, no extension owns a solve.
-  private ExtensionWorkspace solvingExtensions() {
-    return extensions != null && extensions.mounted() ? extensions : null;
+        : new NoExtensions();
   }
 
   private void watchWorkspaceInputs() {
@@ -2259,8 +2251,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final class SavedFileUpdates implements SavedFileRefresh.Updates {
     @Override
     public void reading() {
-      if (extensions != null && lsp instanceof LanguageServerSession session)
-        session.designChanged();
+      // Only extension modules listen, so a window that hosts none tells nobody.
+      if (lsp instanceof LanguageServerSession session) session.designChanged();
     }
 
     @Override
@@ -2504,7 +2496,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private ToolSession.LevelReach levelReach(String member, int row, String field) {
-    if (extensions == null || selection.current() == null) return null;
+    if (selection.current() == null) return null;
     var address =
         new Jobs.Subject(
             selection.current(),
@@ -2560,7 +2552,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (view3d == null || lsp == null || site.isDemo()) return;
     view3d.designFacts(
         DesignState.site(lsp, PreviewData.updating(lsp))
-            .withStop(extensions == null ? Optional.empty() : extensions.anyStop())
+            .withStop(extensions.anyStop())
             .withReview(proposals != null && proposals.isOpen())
             .withDrawingTools(toolbar != null && toolbar.hasDrawingTools()));
   }
@@ -2578,13 +2570,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         availability.waitingForCheck(),
         recall == null ? null : recall.name());
     if (localScene != null) localScene.solveStatus(solve);
-    view3d.cellRoleNames(
-        extensions == null ? Map.of() : extensions.cellRoleNames(selectedComponent()));
+    view3d.cellRoleNames(extensions.cellRoleNames(selectedComponent()));
   }
 
   private ElementSolveWorkflow createElementSolves() {
     return new ElementSolveWorkflow(
-        lsp, pendingSolves, selection, siteActions, this::solvingExtensions, this::agentWriting);
+        lsp, pendingSolves, selection, siteActions, () -> extensions.solving(), this::agentWriting);
   }
 
   // A test reads what was copied here, where a headless run has no clipboard.
@@ -3901,6 +3892,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
               if (kitPanes != null) kitPanes.close();
             },
             () -> {
+              // Null only when the window stopped being built before the scene view.
               if (extensions != null) extensions.close();
             })
         .then(
@@ -4061,16 +4053,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// The extensions this window hosts, for tests.
-  ExtensionWorkspace extensions() {
+  WorkspaceExtensions extensions() {
     return extensions;
   }
 
   ExtensionSession extensionSession() {
-    return extensions == null ? null : extensions.session();
+    return extensions.session();
   }
 
   ExtensionPresentation extensionPresentation() {
-    return extensions == null ? null : extensions.presentation();
+    return extensions.presentation();
   }
 
   PaneRegistry extensionPanes() {
@@ -4084,7 +4076,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// The pictures a loaded extension gives the setting `member` of a `kind` element, if any.
   Optional<Function<String, Optional<Contributions.Picture>>> elementPictures(
       String kind, String member) {
-    return extensions == null ? Optional.empty() : extensions.pictures(kind, member);
+    return extensions.pictures(kind, member);
   }
 
   private KitEditor focusedKit() {
@@ -4122,7 +4114,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   boolean hasExtensionJobs() {
-    return extensions != null && extensions.busy();
+    return extensions.busy();
   }
 
   ExtensionCommand toolCommand(String id) {
@@ -4136,15 +4128,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void cancelExtensionJobs() {
-    if (extensions != null) extensions.cancelRunning();
+    extensions.cancelRunning();
   }
 
   private List<ReportedStop> stopsFor(String name) {
-    return extensions == null ? List.of() : extensions.stopsFor(name);
+    return extensions.stopsFor(name);
   }
 
   private void memberWritten(ElementInspector.MemberChange edit) {
-    if (extensions != null && extensions.memberWritten(edit)) refreshExtensionAvailability();
+    if (extensions.memberWritten(edit)) refreshExtensionAvailability();
   }
 
   void runAt(DesignAddress address, String id) {
