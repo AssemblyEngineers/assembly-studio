@@ -237,6 +237,37 @@ class SolveSetWorkspaceTest {
     assertEquals(List.of(), paneLabels("reviewSetElement"));
   }
 
+  // Plant: the run's cancel reports "Cancelling the solve." even when the window closing is what
+  // cancelled it, so a window that has gone is told about a solve nobody asked to stop. The run's
+  // own answer never arrives once the window closed: the Review lane drops it.
+  @Test
+  void closingDuringARunSaysNothingOfTheCancel() throws Exception {
+    var running = new java.util.concurrent.CountDownLatch(1);
+    var finish = new java.util.concurrent.CountDownLatch(1);
+    var outcome = StaleSolveEvents.parse(set.stdout(), 0);
+    SwingUtilities.invokeAndWait(() ->
+        proposals(view.proposals())
+            .staleSolveForTest(invocation -> {
+              running.countDown();
+              try {
+                finish.await();
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+              return outcome;
+            }));
+    runWhenAvailable(SOLVE);
+    assertTrue(running.await(20, java.util.concurrent.TimeUnit.SECONDS));
+    var before = statusText();
+    try {
+      SwingUtilities.invokeAndWait(() -> view.proposals().close());
+      assertTrue(ui(() -> proposals(view.proposals()).staleSolveCancelledForTest()));
+      assertEquals(before, statusText(), "closing says nothing of the cancel it caused");
+    } finally {
+      finish.countDown();
+    }
+  }
+
   // Plant: calling the jobs of a run that finished before the cancel came unfinished.
   @Test
   void cancelRacingAFinishedRunSaysTheJobsFinished() throws Exception {
