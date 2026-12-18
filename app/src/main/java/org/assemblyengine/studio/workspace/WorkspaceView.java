@@ -19,7 +19,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
@@ -4090,53 +4089,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// says it is not in the demo yet.
   @Override
   public String commandLine(String id) {
-    if (exploringSample()) return null;
-    // A layer action runs no ae command, so there is nothing to show before it runs.
-    if (siteActions.has(id)) return null;
-    if (id.equals("server.apply-dry-run"))
-      return "Choose a plan and server to see the exact dry-run command.";
-    if (id.equals("server.fetch-world"))
-      return "Review the world snapshot and block list commands before fetching.";
-    if (id.equals("server.check"))
-      return "Choose a receipt and world snapshot, then review the check command.";
-    if (id.equals("edit.check-format"))
-      return site.isDemo() ? null : "See the exact command before checking design file formatting.";
-    if (id.equals("edit.format"))
-      return site.isDemo() ? null : "See the exact command before formatting design files.";
-    if (Set.of(CommandFlow.PLAN, CommandFlow.STAGING).contains(id))
-      return "Choose the world snapshot, block list and stage limit, then see the exact plan command.";
-    if (id.equals("plan.render")) return "Choose the views and see the exact render commands.";
-    if (id.equals("plan.note"))
-      return "Choose the receipt and the renders you checked, then verify the exact command.";
-    return site.isDemo() ? recordedCommandLine(id) : null;
-  }
-
-  private String recordedCommandLine(String id) {
-    var template = Actions.get(id).command();
-    if (template == null) {
-      return null;
-    }
-
-    var line = template;
-    for (var placeholder : placeholderValues().entrySet()) {
-      line = line.replace(placeholder.getKey(), placeholder.getValue());
-    }
-    return line;
-  }
-
-  /// What each `{placeholder}` of a command template stands for in the demo. A placeholder with no
-  /// explicit selection, such as `{plan}`, stays as written.
-  private Map<String, String> placeholderValues() {
-    var receipts = site.receipts();
-    var file = editor.currentFile();
-    return Map.of(
-        "{snapshot}", "4c1e09a2",
-        "{assets}", "~/assets/1.20.1.zip",
-        "{servers}", "~/.config/assembly/servers.json",
-        "{server}", "sandbox-1",
-        "{receipt}", receipts.isEmpty() ? "{receipt}" : receipts.getFirst(),
-        "{who}", "builder",
-        "{file}", file == null ? "{file}" : file.toString());
+    // Stateless and cheap, so it is made for each question rather than held.
+    return new CommandLines(site, exploringSample(), siteActions::has, () -> editor.currentFile())
+        .line(id);
   }
 
   @Override
