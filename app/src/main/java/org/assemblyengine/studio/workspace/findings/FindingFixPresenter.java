@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
@@ -42,6 +43,7 @@ public final class FindingFixPresenter implements AutoCloseable {
   private final DockHost dock;
   private final ActionContext actions;
   private final Consumer<Finding> openSource;
+  private final Supplier<Finding> inlineFinding;
   private final LanguageServer server;
   private final FindingFixReview review;
   private final FindingFixComparison comparison;
@@ -51,6 +53,8 @@ public final class FindingFixPresenter implements AutoCloseable {
   private final Timer focusWait = new Timer(FOCUS_WAIT_MILLIS, event -> focusTimedOut());
   private Session session;
 
+  /// @param inlineFinding the finding whose card is open in the editor, or null, which Next and
+  ///   Previous finding step from
   public FindingFixPresenter(
       DemoSite site,
       AllFindings findings,
@@ -58,13 +62,15 @@ public final class FindingFixPresenter implements AutoCloseable {
       ElementSelection selection,
       DockHost dock,
       ActionContext actions,
-      Consumer<Finding> openSource) {
+      Consumer<Finding> openSource,
+      Supplier<Finding> inlineFinding) {
     this.findings = findings;
     this.editor = editor;
     this.selection = selection;
     this.dock = dock;
     this.actions = actions;
     this.openSource = openSource;
+    this.inlineFinding = inlineFinding;
     server = site.lsp();
     demo = site.isDemo();
     comparison = new FindingFixComparison(actions::run);
@@ -83,7 +89,19 @@ public final class FindingFixPresenter implements AutoCloseable {
     commands.bind(APPLY, this::apply, this::applyReason);
     commands.bind(SOURCE, this::openSource, this::sourceReason);
     commands.bind(CLOSE, this::closeToSource, this::closedReason);
+    commands.bind(
+        "go.next-finding", () -> navigate(1, inlineFinding.get()), this::navigationReason);
+    commands.bind(
+        "go.prev-finding", () -> navigate(-1, inlineFinding.get()), this::navigationReason);
     refreshControls();
+  }
+
+  private String navigationReason() {
+    if (editor.isBusy()) return "Wait for the current file operation.";
+    if (findings.canNavigateFinding()) return null;
+    return findings.filterText().isEmpty()
+        ? "No visible findings to navigate."
+        : "No findings match the filter " + findings.filterText() + ".";
   }
 
   private String startReason() {

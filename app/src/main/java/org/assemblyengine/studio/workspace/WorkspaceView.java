@@ -1675,7 +1675,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private FindingFixPresenter createFindingFixes() {
     return new FindingFixPresenter(
-        site, findings, editor, selection, dock, this, this::goToFindingSource);
+        site, findings, editor, selection, dock, this, this::goToFindingSource, inline::finding);
   }
 
   private DockHost createDock() {
@@ -3574,26 +3574,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "go.select-element-in-preview",
         this::showCaretElement,
         () -> editor.editorElementAtAction().isPresent() ? null : "Place the caret in an element.");
-    commands.bind(
-        "go.next-finding",
-        () -> findingFixes.navigate(1, inline.finding()),
-        this::findingNavigationReason);
-    commands.bind(
-        "go.prev-finding",
-        () -> findingFixes.navigate(-1, inline.finding()),
-        this::findingNavigationReason);
     commands.bind("go.file", () -> filePicker().show(this));
     commands.bind("go.element", this::showElementNavigator, this::elementNavigationReason);
     var lines = new GoToLineDialog(editor, this);
     commands.bind("go.line", lines::show, () -> editor.canGoToLine() ? null : "Open a file first.");
-  }
-
-  private String findingNavigationReason() {
-    if (editor.isBusy()) return "Wait for the current file operation.";
-    if (findings.canNavigateFinding()) return null;
-    return findings.filterText().isEmpty()
-        ? "No visible findings to navigate."
-        : "No findings match the filter " + findings.filterText() + ".";
   }
 
   private String elementNavigationReason() {
