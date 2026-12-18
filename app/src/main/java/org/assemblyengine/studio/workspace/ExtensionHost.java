@@ -15,7 +15,7 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.extension.ExtensionJobs;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
-import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.assemblyengine.studio.workspace.review.ReviewIntake;
 import org.assemblyengine.studio.workspace.run.RunLog;
 
 /// What a window offers the extension modules it hosts, besides the places their contributions
@@ -35,7 +35,7 @@ interface ExtensionHost {
   EditorPanel editor();
 
   /// The review an extension's solves and checkpoints go through.
-  ProposalController review();
+  ReviewIntake review();
 
   /// Where an extension's jobs are listed with the window's other runs.
   RunLog runLog();

@@ -26,6 +26,7 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.review.JobPreviews;
 import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.assemblyengine.studio.workspace.review.ReviewIntake;
 
 /// One module's confined local edit requests. Disk snapshots are prepared away from Swing, then
 /// rechecked by the shared applier; review always owns a checkpoint before any document changes.
@@ -34,7 +35,7 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
   private final Path siteRoot;
   private final LanguageServer lsp;
   private final EditorPanel editor;
-  private final ProposalController proposals;
+  private final ReviewIntake proposals;
   private final BiConsumer<WorkspaceEdit, Consumer<WorkspaceEditApplier.Outcome>> applyDesignEdit;
   private final Function<String, OptionalLong> activeToolOwnership;
   private final Consumer<Notice> notice;
@@ -52,7 +53,7 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
       Path siteRoot,
       LanguageServer lsp,
       EditorPanel editor,
-      ProposalController proposals,
+      ReviewIntake proposals,
       BiConsumer<WorkspaceEdit, Consumer<WorkspaceEditApplier.Outcome>> applyDesignEdit,
       Function<String, OptionalLong> activeToolOwnership,
       Consumer<Notice> notice) {

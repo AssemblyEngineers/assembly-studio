@@ -91,7 +91,7 @@ import org.assemblyengine.studio.workspace.site.ElementSelection;
 /// A proposal needs a local site and a folder for its checkpoints, which are the preferences', so a
 /// window without either reports why through [#unavailableReason]. Agent turns reserve their
 /// checkpoint through [#prepareAgentTurn] until [#finishAgentTurn] has inspected the disk.
-public final class ProposalController implements AutoCloseable {
+public final class ProposalController implements AutoCloseable, ReviewIntake {
   private static final System.Logger LOG = System.getLogger(ProposalController.class.getName());
   public static final String SAVE_CHECKPOINT = "checkpoint.save";
   public static final String REVIEW = "proposal.review";
@@ -445,10 +445,12 @@ public final class ProposalController implements AutoCloseable {
     if (!steps.changingFiles() && solves.designFileChanged(observedAt)) staleRun.noteChanged();
   }
 
+  @Override
   public JobPreviews previews() {
     return previews;
   }
 
+  @Override
   public Registration registerCheckpointStore(String directory) {
     String candidate = directory.toLowerCase(Locale.ROOT);
     for (var registered : checkpointStores) {
@@ -554,6 +556,7 @@ public final class ProposalController implements AutoCloseable {
   }
 
   /// Why the command with this id cannot run now, or null when it can.
+  @Override
   public String unavailableReason(String id) {
     if (id.startsWith("review.")) return reviewCommandReason(id);
     if (id.equals(RECOVER)) {
@@ -1151,12 +1154,14 @@ public final class ProposalController implements AutoCloseable {
   /// Preview job result but without asking for its id. Nothing is applied until the reviewer
   /// accepts. When a review cannot open now, the result waits and opens as soon as Review is free:
   /// a module holds Solve until its result is decided, so a result must never wait unseen.
+  @Override
   public void offerJob(String jobId) {
     jobs.offer(jobId);
   }
 
   /// The extension can leave at any point. Until a write succeeds, this checkpoint is provisional
   /// and declining the request must leave every file in the site alone.
+  @Override
   public void reviewExtension(
       Proposal.NamedSource source,
       WorkspaceEdit edit,
