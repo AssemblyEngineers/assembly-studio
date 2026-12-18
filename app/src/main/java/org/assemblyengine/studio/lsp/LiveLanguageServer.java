@@ -73,12 +73,10 @@ public final class LiveLanguageServer implements LanguageServer {
   // the protocol reader or retain a large source snapshot.
   private static final int MAX_REPAIR_SOURCE = 1024 * 1024;
 
-  /// The compile limit Studio asks `ae serve` for, in seconds. It is the contract's default, sent
-  /// explicitly so the request timeout below can be derived from it.
-  private static final int COMPILE_LIMIT_SECONDS = 120;
-
-  /// A request that needs a compile may wait for one, so it outlives the compile limit.
-  private static final int COMPILE_REQUEST_TIMEOUT_SECONDS = COMPILE_LIMIT_SECONDS + 30;
+  /// A request that needs a compile may wait for one, so it outlives the compile limit Studio asks
+  /// for in the handshake.
+  private static final int COMPILE_REQUEST_TIMEOUT_SECONDS =
+      ServeHandshake.COMPILE_LIMIT_SECONDS + 30;
 
   /// After this long without an answer Studio says the engine is slow, and keeps waiting.
   private static final int SLOW_START_SECONDS = 15;
@@ -824,7 +822,7 @@ public final class LiveLanguageServer implements LanguageServer {
         exit = null;
       }
       startTransportWorkers(p, target);
-      sendRequest(target, "initialize", initializeParameters(), null)
+      sendRequest(target, "initialize", ServeHandshake.parameters(site), null)
           .whenComplete((result, failure) -> completeInitialization(p, target, result, failure));
     } catch (IOException | RuntimeException e) {
       if (spawned == null) target.ended.complete(null);
@@ -871,26 +869,6 @@ public final class LiveLanguageServer implements LanguageServer {
         });
   }
 
-  private Map<String, Object> initializeParameters() {
-    var init = new LinkedHashMap<String, Object>();
-    init.put("processId", ProcessHandle.current().pid());
-    init.put("rootUri", site.toUri().toString());
-    init.put(
-        "capabilities",
-        Map.of(
-            "general",
-            Map.of("positionEncodings", List.of("utf-16")),
-            "textDocument",
-            Map.of("hover", Map.of("contentFormat", List.of("markdown", "plaintext"))),
-            // Without this the service sends no ae/status after a compile.
-            "experimental",
-            Map.of("ae", Map.of("status", true))));
-    init.put(
-        "initializationOptions",
-        Map.of("ae", Map.of("serve", Map.of("compileLimit", COMPILE_LIMIT_SECONDS))));
-    return init;
-  }
-
   private void completeInitialization(
       Process p, Transport target, Object result, Throwable failure) {
     if (failure != null) {
@@ -898,13 +876,7 @@ public final class LiveLanguageServer implements LanguageServer {
       return;
     }
     try {
-      if (!(result instanceof Map<?, ?> reply) || !(reply.get("capabilities") instanceof Map<?, ?>))
-        throw new IllegalArgumentException("Missing engine capabilities");
-      var capabilities = obj(reply.get("capabilities"));
-      Object encoding = capabilities.get("positionEncoding");
-      if (encoding != null && !encoding.equals("utf-16"))
-        throw new IllegalArgumentException("Unsupported position encoding");
-      var advertised = serveNamespaces(capabilities);
+      var advertised = ServeHandshake.namespaces(result);
       // Under the lock that changeDocument takes, so a change made meanwhile is either
       // in the text opened here or queued after the open, never ahead of it.
       synchronized (this) {
@@ -1203,14 +1175,6 @@ public final class LiveLanguageServer implements LanguageServer {
     // stays until the next status clears it.
     compileNotice =
         new Notice(stop.sentence(), details, stop.retry(), stop.word(), () -> output.lines(epoch));
-  }
-
-  private static List<String> serveNamespaces(Map<String, Object> capabilities) {
-    if (!(capabilities.get("experimental") instanceof Map<?, ?> experimental)
-        || !(obj(experimental).get("ae") instanceof Map<?, ?> ae)
-        || !(obj(ae).get("serve") instanceof Map<?, ?> serve)
-        || !(obj(serve).get("namespaces") instanceof List<?> names)) return List.of();
-    return names.stream().map(String::valueOf).toList();
   }
 
   /// Chooses the files the last process or connection had chosen. The service starts with none, and
