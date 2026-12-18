@@ -21,14 +21,11 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
@@ -144,23 +141,6 @@ public final class MemberForm extends StudioPanel {
     String unavailable(String member, boolean remove);
   }
 
-  private static final class SiteSetup {
-    final SubmitFirstSettings submit;
-    final List<Member> required;
-    final Set<String> invalid = new HashSet<>();
-    boolean open;
-    boolean created;
-    JButton save;
-    JButton cancel;
-    JLabel refusal;
-    JLabel progress;
-
-    SiteSetup(List<Member> required, SubmitFirstSettings submit) {
-      this.required = required;
-      this.submit = submit;
-    }
-  }
-
   private final List<Member> members;
   private final String readOnly;
   private final Submit submit;
@@ -272,7 +252,7 @@ public final class MemberForm extends StudioPanel {
   private Span siteBounds;
   private final Consumer<JComponent> mountSelection;
   private ShapeId displayedAddress;
-  private final SiteSetup setup;
+  private final RequiredSetup setup;
   private long lastInteraction;
   private final PendingWrite write = new PendingWrite();
   private Runnable inputChanged = () -> {};
@@ -332,6 +312,7 @@ public final class MemberForm extends StudioPanel {
         requestFocus,
         ElementControls.site(null),
         null,
+        List.of(),
         null);
     initialize(null);
   }
@@ -349,7 +330,8 @@ public final class MemberForm extends StudioPanel {
       Consumer<JComponent> requestFocus,
       ElementControls controls,
       Map<String, SettingValue> siteValues,
-      SiteSetup setup) {
+      List<Member> required,
+      SubmitFirstSettings create) {
     super(new BorderLayout());
     this.members = members;
     cellControls = controls.cells();
@@ -375,7 +357,10 @@ public final class MemberForm extends StudioPanel {
               return true;
             };
     values = new FormValues(members, presentation, siteValues);
-    this.setup = setup;
+    setup =
+        required.isEmpty()
+            ? RequiredSetup.NONE
+            : new RequiredSetup(required, create, values, write, setupUpdates());
     localShapes = shapes == null;
     this.shapes = localShapes ? new ElementShapes() : shapes;
     if (localShapes)
@@ -412,6 +397,7 @@ public final class MemberForm extends StudioPanel {
             requestFocus,
             controls,
             null,
+            List.of(),
             null);
     form.initialize(previous);
     return form;
@@ -478,7 +464,8 @@ public final class MemberForm extends StudioPanel {
             null,
             ElementControls.site(readOnlyAction),
             effective,
-            required.isEmpty() ? null : new SiteSetup(required, create));
+            required,
+            create);
     form.initialize(previous);
     return form;
   }
@@ -574,6 +561,7 @@ public final class MemberForm extends StudioPanel {
 
   public void dispose() {
     disposed = true;
+    setup.close();
     if (!inheritedFocusTransferred) cancelInheritedSettingFocus();
     releaseInheritedField();
     inputs.close();
@@ -647,16 +635,8 @@ public final class MemberForm extends StudioPanel {
     return readOnly == null;
   }
 
-  private boolean needsSetup() {
-    return setup != null && !setup.created;
-  }
-
-  private boolean staging() {
-    return needsSetup() && setup.open;
-  }
-
   private boolean canEditValues() {
-    return editable() && (!needsSetup() || (staging() && !write.pending()));
+    return editable() && (!setup.needed() || (setup.staging() && !write.pending()));
   }
 
   private String setUnavailable(Member member) {
@@ -689,7 +669,7 @@ public final class MemberForm extends StudioPanel {
     if (disposed) return;
     resetRenderedForm();
     var unset =
-        staging() ? List.<Member>of() : members.stream().filter(this::canAddSetting).toList();
+        setup.staging() ? List.<Member>of() : members.stream().filter(this::canAddSetting).toList();
     inlineAdoption =
         editable() && cellControls != null && unset.size() == 1 && inPlaceOnly(unset.getFirst())
             ? unset.getFirst()
@@ -710,12 +690,13 @@ public final class MemberForm extends StudioPanel {
 
   private void renderSettings(List<Member> unset) {
     var rows = new ArrayList<Component>();
-    var set = staging() ? setup.required : members.stream().filter(values::visible).toList();
+    var set =
+        setup.staging() ? setup.required() : members.stream().filter(values::visible).toList();
     columns = ShapeSummary.measure(this, shapes.shapes());
     addSettingControls(rows, unset, set);
     addMemberGroups(rows, set);
     placeAddSetting(rows, set);
-    if (staging()) rows.add(setupActions());
+    if (setup.staging()) rows.add(setup.actions(this::onFormAction));
     var page = Ui.column(StudioTheme.px("space-2"), rows.toArray(Component[]::new));
     bindSetupCancel(page);
     body.add(page, BorderLayout.NORTH);
@@ -761,9 +742,9 @@ public final class MemberForm extends StudioPanel {
   }
 
   private MemberInputs newInputs() {
-    var numbers = new MemberNumberInputs(drawing, () -> siteBounds, staging());
+    var numbers = new MemberNumberInputs(drawing, () -> siteBounds, setup.staging());
     return new MemberInputs(
-        staging(),
+        setup.staging(),
         this::setUnavailable,
         actions,
         new MemberInputs.Observer() {
@@ -779,9 +760,7 @@ public final class MemberForm extends StudioPanel {
 
           @Override
           public void stageValidity(String name, boolean valid) {
-            if (valid) setup.invalid.remove(name);
-            else setup.invalid.add(name);
-            updateSetupActions();
+            setup.validity(name, valid);
           }
         },
         numbers,
@@ -793,7 +772,8 @@ public final class MemberForm extends StudioPanel {
       rows.add(note(readOnly));
       if (readOnlyAction != null) rows.add(Ui.row(0, readOnlyAction));
     }
-    if (staging()) rows.add(note("Fill in the required settings, then save them to settings.ae."));
+    if (setup.staging())
+      rows.add(note("Fill in the required settings, then save them to settings.ae."));
     if (editable() && !unset.isEmpty()) {
       addSetting =
           Buttons.link(
@@ -846,7 +826,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private void bindSetupCancel(JComponent page) {
-    if (staging()) {
+    if (setup.staging()) {
       var lifetime = inputs;
       bind(
           page,
@@ -856,82 +836,33 @@ public final class MemberForm extends StudioPanel {
     }
   }
 
-  private JComponent setupActions() {
-    setup.save = Buttons.primary("Save site settings", Buttons.Height.COMPACT);
-    setup.save.setName("saveRequiredSiteSettings");
-    onFormAction(setup.save, "inspector.saveRequiredSiteSettings");
-    setup.cancel = Buttons.link("Cancel", Buttons.Height.COMPACT);
-    setup.cancel.setName("cancelRequiredSiteSettings");
-    onFormAction(setup.cancel, "inspector.cancelRequiredSiteSettings");
-    setup.refusal = Ui.small("", "danger-text");
-    setup.refusal.setName("requiredSiteSettingsRefusal");
-    setup.refusal.setVisible(false);
-    setup.progress = Ui.small("Saving site settings…", "text-secondary");
-    setup.progress.setName("requiredSiteSettingsProgress");
-    updateSetupActions();
-    return Ui.column(
-        StudioTheme.px("space-2"), line(setup.save, setup.cancel), setup.progress, setup.refusal);
-  }
+  private RequiredSetup.Updates setupUpdates() {
+    return new RequiredSetup.Updates() {
+      @Override
+      public void rerender() {
+        render();
+      }
 
-  private boolean setupReady() {
-    if (!staging() || write.pending() || !setup.invalid.isEmpty()) return false;
-    for (var member : setup.required) {
-      if (!MemberCollections.complete(value(member))) return false;
-    }
-    return true;
-  }
+      @Override
+      public void focusFirst(String member) {
+        focusAfterLayout(focusTargets.get(member));
+      }
 
-  private void updateSetupActions() {
-    boolean ready = setupReady();
-    setup.save.setEnabled(ready);
-    boolean pending = write.pending();
-    setup.progress.setVisible(pending);
-    setup.save.setToolTipText(
-        pending || ready ? null : "Fill in each required setting and fix any errors.");
-    setup.cancel.setEnabled(!pending);
-  }
+      @Override
+      public void focusAddSetting() {
+        focusAfterLayout(addSetting);
+      }
 
-  private void startSetup() {
-    setup.open = true;
-    render();
-    focusAfterLayout(focusTargets.get(setup.required.getFirst().name()));
-  }
+      @Override
+      public void focus(JComponent target) {
+        focusAfterLayout(target);
+      }
 
-  private void cancelSetup() {
-    setup.open = false;
-    setup.invalid.clear();
-    for (var member : setup.required) values.put(member, null);
-    rebuildLocalShapes();
-    render();
-    focusAfterLayout(addSetting);
-  }
-
-  private void saveSetup() {
-    var submitted = new LinkedHashMap<String, MemberValue>();
-    for (var member : setup.required) submitted.put(member.name(), value(member));
-    write.begin();
-    render();
-    int version = write.version();
-    setup.submit.write(
-        submitted,
-        () -> !disposed && version == write.version(),
-        result -> {
-          write.end();
-          if (disposed) return;
-          if (result.applied()) {
-            setup.open = false;
-            setup.created = true;
-          }
-          render();
-          if (!result.applied()) {
-            var reason = result.inlineError();
-            if (reason != null) setup.refusal.setText(Html.literal(reason));
-            setup.refusal.setVisible(reason != null);
-            focusAfterLayout(setup.save);
-          } else {
-            focusAfterLayout(focusTargets.get(setup.required.getFirst().name()));
-          }
-        });
+      @Override
+      public void shapesChanged() {
+        rebuildLocalShapes();
+      }
+    };
   }
 
   private JComponent group(String title, List<Member> entries) {
@@ -978,7 +909,8 @@ public final class MemberForm extends StudioPanel {
     var value = value(m);
     var inactive = values.unusedWhen(p);
     var memberAddress = new ShapeId(m.name(), -1, null);
-    if (staging() && value == null && !FormValues.scalar(m.type())) return requiredCollection(m, p);
+    if (setup.staging() && value == null && !FormValues.scalar(m.type()))
+      return requiredCollection(m, p);
     if (inactive != null && value != null && !FormValues.scalar(m.type())) {
       return inactiveCollection(m, p, value, inactive, memberAddress);
     }
@@ -1161,7 +1093,7 @@ public final class MemberForm extends StudioPanel {
     if (!(editor instanceof NumberField))
       p.unit().ifPresent(u -> parts.add(Ui.small(Html.literal(u), "text-secondary")));
     if (defaultValue.isPresent()) parts.add(Ui.small("Default", "text-muted"));
-    if (staging()) parts.add(Ui.small("Required", "text-secondary"));
+    if (setup.staging()) parts.add(Ui.small("Required", "text-secondary"));
     JButton reset = scalarReset(m, value);
     if (p.inherits().isPresent()) parts.add(valueSource(editor, p, m.type(), value, address));
     else if (reset != null) parts.add(reset);
@@ -1205,7 +1137,7 @@ public final class MemberForm extends StudioPanel {
                 submitEdit(
                     member,
                     edit,
-                    !staging()
+                    !setup.staging()
                         && (values.isDraft(member)
                             || field.written() == null
                             || field.type() == MemberType.CHOICE
@@ -2134,9 +2066,9 @@ public final class MemberForm extends StudioPanel {
       return;
     }
     var address = edit.address();
-    if (staging()) {
+    if (setup.staging()) {
       if (edit.text() != null || edit.kit() != null)
-        setup.invalid.remove(MemberInputs.fieldName(address));
+        setup.accepted(MemberInputs.fieldName(address));
       stageChange(m, next, structural, address);
       return;
     }
@@ -2180,7 +2112,7 @@ public final class MemberForm extends StudioPanel {
       render();
       focusAfterLayout(focusTargets.get(m.name()));
     }
-    updateSetupActions();
+    setup.updateActions();
   }
 
   private void finishChange(
@@ -2560,14 +2492,13 @@ public final class MemberForm extends StudioPanel {
       return FormAction.ready(() -> recovery.doClick(0));
     if (id.equals(addSettingAction())) {
       var name = inlineAdoption == null ? null : "Adopt matching blocks";
-      return FormAction.ready(name, needsSetup() ? this::startSetup : () -> showPicker(""))
+      return FormAction.ready(name, setup.needed() ? setup::start : () -> showPicker(""))
           .when(() -> addSetting != null);
     }
     return switch (id) {
-      case "inspector.saveRequiredSiteSettings" ->
-          FormAction.ready(this::saveSetup).when(this::setupReady);
+      case "inspector.saveRequiredSiteSettings" -> FormAction.ready(setup::save).when(setup::ready);
       case "inspector.cancelRequiredSiteSettings" ->
-          FormAction.ready(this::cancelSetup).when(this::staging);
+          FormAction.ready(setup::cancel).when(setup::staging);
       default -> settingAction(id, activeTarget);
     };
   }
@@ -2592,7 +2523,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private boolean canEditTarget(Member member) {
-    return member != null && canEditValues() && (!staging() || setup.required.contains(member));
+    return member != null && canEditValues() && (!setup.staging() || setup.requires(member));
   }
 
   private boolean canSet(Member member) {
@@ -2696,7 +2627,7 @@ public final class MemberForm extends StudioPanel {
     if (target == null) return null;
     var member = target.member();
     var current = value(member);
-    boolean first = staging() && current == null && !FormValues.scalar(member.type());
+    boolean first = setup.staging() && current == null && !FormValues.scalar(member.type());
     var label = first ? "Set " + lower(p(member).label()) : values.listAddLabel(member);
     return FormAction.ready(
             label,
@@ -2831,7 +2762,7 @@ public final class MemberForm extends StudioPanel {
     var focused = previous.captureFocus(owner);
     // The host removes the predecessor after this form is built, which displaces its focus.
     var displaced = DisplacedFocus.before(owner, previous);
-    restoreSetup(previous);
+    if (editable()) setup.restore(previous.setup, previous.values);
     restoreDraft(previous);
     restoreActionTarget(previous);
     requestedFocus = previous.requestedFocus;
@@ -2852,17 +2783,6 @@ public final class MemberForm extends StudioPanel {
     var field =
         !disposed && requestedFocus == null ? focusTargets.get(request.address().member()) : null;
     request.replacing(field, owner, body);
-  }
-
-  private void restoreSetup(MemberForm previous) {
-    if (!previous.staging() || !editable() || !needsSetup()) return;
-    setup.open = true;
-    for (var member : setup.required) {
-      var value = previous.values.written(member);
-      if (value != null) values.put(member, value);
-    }
-    setup.invalid.addAll(previous.setup.invalid);
-    rebuildLocalShapes();
   }
 
   private void restoreDraft(MemberForm previous) {
@@ -2888,7 +2808,7 @@ public final class MemberForm extends StudioPanel {
     var selection = previous.activeTarget;
     if (selection == null) return;
     var member = values.matchingMember(selection.member());
-    if (member == null || !(values.visible(member) || staging() && setup.required.contains(member)))
+    if (member == null || !(values.visible(member) || setup.staging() && setup.requires(member)))
       return;
     var address = selection.address();
     // A replacement cannot prove which row an index now denotes if the list changed.
