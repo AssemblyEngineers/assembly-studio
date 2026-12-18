@@ -12,6 +12,7 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -20,16 +21,27 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
 /// The overlay stays near the work even when the camera is far from the new elements.
+///
+/// A pane that is opening or laying out may not be measurable yet, so while the view cannot tell
+/// where the new elements are the notice asks again on a short timer, a bounded number of times.
+/// Layout and scene changes also refresh it, and [#close] stops a pending ask.
 final class NewElementsNotice extends StudioPanel {
+  private static final int MAX_RECHECKS = 25;
+
   private final JLabel text = Ui.small("", "text-primary");
   private final JButton show =
       Buttons.secondary(View3dPane.SHOW_NEW_ELEMENTS, Buttons.Height.COMPACT);
   private final JButton dismiss =
       Buttons.quiet(Icons.get("close"), "Dismiss the new elements notice", Buttons.Height.COMPACT);
+  private final Timer recheck;
+  private int rechecks;
   private Boolean stacked;
 
-  NewElementsNotice(Runnable showElements, Runnable dismissNotice) {
+  /// @param recheck asks again where the new elements are, on the event thread
+  NewElementsNotice(Runnable showElements, Runnable dismissNotice, Runnable recheck) {
     super(new BorderLayout(StudioTheme.px("space-12"), 0));
+    this.recheck = new Timer(200, event -> recheck.run());
+    this.recheck.setRepeats(false);
     setName("previewNewElementsNotice");
     getAccessibleContext().setAccessibleName("New elements");
     setOpaque(true);
@@ -84,6 +96,49 @@ final class NewElementsNotice extends StudioPanel {
 
   String visibleText() {
     return isVisible() ? text.getText() : null;
+  }
+
+  /// Asks again soon while `awaitingProjection`, up to the bound; a measurable view resets it.
+  void recheckWhile(boolean awaitingProjection) {
+    if (!awaitingProjection) rechecks = 0;
+    else if (rechecks++ < MAX_RECHECKS) recheck.restart();
+  }
+
+  void close() {
+    recheck.stop();
+  }
+
+  /// Whether an ask is pending, for tests.
+  boolean recheckPending() {
+    return recheck.isRunning();
+  }
+
+  /// How long the next ask waits, for tests.
+  void recheckDelay(int millis) {
+    recheck.setInitialDelay(millis);
+  }
+
+  /// Why Show and Dismiss are unavailable, or null when they can run. A review's comparison uses
+  /// its own frame, so the commands wait for the scene to return.
+  String unavailable(UnseenElements unseen, boolean reviewing) {
+    if (unseen.notice().names().isEmpty() || !isVisible()) return View3dPane.NO_NEW_ELEMENTS;
+    return reviewing ? View3dPane.NEW_ELEMENTS_AFTER_REVIEW : null;
+  }
+
+  /// Dismissal waits for the same conditions as Show, with a message of its own.
+  String dismissUnavailable(UnseenElements unseen, boolean reviewing) {
+    var reason = unavailable(unseen, reviewing);
+    return View3dPane.NEW_ELEMENTS_AFTER_REVIEW.equals(reason)
+        ? View3dPane.DISMISS_AFTER_REVIEW
+        : reason;
+  }
+
+  /// The name of Show by how many elements the notice names, so its button, the menu and the
+  /// command palette say the same.
+  static String showName(UnseenElements unseen) {
+    return unseen.notice().names().size() == 1
+        ? View3dPane.SHOW_NEW_ELEMENT
+        : View3dPane.SHOW_NEW_ELEMENTS;
   }
 
   void place(int left, int canvasWidth, int gap, int y) {

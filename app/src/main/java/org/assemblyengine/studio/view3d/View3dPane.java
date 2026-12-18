@@ -50,7 +50,6 @@ import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.SwingUtilities;
-import javax.swing.Timer;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.KeyBindings;
@@ -133,17 +132,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final NewElementsNotice newElementsNotice =
       new NewElementsNotice(
           () -> dispatchPreviewAction("view.show-new-elements", this::showNewElements),
-          () -> dispatchPreviewAction("view.dismiss-new-elements", this::dismissNewElements));
+          () -> dispatchPreviewAction("view.dismiss-new-elements", this::dismissNewElements),
+          this::refreshOutOfView);
   private boolean selectedWithoutOwnSolve;
   private boolean siteOutOfView;
-  private int sightRechecks;
-  private final Timer sightRecheck = sightRecheck();
-
-  private Timer sightRecheck() {
-    var timer = new Timer(200, event -> refreshOutOfView());
-    timer.setRepeats(false);
-    return timer;
-  }
 
   private Runnable disconnectAvailability = () -> {};
 
@@ -649,9 +641,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// Why the overlay's Show and Dismiss commands are unavailable, or null when they can run. A
   /// comparison uses its own frame, so the commands wait for the scene to return.
   public String newElementsUnavailable() {
-    if (selection.unseen().notice().names().isEmpty() || !newElementsNotice.isVisible())
-      return NO_NEW_ELEMENTS;
-    return comparison != null ? NEW_ELEMENTS_AFTER_REVIEW : null;
+    return newElementsNotice.unavailable(selection.unseen(), comparison != null);
   }
 
   /// Why the notice's commands can't run when it names nothing.
@@ -673,14 +663,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Dismissal and Show wait for the same conditions, with a message specific to each action.
   public String dismissNewElementsUnavailable() {
-    var reason = newElementsUnavailable();
-    return NEW_ELEMENTS_AFTER_REVIEW.equals(reason) ? DISMISS_AFTER_REVIEW : reason;
+    return newElementsNotice.dismissUnavailable(selection.unseen(), comparison != null);
   }
 
   /// The name of the notice's Show command, by how many elements it names, so its button, the menu
   /// and the command palette say the same.
   public String showNewElementsName() {
-    return selection.unseen().notice().names().size() == 1 ? SHOW_NEW_ELEMENT : SHOW_NEW_ELEMENTS;
+    return NewElementsNotice.showName(selection.unseen());
   }
 
   private ViewSelection.Situation selectionSituation() {
@@ -749,21 +738,19 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       canvas.doLayout();
       canvas.repaint();
     }
-    // A pane that is opening or laying out may not be measurable yet. Bound the wait when it
-    // stays that way; layout and scene changes also refresh the notice.
-    // Layout can place the initial frame and refresh the notice again before returning.
-    if (!selection.unseen().notice().awaitingProjection()) sightRechecks = 0;
-    else if (sightRechecks++ < 25) sightRecheck.restart();
+    // Layout can place the initial frame and refresh the notice again before returning, so the
+    // notice is read again here.
+    newElementsNotice.recheckWhile(selection.unseen().notice().awaitingProjection());
   }
 
   /// Whether the new elements notice will ask again where they are, for tests.
   boolean newElementsRecheckPending() {
-    return sightRecheck.isRunning();
+    return newElementsNotice.recheckPending();
   }
 
   /// How long the new elements notice waits before it asks again, for tests.
   void newElementsRecheckDelay(int millis) {
-    sightRecheck.setInitialDelay(millis);
+    newElementsNotice.recheckDelay(millis);
   }
 
   /// The text of the notice over the 3D view that names new elements, or null while it is hidden.
@@ -1359,7 +1346,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     closed = true;
     frameMailbox.close(null);
     groundPaths.close();
-    sightRecheck.stop();
+    newElementsNotice.close();
     framing.cancelWait();
     pointer.close();
     previewNotices.close();
