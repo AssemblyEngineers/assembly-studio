@@ -16,12 +16,9 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
-import javax.swing.JComboBox;
 import javax.swing.JComponent;
-import javax.swing.JDialog;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
-import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
@@ -50,13 +47,10 @@ import org.assemblyengine.studio.tools.DrawingShape;
 import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
-import org.assemblyengine.studio.ui.FormLayout;
-import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.view3d.ToolLayer;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
-import org.assemblyengine.studio.workspace.inspector.ExactCoordinates;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// One worker session for toolbar commands, palette commands and the drawing in the view.
@@ -89,7 +83,7 @@ public final class ToolPanel {
   private static final String CANCEL_SOLVE = "Cancel solve";
   private final DrawingKeys keys;
   private Runnable cancelExternalJobs = () -> {};
-  private PointEntry pointEntry;
+  private final GestureEditors gestures;
   private final ToolDrawingEditor drawingEditor;
   private boolean finishing;
   private Workspace.Selected before;
@@ -98,9 +92,6 @@ public final class ToolPanel {
   private FinishedBox finishedBox;
   private BiConsumer<Workspace.Element, WorkspaceEdit.Position> selectElement =
       (ignored, point) -> {};
-  private ToolPickEditor pickEditor;
-  private JDialog rangeDialog;
-  private ToolRangeEditor rangeEditor;
   private final List<RegisteredTool> moduleTools = new ArrayList<>();
   private RegisteredTool moduleToolOwner;
   private final Function<String, String> text;
@@ -120,13 +111,6 @@ public final class ToolPanel {
   interface Presenter {
     void show(DialogScaffold dialog, String title, boolean modal);
   }
-
-  private record PointEntry(
-      DialogScaffold dialog,
-      JTextField coordinates,
-      JComboBox<String> handle,
-      Prose refusal,
-      boolean insert) {}
 
   private record FinishedBox(
       String file, String buffer, WorkspaceClient.Members before, MemberValue.BoxValue drawn) {}
@@ -174,6 +158,25 @@ public final class ToolPanel {
     drawingEditor =
         new ToolDrawingEditor(session, context, this::focusCanvas, layer::drawingInputChanged);
     focus = new DrawingFocus(view, drawingEditor.component());
+    gestures =
+        new GestureEditors(
+            session,
+            layer,
+            context,
+            view,
+            selection,
+            (dialog, title, modal) -> presenter.show(dialog, title, modal),
+            new GestureEditors.Updates() {
+              @Override
+              public void changed() {
+                changed.run();
+              }
+
+              @Override
+              public void focusCanvas() {
+                ToolPanel.this.focusCanvas();
+              }
+            });
     layer.coordinateField(drawingEditor.component());
     layer.drawingCommands(this::unavailableReason, id -> MenuBars.dispatch(context, id));
     registerRecoveryActions();
@@ -195,7 +198,7 @@ public final class ToolPanel {
 
               @Override
               public boolean picking() {
-                return pickEditor != null;
+                return gestures.picking();
               }
 
               @Override
@@ -267,7 +270,7 @@ public final class ToolPanel {
     view.clearObsoleteEditRetry();
     updateDrawingLifetime();
     changed.run();
-    updateGestureEditors();
+    gestures.sessionChanged();
   }
 
   private void updateDrawingLifetime() {
@@ -280,20 +283,6 @@ public final class ToolPanel {
       unboundChoice = null;
     if (session.placement() == null || session.busy() || !drawingEditor.matchesStep()) {
       drawingEditor.close();
-    }
-  }
-
-  private void updateGestureEditors() {
-    if (session.session() == null && pointEntry != null) pointEntry.dialog().dismiss();
-    if (session.session() == null) closeGestureEditors();
-    if (pickEditor != null && session.session() != null) {
-      pickEditor.states(session.picks());
-      updatePick();
-    }
-    if (rangeEditor != null && session.session() != null) {
-      rangeEditor.states(session.ranges());
-      var notice = session.notice();
-      rangeEditor.message(session.message(), notice != null && notice.details() != null);
     }
   }
 
@@ -383,16 +372,10 @@ public final class ToolPanel {
   }
 
   public String drawingActionName(String id) {
-    if (id.equals("tools.pick") && pickEditor != null) return "Preview selection";
-    if (id.equals("tools.range") && rangeEditor != null) return "Preview range";
-    if (id.equals("tools.cancel")) {
-      if (pickEditor != null) return "Clear selection";
-      if (session.tool() != null && session.placement() == null) return "Cancel edit";
-    }
-    if (pointEntry != null) {
-      if (pointEntry.insert() && id.equals("tools.insert")) return "Add point";
-      if (!pointEntry.insert() && id.equals("tools.coordinates")) return "Move point";
-    }
+    String gesture = gestures.actionName(id);
+    if (gesture != null) return gesture;
+    if (id.equals("tools.cancel") && session.tool() != null && session.placement() == null)
+      return "Cancel edit";
     return switch (id) {
       case "tools.commit" -> layer.finishLabel();
       case "tools.draw-height" -> drawingEditor.submitLabel(id);
@@ -579,7 +562,7 @@ public final class ToolPanel {
     // changes what tools are available, and each refresh rebuilds toolbar and menu state.
     if (!selection.update(selected)) return;
     reportFinishedBox();
-    updatePick();
+    gestures.updatePick();
     session.refreshLevelRange();
     changed.run();
   }
@@ -1156,14 +1139,6 @@ public final class ToolPanel {
     return owner == null ? fallback : owner.declaration.resultLabel();
   }
 
-  private String finishGuidance() {
-    String label = layer.finishLabel();
-    if (label == null) return "";
-    return session.writesDesign()
-        ? " Use " + label + " to save the edit to the design file."
-        : " Use " + label + " when the preview is ready.";
-  }
-
   private void focusCanvas() {
     focus.canvas();
   }
@@ -1198,21 +1173,16 @@ public final class ToolPanel {
       case "tools.open-design-file" -> fileToOpen() == null ? "No design file to open." : null;
       case "tools.draw", "tools.draw-add", "tools.draw-height" -> drawingUnavailableReason(id);
       case "tools.draw-remove" ->
-          pickEditor == null
-              ? session.backReason()
-              : pickEditor.count() == 0
-                  ? "There’s no element to remove from the selection."
-                  : session.unavailableReason("pick");
-      case "tools.pick" -> finishPickReason();
-      case "tools.pick-selected" -> pickSelectedReason();
-      case "tools.pick-remove" ->
-          pickEditor == null || !pickEditor.hasRemoval()
-              ? "Select an element in the list to remove it."
-              : session.unavailableReason("pick");
-      case "tools.range" ->
-          session.ranges().isEmpty()
-              ? "This tool has no ranges."
-              : session.unavailableReason("range");
+          gestures.picking() ? gestures.pickBackReason() : session.backReason();
+      case "tools.pick",
+          "tools.pick-selected",
+          "tools.pick-remove",
+          "tools.range",
+          "tools.insert",
+          "tools.remove",
+          "tools.coordinates",
+          "tools.box" ->
+          gestures.unavailableReason(id);
       case "tools.scratch" -> scratchUnavailableReason();
       case "tools.commit" -> finishRefusal();
       case "tools.raise-box-top",
@@ -1221,19 +1191,10 @@ public final class ToolPanel {
           "tools.lower-box-bottom" ->
           session.adjustableHeight() ? null : "Use Change height to open the height controls.";
       case "tools.cancel" ->
-          pickEditor == null
-              ? session.unavailableReason("cancel")
-              : session.unavailableReason("pick");
+          gestures.picking()
+              ? session.unavailableReason("pick")
+              : session.unavailableReason("cancel");
       case "tools.cancel-job" -> cancelJobReason();
-      case "tools.insert" -> session.unavailableReason("insert");
-      case "tools.remove", "tools.coordinates" ->
-          layer.selected() == null
-              ? "Focus a tool point first."
-              : session.unavailableReason("move");
-      case "tools.box" ->
-          boxPoints().size() == 2
-              ? session.unavailableReason("move")
-              : "Focus a grip on a tool shape with two points.";
       default -> "Choose a tool or solver.";
     };
   }
@@ -1269,13 +1230,6 @@ public final class ToolPanel {
     return coordinates != null ? coordinates : session.finishRefusal();
   }
 
-  private String finishPickReason() {
-    if (session.picks().isEmpty()) return "This tool doesn’t ask you to select any elements.";
-    if (session.placement() != null) return "Finish this drawing first.";
-    String reason = session.unavailableReason("pick");
-    return reason != null || pickEditor == null ? reason : pickEditor.finishReason();
-  }
-
   private String cancelJobReason() {
     if (externalJobRunning()) return null;
     // The run widget owns cancellation while a solve is waiting to start.
@@ -1290,9 +1244,8 @@ public final class ToolPanel {
       case "tools.draw" -> openDrawingEditor("");
       case "tools.draw-add", "tools.draw-height" -> submitDrawingInput();
       case "tools.draw-remove" -> {
-        if (pickEditor != null) {
-          pickEditor.back();
-          updatePick();
+        if (gestures.picking()) {
+          gestures.pickBack();
         } else {
           drawingEditor.close();
           session.removeCell();
@@ -1300,16 +1253,15 @@ public final class ToolPanel {
         focusCanvas();
       }
       case "tools.scratch" -> scratch();
-      case "tools.pick" -> pick();
-      case "tools.pick-selected" -> {
-        pickEditor.add(selection.current().members().element().name());
-        updatePick();
-      }
-      case "tools.pick-remove" -> {
-        pickEditor.remove();
-        updatePick();
-      }
-      case "tools.range" -> range();
+      case "tools.pick",
+          "tools.pick-selected",
+          "tools.pick-remove",
+          "tools.range",
+          "tools.insert",
+          "tools.coordinates",
+          "tools.remove",
+          "tools.box" ->
+          gestures.run(id);
       case "tools.commit" -> {
         session.commit();
         if (focus.open()) focusCanvas();
@@ -1320,8 +1272,8 @@ public final class ToolPanel {
       case "tools.lower-box-bottom" -> layer.nudgeBoxEdge(true, -1);
       case "tools.cancel" -> {
         nextDrawingRequest();
-        if (pickEditor != null) {
-          closePick();
+        if (gestures.picking()) {
+          gestures.closePick();
           focusCanvas();
         } else session.cancel();
       }
@@ -1329,13 +1281,6 @@ public final class ToolPanel {
         if (externalJobRunning()) cancelExternalJobs.run();
         else session.cancelJob();
       }
-      case "tools.insert" -> coordinates(true);
-      case "tools.coordinates" -> coordinates(false);
-      case "tools.remove" -> {
-        var point = layer.selected();
-        session.remove(point.handle(), point.index());
-      }
-      case "tools.box" -> box();
       default -> throw new IllegalArgumentException(id);
     }
   }
@@ -1418,172 +1363,6 @@ public final class ToolPanel {
     this.presenter = presenter;
   }
 
-  private String pickSelectedReason() {
-    if (pickEditor == null) return "Open Pick tool elements first.";
-    String reason = session.unavailableReason("pick");
-    if (reason != null) return reason;
-    var selected = selection.current();
-    if (selected == null) return "Select an element in 3D or Site.";
-    return pickEditor.addReason(
-        selected.members().element().name(), selected.members().element().kind());
-  }
-
-  private void pick() {
-    if (pickEditor != null) {
-      var open = pickEditor;
-      session.pick(
-          open.state().name(),
-          open.elements(),
-          () -> {
-            if (pickEditor == open) closePick();
-          });
-      return;
-    }
-    pickEditor = new ToolPickEditor(session.picks(), context, this::updatePick);
-    layer.pickEditor(pickEditor);
-    updatePick();
-    focusCanvas();
-  }
-
-  private void updatePick() {
-    if (pickEditor == null) return;
-    pickEditor.availability(context);
-    layer.drawingInputChanged();
-    changed.run();
-  }
-
-  private void closePick() {
-    if (pickEditor == null) return;
-    pickEditor = null;
-    layer.pickEditor(null);
-    changed.run();
-  }
-
-  private void range() {
-    if (rangeEditor != null) {
-      session.range(rangeEditor.range(), rangeEditor.from(), rangeEditor.to());
-      return;
-    }
-    rangeEditor =
-        new ToolRangeEditor(
-            session.ranges(),
-            finishGuidance(),
-            context,
-            () -> {
-              rangeDialog = null;
-              rangeEditor = null;
-              changed.run();
-            });
-    rangeDialog = rangeEditor.show(view, "Edit tool range");
-  }
-
-  private void closeGestureEditors() {
-    closePick();
-    if (rangeDialog != null) rangeDialog.dispose();
-  }
-
-  private void coordinates(boolean insert) {
-    if (pointEntry != null && pointEntry.insert() == insert) {
-      submitPoint();
-      return;
-    }
-    if (pointEntry != null) pointEntry.dialog().dismiss();
-    if (session.tool() == null) return;
-    var names =
-        session.tool().handles().stream().map(ToolClient.HandleSpec::name).toArray(String[]::new);
-    var handle = new JComboBox<>(names);
-    var selected = layer.selected();
-    if (selected != null) handle.setSelectedItem(selected.handle());
-    handle.setEnabled(insert);
-    var field =
-        new JTextField(selected == null ? "0, 0, 0" : ExactCoordinates.text(selected.position()));
-    field.setColumns(24);
-    String id = insert ? "tools.insert" : "tools.coordinates";
-    var scaffold = new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
-    scaffold.heading(insert ? "Add a point at exact coordinates." : "Set the point’s coordinates.");
-    scaffold.closeLabel("Cancel").initialFocus(field);
-    var refusal = ExactCoordinates.refusal();
-    var submit = scaffold.primary(insert ? "Add point" : "Move point");
-    submit.addActionListener(event -> MenuBars.dispatch(context, id));
-    field.addActionListener(event -> MenuBars.dispatch(context, id));
-    handle.getAccessibleContext().setAccessibleName("Tool handle");
-    field.getAccessibleContext().setAccessibleName("Tool point coordinates in blocks");
-    scaffold.intro("Press Enter to place the point in the preview." + finishGuidance());
-    scaffold.body(
-        FormLayout.form()
-            .field("Handle", handle)
-            .field("X, Y, Z in blocks (up to three decimal places)", field)
-            .full(refusal));
-    scaffold.onDismiss(() -> {
-      if (pointEntry != null && pointEntry.dialog() == scaffold) pointEntry = null;
-    });
-    pointEntry = new PointEntry(scaffold, field, handle, refusal, insert);
-    presenter.show(scaffold, insert ? "Add tool point" : "Move tool point with coordinates", false);
-    // The scaffold puts focus on the first control once it is up; this is the one to type in.
-    SwingUtilities.invokeLater(() -> {
-      field.requestFocusInWindow();
-      field.selectAll();
-    });
-  }
-
-  private void submitPoint() {
-    var entry = pointEntry;
-    if (entry == null) return;
-    var position = ExactCoordinates.read(entry.dialog(), entry.coordinates(), entry.refusal());
-    if (position != null) {
-      if (entry.insert()) {
-        String name = (String) entry.handle().getSelectedItem();
-        long index = session.handles().stream().filter(p -> p.handle().equals(name)).count();
-        session.insert(name, index, position);
-      } else {
-        var selected = layer.selected();
-        if (selected == null) return;
-        session.move(selected.handle(), selected.index(), position);
-      }
-      entry.coordinates().selectAll();
-    }
-  }
-
-  private List<ToolClient.HandlePoint> boxPoints() {
-    var selected = layer.selected();
-    return selected == null
-        ? List.of()
-        : session.handles().stream().filter(p -> p.handle().equals(selected.handle())).toList();
-  }
-
-  private void box() {
-    var points = boxPoints();
-    if (points.size() != 2) return;
-    var min = new JTextField(ExactCoordinates.text(points.get(0).position()));
-    var max = new JTextField(ExactCoordinates.text(points.get(1).position()));
-    min.getAccessibleContext().setAccessibleName("First tool corner coordinates");
-    max.getAccessibleContext().setAccessibleName("Second tool corner coordinates");
-    var scaffold = new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
-    scaffold.heading("Set exact coordinates for both corners.");
-    var minRefusal = ExactCoordinates.refusal();
-    var maxRefusal = ExactCoordinates.refusal();
-    scaffold.body(
-        FormLayout.form()
-            .field("First corner: X, Y, Z", min)
-            .full(minRefusal)
-            .field("Second corner: X, Y, Z", max)
-            .full(maxRefusal));
-    scaffold.closeLabel("Cancel");
-    scaffold
-        .primary("Set corners")
-        .addActionListener(event -> {
-          Point first = ExactCoordinates.read(scaffold, min, minRefusal);
-          if (first == null) return;
-          Point second = ExactCoordinates.read(scaffold, max, maxRefusal);
-          if (second == null) return;
-          session.move(points.get(0).handle(), points.get(0).index(), first);
-          session.move(points.get(1).handle(), points.get(1).index(), second);
-          scaffold.dismiss();
-          view.focus();
-        });
-    presenter.show(scaffold, "Set tool corners", true);
-  }
-
   public void close() {
     if (closed) return;
     keys.close();
@@ -1591,8 +1370,7 @@ public final class ToolPanel {
     closed = true;
     nextDrawingRequest();
     catalog.close();
-    if (pointEntry != null) pointEntry.dialog().dismiss();
-    closeGestureEditors();
+    gestures.close();
     while (!moduleTools.isEmpty()) moduleTools.getLast().close();
     discovered.close();
     for (String id : RECOVERY_ACTIONS) actions.remove(id);
