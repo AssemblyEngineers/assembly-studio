@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -22,6 +21,7 @@ import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.ExactNumber;
 import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.MalformedReply;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
@@ -85,8 +85,6 @@ public final class ToolSession implements AutoCloseable {
 
   private record LocalApply(List<Point> points, long connectionLifetime) {}
 
-  private static final Set<String> STOP_REASONS =
-      Set.of("overflow", "exited", "unresponsive", "cancel_timeout", "tool_failure");
   private static final String EDIT_NOT_APPLIED =
       "The design changed. The tool edit was not applied.";
 
@@ -113,7 +111,7 @@ public final class ToolSession implements AutoCloseable {
   private final SolverJob solverJob;
   // The drawing or pending start can still belong to a connection with no live worker id.
   private final WorkerLink link;
-  private final List<Runnable> subscriptions;
+  private final WorkerNotifications notifications;
   private final LevelRangeCheck levelCheck = new LevelRangeCheck(this::levelChecked);
   private Point pendingLevelPick;
   private Phase phase = Phase.IDLE;
@@ -990,7 +988,6 @@ public final class ToolSession implements AutoCloseable {
   // The editor owns the result and the drawing stays reserved until the callback claims it.
   private LocalApply localApply;
   private final List<Runnable> listeners = new ArrayList<>();
-  private volatile long notificationLifetime;
 
   public ToolSession(ServeChannel channel, Host host) {
     requireEdt();
@@ -998,22 +995,35 @@ public final class ToolSession implements AutoCloseable {
     this.channel = channel;
     link = new WorkerLink(channel.generation());
     solverJob = new SolverJob(channel, this::solverJobUpdated);
-    // Each notification comes with the connection it was read from. Ids are per connection, so
-    // one from another connection than the tool's or job's is not about them.
-    subscriptions =
-        List.of(
-            new ToolClient(channel)
-                .subscribePreviewWithGeneration(
-                    (preview, arrived) -> notification(() -> preview(preview, arrived)),
-                    failure -> notification(() -> notificationFailure(failure))),
-            new JobClient(channel)
-                .subscribeProgressWithGeneration(
-                    (progress, arrived) ->
-                        notification(() -> solverJob.progress(progress, arrived)),
-                    failure -> notification(() -> notificationFailure(failure))),
-            channel.subscribeWithGeneration(
-                "ae/worker/stopped",
-                (stopped, arrived) -> notification(() -> workerStopped(stopped, arrived))));
+    notifications = new WorkerNotifications(channel, new NotificationUpdates());
+  }
+
+  /// Hands each current notification to the part of the session it is about.
+  private final class NotificationUpdates implements WorkerNotifications.Updates {
+    @Override
+    public void preview(ToolClient.Preview preview, long arrived) {
+      ToolSession.this.preview(preview, arrived);
+    }
+
+    @Override
+    public void progress(JobClient.Progress progress, long arrived) {
+      solverJob.progress(progress, arrived);
+    }
+
+    @Override
+    public void stopped(WorkerNotifications.WorkerStop stop, long arrived) {
+      workerStopped(stop, arrived);
+    }
+
+    @Override
+    public void malformedStop(Map<String, Object> params) {
+      malformedWorkerStop(params);
+    }
+
+    @Override
+    public void failed(MalformedReply failure) {
+      notificationFailure(failure);
+    }
   }
 
   private ServeChannel pinned(long generation) {
@@ -1757,21 +1767,20 @@ public final class ToolSession implements AutoCloseable {
     }
   }
 
-  private void workerStopped(Map<String, Object> params, long arrived) {
+  private void malformedWorkerStop(Map<String, Object> params) {
     if (closed) return;
-    if (!validWorkerStop(params)) {
-      problem(
-          "Studio couldn’t tell whether the tool or job stopped.",
-          "ae/worker/stopped: " + Json.encode(params),
-          null);
-      return;
-    }
-    String reason = (String) params.get("reason");
-    var sessions = (List<?>) params.get("sessions");
-    var stoppedJobs = (List<?>) params.get("jobs");
+    problem(
+        "Studio couldn’t tell whether the tool or job stopped.",
+        "ae/worker/stopped: " + Json.encode(params),
+        null);
+  }
+
+  private void workerStopped(WorkerNotifications.WorkerStop stop, long arrived) {
+    if (closed) return;
+    String reason = stop.reason();
     // Ids are per connection, so a stop read from another one says nothing about these.
-    boolean toolStopped = workerToolStopped(arrived, sessions);
-    boolean jobStopped = solverJob.workerStopped(arrived, stoppedJobs);
+    boolean toolStopped = workerToolStopped(arrived, stop.sessions());
+    boolean jobStopped = solverJob.workerStopped(arrived, stop.jobs());
     if (toolStopped) {
       if (placement() != null && !drawing.isEmpty()) {
         keepDraft("The drawing tool stopped. Your draft hasn’t been saved.", reason);
@@ -1794,15 +1803,6 @@ public final class ToolSession implements AutoCloseable {
         && ((phase == Phase.STARTING && hostDraft() == null)
             || phase == Phase.CANCELLING
             || (live() != null && sessions.contains(live().id())));
-  }
-
-  private static boolean validWorkerStop(Map<String, Object> params) {
-    return params.get("reason") instanceof String reason
-        && STOP_REASONS.contains(reason)
-        && params.get("sessions") instanceof List<?> sessions
-        && sessions.stream().allMatch(id -> id instanceof String)
-        && params.get("jobs") instanceof List<?> jobs
-        && jobs.stream().allMatch(id -> id instanceof String);
   }
 
   private void notificationFailure(Throwable failure) {
@@ -1911,13 +1911,6 @@ public final class ToolSession implements AutoCloseable {
     problem(text, detail, action);
   }
 
-  private void notification(Runnable task) {
-    long lifetime = notificationLifetime;
-    onEdt(() -> {
-      if (!closed && lifetime == notificationLifetime) task.run();
-    });
-  }
-
   /// A replacement connection has its own session ids. Never cancel old ids through the new one.
   ///
   /// With a channel that reports its connection, this ends what was opened on an earlier one. A
@@ -1940,7 +1933,7 @@ public final class ToolSession implements AutoCloseable {
     boolean tool = endsTool && localApply == null && toolActive();
     boolean job = endsJob && solverJob.pending();
     boolean refresh = (endsTool && hasNotice()) || (endsJob && solverJob.result() != null);
-    notificationLifetime++;
+    notifications.invalidate();
     if (endsJob) solverJob.disconnect();
     if (endsTool && disconnectTool()) return;
     if (tool || job) say(reason);
@@ -2018,7 +2011,7 @@ public final class ToolSession implements AutoCloseable {
     if (closed) return;
     closed = true;
     var abandoned = retireWorker();
-    subscriptions.forEach(Runnable::run);
+    notifications.close();
     // Releasing a draft provider can call back while the session is closing.
     solverJob.close();
     endTool();
