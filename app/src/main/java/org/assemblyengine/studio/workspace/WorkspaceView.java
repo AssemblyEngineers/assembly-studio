@@ -163,6 +163,7 @@ import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.inspector.ReportedStop;
 import org.assemblyengine.studio.workspace.plan.ArtifactBrowser;
+import org.assemblyengine.studio.workspace.plan.CommandTargetCapture;
 import org.assemblyengine.studio.workspace.plan.ConfirmedPlan;
 import org.assemblyengine.studio.workspace.plan.FinishedPlans;
 import org.assemblyengine.studio.workspace.plan.FormSlots;
@@ -1203,7 +1204,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       PlanComparison comparison,
       ConfirmedPlan confirmed,
       FinishedPlans finished,
-      ExtensionReceipts extensionReceipts) {}
+      ExtensionReceipts extensionReceipts,
+      CommandTargetCapture targets) {}
 
   private Plans createPlans() {
     var answers = new PlanCommandAnswers();
@@ -1272,8 +1274,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var extensionReceipts =
         new ExtensionReceipts(
             site.root(), engines, memory, preferences, savedArtifacts, display::openReceipt);
+    var targets = new CommandTargetCapture(site.root(), display, standing, receiptSummary);
     return new Plans(
-        standing, display, savedFiles, notices, comparison, confirmed, finished, extensionReceipts);
+        standing,
+        display,
+        savedFiles,
+        notices,
+        comparison,
+        confirmed,
+        finished,
+        extensionReceipts,
+        targets);
   }
 
   /// The plans, review and the agent are built later, so the step asks for them when it weighs. It
@@ -2606,7 +2617,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var reason = nextStep.planCommandRefusal(id, freshness, commands.unavailableReason(id));
     if (reason == null)
       openPlanCommand(
-          NextStep.planForm(id), catalogPlanTarget(freshness, freshness.facts().newestPlan()));
+          NextStep.planForm(id),
+          plans.targets().catalogPlan(freshness, freshness.facts().newestPlan()));
     return reason;
   }
 
@@ -3122,21 +3134,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   CommandTarget commandTarget(CommandForm form, String id) {
-    if (id == null) return null;
-    if (form.readsPlanTarget()) {
-      // Staging takes its source from the catalog. Plan actions can also come from an
-      // inspection still on display while a different selection is being read.
-      var displayed = form.usesPlan() ? plans.display().displayed(id) : null;
-      return displayed != null
-          ? new CommandTarget(site.root(), id, displayed.manifestFingerprint())
-          : catalogPlanTarget(planFreshness(), id);
-    }
-    var version = id.equals(selectedReceiptId()) ? receiptSummary.version(id) : null;
-    return new CommandTarget(site.root(), id, version);
-  }
-
-  private CommandTarget catalogPlanTarget(PlanFreshness freshness, String id) {
-    return id == null ? null : new CommandTarget(site.root(), id, freshness.planVersion(id));
+    return plans.targets().target(form, id);
   }
 
   /// Opens the diagnostic's file with the caret on the start of its range.
