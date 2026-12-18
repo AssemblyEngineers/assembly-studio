@@ -106,6 +106,40 @@ class SiteSettingsPageTest {
     }
   }
 
+  /// The element and site tabs each keep the recovery of their own failed edit, so a failed site
+  /// edit does not replace the Retry the element's failed edit offers.
+  @Test
+  void aFailedSiteEditLeavesTheElementEditItsOwnRetry() throws Exception {
+    try (var fixture = onEdt(() -> new Fixture(true))) {
+      SwingUtilities.invokeAndWait(() -> fixture.deliverDataFile());
+      SwingUtilities.invokeAndWait(() -> {
+        var element = assertInstanceOf(JTextField.class, named(fixture.inspector, "field-source"));
+        element.setText("element-edit.txt");
+        element.postActionEvent();
+        fixture.prints.getLast().reply().completeExceptionally(new IllegalStateException("one"));
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        assertNull(fixture.inspector.recoveryUnavailable("inspector.retry-edit"));
+        fixture.openSiteSettings();
+        var field = fixture.field("source");
+        field.setText("site-edit.txt");
+        field.postActionEvent();
+        assertEquals(2, fixture.prints.size());
+        fixture.prints.getLast().reply().completeExceptionally(new IllegalStateException("two"));
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        assertNull(fixture.inspector.recoveryUnavailable("inspector.retry-edit"));
+        fixture.tabs().setSelectedIndex(0);
+        assertNull(fixture.inspector.recoveryUnavailable("inspector.retry-edit"));
+        fixture.inspector.runRecovery("inspector.retry-edit");
+        assertEquals(3, fixture.prints.size());
+        var retried = fixture.prints.getLast().parameters();
+        assertEquals("element-edit.txt", retried.get("value"));
+        assertEquals("grade.ae", ((Map<?, ?>) retried.get("target")).get("path"));
+      });
+    }
+  }
+
   @Test
   void elementSelectionsReadCurrentSiteFactsBeforeSiteControlsExist() throws Exception {
     try (var fixture = onEdt(Fixture::new)) {
