@@ -224,6 +224,51 @@ class FormatSessionTest {
   }
 
   @Test
+  void aCloseRequestedWhileFormattingWaitsAndFinishesWhenFormattingReleases() throws Exception {
+    var site = Files.createDirectory(root.resolve("site"));
+    Files.writeString(site.resolve("site.ae"), "original");
+    var ownership = new SiteCommandOwnership();
+    var operations = new SessionOperations();
+    var session = new FormatSession(ownership, operations);
+    var editor = open(session, operations, site);
+    var first = reserve(session, site).reservation();
+    assertNotNull(first);
+    SwingUtilities.invokeAndWait(() -> {
+      editor.dispose();
+      // The format holds the tabs it captured, so the editor stays open and busy until it ends.
+      assertEquals(Path.of("site.ae"), editor.currentFile());
+      assertEquals(EditorPanel.SolveAdmission.BUSY, editor.solveAdmission());
+    });
+    Files.writeString(site.resolve("site.ae"), "formatted");
+    var firstResult = new AtomicReference<FormatSession.Reconciliation>();
+    var firstDone = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() ->
+        first.reconcileAfterTermination(value -> {
+          firstResult.set(value);
+          firstDone.countDown();
+        }));
+    assertTrue(firstDone.await(5, TimeUnit.SECONDS));
+    assertTrue(firstResult.get().complete());
+    SwingUtilities.invokeAndWait(() -> {
+      assertNull(editor.currentFile());
+      assertEquals(EditorPanel.SolveAdmission.CLOSED, editor.solveAdmission());
+      assertFalse(operations.formatLocked());
+    });
+    // The closed editor no longer takes part in a later format.
+    var second = reserve(session, site).reservation();
+    assertNotNull(second);
+    var secondResult = new AtomicReference<FormatSession.Reconciliation>();
+    var secondDone = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() ->
+        second.reconcileAfterTermination(value -> {
+          secondResult.set(value);
+          secondDone.countDown();
+        }));
+    assertTrue(secondDone.await(5, TimeUnit.SECONDS));
+    assertEquals(List.of(), secondResult.get().documents());
+  }
+
+  @Test
   void unlockDoesNotPermitReentrantReservation() throws Exception {
     var site = Files.createDirectory(root.resolve("site"));
     Files.writeString(site.resolve("site.ae"), "original");
