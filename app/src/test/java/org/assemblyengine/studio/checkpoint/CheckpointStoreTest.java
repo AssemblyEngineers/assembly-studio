@@ -1286,6 +1286,85 @@ class CheckpointStoreTest {
     assertFalse(Files.exists(record));
   }
 
+  /// A redo that finishes an interrupted one rewrites the report of what recovery did, under the
+  /// store's lock. A reader asking meanwhile waits for the finished report instead of reading the
+  /// fields while they change.
+  @Test
+  void aRecoveryReportReadDuringARecoveryWaitsForItsOutcome() throws Exception {
+    String file = "floor.ae";
+    var armed = new AtomicBoolean();
+    var inside = new java.util.concurrent.CountDownLatch(1);
+    var release = new java.util.concurrent.CountDownLatch(1);
+    var store =
+        CheckpointStore.open(
+            cache,
+            site,
+            new FileWrites() {
+              @Override
+              public void put(SitePath.Observation source, Path target) throws IOException {
+                FileWrites.ATOMIC.put(source, target);
+              }
+
+              @Override
+              public void delete(Path target) throws IOException {
+                FileWrites.ATOMIC.delete(target);
+              }
+
+              @Override
+              public void forceFolders(java.util.Collection<Path> folders) {
+                if (!armed.get()) return;
+                inside.countDown();
+                try {
+                  release.await();
+                } catch (InterruptedException interrupted) {
+                  Thread.currentThread().interrupt();
+                }
+              }
+            });
+    store.create(Optional.empty());
+    write(site.resolve(file), "kept floor");
+    var after = store.accept(Optional.empty());
+    var replay = store.retainAcceptance(List.of(file));
+    store.replayReview(replay, false, null);
+    var state = store.directory().resolve("state.json");
+    var parkedState = store.directory().resolve("parked-state.json");
+    Files.move(state, parkedState);
+    write(state.resolve("blocker"), "prevent replacement of the state path");
+    assertThrows(RestoreInterrupted.class, () -> store.replayReview(replay, true, null));
+    Files.delete(state.resolve("blocker"));
+    Files.delete(state);
+    Files.move(parkedState, state);
+    assertFalse(store.recoveredHistory());
+    armed.set(true);
+
+    var redo =
+        new Thread(() -> {
+          try {
+            store.replayReview(replay, true, null);
+          } catch (IOException failure) {
+            throw new java.io.UncheckedIOException(failure);
+          }
+        });
+    redo.start();
+    assertTrue(inside.await(10, java.util.concurrent.TimeUnit.SECONDS));
+    var seen = new AtomicReference<Boolean>();
+    var reader = new Thread(() -> seen.set(store.recoveredHistory()));
+    reader.start();
+    long deadline = System.nanoTime() + 10_000_000_000L;
+    while (reader.getState() != Thread.State.BLOCKED
+        && reader.isAlive()
+        && System.nanoTime() < deadline) Thread.onSpinWait();
+    var waiting = reader.getState();
+    release.countDown();
+    redo.join(10_000);
+    reader.join(10_000);
+
+    assertEquals(Thread.State.BLOCKED, waiting, "the reader waits for the recovery to finish");
+    assertEquals(Boolean.TRUE, seen.get());
+    assertEquals(after.id(), store.current().orElseThrow().id());
+    assertEquals("kept floor", read(file));
+  }
+
   @Test
   void aCommittedUndoRetiresItsJournalAndKeepsTheScopedReview() throws Exception {
     var journal = open().directory().resolve("restore.json");

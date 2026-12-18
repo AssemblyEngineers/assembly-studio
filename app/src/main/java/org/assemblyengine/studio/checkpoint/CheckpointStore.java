@@ -163,6 +163,8 @@ public final class CheckpointStore {
   private volatile List<String> storePaths = List.of();
   // The before side of a held review is always current. Only the accepted side needs another root.
   private StoreState state = StoreState.EMPTY;
+  // What recovery did. Opening writes it, and so does a replay that finishes an interrupted one,
+  // which changes several fields in turn under the lock. Read it only under the lock too.
   private Optional<AppliedRestore> recovered = Optional.empty();
   private boolean recoveredHistory;
   private boolean reopenedWithSavedRecovery;
@@ -215,22 +217,22 @@ public final class CheckpointStore {
 
   /// What the restore a crash cut short did when this store was opened, or empty when there was
   /// none.
-  public Optional<AppliedRestore> recovered() {
+  public synchronized Optional<AppliedRestore> recovered() {
     return recovered;
   }
 
   /// Whether opening dropped a restore a crash had cut short, because the site's files were not the
   /// ones it began on. Nothing was written to the site.
-  public boolean staleRestore() {
+  public synchronized boolean staleRestore() {
     return staleRestore;
   }
 
-  public boolean recoveredHistory() {
+  public synchronized boolean recoveredHistory() {
     return recoveredHistory;
   }
 
   /// Whether reopening found a recovery from a saved copy. It did not decide a proposal.
-  public boolean reopenedWithSavedRecovery() {
+  public synchronized boolean reopenedWithSavedRecovery() {
     return reopenedWithSavedRecovery;
   }
 
@@ -240,7 +242,7 @@ public final class CheckpointStore {
   }
 
   /// Whether a stale restore belonged to editor history rather than an ordinary review.
-  public boolean staleHistory() {
+  public synchronized boolean staleHistory() {
     return staleHistory;
   }
 
