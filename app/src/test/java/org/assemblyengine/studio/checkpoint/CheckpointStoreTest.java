@@ -755,6 +755,29 @@ class CheckpointStoreTest {
   }
 
   @Test
+  void aLeasedCheckpointOutlivesTheStateUntilEveryLeaseIsReleased() throws Exception {
+    var store = open();
+    var before = store.create(Optional.empty());
+    write(site.resolve("floor.ae"), "accepted\n");
+    var accepted = store.accept(Optional.empty());
+    var replay = store.retainAcceptance(List.of());
+    var again = store.retainAcceptance(List.of("floor.ae"));
+
+    store.accept(Optional.empty());
+    store.accept(Optional.empty());
+
+    assertTrue(Files.exists(before.directory()), "the history lease keeps the before side");
+    assertTrue(Files.exists(accepted.directory()), "and the accepted side");
+    store.releaseAcceptance(replay);
+    store.accept(Optional.empty());
+    assertTrue(Files.exists(before.directory()), "a second lease is still held");
+    store.releaseAcceptance(again);
+    store.accept(Optional.empty());
+    assertFalse(Files.exists(before.directory()));
+    assertFalse(Files.exists(accepted.directory()));
+  }
+
+  @Test
   void reviewedAcceptanceRefusesAnInterruptedRestoreEvenAfterItsLastWrite() throws Exception {
     String gate = "gate.ae";
     String rail = "rail.ae";
