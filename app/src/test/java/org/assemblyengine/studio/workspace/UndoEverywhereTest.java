@@ -252,8 +252,9 @@ class UndoEverywhereTest {
         link.doClick(0);
       });
       DesignEditUndoTest.awaitText(file, "before\n");
-      SwingUtilities.invokeAndWait(
-          () -> assertFalse(link.isVisible(), "The link goes with the message it undid."));
+      // The file is written before the event that replaces the message, so wait for the message.
+      SwingTestSignals.awaitState(
+          () -> !link.isVisible(), "the link to go with the message it undid");
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
