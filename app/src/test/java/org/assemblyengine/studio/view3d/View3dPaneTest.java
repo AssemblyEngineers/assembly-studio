@@ -902,7 +902,7 @@ public class View3dPaneTest {
 
   private static final String DECLARED_SNAPSHOT = "c".repeat(64);
 
-  private static LanguageServer declaring(CompletableFuture<Object> members) {
+  static LanguageServer declaring(CompletableFuture<Object> members) {
     var elements =
         List.of(
             new LanguageServer.Element(
@@ -936,7 +936,7 @@ public class View3dPaneTest {
                 });
   }
 
-  private static Map<String, Object> membersReply() {
+  static Map<String, Object> membersReply() {
     var member = new HashMap<String, Object>();
     member.put("name", "region");
     member.put("type", "BOX");
