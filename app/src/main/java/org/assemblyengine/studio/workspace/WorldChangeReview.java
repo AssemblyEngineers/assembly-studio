@@ -9,6 +9,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.CommandTarget;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
 
 /// The site's one Apply or Roll back review, from the read of what it acts on until it closes.
 ///

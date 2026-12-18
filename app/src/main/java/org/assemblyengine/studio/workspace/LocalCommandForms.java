@@ -14,6 +14,7 @@ import org.assemblyengine.studio.workspace.command.ReceiptNotePanel;
 import org.assemblyengine.studio.workspace.preview.LocalScene;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.worldchange.ApplyDryRunPanel;
 
 /// The site's Render, Note, Check, Dry run and Fetch forms. Each kind has one window, and several
 /// kinds may stay open together.

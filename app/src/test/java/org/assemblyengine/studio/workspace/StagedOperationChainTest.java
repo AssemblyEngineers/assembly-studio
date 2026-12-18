@@ -1,26 +1,26 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.WorkspaceTestSupport.awaitLoaded;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.DIMENSION;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.FIFTH;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.FIRST;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.FOURTH;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.REVERSAL;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.SECOND;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.SERVER;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.THIRD;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.acknowledge;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.awaitReview;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.button;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.named;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.picker;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.review;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.stageRows;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.stagedRollback;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.text;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.whenAcknowledgementEnabled;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.DIMENSION;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.FIFTH;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.FIRST;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.FOURTH;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.REVERSAL;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.SECOND;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.SERVER;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.THIRD;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.acknowledge;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.awaitReview;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.button;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.named;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.picker;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.review;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.stageRows;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.stagedRollback;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.text;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.whenAcknowledgementEnabled;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -62,6 +62,9 @@ import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
+import org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -216,7 +219,7 @@ class StagedOperationChainTest {
     var aggregate = stages.size() > 1;
     if (aggregate) {
       SwingUtilities.invokeAndWait(() -> {
-        panel.button("mutationEdit").doClick(0);
+        WorldChangeTestHooks.button(panel, "mutationEdit").doClick(0);
         assertFalse(stagedRollback(panel).isSelected());
         stagedRollback(panel).doClick(0);
         assertTrue(stagedRollback(panel).isSelected());
@@ -330,7 +333,7 @@ class StagedOperationChainTest {
           var follow =
               named(panel, JCheckBox.class, check -> "mutationFollowUp".equals(check.getName()));
           assertTrue(follow.isVisible() && follow.isSelected());
-          var submit = panel.button("mutationSubmit");
+          var submit = WorldChangeTestHooks.button(panel, "mutationSubmit");
           assertFalse(ack.isSelected());
           assertFalse(submit.isEnabled());
           submit.doClick(0);

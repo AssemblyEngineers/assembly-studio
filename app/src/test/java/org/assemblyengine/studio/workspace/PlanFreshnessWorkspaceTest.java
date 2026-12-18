@@ -53,6 +53,8 @@ import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
 import org.assemblyengine.studio.workspace.command.PlanOutOfDate;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -520,7 +522,7 @@ class PlanFreshnessWorkspaceTest {
                 + Dates.format(Instant.ofEpochMilli(state.planned().createdAt()))
                 + "<br>This site has no local receipts.</html>",
             picker.getToolTipText());
-        assertFalse(panel.button("mutationReview").isEnabled());
+        assertFalse(WorldChangeTestHooks.button(panel, "mutationReview").isEnabled());
         assertEquals("", view.applyPlanNotice(target.inspected("sha256:" + "0".repeat(64))));
         panel.setSize(panel.getPreferredSize());
         screenshotPanel(panel, theme, "apply-setup");

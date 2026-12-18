@@ -31,6 +31,7 @@ import org.assemblyengine.studio.workspace.command.ArtifactDate;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.PlanHistory;
 import org.assemblyengine.studio.workspace.command.ReceiptEligibility;
+import org.assemblyengine.studio.workspace.worldchange.RollbackReport;
 
 /// Shows a saved receipt and opens the existing command forms for it.
 final class ReceiptSummary extends StudioPanel implements Scrollable {

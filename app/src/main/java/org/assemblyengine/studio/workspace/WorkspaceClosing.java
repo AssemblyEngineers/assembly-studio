@@ -10,12 +10,13 @@ import java.util.function.Supplier;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.DocumentDialogs.VerificationClose;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
-import org.assemblyengine.studio.workspace.SiteOperationVerification.Checkpoint;
 import org.assemblyengine.studio.workspace.editor.DesignHistory.ParkedDraftSnapshot;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.editor.TabRevisions;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.State;
+import org.assemblyengine.studio.workspace.worldchange.SiteOperationVerification;
+import org.assemblyengine.studio.workspace.worldchange.SiteOperationVerification.Checkpoint;
 
 /// A window can be asked to close directly or as part of a multi-window quit. Every request
 /// finishes once, even if disposal interrupts a save.

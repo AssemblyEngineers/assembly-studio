@@ -40,6 +40,8 @@ import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -138,7 +140,7 @@ class MutationAuthorizationTest {
       assertTrue(button("mutationSubmit").isEnabled());
       used.set(new CommandFlow.Inputs("a".repeat(64), "c".repeat(64)));
       dispatch(button(action));
-      assertEnded(MutationPanel.INPUTS_MOVED);
+      assertEnded(WorldChangeTestHooks.INPUTS_MOVED);
     });
   }
 
@@ -222,7 +224,7 @@ class MutationAuthorizationTest {
       assertTrue(button("mutationSubmit").isEnabled());
       engines.use(new Engine(site.resolveSibling("other-ae")));
       dispatch(button("mutationSubmit"));
-      assertEnded(MutationPanel.OUTSIDE_CHANGED);
+      assertEnded(WorldChangeTestHooks.OUTSIDE_CHANGED);
     });
   }
 
@@ -252,12 +254,14 @@ class MutationAuthorizationTest {
     var checks = new AtomicInteger();
     try {
       SwingUtilities.invokeAndWait(() -> {
-        panel.inputCheckForTest(frozen -> {
-          checks.incrementAndGet();
-          checking.countDown();
-          await(finish);
-          return null;
-        });
+        WorldChangeTestHooks.inputCheckForTest(
+            panel,
+            frozen -> {
+              checks.incrementAndGet();
+              checking.countDown();
+              await(finish);
+              return null;
+            });
         panel.siteFilesMayHaveChanged(null);
       });
       assertTrue(checking.await(5, TimeUnit.SECONDS));
@@ -368,11 +372,13 @@ class MutationAuthorizationTest {
     try {
       SwingUtilities.invokeAndWait(() -> {
         acknowledgement().doClick();
-        panel.inputCheckForTest(frozen -> {
-          checking.countDown();
-          await(finish);
-          return frozen.changed();
-        });
+        WorldChangeTestHooks.inputCheckForTest(
+            panel,
+            frozen -> {
+              checking.countDown();
+              await(finish);
+              return frozen.changed();
+            });
         panel.siteFilesMayHaveChanged(null);
       });
       assertTrue(checking.await(5, TimeUnit.SECONDS));
@@ -404,11 +410,13 @@ class MutationAuthorizationTest {
     var finish = new CountDownLatch(1);
     try {
       SwingUtilities.invokeAndWait(() -> {
-        panel.inputCheckForTest(frozen -> {
-          checking.countDown();
-          await(finish);
-          return null;
-        });
+        WorldChangeTestHooks.inputCheckForTest(
+            panel,
+            frozen -> {
+              checking.countDown();
+              await(finish);
+              return null;
+            });
         panel.siteFilesMayHaveChanged(null);
       });
       assertTrue(checking.await(5, TimeUnit.SECONDS));
@@ -479,7 +487,7 @@ class MutationAuthorizationTest {
     prepare();
     var dry = SwingTestSignals.onEdt(() -> button("mutationDryRun"));
     SwingUtilities.invokeAndWait(() -> {
-      var commands = panel.commandRunsForTest();
+      var commands = WorldChangeTestHooks.commandRunsForTest(panel);
       dispatch(dry);
       var entry = commands.history(site, "applyDryRun").getFirst();
       awaitDryWorker(entry);
@@ -490,7 +498,8 @@ class MutationAuthorizationTest {
     SwingTestSignals.awaitEnabled(dry);
     SwingUtilities.invokeAndWait(() -> {
       dispatch(dry);
-      assertEquals(2, panel.commandRunsForTest().history(site, "applyDryRun").size());
+      assertEquals(
+          2, WorldChangeTestHooks.commandRunsForTest(panel).history(site, "applyDryRun").size());
     });
     SwingTestSignals.awaitEnabled(dry);
   }
@@ -604,7 +613,7 @@ class MutationAuthorizationTest {
   }
 
   private JButton button(String name) {
-    var primary = panel.button(name);
+    var primary = WorldChangeTestHooks.button(panel, name);
     return primary != null ? primary : named(panel, name, JButton.class);
   }
 

@@ -26,6 +26,7 @@ import org.assemblyengine.studio.workspace.dock.LayoutStore;
 import org.assemblyengine.studio.workspace.dock.WindowPlacement;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.assemblyengine.studio.workspace.worldchange.PendingOperationStore;
 
 /// The window around a workspace: its menu bar and title.
 public final class WorkspaceFrame extends JFrame {

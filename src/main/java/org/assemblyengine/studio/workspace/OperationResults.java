@@ -15,8 +15,9 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Ui;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.Operation;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.Operation;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.State;
 
 /// The report and its links use the same history selection, even when the workspace changes.
 final class OperationResults extends DialogScaffold {

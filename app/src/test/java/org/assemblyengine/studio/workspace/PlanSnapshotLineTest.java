@@ -54,6 +54,8 @@ import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
 import org.assemblyengine.studio.workspace.command.SnapshotAge;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -650,7 +652,7 @@ class PlanSnapshotLineTest {
                 WorkspaceEngine.fixed(new Engine(exe)),
                 MutationReview::capture);
         view.mutationFormForTest(panel[0]);
-        panel[0].open(defaults);
+        WorldChangeTestHooks.open(panel[0], defaults);
       });
       awaitReview(panel[0], true);
       SwingUtilities.invokeAndWait(() -> {
@@ -669,7 +671,7 @@ class PlanSnapshotLineTest {
       awaitReview(panel[0], false);
       SwingUtilities.invokeAndWait(() ->
           assertEquals(
-              MutationPanel.INPUTS_MOVED,
+              WorldChangeTestHooks.INPUTS_MOVED,
               ((JTextComponent) find(panel[0], "mutationSummary")).getText()));
     } finally {
       SwingUtilities.invokeAndWait(() -> {

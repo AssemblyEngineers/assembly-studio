@@ -29,6 +29,8 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -269,11 +271,12 @@ class StartFromServerSelectionTest {
                   MutationReview.Mode.APPLY,
                   WorkspaceEngine.fixed(harness.journey.engine),
                   MutationReview::capture);
-          apply.open(defaults);
+          WorldChangeTestHooks.open(apply, defaults);
           return apply;
         });
     try {
-      harness.await("the Apply review", () -> panel.button("mutationEdit").isEnabled());
+      harness.await(
+          "the Apply review", () -> WorldChangeTestHooks.button(panel, "mutationEdit").isEnabled());
       var preview = onEdt(() -> find(panel, JTextComponent.class, "mutationPreview").getText());
       assertTrue(preview.contains("--json apply"), preview);
       assertTrue(preview.endsWith("--server beta"), preview);

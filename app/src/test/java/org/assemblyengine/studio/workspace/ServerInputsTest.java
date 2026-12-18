@@ -31,6 +31,9 @@ import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.ServerChoices;
 import org.assemblyengine.studio.workspace.command.ServerInputs;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.worldchange.ApplyDryRunPanel;
+import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -134,7 +137,7 @@ class ServerInputsTest {
       Path file) {
     for (var form :
         List.of(
-            new ApplyDryRunPanel(site, preferences, () -> {}),
+            WorldChangeTestHooks.dryRunPanel(site, preferences, () -> {}),
             new FetchWorldPanel(
                 site, preferences, () -> {}, ignored -> fail("No fetch should run")))) {
       var prefix = form instanceof ApplyDryRunPanel ? "applyDryRun" : "fetchWorld";

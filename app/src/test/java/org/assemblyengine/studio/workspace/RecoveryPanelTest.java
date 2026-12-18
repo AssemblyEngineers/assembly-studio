@@ -52,12 +52,16 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
+import org.assemblyengine.studio.workspace.worldchange.RecoveryPanel;
+import org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
-class RecoveryPanelTest {
+public class RecoveryPanelTest {
   @org.junit.jupiter.api.BeforeEach
   void installTheme() throws Exception {
     SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
@@ -86,7 +90,9 @@ class RecoveryPanelTest {
     var runs = new MutationRuns();
     var run = runs.submit(review);
     run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
-    var panel = onEdt(() -> new RecoveryPanel(fixture.site, runs, RecoveryInspection::inspect));
+    var panel =
+        onEdt(() ->
+            WorldChangeTestHooks.recoveryPanel(fixture.site, runs, RecoveryInspection::inspect));
     try {
       SwingUtilities.invokeAndWait(() -> {
         var text = runDetails(panel).getText();
@@ -138,7 +144,9 @@ class RecoveryPanelTest {
     MutationRuns.flushRecoveryWrites().get(5, TimeUnit.SECONDS);
     var reopenedRuns = new MutationRuns(new SiteCommandOwnership(), state);
     var reopened =
-        onEdt(() -> new RecoveryPanel(fixture.site, reopenedRuns, RecoveryInspection::inspect));
+        onEdt(() ->
+            WorldChangeTestHooks.recoveryPanel(
+                fixture.site, reopenedRuns, RecoveryInspection::inspect));
     try {
       var saved = onEdt(() -> (JTextArea) named(reopened, "recoverySavedCommands"));
       awaitText(
@@ -177,7 +185,7 @@ class RecoveryPanelTest {
     var panel = new RecoveryPanel[1];
     SwingUtilities.invokeAndWait(() -> {
       panel[0] =
-          new RecoveryPanel(
+          WorldChangeTestHooks.recoveryPanel(
               site,
               new MutationRuns(),
               path -> {
@@ -230,7 +238,7 @@ class RecoveryPanelTest {
     var panel = new RecoveryPanel[1];
     SwingUtilities.invokeAndWait(() -> {
       panel[0] =
-          new RecoveryPanel(
+          WorldChangeTestHooks.recoveryPanel(
               site,
               new MutationRuns(),
               path -> {
@@ -271,7 +279,8 @@ class RecoveryPanelTest {
     var rendered = new CountDownLatch(1);
     var panel = new RecoveryPanel[1];
     SwingUtilities.invokeAndWait(() -> {
-      panel[0] = new RecoveryPanel(site, new MutationRuns(), RecoveryInspection::inspect);
+      panel[0] =
+          WorldChangeTestHooks.recoveryPanel(site, new MutationRuns(), RecoveryInspection::inspect);
       var details = (JTextArea) named(panel[0], "recoveryRecords");
       details
           .getDocument()
@@ -324,7 +333,9 @@ class RecoveryPanelTest {
         assertSame(run, completed.poll(5, TimeUnit.SECONDS));
         assertTrue(onEdt(() -> view.planFreshness().catalog().receipts().isEmpty()));
 
-        var panel = onEdt(() -> new RecoveryPanel(site, runs, RecoveryInspection::inspect));
+        var panel =
+            onEdt(
+                () -> WorldChangeTestHooks.recoveryPanel(site, runs, RecoveryInspection::inspect));
         try {
           var details = onEdt(() -> runDetails(panel));
           assertTrue(onEdt(details::getText).contains("Status: May still be running"));
@@ -428,7 +439,8 @@ class RecoveryPanelTest {
       WorkspaceTestSupport.awaitLoaded(view);
       runToStageFault(fixture, preferences, runs, command, stageNumber);
       var recovery =
-          onEdt(() -> new RecoveryPanel(fixture.site, runs, RecoveryInspection::inspect));
+          onEdt(() ->
+              WorldChangeTestHooks.recoveryPanel(fixture.site, runs, RecoveryInspection::inspect));
       try {
         var details = onEdt(() -> runDetails(recovery).getText());
         assertEquals(List.of(expectedStage), reportedStages(details));
@@ -535,7 +547,9 @@ class RecoveryPanelTest {
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       var panel =
-          onEdt(() -> new RecoveryPanel(fixture.site, relaunched, RecoveryInspection::inspect));
+          onEdt(() ->
+              WorldChangeTestHooks.recoveryPanel(
+                  fixture.site, relaunched, RecoveryInspection::inspect));
       try {
         var savedCommands = onEdt(() -> (JTextArea) named(panel, "recoverySavedCommands"));
         awaitText(savedCommands, value -> value.contains(stage), () -> {}, "the saved stage");
@@ -633,8 +647,8 @@ class RecoveryPanelTest {
       var panel =
           onEdt(() -> {
             StudioTheme.install(Theme.DARK);
-            new RecoveryPanel(site, runs, RecoveryInspection::inspect).close();
-            return new RecoveryPanel(site, runs, RecoveryInspection::inspect);
+            WorldChangeTestHooks.recoveryPanel(site, runs, RecoveryInspection::inspect).close();
+            return WorldChangeTestHooks.recoveryPanel(site, runs, RecoveryInspection::inspect);
           });
       try {
         var details = onEdt(() -> runDetails(panel));
@@ -708,7 +722,7 @@ class RecoveryPanelTest {
     var inspectionFinished = new CountDownLatch(1);
     var panel =
         onEdt(() ->
-            new RecoveryPanel(
+            WorldChangeTestHooks.recoveryPanel(
                 site,
                 runs,
                 path -> {
@@ -757,7 +771,7 @@ class RecoveryPanelTest {
   }
 
   private static void assertReopenedRefusal(Path site, MutationRuns runs) {
-    var reopened = new RecoveryPanel(site, runs, RecoveryInspection::inspect);
+    var reopened = WorldChangeTestHooks.recoveryPanel(site, runs, RecoveryInspection::inspect);
     try {
       assertTrue(runDetails(reopened).getText().contains("Finding code: AE6007"));
       assertRetainedRefusalRow((JList<?>) named(reopened, "recoveryHistory"));
@@ -781,24 +795,27 @@ class RecoveryPanelTest {
   void historyLabelsPreserveUnknownOutcomeAndTerminationBoundaries() {
     assertEquals(
         "Interrupted; outcome unknown",
-        RecoveryPanel.historyStatus(MutationOutcome.Status.INTERRUPTED));
+        WorldChangeTestHooks.historyStatus(MutationOutcome.Status.INTERRUPTED));
     assertEquals(
         "May still be running",
-        RecoveryPanel.historyStatus(MutationOutcome.Status.TERMINATION_UNCONFIRMED));
+        WorldChangeTestHooks.historyStatus(MutationOutcome.Status.TERMINATION_UNCONFIRMED));
     assertEquals(
         "Not launched (review refused)",
-        RecoveryPanel.historyStatus(MutationOutcome.Status.REVIEW_REFUSED));
+        WorldChangeTestHooks.historyStatus(MutationOutcome.Status.REVIEW_REFUSED));
     assertEquals(
         "Reported completion",
-        RecoveryPanel.historyStatus(MutationOutcome.Status.REPORTED_SUCCESS));
+        WorldChangeTestHooks.historyStatus(MutationOutcome.Status.REPORTED_SUCCESS));
     assertEquals(
-        "Reported refusal", RecoveryPanel.historyStatus(MutationOutcome.Status.REPORTED_REFUSAL));
+        "Reported refusal",
+        WorldChangeTestHooks.historyStatus(MutationOutcome.Status.REPORTED_REFUSAL));
     assertEquals(
-        "Reported fault", RecoveryPanel.historyStatus(MutationOutcome.Status.REPORTED_FAULT));
-    assertEquals("Outcome unknown", RecoveryPanel.historyStatus(MutationOutcome.Status.UNKNOWN));
+        "Reported fault",
+        WorldChangeTestHooks.historyStatus(MutationOutcome.Status.REPORTED_FAULT));
+    assertEquals(
+        "Outcome unknown", WorldChangeTestHooks.historyStatus(MutationOutcome.Status.UNKNOWN));
   }
 
-  static String stagedRefusal() {
+  public static String stagedRefusal() {
     return "{\"event\":\"started\",\"command\":\"apply\",\"server\":\"sandbox\",\"plan_id\":\"p-49bcd844612d72ac\"}\n"
         + "{\"event\":\"stage_finished\",\"stage\":1,\"receipt_id\":\"r-000000000001\",\"path\":\"receipts/r-000000000001\",\"plan_id\":\"p-49bcd844612d72ac\",\"cells\":2}\n"
         + "{\"event\":\"refused\",\"findings\":[{\"code\":\"AE6007\",\"cause\":\"test\",\"message\":\"private credential\"}]}\n";
@@ -813,7 +830,8 @@ class RecoveryPanelTest {
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
         var panel =
-            new RecoveryPanel(Path.of("/site"), new MutationRuns(), RecoveryInspection::inspect);
+            WorldChangeTestHooks.recoveryPanel(
+                Path.of("/site"), new MutationRuns(), RecoveryInspection::inspect);
         assertEquals(StudioTheme.px("dialog-width-wide"), panel.getPreferredSize().width);
         var size = panel.getPreferredSize();
         panel.setSize(size);
@@ -853,7 +871,8 @@ class RecoveryPanelTest {
     var ready = new CountDownLatch(1);
     var panel = new RecoveryPanel[1];
     SwingUtilities.invokeAndWait(() -> {
-      panel[0] = new RecoveryPanel(site, new MutationRuns(), RecoveryInspection::inspect);
+      panel[0] =
+          WorldChangeTestHooks.recoveryPanel(site, new MutationRuns(), RecoveryInspection::inspect);
       var details = (JTextArea) named(panel[0], "recoveryRecords");
       details
           .getDocument()

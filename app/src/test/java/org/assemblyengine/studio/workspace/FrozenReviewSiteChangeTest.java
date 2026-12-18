@@ -39,6 +39,8 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.editor.RestoredFiles;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -115,7 +117,7 @@ class FrozenReviewSiteChangeTest {
               WorkspaceEngine.fixed(new Engine(exe)),
               capture));
       if (view != null) view.mutationFormForTest(panel.get());
-      panel.get().open(defaults);
+      WorldChangeTestHooks.open(panel.get(), defaults);
     });
     return panel.get();
   }
@@ -178,16 +180,18 @@ class FrozenReviewSiteChangeTest {
     try {
       SwingUtilities.invokeAndWait(() -> {
         ((JCheckBox) find(panel, "mutationAcknowledgement")).doClick();
-        panel.inputCheckForTest(frozen -> {
-          checks.incrementAndGet();
-          most.accumulateAndGet(together.incrementAndGet(), Math::max);
-          try {
-            gate.acquireUninterruptibly();
-            return frozen.changed();
-          } finally {
-            together.decrementAndGet();
-          }
-        });
+        WorldChangeTestHooks.inputCheckForTest(
+            panel,
+            frozen -> {
+              checks.incrementAndGet();
+              most.accumulateAndGet(together.incrementAndGet(), Math::max);
+              try {
+                gate.acquireUninterruptibly();
+                return frozen.changed();
+              } finally {
+                together.decrementAndGet();
+              }
+            });
         for (int i = 0; i < 25; i++) panel.siteFilesMayHaveChanged(null);
       });
       await("the first check to start", () -> checks.get() == 1);
@@ -248,14 +252,16 @@ class FrozenReviewSiteChangeTest {
     for (var path : read) assertFalse(review.get().leavesOut(path), path.toString());
     try {
       SwingUtilities.invokeAndWait(() -> {
-        panel.inputCheckForTest(frozen -> {
-          checks.incrementAndGet();
-          try {
-            return frozen.changed();
-          } finally {
-            finished.incrementAndGet();
-          }
-        });
+        WorldChangeTestHooks.inputCheckForTest(
+            panel,
+            frozen -> {
+              checks.incrementAndGet();
+              try {
+                return frozen.changed();
+              } finally {
+                finished.incrementAndGet();
+              }
+            });
         // A render, a fetch and a commit, as they arrive from the watcher.
         panel.siteFilesMayHaveChanged(leftOut);
       });
@@ -336,11 +342,13 @@ class FrozenReviewSiteChangeTest {
     try {
       assertTrue(captured.await(10, TimeUnit.SECONDS));
       SwingUtilities.invokeAndWait(() -> {
-        panel.inputCheckForTest(frozen -> {
-          checking.countDown();
-          waitFor(finishCheck);
-          return frozen.changed();
-        });
+        WorldChangeTestHooks.inputCheckForTest(
+            panel,
+            frozen -> {
+              checking.countDown();
+              waitFor(finishCheck);
+              return frozen.changed();
+            });
         panel.siteFilesMayHaveChanged(null);
       });
       release.countDown();
@@ -379,10 +387,12 @@ class FrozenReviewSiteChangeTest {
     try {
       assertTrue(captured.await(10, TimeUnit.SECONDS));
       SwingUtilities.invokeAndWait(() -> {
-        panel.inputCheckForTest(frozen -> {
-          checks.incrementAndGet();
-          return MutationReview.Part.SITE;
-        });
+        WorldChangeTestHooks.inputCheckForTest(
+            panel,
+            frozen -> {
+              checks.incrementAndGet();
+              return MutationReview.Part.SITE;
+            });
         panel.siteFilesMayHaveChanged(List.of(site.resolve(".git/HEAD")));
         panel.siteFilesWritten(List.of(site.resolve(".ae/plans/" + PLAN + "/renders/top.png")));
       });
@@ -406,23 +416,27 @@ class FrozenReviewSiteChangeTest {
     var finishNew = new CountDownLatch(1);
     try {
       SwingUtilities.invokeAndWait(() -> {
-        panel.inputCheckForTest(frozen -> {
-          oldCheck.set(Thread.currentThread());
-          oldStarted.countDown();
-          waitFor(finishOld);
-          return oldFoundChange ? MutationReview.Part.SITE : null;
-        });
+        WorldChangeTestHooks.inputCheckForTest(
+            panel,
+            frozen -> {
+              oldCheck.set(Thread.currentThread());
+              oldStarted.countDown();
+              waitFor(finishOld);
+              return oldFoundChange ? MutationReview.Part.SITE : null;
+            });
         panel.siteFilesMayHaveChanged(null);
       });
       assertTrue(oldStarted.await(10, TimeUnit.SECONDS));
       SwingUtilities.invokeAndWait(() -> ((JButton) find(panel, "mutationEdit")).doClick());
       reviewAgain(panel);
       SwingUtilities.invokeAndWait(() -> {
-        panel.inputCheckForTest(frozen -> {
-          newStarted.countDown();
-          waitFor(finishNew);
-          return frozen.changed();
-        });
+        WorldChangeTestHooks.inputCheckForTest(
+            panel,
+            frozen -> {
+              newStarted.countDown();
+              waitFor(finishNew);
+              return frozen.changed();
+            });
         panel.siteFilesMayHaveChanged(null);
       });
       assertTrue(newStarted.await(10, TimeUnit.SECONDS));

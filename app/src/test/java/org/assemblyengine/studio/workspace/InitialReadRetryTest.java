@@ -1,12 +1,12 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.WorkspaceTestSupport.awaitLoaded;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.DIMENSION;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.FIRST;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.REVERSAL;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.SERVER;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.DIMENSION;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.FIRST;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.REVERSAL;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.SERVER;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -34,11 +34,14 @@ import org.assemblyengine.studio.serve.RollbackComparison.Receipt;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.Operation;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.Phase;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
 import org.assemblyengine.studio.workspace.command.CommandConfirmation;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.Operation;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.Phase;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.State;
+import org.assemblyengine.studio.workspace.worldchange.PendingOperationStore;
+import org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -206,7 +209,7 @@ final class InitialReadRetryTest {
     assertEquals(Phase.READ_FAILED, state.phase());
     assertEquals(operation, state.operation());
     assertNull(state.snapshot());
-    assertEquals(operation.reads(), state.outstandingReads());
+    assertEquals(operation.reads(), WorldChangeTestHooks.outstandingReads(state));
     assertEquals(operation.apply() ? operation.receipts() : List.of(), state.unchecked());
     assertNoCalls();
   }
@@ -251,7 +254,7 @@ final class InitialReadRetryTest {
   }
 
   private State saved() throws Exception {
-    return PendingOperationStore.load(checkpoint, fixture.site).get(5, TimeUnit.SECONDS);
+    return WorldChangeTestHooks.load(checkpoint, fixture.site).get(5, TimeUnit.SECONDS);
   }
 
   private WorkspaceView open(StandIns standIns) throws Exception {

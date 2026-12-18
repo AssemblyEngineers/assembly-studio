@@ -78,6 +78,7 @@ import org.assemblyengine.studio.workspace.command.PlanHistory;
 import org.assemblyengine.studio.workspace.command.PlanOutOfDate;
 import org.assemblyengine.studio.workspace.command.SnapshotAge;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
+import org.assemblyengine.studio.workspace.worldchange.EarthworksPlanFixture;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;

@@ -3,9 +3,9 @@ package org.assemblyengine.studio.workspace;
 import java.util.Objects;
 import java.util.StringJoiner;
 import org.assemblyengine.studio.serve.RollbackComparison.Compared;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.Operation;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.Operation;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.State;
 
 /// Explains the saved observation and its receipts without inferring a world outcome.
 final class OperationResultText {

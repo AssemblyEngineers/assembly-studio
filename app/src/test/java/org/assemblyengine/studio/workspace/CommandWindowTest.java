@@ -23,6 +23,7 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.workspace.command.CommandFixture;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.worldchange.RecoveryPanel;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

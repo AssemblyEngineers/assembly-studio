@@ -16,10 +16,8 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.ComparisonFailure;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.Operation;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.Phase;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.Phase;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -57,7 +55,7 @@ class OperationStripTest {
   private static BufferedImage captureRetry(WorkspaceView view) {
     var desk = (StudioDesk) view.dockHost();
     var operation =
-        new Operation(
+        WorldChangeTestHooks.operation(
             false,
             "sandbox",
             List.of(),
@@ -66,18 +64,18 @@ class OperationStripTest {
             Path.of("/sites/rail-yard"));
     String snapshot = "ab".repeat(32);
     desk.operationChanged(
-        new State(
+        WorldChangeTestHooks.state(
             operation, Phase.VERIFYING, snapshot, List.of(), "Comparing rollback positions."));
     var strip = StudioDeskTest.find(view, OperationStrip.class, "operationProgress");
     assertNotNull(strip);
     assertNull(StudioDeskTest.find(strip, JButton.class, "operation.verify"));
     desk.operationChanged(
-        new State(
+        WorldChangeTestHooks.state(
             operation,
             Phase.COMPARISON_FAILED,
             snapshot,
             List.of(),
-            OperationStatusText.comparisonFailed(operation, ComparisonFailure.TIMEOUT)));
+            WorldChangeTestHooks.comparisonFailed(operation, "TIMEOUT")));
     var retry = StudioDeskTest.find(strip, JButton.class, "operation.verify");
     assertNotNull(retry);
     assertEquals("Retry rollback comparison", retry.getAccessibleContext().getAccessibleName());

@@ -1,10 +1,10 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.WorkspaceTestSupport.awaitLoaded;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.button;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.text;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.button;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.text;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -61,10 +61,6 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.workspace.DocumentDialogs.VerificationClose;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.Operation;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.Phase;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.ReadResult;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
 import org.assemblyengine.studio.workspace.command.CommandConfirmation;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.CommandForm;
@@ -74,6 +70,15 @@ import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.Operation;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.Phase;
+import org.assemblyengine.studio.workspace.worldchange.OperationReadRunner;
+import org.assemblyengine.studio.workspace.worldchange.OperationVerificationCommand;
+import org.assemblyengine.studio.workspace.worldchange.PendingOperationStore;
+import org.assemblyengine.studio.workspace.worldchange.SiteOperationVerification;
+import org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -109,15 +114,15 @@ final class OperationReadRunnerTest {
             new UnavailableLanguageServer());
 
     var partial = read(runner, reads, null);
-    assertEquals(new OperationFollowThrough.ReadResult(SNAPSHOT, false), partial);
+    assertEquals(new WorldChangeTestHooks.Read(SNAPSHOT, false, null), partial);
     assertEquals(1, commands.history(site, "fetchWorld").size());
     assertTrue(commands.manualFetchesForCanonical(site).isEmpty());
     assertTrue(published.isEmpty());
 
     Files.createFile(site.resolve("ready"));
     var complete = read(runner, reads, partial.snapshot());
-    assertEquals(new OperationFollowThrough.ReadResult(SNAPSHOT, true, REGISTRY), complete);
-    SwingUtilities.invokeAndWait(() -> runner.publishRead(complete));
+    assertEquals(new WorldChangeTestHooks.Read(SNAPSHOT, true, REGISTRY), complete);
+    SwingUtilities.invokeAndWait(() -> WorldChangeTestHooks.publishRead(runner, complete));
     assertEquals(List.of(List.of(SNAPSHOT, REGISTRY)), published);
     assertEquals(
         List.of("snapshot", "registry", "registry"), Files.readAllLines(site.resolve("calls")));
@@ -139,7 +144,7 @@ final class OperationReadRunnerTest {
     var unchecked = List.of("r-000000000003", "r-000000000004");
     var differences = comparedReceipt ? List.of(ORIGINAL) : List.<String>of();
     var operation =
-        new Operation(
+        WorldChangeTestHooks.operation(
             true,
             "main",
             fixture.reads(),
@@ -152,7 +157,7 @@ final class OperationReadRunnerTest {
     var file = PendingOperationStore.file(folder.resolve("prefs"), site, "site");
     var storage = new PendingOperationStore(file, site);
     storage
-        .save(new State(operation, phase, SNAPSHOT, unchecked, differences, ""))
+        .save(WorldChangeTestHooks.state(operation, phase, SNAPSHOT, unchecked, differences, ""))
         .get(5, TimeUnit.SECONDS);
     var legacy = readCheckpoint(file, site);
     assertNotNull(legacy);
@@ -162,22 +167,22 @@ final class OperationReadRunnerTest {
     var reopened = applyVerification(site, storage, applyRunner(commands, operation, launches));
 
     SwingUtilities.invokeAndWait(reopened::restorePending);
-    awaitState(() -> reopened.state() != null, "legacy Apply checkpoint");
-    var restored = onEdt(reopened::state);
+    awaitState(() -> WorldChangeTestHooks.state(reopened) != null, "legacy Apply checkpoint");
+    var restored = onEdt(() -> WorldChangeTestHooks.state(reopened));
     var command =
         new OperationVerificationCommand(
             reopened, true, text -> fail("The saved check must not ask to read the world"));
     SwingUtilities.invokeAndWait(() -> {
-      command.run(null);
-      reopened.resume(restored);
+      WorldChangeTestHooks.run(command, null);
+      WorldChangeTestHooks.resume(reopened, restored);
     });
 
     assertEquals(0, launches.get(), "The saved path alone cannot authorize a receipt check");
     assertTrue(commands.history(site, "checkEvidence").isEmpty());
     assertTrue(commands.history(site, "fetchWorld").isEmpty());
     assertTrue(commands.history(site, "fetchRegistry").isEmpty());
-    assertEquals(restored, onEdt(reopened::state));
-    var guidance = onEdt(command::unavailableReason);
+    assertEquals(restored, onEdt(() -> WorldChangeTestHooks.state(reopened)));
+    var guidance = onEdt(() -> WorldChangeTestHooks.unavailableReason(command));
     assertEquals(restored.text(), guidance);
     assertTrue(guidance.startsWith("Open Check a receipt."));
     assertTrue(guidance.contains(SNAPSHOT));
@@ -197,7 +202,7 @@ final class OperationReadRunnerTest {
     var commands = new LocalCommandRuns();
     var adapters = new AtomicInteger();
     var runner =
-        new OperationReadRunner(
+        WorldChangeTestHooks.readRunner(
             commands,
             (snapshot, registry) -> {},
             new UnavailableLanguageServer(),
@@ -232,7 +237,9 @@ final class OperationReadRunnerTest {
 
     var first = applyVerification(site, storage, runner);
     SwingUtilities.invokeAndWait(() -> first.completed(operation, true, 1));
-    awaitState(() -> first.state().phase() == Phase.CHECK_FAILED, "initial check failure");
+    awaitState(
+        () -> WorldChangeTestHooks.state(first).phase() == Phase.CHECK_FAILED,
+        "initial check failure");
     assertPendingApply(file, operation);
     assertEquals(1, launches.get());
     assertEquals(
@@ -244,10 +251,10 @@ final class OperationReadRunnerTest {
     Files.delete(fixture.config());
     var reopened = applyVerification(site, storage, runner);
     SwingUtilities.invokeAndWait(reopened::restorePending);
-    awaitState(() -> reopened.state() != null, "restored Apply checkpoint");
+    awaitState(() -> WorldChangeTestHooks.state(reopened) != null, "restored Apply checkpoint");
     assertEquals(1, launches.get(), "Opening a site must not retry a check");
     retryApplyCheck(reopened);
-    assertEquals(Phase.CHECK_FAILED, onEdt(reopened::state).phase());
+    assertEquals(Phase.CHECK_FAILED, onEdt(() -> WorldChangeTestHooks.state(reopened)).phase());
     assertEquals(1, launches.get(), "The replacement engine must not be launched");
     assertPendingApply(file, operation);
     assertCheckRefused(commands, site, "reviewed engine has changed");
@@ -273,7 +280,7 @@ final class OperationReadRunnerTest {
 
     Files.move(unavailable, executable);
     retryApplyCheck(reopened);
-    assertEquals(Phase.MATCH, onEdt(reopened::state).phase());
+    assertEquals(Phase.MATCH, onEdt(() -> WorldChangeTestHooks.state(reopened)).phase());
     assertEquals(2, launches.get());
     assertEquals(List.of("snapshot", "registry"), Files.readAllLines(site.resolve("calls")));
     assertNull(readCheckpoint(file, site));
@@ -288,7 +295,7 @@ final class OperationReadRunnerTest {
 
   private static OperationReadRunner applyRunner(
       LocalCommandRuns commands, Operation operation, AtomicInteger launches) {
-    return new OperationReadRunner(
+    return WorldChangeTestHooks.readRunner(
         commands,
         (snapshot, registry) -> {},
         new UnavailableLanguageServer(),
@@ -318,8 +325,11 @@ final class OperationReadRunnerTest {
   }
 
   private static void retryApplyCheck(SiteOperationVerification verification) throws Exception {
-    SwingUtilities.invokeAndWait(() -> verification.resume(verification.state()));
-    awaitState(() -> verification.state().phase() != Phase.VERIFYING, "receipt check settled");
+    SwingUtilities.invokeAndWait(
+        () -> WorldChangeTestHooks.resume(verification, WorldChangeTestHooks.state(verification)));
+    awaitState(
+        () -> WorldChangeTestHooks.state(verification).phase() != Phase.VERIFYING,
+        "receipt check settled");
   }
 
   private static void assertPendingApply(Path file, Operation operation) throws Exception {
@@ -522,7 +532,7 @@ final class OperationReadRunnerTest {
 
   private static Operation completedStagedApply(
       StagedOperationFixture fixture, Engine engine, String baseline) throws Exception {
-    return new Operation(
+    return WorldChangeTestHooks.operation(
         true,
         StagedOperationFixture.SERVER,
         FetchWorld.invocations(
@@ -809,7 +819,7 @@ final class OperationReadRunnerTest {
         view.run(VERIFY);
       });
 
-      var saved = PendingOperationStore.load(file, site).get(5, TimeUnit.SECONDS);
+      var saved = WorldChangeTestHooks.load(file, site).get(5, TimeUnit.SECONDS);
       assertNotNull(saved);
       assertEquals(latest, saved.operation());
       assertEquals(Phase.DEFERRED, saved.phase());
@@ -938,7 +948,7 @@ final class OperationReadRunnerTest {
       WorkspaceView view, Path file, Operation later) throws Exception {
     var releaseRetry = new CompletableFuture<Void>();
     try {
-      PendingOperationStore.WRITES.enqueue(file, releaseRetry::join);
+      WorldChangeTestHooks.writes().enqueue(file, releaseRetry::join);
       var closed =
           attemptClose(view, ClosePath.SITE_REPLACEMENT, message -> VerificationClose.RETRY);
       assertFalse(closed.isDone());
@@ -1026,7 +1036,7 @@ final class OperationReadRunnerTest {
     var permissions = Files.getPosixFilePermissions(parent);
     var releaseWrite = new CompletableFuture<Void>();
     try {
-      PendingOperationStore.WRITES.enqueue(file, releaseWrite::join);
+      WorldChangeTestHooks.writes().enqueue(file, releaseWrite::join);
       Files.setPosixFilePermissions(parent, PosixFilePermissions.fromString("r-x------"));
       // operationCompleted is where the settled world command hands ownership to the workspace.
       SwingUtilities.invokeAndWait(() -> view.operationCompleted(latest, terminal, 2));
@@ -1114,7 +1124,7 @@ final class OperationReadRunnerTest {
       assertNotNull(saved);
       assertEquals(latest, saved.operation());
       assertEquals(Phase.DEFERRED, saved.phase());
-      assertEquals(latest.reads(), saved.outstandingReads());
+      assertEquals(latest.reads(), WorldChangeTestHooks.outstandingReads(saved));
       assertEquals(latest.reversals(), saved.operation().reversals());
     }
   }
@@ -1173,7 +1183,7 @@ final class OperationReadRunnerTest {
 
   private static OperationFollowThrough.State readCheckpoint(Path file, Path site)
       throws Exception {
-    return PendingOperationStore.load(file, site).get(5, TimeUnit.SECONDS);
+    return WorldChangeTestHooks.load(file, site).get(5, TimeUnit.SECONDS);
   }
 
   private static WorkspaceView openWorkspace(
@@ -1385,7 +1395,7 @@ final class OperationReadRunnerTest {
     }
 
     Operation apply(String plan) throws Exception {
-      return new Operation(
+      return WorldChangeTestHooks.operation(
           true,
           "main",
           reads(),
@@ -1403,10 +1413,11 @@ final class OperationReadRunnerTest {
         .formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)));
   }
 
-  private static ReadResult read(OperationReadRunner runner, List<Invocation> reads, String staged)
-      throws Exception {
-    var result = new CompletableFuture<ReadResult>();
-    SwingUtilities.invokeAndWait(() -> runner.read(reads, staged, result::complete));
+  private static WorldChangeTestHooks.Read read(
+      OperationReadRunner runner, List<Invocation> reads, String staged) throws Exception {
+    var result = new CompletableFuture<WorldChangeTestHooks.Read>();
+    SwingUtilities.invokeAndWait(
+        () -> WorldChangeTestHooks.read(runner, reads, staged, result::complete));
     return result.get(10, TimeUnit.SECONDS);
   }
 }

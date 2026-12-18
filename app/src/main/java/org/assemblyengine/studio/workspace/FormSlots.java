@@ -15,6 +15,7 @@ import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.CommandFormReads;
 import org.assemblyengine.studio.workspace.command.CommandTarget;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
 
 /// The site's open command forms, one slot for each kind, and the saved-file reads they wait on.
 ///

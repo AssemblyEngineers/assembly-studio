@@ -173,6 +173,14 @@ import org.assemblyengine.studio.workspace.site.SiteDiskChange;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
+import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough;
+import org.assemblyengine.studio.workspace.worldchange.OperationNotices;
+import org.assemblyengine.studio.workspace.worldchange.OperationReadRunner;
+import org.assemblyengine.studio.workspace.worldchange.OperationVerificationCommand;
+import org.assemblyengine.studio.workspace.worldchange.PendingOperationStore;
+import org.assemblyengine.studio.workspace.worldchange.RecoveryPanel;
+import org.assemblyengine.studio.workspace.worldchange.SiteOperationVerification;
 
 /// The workspace of one site: toolbar, docked tool windows around the editor, status bar.
 ///

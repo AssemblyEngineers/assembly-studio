@@ -57,6 +57,8 @@ import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -89,7 +91,8 @@ class CommandSelectionTest {
     engines = WorkspaceEngine.fixed(new Engine(executable));
   }
 
-  private static final class CountingRun implements CommandTestHooks.NoteRun, ApplyDryRunPanel.Run {
+  private static final class CountingRun
+      implements CommandTestHooks.NoteRun, WorldChangeTestHooks.DryRun {
     private final AtomicInteger calls = new AtomicInteger();
 
     @Override
@@ -121,7 +124,7 @@ class CommandSelectionTest {
           LocalCommandPanel commands =
               form == CommandForm.NOTE
                   ? CommandTestHooks.notePanel(site, () -> adapter, () -> {})
-                  : new ApplyDryRunPanel(site, () -> adapter, () -> {}, 6000);
+                  : WorldChangeTestHooks.dryRunPanel(site, () -> adapter, () -> {}, 6000);
           LocalCommandPanel.withOwner(commands, owner);
           LocalCommandPanel.withEngine(commands, engines);
           CommandTestHooks.applySelection(commands, selection);
@@ -564,7 +567,7 @@ class CommandSelectionTest {
 
   private static JButton button(Container panel, String name) {
     if (panel instanceof MutationPanel mutation) {
-      var action = mutation.button(name);
+      var action = WorldChangeTestHooks.button(mutation, name);
       if (action != null) return action;
     }
     return named(panel, name, JButton.class);

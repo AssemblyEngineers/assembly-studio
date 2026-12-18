@@ -12,10 +12,10 @@ import org.assemblyengine.studio.serve.RollbackComparison.Compared;
 import org.assemblyengine.studio.serve.RollbackComparison.Reason;
 import org.assemblyengine.studio.serve.RollbackComparison.Receipt;
 import org.assemblyengine.studio.serve.RollbackComparison.Unavailable;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.ComparisonFailure;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.Operation;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.Phase;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.Operation;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.Phase;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.State;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.Test;
 
 class OperationResultTextTest {
@@ -31,7 +31,7 @@ class OperationResultTextTest {
   void applyResultReportsEachReceiptInStageOrder() {
     var operation = operation(true, PLAN, List.of(DIFFERENT, UNCHECKED, MATCHING));
     var state =
-        new State(
+        WorldChangeTestHooks.state(
             operation,
             Phase.INCOMPLETE,
             SNAPSHOT,
@@ -56,7 +56,7 @@ class OperationResultTextTest {
   @Test
   void anApplyReceiptWithoutASnapshotIsUnchecked() {
     var state =
-        new State(
+        WorldChangeTestHooks.state(
             operation(true, PLAN, List.of(UNCHECKED)),
             Phase.DEFERRED,
             null,
@@ -71,7 +71,7 @@ class OperationResultTextTest {
   @Test
   void rollbackReceiptsKeepTheirKindAfterReadingASnapshot() {
     var state =
-        new State(
+        WorldChangeTestHooks.state(
             operation(false, null, List.of(UNCHECKED)),
             Phase.ROLLED_BACK,
             SNAPSHOT,
@@ -128,7 +128,7 @@ class OperationResultTextTest {
             SNAPSHOT,
             List.of(),
             List.of(),
-            OperationStatusText.comparison(operation, unsupported),
+            WorldChangeTestHooks.comparison(operation, unsupported),
             Optional.of(unsupported));
     String report = OperationResultText.verification(old);
     assertTrue(report.contains("No block comparison result is available."));
@@ -141,22 +141,22 @@ class OperationResultTextTest {
   void pendingAndFailedReportsDescribeOnlyTheEvidenceTheyHave() {
     var operation = rollbackOperation();
     var deferred =
-        new State(
-            operation, Phase.DEFERRED, null, List.of(), OperationStatusText.deferred(operation));
+        WorldChangeTestHooks.state(
+            operation, Phase.DEFERRED, null, List.of(), WorldChangeTestHooks.deferred(operation));
     var blockList =
-        new State(
+        WorldChangeTestHooks.state(
             operation,
             Phase.READ_FAILED,
             SNAPSHOT,
             List.of(),
-            OperationStatusText.readFailed(operation, true));
+            WorldChangeTestHooks.readFailed(operation, true));
     var retry =
-        new State(
+        WorldChangeTestHooks.state(
             operation,
             Phase.COMPARISON_FAILED,
             SNAPSHOT,
             List.of(),
-            OperationStatusText.comparisonFailed(operation, ComparisonFailure.TIMEOUT));
+            WorldChangeTestHooks.comparisonFailed(operation, "TIMEOUT"));
     assertUnverified(deferred, "Check completed operation", false);
     assertUnverified(blockList, "Retry the block list read.", true);
     assertUnverified(retry, "same saved snapshot", true);
@@ -179,7 +179,7 @@ class OperationResultTextTest {
         SNAPSHOT,
         List.of(),
         List.of(),
-        OperationStatusText.comparison(operation, compared),
+        WorldChangeTestHooks.comparison(operation, compared),
         Optional.of(compared));
   }
 
@@ -198,7 +198,7 @@ class OperationResultTextTest {
   }
 
   private static Operation operation(boolean apply, String plan, List<String> receipts) {
-    return new Operation(
+    return WorldChangeTestHooks.operation(
         apply, "example", List.of(), receipts, Path.of("ae"), Path.of("site"), plan, null, null);
   }
 }

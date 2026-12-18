@@ -58,6 +58,8 @@ import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -199,7 +201,7 @@ class CompactCommandConfirmationTest {
   }
 
   private void captureDryRunAndEvidenceCheck(CommandDefaults defaults, Theme theme) {
-    var dry = prepared(new ApplyDryRunPanel(defaults.site(), null, () -> {}), defaults);
+    var dry = prepared(WorldChangeTestHooks.dryRunPanel(defaults.site(), null, () -> {}), defaults);
     screenshot(dry, "dry-run", theme);
     assertSelectedPlanFits(dry, "applyDryRunPlanPicker", "Apply recorded locally");
     dry.close();

@@ -33,10 +33,11 @@ import org.assemblyengine.studio.serve.RollbackComparison.Compared;
 import org.assemblyengine.studio.serve.RollbackComparison.Receipt;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.Operation;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.Phase;
-import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.Operation;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.Phase;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough.State;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -63,7 +64,7 @@ class OperationResultsTest {
             show(view, compared(first));
             show(
                 view,
-                new State(
+                WorldChangeTestHooks.state(
                     later, Phase.DEFERRED, null, later.receipts(), "Verification is pending."));
             var results = results(view);
             var report = find(results, JTextArea.class, "operationReport");
@@ -76,7 +77,8 @@ class OperationResultsTest {
             history.setSelectedIndex(1);
             receipts.setSelectedIndex(1);
             var arrived =
-                new State(later, Phase.MATCH, LATER_SNAPSHOT, List.of(), "Checked Apply.");
+                WorldChangeTestHooks.state(
+                    later, Phase.MATCH, LATER_SNAPSHOT, List.of(), "Checked Apply.");
             results.update(arrived);
             assertTrue(report.getText().contains(SNAPSHOT));
             assertFalse(report.getText().contains(LATER_SNAPSHOT));
@@ -111,7 +113,10 @@ class OperationResultsTest {
       SwingUtilities.invokeAndWait(() -> {
         mountResultsOwner(host, view);
         show(view, compared(rollback()));
-        show(view, new State(apply(), Phase.DEFERRED, null, List.of(), "Verification is pending."));
+        show(
+            view,
+            WorldChangeTestHooks.state(
+                apply(), Phase.DEFERRED, null, List.of(), "Verification is pending."));
       });
       openReceipt(view, 1, ORIGINAL);
       await(view, () -> receiptNote(view, CommandTestHooks.CHECK_ROLLED_BACK));
@@ -217,7 +222,7 @@ class OperationResultsTest {
   }
 
   private Operation apply() {
-    return new Operation(
+    return WorldChangeTestHooks.operation(
         true,
         "sandbox",
         List.of(),
@@ -238,7 +243,7 @@ class OperationResultsTest {
         SNAPSHOT,
         List.of(),
         List.of(),
-        OperationStatusText.comparison(operation, result),
+        WorldChangeTestHooks.comparison(operation, result),
         Optional.of(result));
   }
 

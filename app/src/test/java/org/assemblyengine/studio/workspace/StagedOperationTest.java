@@ -1,26 +1,26 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.WorkspaceTestSupport.awaitLoaded;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.DIMENSION;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.FIFTH;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.FIRST;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.FOURTH;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.REVERSAL;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.SECOND;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.SERVER;
-import static org.assemblyengine.studio.workspace.StagedOperationFixture.THIRD;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.acknowledge;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.button;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.components;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.named;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.picker;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.review;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.stageRows;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.stagedRollback;
-import static org.assemblyengine.studio.workspace.StagedReviewControls.text;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitText;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.DIMENSION;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.FIFTH;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.FIRST;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.FOURTH;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.REVERSAL;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.SECOND;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.SERVER;
+import static org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture.THIRD;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.acknowledge;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.button;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.components;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.named;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.picker;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.review;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.stageRows;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.stagedRollback;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.text;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -88,6 +88,9 @@ import org.assemblyengine.studio.workspace.command.CommandTarget;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
+import org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -201,7 +204,7 @@ class StagedOperationTest {
       var confirmations = new AtomicInteger();
       SwingUtilities.invokeAndWait(() -> {
         var offered = checkButton(panel);
-        var operation = view.operationCheck().offer(run).state().operation();
+        var operation = WorldChangeTestHooks.offeredState(view.operationCheck(), run).operation();
         standIns.followUpRead.set(command -> {
           confirmations.incrementAndGet();
           switch (retirement) {
@@ -334,7 +337,7 @@ class StagedOperationTest {
         assertTrue(summary.getText().contains("the Apply receipt matches it."), summary::getText);
         var latest = runs.history(fixture.site).getLast();
         var unrelated =
-            new OperationFollowThrough.Operation(
+            WorldChangeTestHooks.operation(
                 true, SERVER, List.of(), List.of(), latest.review().executable(), fixture.site);
         view.operationCompleted(unrelated, false, latest.settlementOrder() + 1);
         assertEquals(
@@ -350,7 +353,9 @@ class StagedOperationTest {
   }
 
   private void assertRecoveryReadChoice(MutationRuns runs) throws Exception {
-    var recovery = onEdt(() -> new RecoveryPanel(fixture.site, runs, RecoveryInspection::inspect));
+    var recovery =
+        onEdt(() ->
+            WorldChangeTestHooks.recoveryPanel(fixture.site, runs, RecoveryInspection::inspect));
     try {
       SwingUtilities.invokeAndWait(() -> {
         var details = text(recovery, "recoveryRunDetails").getText();
@@ -422,8 +427,8 @@ class StagedOperationTest {
       assertTrue(follow.isVisible() && follow.isSelected());
       follow.doClick(0);
       acknowledge(panel).doClick(0);
-      assertTrue(panel.button("mutationSubmit").isEnabled());
-      panel.button("mutationSubmit").doClick(0);
+      assertTrue(WorldChangeTestHooks.button(panel, "mutationSubmit").isEnabled());
+      WorldChangeTestHooks.button(panel, "mutationSubmit").doClick(0);
     });
   }
 
@@ -554,14 +559,14 @@ class StagedOperationTest {
           value -> value.endsWith(expected),
           () -> {
             assertPreview(panel, "mutationDryRunCommandPreview", arguments);
-            assertFalse(panel.button("mutationSubmit").isEnabled());
+            assertFalse(WorldChangeTestHooks.button(panel, "mutationSubmit").isEnabled());
             assertTrue(fixtureArgumentsEmpty());
             button(panel, "mutationDryRun").doClick(0);
             assertEquals("Dry run: asking the server…", result.getText());
-            assertFalse(panel.button("mutationSubmit").isEnabled());
+            assertFalse(WorldChangeTestHooks.button(panel, "mutationSubmit").isEnabled());
           },
           expected);
-      assertFalse(onEdt(() -> panel.button("mutationSubmit").isEnabled()));
+      assertFalse(onEdt(() -> WorldChangeTestHooks.button(panel, "mutationSubmit").isEnabled()));
       assertEquals(arguments, fixture.arguments());
       assertEquals(receipts, receiptIds());
       assertEquals(versions, receiptVersions(receipts));
@@ -601,7 +606,8 @@ class StagedOperationTest {
             .build();
     var panel =
         onEdt(() -> {
-          var dry = new ApplyDryRunPanel(fixture.site, (StudioPreferences) null, () -> {});
+          var dry =
+              WorldChangeTestHooks.dryRunPanel(fixture.site, (StudioPreferences) null, () -> {});
           LocalCommandPanel.withEngine(dry, fixture.engines);
           return CommandTestHooks.withSelection(
               dry, new CommandForm.Selection(serverChoices, null, target, null));
@@ -656,7 +662,7 @@ class StagedOperationTest {
           RECEIPT_GAP,
           () -> {
             panel.siteFilesMayHaveChanged(List.of(missing));
-            var submit = panel.button("mutationSubmit");
+            var submit = WorldChangeTestHooks.button(panel, "mutationSubmit");
             assertFalse(submit.isEnabled());
             submit.doClick(0);
           });
@@ -666,7 +672,7 @@ class StagedOperationTest {
           () -> {
             stagedRollback(panel).doClick(0);
             assertTrue(stagedRollback(panel).isSelected());
-            panel.button("mutationReview").doClick(0);
+            WorldChangeTestHooks.button(panel, "mutationReview").doClick(0);
           });
       assertReceiptAndStoreRefusals(panel);
       var state = SiteState.empty().withServers(fixture.config, SERVER, null);
@@ -689,9 +695,9 @@ class StagedOperationTest {
         acknowledge(panel).doClick(0);
         assertEquals(
             "Studio can’t name every stage this would roll back. Roll back one receipt instead.",
-            panel.button("mutationSubmit").getToolTipText());
-        assertFalse(panel.button("mutationSubmit").isEnabled());
-        panel.button("mutationSubmit").doClick(0);
+            WorldChangeTestHooks.button(panel, "mutationSubmit").getToolTipText());
+        assertFalse(WorldChangeTestHooks.button(panel, "mutationSubmit").isEnabled());
+        WorldChangeTestHooks.button(panel, "mutationSubmit").doClick(0);
       });
       assertTrue(fixture.arguments().isEmpty());
     } finally {
@@ -711,8 +717,8 @@ class StagedOperationTest {
       panel.refreshDefaults(choices);
       assertEquals(THIRD, picker(panel, "mutationArtifactPicker").getSelectedItem());
       assertTrue(stagedRollback(panel).isSelected());
-      assertFalse(panel.button("mutationReview").isEnabled());
-      assertEquals(reason, panel.button("mutationReview").getToolTipText());
+      assertFalse(WorldChangeTestHooks.button(panel, "mutationReview").isEnabled());
+      assertEquals(reason, WorldChangeTestHooks.button(panel, "mutationReview").getToolTipText());
     });
   }
 
@@ -725,7 +731,7 @@ class StagedOperationTest {
       assertEquals(THIRD, picker(panel, "mutationArtifactPicker").getSelectedItem());
       assertFalse(acknowledge(panel).isSelected());
       assertFalse(acknowledge(panel).isEnabled());
-      var submit = panel.button("mutationSubmit");
+      var submit = WorldChangeTestHooks.button(panel, "mutationSubmit");
       assertFalse(submit.isEnabled());
       assertFalse(submit.isVisible());
       submit.doClick(0);
@@ -752,7 +758,7 @@ class StagedOperationTest {
         assertRollbackRefusal(
             panel,
             "Studio couldn’t use the selected receipt. Receipt is not a regular file.",
-            () -> panel.button("mutationReview").doClick(0));
+            () -> WorldChangeTestHooks.button(panel, "mutationReview").doClick(0));
       } finally {
         Files.deleteIfExists(record);
         Files.move(saved, record);
@@ -799,7 +805,7 @@ class StagedOperationTest {
       awaitText(
           summary,
           value -> value.contains("Receipt: r-4"),
-          () -> panel.button("mutationSubmit").doClick(0),
+          () -> WorldChangeTestHooks.button(panel, "mutationSubmit").doClick(0),
           "recorded rollback r-4");
       assertEquals(fixture.rollbackArguments(THIRD, false), fixture.arguments());
       assertRecorded(runs, List.of(FOURTH), List.of(THIRD));
@@ -893,7 +899,7 @@ class StagedOperationTest {
             assertTrue(
                 named(panel, JCheckBox.class, it -> "mutationFollowUp".equals(it.getName()))
                     .isSelected());
-            panel.button("mutationSubmit").doClick(0);
+            WorldChangeTestHooks.button(panel, "mutationSubmit").doClick(0);
             assertCloseWaitsForVerifiedRollback(view, runs, settled);
           },
           "the default rollback completion guidance");
@@ -1239,7 +1245,7 @@ class StagedOperationTest {
 
   private static void changeScopeInput(MutationPanel panel, boolean all) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      panel.button("mutationEdit").doClick(0);
+      WorldChangeTestHooks.button(panel, "mutationEdit").doClick(0);
       var scope = stagedRollback(panel);
       assertTrue(scope.isEnabled());
       scope.doClick(0);
@@ -1252,7 +1258,7 @@ class StagedOperationTest {
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(heading, panel.headingText());
       assertPreview(panel, "mutationPreview", fixture.rollbackArguments(receipt, all));
-      var submit = panel.button("mutationSubmit");
+      var submit = WorldChangeTestHooks.button(panel, "mutationSubmit");
       assertFalse(acknowledge(panel).isSelected());
       assertFalse(submit.isEnabled());
       acknowledge(panel).doClick(0);

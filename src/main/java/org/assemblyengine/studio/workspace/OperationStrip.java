@@ -13,6 +13,7 @@ import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough;
 
 /// Holds the completed write apart from its follow-up reads. Opening a saved result is read-only.
 final class OperationStrip extends StudioPanel {

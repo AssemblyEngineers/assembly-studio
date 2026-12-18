@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import javax.swing.JComponent;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough;
 
 /// What the desk host adds to the window beyond placing panes: its own toolbar controls, the
 /// sidebar around the preview's tools, and the strip that follows a world operation. The window

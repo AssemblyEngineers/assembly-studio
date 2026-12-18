@@ -44,6 +44,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -105,6 +106,8 @@ import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.run.RunPane;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -239,18 +242,16 @@ class StudioDeskTest {
                 new Invocation(engine, site, List.of("--json", "fetch", "snapshot")),
                 new Invocation(engine, site, List.of("--json", "fetch", "registry")));
         var op =
-            new OperationFollowThrough.Operation(
+            WorldChangeTestHooks.operation(
                 true, "sandbox", reads, List.of("r-000000000001"), engine, site);
         var log = new ArrayList<String>();
         var runner =
-            new OperationFollowThrough.Runner() {
+            new WorldChangeTestHooks.ScriptedRunner() {
               public void read(
-                  List<Invocation> commands,
-                  String staged,
-                  Consumer<OperationFollowThrough.ReadResult> done) {
+                  List<Invocation> commands, String staged, BiConsumer<String, Boolean> done) {
                 if (staged == null) log.add("snapshot");
                 log.add("registry");
-                done.accept(new OperationFollowThrough.ReadResult("ab".repeat(32), staged != null));
+                done.accept("ab".repeat(32), staged != null);
               }
 
               public void check(Invocation command, Consumer<CheckEvents.Result> done) {
@@ -258,7 +259,7 @@ class StudioDeskTest {
                 done.accept(new CheckEvents.Landed("p-1", null, null));
               }
             };
-        var follow = new OperationFollowThrough(runner, desk::operationChanged);
+        var follow = WorldChangeTestHooks.followThrough(runner, desk::operationChanged);
         follow.completed(op, true);
         var strip = find(owner, OperationStrip.class, "operationProgress");
         assertNotNull(strip);
@@ -267,7 +268,7 @@ class StudioDeskTest {
         assertNotNull(find(strip, JButton.class, "operation.verify"));
         paint(strip, "operation-pending", 960, strip.getPreferredSize().height);
         // Without a saved server identity a new session must ask for a fresh review.
-        var reopened = new OperationFollowThrough(runner, ignored -> {});
+        var reopened = WorldChangeTestHooks.followThrough(runner, ignored -> {});
         reopened.restore(follow.state());
         reopened.resume();
         assertEquals(OperationFollowThrough.Phase.INCOMPLETE, reopened.state().phase());
@@ -661,11 +662,11 @@ class StudioDeskTest {
     var owner = window.view();
     SwingUtilities.invokeAndWait(() -> {
       var op =
-          new OperationFollowThrough.Operation(
+          WorldChangeTestHooks.operation(
               true, "example", List.of(), List.of("r-000000000001"), Path.of("/bin/ae"), site);
       ((DeskHooks) owner.dockHost())
           .operationChanged(
-              new OperationFollowThrough.State(
+              WorldChangeTestHooks.state(
                   op,
                   OperationFollowThrough.Phase.MATCH,
                   "ab".repeat(32),

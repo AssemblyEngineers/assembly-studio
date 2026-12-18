@@ -25,6 +25,7 @@ import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.CommandFixture;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -112,7 +113,8 @@ class FormDefaultsTest {
   @Test
   void dryRunStartsFromTheFirstPlanAndServerOfTheSite() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      var panel = prepared(new ApplyDryRunPanel(site, null, () -> {}), site, defaults());
+      var panel =
+          prepared(WorldChangeTestHooks.dryRunPanel(site, null, () -> {}), site, defaults());
       assertEquals(PLAN, text(panel, "applyDryRunPlan"));
       assertEquals("sandbox", text(panel, "applyDryRunServer"));
       var expected =

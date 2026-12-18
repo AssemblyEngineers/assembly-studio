@@ -64,6 +64,8 @@ import org.assemblyengine.studio.workspace.command.ServerInputs;
 import org.assemblyengine.studio.workspace.command.SiteServerChoice;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeTestHooks;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -704,7 +706,7 @@ class SiteServersTest {
                   captures.incrementAndGet();
                   return MutationReview.capture(m, e, s, c, n, id);
                 }));
-        panel.get().open(defaults);
+        WorldChangeTestHooks.open(panel.get(), defaults);
       });
       try {
         if (state == same) {
@@ -894,7 +896,7 @@ class SiteServersTest {
               WorkspaceEngine.fixed(new Engine(exe)),
               MutationReview::capture));
       panel.get().serverInputs().rememberIn(memory);
-      panel.get().open(defaults);
+      WorldChangeTestHooks.open(panel.get(), defaults);
     });
     try {
       await("the review", () -> find(panel.get(), "mutationEdit").isEnabled());
@@ -954,7 +956,7 @@ class SiteServersTest {
       opened.set(panel);
       panel.serverInputs().rememberIn(memory);
       CommandTestHooks.readDiskOn(panel.serverInputs(), Runnable::run);
-      panel.open(defaults);
+      WorldChangeTestHooks.open(panel, defaults);
     });
     var panel = opened.get();
     try {
@@ -1171,7 +1173,7 @@ class SiteServersTest {
         CommandTestHooks.loadDefaults(site, preferences, null, null, null, memory.state());
     var runs = endingAtOnce();
     var panel = applyForm(site, preferences, memory, runs);
-    onEdt(() -> panel.open(defaults));
+    onEdt(() -> WorldChangeTestHooks.open(panel, defaults));
     try {
       await("the review", () -> find(panel, "mutationEdit").isEnabled());
       // Replaced at the same path, after the person read the review of the old one.
@@ -1217,7 +1219,7 @@ class SiteServersTest {
         CommandTestHooks.loadDefaults(site, preferences, null, null, null, memory.state());
     assertNull(defaults.serverChoices().notice());
     var panel = applyForm(site, preferences, memory, endingAtOnce());
-    onEdt(() -> panel.open(defaults));
+    onEdt(() -> WorldChangeTestHooks.open(panel, defaults));
     try {
       await("the first review", () -> find(panel, "mutationEdit").isEnabled());
       onEdt(() -> assertNull(find(panel, "mutationServerNotice")));
@@ -1270,7 +1272,7 @@ class SiteServersTest {
       // The disk is read where remembering is asked for, on the event thread, so what the dry
       // run remembers is settled before its end is on show.
       CommandTestHooks.readDiskOn(panel.serverInputs(), Runnable::run);
-      panel.open(defaults);
+      WorldChangeTestHooks.open(panel, defaults);
       ((JButton) find(panel, "mutationReview")).doClick();
     });
     try {
@@ -1467,7 +1469,7 @@ class SiteServersTest {
                 (m, e, s, c, n, id) -> fail("No world command should run")));
       }
       case "applyDryRun" -> {
-        var panel = new ApplyDryRunPanel(site, preferences, () -> {});
+        var panel = WorldChangeTestHooks.dryRunPanel(site, preferences, () -> {});
         CommandTestHooks.attachEngine(panel, engine);
         return new Form(prefix, panel);
       }

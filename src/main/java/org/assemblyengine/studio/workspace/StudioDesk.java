@@ -79,6 +79,7 @@ import org.assemblyengine.studio.workspace.dock.PaneSpec;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
 import org.assemblyengine.studio.workspace.dock.WorkspaceFit;
 import org.assemblyengine.studio.workspace.run.RunPane;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough;
 
 public final class StudioDesk extends StudioPanel
     implements DockHost, DeskHooks, PaneRegistry.Listener {
