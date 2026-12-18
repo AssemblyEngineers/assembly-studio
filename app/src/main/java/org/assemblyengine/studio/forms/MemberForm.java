@@ -2621,12 +2621,13 @@ public final class MemberForm extends StudioPanel {
       Member m, MemberValue next, boolean removedPoints, StructuralFocus focus) {
     if (localShapes) rebuildLocalShapes();
     if (removedPoints) resetPointSelection(m);
+    var displaced = DisplacedFocus.before(focus.owner(), body);
     render(null, focus.inheritedInput());
     var matching = structuralFocusDestination(m, removedPoints, focus.control());
     var target = m.name().equals(requestedFocus) ? focusTargets.get(requestedFocus) : matching;
     if (target == null && next == null && focus.insideForm())
       target = focusTargets.getOrDefault(m.name(), addSetting);
-    restoreFocus(focus.control(), focus.owner(), matching, target);
+    restoreFocus(focus.control(), displaced, matching, target);
   }
 
   private JComponent structuralFocusDestination(
@@ -3195,6 +3196,8 @@ public final class MemberForm extends StudioPanel {
   private void restore(MemberForm previous) {
     var owner = focusOwner();
     var focused = previous.captureFocus(owner);
+    // The host removes the predecessor after this form is built, which displaces its focus.
+    var displaced = DisplacedFocus.before(owner, previous);
     restoreSetup(previous);
     restoreDraft(previous);
     restoreActionTarget(previous);
@@ -3208,7 +3211,7 @@ public final class MemberForm extends StudioPanel {
     lastInteraction = previous.lastInteraction;
     render(
         previous.picker == null ? null : previous.picker.state(), previous.captureInheritedInput());
-    restoreFocus(focused, owner);
+    restoreFocus(focused, displaced);
   }
 
   private void observeInheritedReplacement(Component owner) {
@@ -3341,16 +3344,26 @@ public final class MemberForm extends StudioPanel {
         : new TextBinding(member, p(member), values.get(member.name()), siteDefault(member));
   }
 
-  private void restoreFocus(FocusedControl focused, Component previousOwner) {
+  private void restoreFocus(FocusedControl focused, DisplacedFocus displaced) {
     var destination = restoredDestination(focused);
     var target = destination;
     if (picker == null && requestedFocus != null)
       target = focusTargets.getOrDefault(requestedFocus, destination);
-    restoreFocus(focused, previousOwner, destination, target);
+    restoreFocus(focused, displaced, destination, target);
   }
 
   private void restoreFocus(
-      FocusedControl focused, Component previousOwner, JComponent matching, JComponent target) {
+      FocusedControl focused, DisplacedFocus displaced, JComponent matching, JComponent target) {
+    try {
+      revealRestored(focused, displaced, matching, target);
+    } finally {
+      // Queued after the reveal, so the handoff stays open until that request is made.
+      SwingUtilities.invokeLater(displaced::close);
+    }
+  }
+
+  private void revealRestored(
+      FocusedControl focused, DisplacedFocus displaced, JComponent matching, JComponent target) {
     var request = inheritedRequest;
     var inherited = inheritedFocusDestination(request);
     if (inherited != null) target = inherited;
@@ -3362,8 +3375,7 @@ public final class MemberForm extends StudioPanel {
       if (selection == null && inheritedRequestAt(field) != null)
         selection = new FieldSelection(field);
     }
-    BooleanSupplier focusAvailable =
-        inherited == null ? () -> canRestoreFocus(previousOwner) : request::canTakeFocus;
+    BooleanSupplier focusAvailable = inherited == null ? displaced : request::canTakeFocus;
     revealAfterLayout(target, true, focusAvailable, selection);
   }
 
@@ -3381,14 +3393,6 @@ public final class MemberForm extends StudioPanel {
     if (target.pointInPath() && !focused.binding().matches(textBinding(target.address())))
       return addressTargets.get(target.row());
     return focusDestination(target);
-  }
-
-  private static boolean canRestoreFocus(Component previousOwner) {
-    var manager = KeyboardFocusManager.getCurrentKeyboardFocusManager();
-    var current = manager.getFocusOwner();
-    // Removing the predecessor can temporarily clear focus. A new owner ends the handoff.
-    if (current == null) current = manager.getPermanentFocusOwner();
-    return current == null || current == previousOwner;
   }
 
   private JComponent focusDestination(FocusTarget target) {

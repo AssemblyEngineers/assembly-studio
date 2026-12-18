@@ -165,6 +165,7 @@ val displayTests = listOf(
     "*SheetPlacementTest.aSheetSendsItsTitleToTheWindowOnceItIsOpen",
     "*QuitExitTest.quitActionLetsASecondStudioCreateItsOwnWindow",
     "*StartupDrawingKeysTest",
+    "*FocusAfterChangeWindowTest",
     "*WelcomeActionsTest.reopeningAnOpenEarthworksSiteRaisesItsOriginalWindow",
 )
 

@@ -801,6 +801,10 @@ public final class Screens {
   private static void focusWorkspace(WorkspaceFrame frame) {
     if (!frame.isFocused()
         || KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner() != null) return;
+    // Focus is briefly null while the workspace's own request for the editor is in flight. Asking
+    // for the window's first control here would replace that request with the toolbar's site
+    // button, and a dialog opened next would then give focus back to it.
+    if (frame.focusWork()) return;
     var initial = frame.getFocusTraversalPolicy().getDefaultComponent(frame);
     if (initial != null) initial.requestFocusInWindow();
   }

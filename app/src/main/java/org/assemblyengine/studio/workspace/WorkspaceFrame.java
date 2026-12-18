@@ -215,6 +215,12 @@ public final class WorkspaceFrame extends JFrame {
         });
   }
 
+  /// Gives focus to the window's work, the editor, when nothing holds it yet, and says whether it
+  /// asked. The first control of the window, the toolbar's site button, is never that place.
+  public boolean focusWork() {
+    return view.focusEditor();
+  }
+
   /// Puts the window where its site's window last was, on the screen it was on, or beside
   /// `previous` when the site has no saved place or that screen is gone. From then on the site's
   /// state keeps where the window is.

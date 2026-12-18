@@ -19,30 +19,37 @@ final class FinishedPlans {
   private final SiteArtifactReads reads;
   private final StatusBar status;
   private final BiConsumer<String, String> showRender;
+  private final Runnable focusPlan;
 
   /// @param saved the published catalog, which keeps each result while its plan is unchanged
   /// @param reads gives the generation of the catalog a result is said in
   /// @param showRender shows a saved render, by its view and image, in the preview's Render mode
+  /// @param focusPlan moves keyboard focus to the Plan pane unless the builder has put it in
+  ///   another pane since the form closed
   FinishedPlans(
       ConfirmedPlan confirmed,
       SavedPlanDisplay display,
       SavedArtifactCatalog saved,
       SiteArtifactReads reads,
       StatusBar status,
-      BiConsumer<String, String> showRender) {
+      BiConsumer<String, String> showRender,
+      Runnable focusPlan) {
     this.confirmed = confirmed;
     this.display = display;
     this.saved = saved;
     this.reads = reads;
     this.status = status;
     this.showRender = showRender;
+    this.focusPlan = focusPlan;
   }
 
   /// Selects the plan a finished run made and says what came of it.
   ///
   /// @param note a sentence to add about the plan, or null
   void planFinished(PlanEvents.Finished finished, SiteState.Planned observed, String note) {
-    display.open(finished.planId());
+    // The form's focus goes back to the control that opened it, often the toolbar's Create plan
+    // step, which hides once a plan exists. The plan that just opened is the next thing to read.
+    display.open(finished.planId(), focusPlan);
     // The form has closed, so warnings and cells already in place need a result here.
     int count = finished.problems().size();
     var version = observed == null ? null : observed.manifestFingerprint();

@@ -3475,13 +3475,13 @@ public final class EditorPanel extends ToolWindow
     repaint();
   }
 
-  /// Gives the current file's text keyboard focus, as a window opening on the editor does.
-  public void focusText() {
-    if (comparison.focus()) return;
+  /// Gives the current file's text keyboard focus, as a window opening on the editor does. Asks for
+  /// focus on the text, or on what stands in for it, and says whether it asked.
+  public boolean focusText() {
+    if (comparison.focus()) return true;
     var tab = current();
-    if (tab != null) {
-      tab.editor.area().requestFocusInWindow();
-    } else if (restoring()) openDesign.requestFocusInWindow();
+    if (tab != null) return tab.editor.area().requestFocusInWindow();
+    return restoring() && openDesign.requestFocusInWindow();
   }
 
   /// A hidden editor's caret may have moved before it had a viewport to scroll.

@@ -1164,7 +1164,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             (view, image) -> {
               view3d.setMode(ViewMode.RENDER);
               view3d.renders().selectRender(view, image);
-            });
+            },
+            this::focusFinishedPlan);
     var extensionReceipts =
         new ExtensionReceipts(
             site.root(), engines, memory, preferences, savedArtifacts, display::openReceipt);
@@ -1811,8 +1812,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// Starts keyboard focus in the editor, not on the first button of the toolbar.
-  void focusEditor() {
-    editor.focusText();
+  boolean focusEditor() {
+    return editor.focusText();
   }
 
   @Override
@@ -2383,6 +2384,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
               startup::choose,
               startup::rememberedSnapshot));
     return panel;
+  }
+
+  /// Focus outside every pane after a form closes is where the window put it, not a place the
+  /// builder chose, so the plan that form made takes it.
+  private void focusFinishedPlan() {
+    if (disposed) return;
+    var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+    if (owner != null
+        && SwingUtilities.getWindowAncestor(owner) != SwingUtilities.getWindowAncestor(this))
+      return;
+    if (dock.paneContaining(owner) == null) dock.focusPane("plan");
   }
 
   private void showMaterial() {
