@@ -305,6 +305,56 @@ final class MemberInputLifecycleTest {
     });
   }
 
+  @Test
+  void saveFeedbackSitsDirectlyAboveItsSettingsRefusalThroughARelayout() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var requests = new ArrayList<Request>();
+      var members =
+          List.of(
+              written("slope", MemberType.NUMBER, new MemberValue.NumberValue("1/3")),
+              written("depth", MemberType.INTEGER, new MemberValue.IntegerValue(2)));
+      var form =
+          new MemberForm(
+              members,
+              List.of(),
+              null,
+              (name, value, current, done) ->
+                  requests.add(new Request(value.orElseThrow(), current, done)),
+              action -> {});
+      try {
+        var field = named(form, "field-slope", JTextField.class);
+        field.setText("2/6");
+        field.postActionEvent();
+        assertEquals(1, requests.size());
+        form.saveProgress("slope", EditSaveProgress.WAITING);
+        assertSaveRowAboveRefusal(form, "slope");
+
+        form.choiceRepair(new MemberForm.ChoiceRepair("finish", "Choose a finish.", choice -> {}));
+        var saveRow = named(form, "inspectorSavingEdit", JTextComponent.class).getParent();
+        assertSaveRowAboveRefusal(form, "slope");
+
+        form.saveProgress("slope", EditSaveProgress.DONE);
+        assertNull(saveRow.getParent(), "A finished save leaves no feedback row");
+      } finally {
+        form.dispose();
+      }
+    });
+  }
+
+  private static void assertSaveRowAboveRefusal(MemberForm form, String member) {
+    var status = named(form, "inspectorSavingEdit", JTextComponent.class);
+    var saveRow = status.getParent();
+    var refusalRow = named(form, "refusal-" + member, JTextComponent.class).getParent();
+    var parent = refusalRow.getParent();
+    assertNotNull(parent);
+    assertEquals(parent, saveRow.getParent(), "The save row shares the refusal's parent");
+    assertEquals(
+        parent.getComponentZOrder(refusalRow) - 1,
+        parent.getComponentZOrder(saveRow),
+        "The save row sits directly before the refusal");
+  }
+
   private static Member written(String name, MemberType type, MemberValue value) {
     return new Member(
         name, type, false, List.of(), List.of(), Optional.of(EarthworkFixture.written(value)));
