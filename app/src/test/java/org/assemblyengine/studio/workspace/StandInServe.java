@@ -5,14 +5,14 @@ import java.nio.file.Path;
 import org.assemblyengine.studio.cli.Engine;
 
 /// A stand-in `ae serve`, launched by a stand-in engine folder.
-final class StandInServe {
+public final class StandInServe {
   private StandInServe() {}
 
   /// Installs an engine in `folder` whose `ae` runs the stand-in, which logs what it receives and
   /// its environment to `log`. The script is kept in `scripts`.
   ///
   /// @return the engine, by its real path
-  static Engine install(Path folder, Path scripts, Path log) throws Exception {
+  public static Engine install(Path folder, Path scripts, Path log) throws Exception {
     var script = scripts.resolve("serve.py");
     Files.writeString(
         script,

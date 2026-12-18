@@ -35,6 +35,8 @@ import org.assemblyengine.studio.ui.Popover;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
+import org.assemblyengine.studio.workspace.engine.ServerStatus;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.io.TempDir;
@@ -74,7 +76,8 @@ final class EngineSurfaceScreenshotTest {
       for (var state : ServerStatus.State.values()) {
         if (state == ServerStatus.State.DEMO) continue;
         status.update(state);
-        var content = status.content(state, inputs, "station.ae", exit, "example", false);
+        var content =
+            EngineTestHooks.content(status, state, inputs, "station.ae", exit, "example", false);
         assertEngineActions(status, state, content, actions);
         if (state == ServerStatus.State.READY) assertReadyDetails(content, inputs);
         var frame = engineFrame(status, content);
@@ -92,7 +95,7 @@ final class EngineSurfaceScreenshotTest {
       ServerStatus status, ServerStatus.State state, JComponent content, RecordingActions actions) {
     assertNotNull(status.control().getIcon(), state.name());
     assertTrue(status.control().isFocusable(), state.name());
-    assertEquals(state.label, status.control().getText(), state.name());
+    assertEquals(EngineTestHooks.label(state), status.control().getText(), state.name());
     if (state == ServerStatus.State.READY) {
       assertEquals("", status.control().getText(), "The ready anchor needs only its icon");
       assertEquals("Engine details", status.control().getAccessibleContext().getAccessibleName());

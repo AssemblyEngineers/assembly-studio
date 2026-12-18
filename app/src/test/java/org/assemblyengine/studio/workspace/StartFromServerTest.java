@@ -47,6 +47,7 @@ import org.assemblyengine.studio.settings.StudioPreferences.SiteTrust;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
+import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
 import org.assemblyengine.studio.workspace.run.RunLog;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
@@ -585,7 +586,7 @@ class StartFromServerTest {
     var foreground = Executors.newSingleThreadExecutor();
     var session = new LanguageServerSession();
     var startup =
-        new LanguageStartup(
+        EngineTestHooks.startup(
             site,
             session,
             h.preferences,

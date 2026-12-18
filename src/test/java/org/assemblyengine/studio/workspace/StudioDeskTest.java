@@ -98,6 +98,7 @@ import org.assemblyengine.studio.workspace.dock.DockActions;
 import org.assemblyengine.studio.workspace.dock.LayoutStore;
 import org.assemblyengine.studio.workspace.dock.PaneLayout;
 import org.assemblyengine.studio.workspace.dock.PaneRegion;
+import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
 import org.assemblyengine.studio.workspace.run.RunPane;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
@@ -1302,7 +1303,7 @@ class StudioDeskTest {
       DemoSite site,
       StudioPreferences preferences,
       Theme theme,
-      LanguageStartup.Prompt trust,
+      EngineTestHooks.Prompt trust,
       CompletableFuture<Void> recovery) {
     StudioTheme.install(theme);
     var previous = WorkspaceView.hostFactory;
@@ -1315,7 +1316,7 @@ class StudioDeskTest {
               .preferences(preferences)
               .mutationRuns(runs)
               .startups((path, session, stored, engines, parent, report) ->
-                  new LanguageStartup(
+                  EngineTestHooks.startup(
                       path,
                       session,
                       stored,

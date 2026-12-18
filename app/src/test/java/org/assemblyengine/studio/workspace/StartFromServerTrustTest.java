@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.assemblyengine.studio.contracts.SiteFile;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -35,7 +36,7 @@ class StartFromServerTrustTest {
     var session = new LanguageServerSession();
     // The window looks the site up by its real path, as DemoSite.openLocal gives it.
     var startup =
-        new LanguageStartup(
+        EngineTestHooks.startup(
             site.toRealPath(),
             session,
             preferences,

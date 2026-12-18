@@ -6,6 +6,8 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.engine.LanguageStartup;
+import org.assemblyengine.studio.workspace.engine.ServerStatus;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 /// Which stage the site's engine is in, what it is reading, and how to start it again.

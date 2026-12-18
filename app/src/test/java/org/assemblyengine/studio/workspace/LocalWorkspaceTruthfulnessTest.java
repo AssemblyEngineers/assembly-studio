@@ -30,6 +30,8 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
+import org.assemblyengine.studio.workspace.engine.ServerStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -173,10 +175,12 @@ class LocalWorkspaceTruthfulnessTest {
       var statusState = ServerStatus.state(site.lsp(), true, null);
       status.update(statusState);
       assertEquals("", status.control().getText());
-      var details = status.content(statusState, null, null, null, site.name(), false);
+      var details =
+          EngineTestHooks.content(status, statusState, null, null, null, site.name(), false);
       assertTrue(text((Container) details).contains("recorded demo data"));
       assertFalse(text((Container) details).contains("ae serve"));
-      var banner = new ServerBanners(site.lsp(), ignored -> {}, true).bannerFor(Path.of("site.ae"));
+      var banner =
+          EngineTestHooks.banners(site.lsp(), ignored -> {}, true).bannerFor(Path.of("site.ae"));
       if (banner != null) {
         var container = (Container) banner;
         assertTrue(text(container).contains("Recorded demo:"));

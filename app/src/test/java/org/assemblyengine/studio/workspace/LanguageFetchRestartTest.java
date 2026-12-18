@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -38,7 +39,7 @@ final class LanguageFetchRestartTest {
 
     try (var session = new LanguageServerSession()) {
       var startup =
-          new LanguageStartup(
+          EngineTestHooks.startup(
               site,
               session,
               preferences,
@@ -65,7 +66,7 @@ final class LanguageFetchRestartTest {
         drain(foreground);
 
         var chosen = new StudioPreferences.SiteContext(snapshot(session), null);
-        assertEquals(NEWEST, startup.afterPendingFetch(chosen).snapshot());
+        assertEquals(NEWEST, EngineTestHooks.afterPendingFetch(startup, chosen).snapshot());
         assertEquals(NEWEST, snapshot(session));
         assertEquals(BLOCK_LIST, session.context().orElseThrow().registry().selector());
         assertTrue(preferences.siteContext(site).isEmpty());

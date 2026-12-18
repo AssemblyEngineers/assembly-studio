@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.engine;
 
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -13,7 +13,7 @@ import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
 ///
 /// [WorkspaceEngineIssues] decides which problem is current. A recovery offered here is resolved
 /// again when the builder takes it, so a button shown for one problem never acts on another.
-final class EngineProblems {
+public final class EngineProblems {
   private static final String DETAILS = "language.problem-details";
 
   private final WorkspaceEngineIssues issues;
@@ -27,7 +27,7 @@ final class EngineProblems {
   /// @param actions runs a recovery that is a window command, and says why one can't run
   /// @param chooseSnapshot chooses a refused world snapshot again
   /// @param connection the open Engine connection window, or null, whose own choice a retry prefers
-  EngineProblems(
+  public EngineProblems(
       WorkspaceEngineIssues issues,
       StatusBar status,
       WorkspaceProblems problems,
@@ -42,7 +42,7 @@ final class EngineProblems {
     this.connection = connection;
   }
 
-  void bind(CommandBindings commands) {
+  public void bind(CommandBindings commands) {
     commands.bind(DETAILS, this::showDetails, this::detailsReason);
     commands.bind(
         SavedInputFailure.RETRY_SELECTION,
@@ -54,7 +54,7 @@ final class EngineProblems {
   }
 
   /// Shows the current problem in the status bar, or clears it.
-  void refresh() {
+  public void refresh() {
     var issue = issues.current();
     if (issue == null) {
       status.persistentProblem("engine", null, null, null, null);

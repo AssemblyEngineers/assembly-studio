@@ -8,6 +8,7 @@ import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
 import org.assemblyengine.studio.workspace.command.PlanEvidence;
 import org.assemblyengine.studio.workspace.command.PlanOutOfDate;
 import org.assemblyengine.studio.workspace.command.PlanProvenance;
+import org.assemblyengine.studio.workspace.engine.SiteInputs;
 import org.assemblyengine.studio.workspace.site.PendingSolves;
 
 /// Whether a saved plan is current with the design and the world data the site uses, and whether

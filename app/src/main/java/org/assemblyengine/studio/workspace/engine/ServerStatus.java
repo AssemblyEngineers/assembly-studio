@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.engine;
 
 import java.awt.BorderLayout;
 import java.awt.Component;
@@ -33,8 +33,8 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 
 /// An engine summary at the end of the status bar. Only states needing attention take a label.
-final class ServerStatus {
-  enum State {
+public final class ServerStatus {
+  public enum State {
     READY("", "text-secondary", "Ready", "success-text"),
     DEMO("", "text-secondary", null, null),
     STARTING("Starting engine", "accent-text", "Starting", "accent-text"),
@@ -46,7 +46,7 @@ final class ServerStatus {
 
     final String label;
     final String token;
-    final EngineChoice.State settingsState;
+    public final EngineChoice.State settingsState;
 
     State(String label, String token, String settingsLabel, String settingsToken) {
       this.label = label;
@@ -56,7 +56,7 @@ final class ServerStatus {
     }
   }
 
-  record Inputs(
+  public record Inputs(
       String engine,
       String executable,
       String snapshotSummary,
@@ -86,7 +86,7 @@ final class ServerStatus {
       String siteName,
       boolean findingEngine) {}
 
-  ServerStatus(ActionContext actions) {
+  public ServerStatus(ActionContext actions) {
     this.actions = actions;
     body.setOpaque(false);
     anchor.setName("engineStatus");
@@ -96,19 +96,19 @@ final class ServerStatus {
     anchor.addActionListener(event -> actions.run("engine.details"));
   }
 
-  JButton control() {
+  public JButton control() {
     return anchor;
   }
 
-  boolean isOpen() {
+  public boolean isOpen() {
     return popover.isOpen();
   }
 
-  boolean showingWorldTiles() {
+  public boolean showingWorldTiles() {
     return popover.isOpen() && frame.state() == State.READY;
   }
 
-  void updateWorldTiles(int tiles) {
+  public void updateWorldTiles(int tiles) {
     if (tiles == shownTiles) return;
     shownTiles = tiles;
     var text = worldTilesText(tiles);
@@ -117,7 +117,7 @@ final class ServerStatus {
     loadedTiles.getAccessibleContext().setAccessibleName(text);
   }
 
-  void show(
+  public void show(
       Inputs inputs, String file, LanguageServer.Exit exit, String siteName, boolean searching) {
     if (!anchor.isShowing()) return;
     if (popover.isOpen()) {
@@ -128,11 +128,11 @@ final class ServerStatus {
     popover.showAt(anchor, first);
   }
 
-  void close() {
+  public void close() {
     popover.dismiss();
   }
 
-  void update(State next) {
+  public void update(State next) {
     if (state == next) return;
     state = next;
     anchor.setText(next.label);
@@ -143,7 +143,7 @@ final class ServerStatus {
     anchor.getAccessibleContext().setAccessibleName(name);
   }
 
-  void refresh(
+  public void refresh(
       Inputs inputs, String file, LanguageServer.Exit exit, String siteName, boolean searching) {
     var next = new Frame(state, inputs, file, exit, siteName, searching);
     if (!popover.isOpen() || next.equals(frame)) return;
@@ -432,7 +432,7 @@ final class ServerStatus {
     return value;
   }
 
-  static State state(LanguageServer lsp, boolean demo, LanguageStartup.Phase phase) {
+  public static State state(LanguageServer lsp, boolean demo, LanguageStartup.Phase phase) {
     if (demo) return State.DEMO;
     if (phase == LanguageStartup.Phase.UNTRUSTED) return State.UNTRUSTED;
     if (phase == LanguageStartup.Phase.NO_ENGINE) return State.NO_ENGINE;
@@ -448,7 +448,7 @@ final class ServerStatus {
     };
   }
 
-  static String checkingFile(LanguageServer lsp) {
+  public static String checkingFile(LanguageServer lsp) {
     var drawn = lsp.elementVersions();
     return lsp.fileVersions().entrySet().stream()
         .filter(entry -> !entry.getValue().equals(drawn.get(entry.getKey())))
@@ -457,7 +457,7 @@ final class ServerStatus {
         .orElse(null);
   }
 
-  static DialogScaffold output(LanguageServer.Exit exit) {
+  public static DialogScaffold output(LanguageServer.Exit exit) {
     var dialog = new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY);
     if (exit.stderr().isEmpty()) return dialog.heading("The engine did not record any output.");
     dialog.heading("Studio saved this output from the engine.");
@@ -467,12 +467,12 @@ final class ServerStatus {
     return dialog.body(output);
   }
 
-  static String lastCheck(LanguageServer lsp) {
+  public static String lastCheck(LanguageServer lsp) {
     return new DesignState(DesignState.site(lsp, false))
         .lastCheck(lsp.elements().size(), lsp.designCurrent());
   }
 
-  static String selector(LanguageContext.Input input) {
+  public static String selector(LanguageContext.Input input) {
     return input == null ? null : input.selector();
   }
 }

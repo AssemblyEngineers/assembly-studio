@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.engine;
 
 import java.awt.Component;
 import java.awt.GraphicsEnvironment;
@@ -44,11 +44,11 @@ import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 ///
 /// Startup decisions and selection updates run on the foreground executor, which is the event
 /// dispatch thread in Studio. Reads of saved inputs run on the background executor.
-final class LanguageStartup {
+public final class LanguageStartup {
   private static final SiteContext NO_SELECTION = new SiteContext(null, null);
 
   /// How far the start has got, for the banner and the status bar.
-  enum Phase {
+  public enum Phase {
     /// The site is not trusted, so nothing starts.
     UNTRUSTED,
     /// A trusted site is looking for the engine.
@@ -73,7 +73,7 @@ final class LanguageStartup {
   }
 
   /// Builds the startup for a workspace window.
-  interface Factory {
+  public interface Factory {
     LanguageStartup create(
         Path site,
         LanguageServerSession session,
@@ -169,7 +169,7 @@ final class LanguageStartup {
 
   /// Wires startup to the workspace engine and the event dispatch thread. In headless mode the
   /// trust prompt leaves the site untrusted.
-  static LanguageStartup forWorkspace(
+  public static LanguageStartup forWorkspace(
       Path site,
       LanguageServerSession session,
       StudioPreferences preferences,
@@ -192,7 +192,8 @@ final class LanguageStartup {
   /// Bind before startup. The service may initialize during restoration, so discovery waits for the
   /// workspace to publish saved progress. Selection asks for the current digest on the foreground
   /// executor because an operation may advance while discovery reads the files.
-  void bindSavedOperation(CompletableFuture<Void> restored, Supplier<String> stagedSnapshot) {
+  public void bindSavedOperation(
+      CompletableFuture<Void> restored, Supplier<String> stagedSnapshot) {
     this.stagedSnapshot = stagedSnapshot;
     restoredVerification = restored;
     if (!restored.isDone())
@@ -200,7 +201,7 @@ final class LanguageStartup {
   }
 
   /// Waits for saved preferences before deciding whether to start the service or prompt for trust.
-  void begin() {
+  public void begin() {
     var loaded = preferences.loaded();
     if (loaded.isDone()) beginWithPreferences();
     else loaded.thenRunAsync(this::beginWithPreferences, foreground);
@@ -244,21 +245,21 @@ final class LanguageStartup {
     changed();
   }
 
-  boolean trusted() {
+  public boolean trusted() {
     return preferences.siteTrust(site) == StudioPreferences.SiteTrust.TRUSTED;
   }
 
   /// The workspace has processed a saved grant or returned from its own trust question.
-  boolean initialTrustGranted() {
+  public boolean initialTrustGranted() {
     return !closed && trustDecision == TrustDecision.GRANTED && trusted();
   }
 
   /// Lets the workspace admit its own work as soon as the site is trusted.
-  void onTrustGranted(Runnable listener) {
+  public void onTrustGranted(Runnable listener) {
     onTrustGranted = listener;
   }
 
-  Phase phase() {
+  public Phase phase() {
     return phase;
   }
 
@@ -272,7 +273,7 @@ final class LanguageStartup {
     if (!closed) engines.choose();
   }
 
-  void restart() {
+  public void restart() {
     if (closed) return;
     if (!trusted()) {
       trust();
@@ -285,11 +286,11 @@ final class LanguageStartup {
   }
 
   /// Registers a listener for a change in what this class reports, other than the session's own.
-  void onChange(Runnable listener) {
+  public void onChange(Runnable listener) {
     listeners.add(listener);
   }
 
-  void close() {
+  public void close() {
     if (closed) return;
     closed = true;
     cancelDefaults();
@@ -499,7 +500,7 @@ final class LanguageStartup {
   /// [#chosen]. The future reports the engine's result. Persistence failures are reported
   /// separately. If the workspace has closed or the foreground executor rejects settlement, the
   /// caller still receives the engine's result.
-  CompletableFuture<LanguageContext> choose(
+  public CompletableFuture<LanguageContext> choose(
       LanguageContext.Change snapshot, LanguageContext.Change registry) {
     if (closed) return session.setContext(snapshot, registry);
     CompletableFuture<LanguageContext> sent;
@@ -572,7 +573,7 @@ final class LanguageStartup {
 
   /// The world snapshot remembered as chosen for this site, by digest, or null. A chooser always
   /// offers it, even when it is a part of a fetch, so a remembered choice never drops out of view.
-  String rememberedSnapshot() {
+  public String rememberedSnapshot() {
     var memory = preferences.siteContext(site).orElse(null);
     return memory == null || memory.snapshot() == null
         ? null
@@ -581,7 +582,7 @@ final class LanguageStartup {
 
   /// Whether the file in use for an input is one the user chose for this site, which a fetch leaves
   /// in place, rather than one that follows the newest fetch.
-  boolean chosen(boolean snapshot) {
+  public boolean chosen(boolean snapshot) {
     var memory = preferences.siteContext(site).orElse(null);
     var remembered = memory == null ? null : snapshot ? memory.snapshot() : memory.registry();
     var current =
@@ -595,7 +596,7 @@ final class LanguageStartup {
 
   /// Clears the preference for each requested input before looking for its newest stored file.
   /// Clearing first lets future fetches follow the new preference even if the read fails.
-  void followNewest(boolean snapshot, boolean registry) {
+  public void followNewest(boolean snapshot, boolean registry) {
     if (closed || !snapshot && !registry) return;
     var memory = preferences.siteContext(site).orElse(null);
     if (memory != null)
@@ -665,7 +666,7 @@ final class LanguageStartup {
   ///
   /// @param snapshot the digest of the stored snapshot or manifest, or null if neither was stored
   /// @param registry the digest of the stored block list, or null if none was stored
-  void fetched(String snapshot, String registry) {
+  public void fetched(String snapshot, String registry) {
     if (closed || snapshot == null && registry == null) return;
     if (snapshot != null) snapshotDiscoveryRevision++;
     if (registry != null) registryDiscoveryRevision++;
@@ -712,7 +713,7 @@ final class LanguageStartup {
 
   /// Queues only the digests a finished **Fetch world** reports as stored. A partial result can
   /// supply just one input.
-  void fetched(RenderBatch.Result result) {
+  public void fetched(RenderBatch.Result result) {
     String snapshot = null;
     String registry = null;
     for (var child : result.children()) {
@@ -1000,7 +1001,7 @@ final class LanguageStartup {
 
   /// Whether the UI should show snapshot selection in progress. Reading saved inputs or waiting for
   /// the engine can leave the current snapshot unknown even when a file is already stored.
-  boolean choosingSnapshot() {
+  public boolean choosingSnapshot() {
     if (closed || phase != Phase.RUNNING || session.context().isPresent()) return false;
     if (contextProblem != null || fetchedProblem != null) return false;
     // A stopped engine takes no snapshot, so nothing is on its way until it is started again.
@@ -1013,7 +1014,7 @@ final class LanguageStartup {
     return emptyDefaultsSummary == null;
   }
 
-  String snapshotSummary() {
+  public String snapshotSummary() {
     if (session.context().filter(selection -> selection.snapshot() != null).isPresent()) {
       return snapshotSummary;
     }

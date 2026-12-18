@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.engine;
 
 import java.awt.BorderLayout;
 import java.io.IOException;
@@ -56,7 +56,7 @@ import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 ///
 /// Start is the primary button only while the engine is stopped. Once it is starting, ready or has
 /// failed, Close is what Enter presses, and Stop and Restart sit beside it as secondary buttons.
-final class LanguageConnectionPanel extends DialogScaffold {
+public final class LanguageConnectionPanel extends DialogScaffold {
   /// Where the engine is, as far as the buttons are concerned.
   enum Phase {
     STOPPED,
@@ -65,7 +65,7 @@ final class LanguageConnectionPanel extends DialogScaffold {
     FAILED
   }
 
-  enum Input {
+  public enum Input {
     WORLD_SNAPSHOT,
     BLOCK_LIST
   }
@@ -126,9 +126,9 @@ final class LanguageConnectionPanel extends DialogScaffold {
 
   /// The scene owns the per-site archive choice and persistence; settings only invokes its
   /// controls.
-  record AssetArchive(Supplier<Optional<Path>> current, Runnable choose, Runnable clear) {}
+  public record AssetArchive(Supplier<Optional<Path>> current, Runnable choose, Runnable clear) {}
 
-  record SiteTrust(BooleanSupplier trusted, Runnable request) {}
+  public record SiteTrust(BooleanSupplier trusted, Runnable request) {}
 
   /// Which inputs keep a file the user chose for the site, and a way to let them follow the newest
   /// fetch again. Without it the choosers offer only files.
@@ -137,7 +137,7 @@ final class LanguageConnectionPanel extends DialogScaffold {
   /// @param follow forgets the choice for the world snapshot, the block list or both
   /// @param choose sends the files the user chose here and remembers them for the site, so a file
   ///   Studio chose itself is never taken for one the user chose
-  record Following(
+  public record Following(
       Predicate<Boolean> chosen,
       BiConsumer<Boolean, Boolean> follow,
       BiFunction<LanguageContext.Change, LanguageContext.Change, CompletableFuture<LanguageContext>>
@@ -197,7 +197,7 @@ final class LanguageConnectionPanel extends DialogScaffold {
 
   // A dialog this wide holds a path, two pickers and an archive in one column of stacked fields,
   // so the compact width is enough and the long paths wrap inside their own fields.
-  LanguageConnectionPanel(
+  public LanguageConnectionPanel(
       Path site,
       LanguageServerSession session,
       WorkspaceEngine engines,
@@ -382,7 +382,7 @@ final class LanguageConnectionPanel extends DialogScaffold {
   }
 
   /// Offers the choice to follow the newest fetch, which the window's startup carries out.
-  void following(Following following) {
+  public void following(Following following) {
     this.following = following;
     var snapshotChoice = snapshot.getSelectedItem();
     var registryChoice = registry.getSelectedItem();

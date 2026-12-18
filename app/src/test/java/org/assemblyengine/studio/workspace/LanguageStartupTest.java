@@ -41,6 +41,9 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.settings.StudioPreferences.SiteContext;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
+import org.assemblyengine.studio.workspace.engine.LanguageConnectionPanel;
+import org.assemblyengine.studio.workspace.engine.LanguageStartup;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -76,10 +79,10 @@ class LanguageStartupTest {
   void snapshotDatesUseTheOneInterfaceDateInLabelsAndPickers() {
     var saved = java.time.Instant.parse("2026-11-17T15:30:00Z");
     var expected = "File modified " + org.assemblyengine.studio.ui.Dates.format(saved);
-    assertEquals(expected, LanguageStartup.savedDate(saved));
-    assertFalse(LanguageStartup.savedDate(saved).contains("\u202f"));
-    assertFalse(LanguageStartup.savedDate(saved).contains("\u00a0"));
-    assertEquals("World snapshot · " + expected, LanguageStartup.snapshotLabel(saved));
+    assertEquals(expected, EngineTestHooks.savedDate(saved));
+    assertFalse(EngineTestHooks.savedDate(saved).contains("\u202f"));
+    assertFalse(EngineTestHooks.savedDate(saved).contains("\u00a0"));
+    assertEquals("World snapshot · " + expected, EngineTestHooks.snapshotLabel(saved));
   }
 
   @BeforeEach
@@ -139,7 +142,7 @@ class LanguageStartupTest {
 
   private LanguageStartup startup(LanguageServerSession session) {
     var startup =
-        new LanguageStartup(
+        EngineTestHooks.startup(
             site,
             session,
             preferences,
@@ -226,7 +229,7 @@ class LanguageStartupTest {
     var startup = startup(session);
     // Nobody can answer, as in a window with no display.
     var silent =
-        new LanguageStartup(
+        EngineTestHooks.startup(
             site,
             session,
             preferences,
@@ -285,7 +288,7 @@ class LanguageStartupTest {
     assertEquals(0, searched.get());
 
     answer.set(true);
-    onForeground(again::trust);
+    onForeground(() -> EngineTestHooks.trust(again));
     await(() -> running(second));
     assertEquals(2, asked.get());
     assertTrue(again.trusted());
@@ -301,7 +304,7 @@ class LanguageStartupTest {
     await(() -> running(session));
     assertEquals(0, asked.get());
 
-    onForeground(startup::forgetTrust);
+    onForeground(() -> EngineTestHooks.forgetTrust(startup));
 
     assertEquals(StudioPreferences.SiteTrust.UNASKED, preferences.siteTrust(site));
     assertFalse(session.connected());
@@ -401,7 +404,7 @@ class LanguageStartupTest {
     assertEquals(MANIFEST, requests.getFirst().get("snapshot"));
     assertEquals(NEW_REGISTRY, requests.getFirst().get("registry"));
     var expected =
-        "Whole site · " + LanguageStartup.savedDate(java.time.Instant.ofEpochSecond(300));
+        "Whole site · " + EngineTestHooks.savedDate(java.time.Instant.ofEpochSecond(300));
     await(() -> expected.equals(summary(startup)));
     // What Studio chose itself is not a choice of the user's, so nothing is remembered.
     onForeground(() -> {});
@@ -417,7 +420,7 @@ class LanguageStartupTest {
     var held = new java.util.concurrent.LinkedBlockingQueue<Runnable>();
     var session = session();
     var startup =
-        new LanguageStartup(
+        EngineTestHooks.startup(
             site,
             session,
             preferences,
@@ -456,7 +459,7 @@ class LanguageStartupTest {
     var held = new java.util.concurrent.LinkedBlockingQueue<Runnable>();
     var session = session();
     var startup =
-        new LanguageStartup(
+        EngineTestHooks.startup(
             site,
             session,
             preferences,
@@ -657,12 +660,12 @@ class LanguageStartupTest {
     preferences = new StudioPreferences(blocked.resolve("preferences.properties"));
     var startup = startup(session());
     begin(startup);
-    await(() -> startup.canRetryPreferences());
+    await(() -> EngineTestHooks.canRetryPreferences(startup));
     assertTrue(startup.trusted());
-    assertNotNull(startup.problem().details());
+    assertNotNull(EngineTestHooks.problem(startup).details());
     Files.delete(blocked);
-    onForeground(startup::retryPreferences);
-    await(() -> startup.problem() == null);
+    onForeground(() -> EngineTestHooks.retryPreferences(startup));
+    await(() -> EngineTestHooks.problem(startup) == null);
     var reopened = new StudioPreferences(blocked.resolve("preferences.properties"));
     assertEquals(StudioPreferences.SiteTrust.TRUSTED, reopened.siteTrust(site));
   }
@@ -704,30 +707,30 @@ class LanguageStartupTest {
     var told = new AtomicInteger();
     startup.onChange(told::incrementAndGet);
     var chosen = new StudioPreferences.SiteContext(OLD_SNAPSHOT, OLD_REGISTRY);
-    assertEquals(chosen, startup.afterPendingFetch(chosen));
+    assertEquals(chosen, EngineTestHooks.afterPendingFetch(startup, chosen));
 
     onForeground(() -> startup.fetched(MANIFEST, null));
 
     assertEquals(1, told.get());
     assertEquals(
         new StudioPreferences.SiteContext(MANIFEST, OLD_REGISTRY),
-        startup.afterPendingFetch(chosen));
+        EngineTestHooks.afterPendingFetch(startup, chosen));
     onForeground(() -> startup.fetched(null, NEW_REGISTRY));
     assertEquals(
         new StudioPreferences.SiteContext(MANIFEST, NEW_REGISTRY),
-        startup.afterPendingFetch(chosen),
+        EngineTestHooks.afterPendingFetch(startup, chosen),
         "a later fetch of the block list alone keeps the snapshot that waits");
 
     // The user chose the snapshot in use for this site, so only the block list follows.
     preferences.setSiteContext(site, OLD_SNAPSHOT, null);
     assertEquals(
         new StudioPreferences.SiteContext(OLD_SNAPSHOT, NEW_REGISTRY),
-        startup.afterPendingFetch(chosen));
+        EngineTestHooks.afterPendingFetch(startup, chosen));
     // With none chosen in this window, the next engine takes the remembered file if it is still
     // stored and the fetch if not, which is not known until it looks.
     assertEquals(
         new StudioPreferences.SiteContext(null, NEW_REGISTRY),
-        startup.afterPendingFetch(new StudioPreferences.SiteContext(null, null)));
+        EngineTestHooks.afterPendingFetch(startup, new StudioPreferences.SiteContext(null, null)));
   }
 
   @Test
@@ -754,7 +757,7 @@ class LanguageStartupTest {
     await(() -> gate(session) == LocalScene.Kind.READY);
     assertEquals(MANIFEST, LocalScene.Gate.of(session, java.util.Optional.empty()).snapshot());
     var expected =
-        "Whole site · " + LanguageStartup.savedDate(java.time.Instant.ofEpochSecond(300));
+        "Whole site · " + EngineTestHooks.savedDate(java.time.Instant.ofEpochSecond(300));
     await(() -> expected.equals(summary(startup)));
     // Studio chose it, so the site keeps following the newest fetch.
     onForeground(() -> {});
@@ -790,7 +793,7 @@ class LanguageStartupTest {
     var holdRead = new AtomicBoolean();
     var session = session();
     var startup =
-        new LanguageStartup(
+        EngineTestHooks.startup(
             site,
             session,
             preferences,
@@ -822,7 +825,7 @@ class LanguageStartupTest {
     var expected = new SiteContext(NEW_SNAPSHOT, NEW_REGISTRY);
     onForeground(() -> {
       var current = new SiteContext(selected(session, true), selected(session, false));
-      assertEquals(expected, startup.afterPendingFetch(current));
+      assertEquals(expected, EngineTestHooks.afterPendingFetch(startup, current));
     });
     assertEquals(
         List.of(
@@ -984,7 +987,7 @@ class LanguageStartupTest {
       await(() -> onEdt(() -> allText(panel).contains("chosen for this site")));
       assertEquals(NEW_SNAPSHOT, preferences.siteContext(site).orElseThrow().snapshot());
     } finally {
-      SwingUtilities.invokeAndWait(panel::close);
+      SwingUtilities.invokeAndWait(() -> EngineTestHooks.close(panel));
     }
 
     store("manifests", MANIFEST, 300);
@@ -1001,7 +1004,7 @@ class LanguageStartupTest {
       assertEquals(NEW_SNAPSHOT, selected(session, true));
       assertEquals(requests, contextRequests().size());
     } finally {
-      SwingUtilities.invokeAndWait(reopened::close);
+      SwingUtilities.invokeAndWait(() -> EngineTestHooks.close(reopened));
     }
   }
 
@@ -1010,7 +1013,7 @@ class LanguageStartupTest {
     return onEdt(() -> {
       StudioTheme.install(Theme.DARK);
       var panel =
-          new LanguageConnectionPanel(
+          EngineTestHooks.connectionPanel(
               site,
               session,
               WorkspaceEngine.none(),
@@ -1018,7 +1021,7 @@ class LanguageStartupTest {
                   java.util.Optional::empty, () -> {}, () -> {}),
               new LanguageConnectionPanel.SiteTrust(() -> true, () -> {}));
       panel.following(
-          new LanguageConnectionPanel.Following(
+          EngineTestHooks.following(
               snapshot -> chosen(startup, snapshot),
               (snapshot, registry) ->
                   foreground.execute(() -> startup.followNewest(snapshot, registry)),
@@ -1108,7 +1111,7 @@ class LanguageStartupTest {
     var request = contextRequests().getLast();
     assertEquals(MANIFEST, request.get("snapshot"));
     assertFalse(request.containsKey("registry"), "the refused block list is not sent again");
-    assertNull(startup.problem());
+    assertNull(EngineTestHooks.problem(startup));
   }
 
   /// The user cleared both inputs, so a restart has nothing to choose again, yet the session still
@@ -1202,7 +1205,7 @@ class LanguageStartupTest {
     begin(startup);
     await(() -> NEW_SNAPSHOT.equals(selected(session, true)));
     onForeground(() -> startup.fetched(REFUSED, null));
-    await(() -> startup.problem() != null);
+    await(() -> EngineTestHooks.problem(startup) != null);
     return startup;
   }
 
@@ -1211,7 +1214,7 @@ class LanguageStartupTest {
     var session = session();
     var startup = refusedFetch(session);
 
-    var problem = startup.problem();
+    var problem = EngineTestHooks.problem(startup);
     assertEquals("The engine couldn’t use the selected world snapshot.", problem.headline());
     assertEquals("The fetched files are saved. Choose one to use it.", problem.reason());
     assertEquals("engine.change-snapshot", problem.actionId());
@@ -1228,7 +1231,7 @@ class LanguageStartupTest {
 
     onForeground(session::restart);
 
-    await(() -> startup.problem() == null);
+    await(() -> EngineTestHooks.problem(startup) == null);
   }
 
   @Test
@@ -1236,9 +1239,9 @@ class LanguageStartupTest {
     var session = session();
     var startup = refusedFetch(session);
 
-    onForeground(startup::forgetTrust);
+    onForeground(() -> EngineTestHooks.forgetTrust(startup));
 
-    assertNull(startup.problem());
+    assertNull(EngineTestHooks.problem(startup));
   }
 
   /// A site whose user chose an older snapshot and block list, open on them.
@@ -1317,7 +1320,7 @@ class LanguageStartupTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       panel.set(
-          new LanguageConnectionPanel(
+          EngineTestHooks.connectionPanel(
               site,
               session,
               WorkspaceEngine.none(),
@@ -1327,7 +1330,7 @@ class LanguageStartupTest {
       panel
           .get()
           .following(
-              new LanguageConnectionPanel.Following(
+              EngineTestHooks.following(
                   snapshot -> chosen(startup, snapshot),
                   (snapshot, registry) ->
                       foreground.execute(() -> startup.followNewest(snapshot, registry)),
@@ -1354,7 +1357,7 @@ class LanguageStartupTest {
       assertEquals(OLD_REGISTRY, preferences.siteContext(site).orElseThrow().registry());
       assertNull(preferences.siteContext(site).orElseThrow().snapshot());
     } finally {
-      SwingUtilities.invokeAndWait(() -> panel.get().close());
+      SwingUtilities.invokeAndWait(() -> EngineTestHooks.close(panel.get()));
     }
   }
 
@@ -1409,7 +1412,7 @@ class LanguageStartupTest {
     // The user chose an engine outside the runtimes folder, which a later site should still find.
     var mine = StandInServe.install(temp.resolve("mine"), temp, log);
     chosen = mine.executable().getParent();
-    onForeground(startup::chooseEngine);
+    onForeground(() -> EngineTestHooks.chooseEngine(startup));
     await(() -> running(session));
 
     assertEquals(List.of(mine.executable().toString(), "serve"), session.command());
@@ -1429,7 +1432,7 @@ class LanguageStartupTest {
     preferences.setSiteTrust(site, true);
     var session = session();
     var startup =
-        new LanguageStartup(
+        EngineTestHooks.startup(
             site,
             session,
             preferences,
@@ -1443,14 +1446,14 @@ class LanguageStartupTest {
     startups.add(startup);
     var terminal = new java.util.concurrent.CountDownLatch(1);
     startup.onChange(() -> {
-      if (startup.canRetryContext()) terminal.countDown();
+      if (EngineTestHooks.canRetryContext(startup)) terminal.countDown();
     });
     begin(startup);
     assertTrue(terminal.await(5, TimeUnit.SECONDS));
     assertTrue(running(session));
     assertTrue(contextRequests().isEmpty());
-    assertNotNull(startup.problem().details());
-    assertEquals("language.retry-saved-files", startup.problem().actionId());
+    assertNotNull(EngineTestHooks.problem(startup).details());
+    assertEquals("language.retry-saved-files", EngineTestHooks.problem(startup).actionId());
   }
 
   @Test
@@ -1461,7 +1464,7 @@ class LanguageStartupTest {
     begin(startup);
 
     chosen = Files.createDirectories(temp.resolve("empty"));
-    onForeground(startup::chooseEngine);
+    onForeground(() -> EngineTestHooks.chooseEngine(startup));
     onForeground(() -> {});
 
     assertEquals(LanguageStartup.Phase.NO_ENGINE, startup.phase());
@@ -1474,7 +1477,7 @@ class LanguageStartupTest {
     var session = session();
     var pending = new AtomicReference<Consumer<Boolean>>();
     var startup =
-        new LanguageStartup(
+        EngineTestHooks.startup(
             site,
             session,
             preferences,
@@ -1490,7 +1493,7 @@ class LanguageStartupTest {
     begin(startup);
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      var banners = new ServerBanners(session, diagnostic -> {}, false, startup);
+      var banners = EngineTestHooks.banners(session, diagnostic -> {}, false, startup);
       var banner = banners.bannerFor(Path.of("site.ae"));
       var trust = button(banner, "Trust this site…");
       assertNotNull(trust);
@@ -1522,7 +1525,7 @@ class LanguageStartupTest {
     for (var theme : Theme.values()) {
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
-        var banners = new ServerBanners(session, diagnostic -> {}, false, startup);
+        var banners = EngineTestHooks.banners(session, diagnostic -> {}, false, startup);
         var shown = banners.bannerFor(Path.of("site.ae"));
         var text = allText(shown);
         assertTrue(text.contains("No engine found."), text);
@@ -1551,7 +1554,7 @@ class LanguageStartupTest {
     }
     SwingUtilities.invokeAndWait(() ->
         button(
-                new ServerBanners(session, diagnostic -> {}, false, startup)
+                EngineTestHooks.banners(session, diagnostic -> {}, false, startup)
                     .bannerFor(Path.of("site.ae")),
                 "Choose engine…")
             .doClick());
@@ -1561,7 +1564,7 @@ class LanguageStartupTest {
     assertEquals(LanguageStartup.Phase.RUNNING, startup.phase());
     SwingUtilities.invokeAndWait(() ->
         assertNull(
-            new ServerBanners(session, diagnostic -> {}, false, startup)
+            EngineTestHooks.banners(session, diagnostic -> {}, false, startup)
                 .bannerFor(Path.of("site.ae"))));
   }
 

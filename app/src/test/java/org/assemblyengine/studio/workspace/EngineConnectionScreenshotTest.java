@@ -22,6 +22,8 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
+import org.assemblyengine.studio.workspace.engine.LanguageConnectionPanel;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -59,7 +61,7 @@ class EngineConnectionScreenshotTest {
               .preferences(preferences)
               .mutationRuns(runs)
               .startups((path, session, stored, engines, parent, report) ->
-                  new LanguageStartup(
+                  EngineTestHooks.startup(
                       path,
                       session,
                       stored,
@@ -95,7 +97,7 @@ class EngineConnectionScreenshotTest {
     } finally {
       var opened = panel;
       SwingUtilities.invokeAndWait(() -> {
-        if (opened != null) opened.close();
+        if (opened != null) EngineTestHooks.close(opened);
         view.dispose();
       });
     }

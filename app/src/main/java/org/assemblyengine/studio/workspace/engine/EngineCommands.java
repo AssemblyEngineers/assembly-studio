@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.engine;
 
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -9,7 +9,7 @@ import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 /// The settings window can own an unfinished selection. Consult the live panel before starting the
 /// engine or retrying a choice, since closing it hands control back to the site.
-record EngineCommands(
+public record EngineCommands(
     LanguageServer lsp,
     LanguageStartup startup,
     WorkspaceEngine engines,
@@ -17,7 +17,7 @@ record EngineCommands(
     Supplier<LanguageConnectionPanel> settings) {
   /// Binds the engine's commands. `chooseEngine` opens the engine settings, and `openConnection`
   /// opens the connection settings on a saved-file input, or on none for null.
-  void bind(
+  public void bind(
       CommandBindings commands,
       Runnable restart,
       Runnable chooseEngine,
@@ -76,7 +76,7 @@ record EngineCommands(
                 : "No engine preference write is ready to retry.");
   }
 
-  String demoReason() {
+  public String demoReason() {
     return demo ? "The demo uses recorded replies and runs no engine." : null;
   }
 

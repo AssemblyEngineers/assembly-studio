@@ -8,6 +8,7 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.workspace.command.PlanConfirmations;
 import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
 import org.assemblyengine.studio.workspace.command.SiteFileMonitor;
+import org.assemblyengine.studio.workspace.engine.SiteInputs;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
 

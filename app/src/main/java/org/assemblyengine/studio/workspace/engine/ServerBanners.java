@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.engine;
 
 import java.awt.Dimension;
 import java.awt.GridLayout;
@@ -26,7 +26,7 @@ import org.assemblyengine.studio.ui.Ui;
 ///
 /// A ready server needs no banner. The other states each say what the editor can no longer trust
 /// and what the user can do about it.
-final class ServerBanners {
+public final class ServerBanners {
   static final String SLOW_START_MESSAGE =
       "Design checks and the preview will appear when it is ready.";
 
@@ -59,7 +59,7 @@ final class ServerBanners {
     this(lsp, goTo, recordedDemo, startup, null);
   }
 
-  ServerBanners(
+  public ServerBanners(
       LanguageServer lsp,
       Consumer<LanguageServer.Diagnostic> goTo,
       boolean recordedDemo,
@@ -72,13 +72,13 @@ final class ServerBanners {
     this.actions = actions;
   }
 
-  void keepWaiting() {
+  public void keepWaiting() {
     acknowledgedStart = lsp.connectionGeneration();
   }
 
   /// The banner for the editor of `file` under the server's current state, or null when it needs
   /// none.
-  JComponent bannerFor(Path file) {
+  public JComponent bannerFor(Path file) {
     return switch (lsp.state()) {
       case READY -> null;
       case PAUSED -> paused(file);

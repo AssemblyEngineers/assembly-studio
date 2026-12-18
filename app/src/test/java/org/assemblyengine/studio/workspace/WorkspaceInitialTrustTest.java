@@ -23,6 +23,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.settings.StudioPreferences.SiteTrust;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -137,7 +138,7 @@ class WorkspaceInitialTrustTest {
                   .preferences(preferences)
                   .mutationRuns(runs)
                   .startups((path, session, stored, engines, parent, report) ->
-                      new LanguageStartup(
+                      EngineTestHooks.startup(
                           path,
                           session,
                           stored,
@@ -154,7 +155,7 @@ class WorkspaceInitialTrustTest {
   }
 
   /// Swing modality pumps the EDT while the call that asked the question is still on the stack.
-  private static final class TrustQuestion implements LanguageStartup.Prompt {
+  private static final class TrustQuestion implements EngineTestHooks.Prompt {
     private final CompletableFuture<Consumer<Boolean>> opened = new CompletableFuture<>();
     private final CompletableFuture<Void> returned = new CompletableFuture<>();
     private int asked;

@@ -36,7 +36,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 /// The review pane in each theme: with no proposal, with the demo's edit under review on each of
 /// its tabs, and in a window on a local site that has a proposal open. The images are for looking
 /// at; the assertions say each one painted something.
-class ReviewScreenshotTest {
+public class ReviewScreenshotTest {
   private static final Path OUT =
       Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
   private static final Path DEMO = Path.of("..", "demo", "sites", "neotrains-east");
@@ -44,7 +44,8 @@ class ReviewScreenshotTest {
 
   @TempDir Path temporary;
 
-  static void shoot(String name, Theme theme, Component screen, Dimension size) throws Exception {
+  public static void shoot(String name, Theme theme, Component screen, Dimension size)
+      throws Exception {
     shoot(name, theme, screen, size, () -> {});
   }
 

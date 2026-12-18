@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.engine;
 
 import java.nio.file.Path;
 import org.assemblyengine.studio.lsp.LanguageContext;
@@ -18,7 +18,7 @@ import org.assemblyengine.studio.workspace.command.CommandFlow;
 /// trusted uses none that Studio knows of.
 ///
 /// Every answer is read afresh from the engine and the startup, so it holds no state of its own.
-final class SiteInputs {
+public final class SiteInputs {
   private static final SiteContext NONE = new SiteContext(null, null);
 
   private final LanguageServer lsp;
@@ -28,14 +28,14 @@ final class SiteInputs {
   /// @param startup what starts the site's engine, or null for a site with none, such as the demo,
   ///   which then has no fetch waiting for an engine
   /// @param root the site's folder, where its block lists are stored
-  SiteInputs(LanguageServer lsp, LanguageStartup startup, Path root) {
+  public SiteInputs(LanguageServer lsp, LanguageStartup startup, Path root) {
     this.lsp = lsp;
     this.startup = startup;
     this.root = root;
   }
 
   /// The inputs as the engine selects them, by their selectors.
-  SiteContext selectors() {
+  public SiteContext selectors() {
     var accepted = lsp.context().orElse(null);
     if (accepted == null
         && lsp instanceof LanguageServerSession session
@@ -53,25 +53,25 @@ final class SiteInputs {
   /// The inputs as a plan names them. A plan made from an older snapshot is as out of date with the
   /// engine stopped as with it running, and Apply must not take the place of Create plan in the
   /// toolbar because the engine was stopped.
-  CommandFlow.Inputs used() {
+  public CommandFlow.Inputs used() {
     var used = selectors();
     return CommandFlow.Inputs.fromSelectors(used.snapshot(), used.registry());
   }
 
   /// Whether the builder trusted the site's engine to start. A site with no startup, such as the
   /// demo, has nothing to trust.
-  boolean trusted() {
+  public boolean trusted() {
     return startup == null || startup.trusted();
   }
 
   /// Whether the site uses the stored world snapshot of this digest.
-  boolean usesSnapshot(String digest) {
+  public boolean usesSnapshot(String digest) {
     return digest.equals(used().snapshot());
   }
 
   /// The stored block list the site uses, or null when it uses none or names one Studio cannot
   /// store.
-  Path blockListFile() {
+  public Path blockListFile() {
     var registry = used().registry();
     if (registry == null || !registry.matches("[0-9a-f]{64}")) return null;
     return root.resolve(".ae/registry").resolve(registry + ".json");

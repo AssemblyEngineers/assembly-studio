@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.engine;
 
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -16,7 +16,7 @@ import org.assemblyengine.studio.workspace.site.WorkspaceEngine.Problem;
 /// Owns toolbar selections and the Engine problem shown by the workspace, on the event thread. An
 /// unanswered selection belongs to its connection. A reported rejection remains useful across a
 /// reconnect until another toolbar choice settles or the Engine accepts that snapshot.
-final class WorkspaceEngineIssues {
+public final class WorkspaceEngineIssues {
   private enum Source {
     STOPPED,
     SAVED_INPUTS,
@@ -26,7 +26,7 @@ final class WorkspaceEngineIssues {
     NOTICE
   }
 
-  record SnapshotRequest(StoredInputs.Stored file, long connection) {}
+  public record SnapshotRequest(StoredInputs.Stored file, long connection) {}
 
   private record Rejection(SnapshotRequest request, Problem problem) {
     static Rejection from(SnapshotRequest request, Throwable failure) {
@@ -64,7 +64,7 @@ final class WorkspaceEngineIssues {
   private Rejection rejected;
   private boolean closed;
 
-  WorkspaceEngineIssues(
+  public WorkspaceEngineIssues(
       LanguageServer language, LanguageStartup startup, WorkspaceEngine engines, boolean demo) {
     this.language = language;
     session = language instanceof LanguageServerSession live ? live : null;
@@ -73,7 +73,7 @@ final class WorkspaceEngineIssues {
     this.demo = demo;
   }
 
-  String acceptedSnapshotSelector() {
+  public String acceptedSnapshotSelector() {
     return language
         .context()
         .map(LanguageContext::snapshot)
@@ -81,7 +81,7 @@ final class WorkspaceEngineIssues {
         .orElse(null);
   }
 
-  SnapshotRequest beginSnapshot(StoredInputs.Stored file) {
+  public SnapshotRequest beginSnapshot(StoredInputs.Stored file) {
     long connection = language.connectionGeneration();
     reconcile(connection);
     if (!canSelectSnapshot()) return null;
@@ -89,7 +89,7 @@ final class WorkspaceEngineIssues {
     return pending;
   }
 
-  boolean finishSnapshot(SnapshotRequest request, Throwable failure) {
+  public boolean finishSnapshot(SnapshotRequest request, Throwable failure) {
     if (pending != request) return false;
     pending = null;
     var accepted = acceptedSnapshotSelector();
@@ -220,7 +220,7 @@ final class WorkspaceEngineIssues {
     return engines.canRetryPreferences() ? engines::retryPreferences : null;
   }
 
-  void close() {
+  public void close() {
     closed = true;
     pending = null;
     rejected = null;

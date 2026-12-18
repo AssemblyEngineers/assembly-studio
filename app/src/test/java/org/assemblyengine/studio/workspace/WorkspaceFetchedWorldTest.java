@@ -29,6 +29,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
+import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -67,7 +68,7 @@ class WorkspaceFetchedWorldTest {
           .mutationRuns(mutations)
           .commandRuns(runs)
           .startups((path, session, stored, engines, parent, report) ->
-              new LanguageStartup(
+              EngineTestHooks.startup(
                   path,
                   session,
                   stored,

@@ -58,6 +58,7 @@ import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
+import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -655,7 +656,7 @@ class CellEditorWorkspaceTest {
     try {
       assertTrue(hasBlockListChooser(connection));
     } finally {
-      connection.close();
+      EngineTestHooks.close(connection);
     }
   }
 
