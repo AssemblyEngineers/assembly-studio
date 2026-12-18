@@ -3,8 +3,10 @@ package org.assemblyengine.studio.demo;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -46,7 +48,14 @@ public final class ReviewEngineReplies {
   }
 
   private final AtomicReference<Held> next = new AtomicReference<>();
+  private final List<String> asked = new CopyOnWriteArrayList<>();
   private volatile boolean manualRefresh;
+
+  /// The compile of every pinned cells request so far, in dispatch order, for a test that has to
+  /// say which read never came.
+  public List<String> asked() {
+    return List.copyOf(asked);
+  }
 
   public DemoSite site(Path root, LanguageServer engine) {
     var proxy =
@@ -84,6 +93,7 @@ public final class ReviewEngineReplies {
         || args.length != 3
         || !"ae/scene/designCells".equals(args[0])
         || !(args[1] instanceof Map<?, ?> params)) return null;
+    asked.add(String.valueOf(params.get("compile")));
     var waiting = next.get();
     // Claim at dispatch, before invoking the engine. An in-flight reply belongs to this hold
     // even if a test arms the next one before it receives the reply.

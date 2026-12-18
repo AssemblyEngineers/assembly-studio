@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Dimension;
 import java.nio.file.Files;
@@ -17,6 +18,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import javax.swing.AbstractButton;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
@@ -49,11 +51,15 @@ class ReviewProvenanceTest {
   private static final String AUXILIARY_SAVED = "# A separate design file.\n";
   private static final String UNCOUNTED = "Cell counts are not known yet";
   private static final String CHECKED = "Checked as proposed. No findings in the changed files.";
+  // What Review says when it published while the engine was checking, and so read no cells.
+  private static final List<String> WAITING_FOR_ENGINE =
+      List.of("The engine is still checking the design.", "Checking the proposed files…");
 
   @TempDir Path temporary;
   private EarthworksWorkspaceFixture fixture;
   private WorkspaceView view;
   private LanguageServerSession engine;
+  private ReviewEngineReplies replies;
 
   @AfterEach
   void close() throws Exception {
@@ -68,7 +74,7 @@ class ReviewProvenanceTest {
     var compileA = changeOverlay(cells("extra", 2, "air"));
     try (var earlier = replies.hold(compileA)) {
       refresh();
-      earlier.answered().get(20, TimeUnit.SECONDS);
+      awaitHeldRead(earlier, compileA);
 
       var compileB = changeOverlay(cells("extra", 4, "stone"));
       assertTrue(engine.diagnostics().stream().anyMatch(f -> "extra".equals(f.namedPart())));
@@ -81,16 +87,62 @@ class ReviewProvenanceTest {
           refresh();
         }
 
-        current.answered().get(20, TimeUnit.SECONDS);
+        awaitHeldRead(current, compileB);
         if (superseded) {
           assertEquals(0, onEdt(() -> cellsInReview("extra")), "the retired read cannot publish");
         }
         current.deliver();
-        awaitState(() -> cellsInReview("extra") == 4, "the cells from the current check");
-        assertEquals("", onEdt(this::afterNote));
-        assertEquals("", onEdt(this::counts));
+        awaitReview(
+            () -> cellsInReview("extra") == 4 && afterNote().isEmpty() && counts().isEmpty(),
+            "the counted cells from the current check");
       }
     }
+  }
+
+  /// Waits for Review's read of `compile` to reach the engine. See [#awaitReview] for why it may
+  /// ask Review again.
+  private void awaitHeldRead(ReviewEngineReplies.Held held, String compile) throws Exception {
+    awaitReview(held.answered()::isDone, "Review's read of compile " + compile);
+  }
+
+  /// Waits up to twenty seconds for `reached`, asking Review again while it says the engine is
+  /// checking and the engine has since finished.
+  ///
+  /// The engine can begin a check of its own after this test saw it current, as when the site
+  /// watcher reports a file the agent turn wrote. A refresh that lands in that check publishes
+  /// "still checking" without asking for cells, and Studio refreshes again when the engine tells it
+  /// the check is over. This test mutes those notices to order the held reads, so it gives that
+  /// refresh itself.
+  private void awaitReview(BooleanSupplier reached, String expected) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+    while (!onEdt(reached::getAsBoolean)) {
+      if (System.nanoTime() >= deadline)
+        fail("Timed out waiting for " + expected + ". " + reviewState());
+      if (WAITING_FOR_ENGINE.contains(onEdt(this::afterNote)) && engine.designCurrent()) refresh();
+      Thread.sleep(50);
+    }
+  }
+
+  /// What Review asked the engine for and shows, and what the engine says, for a failure message.
+  private String reviewState() throws Exception {
+    return "Cells reads asked for "
+        + (replies == null ? List.of() : replies.asked())
+        + "; engine designCurrent="
+        + engine.designCurrent()
+        + " checking="
+        + engine.checkingDesign()
+        + " chosenInputs="
+        + engine.checkedWithChosenInputs()
+        + " stop="
+        + engine.checkStop()
+        + " snapshot="
+        + engine.elementsSnapshot()
+        + "; Review shows "
+        + onEdt(() -> cellsInReview("platform"))
+        + " platform cells, says: "
+        + onEdt(this::afterNote)
+        + " / "
+        + onEdt(this::counts);
   }
 
   private void awaitEarlierCells() throws Exception {
@@ -712,7 +764,7 @@ class ReviewProvenanceTest {
   }
 
   private ReviewEngineReplies openProposalForManualRefresh() throws Exception {
-    var replies = new ReviewEngineReplies();
+    replies = new ReviewEngineReplies();
     makeSite();
     write(PLATFORM, cells("platform", 1, "air"));
     open(replies);
@@ -732,7 +784,7 @@ class ReviewProvenanceTest {
         "the engine to check the adopted proposal");
     var adopted = onEdt(() -> proposals(view.proposals()).review());
     refresh();
-    awaitState(
+    awaitReview(
         () ->
             proposals(view.proposals()).review() != adopted
                 && cellsInReview("platform") == 2
