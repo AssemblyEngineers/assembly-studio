@@ -1303,6 +1303,19 @@ public final class LiveLanguageServer implements LanguageServer {
         List.of(Map.of("uri", uri(path(file)), "type", event.wire)), false, generation);
   }
 
+  @Override
+  public void filesWritten(List<Path> files) {
+    var inside = new ArrayList<Path>();
+    for (var file : files) {
+      try {
+        inside.add(path(file));
+      } catch (IllegalArgumentException outside) {
+        // The engine reads only the site.
+      }
+    }
+    siteWatch.written(inside, generation);
+  }
+
   private boolean reportWatchedChanges(
       List<Map<String, Object>> changes, boolean sourceChanged, long epoch) {
     synchronized (this) {

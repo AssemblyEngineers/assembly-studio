@@ -145,7 +145,7 @@ public final class EditorPanel extends ToolWindow
   private final EditorFileQueue fileQueue;
   private final EditorFileOperations fileOperations;
   private final AtomicReference<Runnable> nextReviewAdmission = new AtomicReference<>();
-  private final DiskActivity disk = new DiskActivity();
+  private final DiskActivity disk;
   private final EditorElementRename elementRename;
   private boolean disposeRequested;
   private boolean disposed;
@@ -338,6 +338,7 @@ public final class EditorPanel extends ToolWindow
     this.openDelivery = openDelivery;
     diagnosticDelivery = openDelivery::post;
     fileQueue = new EditorFileQueue(operations);
+    disk = new DiskActivity(languageServer);
     confirmations = new HistoryConfirmations(site.root(), fileQueue, this::historySavedText, this);
     workspaceEditing =
         new WorkspaceEditing(
@@ -1186,7 +1187,7 @@ public final class EditorPanel extends ToolWindow
           () -> {
             if (result.refusal().isEmpty()) {
               if (!textOnly) filesReplayed(edit.files(), gone, tabsToPark, result.diskWrites());
-              lsp.watchedFilesChanged();
+              // The engine hears of every file the replay wrote, made or removed from here.
               publishDiskWrites(result.diskWrites());
             } else recheckSiteFiles();
             formatEditing(true);
@@ -1210,16 +1211,14 @@ public final class EditorPanel extends ToolWindow
       parkDetachedWorkspaceTab(tab);
     }
     for (var tab : List.copyOf(openTabs)) if (deleted.contains(tab.editor.file())) removeTab(tab);
+    // The engine hears of the files made and removed with the rest of the replay's writes.
     boolean listed = false;
     for (var file : files) {
       if (deleted.contains(file)) {
         designHistory.replayedRevision(file, null);
-        lsp.watchedFileChanged(file, LanguageServer.FileEvent.DELETED);
         listed = true;
-      } else if (!site.designFiles().contains(file) && file.toString().endsWith(".ae")) {
-        lsp.watchedFileChanged(file, LanguageServer.FileEvent.CREATED);
+      } else if (!site.designFiles().contains(file) && file.toString().endsWith(".ae"))
         listed = true;
-      }
     }
     if (listed) disk.filesChanged();
   }
@@ -1844,10 +1843,12 @@ public final class EditorPanel extends ToolWindow
       TabRevisions approved,
       boolean keepHistory,
       Consumer<List<String>> done) {
-    if (!disposed) publishDiskWrites(files.diskWrites());
+    if (!disposed) disk.writtenBeforeReload(files.diskWrites());
     reconcileRestoredFiles(files, approved, keepHistory, done);
   }
 
+  /// Reloads the open tabs that show restored files, then tells the engine of the files, even when
+  /// a tab could not be reloaded, since the files on disk changed regardless.
   private void reconcileRestoredFiles(
       RestoredFiles files,
       TabRevisions approved,
@@ -1860,7 +1861,14 @@ public final class EditorPanel extends ToolWindow
     fileOperations.reconcileDeleted(
         openTabs.stream().filter(tab -> files.deleted().contains(tab.editor.file())).toList(),
         approved::includes);
-    fileOperations.reloadRestored(files, approved, keepHistory, done);
+    fileOperations.reloadRestored(
+        files,
+        approved,
+        keepHistory,
+        failures -> {
+          if (!disposed) disk.reloaded(files.diskWrites());
+          done.accept(failures);
+        });
   }
 
   private void showRestored(Tab tab, boolean keepHistory) {
@@ -1884,7 +1892,7 @@ public final class EditorPanel extends ToolWindow
       boolean redo,
       CheckpointStore.Discard discard,
       Consumer<String> done) {
-    new CheckpointReplayRun(designHistory, openFiles, fileQueue, fileOperations, lsp, new Replay())
+    new CheckpointReplayRun(designHistory, openFiles, fileQueue, fileOperations, new Replay())
         .start(proposal, decision, redo, discard, done);
   }
 

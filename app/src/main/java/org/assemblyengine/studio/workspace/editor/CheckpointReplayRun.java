@@ -9,7 +9,6 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.checkpoint.RestoreInterrupted;
-import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.workspace.editor.EditorFileOperations.DiskRead;
 import org.assemblyengine.studio.workspace.editor.EditorFileOperations.OpenDocument;
@@ -62,7 +61,6 @@ final class CheckpointReplayRun {
   private final OpenFiles files;
   private final EditorFileQueue queue;
   private final EditorFileOperations fileOperations;
-  private final LanguageServer lsp;
   private final Host host;
 
   CheckpointReplayRun(
@@ -70,13 +68,11 @@ final class CheckpointReplayRun {
       OpenFiles files,
       EditorFileQueue queue,
       EditorFileOperations fileOperations,
-      LanguageServer lsp,
       Host host) {
     this.history = history;
     this.files = files;
     this.queue = queue;
     this.fileOperations = fileOperations;
-    this.lsp = lsp;
     this.host = host;
   }
 
@@ -170,7 +166,7 @@ final class CheckpointReplayRun {
         approval,
         true,
         failures -> {
-          lsp.watchedFilesChanged();
+          // Reloading the tabs told the engine of the restored files.
           if (!failures.isEmpty())
             host.report(
                 "The files were restored, but Studio couldn’t reload "

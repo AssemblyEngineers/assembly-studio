@@ -217,7 +217,7 @@ final class DesignFileWorkflow {
     var file = destination.file();
     if (destination.createsFile()) list(file);
     if (moving != null) noteMovedElement(moving, file);
-    lsp.watchedFilesChanged();
+    // The engine already heard of each half of the move as the editor wrote or saved it.
     if (outcome instanceof BlockMove.Outcome.MovedNotSaved partial)
       status.message(partial.message());
     done.accept(outcome);

@@ -254,6 +254,13 @@ public final class LanguageServerSession implements LanguageServer {
   }
 
   @Override
+  public void filesWritten(List<Path> files) {
+    // The connection tells this session's design listeners itself when the files hold a source
+    // edit.
+    delegate.filesWritten(files);
+  }
+
+  @Override
   public synchronized void saveDocument(Path p, String savedText) {
     delegate.saveDocument(p, savedText);
   }

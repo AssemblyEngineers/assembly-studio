@@ -14,9 +14,10 @@ public final class SiteWatchTestSupport {
     return new SavedDocumentWrites();
   }
 
-  /// Asks the watcher's write record to classify the current bytes at the canonical disk target.
+  /// Asks the watcher's write record to classify the current bytes at the canonical disk target, as
+  /// the watcher does: bytes it did not know are recorded as known from then on.
   public static boolean isOwnWrite(SavedDocumentWrites writes, Path site, Path target) {
-    return writes.isEcho(site, target, false);
+    return writes.known(site, target, false);
   }
 
   /// Completes after the watcher sees this path. The result says whether it queued a notification.

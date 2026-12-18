@@ -12,10 +12,20 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import org.assemblyengine.studio.contracts.SitePath;
 
-/// Coordinates only the disk worker and the Engine watcher. A watch can see a replacement as soon
-/// as the move succeeds, before the worker returns and before the editor publishes the save.
+/// The version of each site file the Engine already knows, so that one disk version is reported to
+/// it once.
+///
+/// Three writers record here: the disk worker that saves an open document (whose save reaches the
+/// Engine as `didSave`), Studio's report of the files it wrote itself, and the site watcher. Studio
+/// and the watcher both see a write Studio made, in either order: the watcher polls (about every
+/// ten seconds on macOS) and can also see a replacement as soon as the move succeeds, before the
+/// worker returns and before the editor publishes it. Whichever classifies a version first records
+/// it and reports it; the other finds it known and drops it.
 public final class SavedDocumentWrites {
   static final SavedDocumentWrites UNTRACKED = new SavedDocumentWrites();
+
+  /// The version of a file known to be absent. Compared by identity, never as a digest.
+  private static final byte[] ABSENT = new byte[0];
 
   private final ReentrantLock disk = new ReentrantLock();
   private final Map<Path, byte[]> saved = new ConcurrentHashMap<>();
@@ -59,31 +69,42 @@ public final class SavedDocumentWrites {
     saved.put(target, sha256().digest(text.getBytes(StandardCharsets.UTF_8)));
   }
 
-  /// A different disk version, including absence, ends the record. A subsequent external change
-  /// back to the same bytes then reaches the Engine.
-  boolean isEcho(Path site, Path target, boolean deleted) {
+  /// Whether the Engine already knows the version now at `target`, absent when `deleted`. When it
+  /// does not, records that version as known: the caller reports it. A different disk version,
+  /// including absence, replaces the record, so a subsequent change back to earlier bytes still
+  /// reaches the Engine.
+  boolean known(Path site, Path target, boolean deleted) {
     disk.lock();
     try {
+      byte[] now = deleted ? ABSENT : version(site, target);
       byte[] expected = saved.get(target);
-      if (expected == null) return false;
-      if (!deleted && matches(site, target, expected)) return true;
-      saved.remove(target, expected);
+      if (now != null && expected != null && same(expected, now)) return true;
+      if (now == null) saved.remove(target);
+      else saved.put(target, now);
       return false;
     } finally {
       disk.unlock();
     }
   }
 
-  private static boolean matches(Path site, Path target, byte[] expected) {
+  private static boolean same(byte[] expected, byte[] now) {
+    if (expected == ABSENT || now == ABSENT) return expected == now;
+    return MessageDigest.isEqual(expected, now);
+  }
+
+  /// The digest of the regular file at `target`, [#ABSENT] when nothing is there, or null when it
+  /// is something else or cannot be read, which no record matches.
+  private static byte[] version(Path site, Path target) {
     try {
       var seen = SitePath.observe(site, site.relativize(target));
-      if (seen == null || !seen.attributes().isRegularFile()) return false;
+      if (seen == null) return ABSENT;
+      if (!seen.attributes().isRegularFile()) return null;
       var digest = sha256();
       seen.read(input ->
           new DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream()));
-      return MessageDigest.isEqual(expected, digest.digest());
+      return digest.digest();
     } catch (IOException unreadable) {
-      return false;
+      return null;
     }
   }
 

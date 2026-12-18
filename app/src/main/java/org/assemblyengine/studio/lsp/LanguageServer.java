@@ -47,6 +47,14 @@ public interface LanguageServer extends AutoCloseable {
   /// Reports disk changes to the language service.
   default void watchedFilesChanged() {}
 
+  /// Reports site files Studio wrote itself, other than by saving an open document, given relative
+  /// to the site or inside it. The engine hears of them at once, as a watched change, instead of
+  /// when the site watcher next polls, and the watcher's later report of the same bytes is dropped.
+  /// A file whose bytes the engine already knows, such as Studio's own save, is not reported again.
+  /// Call this once the open tabs hold the text written, so the check never pairs new disk text
+  /// with an older buffer.
+  default void filesWritten(List<Path> files) {}
+
   enum FileEvent {
     CREATED(1),
     CHANGED(2),

@@ -25,7 +25,7 @@ class SavedDocumentWritesTest {
     try (var recording = writes.beginWrite(grade)) {
       if (document.trySave().isEmpty()) recording.saved(changed);
     }
-    assertFalse(writes.isEcho(site, grade, false));
+    assertFalse(writes.known(site, grade, false));
   }
 
   @Test
@@ -41,10 +41,10 @@ class SavedDocumentWritesTest {
       assertTrue(document.trySave().isEmpty());
       recording.saved(saved);
     }
-    assertTrue(writes.isEcho(site, grade, false));
+    assertTrue(writes.known(site, grade, false));
     Files.delete(grade);
     Files.writeString(grade, saved);
-    assertFalse(writes.isEcho(site, grade, true));
-    assertFalse(writes.isEcho(site, grade, false));
+    assertFalse(writes.known(site, grade, true));
+    assertFalse(writes.known(site, grade, false));
   }
 }

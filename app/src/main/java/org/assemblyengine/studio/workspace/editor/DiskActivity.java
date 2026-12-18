@@ -4,18 +4,28 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.workspace.site.SiteDiskChange;
 
-/// The editor's report to the workspace of what it did to the site's files.
+/// The editor's report of what it did to the site's files, to the workspace and to the engine.
 ///
 /// File operations, renames, block moves, solves and workspace edits all write the site's files,
 /// and each of them reports here rather than to the editor that owns it. Every report is made on
 /// the event thread: the workers that write hand their results back there first.
+///
+/// The engine hears of a write here, at once, rather than from the site watcher, which polls. It
+/// hears only once the open tabs hold the text written: a check of new disk text beside an older
+/// open buffer would report findings for a design that never existed.
 final class DiskActivity {
+  private final LanguageServer engine;
   // Review already reports an agent turn's writes against the builder's edits.
   private BooleanSupplier ownedElsewhere = () -> false;
   private Consumer<SiteDiskChange> diskChanged = change -> {};
   private Runnable filesChanged = () -> {};
+
+  DiskActivity(LanguageServer engine) {
+    this.engine = engine;
+  }
 
   /// Sets who hears of editor disk activity. A later call replaces the listener.
   void onSiteDiskChange(Consumer<SiteDiskChange> listener) {
@@ -47,9 +57,24 @@ final class DiskActivity {
     diskChanged.accept(new SiteDiskChange.Recheck(paths));
   }
 
-  /// The editor wrote the named files. Nothing is reported for none.
+  /// The editor wrote the named files, and the open tabs already hold their text. The engine hears
+  /// first, so whatever the workspace does next sees the check the write started. Nothing is
+  /// reported for none.
   void written(List<Path> paths) {
+    if (paths.isEmpty()) return;
+    engine.filesWritten(paths);
+    diskChanged.accept(new SiteDiskChange.Written(paths));
+  }
+
+  /// The editor wrote the named files and has yet to reload the open tabs that show them. Only the
+  /// workspace hears now; the writer calls [#reloaded] once the tabs hold the text.
+  void writtenBeforeReload(List<Path> paths) {
     if (!paths.isEmpty()) diskChanged.accept(new SiteDiskChange.Written(paths));
+  }
+
+  /// The open tabs now hold the text of files the editor wrote: tells the engine of them.
+  void reloaded(List<Path> paths) {
+    if (!paths.isEmpty()) engine.filesWritten(paths);
   }
 
   /// An undo or redo removed or made a file.
