@@ -71,7 +71,7 @@ abstract class LocalCommandPanel extends DialogScaffold {
   private final FormLayout.Form commands = FormLayout.form();
   private final List<CommandBlock> commandBlocks = new ArrayList<>();
   private final Prose startReason = Prose.small("", "text-secondary");
-  private final JPanel inputDetails = StartProblems.detailSlot();
+  private final JPanel inputDetails = DetailSlot.create();
   private final Prose summary;
   private final JButton resultAction = Buttons.secondary("");
   private final JPanel resultActions = new StudioPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
@@ -680,7 +680,7 @@ abstract class LocalCommandPanel extends DialogScaffold {
     if (closed || active != null || preparing || engines == null || failureShown != null) return;
     displayed = null;
     showEngine();
-    StartProblems.showDetails(inputDetails, operation + "InputProblemDetails", null);
+    DetailSlot.show(inputDetails, operation + "InputProblemDetails", null);
     String invalidInput = inputProblem();
     String blocked =
         serverInputs != null && serverInputs.blocked()
@@ -704,7 +704,7 @@ abstract class LocalCommandPanel extends DialogScaffold {
       } catch (IllegalArgumentException e) {
         showCommands(List.of());
         setStartReason("Studio couldn’t use the selected command inputs.");
-        StartProblems.showDetails(inputDetails, operation + "InputProblemDetails", e.toString());
+        DetailSlot.show(inputDetails, operation + "InputProblemDetails", e.toString());
       }
     }
     updateRunLabel();

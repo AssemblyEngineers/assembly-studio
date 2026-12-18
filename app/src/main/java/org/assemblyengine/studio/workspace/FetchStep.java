@@ -66,7 +66,7 @@ final class FetchStep implements WizardStep {
   private final JTextArea result = WizardStep.text("startFetchResult", "text-primary");
   private final JTextArea problem = WizardStep.text("startFetchProblem", "danger-text");
   private final JTextArea tooOld = WizardStep.text("startFetchTooOld", "warning-text");
-  private final JPanel problemDetails = StartProblems.detailSlot();
+  private final JPanel problemDetails = DetailSlot.create();
   private final JButton example = Buttons.secondary("Add example design");
   private final JTextArea exampleNote = WizardStep.text("startExampleNote", "text-secondary");
   private boolean done;
@@ -204,7 +204,7 @@ final class FetchStep implements WizardStep {
     }
     problem.setText("");
     tooOld.setText("");
-    StartProblems.showDetails(problemDetails, "startFetchDetails", null);
+    DetailSlot.show(problemDetails, "startFetchDetails", null);
     result.setText("");
     if (reviewed.reusable() == null) fetchSnapshot(reviewed);
     else fetchRegistry(reviewed, reviewed.reusable());
@@ -335,7 +335,7 @@ final class FetchStep implements WizardStep {
     else
       problem.setText(
           StartProblems.describe(outcome) + (consequence.isEmpty() ? "" : "\n" + consequence));
-    StartProblems.showDetails(problemDetails, "startFetchDetails", StartProblems.details(outcome));
+    DetailSlot.show(problemDetails, "startFetchDetails", StartProblems.details(outcome));
     journey.changed.run();
   }
 
@@ -430,7 +430,7 @@ final class FetchStep implements WizardStep {
     result.setText(
         summary + (report.notes.isEmpty() ? "" : "\n" + String.join("\n", report.notes)));
     problem.setText(report.failureSummary());
-    StartProblems.showDetails(problemDetails, "startFetchDetails", report.failureDetails());
+    DetailSlot.show(problemDetails, "startFetchDetails", report.failureDetails());
   }
 
   private void offerExample(

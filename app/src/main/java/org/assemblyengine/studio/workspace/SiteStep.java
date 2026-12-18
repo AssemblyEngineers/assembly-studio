@@ -39,7 +39,7 @@ final class SiteStep implements WizardStep {
   private final JButton choose = Buttons.secondary("Choose folder…");
   private final JTextArea summary = WizardStep.text("startSiteSummary", "text-secondary");
   private final JTextArea problem = WizardStep.text("startSiteProblem", "danger-text");
-  private final JPanel problemDetails = StartProblems.detailSlot();
+  private final JPanel problemDetails = DetailSlot.create();
   private final JTextArea outcome = WizardStep.text("startSiteOutcome", "text-primary");
   private final Timer validation = new Timer(0, event -> checkLocation());
   private long validationSequence;
@@ -167,7 +167,7 @@ final class SiteStep implements WizardStep {
     validatedSite = null;
     siteCreationFailed = false;
     outcome.setText("");
-    StartProblems.showDetails(problemDetails, "startSiteDetails", null);
+    DetailSlot.show(problemDetails, "startSiteDetails", null);
     if (journey.siteCreated) {
       stopValidation();
       summary.setText("");
@@ -288,7 +288,7 @@ final class SiteStep implements WizardStep {
     journey.siteName = name.getText();
     var site = validatedSite;
     outcome.setText("");
-    StartProblems.showDetails(problemDetails, "startSiteDetails", null);
+    DetailSlot.show(problemDetails, "startSiteDetails", null);
     var chosen = journey.server();
     readServers(site, false, file -> useSelection(site, chosen, file));
   }
@@ -373,7 +373,7 @@ final class SiteStep implements WizardStep {
             accept.accept(result.file());
           } else {
             selectionChanged(result.problem());
-            StartProblems.showDetails(problemDetails, "startSiteDetails", result.detail());
+            DetailSlot.show(problemDetails, "startSiteDetails", result.detail());
           }
         });
     updateFields();
@@ -415,7 +415,7 @@ final class SiteStep implements WizardStep {
       outcome.setText(
           "Studio couldn’t verify the site folder on this drive, so it did not write site.ae."
               + " Choose a folder on another local drive.");
-      StartProblems.showDetails(problemDetails, "startSiteDetails", failure.toString());
+      DetailSlot.show(problemDetails, "startSiteDetails", failure.toString());
       journey.changed.run();
       return;
     } catch (IOException failure) {
@@ -424,7 +424,7 @@ final class SiteStep implements WizardStep {
           "Studio couldn’t create "
               + site
               + ". The servers file already lists this folder. Check that Studio can create it.");
-      StartProblems.showDetails(problemDetails, "startSiteDetails", failure.toString());
+      DetailSlot.show(problemDetails, "startSiteDetails", failure.toString());
       journey.changed.run();
       return;
     }

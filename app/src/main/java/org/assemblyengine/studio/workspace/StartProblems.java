@@ -1,11 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
-import java.awt.BorderLayout;
 import java.util.Objects;
-import javax.swing.JPanel;
 import org.assemblyengine.studio.cli.EngineOutcome;
-import org.assemblyengine.studio.ui.ProblemDetails;
-import org.assemblyengine.studio.ui.StudioPanel;
 
 /// Builder-facing messages and disclosed engine details for New site from a server.
 final class StartProblems {
@@ -74,19 +70,6 @@ final class StartProblems {
         yield text.toString();
       }
     };
-  }
-
-  static JPanel detailSlot() {
-    var slot = new StudioPanel(new BorderLayout());
-    slot.setOpaque(false);
-    slot.setVisible(false);
-    return slot;
-  }
-
-  static void showDetails(JPanel slot, String name, String detail) {
-    slot.removeAll();
-    if (detail != null && !detail.isBlank()) slot.add(ProblemDetails.disclosure(name, detail));
-    slot.setVisible(slot.getComponentCount() > 0);
   }
 
   private static String hint(String code, String cause) {

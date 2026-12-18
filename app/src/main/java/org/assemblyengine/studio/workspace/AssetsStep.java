@@ -58,7 +58,7 @@ final class AssetsStep implements WizardStep {
   private final JPanel panel;
   private final JTextArea status = WizardStep.text("startAssetsStatus", "text-primary");
   private final JTextArea problem = WizardStep.text("startAssetsProblem", "danger-text");
-  private final JPanel problemDetails = StartProblems.detailSlot();
+  private final JPanel problemDetails = DetailSlot.create();
   private final JButton chooseExisting = Buttons.secondary("Choose archive…");
   private final JButton buildNew = Buttons.secondary("Build archive…");
   private final JButton without = Buttons.secondary(WITHOUT_TEXTURES);
@@ -308,7 +308,7 @@ final class AssetsStep implements WizardStep {
 
   private void clearProblem() {
     problem.setText("");
-    StartProblems.showDetails(problemDetails, "startAssetsDetails", null);
+    DetailSlot.show(problemDetails, "startAssetsDetails", null);
   }
 
   private void chooseArchive() {
@@ -473,8 +473,7 @@ final class AssetsStep implements WizardStep {
       finishChoice();
     } else {
       problem.setText(StartProblems.describe(outcome));
-      StartProblems.showDetails(
-          problemDetails, "startAssetsDetails", StartProblems.details(outcome));
+      DetailSlot.show(problemDetails, "startAssetsDetails", StartProblems.details(outcome));
       refreshCommand();
       showChoice();
     }

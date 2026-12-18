@@ -42,7 +42,7 @@ final class DimensionStep implements WizardStep {
   private final JTextArea summary = WizardStep.text("startInfoSummary", "text-secondary");
   private final JTextArea problem = WizardStep.text("startInfoProblem", "danger-text");
   private final JTextArea tooOld = WizardStep.text("startTooOld", "warning-text");
-  private final JPanel problemDetails = StartProblems.detailSlot();
+  private final JPanel problemDetails = DetailSlot.create();
   private final DefaultListModel<ServerInfo.Dimension> dimensions = new DefaultListModel<>();
   private final JList<ServerInfo.Dimension> list = new JList<>(dimensions);
   private ServerRead shown;
@@ -159,7 +159,7 @@ final class DimensionStep implements WizardStep {
     if (reviewed == null) return;
     problem.setText("");
     tooOld.setText("");
-    StartProblems.showDetails(problemDetails, "startInfoDetails", null);
+    DetailSlot.show(problemDetails, "startInfoDetails", null);
     summary.setText("");
     check(reviewed, () -> runInfo(reviewed));
   }
@@ -220,7 +220,7 @@ final class DimensionStep implements WizardStep {
     clearDimensions();
     tooOld.setText("");
     problem.setText(reason.message() + " Review the server again to continue.");
-    StartProblems.showDetails(problemDetails, "startInfoDetails", null);
+    DetailSlot.show(problemDetails, "startInfoDetails", null);
     refresh();
     journey.changed.run();
   }
@@ -266,7 +266,7 @@ final class DimensionStep implements WizardStep {
       dimensions.clear();
       problem.setText(StartProblems.describe(outcome));
     }
-    StartProblems.showDetails(problemDetails, "startInfoDetails", StartProblems.details(outcome));
+    DetailSlot.show(problemDetails, "startInfoDetails", StartProblems.details(outcome));
     refresh();
     journey.changed.run();
   }

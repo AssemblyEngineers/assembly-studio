@@ -109,7 +109,7 @@ final class ServerConfigurationPanel extends DialogScaffold {
   private final Prose pathHint;
   private final Prose details = Prose.mono("", "text-primary");
   private final Prose status = Prose.of("", "text-primary");
-  private final JPanel loadDetails = StartProblems.detailSlot();
+  private final JPanel loadDetails = DetailSlot.create();
   private final Prose saved = Prose.of("", "text-secondary");
   private final JButton browse = Buttons.secondary("Choose file…");
   private final JButton load = Buttons.secondary("Load");
@@ -716,13 +716,13 @@ final class ServerConfigurationPanel extends DialogScaffold {
             : "";
     status.setText(reason.isEmpty() ? headline : headline + " " + reason);
     load.setText("Retry");
-    StartProblems.showDetails(loadDetails, "serverConfigurationReadDetails", failure.toString());
+    DetailSlot.show(loadDetails, "serverConfigurationReadDetails", failure.toString());
     fit();
   }
 
   private void clearLoadProblem() {
     load.setText("Load");
-    StartProblems.showDetails(loadDetails, "serverConfigurationReadDetails", null);
+    DetailSlot.show(loadDetails, "serverConfigurationReadDetails", null);
   }
 
   // The selected row may be older than the file just read; the form edits what is on disk.
