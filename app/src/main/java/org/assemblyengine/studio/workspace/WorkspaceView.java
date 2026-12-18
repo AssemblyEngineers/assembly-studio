@@ -167,8 +167,7 @@ import org.assemblyengine.studio.workspace.plan.CommandTargetCapture;
 import org.assemblyengine.studio.workspace.plan.ConfirmedPlan;
 import org.assemblyengine.studio.workspace.plan.FinishedPlans;
 import org.assemblyengine.studio.workspace.plan.FormSlots;
-import org.assemblyengine.studio.workspace.plan.FormatCheckPanel;
-import org.assemblyengine.studio.workspace.plan.FormatRewritePanel;
+import org.assemblyengine.studio.workspace.plan.FormatCommands;
 import org.assemblyengine.studio.workspace.plan.KnownPlans;
 import org.assemblyengine.studio.workspace.plan.LocalCommandForms;
 import org.assemblyengine.studio.workspace.plan.PlanBrowser;
@@ -378,10 +377,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final CommandWindows commandWindows = new CommandWindows();
   private final CommandWindows.Slot<JDialog> serversDialog =
       commandWindows.dialog(dialog -> ((ServerConfigurationPanel) dialog.getContentPane()).close());
-  private final CommandWindows.Slot<JDialog> formatCheckDialog =
-      commandWindows.dialog(dialog -> ((FormatCheckPanel) dialog.getContentPane()).close());
-  private final CommandWindows.Slot<JDialog> formatRewriteDialog =
-      commandWindows.dialog(dialog -> ((FormatRewritePanel) dialog.getContentPane()).close());
   private final CommandWindows.Slot<JDialog> standalonePlanDialog =
       commandWindows.dialog(dialog -> ((PlanBrowser) dialog.getContentPane()).close());
 
@@ -646,7 +641,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// The owners of the commands that edit the design as a whole. Only the window holds them
   /// together.
-  private record Editing(DesignReplay replay, ElementRenameWorkflow rename) {}
+  private record Editing(
+      DesignReplay replay, ElementRenameWorkflow rename, FormatCommands format) {}
 
   private Editing createEditing(Consumer<DialogScaffold> renameDialog) {
     var replay =
@@ -655,7 +651,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var rename =
         new ElementRenameWorkflow(
             site, selection, editor, proposals, this::agentWriting, operations, renameDialog);
-    return new Editing(replay, rename);
+    var format =
+        new FormatCommands(
+            this,
+            site.root(),
+            site.isDemo(),
+            localCommandRuns,
+            formatSession,
+            engines,
+            operations,
+            this::attachCommandActions);
+    return new Editing(replay, rename, format);
   }
 
   /// Built after the drawing tools and the Inspector, which it connects.
@@ -3534,35 +3540,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 .rename()
                 .open(this, () -> elementNavigationReason() == null, this::showElementNavigator),
         editing.rename()::unavailableReason);
-    commands.bind(
-        "edit.check-format",
-        this::checkFormatting,
-        () ->
-            site.isDemo()
-                ? "Formatting checks require a local site. Recorded demo files are not checked."
-                : null);
-    commands.bind(
-        "edit.format",
-        this::rewriteFormatting,
-        () -> {
-          if (site.isDemo())
-            return "Formatting requires a local site. Recorded demo files are not rewritten.";
-          return operations.formatLocked()
-              ? "Wait for formatting and reloading design files to finish."
-              : null;
-        });
-  }
-
-  private void checkFormatting() {
-    formatCheckDialog.show(
-        () -> FormatCheckPanel.show(this, site.root(), localCommandRuns, engines),
-        this::attachCommandActions);
-  }
-
-  private void rewriteFormatting() {
-    formatRewriteDialog.show(
-        () -> FormatRewritePanel.show(this, site.root(), localCommandRuns, formatSession, engines),
-        this::attachCommandActions);
+    editing.format().bind(commands);
   }
 
   private void attachCommandActions(JDialog dialog) {
@@ -4058,6 +4036,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void closeCommandDialogs() {
     if (forms != null) forms.close();
+    if (editing != null) editing.format().close();
     commandWindows.close();
     if (plans != null) plans.comparison().close();
   }
