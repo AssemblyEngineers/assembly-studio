@@ -8,10 +8,7 @@ import java.awt.Rectangle;
 import java.awt.Toolkit;
 import java.awt.Window;
 import java.awt.datatransfer.StringSelection;
-import java.awt.event.ActionEvent;
 import java.awt.event.HierarchyEvent;
-import java.awt.event.KeyEvent;
-import java.beans.PropertyChangeListener;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -35,13 +32,11 @@ import java.util.function.IntConsumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
-import javax.swing.AbstractAction;
 import javax.swing.BoxLayout;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
-import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -235,6 +230,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final SiteTree tree;
   private final AllFindings findings;
   private final FindingFixPresenter findingFixes;
+  private final WorkFocus workFocus;
   private final InlineFindings inline;
   private final FindingNavigation findingNavigation;
   private final ConflictPreview conflicts;
@@ -489,7 +485,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       handles = createDesignHandles();
       tools = bindDrawingFiles(createDrawingTools());
       shapeDrawing = createShapeDrawing();
-      connectDrawingAndInspector();
       messages = createDesignMessages();
       inline = new InlineFindings(editor, lsp, findings, messages, this::run, this::openFinding);
       selectionReveal = connectInspectorMessagesAndSelection();
@@ -499,6 +494,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       dock = createDock();
       findingNavigation = createFindingNavigation();
       findingFixes = createFindingFixes();
+      workFocus = new WorkFocus(panes, dock, findingFixes::focusChanged);
       workspaceLayout = createWorkspaceLayout();
       previewCommands = new PreviewCommands(view3d, dock, memory);
       drawingCommands = new DrawingCommands(tools, shapes, shapeDrawing);
@@ -571,8 +567,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return new Editing(replay, rename);
   }
 
+  /// Built after the drawing tools and the Inspector, which it connects.
   private HostShapeDrawing createShapeDrawing() {
-    return new HostShapeDrawing(tools, shapes, inspector, this::shapeEditRefusal, this::levelReach);
+    var drawing =
+        new HostShapeDrawing(tools, shapes, inspector, this::shapeEditRefusal, this::levelReach);
+    connectDrawingAndInspector(drawing);
+    return drawing;
   }
 
   private WorkspacePresentation createPresentation(SiteMemory.Prepared prepared) {
@@ -1404,8 +1404,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return tools;
   }
 
-  private void connectDrawingAndInspector() {
-    inspector.configureShapes(shapes, shapeDrawing);
+  private void connectDrawingAndInspector(HostShapeDrawing drawing) {
+    inspector.configureShapes(shapes, drawing);
     inspector.onPickReference((picked, cancelled) -> {
       var names =
           lsp.elements().stream()
@@ -1559,7 +1559,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void connectDock() {
-    returnFromDrawerOnEscape(panes);
+    workFocus.install();
     connectAgentStatus();
     bindWindowActions();
   }
@@ -4111,42 +4111,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     notifyCommandAvailability();
   }
 
-  /// The work surface, editor or preview, that last had the keys, for Escape in the drawer.
-  private String lastWork = "editor";
-
-  private final PropertyChangeListener noteWorkFocus = event -> noteWorkFocus(event.getNewValue());
-
-  private void noteWorkFocus(Object focus) {
-    if (!(focus instanceof Component owner)) return;
-    findingFixes.focusChanged(owner);
-    for (var id : List.of("editor", "view3d")) {
-      var spec = panes.find(id);
-      if (spec != null && SwingUtilities.isDescendingFrom(owner, spec.component())) lastWork = id;
-    }
-  }
-
-  /// A control in the drawer can handle Escape first, for example to clear its filter. Otherwise
-  /// focus returns to the last editor or preview pane, with the editor as a fallback. The drawer
-  /// stays open.
-  private void returnFromDrawerOnEscape(PaneRegistry registry) {
-    KeyboardFocusManager.getCurrentKeyboardFocusManager()
-        .addPropertyChangeListener("permanentFocusOwner", noteWorkFocus);
-    for (var spec : registry.drawerEntries()) {
-      var pane = spec.component();
-      pane.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
-          .put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "studio.returnToWork");
-      pane.getActionMap()
-          .put(
-              "studio.returnToWork",
-              new AbstractAction() {
-                @Override
-                public void actionPerformed(ActionEvent e) {
-                  if (!disposed) dock.focusPane(dock.isOpen(lastWork) ? lastWork : "editor");
-                }
-              });
-    }
-  }
-
   public void dispose() {
     if (disposed) return;
     disposed = true;
@@ -4183,9 +4147,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             built(designFileWorkflow, () -> designFileWorkflow.close()),
             built(closing, () -> closing.close()),
             built(documents, () -> documents.close()),
-            () ->
-                KeyboardFocusManager.getCurrentKeyboardFocusManager()
-                    .removePropertyChangeListener("permanentFocusOwner", noteWorkFocus),
+            built(workFocus, () -> workFocus.close()),
             built(workspaceLayout, () -> workspaceLayout.finishResize()),
             built(engines, () -> engines.cancelDiscovery()),
             built(serverStatus, () -> serverStatus.close()),
