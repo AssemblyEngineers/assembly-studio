@@ -271,7 +271,9 @@ final class BlockMoveTransaction {
       return;
     }
     addition = (WorkspaceEditApplier.Applied) outcome;
-    if (addition != null) owners.disk().written(addition.diskWrites());
+    // The block is in both files until the source changes, a design that never existed: the
+    // engine hears of this half with the second, or when the move stops partway.
+    if (addition != null) owners.disk().writtenNotYetReported(addition.diskWrites());
     var target = buffers.unlock(to());
     host.setBusy(false);
     if (target == null || !target.needsSave) {
@@ -344,8 +346,9 @@ final class BlockMoveTransaction {
       return;
     }
     var removed = (WorkspaceEditApplier.Applied) removal.edit();
-    owners.disk().written(removed.diskWrites());
     var edit = addition == null ? removed : addition.followedBy(removed);
+    owners.disk().writtenNotYetReported(removed.diskWrites());
+    owners.disk().reportToEngine(edit.diskWrites());
     DesignHistory.Step step;
     List<MoveBuffer> saves;
     try {
@@ -378,6 +381,8 @@ final class BlockMoveTransaction {
   ///
   /// @param copySaved whether the destination on disk got the copy
   private void stop(boolean copySaved, String message) {
+    // The move ends with the copy wherever the first half left it, which is now the design.
+    if (addition != null) owners.disk().reportToEngine(addition.diskWrites());
     DesignHistory.Step step = null;
     try {
       if (addition != null) step = owners.editing().remember(title(), addition);

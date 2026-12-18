@@ -475,6 +475,9 @@ public final class LiveLanguageServer implements LanguageServer {
     var previous = transport;
     if (previous != null) previous.retire(initialized, ConnectionEnding.REPLACED);
     siteWatch.release();
+    // The next connection reads every file afresh, so no earlier write is an echo for it. A
+    // session's connect builds a new server, which starts here too.
+    written.clear();
     process = null;
     state = State.RELOADING;
     initialized = false;

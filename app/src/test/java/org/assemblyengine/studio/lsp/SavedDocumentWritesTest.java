@@ -25,7 +25,7 @@ class SavedDocumentWritesTest {
     try (var recording = writes.beginWrite(grade)) {
       if (document.trySave().isEmpty()) recording.saved(changed);
     }
-    assertFalse(writes.known(site, grade, false));
+    assertFalse(writes.isEcho(site, grade, false));
   }
 
   /// A file can change and change back between two polls, and another compile can read the middle
@@ -55,10 +55,10 @@ class SavedDocumentWritesTest {
       assertTrue(document.trySave().isEmpty());
       recording.saved(saved);
     }
-    assertTrue(writes.known(site, grade, false));
+    assertTrue(writes.isEcho(site, grade, false));
     Files.delete(grade);
     Files.writeString(grade, saved);
-    assertFalse(writes.known(site, grade, true));
-    assertFalse(writes.known(site, grade, false));
+    assertFalse(writes.isEcho(site, grade, true));
+    assertFalse(writes.isEcho(site, grade, false));
   }
 }

@@ -66,14 +66,17 @@ final class DiskActivity {
     diskChanged.accept(new SiteDiskChange.Written(paths));
   }
 
-  /// The editor wrote the named files and has yet to reload the open tabs that show them. Only the
-  /// workspace hears now; the writer calls [#reloaded] once the tabs hold the text.
-  void writtenBeforeReload(List<Path> paths) {
+  /// The editor wrote the named files as part of a change that is not whole yet: a restore whose
+  /// open tabs still have to reload, or the first half of a block move. Only the workspace hears
+  /// now; the writer calls [#reportToEngine] once the change is whole.
+  void writtenNotYetReported(List<Path> paths) {
     if (!paths.isEmpty()) diskChanged.accept(new SiteDiskChange.Written(paths));
   }
 
-  /// The open tabs now hold the text of files the editor wrote: tells the engine of them.
-  void reloaded(List<Path> paths) {
+  /// Tells the engine of files the editor wrote, once the open tabs hold their text and the change
+  /// is whole, so its check never sees a design that never existed. Leave out a save of an open
+  /// document, which the engine already heard of.
+  void reportToEngine(List<Path> paths) {
     if (!paths.isEmpty()) engine.filesWritten(paths);
   }
 

@@ -12,19 +12,26 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import org.assemblyengine.studio.contracts.SitePath;
 
-/// The version of each site file the Engine already knows, so that one disk version is reported to
-/// it once.
+/// The bytes Studio itself wrote to the site's design sources since the current Engine connection
+/// started, so the site watcher can drop its later report of them.
 ///
-/// Three writers record here: the disk worker that saves an open document (whose save reaches the
-/// Engine as `didSave`), Studio's report of the files it wrote itself, and the site watcher. Studio
-/// and the watcher both see a write Studio made, in either order: the watcher polls (about every
-/// ten seconds on macOS) and can also see a replacement as soon as the move succeeds, before the
-/// worker returns and before the editor publishes it. Whichever classifies a version first records
-/// it and reports it; the other finds it known and drops it.
+/// A record says only what Studio classified, never what the Engine knows: every compile reads the
+/// whole site from disk. Two writers record: the disk worker that saves an open document (whose
+/// save reaches the Engine as `didSave`), and Studio's report of the files it wrote itself, which
+/// always reaches the Engine. The watcher only consults the record, and a different version,
+/// including absence, ends it. The watcher never records what it saw: a file can change and change
+/// back between two polls while a compile reads the middle version, and such a record would drop
+/// the change back. A new connection starts with an empty record, since it reads the site afresh.
+///
+/// Studio and the watcher see a write of Studio's in either order. The watcher polls (about every
+/// ten seconds on macOS), but an immediate one, such as inotify, can see a replacement as soon as
+/// the move succeeds, before the worker returns and the editor publishes it. It then reports the
+/// write and Studio reports it again: one redundant report, accepted so that Studio's report always
+/// follows the open tabs.
 public final class SavedDocumentWrites {
   static final SavedDocumentWrites UNTRACKED = new SavedDocumentWrites();
 
-  /// The version of a file known to be absent. Compared by identity, never as a digest.
+  /// The record of a file Studio removed. Compared by identity, never as a digest.
   private static final byte[] ABSENT = new byte[0];
 
   private final ReentrantLock disk = new ReentrantLock();
@@ -69,31 +76,55 @@ public final class SavedDocumentWrites {
     saved.put(target, sha256().digest(text.getBytes(StandardCharsets.UTF_8)));
   }
 
-  /// Whether the Engine already knows the version now at `target`, absent when `deleted`. When it
-  /// does not, records that version as known: the caller reports it. A different disk version,
-  /// including absence, replaces the record, so a subsequent change back to earlier bytes still
-  /// reaches the Engine.
-  boolean known(Path site, Path target, boolean deleted) {
+  /// Records the design source Studio just wrote at `target`, a removal included, so the watcher
+  /// drops its report of the same bytes. Returns the record, for [#forget], or null when the file
+  /// is something else or cannot be read, which leaves no record. Reads the file under the disk
+  /// workers' lock, so call it only for design sources, never for a store or a jar.
+  byte[] recordWritten(Path site, Path target) {
     disk.lock();
     try {
-      byte[] now = deleted ? ABSENT : version(site, target);
-      byte[] expected = saved.get(target);
-      if (now != null && expected != null && same(expected, now)) return true;
+      byte[] now = version(site, target);
       if (now == null) saved.remove(target);
       else saved.put(target, now);
+      return now;
+    } finally {
+      disk.unlock();
+    }
+  }
+
+  /// Ends `record` of `target`, unless a later write replaced it.
+  void forget(Path target, byte[] record) {
+    saved.remove(target, record);
+  }
+
+  /// Ends every record. A connection that starts reads every file afresh, and a save still being
+  /// written records after this, which is right: its bytes are newer than the read.
+  void clear() {
+    saved.clear();
+  }
+
+  /// Whether the watcher's report of `target`, absent when `deleted`, is Studio's own write.
+  /// Consults the record only: a different version, including absence, ends it, so a subsequent
+  /// change back to the same bytes reaches the Engine.
+  boolean isEcho(Path site, Path target, boolean deleted) {
+    disk.lock();
+    try {
+      byte[] expected = saved.get(target);
+      if (expected == null) return false;
+      boolean same =
+          deleted
+              ? expected == ABSENT
+              : expected != ABSENT && MessageDigest.isEqual(expected, version(site, target));
+      if (same) return true;
+      saved.remove(target, expected);
       return false;
     } finally {
       disk.unlock();
     }
   }
 
-  private static boolean same(byte[] expected, byte[] now) {
-    if (expected == ABSENT || now == ABSENT) return expected == now;
-    return MessageDigest.isEqual(expected, now);
-  }
-
   /// The digest of the regular file at `target`, [#ABSENT] when nothing is there, or null when it
-  /// is something else or cannot be read, which no record matches.
+  /// is something else or cannot be read.
   private static byte[] version(Path site, Path target) {
     try {
       var seen = SitePath.observe(site, site.relativize(target));

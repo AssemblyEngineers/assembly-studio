@@ -6,7 +6,6 @@ import java.io.StringWriter;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
@@ -420,7 +419,8 @@ public final class EditorElementRename {
     rename.select().accept(direction.forward() ? edit.newName() : edit.oldName(), rename.file());
     // The open tabs now hold the written text, which Studio reported as their saves. The engine
     // hears of the closed design files here, as a source edit.
-    disk.reloaded(List.copyOf(written.documents().keySet()));
+    disk.reportToEngine(
+        written.documents().keySet().stream().filter(file -> files.tab(file) == null).toList());
     // Named data and annotations are outside the design file edit list, and moved, not written:
     // the engine reads the site again for them.
     lsp.watchedFilesChanged();

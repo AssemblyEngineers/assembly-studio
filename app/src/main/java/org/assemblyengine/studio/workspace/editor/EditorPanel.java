@@ -1843,7 +1843,7 @@ public final class EditorPanel extends ToolWindow
       TabRevisions approved,
       boolean keepHistory,
       Consumer<List<String>> done) {
-    if (!disposed) disk.writtenBeforeReload(files.diskWrites());
+    if (!disposed) disk.writtenNotYetReported(files.diskWrites());
     reconcileRestoredFiles(files, approved, keepHistory, done);
   }
 
@@ -1866,7 +1866,7 @@ public final class EditorPanel extends ToolWindow
         approved,
         keepHistory,
         failures -> {
-          if (!disposed) disk.reloaded(files.diskWrites());
+          if (!disposed) disk.reportToEngine(files.diskWrites());
           done.accept(failures);
         });
   }

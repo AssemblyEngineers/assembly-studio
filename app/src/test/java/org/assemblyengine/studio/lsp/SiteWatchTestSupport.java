@@ -15,15 +15,14 @@ public final class SiteWatchTestSupport {
   }
 
   /// Asks the watcher's write record to classify the current bytes at the canonical disk target, as
-  /// the watcher does: bytes it did not know are recorded as known from then on.
+  /// the watcher does: it only consults, and a different version ends the record.
   public static boolean isOwnWrite(SavedDocumentWrites writes, Path site, Path target) {
-    return writes.known(site, target, false);
+    return writes.isEcho(site, target, false);
   }
 
-  /// Asks the record, as the watcher does for a deletion event, whether `target`'s absence is
-  /// known.
+  /// Asks the record, as the watcher does for a deletion event, whether Studio removed `target`.
   public static boolean isOwnDeletion(SavedDocumentWrites writes, Path site, Path target) {
-    return writes.known(site, target, true);
+    return writes.isEcho(site, target, true);
   }
 
   /// Completes after the watcher sees this path. The result says whether it queued a notification.
