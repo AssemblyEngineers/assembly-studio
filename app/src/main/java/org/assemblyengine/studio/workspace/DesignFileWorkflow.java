@@ -21,6 +21,7 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.plan.SavedFileRefresh;
 import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.assemblyengine.studio.workspace.setup.ExampleDesign;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.SiteDiskChange;
 
 /// Creates and publishes a site's design files, including those made when moving a block. All
@@ -93,6 +94,12 @@ final class DesignFileWorkflow {
     creationDisplay =
         Objects.requireNonNullElse(
             prompts.newDesignFileDialog(), prompt -> prompt.showModal(parent, "New design file"));
+  }
+
+  /// Binds New design file and Add example design, which share one refusal.
+  void bind(CommandBindings commands) {
+    commands.bind(NewDesignFileDialog.ACTION, this::create, this::creationUnavailableReason);
+    commands.bind("file.add-example-design", this::addExample, this::creationUnavailableReason);
   }
 
   String creationUnavailableReason() {

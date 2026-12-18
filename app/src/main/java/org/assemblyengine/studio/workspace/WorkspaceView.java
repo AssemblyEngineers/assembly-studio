@@ -3493,14 +3493,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "file.remove-missing-site",
         "file.remove-missing-sites");
     commands.bind("file.refresh-site", this::refreshSiteFiles);
-    commands.bind(
-        NewDesignFileDialog.ACTION,
-        designFileWorkflow::create,
-        designFileWorkflow::creationUnavailableReason);
-    commands.bind(
-        "file.add-example-design",
-        designFileWorkflow::addExample,
-        designFileWorkflow::creationUnavailableReason);
+    designFileWorkflow.bind(commands);
     commands.delegate(
         tree::run, id -> tree.unavailableReason(), "file.open-design", "file.copy-relative-path");
     commands.bind("file.save", this::saveFocusedFile, () -> saveReason(text));
