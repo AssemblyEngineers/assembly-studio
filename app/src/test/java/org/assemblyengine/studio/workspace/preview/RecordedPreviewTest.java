@@ -81,8 +81,14 @@ class RecordedPreviewTest {
 
     /// Waits until the preview has been told `message`.
     void await(String message) throws Exception {
+      await(message, 0);
+    }
+
+    /// Waits until the preview has been told `message` at or after position `from`.
+    void await(String message, int from) throws Exception {
       long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-      while (told.stream().noneMatch(p -> p != null && message.equals(p.message()))) {
+      // The list's stream reads one snapshot, so the event thread can keep adding to it.
+      while (told.stream().skip(from).noneMatch(p -> p != null && message.equals(p.message()))) {
         assertTrue(System.nanoTime() < deadline, () -> "never told " + message + ": " + told);
         SwingUtilities.invokeAndWait(() -> {});
       }
@@ -105,9 +111,13 @@ class RecordedPreviewTest {
       assertNotNull(failed.retry());
       assertNull(failed.stop());
 
+      // The retried load fails on a loader thread, and its answer can reach the event thread
+      // before this thread reads the progress. Check what the retry itself said first.
+      int before = harness.told.size();
       SwingUtilities.invokeAndWait(failed.retry()::run);
       assertEquals(2, harness.opened.size());
-      assertEquals(LOADING, harness.last().message());
+      assertEquals(LOADING, harness.told.get(before).message());
+      harness.await(FAILED, before + 1);
     } finally {
       harness.close();
     }
