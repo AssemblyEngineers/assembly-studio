@@ -1,0 +1,190 @@
+package org.assemblyengine.studio.checkpoint;
+
+import java.io.IOException;
+import java.nio.file.DirectoryNotEmptyException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
+import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
+import org.assemblyengine.studio.contracts.SitePath;
+
+/// The only code in the store that changes the site's files, through its [FileWrites]. Each write
+/// or delete is checked against the version it was approved for at the moment it happens, so an
+/// outside save made after the check that planned the restore stops it as a [RestoreConflict]
+/// instead of being overwritten. Any other failure after a change is a [RestoreInterrupted].
+///
+/// Not locked: the store calls it only under its own lock, after the plan has been checked and the
+/// restore recorded.
+final class SiteRestore {
+  private final Path site;
+  private final Path folder;
+  private final FileWrites writes;
+
+  /// @param folder the store folder, whose checkpoint copies supply the restored bytes
+  SiteRestore(Path site, Path folder, FileWrites writes) {
+    this.site = site;
+    this.folder = folder;
+    this.writes = writes;
+  }
+
+  /// Applies `plan` from checkpoint `from`: creates folders, writes, deletes, then removes folders,
+  /// in that order, and forces the written folders before returning.
+  ///
+  /// On retry, a matching target permits a no-op. Only a mutation that returns successfully
+  /// supplies new confirmation evidence for the journal.
+  ///
+  /// @param approved the version each file path was approved against, or
+  ///   [CheckpointStore#MISSING_FILE]
+  /// @param backup the saved copy a conflict or interruption reports, or 0
+  /// @param resumed whether this finishes an earlier attempt, so targets already restored are kept
+  /// @return the steps this call carried out
+  /// @throws RestoreConflict if a target changed from its approved version
+  /// @throws RestoreInterrupted if another failure came after at least one change
+  Restoration apply(
+      Checkpoint from, Restoration plan, Map<String, String> approved, long backup, boolean resumed)
+      throws IOException {
+    var written = new ArrayList<String>();
+    var deleted = new ArrayList<String>();
+    var created = new ArrayList<String>();
+    var removed = new ArrayList<String>();
+    var folders = new LinkedHashSet<Path>();
+    try {
+      for (var path : plan.createFolders()) {
+        checkFolderTarget(path);
+        Files.createDirectories(site.resolve(path));
+        created.add(path);
+      }
+      for (var path : plan.written()) {
+        if (put(from, path, approved.get(path), resumed)) written.add(path);
+        folders.add(site.resolve(path).getParent());
+      }
+      for (var path : plan.deleted()) {
+        if (delete(from, path, approved.get(path), resumed)) deleted.add(path);
+      }
+      for (var path : plan.removeFolders()) {
+        if (checkFolderTarget(path)) removeFolder(path);
+        removed.add(path);
+      }
+      // Before the journal that records this restore is cleared, so the restore is redone after
+      // a power cut that lost a rename.
+      writes.forceFolders(folders);
+    } catch (IOException failure) {
+      var completed = new Restoration(written, deleted, created, removed);
+      if (failure instanceof TargetChanged conflict)
+        throw new RestoreConflict(conflict.path(), from, completed, backup, conflict);
+      if (completed.empty()) throw failure;
+      throw new RestoreInterrupted(from, completed, backup, failure);
+    }
+    removeTemporaries(from, folders);
+    return new Restoration(written, deleted, created, removed);
+  }
+
+  /// Checks that the file at `path` is still the `approved` version and can be written.
+  ///
+  /// @throws TargetChanged if it is not
+  void requireApproved(String path, String approved) throws TargetChanged {
+    try {
+      SitePath.requireWritable(site, Path.of(path));
+      if (present(path).equals(approved)) return;
+    } catch (IOException changed) {
+      throw new TargetChanged(path, changed);
+    }
+    throw new TargetChanged(path, null);
+  }
+
+  /// The version of the site file at `path` now: its digest, or [CheckpointStore#MISSING_FILE].
+  String present(String path) throws IOException {
+    var file = SiteFiles.inside(site, path);
+    return SiteFiles.regularFile(site, file)
+        ? SiteFiles.digest(site, Path.of(path))
+        : CheckpointStore.MISSING_FILE;
+  }
+
+  private boolean put(Checkpoint from, String path, String approved, boolean resumed)
+      throws IOException {
+    if (resumed
+        && from.digests().getOrDefault(path, CheckpointStore.MISSING_FILE).equals(approved)) {
+      requireApproved(path, approved);
+      return false;
+    }
+    // Staging also uses the target's parent. Check its path before creating anything there.
+    try {
+      SitePath.requireWritable(site, Path.of(path));
+      SiteFiles.regularFile(site, site.resolve(path));
+    } catch (IOException changed) {
+      throw new TargetChanged(path, changed);
+    }
+    var copy = from.stored(path);
+    writes.put(
+        SiteFiles.required(folder, folder.relativize(copy)),
+        site.resolve(path),
+        () -> requireApproved(path, approved));
+    return true;
+  }
+
+  private boolean delete(Checkpoint from, String path, String approved, boolean resumed)
+      throws IOException {
+    var target = site.resolve(path);
+    boolean mutate = !resumed || !CheckpointStore.MISSING_FILE.equals(approved);
+    if (mutate) writes.delete(target, () -> requireApproved(path, approved));
+    else requireApproved(path, approved);
+    var store = SiteFiles.coveringStore(from.storePaths(), path);
+    if (!SiteFiles.solveDirectory(SiteFiles.relative(site, target.getParent())))
+      prune(target.getParent(), site.resolve(store == null ? "data" : store));
+    return mutate;
+  }
+
+  private boolean checkFolderTarget(String path) throws TargetChanged {
+    try {
+      SitePath.requireWritable(site, Path.of(path));
+      return SiteFiles.directoryExists(site, path);
+    } catch (IOException changed) {
+      throw new TargetChanged(path, changed);
+    }
+  }
+
+  private void removeFolder(String path) throws IOException {
+    try {
+      Files.deleteIfExists(site.resolve(path));
+    } catch (DirectoryNotEmptyException changed) {
+      throw new TargetChanged(path, changed);
+    }
+  }
+
+  /// Removes folders left empty, without removing the site, `data`, or a declared store root.
+  private void prune(Path from, Path boundary) {
+    for (var at = from; !at.equals(site) && !at.equals(boundary); at = at.getParent()) {
+      try {
+        if (SiteFiles.directoryExists(site, SiteFiles.relative(site, at))) Files.delete(at);
+      } catch (NoSuchFileException gone) {
+        // Already removed, so the next one up may be empty too.
+      } catch (DirectoryNotEmptyException full) {
+        return;
+      } catch (IOException unremovable) {
+        // A leftover empty folder is harmless; the restore is done without it.
+        return;
+      }
+    }
+  }
+
+  /// A crash can leave the temporary file of an atomic write beside its target.
+  private void removeTemporaries(Checkpoint from, Set<Path> folders) {
+    for (var directory : folders) {
+      try (Stream<Path> children = Files.list(directory)) {
+        for (var child : children.toList()) {
+          var name = child.getFileName().toString();
+          if (name.startsWith(FileWrites.TEMPORARY_PREFIX)
+              && name.endsWith(".tmp")
+              && !from.contains(SiteFiles.relative(site, child))) Files.deleteIfExists(child);
+        }
+      } catch (IOException unreadable) {
+        // The folder is gone or unreadable, and so holds nothing to clean.
+      }
+    }
+  }
+}

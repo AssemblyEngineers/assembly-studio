@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
+import org.assemblyengine.studio.checkpoint.CheckpointTestHooks;
 import org.assemblyengine.studio.checkpoint.FileWrites;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -263,9 +264,7 @@ class CheckpointReviewIoTest {
     var storeField = Proposal.class.getDeclaredField("store");
     storeField.setAccessible(true);
     var store = (CheckpointStore) storeField.get(onEdt(proposals(view.proposals())::proposal));
-    var writes = CheckpointStore.class.getDeclaredField("writes");
-    writes.setAccessible(true);
-    writes.set(
+    CheckpointTestHooks.replaceWrites(
         store,
         new FileWrites() {
           @Override

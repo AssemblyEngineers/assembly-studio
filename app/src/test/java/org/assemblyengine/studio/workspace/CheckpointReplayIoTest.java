@@ -27,6 +27,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
+import org.assemblyengine.studio.checkpoint.CheckpointTestHooks;
 import org.assemblyengine.studio.checkpoint.FileWrites;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -558,9 +559,7 @@ class CheckpointReplayIoTest {
   private void failOneCheckedPut(Path file) throws Exception {
     var targetToFail = site.resolve(file);
     var armed = new AtomicBoolean(true);
-    var writes = CheckpointStore.class.getDeclaredField("writes");
-    writes.setAccessible(true);
-    writes.set(
+    CheckpointTestHooks.replaceWrites(
         store,
         new FileWrites() {
           @Override

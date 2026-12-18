@@ -50,6 +50,7 @@ import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
+import org.assemblyengine.studio.checkpoint.CheckpointTestHooks;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.checkpoint.FileWrites;
 import org.assemblyengine.studio.cli.MutationRuns;
@@ -2812,9 +2813,7 @@ class ProposalWorkspaceTest {
   }
 
   private void stopCheckpointAt(String file, String outside) throws Exception {
-    var writes = CheckpointStore.class.getDeclaredField("writes");
-    writes.setAccessible(true);
-    writes.set(
+    CheckpointTestHooks.replaceWrites(
         checkpointStore(),
         new FileWrites() {
           @Override
