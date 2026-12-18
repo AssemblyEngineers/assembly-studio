@@ -86,7 +86,10 @@ public final class DialogFocus {
       if (!target.isShowing() || !target.isEnabled() || (owner != null && !owner.isFocused()))
         return;
       var current = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-      if (unclaimed.test(current)) target.requestFocusInWindow();
+      // Focus already back on the target needs no request. Asking again would also override a
+      // request made since, such as a pane that takes focus when the dialog's work finishes,
+      // which reaches the focus owner only in a later event.
+      if (current != target && unclaimed.test(current)) target.requestFocusInWindow();
     });
   }
 
