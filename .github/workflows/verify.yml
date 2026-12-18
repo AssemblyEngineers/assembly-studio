@@ -29,6 +29,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          # Without a cache every run downloads the build plugins, so a rate limit fails the job.
+          cache: gradle
       - name: Verify native paths without Engine or terrain
         shell: pwsh
         run: |
