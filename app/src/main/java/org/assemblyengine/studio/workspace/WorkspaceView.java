@@ -35,7 +35,6 @@ import javax.swing.BoxLayout;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JPanel;
-import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -89,7 +88,6 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.ui.FocusReturn;
-import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.StudioPanel;
@@ -3575,8 +3573,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this::findingNavigationReason);
     commands.bind("go.file", () -> filePicker().show(this));
     commands.bind("go.element", this::showElementNavigator, this::elementNavigationReason);
-    commands.bind(
-        "go.line", this::goToLine, () -> editor.canGoToLine() ? null : "Open a file first.");
+    var lines = new GoToLineDialog(editor, this);
+    commands.bind("go.line", lines::show, () -> editor.canGoToLine() ? null : "Open a file first.");
   }
 
   private String findingNavigationReason() {
@@ -4192,44 +4190,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   void fileDiscoveryForTest(Supplier<List<Path>> discovery, Runnable finished) {
     files.discoverWith(discovery, finished);
-  }
-
-  private String lastGoToLine = "";
-
-  /// Asks for a line or line:column and keeps invalid input available to correct.
-  private void goToLine() {
-    var target = editor.currentFile();
-    var field = new JTextField(lastGoToLine);
-    field.setName("messageInput");
-    field.selectAll();
-    var form = FormLayout.form().field("Line or line:column", field, "For example: 12 or 12:4.");
-    var dialog =
-        new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
-            .heading("Which line in " + target + "?")
-            .body(form)
-            .closeLabel("Cancel")
-            .initialFocus(field);
-    var go = dialog.primary("Go to line");
-    go.setActionCommand("go.line");
-    go.addActionListener(event -> {
-      var problem =
-          target.equals(editor.currentFile())
-              ? editor.goToLine(field.getText())
-              : "The active design file changed.";
-      if (problem == null) {
-        lastGoToLine = field.getText().strip();
-        dialog.dismiss();
-        SwingUtilities.invokeLater(editor::focusText);
-      } else {
-        var hint = form.hintAt(0, 0);
-        hint.setText(problem);
-        StudioTheme.fg(hint, "danger-text");
-        field.getAccessibleContext().setAccessibleDescription(problem);
-        dialog.fit();
-        field.requestFocusInWindow();
-      }
-    });
-    dialog.showModal(this, "Go to line");
   }
 
   static DialogScaffold saveConflictChoice(Path path, IntConsumer choose) {
