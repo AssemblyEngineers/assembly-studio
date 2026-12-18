@@ -135,25 +135,17 @@ public final class ElementInspector extends ToolWindow {
   private Runnable unsubscribeShapes = () -> {};
   private Runnable addressChanged = () -> {};
   private ShapeId currentAddress;
-  private Consumer<JComponent> focusRequest;
-  private Span siteBounds;
   private ElementShapes shapes;
-  private ShapeDrawing drawing;
-  private Supplier<String> gripFocusReason;
-  private BiFunction<Consumer<String>, Runnable, Registration> pickReference;
   private MemberPresentation.Provider presentations = MemberPresentation::fallback;
   private MemberPresentation.Provider presentationOverride;
   private final ElementFormState formState = new ElementFormState();
-  private MemberForm elementForm;
-  private MemberForm retiredForm;
-  private MemberForm.CellControls cellControls;
+  private final ElementSettingsForm settingsForm;
   private final Prose settingHelp = Prose.small("", "text-secondary");
 
   private final ElementEdits elementEdits;
   private DesignMessage.Action memberLoadRecovery;
   private SiteSettingsPage siteSettings;
   private RecoveryNavigation navigation = RecoveryNavigation.NONE;
-  private MemberForm.ChoiceRepair choiceRepair;
 
   private final JTabbedPane tabs = Tabs.create();
   private final ExtensionSections sections = new ExtensionSections(slots);
@@ -250,8 +242,9 @@ public final class ElementInspector extends ToolWindow {
             var size = super.getPreferredSize();
             var insets = getInsets();
             int width = getWidth() - insets.left - insets.right;
-            if (!settingHelp.isVisible() || elementForm == null || width <= 0) return size;
-            var texts = elementForm.helpTexts();
+            var form = settingsForm.live();
+            if (!settingHelp.isVisible() || form == null || width <= 0) return size;
+            var texts = form.helpTexts();
             if (width != measuredWidth || !texts.equals(measuredTexts)) {
               measure.setFont(settingHelp.getFont());
               measure.setWidthHint(width);
@@ -274,7 +267,7 @@ public final class ElementInspector extends ToolWindow {
     settingHelp.setVisible(false);
     tabs.addChangeListener(e -> {
       if (siteTabSelected()) {
-        var previous = predecessorForm();
+        var previous = settingsForm.predecessor();
         if (previous != null) previous.cancelInheritedSettingFocus();
       }
       settingHelp.setText(" ");
@@ -299,12 +292,12 @@ public final class ElementInspector extends ToolWindow {
   /// Gives the forms of cells elements the desk's cell controls. Forms built before this call keep
   /// the controls they were built with.
   public void useCellControls(MemberForm.CellControls controls) {
-    cellControls = controls;
+    settingsForm.useCellControls(controls);
   }
 
   /// The cell controls the desk gave, or null before it did.
   public MemberForm.CellControls cellControls() {
-    return cellControls;
+    return settingsForm.cellControls();
   }
 
   public void trustState(BooleanSupplier trusted) {
@@ -317,8 +310,7 @@ public final class ElementInspector extends ToolWindow {
   }
 
   public void onPickReference(BiFunction<Consumer<String>, Runnable, Registration> picker) {
-    pickReference = picker;
-    if (elementForm != null) elementForm.onPickReference(picker);
+    settingsForm.onPickReference(picker);
     if (siteSettings != null) siteSettings.onPickReference(picker);
   }
 
@@ -406,7 +398,7 @@ public final class ElementInspector extends ToolWindow {
   public void configureShapes(ElementShapes shapes, ShapeDrawing drawing) {
     unsubscribeShapes.run();
     this.shapes = shapes;
-    this.drawing = drawing;
+    settingsForm.configureShapes(shapes, drawing);
     currentAddress = shapes.current().orElse(null);
     unsubscribeShapes =
         shapes.listen((model, source) -> {
@@ -420,17 +412,15 @@ public final class ElementInspector extends ToolWindow {
 
   /// Replaces how the form takes keyboard focus, for tests that run with no window.
   void focusRequest(Consumer<JComponent> request) {
-    focusRequest = request;
+    settingsForm.focusRequest(request);
   }
 
   public void configureGripFocus(Supplier<String> reason) {
-    gripFocusReason = reason;
-    if (elementForm != null) elementForm.onGripFocus(reason);
+    settingsForm.configureGripFocus(reason);
   }
 
   public void setSiteBounds(Span bounds) {
-    siteBounds = bounds;
-    if (elementForm != null) elementForm.setSiteBounds(bounds);
+    settingsForm.setSiteBounds(bounds);
   }
 
   public Optional<LevelSettings> levelSettings(String component, String element) {
@@ -518,8 +508,7 @@ public final class ElementInspector extends ToolWindow {
   }
 
   void choiceRepair(MemberForm.ChoiceRepair repair) {
-    choiceRepair = repair;
-    if (elementForm != null) elementForm.choiceRepair(repair);
+    settingsForm.choiceRepair(repair);
   }
 
   void reportChoiceRepair(String setting, String word) {
@@ -529,16 +518,16 @@ public final class ElementInspector extends ToolWindow {
 
   public boolean revealAddress(ShapeId address) {
     showElementTab();
-    return elementForm != null && elementForm.revealAddress(address);
+    return settingsForm.revealAddress(address);
   }
 
   boolean runAddressAction(ShapeId address, String id) {
     showElementTab();
-    return elementForm != null && elementForm.runAddressAction(address, id);
+    return settingsForm.runAddressAction(address, id);
   }
 
   public void refreshDrawingAvailability() {
-    if (elementForm != null) elementForm.refreshDrawingAvailability();
+    settingsForm.refreshDrawingAvailability();
   }
 
   public void onLevelSettingsChanged(Runnable listener) {
@@ -559,9 +548,9 @@ public final class ElementInspector extends ToolWindow {
   private void revealPendingShape() {
     var pendingShape = formState.pendingShape();
     if (pendingShape == null
-        || elementForm == null
+        || settingsForm.live() == null
         || !currentDeclaration()
-        || !elementForm.revealShape(pendingShape)) return;
+        || !settingsForm.revealShape(pendingShape)) return;
     formState.pendingShape(null);
     showElementTab();
   }
@@ -597,7 +586,7 @@ public final class ElementInspector extends ToolWindow {
   }
 
   private MemberForm activeForm() {
-    return siteTabSelected() ? siteSettings.activeForm() : elementForm;
+    return siteTabSelected() ? siteSettings.activeForm() : settingsForm.live();
   }
 
   private boolean siteTabSelected() {
@@ -667,6 +656,7 @@ public final class ElementInspector extends ToolWindow {
     facts = new ElementFacts(lsp, view);
     elementEdits = new ElementEdits(edits, formState, lsp, access, place());
     reads = new MemberReads(lsp, this::current, replies());
+    settingsForm = new ElementSettingsForm(lsp, memberArea, facts, slots, formParts());
     buildElementHeader();
 
     emptyPage.setOpaque(false);
@@ -819,7 +809,7 @@ public final class ElementInspector extends ToolWindow {
     reads.close();
     formState.invalidateRead();
     elementEdits.close();
-    if (elementForm != null) elementForm.dispose();
+    settingsForm.dispose();
     if (siteSettings != null) siteSettings.dispose();
     unsubscribeShapes.run();
     unsubscribeTheme.run();
@@ -1017,11 +1007,7 @@ public final class ElementInspector extends ToolWindow {
     // A recompile may briefly leave the selected element without members. Retire its controls,
     // but keep their disclosure state until we know which declaration replaces them.
     formState.retireForm();
-    var previous = elementForm;
-    elementForm = null;
-    if (!retain) retiredForm = null;
-    else if (previous != null) retiredForm = previous;
-    if (previous != null) previous.dispose();
+    settingsForm.retire(retain);
     clearMembers();
     // The strip belongs to a loaded form. A placeholder here would push the settings down and back
     // while the next form loads, so a recompile keeps the strip and a new subject clears it.
@@ -1066,14 +1052,13 @@ public final class ElementInspector extends ToolWindow {
             formReadOnly(next),
             lsp.elements().stream().map(Element::name).toList(),
             presentationOverride);
-    boolean displays = elementForm != null && elementForm.displays(reply.members());
+    boolean displays = settingsForm.displays(reply.members());
     if (formState.repeatsAcceptedInput(read, binding, displays)) return;
     reads.cache(read, reply);
     memberLoadRecovery = null;
     presentations =
         presentationOverride == null ? MemberPresentation.from(reply) : presentationOverride;
-    var precedingShapes =
-        shapes != null && (elementForm != null || retiredForm != null) ? shapes.shapes() : null;
+    var precedingShapes = shapes != null && settingsForm.hasForm() ? shapes.shapes() : null;
     boolean changed = !next.equals(currentMembers());
     formState.publish(read, next);
     // The host updates geometry before the controls restore their address against it.
@@ -1081,8 +1066,8 @@ public final class ElementInspector extends ToolWindow {
     if (!current(read)) return;
     var change = formState.install(binding, displays);
     if (change != FormChange.KEEP) {
-      var previous = change == FormChange.RESTORE ? predecessorForm() : null;
-      replaceElementForm(formState.form(), outdated && !locked, previous);
+      var previous = change == FormChange.RESTORE ? settingsForm.predecessor() : null;
+      settingsForm.replace(formState.form(), outdated && !locked, previous, presentations, actions);
     }
     finishMembers(read, next, changed, precedingShapes);
   }
@@ -1095,39 +1080,30 @@ public final class ElementInspector extends ToolWindow {
         : null;
   }
 
-  private MemberForm predecessorForm() {
-    return elementForm == null ? retiredForm : elementForm;
-  }
+  /// What the Element tab's form reports to and reads.
+  private ElementSettingsForm.Parts formParts() {
+    return new ElementSettingsForm.Parts() {
+      @Override
+      public void setMember(
+          Form owner,
+          String member,
+          Optional<MemberValue> value,
+          BooleanSupplier inputCurrent,
+          Consumer<EditSaveProgress> progress,
+          Consumer<MemberForm.Submission> done) {
+        elementEdits.setMember(owner, member, value, inputCurrent, progress, done);
+      }
 
-  /// Gives the successor form its predecessor's state before disposing the old controls.
-  private void replaceElementForm(Form owner, boolean repairable, MemberForm previous) {
-    var binding = owner.binding();
-    var references =
-        new MemberForm.References(
-            binding.elements(),
-            DesignNames.references(lsp.elements()),
-            settingPictures(owner.kind()),
-            pickReference);
-    var form =
-        MemberForm.elementSettings(
-            binding.selected().members().members(),
-            references,
-            binding.readOnly(),
-            (member, value, inputCurrent, done) ->
-                setMember(owner, member, value, inputCurrent, done),
-            actions,
-            presentations,
-            shapes,
-            drawing,
-            focusRequest,
-            elementControls(binding.selected(), repairable),
-            previous);
-    observeForm(form);
-    if (elementForm != null) elementForm.dispose();
-    elementForm = form;
-    retiredForm = null;
-    facts.releaseActionSlot();
-    replace(memberArea, formContent(form));
+      @Override
+      public JButton blockingFindingAction(Retained retained) {
+        return ElementInspector.this.blockingFindingAction(retained);
+      }
+
+      @Override
+      public void observe(MemberForm form) {
+        observeForm(form);
+      }
+    };
   }
 
   /// Finds the extension pictures for the setting `member` of a `kind` element.
@@ -1136,31 +1112,13 @@ public final class ElementInspector extends ToolWindow {
     Optional<Function<String, Optional<Picture>>> find(String kind, String member);
   }
 
-  private SettingPictureSource pictures = (kind, member) -> Optional.empty();
-
   /// Reads extension pictures for element settings in the forms built from now on.
   public void elementPictures(SettingPictureSource source) {
-    pictures = Objects.requireNonNull(source);
-    var form = formState.form();
-    if (elementForm != null && form != null) elementForm.pictures(settingPictures(form.kind()));
-  }
-
-  private MemberForm.SettingPictures settingPictures(String kind) {
-    var source = pictures;
-    return kind == null ? MemberForm.SettingPictures.NONE : member -> source.find(kind, member);
-  }
-
-  private MemberForm.ElementControls elementControls(MemberSelection selected, boolean repairable) {
-    var reply = selected.members();
-    return new MemberForm.ElementControls(
-        "cells".equals(reply.element().kind()) ? cellControls : null,
-        repairable ? blockingFindingAction(reply.retained()) : null,
-        repairable ? choiceRepair : null,
-        siteBounds,
-        gripFocusReason,
-        facts::action,
-        slots::mountSelectionStrip,
-        selected::printUnavailable);
+    Objects.requireNonNull(source);
+    settingsForm.pictures(
+        kind ->
+            kind == null ? MemberForm.SettingPictures.NONE : member -> source.find(kind, member),
+        formState.form());
   }
 
   private void observeForm(MemberForm form) {
@@ -1190,7 +1148,7 @@ public final class ElementInspector extends ToolWindow {
     if (precedingShapes != null) revealSingleAddedShape(precedingShapes);
     revealPendingShape();
     var pendingSetting = formState.pendingSetting();
-    if (pendingSetting != null && elementForm.revealAddress(pendingSetting))
+    if (pendingSetting != null && settingsForm.revealAddress(pendingSetting))
       formState.pendingSetting(null);
     solveSource =
         new SolveSource(
@@ -1200,22 +1158,6 @@ public final class ElementInspector extends ToolWindow {
     // The selection's solve facts describe the selected element, which a held pane may not show.
     if (held.selectedIsShown()) selection.solved(selected.members().solved());
     if (changed) addressChanged.run();
-  }
-
-  private void setMember(
-      Form owner,
-      String member,
-      Optional<MemberValue> value,
-      BooleanSupplier inputCurrent,
-      Consumer<MemberForm.Submission> done) {
-    var inputForm = elementForm;
-    elementEdits.setMember(
-        owner,
-        member,
-        value,
-        inputCurrent,
-        progress -> inputForm.saveProgress(member, progress),
-        done);
   }
 
   private void recoverMemberSetting(ShapeId address) {
@@ -1279,14 +1221,6 @@ public final class ElementInspector extends ToolWindow {
 
   private boolean current(Read read) {
     return formState.owns(read) && editable(read.source());
-  }
-
-  private static JComponent formContent(JComponent form) {
-    var content = new StudioPanel(new BorderLayout());
-    content.setOpaque(false);
-    content.setBorder(Ui.pad(StudioTheme.px("space-4"), 0, 0, 0));
-    content.add(form, BorderLayout.CENTER);
-    return content;
   }
 
   private static JScrollPane scrollPage(InspectorPage page) {
