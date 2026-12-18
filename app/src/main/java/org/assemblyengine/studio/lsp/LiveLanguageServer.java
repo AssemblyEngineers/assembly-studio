@@ -3,10 +3,8 @@ package org.assemblyengine.studio.lsp;
 import static org.assemblyengine.studio.lsp.LspValues.integer;
 
 import java.io.BufferedInputStream;
-import java.io.BufferedReader;
 import java.io.EOFException;
 import java.io.IOException;
-import java.io.InputStreamReader;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -206,7 +204,7 @@ public final class LiveLanguageServer implements LanguageServer {
   private final AtomicLong ids = new AtomicLong();
   private final DocumentLifecycle documents = new DocumentLifecycle();
   private final SavedDocumentWrites written;
-  private final List<String> errors = new ArrayList<>();
+  private final EngineOutput output = new EngineOutput();
   private volatile Process process;
   private volatile SiteWatcher watcher;
   private volatile BiConsumer<List<Map<String, Object>>, List<Map<String, Object>>>
@@ -235,13 +233,6 @@ public final class LiveLanguageServer implements LanguageServer {
       var lines = output.get();
       if (lines.isEmpty()) return report;
       return report + "\n\nRecent engine output:\n" + String.join("\n", lines);
-    }
-  }
-
-  /// The stderr lines kept for the connection `epoch`, or none once another connection has begun.
-  private List<String> recentOutput(long epoch) {
-    synchronized (errors) {
-      return epoch == generation ? List.copyOf(errors) : List.of();
     }
   }
 
@@ -600,9 +591,7 @@ public final class LiveLanguageServer implements LanguageServer {
     slowStart = false;
     exit = null;
     namespaces = List.of();
-    synchronized (errors) {
-      errors.clear();
-    }
+    output.begin(next.epoch);
     StudioDiagnostics.record(
         "engine launching generation="
             + next.epoch
@@ -730,10 +719,7 @@ public final class LiveLanguageServer implements LanguageServer {
       finishTransport(target, ConnectionEnding.EXITED);
       releaseWatcher();
       process = null;
-      var details = new ArrayList<String>();
-      synchronized (errors) {
-        details.addAll(errors);
-      }
+      var details = new ArrayList<>(output.snapshot());
       if (failure != null) details.add(failure.toString());
       exit = new Exit(String.join(" ", argv), cwd.toString(), -1, List.copyOf(details));
       startupNotice = reason;
@@ -877,7 +863,7 @@ public final class LiveLanguageServer implements LanguageServer {
     long epoch = target.epoch;
     StudioDiagnostics.record("engine initialize generation=" + target.epoch + " pid=" + p.pid());
     Thread.ofVirtual().start(() -> read(p, target));
-    Thread.ofVirtual().start(() -> stderr(p, epoch));
+    Thread.ofVirtual().start(() -> output.read(p.getErrorStream(), epoch));
     Thread.ofVirtual().start(() -> watchSite(p, target));
     Thread.ofVirtual()
         .start(() -> {
@@ -958,9 +944,7 @@ public final class LiveLanguageServer implements LanguageServer {
       initialized = false;
       releaseWatcher();
       process = null;
-      synchronized (errors) {
-        exit = new Exit(String.join(" ", argv), cwd.toString(), status, List.copyOf(errors));
-      }
+      exit = new Exit(String.join(" ", argv), cwd.toString(), status, output.snapshot());
       state = State.STOPPED;
       if (!target.retiring && !closed && hadStarted) {
         if (mayRetry()) startNew();
@@ -1041,28 +1025,6 @@ public final class LiveLanguageServer implements LanguageServer {
         && !reportWatchedChanges(
             changes, changes.stream().anyMatch(this::designSourceEvent), epoch)) return;
     watchedBatchProcessed.accept(reported, changes);
-  }
-
-  private void stderr(Process p, long epoch) {
-    try (var in =
-        new BufferedReader(new InputStreamReader(p.getErrorStream(), StandardCharsets.UTF_8))) {
-      int c;
-      var line = new StringBuilder();
-      while ((c = in.read()) != -1) {
-        if (c == '\n') {
-          // A retired connection's lines are not recorded, but the pipe is read to its end so a
-          // process that writes while it shuts down is never held by a full pipe.
-          synchronized (errors) {
-            if (epoch == generation) {
-              if (errors.size() == 100) errors.removeFirst();
-              errors.add(line.toString());
-            }
-          }
-          line.setLength(0);
-        } else if (line.length() < 1024) line.append((char) c);
-      }
-    } catch (IOException ignored) {
-    }
   }
 
   private void read(Process p, Transport target) {
@@ -1254,7 +1216,7 @@ public final class LiveLanguageServer implements LanguageServer {
     // inputs, so it sets this notice again after a change of inputs cleared it. The notice then
     // stays until the next status clears it.
     compileNotice =
-        new Notice(stop.sentence(), details, stop.retry(), stop.word(), () -> recentOutput(epoch));
+        new Notice(stop.sentence(), details, stop.retry(), stop.word(), () -> output.lines(epoch));
   }
 
   private static List<String> serveNamespaces(Map<String, Object> capabilities) {
@@ -2194,10 +2156,7 @@ public final class LiveLanguageServer implements LanguageServer {
           Process p;
           synchronized (this) {
             if (target != transport || target.terminal || target.retiring) return;
-            synchronized (errors) {
-              if (errors.size() == 100) errors.removeFirst();
-              errors.add(message);
-            }
+            output.append(target.epoch, message);
             target.retiring = true;
             p = target.process;
           }
