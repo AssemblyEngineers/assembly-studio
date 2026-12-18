@@ -91,7 +91,8 @@ import org.assemblyengine.studio.workspace.site.ElementSelection;
 /// A proposal needs a local site and a folder for its checkpoints, which are the preferences', so a
 /// window without either reports why through [#unavailableReason]. Agent turns reserve their
 /// checkpoint through [#prepareAgentTurn] until [#finishAgentTurn] has inspected the disk.
-public final class ProposalController implements AutoCloseable, ReviewIntake, AgentReview {
+public final class ProposalController
+    implements AutoCloseable, ReviewIntake, AgentReview, StaleSolves {
   private static final System.Logger LOG = System.getLogger(ProposalController.class.getName());
   public static final String SAVE_CHECKPOINT = "checkpoint.save";
   public static final String REVIEW = "proposal.review";
@@ -1304,6 +1305,7 @@ public final class ProposalController implements AutoCloseable, ReviewIntake, Ag
   // ---- a review set ----
 
   /// Why Solve everything out of date cannot run now, or null when it can.
+  @Override
   public String solveOutOfDateReason(boolean engineReady) {
     if (site.isDemo()) return "Solving requires a local site. The demo changes no files.";
     if (!results.canRun(engineReady)) return "The engine is not ready.";
@@ -1322,6 +1324,7 @@ public final class ProposalController implements AutoCloseable, ReviewIntake, Ag
 
   /// Runs `ae solve --stale` and opens its review set. A set that can no longer be accepted is
   /// replaced; nothing is written until Accept.
+  @Override
   public void solveOutOfDate(Invocation invocation) {
     var why = solveOutOfDateReason(invocation != null);
     if (why != null) {
@@ -1332,11 +1335,13 @@ public final class ProposalController implements AutoCloseable, ReviewIntake, Ag
   }
 
   /// Whether a solve of everything out of date is running, which Cancel solve stops.
+  @Override
   public boolean staleSolveRunning() {
     return staleRun.running();
   }
 
   /// Stops a running solve of everything out of date, from Cancel solve.
+  @Override
   public void cancelStaleSolve() {
     staleRun.cancel();
   }

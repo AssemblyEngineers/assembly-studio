@@ -8,7 +8,7 @@ import org.assemblyengine.studio.cli.StaleSolve;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.extension.ElementSolveWorkflow;
-import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.assemblyengine.studio.workspace.review.StaleSolves;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
@@ -36,7 +36,7 @@ final class SolveCommands {
   private final SolveAvailability availability;
   private final Supplier<ExtensionWorkspace> extensions;
   private final WorkspaceEngine engines;
-  private final ProposalController proposals;
+  private final StaleSolves proposals;
   private final StatusBar status;
   private final Updates updates;
 
@@ -50,7 +50,7 @@ final class SolveCommands {
       SolveAvailability availability,
       Supplier<ExtensionWorkspace> extensions,
       WorkspaceEngine engines,
-      ProposalController proposals,
+      StaleSolves proposals,
       StatusBar status,
       Updates updates) {
     this.site = site;
