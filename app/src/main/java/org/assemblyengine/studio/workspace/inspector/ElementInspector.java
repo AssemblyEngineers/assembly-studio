@@ -13,14 +13,11 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
@@ -51,7 +48,6 @@ import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.serve.Member;
-import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Retained;
 import org.assemblyengine.studio.serve.Span;
@@ -176,9 +172,7 @@ public final class ElementInspector extends ToolWindow {
   private record SolveSource(String element, Optional<String> snapshot, long connection) {}
 
   private ReadState lastRead;
-  private ReadState cachedAt;
-  private final LinkedHashMap<WorkspaceClient.ElementTarget, WorkspaceClient.Members>
-      cachedMembers = new LinkedHashMap<>();
+  private final MemberReads reads;
 
   private ReadState readState() {
     return ReadState.capture(lsp, trusted.getAsBoolean());
@@ -217,28 +211,8 @@ public final class ElementInspector extends ToolWindow {
     }
   }
 
-  private static final String DEMO_CELLS_READ_ONLY =
-      "Read-only demo settings. Open a local site to edit.";
   private static final String DEMO_VALUE_UNAVAILABLE =
       "The demo has no recorded edit for this value. Open a local site to edit it.";
-
-  private record MemberPrints(Set<String> cannotSet, Set<String> cannotRemove) {
-    static final MemberPrints ALL = new MemberPrints(Set.of(), Set.of());
-
-    String unavailable(String member, boolean remove) {
-      return (remove ? cannotRemove : cannotSet).contains(member) ? DEMO_CELLS_READ_ONLY : null;
-    }
-
-    boolean readOnly(List<Member> members) {
-      return !members.isEmpty()
-          && members.stream()
-              .allMatch(member ->
-                  cannotSet.contains(member.name())
-                      && (member.required()
-                          || member.written().isEmpty()
-                          || cannotRemove.contains(member.name())));
-    }
-  }
 
   ElementInspector(
       LanguageServer lsp,
@@ -744,6 +718,26 @@ public final class ElementInspector extends ToolWindow {
               if (actions != null) actions.accept(id);
             });
     facts = new ElementFacts(lsp, view);
+    reads =
+        new MemberReads(
+            lsp,
+            this::current,
+            new MemberReads.Replies() {
+              @Override
+              public void loaded(Read read, WorkspaceClient.Members reply) {
+                installMembers(read, reply);
+              }
+
+              @Override
+              public void failed(Read read, DesignMessage problem) {
+                memberReadFailed(read, problem);
+              }
+
+              @Override
+              public void retry(Read read) {
+                retryMembers(read);
+              }
+            });
     buildElementHeader();
 
     emptyPage.setOpaque(false);
@@ -892,6 +886,7 @@ public final class ElementInspector extends ToolWindow {
   public void dispose() {
     if (disposed) return;
     disposed = true;
+    reads.close();
     formState.invalidateRead();
     edits.close();
     if (elementForm != null) elementForm.dispose();
@@ -929,10 +924,7 @@ public final class ElementInspector extends ToolWindow {
   private void show(String element, ReadState read, boolean force) {
     if (disposed) return;
     lastRead = read;
-    if (force || !read.equals(cachedAt)) {
-      cachedAt = read;
-      cachedMembers.clear();
-    }
+    reads.invalidate(read, force);
     formState.invalidateRead();
     boolean selectionChanged = formState.select(element, held.subjectFile());
     if (selectionChanged) {
@@ -1117,46 +1109,7 @@ public final class ElementInspector extends ToolWindow {
     }
     if (selectionChanged || memberArea.getComponentCount() == 0)
       replace(memberArea, Ui.small("Loading settings…", "text-secondary"));
-    var read = formState.beginRead(source);
-    var target = read.declaration().target();
-    var cached = cachedMembers.get(target);
-    var request =
-        cached == null
-            ? workspace.members(
-                target.path(), target.start(), read.source().snapshot().orElse(null))
-            : CompletableFuture.completedFuture(cached);
-    request.whenComplete(
-        (reply, failure) -> SwingUtilities.invokeLater(() -> deliverMembers(read, reply, failure)));
-  }
-
-  /// Checks freshness on the event thread before caching a reply or replacing a live form.
-  private void deliverMembers(Read read, WorkspaceClient.Members reply, Throwable failure) {
-    if (!current(read)) return;
-    if (failure != null) {
-      memberReadFailed(
-          read,
-          DesignMessage.loadProblem(
-              failure,
-              "Studio couldn’t load the settings for " + read.declaration().element().name() + ".",
-              () -> retryMembers(read)));
-      return;
-    }
-    if (!read.matches(reply)) {
-      memberReadFailed(
-          read,
-          new DesignMessage(
-              DesignMessage.Kind.PROBLEM,
-              "The engine returned settings for a different element or design.",
-              "",
-              new DesignMessage.Action(
-                  DesignMessage.RETRY_SETTINGS, "Retry", () -> retryMembers(read))));
-      return;
-    }
-    if (reply.retained().stale() && lsp.checkingDesign()) {
-      memberReadFailed(read, null);
-      return;
-    }
-    installMembers(read, reply);
+    reads.load(formState.beginRead(source), workspace);
   }
 
   private void memberReadFailed(Read read, DesignMessage problem) {
@@ -1168,17 +1121,13 @@ public final class ElementInspector extends ToolWindow {
     replace(memberArea, problem == null ? null : new DesignMessagePanel(problem));
   }
 
-  private void cacheMembers(Read read, WorkspaceClient.Members reply) {
-    if (read.source().snapshot().isEmpty() || reply.retained().stale()) return;
-    cachedMembers.put(read.declaration().target(), reply);
-    if (cachedMembers.size() > 32) cachedMembers.pollFirstEntry();
-  }
-
   private void installMembers(Read read, WorkspaceClient.Members reply) {
     var target = read.declaration().target();
     boolean locked = SettingsAccess.locked(target.path());
     boolean outdated = access.outdated(reply.retained());
-    var next = new MemberSelection(target, reply, locked || outdated, memberPrints(target, reply));
+    var next =
+        new MemberSelection(
+            target, reply, locked || outdated, MemberPrints.read(workspace, target, reply));
     var binding =
         new Binding(
             next,
@@ -1188,7 +1137,7 @@ public final class ElementInspector extends ToolWindow {
             presentationOverride);
     boolean displays = elementForm != null && elementForm.displays(reply.members());
     if (formState.repeatsAcceptedInput(read, binding, displays)) return;
-    cacheMembers(read, reply);
+    reads.cache(read, reply);
     memberLoadRecovery = null;
     presentations =
         presentationOverride == null ? MemberPresentation.from(reply) : presentationOverride;
@@ -1207,35 +1156,12 @@ public final class ElementInspector extends ToolWindow {
     finishMembers(read, next, changed, precedingShapes);
   }
 
-  private MemberPrints memberPrints(
-      WorkspaceClient.ElementTarget target, WorkspaceClient.Members reply) {
-    var cannotSet = new HashSet<String>();
-    var cannotRemove = new HashSet<String>();
-    var snapshot = reply.retained().snapshot();
-    for (var member : reply.members()) {
-      var name = member.name();
-      if (!canPrintSet(target, snapshot, member)) cannotSet.add(name);
-      if (!member.required() && !workspace.canPrint(PrintRequest.remove(target, name).at(snapshot)))
-        cannotRemove.add(name);
-    }
-    return new MemberPrints(Set.copyOf(cannotSet), Set.copyOf(cannotRemove));
-  }
-
-  private boolean canPrintSet(
-      WorkspaceClient.ElementTarget target, String snapshot, Member member) {
-    if (member.type() == MemberType.CHOICE)
-      return member.words().stream()
-          .anyMatch(word ->
-              workspace.canPrint(
-                  PrintRequest.set(target, member.name(), new MemberValue.TextValue(word))
-                      .at(snapshot)));
-    return workspace.canPrintSet(target, member.name(), snapshot);
-  }
-
   private String formReadOnly(MemberSelection selected) {
     var reason = access.readOnly(selected);
     if (reason != null) return reason;
-    return selected.prints().readOnly(selected.members().members()) ? DEMO_CELLS_READ_ONLY : null;
+    return selected.prints().readOnly(selected.members().members())
+        ? MemberPrints.DEMO_CELLS_READ_ONLY
+        : null;
   }
 
   private static PrintRequest memberRequest(
@@ -1439,7 +1365,7 @@ public final class ElementInspector extends ToolWindow {
 
   private void retryMembers(Read read) {
     if (!current(read)) return;
-    cachedMembers.clear();
+    reads.forget();
     memberLoadRecovery = null;
     replace(memberArea, Ui.small("Loading settings…", "text-secondary"));
     loadMembers(read.source(), false);
