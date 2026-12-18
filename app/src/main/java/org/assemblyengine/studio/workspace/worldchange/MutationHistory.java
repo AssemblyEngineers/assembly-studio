@@ -1,8 +1,13 @@
 package org.assemblyengine.studio.workspace.worldchange;
 
+import java.nio.file.Path;
+import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import javax.swing.DefaultComboBoxModel;
@@ -10,7 +15,10 @@ import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.ListCellRenderer;
+import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
 import org.assemblyengine.studio.cli.MutationEvidence;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.MutationRuns.Run;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Dates;
@@ -50,11 +58,39 @@ final class MutationHistory {
   private final Prose caption = Prose.small("", "text-secondary");
   private final Disclosure disclosure;
   private final Map<Run, Entry> entries = new IdentityHashMap<>();
+  private final MutationRuns runs;
+  private final Path site;
+  private final Loaded loaded;
+  // Runs whose completion already reloads the list, so a reload does not subscribe them twice.
+  private final Set<Run> observed = Collections.newSetFromMap(new IdentityHashMap<>());
   private long sequence;
   private boolean replacing;
   private boolean evicted;
+  private long generation;
+  private SwingWorker<List<Run>, Void> worker;
+  private boolean closed;
 
-  MutationHistory(Consumer<Run> selected, Consumer<Boolean> expanded, Runnable reload) {
+  /// What a history read found, given on the event thread.
+  interface Loaded {
+    /// @param all every run kept for the site, oldest first
+    /// @param preferred the run to select when it is listed, or null
+    void loaded(List<Run> all, Run preferred);
+
+    /// The site could not be resolved, or the list could not be shown.
+    void unreadable();
+  }
+
+  /// @param selected takes the run picked in the list
+  /// @param expanded takes whether the list of earlier runs is open
+  MutationHistory(
+      MutationRuns runs,
+      Path site,
+      Consumer<Run> selected,
+      Consumer<Boolean> expanded,
+      Loaded loaded) {
+    this.runs = Objects.requireNonNull(runs);
+    this.site = Objects.requireNonNull(site);
+    this.loaded = Objects.requireNonNull(loaded);
     picker.setName("mutationHistory");
     picker.getAccessibleContext().setAccessibleName("Earlier runs");
     picker.setRenderer(renderer());
@@ -64,11 +100,58 @@ final class MutationHistory {
       selected.accept((Run) picker.getSelectedItem());
     });
     refresh.setName("mutationRefreshHistory");
-    refresh.addActionListener(event -> reload.run());
+    refresh.addActionListener(event -> reload(null));
     caption.setName("mutationRunCaption");
     caption.setVisible(false);
     disclosure = new Disclosure("Earlier runs", "mutationEarlierRuns", picker, expanded);
     disclosure.setVisible(false);
+  }
+
+  /// Reads the site's runs on a worker and gives them to [Loaded]. Only the newest read answers,
+  /// and none answers after [#close()]. A run still going reloads the list once it finishes.
+  ///
+  /// @param preferred the run to select when the read lists it, or null
+  void reload(Run preferred) {
+    if (closed) return;
+    long ticket = ++generation;
+    if (worker != null) worker.cancel(true);
+    worker =
+        new SwingWorker<>() {
+          protected List<Run> doInBackground() throws Exception {
+            var canonical = runs.ownership().resolve(site);
+            var all = new LinkedHashSet<>(runs.historyForCanonical(canonical));
+            all.addAll(runs.history(site));
+            return List.copyOf(all);
+          }
+
+          protected void done() {
+            if (closed || ticket != generation || isCancelled()) return;
+            try {
+              var all = get();
+              for (var run : all) observeCompletion(run);
+              loaded.loaded(all, preferred);
+            } catch (Exception e) {
+              loaded.unreadable();
+            }
+          }
+        };
+    worker.execute();
+  }
+
+  /// Stops the read in progress, and keeps finishing runs from starting another.
+  void close() {
+    closed = true;
+    if (worker != null) worker.cancel(true);
+  }
+
+  private void observeCompletion(Run run) {
+    if (!run.running() || !observed.add(run)) return;
+    run.completion()
+        .thenRun(() ->
+            SwingUtilities.invokeLater(() -> {
+              observed.remove(run);
+              if (!closed) reload(null);
+            }));
   }
 
   Disclosure disclosure() {

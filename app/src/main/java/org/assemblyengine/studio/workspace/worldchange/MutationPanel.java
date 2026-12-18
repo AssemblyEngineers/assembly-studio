@@ -8,10 +8,7 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -29,7 +26,6 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
-import javax.swing.SwingWorker;
 import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -146,12 +142,10 @@ public final class MutationPanel extends DialogScaffold {
   private final Prose selectedPlanNotice = Prose.small("", "warning-text");
   private final Prose summary = Prose.of("", "text-primary");
   private final FormLayout.Form inputFields;
-  private final MutationHistory history =
-      new MutationHistory(this::selectHistory, this::expandHistory, () -> refreshHistory(null));
+  private final MutationHistory history;
   private final MutationRunCheck runCheck = new MutationRunCheck(this::displayingForVerification);
   private final ReviewInputCheck inputCheck = new ReviewInputCheck(this::finishCheck);
   private final ServerInputs serverInputs;
-  private final Set<MutationRuns.Run> observed = Collections.newSetFromMap(new IdentityHashMap<>());
   private final JCheckBox acknowledge = new JCheckBox();
   private final JButton review = Buttons.primary("Review command"),
       edit = Buttons.secondary("Edit inputs"),
@@ -166,8 +160,6 @@ public final class MutationPanel extends DialogScaffold {
   private MutationRuns.Run shown;
   private boolean followingRun;
   private boolean closed;
-  private long historyGeneration;
-  private SwingWorker<List<MutationRuns.Run>, Void> historyWorker;
   private CommandDefaults defaults;
   private CommandDefaults waitingDefaults;
   // The fields the user has changed since the site's choices were last put in them. Choices that
@@ -232,6 +224,23 @@ public final class MutationPanel extends DialogScaffold {
     this.focusReviewCancel = focusReviewCancel;
     this.engines = Objects.requireNonNull(engines);
     mode = initialMode;
+    history =
+        new MutationHistory(
+            runs,
+            this.site,
+            this::selectHistory,
+            this::expandHistory,
+            new MutationHistory.Loaded() {
+              public void loaded(List<MutationRuns.Run> all, MutationRuns.Run preferred) {
+                showHistory(all, preferred);
+              }
+
+              public void unreadable() {
+                if (lifetime.idle())
+                  setDetails(
+                      "Cannot resolve the site for session history. Check the site and refresh.");
+              }
+            });
     dryRun =
         new ReviewDryRun(
             new LocalCommandRuns(runs.ownership()),
@@ -275,7 +284,7 @@ public final class MutationPanel extends DialogScaffold {
     showEngine();
     previewInputs();
     updateButtons();
-    refreshHistory(null);
+    history.reload(null);
   }
 
   private void engineChanged() {
@@ -1303,7 +1312,7 @@ public final class MutationPanel extends DialogScaffold {
       showRun(run);
       lockInputs(true);
     } finally {
-      refreshHistory(run);
+      history.reload(run);
       updateButtons();
     }
   }
@@ -1316,48 +1325,10 @@ public final class MutationPanel extends DialogScaffold {
           operation, run.readChoice() == ReadChoice.AFTER_COMMAND, run.settlementOrder());
   }
 
-  private void refreshHistory(MutationRuns.Run preferred) {
-    if (closed) return;
-    long ticket = ++historyGeneration;
-    if (historyWorker != null) historyWorker.cancel(true);
-    historyWorker =
-        new SwingWorker<>() {
-          protected List<MutationRuns.Run> doInBackground() throws Exception {
-            var canonical = runs.ownership().resolve(site);
-            var all = new LinkedHashSet<>(runs.historyForCanonical(canonical));
-            all.addAll(runs.history(site));
-            return List.copyOf(all);
-          }
-
-          protected void done() {
-            if (closed || ticket != historyGeneration || isCancelled()) return;
-            try {
-              showHistory(get(), preferred);
-            } catch (Exception e) {
-              if (lifetime.idle())
-                setDetails(
-                    "Cannot resolve the site for session history. Check the site and refresh.");
-            }
-          }
-        };
-    historyWorker.execute();
-  }
-
   private void showHistory(List<MutationRuns.Run> all, MutationRuns.Run preferred) {
-    for (var run : all) observeCompletion(run);
     shown = history.replace(all, shown, preferred);
     if (lifetime.idle()) showHistorySelection(preferred);
     updateButtons();
-  }
-
-  private void observeCompletion(MutationRuns.Run run) {
-    if (!run.running() || !observed.add(run)) return;
-    run.completion()
-        .thenRun(() ->
-            SwingUtilities.invokeLater(() -> {
-              observed.remove(run);
-              if (!closed) refreshHistory(null);
-            }));
   }
 
   private void showHistorySelection(MutationRuns.Run preferred) {
@@ -1678,7 +1649,7 @@ public final class MutationPanel extends DialogScaffold {
     inputCheck.close();
     preparation.close();
     dryRun.close();
-    if (historyWorker != null) historyWorker.cancel(true);
+    history.close();
     unsubscribeAvailability.run();
     unsubscribeEngine.run();
     updateButtons();
