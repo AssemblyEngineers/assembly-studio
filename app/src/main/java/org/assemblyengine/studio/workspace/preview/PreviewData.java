@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.preview;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -18,7 +18,7 @@ import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.PlanProvenance;
 
 /// Bounded site and inspected-plan data shared by the preview modes.
-final class PreviewData {
+public final class PreviewData {
   enum ConflictResult {
     SHOWN,
     NOT_FOUND,
@@ -30,7 +30,7 @@ final class PreviewData {
   }
 
   @FunctionalInterface
-  interface SiteListener {
+  public interface SiteListener {
     void site(Map<String, List<Run>> cells, Overlaps.Result overlaps);
   }
 
@@ -49,28 +49,28 @@ final class PreviewData {
   // This inspection changes with the published slice cells, independently of the plan selection.
   private PlanProvenance displayedPlan;
 
-  PreviewData(LanguageServer lsp, boolean recordedDemo) {
+  public PreviewData(LanguageServer lsp, boolean recordedDemo) {
     this.lsp = lsp;
     this.recordedDemo = recordedDemo;
     refresh();
   }
 
-  void onSite(SiteListener listener) {
+  public void onSite(SiteListener listener) {
     siteListener = listener;
     if (snapshot != null) listener.site(snapshot.cells(), overlaps);
   }
 
   /// Null restores design cells; an empty list is an inspected empty or refused plan.
-  void onPlanCells(Consumer<List<PlanCells.Cell>> listener) {
+  public void onPlanCells(Consumer<List<PlanCells.Cell>> listener) {
     planListener = listener;
   }
 
-  void onChange(Runnable listener) {
+  public void onChange(Runnable listener) {
     changed = listener;
     listener.run();
   }
 
-  void refresh() {
+  public void refresh() {
     if (isPlanShowing() || updating(lsp) || lsp.state() == LanguageServer.State.STOPPED) {
       if (cellRead != null && !cellRead.result().isDone()) cancelCellRead();
       if (snapshot == null) snapshot = SchematicSnapshot.withoutCells(List.of());
@@ -155,7 +155,7 @@ final class PreviewData {
         .toList();
   }
 
-  static boolean isConflict(Diagnostic finding) {
+  public static boolean isConflict(Diagnostic finding) {
     return finding != null && SchematicView.CONFLICT_CODE.equals(finding.code());
   }
 
@@ -163,12 +163,12 @@ final class PreviewData {
   ///
   /// The server gives the element only inside the message, so this matches on the text `element
   /// <name> `, with the trailing space keeping `deck` from matching `deck_2`.
-  static boolean isConflictOn(Diagnostic diagnostic, String element) {
+  public static boolean isConflictOn(Diagnostic diagnostic, String element) {
     return diagnostic.code().equals(SchematicView.CONFLICT_CODE)
         && diagnostic.message().contains("element " + element + " ");
   }
 
-  void close() {
+  public void close() {
     cancelCellRead();
   }
 
@@ -186,7 +186,7 @@ final class PreviewData {
     changed.run();
   }
 
-  void showPlan(Path site, PlanProvenance inspected, PlanInspection.Result result) {
+  public void showPlan(Path site, PlanProvenance inspected, PlanInspection.Result result) {
     if (cellRead != null && !cellRead.result().isDone()) cancelCellRead();
     var planId = inspected.id();
     planProvenance =
@@ -238,7 +238,7 @@ final class PreviewData {
         || (maxY - minY <= Integer.MAX_VALUE && maxZ - minZ <= Integer.MAX_VALUE);
   }
 
-  void showLanguage() {
+  public void showLanguage() {
     displayedPlan = null;
     planAvailable = false;
     planReason = "";
@@ -292,15 +292,15 @@ final class PreviewData {
         .toList();
   }
 
-  boolean isPlanShowing() {
+  public boolean isPlanShowing() {
     return displayedPlan != null;
   }
 
-  boolean isPlanAvailable() {
+  public boolean isPlanAvailable() {
     return isPlanShowing() && planAvailable;
   }
 
-  String planReason() {
+  public String planReason() {
     return planReason;
   }
 
@@ -312,19 +312,19 @@ final class PreviewData {
     return recordedDemo ? "Recorded demo cells" : "Engine cells";
   }
 
-  static boolean updating(LanguageServer lsp) {
+  public static boolean updating(LanguageServer lsp) {
     return lsp.state() == LanguageServer.State.RELOADING || lsp.checkingDesign();
   }
 
-  PlanProvenance displayedPlan() {
+  public PlanProvenance displayedPlan() {
     return displayedPlan;
   }
 
-  boolean isPlan(String id) {
+  public boolean isPlan(String id) {
     return isPlanShowing() && displayedPlan.id().equals(id);
   }
 
-  String summary() {
+  public String summary() {
     if (isPlanShowing())
       return "Plan "
           + CommandDefaults.shortId(displayedPlan.id())
@@ -340,7 +340,7 @@ final class PreviewData {
     };
   }
 
-  String details() {
+  public String details() {
     String details = provenance();
     String reason = reason();
     return reason.isBlank() ? details : details.isBlank() ? reason : details + "\n" + reason;

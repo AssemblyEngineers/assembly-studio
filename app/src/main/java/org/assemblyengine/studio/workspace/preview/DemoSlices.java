@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.preview;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,13 +18,13 @@ import org.assemblyengine.studio.view3d.SliceSource;
 /// finding names. They are brought to the shape the live design layer gives (see [CellRun]), so the
 /// modes draw both through one path. The recording is a few runs, so it is held whole; a source of
 /// a real site never is.
-final class DemoSlices implements SliceSource {
+public final class DemoSlices implements SliceSource {
   private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
   private volatile List<CellRun> runs = List.of();
   private volatile Optional<Extent> extent = Optional.empty();
 
   /// Replaces the cells with a new reading of the site and tells the listeners.
-  void set(Map<String, List<Run>> cells, Overlaps.Result overlaps) {
+  public void set(Map<String, List<Run>> cells, Overlaps.Result overlaps) {
     var next = new ArrayList<CellRun>();
     for (var entry : cells.entrySet()) {
       for (var run : entry.getValue()) {
@@ -74,7 +74,7 @@ final class DemoSlices implements SliceSource {
   }
 
   /// A face in the recorded design mesh names its cell. The recorded runs name its element.
-  Optional<String> ownerAt(Point cell) {
+  public Optional<String> ownerAt(Point cell) {
     return runs.stream()
         .filter(run -> run.kind() == CellRun.Kind.WRITE || run.kind() == CellRun.Kind.ADOPT)
         .filter(run -> run.y() == cell.y() && run.z() == cell.z())

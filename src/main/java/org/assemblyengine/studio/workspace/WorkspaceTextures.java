@@ -33,6 +33,8 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.workspace.command.ArchiveSelection.BlockListGame;
 import org.assemblyengine.studio.workspace.command.CommandConfirmation;
 import org.assemblyengine.studio.workspace.command.GameAssets;
+import org.assemblyengine.studio.workspace.preview.LocalScene;
+import org.assemblyengine.studio.workspace.preview.SceneAssets;
 import org.assemblyengine.studio.workspace.run.RunLog;
 
 /// Per-window texture setup. All archive reads and builds run away from the event thread.

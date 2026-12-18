@@ -55,6 +55,7 @@ import org.assemblyengine.studio.workspace.dock.DockHost;
 import org.assemblyengine.studio.workspace.dock.PaneLayout;
 import org.assemblyengine.studio.workspace.dock.PaneRegistry;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.preview.PreviewData;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

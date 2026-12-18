@@ -44,6 +44,8 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
 import org.assemblyengine.studio.workspace.engine.LanguageConnectionPanel;
 import org.assemblyengine.studio.workspace.engine.LanguageStartup;
+import org.assemblyengine.studio.workspace.preview.LocalScene;
+import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -686,7 +688,7 @@ class LanguageStartupTest {
   }
 
   private LocalScene.Kind gate(LanguageServerSession session) {
-    return LocalScene.Gate.of(session, java.util.Optional.empty()).kind();
+    return PreviewTestHooks.gate(session, java.util.Optional.empty()).kind();
   }
 
   private String selected(LanguageServerSession session, boolean snapshot) {
@@ -755,7 +757,7 @@ class LanguageStartupTest {
     assertEquals(MANIFEST, request.get("snapshot"));
     assertEquals(NEW_REGISTRY, request.get("registry"));
     await(() -> gate(session) == LocalScene.Kind.READY);
-    assertEquals(MANIFEST, LocalScene.Gate.of(session, java.util.Optional.empty()).snapshot());
+    assertEquals(MANIFEST, PreviewTestHooks.gate(session, java.util.Optional.empty()).snapshot());
     var expected =
         "Whole site · " + EngineTestHooks.savedDate(java.time.Instant.ofEpochSecond(300));
     await(() -> expected.equals(summary(startup)));

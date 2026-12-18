@@ -19,13 +19,14 @@ import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /// Top and Side show the bounded recorded site data, a click chooses an element and shows its
 /// source, and selected plan cells replace the design. Mode actions reach the pane from any state.
-class WorkspaceModesTest {
+public class WorkspaceModesTest {
   private static final String PLAN = "p-6078b9ce6df0ac89";
 
   private WorkspaceView view;
@@ -50,7 +51,7 @@ class WorkspaceModesTest {
     SwingUtilities.invokeAndWait(view::dispose);
   }
 
-  static void layoutAll(java.awt.Component component) {
+  public static void layoutAll(java.awt.Component component) {
     component.doLayout();
     if (component instanceof java.awt.Container container)
       for (var child : container.getComponents()) layoutAll(child);
@@ -164,7 +165,10 @@ class WorkspaceModesTest {
   private SchematicView recordedReference() {
     var data = view.previewData();
     var reference = new SchematicView();
-    reference.setSite(data.snapshot().elements(), data.snapshot().cells(), data.overlaps());
+    reference.setSite(
+        PreviewTestHooks.snapshot(data).elements(),
+        PreviewTestHooks.snapshot(data).cells(),
+        PreviewTestHooks.overlaps(data));
     return reference;
   }
 

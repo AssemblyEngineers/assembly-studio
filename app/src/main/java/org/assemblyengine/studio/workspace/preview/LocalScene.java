@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.preview;
 
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
@@ -65,9 +65,9 @@ import org.assemblyengine.studio.workspace.site.SnapshotExtent;
 /// All scene ownership runs on the event thread. Snapshot and site extents are read off it. The
 /// first view frames design element boxes and nearby terrain, or the snapshot and then site bounds.
 /// The target height comes from the terrain surface, never the world's full underground range.
-final class LocalScene implements AutoCloseable {
+public final class LocalScene implements AutoCloseable {
   /// The first thing missing, in the order a user fixes them.
-  enum Kind {
+  public enum Kind {
     UNTRUSTED,
     NO_SERVICE,
     NO_SNAPSHOT,
@@ -79,8 +79,9 @@ final class LocalScene implements AutoCloseable {
   ///
   /// @param snapshot the snapshot selector, set only when ready
   /// @param archive the usable optional asset archive
-  record Gate(Kind kind, String title, String text, String snapshot, Optional<Path> archive) {
-    static Gate engine(LanguageServer lsp, boolean trusted) {
+  public record Gate(
+      Kind kind, String title, String text, String snapshot, Optional<Path> archive) {
+    public static Gate engine(LanguageServer lsp, boolean trusted) {
       if (!trusted) {
         return new Gate(
             Kind.UNTRUSTED,
@@ -138,7 +139,7 @@ final class LocalScene implements AutoCloseable {
   /// Opens the streamer for a snapshot and an archive. A seam so a test can watch which streamers
   /// are made and ended.
   @FunctionalInterface
-  interface Streamers {
+  public interface Streamers {
     TileStreamer open(Path site, Optional<Path> archive, String snapshot);
 
     /// The streamers of a real site: tiles requested from its language service.
@@ -153,7 +154,7 @@ final class LocalScene implements AutoCloseable {
   /// What the preview's notice row says while the site opens, the same sentence the status bar
   /// repeats when the preview is hidden; null once nothing is loading.
   @FunctionalInterface
-  interface OpeningListener {
+  public interface OpeningListener {
     void changed(String sentence, int completed, int total);
   }
 
@@ -247,7 +248,7 @@ final class LocalScene implements AutoCloseable {
   private Opening opening;
   private ActionContext actions;
 
-  void attachActions(ActionContext actions) {
+  public void attachActions(ActionContext actions) {
     this.actions = actions;
   }
 
@@ -270,7 +271,7 @@ final class LocalScene implements AutoCloseable {
   private String picked;
   private Runnable tilesChanged = () -> {};
 
-  void solveStatus(SolveStatus next) {
+  public void solveStatus(SolveStatus next) {
     if (Objects.equals(solveStatus, next)) return;
     solveStatus = next;
     if (active != null) active.design.solveStatus(next);
@@ -334,7 +335,7 @@ final class LocalScene implements AutoCloseable {
 
   /// @param games the archives Studio knows by game version, one of which a site with no archive of
   ///   its own draws with when it was built for the game of the site's block list
-  LocalScene(
+  public LocalScene(
       Path site,
       LanguageServer lsp,
       AssetArchiveStore store,
@@ -392,7 +393,7 @@ final class LocalScene implements AutoCloseable {
     reconcile();
   }
 
-  void onOpening(OpeningListener listener) {
+  public void onOpening(OpeningListener listener) {
     openingListener = listener;
     notifyOpening();
   }
@@ -579,7 +580,7 @@ final class LocalScene implements AutoCloseable {
 
   /// @param choosingSnapshot whether Studio is still finding out which world snapshot the engine
   ///   uses, when having none chosen does not yet mean there is none
-  void bindSetup(
+  public void bindSetup(
       BooleanSupplier trusted,
       BooleanSupplier choosingSnapshot,
       Runnable trustSite,
@@ -593,36 +594,36 @@ final class LocalScene implements AutoCloseable {
     reconcile();
   }
 
-  Optional<Path> selectedArchive() {
+  public Optional<Path> selectedArchive() {
     return assets.selected();
   }
 
-  SceneAssets archiveChoices() {
+  public SceneAssets archiveChoices() {
     return assets;
   }
 
-  void checkArchiveGameWith(Supplier<SceneAssets.GameCheck> check, Consumer<String> report) {
+  public void checkArchiveGameWith(Supplier<SceneAssets.GameCheck> check, Consumer<String> report) {
     assets.checkGameWith(check);
     archiveChoiceFeedback = report;
   }
 
-  Runnable onArchiveChange(Runnable listener) {
+  public Runnable onArchiveChange(Runnable listener) {
     archiveListeners.add(listener);
     return () -> archiveListeners.remove(listener);
   }
 
-  void onTilesChanged(Runnable listener) {
+  public void onTilesChanged(Runnable listener) {
     tilesChanged = listener;
   }
 
-  void clearArchive() {
+  public void clearArchive() {
     assets.clear();
   }
 
   /// Joins the scene to the window's selection: a click on a design cell selects its element and
   /// shows its source through `reveal`, and any selection, from whichever surface, marks that
   /// element's cells.
-  void bindSelection(ElementSelection from, Consumer<String> showSource) {
+  public void bindSelection(ElementSelection from, Consumer<String> showSource) {
     selection = from;
     reveal = showSource;
     from.onChange(name -> {
@@ -634,18 +635,18 @@ final class LocalScene implements AutoCloseable {
   }
 
   /// Shows or hides the world's tiles.
-  void toggleWorld() {
+  public void toggleWorld() {
     if (hasScene()) showLayers(!worldShown, designShown);
   }
 
   /// Shows or hides the design's tiles.
-  void toggleDesign() {
+  public void toggleDesign() {
     if (hasScene()) showLayers(worldShown, !designShown);
   }
 
   /// Chooses which layers are shown, as a remembered view has them. They apply to the scene now
   /// drawing, if there is one, and to each one built after it.
-  void showLayers(boolean world, boolean design) {
+  public void showLayers(boolean world, boolean design) {
     if (closed) return;
     boolean visibilityChanged = world != worldShown || design != designShown;
     worldShown = world;
@@ -658,7 +659,7 @@ final class LocalScene implements AutoCloseable {
   }
 
   /// Whether the world's tiles are shown.
-  boolean worldShown() {
+  public boolean worldShown() {
     return worldShown;
   }
 
@@ -703,26 +704,26 @@ final class LocalScene implements AutoCloseable {
   }
 
   /// Whether the design's tiles are shown.
-  boolean designShown() {
+  public boolean designShown() {
     return designShown;
   }
 
   /// Selects the element at the camera's target, the keyboard's way to pick.
-  void selectAtTarget() {
+  public void selectAtTarget() {
     if (closed || designPickPending(active) || pane.pickDeclarationAtTarget()) return;
     if (active != null && pane.canPickSceneCells()) active.design.pickAtTarget();
     else if (pane.hasSceneDeclarationsToPick())
       pane.pickNote("No declaration at the camera target.");
   }
 
-  String selectAtTargetUnavailable() {
+  public String selectAtTargetUnavailable() {
     if (designPickPending(active)) return "The design cells are still being read.";
     return (hasScene() && pane.canPickSceneCells()) || pane.hasSceneDeclarationsToPick()
         ? null
         : "There are no design cells or outlines to select in the 3D view.";
   }
 
-  Optional<Annotation.Position> annotationAt(Ray ray) {
+  public Optional<Annotation.Position> annotationAt(Ray ray) {
     if (closed || active == null || designPickPending(active) || !pane.canPickSceneCells())
       return Optional.empty();
     return active
@@ -741,11 +742,11 @@ final class LocalScene implements AutoCloseable {
   }
 
   /// Whether a tile scene is open. Declaration outlines can be drawn independently of it.
-  boolean hasScene() {
+  public boolean hasScene() {
     return !closed && active != null;
   }
 
-  String layerUnavailable(SceneTile.Layer layer) {
+  public String layerUnavailable(SceneTile.Layer layer) {
     if (hasScene()) return null;
     if (closed) return "The site preview is closed.";
     var gate = setupGate(lsp.context());
@@ -776,12 +777,12 @@ final class LocalScene implements AutoCloseable {
   }
 
   /// Replaces how the archive is chosen, for a test with no window.
-  void chooseWith(Supplier<Optional<Path>> replacement) {
+  public void chooseWith(Supplier<Optional<Path>> replacement) {
     chooser = replacement;
   }
 
   /// Asks for an asset archive, remembers it for the site and rebuilds the scene with it.
-  CompletableFuture<Void> chooseArchive() {
+  public CompletableFuture<Void> chooseArchive() {
     if (closed) return CompletableFuture.completedFuture(null);
     var chosen = chooser.get();
     if (closed || chosen.isEmpty()) return CompletableFuture.completedFuture(null);
@@ -799,7 +800,7 @@ final class LocalScene implements AutoCloseable {
 
   /// Accepts a path already checked by the desktop texture builder, or chosen in a host that does
   /// not supply a game check.
-  CompletableFuture<Void> chooseArchive(Path path) {
+  public CompletableFuture<Void> chooseArchive(Path path) {
     var saved = assets.choose(path);
     reconcile();
     return saved;
@@ -841,7 +842,7 @@ final class LocalScene implements AutoCloseable {
 
   /// Brings the streamer in line with the service, the snapshot and the archive. Cheap when nothing
   /// they hold has changed, so the workspace calls it on every change of the service.
-  void reconcile() {
+  public void reconcile() {
     if (closed || abandoned) return;
     var context = lsp.context();
     var gate = setupGate(context);
@@ -1474,7 +1475,7 @@ final class LocalScene implements AutoCloseable {
     }
   }
 
-  boolean offeringAssets() {
+  public boolean offeringAssets() {
     return assetNotice.hint();
   }
 
@@ -1483,7 +1484,7 @@ final class LocalScene implements AutoCloseable {
     else MenuBars.dispatch(actions, "scene.dismiss-asset-hint");
   }
 
-  void dismissAssetHint() {
+  public void dismissAssetHint() {
     if (closed || !offeringAssets()) return;
     assets.dismissHint();
     showAssetNotice(true);
@@ -1494,7 +1495,7 @@ final class LocalScene implements AutoCloseable {
     else chooseArchive();
   }
 
-  void retry() {
+  public void retry() {
     abandoned = false;
     assets.retry();
     end();
@@ -1514,7 +1515,7 @@ final class LocalScene implements AutoCloseable {
   }
 
   /// The streamer now drawing, for tests.
-  Optional<TileStreamer> streamer() {
+  public Optional<TileStreamer> streamer() {
     return Optional.ofNullable(active).map(a -> a.streamer);
   }
 

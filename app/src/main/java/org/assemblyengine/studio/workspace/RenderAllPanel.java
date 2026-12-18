@@ -50,6 +50,7 @@ import org.assemblyengine.studio.workspace.command.CommandTarget;
 import org.assemblyengine.studio.workspace.command.FileBrowser;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.preview.SceneAssets;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 final class RenderAllPanel extends LocalCommandPanel {

@@ -48,6 +48,8 @@ import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.FileBrowser;
 import org.assemblyengine.studio.workspace.command.GameAssets;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
+import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
+import org.assemblyengine.studio.workspace.preview.SceneAssets;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -228,7 +230,8 @@ class RenderDefaultsTest {
         SwingTestSignals.onEdt(() -> {
           StudioTheme.install(Theme.DARK);
           var assets =
-              new SceneAssets(site, store, GameAssets.in(null), () -> {}, (setting, problem) -> {});
+              PreviewTestHooks.sceneAssets(
+                  site, store, GameAssets.in(null), () -> {}, (setting, problem) -> {});
           var panel = preparedPanel(defaults(null), assets);
           panel.archiveBrowser(archiveChooser(choices, new ArrayList<>()));
           ((JButton) find(panel, "renderAllAssetsChoose")).doClick(0);
@@ -269,10 +272,13 @@ class RenderDefaultsTest {
     var owners =
         SwingTestSignals.onEdt(() -> {
           var assets =
-              new SceneAssets(site, store, GameAssets.in(null), () -> {}, (setting, problem) -> {});
-          assets.checkGameWith(() ->
-              new SceneAssets.GameCheck(
-                  () -> new ArchiveSelection.BlockListGame("1.20.1", false), () -> true));
+              PreviewTestHooks.sceneAssets(
+                  site, store, GameAssets.in(null), () -> {}, (setting, problem) -> {});
+          PreviewTestHooks.checkGameWith(
+              assets,
+              () ->
+                  new SceneAssets.GameCheck(
+                      () -> new ArchiveSelection.BlockListGame("1.20.1", false), () -> true));
           var panel =
               new RenderAllPanel(
                   site,
@@ -311,7 +317,7 @@ class RenderDefaultsTest {
         assertEquals(oldArchive.toString(), reviewed.get(4));
         var hint = ((Prose) find(panel, "renderAllArchiveHint")).getText();
         assertTrue(hint.contains("only to this render form"), hint);
-        assertEquals(Optional.of(currentArchive), owners.assets().selected());
+        assertEquals(Optional.of(currentArchive), PreviewTestHooks.selected(owners.assets()));
         ((JComboBox<?>) find(panel, "renderAllPlanPicker")).setSelectedItem(PLAN);
       });
       await(() ->

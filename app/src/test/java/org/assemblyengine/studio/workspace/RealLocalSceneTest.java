@@ -25,6 +25,8 @@ import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
+import org.assemblyengine.studio.workspace.preview.LocalScene;
+import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.assemblyengine.studio.workspace.site.SnapshotExtent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -107,7 +109,7 @@ class RealLocalSceneTest {
     var switching = new SwitchingScene(null);
     var pane = new View3dPane(switching, text -> {});
     var scene =
-        new LocalScene(
+        PreviewTestHooks.localScene(
             site, session, store, pane, switching, LocalScene.Streamers.over(session), 20);
     var unsubscribe = session.onChange(() -> SwingUtilities.invokeLater(scene::reconcile));
     scene.chooseWith(() -> Optional.of(ARCHIVE));

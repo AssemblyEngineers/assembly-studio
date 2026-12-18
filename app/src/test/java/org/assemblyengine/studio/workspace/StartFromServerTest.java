@@ -48,6 +48,8 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
 import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
+import org.assemblyengine.studio.workspace.preview.LocalScene;
+import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.assemblyengine.studio.workspace.run.RunLog;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
@@ -607,7 +609,7 @@ class StartFromServerTest {
       foreground.submit(() -> startup.fetched(later, null)).get();
 
       h.await("the later fetch shown", () -> selected(session, later));
-      assertEquals(LocalScene.Kind.READY, LocalScene.Gate.of(session, Optional.empty()).kind());
+      assertEquals(LocalScene.Kind.READY, PreviewTestHooks.gate(session, Optional.empty()).kind());
       foreground.submit(() -> {}).get();
       assertTrue(h.preferences.siteContext(site).isEmpty());
     } finally {

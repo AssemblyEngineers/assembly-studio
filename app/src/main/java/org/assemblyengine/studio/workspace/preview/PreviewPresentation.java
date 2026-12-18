@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.preview;
 
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.settings.SiteState;
@@ -8,10 +8,10 @@ import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 
 /// Reads and restores the preview settings shared by site memory and named layouts.
-record PreviewPresentation(
+public record PreviewPresentation(
     View3dPane pane, LocalScene localScene, SceneMarks marks, LayeredScene layers) {
 
-  void observe(Runnable changed) {
+  public void observe(Runnable changed) {
     pane.onCameraChange(camera -> changed.run());
     pane.onModeChange(changed);
     pane.onOptionChange(changed);
@@ -19,7 +19,7 @@ record PreviewPresentation(
     pane.sliceView().onPan(changed);
   }
 
-  SiteState snapshot(SiteState base, SiteState.Selection selection) {
+  public SiteState snapshot(SiteState base, SiteState.Selection selection) {
     // A default camera while terrain is loading does not establish the new framing generation.
     var now = pane.camera();
     var eye =
@@ -47,7 +47,7 @@ record PreviewPresentation(
     return base.withView(view).withLayers(shown);
   }
 
-  void restore(SiteState saved) {
+  public void restore(SiteState saved) {
     var view = saved.view();
     if (view != null) restoreView(view);
     var shown = saved.layers();

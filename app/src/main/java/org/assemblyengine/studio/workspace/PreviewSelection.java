@@ -4,6 +4,7 @@ import java.awt.GraphicsEnvironment;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.dock.DockHost;
+import org.assemblyengine.studio.workspace.preview.PreviewData;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 

@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.preview;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -32,7 +32,7 @@ import org.assemblyengine.studio.workspace.command.GameAssets;
 /// Owns one site's archive choice on the event thread. A choice can be recorded before it can enter
 /// a scene. Only the current check can publish a validated path, even if a superseded filesystem
 /// operation cannot be interrupted.
-final class SceneAssets implements AutoCloseable {
+public final class SceneAssets implements AutoCloseable {
   private static final ThreadPoolExecutor READS =
       new ThreadPoolExecutor(
           2,
@@ -57,7 +57,7 @@ final class SceneAssets implements AutoCloseable {
 
   /// Captures the desktop's block list on the event thread. Inspection uses that list on a worker.
   /// Publication also checks that the desktop still accepts the same list.
-  record GameCheck(Supplier<BlockListGame> read, BooleanSupplier current) {}
+  public record GameCheck(Supplier<BlockListGame> read, BooleanSupplier current) {}
 
   private sealed interface State permits Check, Resolved {
     Choice choice();
@@ -81,7 +81,7 @@ final class SceneAssets implements AutoCloseable {
     HINT
   }
 
-  record WriteProblem(String message, Throwable cause, Runnable retry) {}
+  public record WriteProblem(String message, Throwable cause, Runnable retry) {}
 
   private record Write(Setting setting, SaveQueue.Write action, String message) {}
 
@@ -141,7 +141,7 @@ final class SceneAssets implements AutoCloseable {
     if (restore && store.file() != null) check(Default.RESTORE, this::readSaved);
   }
 
-  static SceneAssets standaloneRender(Path site, AssetArchiveStore store) {
+  public static SceneAssets standaloneRender(Path site, AssetArchiveStore store) {
     return new SceneAssets(
         site,
         store,
@@ -157,18 +157,18 @@ final class SceneAssets implements AutoCloseable {
     gameCheck = check;
   }
 
-  long revision() {
+  public long revision() {
     return revision;
   }
 
-  Runnable onRenderArchiveChange(Runnable listener) {
+  public Runnable onRenderArchiveChange(Runnable listener) {
     renderListeners.add(listener);
     return () -> renderListeners.remove(listener);
   }
 
   /// Render may start from a checked site choice. A borrowed archive follows the preview's accepted
   /// block list, which need not be the one used by the saved plan.
-  Optional<Checked> renderArchive() {
+  public Optional<Checked> renderArchive() {
     if (!(state.choice() instanceof Picked)) return Optional.empty();
     var archive = validated();
     if (archive == null || !ArchiveSelection.usableRenderPath(archive.path()))
@@ -176,7 +176,7 @@ final class SceneAssets implements AutoCloseable {
     return Optional.of(archive);
   }
 
-  WriteProblem archiveWriteProblem() {
+  public WriteProblem archiveWriteProblem() {
     return archiveWriteProblem;
   }
 
@@ -224,7 +224,7 @@ final class SceneAssets implements AutoCloseable {
 
   /// The returned cancellation retires a pending check. Once shared, the queued write belongs to
   /// the site and survives closure of the originating form.
-  Runnable pick(Path path, Surface surface, String planGame, Consumer<Decision> report) {
+  public Runnable pick(Path path, Surface surface, String planGame, Consumer<Decision> report) {
     if (closed) return () -> {};
     nextChoice();
     if (surface == Surface.RENDER && !ArchiveSelection.usableRenderPath(path)) {

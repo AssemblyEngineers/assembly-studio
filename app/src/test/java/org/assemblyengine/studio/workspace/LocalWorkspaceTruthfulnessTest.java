@@ -32,6 +32,8 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
 import org.assemblyengine.studio.workspace.engine.ServerStatus;
+import org.assemblyengine.studio.workspace.preview.PreviewData;
+import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -156,8 +158,8 @@ class LocalWorkspaceTruthfulnessTest {
       assertTrue(text(agent).contains("Recorded sample"));
       assertTrue(text(agent).contains("Simulated"));
       assertNotNull(agent.unavailableReason("agent.start"));
-      assertEquals("Recorded demo cells", data.sourceLabel());
-      assertFalse(data.sourceLabel().contains("LIVE FROM EDITOR"));
+      assertEquals("Recorded demo cells", PreviewTestHooks.sourceLabel(data));
+      assertFalse(PreviewTestHooks.sourceLabel(data).contains("LIVE FROM EDITOR"));
     });
   }
 

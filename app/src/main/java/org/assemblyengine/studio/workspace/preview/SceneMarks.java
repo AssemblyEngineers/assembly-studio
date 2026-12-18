@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.preview;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -32,7 +32,7 @@ import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
 /// Findings are marked by their position in the list the panel last showed, so the ids a click
 /// returns mean that list and no other, and a click on a marker of a list that has since changed
 /// selects nothing.
-final class SceneMarks {
+public final class SceneMarks {
   // The camera looks at a plan from this many times its longer side, and never from nearer than
   // this many blocks.
   private static final double FRAMING_SPAN = 1.2;
@@ -74,7 +74,7 @@ final class SceneMarks {
     }
   }
 
-  SceneMarks(View3dPane pane, LayeredScene scene) {
+  public SceneMarks(View3dPane pane, LayeredScene scene) {
     this.pane = pane;
     this.plan = scene.plan();
     this.markers = scene.findings();
@@ -84,36 +84,36 @@ final class SceneMarks {
 
   /// Chooses how a click on a finding's marker selects that finding in the list. The answer says
   /// whether the finding was found there.
-  void onSelect(Predicate<Finding> selector) {
+  public void onSelect(Predicate<Finding> selector) {
     select = selector;
   }
 
-  void onFindingActions(Runnable showFindings, Consumer<Finding> goToSource) {
+  public void onFindingActions(Runnable showFindings, Consumer<Finding> goToSource) {
     this.showFindings = showFindings;
     this.goToSource = goToSource;
   }
 
-  void onShowPlan(Runnable action) {
+  public void onShowPlan(Runnable action) {
     showPlan = action;
   }
 
-  String findingSourceUnavailable() {
+  public String findingSourceUnavailable() {
     return sourceFinding == null ? "No preview finding has a source to go to." : null;
   }
 
-  void goToFindingSource() {
+  public void goToFindingSource() {
     var finding = sourceFinding;
     if (finding != null) goToSource.accept(finding);
   }
 
-  void sourceOpened(Finding finding) {
+  public void sourceOpened(Finding finding) {
     // Keep the link and its focus while the source is being read, including if the read fails.
     if (finding.equals(sourceFinding)) clearFindingProblem();
   }
 
   /// A conflict can have a source while its preview cells are still being read. The workspace
   /// presents the conflict outcome, and the palette can use this target as soon as it is known.
-  void rememberConflictSource(Finding finding) {
+  public void rememberConflictSource(Finding finding) {
     clearFindingProblem();
     rememberSource(finding);
   }
@@ -142,7 +142,7 @@ final class SceneMarks {
   // ---- plan ----
 
   /// Draws the cells the plan `id` of the site at `site` changes, replacing the last plan's.
-  void showPlan(Path site, String id) {
+  public void showPlan(Path site, String id) {
     if (closed) return;
     var directory = site.resolve(".ae").resolve("plans").resolve(id);
     var load = new PlanLoad(site, id);
@@ -152,7 +152,7 @@ final class SceneMarks {
   }
 
   /// Draws no plan, as when none is selected.
-  void clearPlan() {
+  public void clearPlan() {
     if (closed) return;
     plan.clear();
     framed = null;
@@ -191,17 +191,17 @@ final class SceneMarks {
   }
 
   /// Whether the plan's cells are shown.
-  boolean planVisible() {
+  public boolean planVisible() {
     return plan.isVisible();
   }
 
   /// Whether the finding markers are shown.
-  boolean findingsVisible() {
+  public boolean findingsVisible() {
     return markers.isVisible();
   }
 
   /// Shows or hides the plan's cells.
-  void togglePlan() {
+  public void togglePlan() {
     plan.setVisible(!plan.isVisible());
     note();
   }
@@ -209,7 +209,7 @@ final class SceneMarks {
   // ---- review ----
 
   /// Adds a review's words to the readout, or takes them away for null.
-  void reviewNote(String text) {
+  public void reviewNote(String text) {
     reviewText = text;
     note();
   }
@@ -217,7 +217,7 @@ final class SceneMarks {
   // ---- findings ----
 
   /// Marks the cells of the findings the list shows, replacing the last list's markers.
-  void findingsShown(List<Finding> next) {
+  public void findingsShown(List<Finding> next) {
     if (closed) return;
     if (sourceFinding != null && !next.contains(sourceFinding)) clearFindingProblem();
     shown = List.copyOf(next);
@@ -237,7 +237,7 @@ final class SceneMarks {
   }
 
   /// Shows or hides the markers.
-  void toggleFindings() {
+  public void toggleFindings() {
     markers.setVisible(!markers.isVisible());
     note();
   }
@@ -273,7 +273,7 @@ final class SceneMarks {
 
   /// A finding was selected in the list. When the markers are shown and it has cells, the camera
   /// moves to it, unless the selection came from a click on its marker.
-  void findingSelected(Finding finding) {
+  public void findingSelected(Finding finding) {
     if (closed || clicking) return;
     clearFindingProblem();
     if (finding == null) return;
@@ -284,7 +284,7 @@ final class SceneMarks {
   /// Frames all the cells the engine listed and makes the finding layer visible.
   ///
   /// @return whether the camera moved
-  boolean showFinding(Finding finding, Consumer<String> status) {
+  public boolean showFinding(Finding finding, Consumer<String> status) {
     clearFindingProblem();
     if (finding == null) {
       String message = "Select a finding before showing it in 3D.";
@@ -428,7 +428,7 @@ final class SceneMarks {
   }
 
   /// Ends the layers' work with the workspace.
-  void close() {
+  public void close() {
     closed = true;
   }
 }

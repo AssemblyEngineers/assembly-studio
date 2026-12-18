@@ -27,6 +27,7 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.engine.ServerStatus;
+import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.fife.ui.rsyntaxtextarea.RSyntaxDocument;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -273,7 +274,7 @@ class RealDesignCurrentTest {
             + " check="
             + engine.completedDesignCheck(),
         preview.summary(),
-        preview.reason(),
+        PreviewTestHooks.reason(preview),
         ServerStatus.lastCheck(engine),
         bound,
         findings);

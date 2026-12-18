@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.preview;
 
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -13,7 +13,7 @@ import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
 /// One scene is open at a time, and its meshes are direct memory, so a new load closes the one
 /// before. A load's answer reaches the preview only while its scene is still the one open and the
 /// window has not closed. Runs on the event thread.
-final class RecordedPreview {
+public final class RecordedPreview {
   private final Supplier<RecordedScene> open;
   private final SwitchingScene source;
   private final Consumer<PreviewProgress> progress;
@@ -23,7 +23,7 @@ final class RecordedPreview {
   /// @param open opens the recording's scene, which starts loading at once
   /// @param source the preview's world scene, which shows the open scene
   /// @param progress where the preview says how loading goes; null clears it
-  RecordedPreview(
+  public RecordedPreview(
       Supplier<RecordedScene> open, SwitchingScene source, Consumer<PreviewProgress> progress) {
     this.open = open;
     this.source = source;
@@ -31,7 +31,7 @@ final class RecordedPreview {
   }
 
   /// Closes the scene on show, if any, and loads the recording's scene again.
-  void load() {
+  public void load() {
     if (closed) return;
     if (scene != null) scene.close();
     try {
@@ -77,7 +77,7 @@ final class RecordedPreview {
   }
 
   /// Releases the scene's meshes. A load still running, or asked for later, changes nothing.
-  void close() {
+  public void close() {
     closed = true;
     if (scene != null) scene.close();
     scene = null;

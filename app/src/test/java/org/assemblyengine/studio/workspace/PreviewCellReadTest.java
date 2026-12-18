@@ -30,6 +30,8 @@ import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.preview.PreviewData;
+import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -58,7 +60,7 @@ class PreviewCellReadTest {
     var preview = onEdt(() -> new PreviewData(language.server(), false));
     SwingUtilities.invokeAndWait(preview::refresh);
     assertEquals(List.of(), onEdt(() -> List.copyOf(language.binding.asked)));
-    assertEquals(1024, onEdt(() -> preview.snapshot().elements().size()));
+    assertEquals(1024, onEdt(() -> PreviewTestHooks.snapshot(preview).elements().size()));
   }
 
   @Test
@@ -88,15 +90,15 @@ class PreviewCellReadTest {
     awaitState(() -> language.binding.asked.size() == 2, "second replacement cell request");
     SwingUtilities.invokeAndWait(() -> language.binding.asked.getLast().answer(RUN));
     awaitState(
-        () -> preview.conflictResult(FIRST) == PreviewData.ConflictResult.SHOWN,
+        () -> PreviewTestHooks.conflictResult(preview, FIRST).equals("SHOWN"),
         "conflict from the replacement binding");
     assertEquals(List.of(FIRST, "pier_1"), onEdt(() -> language.binding.names()));
     assertEquals(List.of(FIRST, "pier_1"), onEdt(original::names));
     SwingUtilities.invokeAndWait(() -> {
       language.replace(3);
       preview.refresh();
-      assertEquals(PreviewData.ConflictResult.PENDING, preview.conflictResult(FIRST));
-      assertTrue(preview.conflictRuns(FIRST).isEmpty());
+      assertEquals("PENDING", PreviewTestHooks.conflictResult(preview, FIRST));
+      assertTrue(PreviewTestHooks.conflictRuns(preview, FIRST).isEmpty());
       preview.close();
     });
   }
@@ -120,7 +122,7 @@ class PreviewCellReadTest {
     });
     assertEquals(List.of(FIRST), onEdt(original::names));
     assertEquals(List.of(FIRST), onEdt(() -> language.binding.names()));
-    assertTrue(onEdt(() -> preview.snapshot().cells().isEmpty()));
+    assertTrue(onEdt(() -> PreviewTestHooks.snapshot(preview).cells().isEmpty()));
   }
 
   @Test
@@ -137,8 +139,10 @@ class PreviewCellReadTest {
         assertFalse(view.statusBar().hasAction("engine.settings"));
         binding.asked.getFirst().reply().completeExceptionally(new IOException("timeout"));
       });
-      awaitState(() -> view.previewData().conflictReadFailed(), "the refused conflict read");
-      var originalRetry = onEdt(() -> view.previewData().conflictRetry());
+      awaitState(
+          () -> PreviewTestHooks.conflictReadFailed(view.previewData()),
+          "the refused conflict read");
+      var originalRetry = onEdt(() -> PreviewTestHooks.conflictRetry(view.previewData()));
       SwingUtilities.invokeAndWait(() -> {
         showFirstFinding(view);
         view.previewData().refresh();
@@ -156,7 +160,7 @@ class PreviewCellReadTest {
       SwingUtilities.invokeAndWait(
           () -> binding.asked.getLast().answer(new Run(58, 1, 0, 1, "write", "minecraft:stone")));
       awaitState(
-          () -> view.previewData().conflictResult(FIRST) == PreviewData.ConflictResult.NO_OVERLAP,
+          () -> PreviewTestHooks.conflictResult(view.previewData(), FIRST).equals("NO_OVERLAP"),
           "a completed inspection with no overlapping cells");
       SwingUtilities.invokeAndWait(() -> {
         showFirstFinding(view);
@@ -188,7 +192,7 @@ class PreviewCellReadTest {
       awaitState(() -> binding.asked.size() == 2, "second request");
       SwingUtilities.invokeAndWait(() -> binding.asked.getLast().answer(RUN));
       awaitState(
-          () -> view.previewData().conflictResult(FIRST) == PreviewData.ConflictResult.SHOWN,
+          () -> PreviewTestHooks.conflictResult(view.previewData(), FIRST).equals("SHOWN"),
           "the completed inspection");
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(originalMode, view.view3dPane().mode());
@@ -200,7 +204,7 @@ class PreviewCellReadTest {
         language.replace(2);
         view.previewData().refresh();
         assertFalse(conflictVisible(view));
-        assertEquals(PreviewData.ConflictResult.PENDING, view.previewData().conflictResult(FIRST));
+        assertEquals("PENDING", PreviewTestHooks.conflictResult(view.previewData(), FIRST));
       });
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);

@@ -68,6 +68,7 @@ import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -304,7 +305,7 @@ class LiveCameraTest {
               pane.rememberCamera()
                   && pane.outlinesExtent() != null
                   && !pane.editBounds().isEmpty()
-                  && view.localScene().previewProgress() == null;
+                  && PreviewTestHooks.previewProgress(view.localScene()) == null;
           case PLAN -> sliceReady(pane, SchematicView.Mode.PLAN);
           case ELEVATION -> sliceReady(pane, SchematicView.Mode.ELEVATION);
           default -> throw new IllegalArgumentException("No camera frame in " + mode);
@@ -339,7 +340,7 @@ class LiveCameraTest {
             slice.mode(),
             pane.rememberSlice(slice.mode()),
             slice.drawingBounds(),
-            view.localScene().previewProgress(),
+            PreviewTestHooks.previewProgress(view.localScene()),
             view.statusBar().message());
   }
 
@@ -1931,8 +1932,10 @@ class LiveCameraTest {
       assertEquals(ViewMode.SCENE, edt(view.view3dPane()::mode), "A new site opens on 3D");
       await(() -> edt(view.view3dPane()::cameraFramed));
       await(
-          () -> edt(() -> view.localScene().previewProgress() == null),
-          () -> "World preview did not settle: " + edt(() -> view.localScene().previewProgress()));
+          () -> edt(() -> PreviewTestHooks.previewProgress(view.localScene()) == null),
+          () ->
+              "World preview did not settle: "
+                  + edt(() -> PreviewTestHooks.previewProgress(view.localScene())));
       await(() -> edt(view.view3dPane()::outlinesExtent) != null);
       // A small snapshot can arrive first. With a design, every initial fit uses the outlines.
       assertEquals(List.of(), withoutOutlines, "the view was framed before the design's outlines");
@@ -2055,8 +2058,10 @@ class LiveCameraTest {
       await(() -> edt(() -> named(view.elementInspector(), "shape-areas-1-box")) != null);
       show(view, ViewMode.SCENE);
       await(
-          () -> edt(() -> view.localScene().previewProgress() == null),
-          () -> "World preview did not settle: " + edt(() -> view.localScene().previewProgress()));
+          () -> edt(() -> PreviewTestHooks.previewProgress(view.localScene()) == null),
+          () ->
+              "World preview did not settle: "
+                  + edt(() -> PreviewTestHooks.previewProgress(view.localScene())));
       assertBothAreasFramed(view);
       ReviewScreenshotTest.shootEveryTheme("view-first-3d-whole-design", view, WINDOW);
       var framed = frame(view);
@@ -2186,8 +2191,10 @@ class LiveCameraTest {
           () -> "The selection was not put back");
       await(() -> edt(view.view3dPane()::cameraFramed));
       await(
-          () -> edt(() -> view.localScene().previewProgress() == null),
-          () -> "World preview did not settle: " + edt(() -> view.localScene().previewProgress()));
+          () -> edt(() -> PreviewTestHooks.previewProgress(view.localScene()) == null),
+          () ->
+              "World preview did not settle: "
+                  + edt(() -> PreviewTestHooks.previewProgress(view.localScene())));
       SwingUtilities.invokeAndWait(() -> {
         for (int pass = 0; pass < 6; pass++) layout(view);
       });
@@ -2243,10 +2250,12 @@ class LiveCameraTest {
               "The first view was not framed: "
                   + edt(view.view3dPane()::camera)
                   + " / "
-                  + edt(() -> view.localScene().previewProgress()));
+                  + edt(() -> PreviewTestHooks.previewProgress(view.localScene())));
       await(
-          () -> edt(() -> view.localScene().previewProgress() == null),
-          () -> "World preview did not settle: " + edt(() -> view.localScene().previewProgress()));
+          () -> edt(() -> PreviewTestHooks.previewProgress(view.localScene()) == null),
+          () ->
+              "World preview did not settle: "
+                  + edt(() -> PreviewTestHooks.previewProgress(view.localScene())));
       SwingUtilities.invokeAndWait(() -> {
         for (int pass = 0; pass < 6; pass++) layout(view);
       });

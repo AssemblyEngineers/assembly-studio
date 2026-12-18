@@ -15,6 +15,7 @@ import org.assemblyengine.studio.view3d.ReviewLayer;
 import org.assemblyengine.studio.view3d.ReviewMarks;
 import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.workspace.preview.SceneMarks;
 
 /// The review layer of the 3D view, joined to the rest of the workspace: the cells that changed, or
 /// the design as it was or is, a click on those cells, and the camera going to a change.

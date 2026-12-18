@@ -30,6 +30,8 @@ import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.PlanProvenance;
+import org.assemblyengine.studio.workspace.preview.PreviewData;
+import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.junit.jupiter.api.Test;
 
 class PlanPreviewScreenshotTest {
@@ -119,7 +121,7 @@ class PlanPreviewScreenshotTest {
         assertNotNull(panel.planCellDetailsUnavailable());
         assertFalse(panel.readoutText().contains("Owner: floor"));
       }
-      assertSourceState(panel, planId, data.reason());
+      assertSourceState(panel, planId, PreviewTestHooks.reason(data));
 
       var image = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_ARGB);
       var graphics = image.createGraphics();

@@ -16,6 +16,7 @@ import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.dock.DockArea;
+import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.junit.jupiter.api.Test;
 
 class WorkspaceNavigationTest {
@@ -71,7 +72,7 @@ class WorkspaceNavigationTest {
       var miss = new org.assemblyengine.studio.lsp.LanguageServer.Run(0, 1, 0, 1, "write", "stone");
       var many = new java.util.ArrayList<org.assemblyengine.studio.lsp.LanguageServer.Run>();
       many.add(hit);
-      many.addAll(java.util.Collections.nCopies(SchematicSnapshot.RUN_LIMIT - 1, miss));
+      many.addAll(java.util.Collections.nCopies(PreviewTestHooks.RUN_LIMIT - 1, miss));
       var cells = java.util.Map.of("a", java.util.List.of(hit), "b", java.util.List.copyOf(many));
       var lsp =
           (org.assemblyengine.studio.lsp.LanguageServer)
@@ -88,18 +89,19 @@ class WorkspaceNavigationTest {
                                     (String) args[0], java.util.Map.of(), cells.get(args[0])));
                         default -> throw new AssertionError(method.getName());
                       });
-      var snapshot = SchematicSnapshot.collect(lsp, elements);
-      assertEquals(SchematicSnapshot.Status.LIMIT_EXCEEDED, snapshot.status());
-      view.previewData().useSite(snapshot, org.assemblyengine.studio.schematic.Overlaps.limited());
+      var snapshot = PreviewTestHooks.collect(lsp, elements);
+      assertEquals("LIMIT_EXCEEDED", snapshot.status());
+      PreviewTestHooks.useSite(
+          view.previewData(), snapshot, org.assemblyengine.studio.schematic.Overlaps.limited());
       var caret = view.caretPlace();
       view.showConflict("a");
       assertEquals(caret, view.caretPlace());
       assertFalse(view.statusBar().message().isEmpty());
       var small = java.util.Map.of("a", java.util.List.of(hit), "b", java.util.List.of(hit));
-      view.previewData()
-          .useSite(
-              new SchematicSnapshot(SchematicSnapshot.Status.COMPLETE, elements, small),
-              org.assemblyengine.studio.schematic.Overlaps.of(small, java.util.List.of("a")));
+      PreviewTestHooks.useSite(
+          view.previewData(),
+          PreviewTestHooks.complete(elements, small),
+          org.assemblyengine.studio.schematic.Overlaps.of(small, java.util.List.of("a")));
       view.showConflict("a");
       assertFalse(dock.bottomExpanded());
       assertEquals("a", view.previewSlice().selected());

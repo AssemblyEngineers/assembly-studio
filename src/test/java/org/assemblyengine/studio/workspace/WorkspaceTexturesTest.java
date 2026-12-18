@@ -21,6 +21,8 @@ import org.assemblyengine.studio.workspace.command.ArchiveSelection.Decision;
 import org.assemblyengine.studio.workspace.command.ArchiveSelection.Eligibility;
 import org.assemblyengine.studio.workspace.command.ArchiveSelection.Surface;
 import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
+import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
+import org.assemblyengine.studio.workspace.preview.SceneAssets;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -52,8 +54,10 @@ class WorkspaceTexturesTest {
     var assets = SceneAssets.standaloneRender(target.site(), store);
     try {
       SwingUtilities.invokeAndWait(() ->
-          assets.checkGameWith(() ->
-              new SceneAssets.GameCheck(() -> WorkspaceTextures.readGame(target), () -> true)));
+          PreviewTestHooks.checkGameWith(
+              assets,
+              () ->
+                  new SceneAssets.GameCheck(() -> WorkspaceTextures.readGame(target), () -> true)));
       var missing = choose(assets, untagged, Surface.PREVIEW);
       assertEquals(Eligibility.REFUSED, missing.eligibility());
       assertTrue(missing.message().contains("game version"));
@@ -67,7 +71,8 @@ class WorkspaceTexturesTest {
       assertEquals(Eligibility.REFUSED, choose(assets, wrong, Surface.PREVIEW).eligibility());
       assertEquals(Eligibility.REFUSED, choose(assets, invalid, Surface.RENDER).eligibility());
       assertEquals(Eligibility.RENDER_ONLY, choose(assets, untagged, Surface.RENDER).eligibility());
-      SwingUtilities.invokeAndWait(() -> assertEquals(Optional.of(right), assets.selected()));
+      SwingUtilities.invokeAndWait(
+          () -> assertEquals(Optional.of(right), PreviewTestHooks.selected(assets)));
       assertEquals(Optional.of(right), store.read());
     } finally {
       SwingUtilities.invokeAndWait(assets::close);

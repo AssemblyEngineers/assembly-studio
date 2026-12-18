@@ -30,6 +30,7 @@ import org.assemblyengine.studio.view3d.LayeredScene;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
+import org.assemblyengine.studio.workspace.preview.SceneMarks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

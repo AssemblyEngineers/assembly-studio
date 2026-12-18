@@ -27,6 +27,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 
@@ -305,17 +306,16 @@ class InspectorSelectionTest {
         site,
         view -> {
           var inspector = inspector(view);
-          var snapshot = SchematicSnapshot.collect(site.demoLsp(), site.demoLsp().elements());
+          var snapshot = PreviewTestHooks.collect(site.demoLsp(), site.demoLsp().elements());
           // Two elements write the same cell, so the preview has a conflict to open.
           var overlap = new LanguageServer.Run(0, 0, 0, 1, "write", "stone");
           var cells = new HashMap<>(snapshot.cells());
           cells.put("old_shed", List.of(overlap));
           cells.put("east_approach", List.of(overlap));
-          view.previewData()
-              .useSite(
-                  new SchematicSnapshot(
-                      SchematicSnapshot.Status.COMPLETE, snapshot.elements(), cells),
-                  Overlaps.of(cells, List.of("old_shed")));
+          PreviewTestHooks.useSite(
+              view.previewData(),
+              PreviewTestHooks.complete(snapshot.elements(), cells),
+              Overlaps.of(cells, List.of("old_shed")));
           var caret = view.caretPlace();
           assertEquals("east_approach", inspector.shownElement());
 

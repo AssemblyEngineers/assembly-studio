@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.preview;
 
 import java.util.function.Consumer;
 import org.assemblyengine.studio.actions.Actions;
@@ -10,7 +10,7 @@ import org.assemblyengine.studio.workspace.site.ElementSelection;
 ///
 /// A shown conflict stays drawn while the preview's data still shows it, and is cleared when a
 /// later read no longer does, so the preview never draws a conflict the design has lost.
-final class ConflictPreview {
+public final class ConflictPreview {
   private final StatusBar status;
   private final PreviewData preview;
   private final View3dPane view3d;
@@ -21,7 +21,7 @@ final class ConflictPreview {
 
   /// @param revealPreview brings the preview forward to show a drawn conflict
   /// @param run runs a window action offered from the status bar
-  ConflictPreview(
+  public ConflictPreview(
       StatusBar status,
       PreviewData preview,
       View3dPane view3d,
@@ -37,7 +37,7 @@ final class ConflictPreview {
   }
 
   /// Draws the conflict on `element` and selects it, or says why it cannot be drawn.
-  void show(String element) {
+  public void show(String element) {
     status.clearProblem("engine.settings");
     status.clearProblem("conflict-preview");
     switch (preview.conflictResult(element)) {
@@ -67,7 +67,7 @@ final class ConflictPreview {
   }
 
   /// Clears a drawn conflict the preview's latest data no longer shows.
-  void previewChanged() {
+  public void previewChanged() {
     if (!preview.conflictReadFailed()) status.clearProblem("conflict-preview");
     if (shown != null && preview.conflictResult(shown) != PreviewData.ConflictResult.SHOWN) {
       shown = null;

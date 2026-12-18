@@ -50,6 +50,8 @@ import org.assemblyengine.studio.view3d.VertexLayout;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
 import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
+import org.assemblyengine.studio.workspace.preview.LocalScene;
+import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -185,7 +187,7 @@ class SceneDesignTest {
     await(() -> made.get(0).design().tilesHeld() > 0);
     // The move's own requests must all be made before the count is taken, or a late batch for
     // the move would be counted against the highlight.
-    await(() -> onEventThread(() -> !scene.drivePending()) && made.get(0).idle());
+    await(() -> onEventThread(() -> !PreviewTestHooks.drivePending(scene)) && made.get(0).idle());
     var layer = made.get(0).design();
     int asked = channel.tileRequests();
     int cellsAsked = channel.cellRequests();
@@ -208,7 +210,7 @@ class SceneDesignTest {
   @Test
   void aCameraMoveIsPendingUntilItsRequestsAreMade() throws Exception {
     start();
-    await(() -> onEventThread(() -> !scene.drivePending()));
+    await(() -> onEventThread(() -> !PreviewTestHooks.drivePending(scene)));
     // With the event thread held, the pause ends and its event waits behind this task. The move has
     // not driven the streamer yet, so it must still count as pending.
     var pendingWhenPauseEnded = new boolean[1];
@@ -219,10 +221,10 @@ class SceneDesignTest {
       } catch (InterruptedException interrupted) {
         Thread.currentThread().interrupt();
       }
-      pendingWhenPauseEnded[0] = scene.drivePending();
+      pendingWhenPauseEnded[0] = PreviewTestHooks.drivePending(scene);
     });
     assertTrue(pendingWhenPauseEnded[0], "the move's requests are still to come");
-    await(() -> onEventThread(() -> !scene.drivePending()));
+    await(() -> onEventThread(() -> !PreviewTestHooks.drivePending(scene)));
   }
 
   @Test
@@ -439,7 +441,7 @@ class SceneDesignTest {
       pane = new View3dPane(switching, text -> {});
       pane.setSize(WIDTH, HEIGHT);
       scene =
-          new LocalScene(
+          PreviewTestHooks.localScene(
               site,
               lsp,
               archives,
@@ -481,7 +483,8 @@ class SceneDesignTest {
   private void awaitPickFrame() throws Exception {
     // Camera motion schedules tile requests on Swing. Let that turn and its requests settle
     // before looking for the renderer's published pixels at the requested pose.
-    await(() -> onEventThread(() -> !scene.drivePending()) && made.getFirst().idle());
+    await(
+        () -> onEventThread(() -> !PreviewTestHooks.drivePending(scene)) && made.getFirst().idle());
     assertFalse(made.getFirst().designMeshes().isEmpty(), "the fixture supplies drawable cells");
     View3dPaneTest.awaitCurrentSceneFrame(pane);
   }

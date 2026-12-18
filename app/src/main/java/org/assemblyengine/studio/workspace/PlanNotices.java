@@ -5,6 +5,7 @@ import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
+import org.assemblyengine.studio.workspace.preview.PreviewData;
 
 /// What the plan summary, the preview's slice, the saved renders and the Plan pane's lead say about
 /// a plan the design or the world data has moved past, and the step each offers.

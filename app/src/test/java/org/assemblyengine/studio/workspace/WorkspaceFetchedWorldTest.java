@@ -30,6 +30,8 @@ import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
+import org.assemblyengine.studio.workspace.preview.LocalScene;
+import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -342,7 +344,7 @@ class WorkspaceFetchedWorldTest {
   }
 
   private static LocalScene.Gate gate(LanguageServer lsp) {
-    return LocalScene.Gate.of(lsp, Optional.empty());
+    return PreviewTestHooks.gate(lsp, Optional.empty());
   }
 
   private static void write(Path site, String file, long modifiedSeconds) {

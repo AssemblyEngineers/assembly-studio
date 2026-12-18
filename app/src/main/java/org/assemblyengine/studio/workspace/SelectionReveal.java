@@ -17,6 +17,7 @@ import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPane.SelectionNotice;
 import org.assemblyengine.studio.view3d.View3dPane.Shown;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.preview.LocalScene;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 
 /// Owns framing, reveal and restore for the workspace selection on the event thread. A ready
