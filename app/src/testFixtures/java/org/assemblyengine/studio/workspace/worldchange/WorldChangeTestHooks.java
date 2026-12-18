@@ -33,7 +33,7 @@ public final class WorldChangeTestHooks {
   // The mutation panel.
 
   public static final String INPUTS_MOVED = MutationPanel.INPUTS_MOVED;
-  public static final String OUTSIDE_CHANGED = MutationPanel.OUTSIDE_CHANGED;
+  public static final String OUTSIDE_CHANGED = ReviewInputCheck.OUTSIDE_CHANGED;
 
   /// Mirrors [MutationPanel]'s input check so a lambda in another package can stand in for it.
   public interface InputCheck {

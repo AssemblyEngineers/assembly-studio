@@ -42,8 +42,6 @@ import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.artifacts.PlanInspection;
-import org.assemblyengine.studio.artifacts.ReceiptInspection;
-import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.cli.ApplyDryRun;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
@@ -75,7 +73,6 @@ import org.assemblyengine.studio.workspace.command.CommandPickers;
 import org.assemblyengine.studio.workspace.command.CommandTarget;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
-import org.assemblyengine.studio.workspace.command.ReceiptEligibility;
 import org.assemblyengine.studio.workspace.command.ServerChoices;
 import org.assemblyengine.studio.workspace.command.ServerFileLocation;
 import org.assemblyengine.studio.workspace.command.ServerInputs;
@@ -196,6 +193,7 @@ public final class MutationPanel extends DialogScaffold {
   private final MutationHistory history =
       new MutationHistory(this::selectHistory, this::expandHistory, () -> refreshHistory(null));
   private final MutationRunCheck runCheck = new MutationRunCheck(this::displayingForVerification);
+  private final ReviewInputCheck inputCheck = new ReviewInputCheck(this::finishCheck);
   private final ServerInputs serverInputs;
   private final Set<MutationRuns.Run> observed = Collections.newSetFromMap(new IdentityHashMap<>());
   private final JCheckBox acknowledge = new JCheckBox();
@@ -714,55 +712,18 @@ public final class MutationPanel extends DialogScaffold {
 
   // Said beside a review that is still on show, where Edit inputs is the way back to the inputs.
   static final String INPUTS_CHANGED = "Inputs changed. Edit inputs and review the command again.";
-  // Said once a review has been ended. The form is back on its inputs, and Review is the button.
-  static final String SITE_CHANGED =
-      "A file in this site changed after the review. Review the command again.";
   // Said once a review has been ended by a fetch or a block list choice. No file changed, and
-  // SITE_CHANGED would send the builder looking for an edit nobody made.
+  // ReviewInputCheck.SITE_CHANGED would send the builder looking for an edit nobody made.
   static final String INPUTS_MOVED = Refusal.SITE_INPUTS_CHANGED.reason();
-  static final String OUTSIDE_CHANGED = Refusal.ENGINE_CHANGED.reason();
 
-  static final String ENGINE_UNREADABLE =
-      "Studio can no longer read the engine this review used. Review the command again.";
-  static final String SERVERS_UNREADABLE =
-      "Studio can no longer read the servers file this review used. Review the command again.";
-  static final String SITE_UNREADABLE =
-      "Studio can no longer read the site folder this review used. Review the command again.";
-  static final String REVIEWED_UNREADABLE =
-      "Studio can no longer read everything this review used. Review the command again.";
-
-  /// What to say when the check of a frozen review could not read what the review read. Nothing is
-  /// known to have changed, so it does not say a file changed: it names what is gone when that is
-  /// plain to see, and otherwise says only that the review can no longer be checked. Reads the
-  /// disk, so not for the event thread.
-  static String unreadable(MutationReview frozen) {
-    try {
-      var links = LinkOption.NOFOLLOW_LINKS;
-      if (!Files.isExecutable(frozen.executable())) return ENGINE_UNREADABLE;
-      if (!Files.isReadable(frozen.config()) || !Files.isRegularFile(frozen.config(), links))
-        return SERVERS_UNREADABLE;
-      if (!Files.isDirectory(frozen.site(), links)) return SITE_UNREADABLE;
-    } catch (RuntimeException ignored) {
-      // The paths cannot be looked at either, which leaves the general sentence.
-    }
-    return REVIEWED_UNREADABLE;
-  }
-
-  /// How a frozen review is compared with the disk, which a test replaces to count the checks.
-  interface InputCheck {
-    MutationReview.Part changed(MutationReview frozen) throws MutationReview.ReviewException;
-  }
-
-  private InputCheck inputCheck = MutationReview::changed;
-
-  void inputCheckForTest(InputCheck check) {
-    inputCheck = check;
+  void inputCheckForTest(ReviewInputCheck.InputCheck check) {
+    inputCheck.use(check);
   }
 
   /// A writer has changed these paths on disk. A new path can change the frozen inventory even when
   /// the review had no file to read there before.
   public void siteFilesWritten(List<Path> paths) {
-    if (!closed && lifetime.knownWrite(paths)) endReview(SITE_CHANGED);
+    if (!closed && lifetime.knownWrite(paths)) endReview(ReviewInputCheck.SITE_CHANGED);
   }
 
   /// The site's files may have changed. A frozen review is checked against them, off this thread
@@ -778,43 +739,11 @@ public final class MutationPanel extends DialogScaffold {
     if (closed || endChangedReview()) return;
     var check = lifetime.possibleChange(paths);
     if (check == null) return;
-    runCheck(check);
+    inputCheck.start(check);
     updateButtons();
   }
 
-  private void runCheck(Check check) {
-    var reader = inputCheck;
-    Thread.ofVirtual()
-        .name("studio-review-inputs")
-        .start(() -> {
-          String reason = checkInputs(reader, check.command());
-          SwingUtilities.invokeLater(() -> finishCheck(check, reason));
-        });
-  }
-
-  private static String checkInputs(InputCheck check, MutationReview frozen) {
-    try {
-      var part = check.changed(frozen);
-      if (part == null) return null;
-      return part == MutationReview.Part.SITE ? siteChangeReason(frozen) : OUTSIDE_CHANGED;
-    } catch (MutationReview.ReviewException ex) {
-      return ex.reason() == MutationReview.Failure.LINK
-              || ex.reason() == MutationReview.Failure.LIMIT
-          ? ex.getMessage()
-          : unreadable(frozen);
-    } catch (RuntimeException ex) {
-      return unreadable(frozen);
-    }
-  }
-
-  private static String siteChangeReason(MutationReview frozen) {
-    if (frozen.mode() == MutationReview.Mode.APPLY) return SITE_CHANGED;
-    var selected = ReceiptInspection.inspect(frozen.site(), frozen.artifact());
-    if (selected.receipt() == null) return ReceiptEligibility.readReason(selected);
-    var problem = ReceiptStoreInspection.inspect(frozen.site()).rollbackStoreProblem();
-    return problem == null ? SITE_CHANGED : problem;
-  }
-
+  /// Decides what a finished check means for the review on show, which may have changed since.
   private void finishCheck(Check check, String reason) {
     if (!lifetime.checking(check)) return;
     if (reason != null) {
@@ -823,7 +752,7 @@ public final class MutationPanel extends DialogScaffold {
     }
     if (endChangedReview()) return;
     var retry = lifetime.checkPassed(check);
-    if (retry != null) runCheck(retry);
+    if (retry != null) inputCheck.start(retry);
     else updateButtons();
   }
 
@@ -1359,7 +1288,7 @@ public final class MutationPanel extends DialogScaffold {
     if (reviewed == null) return null;
     // The review includes the edits already made. Waiting choices may replace later inputs.
     edited.clear();
-    if (reviewed.check() != null) runCheck(reviewed.check());
+    if (reviewed.check() != null) inputCheck.start(reviewed.check());
     lockInputs(true);
     inputFields.setVisible(false);
     setDetails(reviewDetails(command));
@@ -2041,6 +1970,7 @@ public final class MutationPanel extends DialogScaffold {
     runCheck.present(null);
     progressTimer.stop();
     lifetime.discard();
+    inputCheck.close();
     if (preparationWorker != null) preparationWorker.cancel(true);
     if (historyWorker != null) historyWorker.cancel(true);
     unsubscribeAvailability.run();
