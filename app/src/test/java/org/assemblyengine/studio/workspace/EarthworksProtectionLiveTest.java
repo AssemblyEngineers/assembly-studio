@@ -18,6 +18,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 import javax.swing.AbstractButton;
 import javax.swing.JTextField;
@@ -44,6 +45,7 @@ import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.shapes.LevelValidation;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
+import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.ui.kit.NumberField;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.review.ProposalController;
@@ -310,11 +312,22 @@ class EarthworksProtectionLiveTest {
       view.view3dPane().setMode(ViewMode.PLAN);
       view.view3dPane().sliceView().setLayerY(PLAN_LAYER);
       layout(view);
-      var pad = assertInstanceOf(AbstractButton.class, named(view, "extension-action-" + PAD));
-      assertTrue(pad.isVisible() && pad.isEnabled());
-      pad.doClick(0);
     });
-    awaitState(() -> view.toolsForTest().session().drawingFootprint(), "pad placement", 15);
+    var session = view.toolsForTest().session();
+    // Pad says it is available while a design check runs, but the host then refuses to start the
+    // drawing until the selected element has loaded and says so only as a drawing error. Click
+    // again until the drawing starts, as a person would.
+    awaitState(
+        () -> {
+          if (session.drawingFootprint()) return true;
+          if (view.unavailableReason(PAD) != null) return false;
+          var pad = assertInstanceOf(AbstractButton.class, named(view, "extension-action-" + PAD));
+          assertTrue(pad.isVisible() && pad.isEnabled());
+          pad.doClick(0);
+          return session.drawingFootprint();
+        },
+        "pad placement",
+        30);
     SwingUtilities.invokeAndWait(() -> {
       clickCell(view, 8, PLAN_LAYER, 6);
       clickCell(view, 8, PLAN_LAYER, 7);
@@ -360,32 +373,48 @@ class EarthworksProtectionLiveTest {
   }
 
   private static void checkToolbarPick(WorkspaceView view, boolean allowsFill) throws Exception {
-    awaitToolbarReach(
-        view,
+    Predicate<ReachableLevels> expected =
         allowsFill
             ? reach -> reach instanceof LevelRange && LevelValidation.refusal(FILL, reach) == null
-            : EarthworksProtectionLiveTest::refusesFill,
-        allowsFill ? "checked and allowing fill" : "checked and refusing fill");
+            : EarthworksProtectionLiveTest::refusesFill;
+    String description = allowsFill ? "checked and allowing fill" : "checked and refusing fill";
+    awaitToolbarReach(view, expected, description);
     var session = view.toolsForTest().session();
-    SwingUtilities.invokeAndWait(() -> {
-      var reach = session.levelRange().orElseThrow();
-      assertTrue(reach instanceof LevelRange || reach instanceof NoLevel, reach::toString);
-      var explanation = LevelValidation.refusal(FILL, reach);
-      assertEquals(allowsFill, explanation == null, reach::toString);
-      view.view3dPane().setMode(ViewMode.ELEVATION);
-      view.view3dPane().sliceView().setSectionZ(7);
-      layout(view);
-      clickCell(view, 8, FILL, 7);
-      if (allowsFill) {
-        assertEquals(new Point(8, FILL, 7), session.levelPick());
-        assertNull(view.unavailableReason("tools.commit"));
-      } else {
-        assertNull(session.levelPick());
-        assertEquals(explanation, session.drawingError());
-        assertTrue(prompt(view).guidance().contains(explanation), () -> prompt(view).guidance());
-      }
-      assertEquals(GRADE, view.editorPanel().currentText());
-    });
+    // A design check that starts after the wait withdraws the protections the reach came from
+    // until it ends. Pick in the same event as a look at the reach, and only once, since a poll
+    // already queued can run after the pick.
+    var picked = new AtomicBoolean();
+    awaitState(
+        () -> {
+          if (picked.get()) return true;
+          var current = session.levelRange();
+          if (current.filter(expected).isEmpty()) return false;
+          picked.set(true);
+          pickFill(view, session, current.orElseThrow(), allowsFill);
+          return true;
+        },
+        "the Pad tool to pick with the footprint " + description,
+        30);
+  }
+
+  private static void pickFill(
+      WorkspaceView view, ToolSession session, ReachableLevels reach, boolean allowsFill) {
+    assertTrue(reach instanceof LevelRange || reach instanceof NoLevel, reach::toString);
+    var explanation = LevelValidation.refusal(FILL, reach);
+    assertEquals(allowsFill, explanation == null, reach::toString);
+    view.view3dPane().setMode(ViewMode.ELEVATION);
+    view.view3dPane().sliceView().setSectionZ(7);
+    layout(view);
+    clickCell(view, 8, FILL, 7);
+    if (allowsFill) {
+      assertEquals(new Point(8, FILL, 7), session.levelPick());
+      assertNull(view.unavailableReason("tools.commit"));
+    } else {
+      assertNull(session.levelPick());
+      assertEquals(explanation, session.drawingError());
+      assertTrue(prompt(view).guidance().contains(explanation), () -> prompt(view).guidance());
+    }
+    assertEquals(GRADE, view.editorPanel().currentText());
   }
 
   private static void closeToolbarPad(WorkspaceView view) throws Exception {
