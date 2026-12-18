@@ -33,7 +33,7 @@ final class WorkspaceEditing {
     void release(Tab tab);
 
     /// Records an applied edit as one step of the design history.
-    void remember(String title, WorkspaceEditApplier.Applied edit);
+    DesignHistory.Step remember(String title, WorkspaceEditApplier.Applied edit);
   }
 
   private static final String BUSY = "Studio couldn’t apply the edit while the editor was busy.";
@@ -192,6 +192,16 @@ final class WorkspaceEditing {
         };
     if (applier == null) apply(edit, remember, null, printed);
     else apply(edit, remember, null, printed, applier, false);
+  }
+
+  /// Records an edit applied elsewhere as one step of the design history.
+  DesignHistory.Step remember(String title, WorkspaceEditApplier.Applied edit) {
+    return host.remember(title, edit);
+  }
+
+  /// An open file's buffer as an edit outside a drawing sees it. Callable from any thread.
+  Optional<WorkspaceEditApplier.OpenBuffer> openBuffer(Path file) {
+    return host.openBuffer(file, null);
   }
 
   /// An applier over `buffers` that may remove the settings files this owner's edits created.

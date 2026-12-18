@@ -1154,8 +1154,8 @@ public final class EditorPanel extends ToolWindow
     }
 
     @Override
-    public void remember(String title, WorkspaceEditApplier.Applied edit) {
-      rememberWorkspaceEdit(title, edit);
+    public DesignHistory.Step remember(String title, WorkspaceEditApplier.Applied edit) {
+      return rememberWorkspaceEdit(title, edit);
     }
   }
 
@@ -1243,7 +1243,8 @@ public final class EditorPanel extends ToolWindow
         });
   }
 
-  DesignHistory.Step rememberWorkspaceEdit(String title, WorkspaceEditApplier.Applied edit) {
+  private DesignHistory.Step rememberWorkspaceEdit(
+      String title, WorkspaceEditApplier.Applied edit) {
     var step =
         new DesignHistory.Step(
             title,
@@ -1501,9 +1502,19 @@ public final class EditorPanel extends ToolWindow
       BlockMove.Destination destination,
       Supplier<String> unavailable,
       Consumer<BlockMove.Outcome> done) {
-    new BlockMoveTransaction(
-            this,
+    var owners =
+        new BlockMoveTransaction.Owners(
+            site.root(),
             lsp,
+            fileQueue,
+            fileOperations,
+            openFiles,
+            disk,
+            workspaceEditing,
+            designHistory,
+            new MoveHost());
+    new BlockMoveTransaction(
+            owners,
             offer,
             destination,
             unavailable,
@@ -1535,50 +1546,53 @@ public final class EditorPanel extends ToolWindow
     moveNotice.dismiss();
   }
 
-  /// Why no Move block can start now, or null.
-  String moveBlocked() {
-    if (site.isDemo()) return "A recorded site’s files are not changed.";
-    if (disposed || disposeRequested) return "This site is closed.";
-    if (isBusy() || workspaceEditing.drawing() || designHistory.replaying())
-      return "Wait for the current file operation.";
-    return null;
-  }
+  /// The editor as a Move block holds and releases its tabs.
+  private final class MoveHost implements BlockMoveTransaction.Host {
+    @Override
+    public String moveBlocked() {
+      if (site.isDemo()) return "A recorded site’s files are not changed.";
+      if (disposed || disposeRequested) return "This site is closed.";
+      if (isBusy() || workspaceEditing.drawing() || designHistory.replaying())
+        return "Wait for the current file operation.";
+      return null;
+    }
 
-  Path siteRoot() {
-    return site.root();
-  }
+    @Override
+    public boolean closing() {
+      return disposed || disposeRequested;
+    }
 
-  EditorFileQueue fileQueue() {
-    return fileQueue;
-  }
+    @Override
+    public boolean closed() {
+      return disposed;
+    }
 
-  EditorFileOperations fileOperations() {
-    return fileOperations;
-  }
+    @Override
+    public boolean canEdit(Tab tab) {
+      return EditorPanel.this.canEdit(tab);
+    }
 
-  WorkspaceEditApplier workspaceApplier(WorkspaceEditApplier.OpenBuffers buffers) {
-    return workspaceEditing.applier(buffers);
-  }
+    @Override
+    public void setBusy(boolean value) {
+      busy = value;
+    }
 
-  /// The tab's text as a workspace edit sees it, from any thread, writable only while `writable`
-  /// says so on the event thread. The owner of an operation that locked the tab decides that.
-  WorkspaceEditApplier.OpenBuffer tabBuffer(Tab tab, BooleanSupplier writable) {
-    return new TabBuffer(tab, null) {
-      @Override
-      public boolean editable() {
-        return onEventThread(writable::getAsBoolean);
-      }
-    };
-  }
+    @Override
+    public void unlock(Tab tab) {
+      if (openFiles.contains(tab))
+        tab.editor.area().setEditable(!disposed && !operations.formatLocked());
+    }
 
-  /// Gives a tab that an operation made read-only back to the builder, unless Studio is closing or
-  /// formatting.
-  void unlockTab(Tab tab) {
-    if (hasOpenTab(tab)) tab.editor.area().setEditable(!disposed && !operations.formatLocked());
-  }
-
-  void savedWithHistory(DesignHistory.Step step) {
-    designHistory.savedWith(step);
+    /// The owner of an operation that locked the tab decides when it is writable.
+    @Override
+    public WorkspaceEditApplier.OpenBuffer tabBuffer(Tab tab, BooleanSupplier writable) {
+      return new TabBuffer(tab, null) {
+        @Override
+        public boolean editable() {
+          return onEventThread(writable::getAsBoolean);
+        }
+      };
+    }
   }
 
   /// Reads an open tab without depending on an engine connection or touching the disk.

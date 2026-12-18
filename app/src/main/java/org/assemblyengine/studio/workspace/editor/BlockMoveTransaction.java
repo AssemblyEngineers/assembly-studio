@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.contracts.SitePath;
@@ -36,7 +37,46 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
 /// stopped move has to outlive Studio: after a restart the engine still reports the block in the
 /// source, and moving it again is the safe next step.
 final class BlockMoveTransaction {
-  private final EditorPanel editor;
+  /// The editor's gate on a move and its hold on the two tabs. Calls are made on the event thread.
+  interface Host {
+    /// Why no move can start now, or null.
+    String moveBlocked();
+
+    /// Whether the editor has closed or waits to close once formatting finishes.
+    boolean closing();
+
+    /// Whether the editor has closed.
+    boolean closed();
+
+    /// Whether the builder could type in `tab` now.
+    boolean canEdit(Tab tab);
+
+    /// Holds or releases the editor for a file operation.
+    void setBusy(boolean busy);
+
+    /// Gives a tab the move made read-only back to the builder, unless Studio is closing or
+    /// formatting.
+    void unlock(Tab tab);
+
+    /// The tab's text as a workspace edit sees it, from any thread, writable only while `writable`
+    /// says so on the event thread.
+    WorkspaceEditApplier.OpenBuffer tabBuffer(Tab tab, BooleanSupplier writable);
+  }
+
+  /// What every move in one editor works through.
+  record Owners(
+      Path root,
+      LanguageServer lsp,
+      EditorFileQueue queue,
+      EditorFileOperations fileOperations,
+      OpenFiles files,
+      DiskActivity disk,
+      WorkspaceEditing editing,
+      DesignHistory history,
+      Host host) {}
+
+  private final Owners owners;
+  private final Host host;
   private final Path root;
   private final LanguageServer lsp;
   private final MoveOffer offer;
@@ -50,15 +90,15 @@ final class BlockMoveTransaction {
   private WorkspaceEditApplier.Applied addition;
 
   BlockMoveTransaction(
-      EditorPanel editor,
-      LanguageServer lsp,
+      Owners owners,
       MoveOffer offer,
       BlockMove.Destination destination,
       Supplier<String> unavailable,
       Consumer<BlockMove.Outcome> done) {
-    this.editor = editor;
-    this.root = editor.siteRoot();
-    this.lsp = lsp;
+    this.owners = owners;
+    this.host = owners.host();
+    this.root = owners.root();
+    this.lsp = owners.lsp();
     this.offer = offer;
     this.destination = destination;
     this.unavailable = unavailable;
@@ -80,7 +120,7 @@ final class BlockMoveTransaction {
       return;
     }
     try {
-      editor.fileQueue().read(() -> read(source, target), this::prepare);
+      owners.queue().read(() -> read(source, target), this::prepare);
     } catch (RuntimeException notStarted) {
       decline("Studio couldn’t start the file operation. Try again.");
     }
@@ -95,18 +135,18 @@ final class BlockMoveTransaction {
   }
 
   private boolean closed() {
-    return editor.formatDisposed() || editor.disposalDeferred();
+    return host.closing();
   }
 
   private String readiness() {
     var problem = unavailable.get();
     if (problem != null) return problem;
-    problem = editor.moveBlocked();
+    problem = host.moveBlocked();
     if (problem != null) return problem;
     if (from().equals(to())
         || !Objects.equals(offer.existing(), destination.createsFile() ? null : to()))
       return "Choose a different design file.";
-    if (destination.createsFile() && editor.openTab(to()) != null)
+    if (destination.createsFile() && owners.files().tab(to()) != null)
       return to() + " is already open. Choose another name.";
     if (!sameApprovedEdits())
       return "The open files changed. Reopen Move block to review the current edits.";
@@ -114,12 +154,12 @@ final class BlockMoveTransaction {
   }
 
   private boolean sameApprovedEdits() {
-    return offer.revisions().matchesOpenTabs(editor.moveTabs(from(), to()))
-        && offer.unsaved().equals(editor.unsavedMoveFiles(from(), to()));
+    return offer.revisions().matchesOpenTabs(owners.files().moveTabs(from(), to()))
+        && offer.unsaved().equals(owners.files().unsavedMoveFiles(from(), to()));
   }
 
   private EditBuffer openInput(Path file) {
-    var tab = editor.openTab(file);
+    var tab = owners.files().tab(file);
     if (tab == null) return null;
     var version = lsp.fileVersions().get(SitePath.slashed(file));
     return new EditBuffer(tab.buffer.liveText(), version == null ? null : version.longValue());
@@ -158,16 +198,16 @@ final class BlockMoveTransaction {
     }
     var finding = offer.finding().diagnostic();
     var block = BlockMove.at(inputs.source().text(), finding.line(), BlockMove.blockType(finding));
-    var tabs = editor.moveTabs(from(), to());
-    if (!tabs.stream().allMatch(editor::canEdit)) {
+    var tabs = owners.files().moveTabs(from(), to());
+    if (!tabs.stream().allMatch(host::canEdit)) {
       decline("Wait for the current file operation.");
       return;
     }
     plan = BlockMove.plan(inputs.source(), block, inputs.destination());
-    sourceTab = editor.openTab(from());
+    sourceTab = owners.files().tab(from());
     buffers = new MoveBuffers(tabs, offer.revisions());
-    applier = editor.workspaceApplier(buffers::find);
-    editor.setFileOperationBusy(true);
+    applier = owners.editing().applier(buffers::find);
+    host.setBusy(true);
     tabs.forEach(tab -> tab.editor.area().setEditable(false));
     if (plan.addition() == null) added(null);
     else submit(this::addOnWorker, this::added, new WorkspaceEditApplier.Refused(NOT_STARTED));
@@ -179,7 +219,7 @@ final class BlockMoveTransaction {
   ///   reports what the files hold at that point
   private <T> void submit(Supplier<T> work, Consumer<T> next, T notStarted) {
     try {
-      editor.fileQueue().submit(work, next);
+      owners.queue().submit(work, next);
     } catch (RuntimeException refused) {
       next.accept(notStarted);
     }
@@ -225,20 +265,20 @@ final class BlockMoveTransaction {
     }
     if (outcome instanceof WorkspaceEditApplier.Refused no) {
       buffers.release();
-      editor.recheckSiteFiles();
+      owners.disk().recheck();
       done.accept(
           new BlockMove.Outcome.Declined("Studio couldn’t move the block. " + no.message()));
       return;
     }
     addition = (WorkspaceEditApplier.Applied) outcome;
-    if (addition != null) editor.publishDiskWrites(addition.diskWrites());
+    if (addition != null) owners.disk().written(addition.diskWrites());
     var target = buffers.unlock(to());
-    editor.setFileOperationBusy(false);
+    host.setBusy(false);
     if (target == null || !target.needsSave) {
       remove();
       return;
     }
-    editor.fileOperations().saveApproved(List.of(target.saveTarget(null)), this::destinationSaved);
+    owners.fileOperations().saveApproved(List.of(target.saveTarget(null)), this::destinationSaved);
   }
 
   private void destinationSaved(SaveOutcome saved) {
@@ -252,7 +292,7 @@ final class BlockMoveTransaction {
 
   /// The second half. The source changes only while the destination on disk holds the block.
   private void remove() {
-    editor.setFileOperationBusy(true);
+    host.setBusy(true);
     submit(
         this::removeOnWorker,
         this::removed,
@@ -270,7 +310,7 @@ final class BlockMoveTransaction {
       var problem =
           EditorPanel.onEventThread(() -> {
             if (closed()) return "This site is closed.";
-            return editor.openTab(from()) == sourceTab
+            return owners.files().tab(from()) == sourceTab
                     && (sourceTab == null || offer.revisions().includes(sourceTab))
                 ? null
                 : "The source changed.";
@@ -298,18 +338,18 @@ final class BlockMoveTransaction {
       return;
     }
     if (removal.destinationLost() || removal.edit() instanceof WorkspaceEditApplier.Refused) {
-      editor.recheckSiteFiles();
+      owners.disk().recheck();
       var partial = partial();
       stop(true, removal.destinationLost() ? partial.destinationLost() : partial.sourceKept());
       return;
     }
     var removed = (WorkspaceEditApplier.Applied) removal.edit();
-    editor.publishDiskWrites(removed.diskWrites());
+    owners.disk().written(removed.diskWrites());
     var edit = addition == null ? removed : addition.followedBy(removed);
     DesignHistory.Step step;
     List<MoveBuffer> saves;
     try {
-      step = editor.rememberWorkspaceEdit(title(), edit);
+      step = owners.editing().remember(title(), edit);
     } finally {
       saves = buffers.release();
     }
@@ -318,7 +358,7 @@ final class BlockMoveTransaction {
             .filter(buffer -> buffer.tab == sourceTab && buffer.needsSave)
             .map(buffer -> buffer.saveTarget(this::sourceHold))
             .toList();
-    editor.fileOperations().saveApproved(source, saved -> sourceSaved(step, saved));
+    owners.fileOperations().saveApproved(source, saved -> sourceSaved(step, saved));
   }
 
   private String sourceHold() {
@@ -328,7 +368,7 @@ final class BlockMoveTransaction {
   private void sourceSaved(DesignHistory.Step step, SaveOutcome saved) {
     if (closed()) return;
     if (saved.result() == StudioDocument.SaveResult.SAVED) {
-      editor.savedWithHistory(step);
+      owners.history().savedWith(step);
       done.accept(new BlockMove.Outcome.Saved());
     } else
       done.accept(new BlockMove.Outcome.MovedNotSaved(partial().sourceNotSaved(saveStop(saved))));
@@ -340,11 +380,11 @@ final class BlockMoveTransaction {
   private void stop(boolean copySaved, String message) {
     DesignHistory.Step step = null;
     try {
-      if (addition != null) step = editor.rememberWorkspaceEdit(title(), addition);
+      if (addition != null) step = owners.editing().remember(title(), addition);
     } finally {
       buffers.release();
     }
-    if (step != null && copySaved) editor.savedWithHistory(step);
+    if (step != null && copySaved) owners.history().savedWith(step);
     done.accept(new BlockMove.Outcome.MovedNotSaved(message));
   }
 
@@ -384,13 +424,13 @@ final class BlockMoveTransaction {
 
     Optional<WorkspaceEditApplier.OpenBuffer> find(Path file) {
       return EditorPanel.onEventThread(() -> {
-        if (active == null) return editor.openBuffer(file);
-        if (editor.formatDisposed())
+        if (active == null) return owners.editing().openBuffer(file);
+        if (host.closed())
           throw new IllegalStateException("The editor was closed during the move.");
         for (var buffer : active)
           if (buffer.file().equals(file))
             return Optional.<WorkspaceEditApplier.OpenBuffer>of(buffer);
-        return editor.openBuffer(file);
+        return owners.editing().openBuffer(file);
       });
     }
 
@@ -398,7 +438,7 @@ final class BlockMoveTransaction {
     MoveBuffer unlock(Path file) {
       for (var buffer : active) {
         if (!buffer.file().equals(file)) continue;
-        editor.unlockTab(buffer.tab);
+        host.unlock(buffer.tab);
         return buffer;
       }
       return null;
@@ -407,8 +447,8 @@ final class BlockMoveTransaction {
     List<MoveBuffer> release() {
       var released = active;
       active = null;
-      editor.setFileOperationBusy(false);
-      for (var buffer : released) editor.unlockTab(buffer.tab);
+      host.setBusy(false);
+      for (var buffer : released) host.unlock(buffer.tab);
       return released;
     }
   }
@@ -423,7 +463,7 @@ final class BlockMoveTransaction {
 
     MoveBuffer(Tab tab, TabRevisions approved) {
       this.tab = tab;
-      this.live = editor.tabBuffer(tab, this::writable);
+      this.live = host.tabBuffer(tab, this::writable);
       this.approved = approved;
       needsSave = tab.buffer.dirty();
     }
@@ -453,7 +493,7 @@ final class BlockMoveTransaction {
     }
 
     private boolean writable() {
-      return !editor.formatDisposed() && editor.hasOpenTab(tab) && approvedToSave();
+      return !host.closed() && owners.files().contains(tab) && approvedToSave();
     }
 
     @Override
