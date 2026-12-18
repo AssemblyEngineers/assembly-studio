@@ -15,8 +15,7 @@ import org.junit.jupiter.api.Test;
 
 /// A caller waiting on an Inspector save hears exactly one outcome, even when the Inspector closes.
 class InspectorEditsTest {
-  private static final ElementInspector.EditSource SOURCE =
-      new ElementInspector.EditSource(1, 0, Optional.empty(), Map.of());
+  private static final EditSource SOURCE = new EditSource(1, 0, Optional.empty(), Map.of());
 
   @Test
   void closingWhileTheEngineIsPrintingAnswersOnceAndCancelsThePrint() throws Exception {

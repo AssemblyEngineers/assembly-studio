@@ -23,7 +23,6 @@ import org.assemblyengine.studio.serve.WorkspaceEdit.Range;
 import org.assemblyengine.studio.workspace.inspector.ElementFormState.Binding;
 import org.assemblyengine.studio.workspace.inspector.ElementFormState.Declaration;
 import org.assemblyengine.studio.workspace.inspector.ElementFormState.FormChange;
-import org.assemblyengine.studio.workspace.inspector.ElementInspector.EditSource;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector.MemberSelection;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;

@@ -57,10 +57,6 @@ import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
-import org.assemblyengine.studio.workspace.inspector.ElementInspector.EditNotice;
-import org.assemblyengine.studio.workspace.inspector.ElementInspector.EditSource;
-import org.assemblyengine.studio.workspace.inspector.ElementInspector.ReadState;
-import org.assemblyengine.studio.workspace.inspector.ElementInspector.RecoveryNavigation;
 
 /// Owns the site's settings reply and its optional Swing presentation on the event thread.
 /// Extensions can read the accepted reply before any settings controls have been built.

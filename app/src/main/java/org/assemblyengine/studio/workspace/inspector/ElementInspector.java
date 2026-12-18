@@ -81,7 +81,6 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.EditSaveProgress;
 import org.assemblyengine.studio.ui.EmptyState;
-import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.Prose;
@@ -118,8 +117,6 @@ public final class ElementInspector extends ToolWindow {
   private static final String OUTDATED_SETTINGS =
       "These settings can’t be edited until the design errors are fixed.";
   private static final String RETRY_SETTINGS = "inspector.retry-settings";
-  private static final String RETRY_EDIT = "inspector.retry-edit";
-  private static final String RECOVER_SETTING = "inspector.recover-setting";
   static final String OPEN_BLOCKING_FINDING = "inspector.open-blocking-finding";
   static final String OPEN_SETTINGS_FILE = "inspector.open-settings-file";
 
@@ -209,13 +206,6 @@ public final class ElementInspector extends ToolWindow {
   private RecoveryNavigation navigation = RecoveryNavigation.NONE;
   private MemberForm.ChoiceRepair choiceRepair;
 
-  record RecoveryNavigation(
-      Consumer<Diagnostic> openFinding,
-      Runnable openSettingsFile,
-      BooleanSupplier hasSettingsFile) {
-    static final RecoveryNavigation NONE = new RecoveryNavigation(null, null, () -> false);
-  }
-
   private final JTabbedPane tabs = Tabs.create();
   private final JPanel extensionSections = new StudioPanel();
   private final Map<String, JComponent> contributedSections = new LinkedHashMap<>();
@@ -227,36 +217,6 @@ public final class ElementInspector extends ToolWindow {
 
   private record SolveSource(String element, Optional<String> snapshot, long connection) {}
 
-  record ReadState(
-      LanguageServer.State state,
-      boolean trusted,
-      long connection,
-      long revision,
-      long designCheckRevision,
-      boolean checking,
-      Optional<String> snapshot,
-      Map<String, Integer> versions) {
-    static ReadState capture(LanguageServer lsp, boolean trusted) {
-      return new ReadState(
-          lsp.state(),
-          trusted,
-          lsp.connectionGeneration(),
-          lsp.elementsRevision(),
-          lsp.designCheckRevision(),
-          lsp.checkingDesign(),
-          lsp.elementsSnapshot(),
-          lsp.fileVersions());
-    }
-
-    EditSource siteSource() {
-      return new EditSource(SITE_SCOPE, connection, snapshot, versions);
-    }
-
-    EditSource elementSource(long session) {
-      return new EditSource(session, connection, snapshot, versions);
-    }
-  }
-
   private ReadState lastRead;
   private ReadState cachedAt;
   private final LinkedHashMap<WorkspaceClient.ElementTarget, WorkspaceClient.Members>
@@ -266,25 +226,11 @@ public final class ElementInspector extends ToolWindow {
     return ReadState.capture(lsp, trusted.getAsBoolean());
   }
 
-  // A repaint or another members request is not a change to the source of an edit.
-  record EditSource(
-      long selection, long connection, Optional<String> snapshot, Map<String, Integer> versions) {
-    boolean current(LanguageServer lsp) {
-      var state = lsp.state();
-      return state != LanguageServer.State.STOPPED
-          && state != LanguageServer.State.UNAVAILABLE
-          && connection == lsp.connectionGeneration()
-          && snapshot.equals(lsp.elementsSnapshot())
-          && versions.equals(lsp.fileVersions());
-    }
-  }
-
-  private static final long SITE_SCOPE = -1;
-
   private boolean editable(EditSource source) {
     return !disposed
         && source.current(lsp)
-        && (source.selection() == SITE_SCOPE || formState.owns(source) && currentDeclaration());
+        && (source.selection() == EditSource.SITE_SCOPE
+            || formState.owns(source) && currentDeclaration());
   }
 
   private boolean currentDeclaration() {
@@ -1881,12 +1827,6 @@ public final class ElementInspector extends ToolWindow {
         new DesignMessage.Action(RETRY_SETTINGS, "Retry", retry));
   }
 
-  private static DesignMessagePanel problem(
-      String message, String details, DesignMessage.Action action) {
-    return new DesignMessagePanel(
-        new DesignMessage(DesignMessage.Kind.PROBLEM, message, details, action));
-  }
-
   static String readOnlyReason(Diagnostic blocking) {
     return blocking != null
         ? OUTDATED_SETTINGS
@@ -1910,61 +1850,6 @@ public final class ElementInspector extends ToolWindow {
     button.setActionCommand(id);
     button.addActionListener(event -> run.run());
     return button;
-  }
-
-  static final class EditNotice extends StudioPanel {
-    private Request request;
-    private DesignMessage.Action action;
-    private Runnable update;
-
-    EditNotice() {
-      super(new BorderLayout());
-      setOpaque(false);
-      FocusReturn.install(this);
-    }
-
-    DesignMessage.Action action(String id) {
-      return matchingAction(action, id);
-    }
-
-    void begin(Request request) {
-      this.request = request;
-      hideRecovery();
-    }
-
-    boolean owns(Request request) {
-      return this.request == request;
-    }
-
-    void clear() {
-      request = null;
-      hideRecovery();
-    }
-
-    private void hideRecovery() {
-      update = null;
-      if (action == null) return;
-      action = null;
-      replace(this, null);
-    }
-
-    void refresh() {
-      if (update != null) update.run();
-    }
-
-    void recover(Failure failure, BooleanSupplier matching, Runnable retry, Runnable go) {
-      update =
-          () -> {
-            String id = matching.getAsBoolean() ? RETRY_EDIT : RECOVER_SETTING;
-            if (action(id) != null) return;
-            action =
-                id.equals(RETRY_EDIT)
-                    ? new DesignMessage.Action(RETRY_EDIT, "Retry", retry)
-                    : new DesignMessage.Action(RECOVER_SETTING, "Go to setting", go);
-            replace(this, problem(failure.message(), failure.details(), action));
-          };
-      refresh();
-    }
   }
 
   static CompletableFuture<WorkspaceClient.PrintResult> printMember(
