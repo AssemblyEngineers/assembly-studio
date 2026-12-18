@@ -45,4 +45,9 @@ public final class DrawingTestHooks {
   public static String unavailableReason(ToolPanel tools, String id) {
     return tools.unavailableReason(id);
   }
+
+  /// Runs the callback a finished drawing uses to select `element` in `file`.
+  public static void selectDrawnElement(ToolPanel tools, String element, String file) {
+    tools.selectDrawnElement(element, file);
+  }
 }

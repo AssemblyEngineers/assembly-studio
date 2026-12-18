@@ -3,10 +3,8 @@ package org.assemblyengine.studio.workspace.drawing;
 import java.awt.Component;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -15,7 +13,6 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import java.util.regex.Pattern;
 import javax.swing.JComponent;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
@@ -30,18 +27,11 @@ import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
-import org.assemblyengine.studio.serve.Member;
-import org.assemblyengine.studio.serve.MemberType;
-import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ServeChannel;
-import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.Target;
 import org.assemblyengine.studio.serve.ToolClient;
-import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
-import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
-import org.assemblyengine.studio.shapes.MemberNames;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.tools.DrawingShape;
 import org.assemblyengine.studio.tools.ToolSession;
@@ -86,12 +76,7 @@ public final class ToolPanel {
   private final GestureEditors gestures;
   private final ToolDrawingEditor drawingEditor;
   private boolean finishing;
-  private Workspace.Selected before;
-  private String element, drawingFile, kind;
-  private WorkspaceClient.Members drawingMembers;
-  private FinishedBox finishedBox;
-  private BiConsumer<Workspace.Element, WorkspaceEdit.Position> selectElement =
-      (ignored, point) -> {};
+  private final DrawnElement drawn;
   private final List<RegisteredTool> moduleTools = new ArrayList<>();
   private RegisteredTool moduleToolOwner;
   private final Function<String, String> text;
@@ -111,9 +96,6 @@ public final class ToolPanel {
   interface Presenter {
     void show(DialogScaffold dialog, String title, boolean modal);
   }
-
-  private record FinishedBox(
-      String file, String buffer, WorkspaceClient.Members before, MemberValue.BoxValue drawn) {}
 
   private record NewDrawing(String kind, String snapshot, String guidance) {}
 
@@ -141,6 +123,7 @@ public final class ToolPanel {
     this.view = view;
     this.text = text;
     selection = new DrawingSelection(lsp);
+    drawn = new DrawnElement(lsp, text, selection, this::drawingResult);
     presenter = this::showDialog;
     catalog =
         new DrawingToolCatalog(lsp, channel, this::toolConnectionChanged, this::catalogChanged);
@@ -236,7 +219,7 @@ public final class ToolPanel {
 
           @Override
           public Target currentTarget(Target original) {
-            return currentDrawingTarget(original);
+            return drawn.target(original);
           }
 
           @Override
@@ -248,21 +231,6 @@ public final class ToolPanel {
 
   private static boolean editsDesign(RegisteredTool owner) {
     return owner == null || owner.declaration.editsDesign();
-  }
-
-  private Target currentDrawingTarget(Target original) {
-    if (element == null) return Target.of(original.path(), original.start());
-    var key = lsp.retainedTarget(element).orElse(null);
-    if (key != null) {
-      // A draft keeps its original element and file. Coordinates belong to the new binding.
-      return key.path().equals(original.path())
-          ? Target.of(key.path(), new WorkspaceEdit.Position(key.line(), key.character()))
-              .at(key.snapshot())
-          : null;
-    }
-    if (lsp.checkingDesign() || lsp.elementsSnapshot().isPresent()) return null;
-    // Demo and recorded sessions may have source text without a language-server binding.
-    return Target.of(original.path(), elementStart(original));
   }
 
   /// Publishes drawing state before updating the editors tied to the worker session.
@@ -331,7 +299,7 @@ public final class ToolPanel {
   void startDrawing(ToolSession.HostDraft draft) {
     nextDrawingRequest();
     rememberFocus();
-    finishedBox = null;
+    drawn.forgetFinishedBox();
     showDrawingView();
     focusCanvas();
     session.beginDrawing(draft);
@@ -341,7 +309,7 @@ public final class ToolPanel {
   void startHeight(ToolSession.HostDraft draft, List<Point> box) {
     nextDrawingRequest();
     rememberFocus();
-    finishedBox = null;
+    drawn.forgetFinishedBox();
     showDrawingView();
     focusCanvas();
     session.beginHeight(draft, box);
@@ -561,7 +529,7 @@ public final class ToolPanel {
     // The inspector reports members again on every engine update. Only a different selection
     // changes what tools are available, and each refresh rebuilds toolbar and menu state.
     if (!selection.update(selected)) return;
-    reportFinishedBox();
+    drawn.selectionChanged();
     gestures.updatePick();
     session.refreshLevelRange();
     changed.run();
@@ -787,48 +755,33 @@ public final class ToolPanel {
         : null;
   }
 
-  private WorkspaceEdit.Position elementStart(Target fallback) {
-    String source = text.apply(fallback.path());
-    if (source == null || element == null || kind == null) return fallback.start();
-    var block =
-        Pattern.compile(
-                "(?m)^([ \t]*)"
-                    + Pattern.quote(kind)
-                    + "[ \t]+"
-                    + Pattern.quote(element)
-                    + "[ \t]*\\{")
-            .matcher(source);
-    // If the named target was removed, EOF lets the worker refuse it instead of accidentally
-    // drawing into a different block at the old position.
-    int offset = block.find() ? block.end(1) : source.length();
-    long line = 0;
-    int start = 0;
-    for (int i = 0; i < offset; i++)
-      if (source.charAt(i) == '\n') {
-        line++;
-        start = i + 1;
-      }
-    return new WorkspaceEdit.Position(line, offset - start);
-  }
-
   public void workspaceSelection(ElementSelection workspace) {
     selection.follow(workspace);
   }
 
   public void onSelectElement(BiConsumer<Workspace.Element, WorkspaceEdit.Position> select) {
-    selectElement = select;
+    drawn.onSelectElement(select);
+  }
+
+  /// Runs the callback a finished drawing uses to select its element, for tests with no drawing
+  /// tools.
+  void selectDrawnElement(String element, String file) {
+    drawn
+        .selectElement()
+        .accept(
+            new Workspace.Element(element, Optional.of(file)), new WorkspaceEdit.Position(0, 0));
   }
 
   private void finished(List<Point> points, boolean edited) {
     var owner = moduleToolOwner;
-    var selectionBefore = before;
+    var selectionBefore = drawn.before();
     var after = selectionBefore;
     var design = Optional.<Viewport.DesignText>empty();
-    String file = drawingFile;
+    String file = drawn.file();
     if (edited && file != null) {
       String buffer = text.apply(file);
-      after =
-          session.placement() == null ? selection.snapshot() : selectDrawingResult(points, buffer);
+      var placement = session.placement();
+      after = placement == null ? selection.snapshot() : drawn.after(points, buffer, placement);
       design = Optional.of(new Viewport.DesignText(file, buffer));
     }
     if (owner == null) return;
@@ -844,77 +797,6 @@ public final class ToolPanel {
     } finally {
       finishing = false;
     }
-  }
-
-  private Workspace.Selected selectDrawingResult(List<Point> points, String buffer) {
-    if (drawingMembers == null) drawingResult(element + " added.");
-    else if (session.placement() instanceof ToolClient.Box)
-      finishedBox =
-          new FinishedBox(
-              drawingFile,
-              buffer,
-              drawingMembers,
-              new MemberValue.BoxValue(new Span(points.getFirst(), points.getLast())));
-    else drawingResult(element + " updated.");
-    var selected = new Workspace.Element(element, Optional.of(drawingFile));
-    selectElement.accept(
-        selected, elementStart(Target.of(drawingFile, new WorkspaceEdit.Position(0, 0))));
-    return new Workspace.Selected(List.of(selected));
-  }
-
-  private void reportFinishedBox() {
-    var selected = selection.current();
-    if (finishedBox == null || selected == null || selected.readOnly()) return;
-    var finished = finishedBox;
-    if (!finished.buffer().equals(text.apply(finished.file()))) {
-      finishedBox = null;
-      return;
-    }
-    var after = selected.members();
-    if (!finished.file().equals(selected.target().path())
-        || !finished.before().element().name().equals(after.element().name())
-        || finished.before().retained().snapshot().equals(after.retained().snapshot())) return;
-    finishedBox = null;
-    var added = addedBoxName(finished.before(), after, finished.drawn());
-    drawingResult(added == null ? after.element().name() + " updated." : added + " added.");
-  }
-
-  private static String addedBoxName(
-      WorkspaceClient.Members before, WorkspaceClient.Members after, MemberValue.BoxValue drawn) {
-    String added = null;
-    for (var member : after.members()) {
-      if (member.type() != MemberType.RECORDS) continue;
-      var next = rows(member);
-      if (next.isEmpty() || !next.getLast().containsValue(drawn)) continue;
-      var earlier =
-          before.members().stream()
-              .filter(previous -> previous.name().equals(member.name()))
-              .findFirst()
-              .orElse(null);
-      var old = earlier == null ? List.of() : rows(earlier);
-      if (next.size() != old.size() + 1 || !next.subList(0, old.size()).equals(old)) continue;
-      if (added != null) return null;
-      added = MemberNames.address(after, new ShapeId(member.name(), old.size(), null));
-    }
-    return added;
-  }
-
-  private static List<Map<String, MemberValue>> rows(Member member) {
-    return member.written().map(Member.Written::value).orElse(null)
-            instanceof MemberValue.RecordsValue value
-        ? value.rows()
-        : List.of();
-  }
-
-  private String uniqueName(String kind, String source) {
-    String prefix = (kind.equals("water_body") ? "water" : kind) + "_";
-    var names = new HashSet<String>();
-    for (var value : lsp.elements()) names.add(value.name());
-    var words = Pattern.compile("\\b" + Pattern.quote(prefix) + "[0-9]+\\b").matcher(source);
-    while (words.find()) names.add(words.group());
-    int i = 1;
-    while (names.contains(prefix + i)) i++;
-    return prefix + i;
   }
 
   private long nextDrawingRequest() {
@@ -1008,7 +890,7 @@ public final class ToolPanel {
     rememberFocus();
     String source = text.apply(file);
     if (source != null) {
-      startScratch(requested, draft, uniqueName(draft.kind(), source));
+      startScratch(requested, draft, drawn.uniqueName(draft.kind(), source));
       return;
     }
     var path = Path.of(file);
@@ -1049,7 +931,7 @@ public final class ToolPanel {
     if (!canStart(requested)) return;
     String source = text.apply(requested.scratchFile());
     if (source == null || draft.snapshot() != null && !keptSelection(requested)) return;
-    startScratch(requested, draft, uniqueName(draft.kind(), source));
+    startScratch(requested, draft, drawn.uniqueName(draft.kind(), source));
   }
 
   // The module admitted the action before opening the file. The tab can trigger its own read of
@@ -1075,10 +957,7 @@ public final class ToolPanel {
         shaped && editsDesign(requested.owner()) ? "Redrawing " + name + "." : "");
     if (!canStart(requested)) return;
     if (!keptSelection(requested)) return;
-    drawingMembers = members;
-    kind = members.element().kind();
-    drawingFile = target.path();
-    element = name;
+    drawn.bind(members, target.path());
     startWorker(requested, () -> session.begin(tool, target));
   }
 
@@ -1087,11 +966,8 @@ public final class ToolPanel {
     prepareDrawing(requested, resultLabel(requested.owner(), "Add " + name), draft.guidance());
     if (!canStart(requested)) return;
     if (draft.snapshot() != null && !keptSelection(requested)) return;
-    drawingMembers = null;
-    kind = draft.kind();
     String file = requested.scratchFile();
-    drawingFile = file;
-    element = name;
+    drawn.scratch(draft.kind(), file, name);
     String snapshot = scratchSnapshot(draft);
     startWorker(requested, () -> session.scratch(tool, file, draft.kind(), name, snapshot));
   }
@@ -1116,8 +992,7 @@ public final class ToolPanel {
 
   private void prepareDrawing(ToolStart requested, String label, String guidance) {
     focusCanvas();
-    finishedBox = null;
-    before = requested.before();
+    drawn.prepare(requested.before());
     layer.title(toolTitle(requested.choice().tool()));
     layer.resultLabel(label);
     layer.drawingGuidance(guidance);
