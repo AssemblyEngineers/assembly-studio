@@ -8,6 +8,7 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
@@ -47,8 +48,10 @@ final class PlanLead extends StudioPanel {
       if (actions != null && action != null) MenuBars.dispatch(actions, action);
     });
     add(Ui.column(gap, heading, sentence, destination, Ui.row(0, step)), BorderLayout.CENTER);
-    int pad = StudioTheme.px("space-8");
-    setBorder(Ui.pad(pad, pad, pad, pad));
+    // The lead opens the pane, so it keeps the content inset the Site and Inspector panes start at
+    // and its heading lines up with theirs when the person switches tabs.
+    int inset = PaneContent.inset();
+    setBorder(Ui.pad(inset, inset, StudioTheme.px("space-8"), inset));
     show(State.NONE);
   }
 

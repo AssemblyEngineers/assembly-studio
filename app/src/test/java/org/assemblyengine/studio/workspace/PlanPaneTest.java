@@ -63,6 +63,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.Disclosure;
 import org.assemblyengine.studio.ui.EmptyState;
+import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.view3d.TestScene;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
@@ -190,6 +191,35 @@ class PlanPaneTest {
       edt(() -> {
         pane.records.showRecords(new SiteArtifacts.Snapshot(List.of(), List.of()), Map.of(), null);
         assertEquals(PlanPane.NO_PLANS, ((JLabel) find(pane, "selectedPlanEmptyHint")).getText());
+        return null;
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane::close);
+    }
+  }
+
+  /// The lead's heading opens the pane at the content inset the Site and Inspector panes use, so
+  /// switching between the tabs leaves their first lines on the same row.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void theLeadOpensAtTheSharedPaneInset(Theme theme) throws Exception {
+    var pane =
+        edt(() -> {
+          StudioTheme.install(theme);
+          return new PlanPane(site, id -> {});
+        });
+    try {
+      edt(() -> {
+        pane.lead(new PlanLead.State("The design has changes to plan.", null, null));
+        return null;
+      });
+      capture(pane, 320, 380, "plan-lead-inset-" + theme.id());
+      edt(() -> {
+        var heading = labelled(pane.planLead(), "Current design");
+        assertNotNull(heading);
+        var at = SwingUtilities.convertPoint(heading.getParent(), heading.getLocation(), pane);
+        assertEquals(PaneContent.inset(), at.x, "leading inset");
+        assertEquals(PaneContent.inset(), at.y, "top inset");
         return null;
       });
     } finally {
@@ -1804,6 +1834,17 @@ class PlanPaneTest {
     component.doLayout();
     if (component instanceof Container container)
       for (var child : container.getComponents()) layout(child);
+  }
+
+  private static JLabel labelled(Container root, String text) {
+    for (var child : root.getComponents()) {
+      if (child instanceof JLabel label && text.equals(label.getText())) return label;
+      if (child instanceof Container nested) {
+        var found = labelled(nested, text);
+        if (found != null) return found;
+      }
+    }
+    return null;
   }
 
   private static Component find(Container root, String name) {
