@@ -1141,7 +1141,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             }));
       }
     }
-    formatSession.register(editor);
+    formatSession.register(editor.formatParticipant());
     KeyBindings.install(this, WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, this);
     // Focus can be outside the view, or nowhere, as when a pane is maximized and every pane leaves
     // and returns. A key still reaches the window's actions then; one a component binds itself, or
@@ -3937,7 +3937,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             "release the design session",
             built(editor, () -> editor.dispose()),
             built(lsp, () -> lsp.close()),
-            built(editor, () -> formatSession.unregister(editor)));
+            built(editor, () -> formatSession.unregister(editor.formatParticipant())));
   }
 
   /// A step for a part the constructor may not have reached, which then has nothing to release.

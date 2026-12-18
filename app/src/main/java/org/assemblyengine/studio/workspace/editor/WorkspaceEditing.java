@@ -40,6 +40,7 @@ final class WorkspaceEditing {
   private final EditorFileQueue queue;
   private final DiskActivity disk;
   private final EditorGate gate;
+  private final OpenFiles files;
   private final Host host;
 
   // The worker edit and a synchronous finish listener's requests share both the native editor
@@ -56,12 +57,14 @@ final class WorkspaceEditing {
       EditorFileQueue queue,
       DiskActivity disk,
       EditorGate gate,
+      OpenFiles files,
       Host host) {
     this.siteRoot = siteRoot;
     this.replaying = replaying;
     this.queue = queue;
     this.disk = disk;
     this.gate = gate;
+    this.files = files;
     this.host = host;
   }
 
@@ -127,6 +130,12 @@ final class WorkspaceEditing {
   /// Whether a drawing in progress holds `tab` read-only.
   boolean holds(Tab tab) {
     return drawing != null && drawing.holds(tab);
+  }
+
+  /// Takes typing away from every open tab while a format or file operation holds them, or gives it
+  /// back. A tab a drawing in progress holds stays read-only until the drawing releases it.
+  void tabsEditable(boolean enabled) {
+    for (var tab : files.all()) tab.editor.area().setEditable(enabled && !holds(tab));
   }
 
   /// The drawing being delivered, with one more owner who must release it, or null outside its

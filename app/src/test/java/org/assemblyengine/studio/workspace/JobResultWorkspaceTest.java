@@ -1255,7 +1255,7 @@ class JobResultWorkspaceTest {
         assertSame(reviewControl, ui(focus::getFocusOwner));
       }
       case DISPOSE_WHILE_RETURN_QUEUED -> {
-        assertTrue(ui(editor::formatDisposed));
+        assertEquals(EditorPanel.SolveAdmission.CLOSED, ui(editor::solveAdmission));
         assertNotSame(source, ui(focus::getFocusOwner));
       }
     }

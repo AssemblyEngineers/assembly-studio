@@ -267,7 +267,7 @@ class FormatRewritePanelTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       editor[0] = new EditorPanel(data, ignored -> {}, ignored -> null, operations);
-      session.register(editor[0]);
+      session.register(editor[0].formatParticipant());
       editor[0].onStateChanged(() -> {
         if (!editor[0].isBusy() && editor[0].currentFile() != null) opened.countDown();
       });

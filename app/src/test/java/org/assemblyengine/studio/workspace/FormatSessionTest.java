@@ -200,7 +200,7 @@ class FormatSessionTest {
               } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
               }
-              return EditorPanel.formatRead(tab);
+              return FormatSession.read(tab);
             });
     var editor = open(session, operations, site);
     var admission = reserve(session, site);
@@ -435,7 +435,7 @@ class FormatSessionTest {
               } catch (InterruptedException e) {
                 throw new AssertionError(e);
               }
-              return EditorPanel.formatRead(tab);
+              return FormatSession.read(tab);
             });
     var editor = open(session, operations, site);
     var reservation = reserve(session, site).reservation();
@@ -490,7 +490,7 @@ class FormatSessionTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       panel[0] = new EditorPanel(site, ignored -> {}, ignored -> null, operations);
-      session.register(panel[0]);
+      session.register(panel[0].formatParticipant());
       panel[0].onStateChanged(() -> {
         if (!panel[0].isBusy() && panel[0].currentFile() != null) opened.countDown();
       });

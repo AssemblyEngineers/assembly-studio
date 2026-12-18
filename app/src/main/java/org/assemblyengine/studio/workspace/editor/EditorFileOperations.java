@@ -28,11 +28,11 @@ import org.assemblyengine.studio.documents.WorkspaceEditApplier.DiskCheck;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.workspace.editor.EditorBuffer.ReloadState;
-import org.assemblyengine.studio.workspace.editor.EditorPanel.FormatRead;
-import org.assemblyengine.studio.workspace.editor.EditorPanel.FormatTab;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.SaveCompletion;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.SaveOutcome;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
+import org.assemblyengine.studio.workspace.editor.FormatSession.FormatRead;
+import org.assemblyengine.studio.workspace.editor.FormatSession.FormatTab;
 
 /// Coordinates local saves and reloads. The worker gets only captured document handles and text.
 /// The event thread decides what a completed operation means for the open buffers.

@@ -144,6 +144,7 @@ public final class EditorPanel extends ToolWindow
   private final SessionOperations operations;
   private final EditorFileQueue fileQueue;
   private final EditorFileOperations fileOperations;
+  private final FormatSession.Participant formatParticipant;
   private final AtomicReference<Runnable> nextReviewAdmission = new AtomicReference<>();
   private final DiskActivity disk;
   private final EditorElementRename elementRename;
@@ -344,7 +345,13 @@ public final class EditorPanel extends ToolWindow
     confirmations = new HistoryConfirmations(site.root(), fileQueue, this::historySavedText, this);
     workspaceEditing =
         new WorkspaceEditing(
-            site.root(), this::historyReplaying, fileQueue, disk, gate, new WorkspaceEditHost());
+            site.root(),
+            this::historyReplaying,
+            fileQueue,
+            disk,
+            gate,
+            openFiles,
+            new WorkspaceEditHost());
     fileOperations =
         new EditorFileOperations(
             fileQueue,
@@ -355,6 +362,9 @@ public final class EditorPanel extends ToolWindow
             new FileOperationTabs(),
             gate,
             navigation);
+    formatParticipant =
+        new FormatSession.Participant(
+            site.root(), gate, openFiles, disk, fileOperations, workspaceEditing);
     elementRename =
         new EditorElementRename(
             site.root(),
@@ -381,6 +391,12 @@ public final class EditorPanel extends ToolWindow
             },
             caretStatus);
     this.bannerFor = bannerFor;
+    layOut();
+    OPEN_EDITORS.add(this);
+  }
+
+  /// The tab strip, the empty state and the comparison that covers them, laid out once.
+  private void layOut() {
     StudioTheme.bg(this, "surface-editor");
     tabs.addChangeListener(e -> selectionChanged());
     authoring.add(search, BorderLayout.NORTH);
@@ -402,7 +418,6 @@ public final class EditorPanel extends ToolWindow
     files.add(content, BorderLayout.CENTER);
     authoring.add(files, BorderLayout.CENTER);
     body().add(comparison.view(), BorderLayout.CENTER);
-    OPEN_EDITORS.add(this);
   }
 
   /// The strip selected another file, or Swing moved the selection while the order changed.
@@ -576,10 +591,6 @@ public final class EditorPanel extends ToolWindow
 
   public void diskOwnedElsewhere(BooleanSupplier owned) {
     disk.ownedElsewhere(owned);
-  }
-
-  boolean diskOwnedElsewhere() {
-    return disk.ownedElsewhere();
   }
 
   // Another program may write a file while Studio is in the background without the watcher
@@ -1166,7 +1177,7 @@ public final class EditorPanel extends ToolWindow
         textOnly
             ? List.<Tab>of()
             : openTabs.stream().filter(tab -> designHistory.shouldPark(tab.editor)).toList();
-    formatEditing(false);
+    workspaceEditing.tabsEditable(false);
     fileQueue.submit(deliver -> {
       var result = edit.replay(redo, title);
       var gone =
@@ -1184,7 +1195,7 @@ public final class EditorPanel extends ToolWindow
               // The engine hears of every file the replay wrote, made or removed from here.
               publishDiskWrites(result.diskWrites());
             } else recheckSiteFiles();
-            formatEditing(true);
+            workspaceEditing.tabsEditable(true);
             done.accept(result.refusal().orElse(null));
           });
     });
@@ -1727,7 +1738,7 @@ public final class EditorPanel extends ToolWindow
     @Override
     public void setWriting(boolean writing) {
       gate.setBusy(writing);
-      formatEditing(!writing);
+      workspaceEditing.tabsEditable(!writing);
     }
 
     @Override
@@ -1895,13 +1906,13 @@ public final class EditorPanel extends ToolWindow
     @Override
     public void hold() {
       gate.setBusy(true);
-      formatEditing(false);
+      workspaceEditing.tabsEditable(false);
     }
 
     @Override
     public void release() {
       gate.setBusy(false);
-      formatEditing(true);
+      workspaceEditing.tabsEditable(true);
       gate.changed();
     }
 
@@ -2003,11 +2014,11 @@ public final class EditorPanel extends ToolWindow
     var admission = solveAdmission();
     if (admission != SolveAdmission.READY) return admission;
     gate.setBusy(true);
-    formatEditing(false);
+    workspaceEditing.tabsEditable(false);
     Runnable release =
         () -> {
           gate.setBusy(false);
-          formatEditing(true);
+          workspaceEditing.tabsEditable(true);
           gate.changed();
         };
     new SolveAcceptanceRun(site.root(), fileQueue, disk, lsp, release).start(requests, host, done);
@@ -2068,44 +2079,9 @@ public final class EditorPanel extends ToolWindow
     return site.root();
   }
 
-  void formatEditing(boolean enabled) {
-    for (var tab : openTabs) tab.editor.area().setEditable(enabled && !workspaceEditing.holds(tab));
-  }
-
-  void formatNotify() {
-    gate.changed();
-  }
-
-  public boolean formatDisposed() {
-    return gate.closed();
-  }
-
-  void finishFormat() {
-    gate.finishPendingClose();
-  }
-
-  /// An open tab as a format run captured it.
-  public record FormatTab(
-      Tab tab,
-      long generation,
-      String text,
-      String savedText,
-      StudioDocument.AdoptionBaseline baseline) {}
-
-  /// A formatted file read back for `original`, or the error that stopped the read.
-  public record FormatRead(
-      FormatTab original, StudioDocument.ReloadSnapshot staged, String error) {}
-
-  List<FormatTab> formatSnapshot() {
-    return fileOperations.formatSnapshot();
-  }
-
-  public static FormatRead formatRead(FormatTab snapshot) {
-    return EditorFileOperations.formatRead(snapshot);
-  }
-
-  String formatAdopt(FormatRead read) {
-    return fileOperations.formatAdopt(read);
+  /// This editor as the session's formats see it, the same value for as long as it is open.
+  public FormatSession.Participant formatParticipant() {
+    return formatParticipant;
   }
 
   /// Puts the document's newly read text in the tab's editor, keeping the caret where it was.

@@ -12,6 +12,8 @@ import java.util.function.Function;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.SiteCommandOwnership;
+import org.assemblyengine.studio.documents.StudioDocument;
+import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
 
 /** Owns formatter admission and reconciliation for one Studio session. */
 public final class FormatSession {
@@ -29,26 +31,53 @@ public final class FormatSession {
     }
   }
 
-  private record Participant(EditorPanel editor, Path path) {}
+  /// One open editor as a format sees it: its site, whether it is busy or closed, its tabs and
+  /// their files. The editor builds it once; the window registers it while the editor is open.
+  public record Participant(
+      Path root,
+      EditorGate gate,
+      OpenFiles files,
+      DiskActivity disk,
+      EditorFileOperations fileOperations,
+      WorkspaceEditing editing) {}
 
-  private record Captured(EditorPanel editor, List<EditorPanel.FormatTab> tabs) {}
+  /// An open tab as a format run captured it.
+  public record FormatTab(
+      Tab tab,
+      long generation,
+      String text,
+      String savedText,
+      StudioDocument.AdoptionBaseline baseline) {}
 
-  private record Read(EditorPanel editor, List<EditorPanel.FormatRead> tabs) {}
+  /// A formatted file read back for `original`, or the error that stopped the read.
+  public record FormatRead(
+      FormatTab original, StudioDocument.ReloadSnapshot staged, String error) {}
+
+  private record Resolving(Participant editor, Path path) {}
+
+  private record Captured(Participant editor, List<FormatTab> tabs) {}
+
+  private record Read(Participant editor, List<FormatRead> tabs) {}
 
   private final SiteCommandOwnership ownership;
   private final SessionOperations operations;
-  private final Function<EditorPanel.FormatTab, EditorPanel.FormatRead> reader;
-  private final List<EditorPanel> editors = new ArrayList<>();
+  private final Function<FormatTab, FormatRead> reader;
+  private final List<Participant> editors = new ArrayList<>();
   private boolean reserved;
 
   public FormatSession(SiteCommandOwnership ownership, SessionOperations operations) {
-    this(ownership, operations, EditorPanel::formatRead);
+    this(ownership, operations, FormatSession::read);
+  }
+
+  /// Reads a captured tab's file back from disk after a format, off the event thread.
+  public static FormatRead read(FormatTab snapshot) {
+    return EditorFileOperations.formatRead(snapshot);
   }
 
   public FormatSession(
       SiteCommandOwnership ownership,
       SessionOperations operations,
-      Function<EditorPanel.FormatTab, EditorPanel.FormatRead> reader) {
+      Function<FormatTab, FormatRead> reader) {
     this.ownership = Objects.requireNonNull(ownership);
     this.operations = Objects.requireNonNull(operations);
     this.reader = Objects.requireNonNull(reader);
@@ -63,14 +92,14 @@ public final class FormatSession {
       throw new IllegalStateException("Expected the UI thread.");
   }
 
-  public void register(EditorPanel editor) {
+  public void register(Participant editor) {
     edt();
     if (reserved)
       throw new IllegalStateException("Wait for formatting and editor updates to finish.");
     editors.add(editor);
   }
 
-  public void unregister(EditorPanel editor) {
+  public void unregister(Participant editor) {
     edt();
     if (reserved) return;
     editors.remove(editor);
@@ -81,16 +110,16 @@ public final class FormatSession {
     edt();
     Objects.requireNonNull(root);
     Objects.requireNonNull(completed);
-    if (reserved || operations.pending() || editors.stream().anyMatch(EditorPanel::isBusy)) {
+    if (reserved || operations.pending() || editors.stream().anyMatch(e -> e.gate().busy())) {
       completed.accept(
           new Admission(null, "Wait for site and file operations or formatting to finish."));
       return;
     }
-    if (editors.stream().anyMatch(EditorPanel::diskOwnedElsewhere)) {
+    if (editors.stream().anyMatch(e -> e.disk().ownedElsewhere())) {
       completed.accept(new Admission(null, "Wait for the agent to finish before formatting."));
       return;
     }
-    if (editors.stream().anyMatch(EditorPanel::dirty)) {
+    if (editors.stream().anyMatch(e -> e.files().dirty())) {
       completed.accept(
           new Admission(
               null, "Save or discard unsaved changes in all open sites before formatting."));
@@ -105,8 +134,8 @@ public final class FormatSession {
     reserved = true;
     operations.setFormatLocked(true);
     try {
-      editors.forEach(editor -> editor.formatEditing(false));
-      var participants = editors.stream().map(e -> new Participant(e, e.formatSite())).toList();
+      editors.forEach(editor -> editor.editing().tabsEditable(false));
+      var participants = editors.stream().map(e -> new Resolving(e, e.root())).toList();
       Thread.ofVirtual()
           .name("studio-format-admission")
           .start(() -> resolve(root, participants, completed));
@@ -118,12 +147,12 @@ public final class FormatSession {
     }
   }
 
-  private void resolve(Path root, List<Participant> participants, Consumer<Admission> completed) {
+  private void resolve(Path root, List<Resolving> participants, Consumer<Admission> completed) {
     SiteCommandOwnership.Lease lease = null;
     Path canonical = null;
     String error = null;
     String details = null;
-    var matched = new ArrayList<EditorPanel>();
+    var matched = new ArrayList<Participant>();
     var resolvedParticipants = new ArrayList<Path>();
     try {
       canonical = ownership.resolve(root);
@@ -161,7 +190,7 @@ public final class FormatSession {
         completed.accept(new Admission(null, refusal, failureDetails));
         return;
       }
-      if (editors.stream().anyMatch(EditorPanel::dirty)) {
+      if (editors.stream().anyMatch(e -> e.files().dirty())) {
         acquired.release();
         unlock();
         completed.accept(
@@ -171,7 +200,10 @@ public final class FormatSession {
       }
       List<Captured> captures;
       try {
-        captures = matched.stream().map(e -> new Captured(e, e.formatSnapshot())).toList();
+        captures =
+            matched.stream()
+                .map(e -> new Captured(e, e.fileOperations().formatSnapshot()))
+                .toList();
       } catch (RuntimeException e) {
         acquired.release();
         unlock();
@@ -191,14 +223,14 @@ public final class FormatSession {
   private void unlock() {
     // Keep admission closed until every editor has been unlocked, including reentrant
     // notifications.
-    editors.forEach(editor -> editor.formatEditing(true));
-    for (var editor : List.copyOf(editors)) editor.finishFormat();
-    editors.removeIf(EditorPanel::formatDisposed);
+    editors.forEach(editor -> editor.editing().tabsEditable(true));
+    for (var editor : List.copyOf(editors)) editor.gate().finishPendingClose();
+    editors.removeIf(editor -> editor.gate().closed());
     operations.setFormatLocked(false);
     reserved = false;
     for (var editor : List.copyOf(editors)) {
       try {
-        editor.formatNotify();
+        editor.gate().changed();
       } catch (RuntimeException ignored) {
         // An observer cannot undo the completed ownership transition.
       }
@@ -283,7 +315,8 @@ public final class FormatSession {
                 var results = new ArrayList<String>();
                 try {
                   for (var read : reads)
-                    for (var tab : read.tabs()) results.add(read.editor().formatAdopt(tab));
+                    for (var tab : read.tabs())
+                      results.add(read.editor().fileOperations().formatAdopt(tab));
                   unlock();
                   lease.release();
                 } catch (RuntimeException e) {
