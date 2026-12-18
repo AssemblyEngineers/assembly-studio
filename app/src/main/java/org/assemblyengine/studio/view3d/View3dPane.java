@@ -76,7 +76,6 @@ import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.RenderPanel;
-import org.assemblyengine.studio.ui.StudioLayers;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.PreviewNotices.TerrainNotice;
@@ -236,7 +235,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   public Rectangle editBounds() {
     var bounds = sceneBounds();
     if (drawingPromptInset() > 0) {
-      int promptTop = canvas.getY() + toolPrompt.getY();
+      int promptTop = layers.promptTop();
       bounds.height = Math.clamp(promptTop - bounds.y, 0, bounds.height);
     }
     return bounds;
@@ -314,8 +313,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private String footprintStatus;
   private final Runnable unsubscribeTheme;
   private final JPanel center = new StudioPanel(new CardLayout());
-  private DrawingPrompt toolPrompt;
-  private JComponent toolInset;
   private JComponent tools;
   private final CanvasHints hints = new CanvasHints();
 
@@ -353,41 +350,36 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       new PreviewPointer(this::sceneProjection, this::showReadout);
   private final ElementPickBanner pickBanner = new ElementPickBanner(this::cancelElementPick);
   private boolean usedGripKeys;
-  private final JLayeredPane canvas =
-      new StudioLayers() {
-        @Override
-        public void doLayout() {
-          int gap = StudioTheme.px("space-8");
-          int available = Math.max(0, getWidth());
-          int promptHeight =
-              toolPrompt == null || !toolPrompt.isVisible()
-                  ? 0
-                  : Math.min(toolPrompt.fit(available).height, Math.max(0, getHeight()));
-          center.setBounds(0, 0, getWidth(), getHeight());
-          int left =
-              (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION)
+  private final PreviewCanvas layers =
+      new PreviewCanvas(
+          center,
+          hints,
+          pickBanner,
+          newElementsNotice,
+          new PreviewCanvas.Layout() {
+            @Override
+            public int contentLeft() {
+              return mode == ViewMode.PLAN || mode == ViewMode.ELEVATION
                   ? sliceView().drawingBounds().x
                   : 0;
-          if (toolPrompt != null && toolPrompt.isVisible())
-            toolPrompt.setBounds(0, getHeight() - promptHeight, available, promptHeight);
-          int top = canvasContentTop() + gap;
-          if (pickBanner.bar().isVisible()) {
-            var size = pickBanner.bar().getPreferredSize();
-            int width = Math.min(size.width, Math.max(0, available - left - 2 * gap));
-            int height = Math.min(size.height, Math.max(0, getHeight() - top - gap));
-            int x = left + (getWidth() - left - width) / 2;
-            pickBanner.bar().setBounds(x, top, width, height);
-            top += height + gap;
-          }
-          if (newElementsNotice.isVisible()) {
-            newElementsNotice.place(left, getWidth(), gap, top);
-            top += newElementsNotice.getHeight() + gap;
-          }
-          layoutHints(left, top, gap);
-          layoutDrawingInset(promptHeight, gap);
-          if (pointer.clipChanged()) showReadout();
-        }
-      };
+            }
+
+            @Override
+            public int contentTop() {
+              return canvasContentTop();
+            }
+
+            @Override
+            public int floorReserve() {
+              return sliceFloorReserve();
+            }
+
+            @Override
+            public void laidOut() {
+              if (pointer.clipChanged()) showReadout();
+            }
+          });
+  private final JLayeredPane canvas = layers.component();
   private org.assemblyengine.studio.serve.Point drawingPointer;
   private boolean drawingActive;
   private final ModeBar header;
@@ -912,7 +904,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             && failure == null
             && !cards.showing()
             && !hints.gripVisible()
-            && (toolPrompt == null || !toolPrompt.isVisible())
+            && !layers.promptShowing()
             && !elementPicker.isActive()
             && !hasToolSession()
             && hints.cameraWanted();
@@ -2864,75 +2856,47 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   void prompt(DrawingPrompt prompt, JComponent inset) {
-    toolPrompt = prompt;
-    canvas.add(prompt, JLayeredPane.PALETTE_LAYER);
-    toolInset = inset;
-    canvas.add(inset, JLayeredPane.PALETTE_LAYER);
+    layers.prompt(prompt, inset);
   }
 
   void layoutDrawing() {
-    syncGripHint((toolPrompt == null || !toolPrompt.isVisible()) && showGripHint());
+    syncGripHint(!layers.promptShowing() && showGripHint());
     showReadout();
     canvas.revalidate();
     positionDrawingPrompt();
   }
 
   void drawingPromptPointer(MouseEvent event, boolean targetsCell) {
-    if (!toolPrompt.isVisible()) return;
-    toolPrompt.throughPointer(
-        targetsCell
-            ? SwingUtilities.convertPoint(event.getComponent(), event.getPoint(), toolPrompt)
-            : null);
+    layers.promptPointer(event, targetsCell);
   }
 
   boolean drawingCanvasContains(Component component, java.awt.Point point) {
     var drawing = component == sliceView() ? sliceView().drawingBounds() : editBounds();
     if (!drawing.contains(point) || drawingPromptContains(component, point)) return false;
-    return toolInset == null
-        || !toolInset.isVisible()
-        || !toolInset.contains(SwingUtilities.convertPoint(component, point, toolInset));
+    return !layers.insetContains(component, point);
   }
 
   boolean drawingPromptContains(Component component, java.awt.Point point) {
-    return toolPrompt != null
-        && toolPrompt.isVisible()
-        && toolPrompt.contains(SwingUtilities.convertPoint(component, point, toolPrompt));
+    return layers.promptContains(component, point);
   }
 
   private int drawingPromptInset() {
-    return toolPrompt != null && toolPrompt.isVisible() ? toolPrompt.getHeight() : 0;
+    return layers.promptInset();
   }
 
   void positionDrawingPrompt() {
-    if (toolPrompt == null || !toolPrompt.isVisible()) return;
-    canvas.doLayout();
-    canvas.repaint();
+    layers.positionPrompt();
   }
 
-  private void layoutHints(int left, int top, int gap) {
-    int floorReserve = 0;
-    if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) {
-      // A slice reserves the height of its notice at the floor of the canvas.
-      var notice = slices.sliceNotice();
-      if (notice != null && notice.getParent() == slices)
-        floorReserve = notice.getPreferredSize().height;
-    }
-    hints.layout(canvas, left, top, gap, floorReserve);
-  }
-
-  private void layoutDrawingInset(int promptHeight, int gap) {
-    if (toolInset == null || !toolInset.isVisible()) return;
-    var size = toolInset.getPreferredSize();
-    int width = Math.min(size.width, canvas.getWidth() / 3);
-    int lowerEdge = canvas.getHeight() - gap - promptHeight;
-    int height = Math.min(size.height, Math.max(0, lowerEdge));
-    toolInset.setBounds(canvas.getWidth() - gap - width, lowerEdge - height, width, height);
+  // A slice reserves the height of its notice at the floor of the canvas.
+  private int sliceFloorReserve() {
+    if (mode != ViewMode.PLAN && mode != ViewMode.ELEVATION) return 0;
+    var notice = slices.sliceNotice();
+    return notice != null && notice.getParent() == slices ? notice.getPreferredSize().height : 0;
   }
 
   void drawingInsetVisible(boolean show) {
-    if (toolInset.isVisible() == show) return;
-    toolInset.setVisible(show);
-    showReadout();
+    if (layers.insetVisible(show)) showReadout();
   }
 
   void drawingPointer(org.assemblyengine.studio.serve.Point point) {
@@ -3070,7 +3034,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       // cover the controls or the prompt, while every layer keeps the same projection.
       var scene = editBounds();
       g.clip(scene);
-      clipAwayFrom(g, toolInset);
+      clipAwayFrom(g, layers.inset());
       // The hint floats over the scene, so the outline and grips must not cross its text.
       var hint = hints.boundsIn(canvas, this);
       if (hint != null) {
@@ -3101,7 +3065,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void clipAwayFrom(Graphics2D graphics, JComponent control) {
     if (control == null || !control.isVisible()) return;
     var clip = new Area(graphics.getClip());
-    clip.subtract(new Area(SwingUtilities.convertRectangle(canvas, control.getBounds(), this)));
+    clip.subtract(new Area(layers.boundsIn(control, this)));
     graphics.setClip(clip);
   }
 
@@ -3137,7 +3101,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       drawing = SwingUtilities.convertRectangle(sliceView(), drawing, this);
       shape = SwingUtilities.convertRectangle(sliceView(), shape, this);
     }
-    var floating = overlayObstructions();
+    var floating = layers.obstructions(this);
     var shelf = new java.awt.Rectangle();
     if (legendShelf.shelf().isVisible() && statusRow.getParent().isVisible())
       shelf = SwingUtilities.convertRectangle(statusRow, legendShelf.shelf().getBounds(), this);
@@ -3152,17 +3116,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         tools != null,
         scene || !slices.isPlanShowing(),
         this::repaint);
-  }
-
-  private List<Rectangle> overlayObstructions() {
-    var floating = new ArrayList<java.awt.Rectangle>(3);
-    if (toolPrompt != null && toolPrompt.isVisible()) {
-      floating.add(SwingUtilities.convertRectangle(canvas, toolPrompt.getBounds(), this));
-    }
-    if (toolInset != null && toolInset.isVisible())
-      floating.add(SwingUtilities.convertRectangle(canvas, toolInset.getBounds(), this));
-    hints.addFloatingBounds(canvas, this, floating);
-    return floating;
   }
 
   // ---- pointer, from CameraMouse ----
@@ -3476,7 +3429,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void syncGripHint(boolean eligible) {
-    boolean showHint = eligible && !usedGripKeys && (toolPrompt == null || !toolPrompt.isVisible());
+    boolean showHint = eligible && !usedGripKeys && !layers.promptShowing();
     if (hints.showGrip(showHint)) {
       canvas.revalidate();
       canvas.repaint();
