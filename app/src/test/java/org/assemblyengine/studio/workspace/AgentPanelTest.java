@@ -622,6 +622,10 @@ class AgentPanelTest {
       for (int width : List.of(260, 300, 420)) {
         SwingUtilities.invokeAndWait(() -> assertLongCommandLayout(panel, width));
       }
+      // The left slot's column stops at 220 px, so that is as narrow as the pane goes.
+      for (int width : List.of(220, 260, 420)) {
+        SwingUtilities.invokeAndWait(() -> assertStatusTextsWhole(panel, width));
+      }
       SwingUtilities.invokeAndWait(() -> layoutPanelAt(panel, 260));
       SwingUtilities.invokeAndWait(() -> assertPermissionChoicesInView(panel, true));
       ReviewScreenshotTest.shoot(
@@ -757,6 +761,38 @@ class AgentPanelTest {
     assertTrue(
         at.x >= 0 && at.x + at.width <= card.getWidth() && at.y + at.height <= card.getHeight(),
         "the way to the agent’s labels is inside the request at " + width + ": " + at);
+  }
+
+  /// The status line and the grouped tool call line say all of their words, with a way to the full
+  /// words when a line is cut, at the narrowest width a pane in the left slot can be.
+  private static void assertStatusTextsWhole(AgentPanel panel, int width) {
+    layoutPanelAt(panel, width);
+    var status = (JLabel) component(panel, "agentActivityStatus");
+    assertEquals("Needs your permission", status.getText());
+    assertEquals(status.getText(), status.getToolTipText());
+    assertWhole(panel, status, status.getText(), width);
+    // The grouped line wraps, so it is whole at any width, and the chevron says the same words.
+    var summary = (JTextComponent) component(panel, "agentActivitySummary");
+    assertTrue(summary.getText().contains("waiting for you"), summary.getText());
+    assertWhole(panel, summary, summary.getText(), width);
+    var toggle = (JToggleButton) component(panel, "agentActivityToggle");
+    assertEquals(summary.getText(), toggle.getAccessibleContext().getAccessibleName());
+    // At the narrowest the Show request button drops under the words instead of cutting them.
+    var show = (JButton) component(panel, "agentShowRequest");
+    assertTrue(show.isShowing() || show.isVisible());
+    assertWhole(panel, show, show.getText(), width);
+  }
+
+  private static void assertWhole(AgentPanel panel, JComponent part, String words, int width) {
+    var box = SwingUtilities.convertRectangle(part.getParent(), part.getBounds(), panel);
+    var needs = part.getPreferredSize();
+    assertTrue(
+        box.x >= 0 && box.x + box.width <= width,
+        "“" + words + "” runs out of the pane at " + width + ": " + box);
+    if (part.getHeight() >= needs.height && part.getWidth() >= needs.width) return;
+    // A line that stays cut must still be readable in full.
+    assertEquals(words, part.getToolTipText(), "“" + words + "” is cut at " + width);
+    assertEquals(words, part.getAccessibleContext().getAccessibleName());
   }
 
   private static void assertCommandScroll(AgentPanel panel, int width) {

@@ -104,11 +104,8 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   private final JButton showRequest = Buttons.secondary("Show request", Buttons.Height.COMPACT);
 
   private JPanel busyLine() {
-    var line = new StudioPanel(new BorderLayout(StudioTheme.px("space-6"), 0));
-    line.setOpaque(false);
-    line.add(activity, BorderLayout.CENTER);
-    line.add(showRequest, BorderLayout.EAST);
-    return line;
+    activity.setName("agentActivityStatus");
+    return new AgentBusyLine(activity, showRequest);
   }
 
   private String turnActivity = "Waiting for the agent";
@@ -1319,8 +1316,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     var updated = thread.call(tool.tool());
     permissionCards.toolUpdated(updated);
     turnActivity = "Using a tool";
-    if (turns.running() && !needsPermission() && !turns.cancelling())
-      activity.setText(turnActivity);
+    if (turns.running() && !needsPermission() && !turns.cancelling()) say(turnActivity);
     var merged = updated != null ? updated.latest() : tool.tool().fields();
     var title = AgentToolText.title(merged);
     var command =
@@ -1501,12 +1497,22 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     changed.run();
   }
 
+  /// Sets the status words. They also name the label and show as its tooltip, so they stay whole
+  /// for a screen reader and for a pointer if a line is ever cut.
+  private void say(String words) {
+    if (words.equals(activity.getText())) return;
+    activity.setText(words);
+    activity.setToolTipText(words);
+    activity.getAccessibleContext().setAccessibleName(words);
+  }
+
   private void refreshComposerControls() {
     var working = turns.running();
     busyBar.setVisible(working);
-    activity.setText(
+    say(
         needsPermission()
-            ? "Waiting for your permission."
+            // Short enough to sit beside Show request at 260 px, so the strip keeps one line.
+            ? "Needs your permission"
             : turns.cancelling() ? "Stopping the turn…" : turnActivity);
     showRequest.setVisible(working && needsPermission());
     messageActions.setVisible(!demo);

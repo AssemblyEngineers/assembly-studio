@@ -1,6 +1,9 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
+import java.awt.Cursor;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -8,12 +11,12 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.function.Supplier;
 import javax.swing.JToggleButton;
-import javax.swing.SwingConstants;
 import org.assemblyengine.studio.agent.AgentToolText;
 import org.assemblyengine.studio.agent.AgentToolText.Kind;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Icons;
+import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.AgentThread.CallRow;
@@ -26,22 +29,41 @@ import org.assemblyengine.studio.workspace.AgentThread.CallRow;
 /// that needs the reader is ever behind a toggle.
 final class AgentActivity extends StudioPanel {
   private final List<CallRow> calls = new ArrayList<>();
-  private final JToggleButton toggle = Buttons.quietToggle("", Buttons.Height.COMPACT);
+  // The chevron is the control. The summary beside it is a paragraph that wraps, since its words
+  // grow with the run and no width is wide enough for all of them. Pressing the words does what
+  // pressing the chevron does.
+  private final JToggleButton toggle =
+      Buttons.quietToggle(Icons.get("chevron-right"), "Tool activity");
+  private final Prose words = Prose.small("", "text-primary");
   private final Supplier<Path> site;
 
   AgentActivity(Supplier<Path> site) {
-    super(new BorderLayout());
+    super(new BorderLayout(StudioTheme.px("space-4"), 0));
     this.site = site;
     setOpaque(false);
     setName("agentActivity");
     toggle.setName("agentActivityToggle");
-    toggle.setHorizontalAlignment(SwingConstants.LEADING);
-    toggle.setIcon(Icons.get("chevron-right"));
     toggle.setSelectedIcon(Icons.get("chevron-down"));
-    toggle.setToolTipText("Show or hide the tool calls");
     toggle.addActionListener(event -> refresh());
+    words.setName("agentActivitySummary");
+    words.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+    words.addMouseListener(
+        new MouseAdapter() {
+          @Override
+          public void mouseClicked(MouseEvent event) {
+            if (words.getSelectedText() == null) toggle.doClick();
+          }
+        });
+    // Centers the first line of the words on the chevron, whatever the lines below do.
+    int line = words.getFontMetrics(words.getFont()).getHeight();
+    int top = Math.max(0, (toggle.getPreferredSize().height - line) / 2);
+    words.setBorder(Ui.pad(top, 0, 0, 0));
     setBorder(Ui.pad(0, 0, StudioTheme.px("space-4"), 0));
-    add(toggle, BorderLayout.WEST);
+    var chevron = new StudioPanel(new BorderLayout());
+    chevron.setOpaque(false);
+    chevron.add(toggle, BorderLayout.NORTH);
+    add(chevron, BorderLayout.WEST);
+    add(words, BorderLayout.CENTER);
   }
 
   void add(CallRow row) {
@@ -62,9 +84,10 @@ final class AgentActivity extends StudioPanel {
   /// reader is pressing does not move when another one reports.
   void refresh() {
     var summary = summary();
-    if (!summary.equals(toggle.getText())) {
-      toggle.setText(summary);
+    if (!summary.equals(words.getText())) {
+      words.setText(summary);
       toggle.getAccessibleContext().setAccessibleName(summary);
+      toggle.setToolTipText("Show or hide the tool calls: " + summary);
     }
     for (var row : calls) {
       boolean show = expanded() || row.needsAttention();

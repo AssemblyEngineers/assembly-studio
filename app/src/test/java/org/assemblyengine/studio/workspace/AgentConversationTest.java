@@ -176,7 +176,8 @@ class AgentConversationTest {
         var row = component(panel, "agentCall:tool-11");
         assertTrue(row.isVisible(), "a failed call shows in context, not behind a summary");
         var summary = (JToggleButton) component(panel, "agentActivityToggle");
-        assertTrue(summary.getText().contains("1 failed"), summary.getText());
+        var said = summary.getAccessibleContext().getAccessibleName();
+        assertTrue(said.contains("1 failed"), said);
       });
     }
   }
