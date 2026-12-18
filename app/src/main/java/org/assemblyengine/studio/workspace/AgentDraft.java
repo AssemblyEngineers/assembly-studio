@@ -16,6 +16,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -94,6 +97,9 @@ final class AgentDraft {
   /// What a stale attachment stops Send with.
   static final String STALE_REASON = "Refresh or remove the attachment that changed first.";
 
+  /// What Send waits on while an attached note's file is still being read.
+  static final String PENDING_REASON = "Wait for the attachment to finish loading.";
+
   private final Path site;
   private final Supplier<List<Annotation>> notes;
   private final Supplier<String> context;
@@ -119,6 +125,10 @@ final class AgentDraft {
   private boolean reading;
   private long attachmentsVersion;
   private boolean closed;
+  // Attach and refresh stamp a note's file here, one read at a time and in the order asked.
+  private final ExecutorService reader =
+      Executors.newSingleThreadExecutor(
+          Thread.ofVirtual().name("agent-draft-stamps-", 0).factory());
 
   /// @param site the site's folder, where a note's file is looked for
   /// @param notes the notes the site has now
@@ -267,7 +277,10 @@ final class AgentDraft {
             SwingUtilities.invokeLater(() -> {
               reading = false;
               if (closed || version != attachmentsVersion || read.size() != files.size()) return;
-              read.forEach((chip, stamp) -> chip.onDisk = Optional.of(stamp));
+              // A chip still waiting for its attach stamp has nothing to compare with yet.
+              read.forEach((chip, stamp) -> {
+                if (!chip.pending) chip.onDisk = Optional.of(stamp);
+              });
               check();
             });
           }
@@ -303,6 +316,7 @@ final class AgentDraft {
   void close() {
     closed = true;
     attachmentsVersion++;
+    reader.shutdown();
     watch.stop();
     if (stopNotes != null) stopNotes.run();
     stopNotes = null;
@@ -319,16 +333,17 @@ final class AgentDraft {
 
   /// Attaches `note`. A note that is already attached is brought up to date, never added twice.
   void attach(Annotation note) {
-    var attached = new Attached(note, stampOf(note));
+    var attached = new Attached(note, Optional.empty());
     attachmentsVersion++;
     var existing = chips.get(note.id());
+    var chip = existing != null ? existing : new Chip(attached);
     if (existing != null) {
       existing.hold(attached);
     } else {
-      var chip = new Chip(attached);
       chips.put(note.id(), chip);
       attachments.add(chip);
     }
+    stamp(chip, note);
     syncWatch();
     refresh();
     changed.run();
@@ -360,13 +375,46 @@ final class AgentDraft {
     notes.get().stream()
         .filter(note -> note.id().equals(id))
         .findFirst()
-        .ifPresent(note -> chip.hold(new Attached(note, stampOf(note))));
+        .ifPresent(note -> {
+          chip.hold(new Attached(note, Optional.empty()));
+          stamp(chip, note);
+        });
     refresh();
     changed.run();
   }
 
-  private Optional<FileStamp> stampOf(Annotation note) {
-    return note.file().map(name -> stamps.apply(site.resolve(name).normalize()));
+  /// Reads the stamp of the note's file off the event thread, which a network folder can hold for
+  /// seconds. Until the answer lands the chip is pending and Send waits. Reads run one after
+  /// another, and an answer applies only if the chip still holds the same request, so a later
+  /// refresh, a removal or a close makes an earlier answer a no-op.
+  private void stamp(Chip chip, Annotation note) {
+    long request = ++chip.request;
+    chip.pending = note.file().isPresent();
+    if (!chip.pending) return;
+    var file = site.resolve(note.file().get()).normalize();
+    try {
+      reader.execute(() -> {
+        var read = FileStamp.ABSENT;
+        try {
+          read = stamps.apply(file);
+        } finally {
+          var stamp = read;
+          SwingUtilities.invokeLater(() -> land(chip, request, note, stamp));
+        }
+      });
+    } catch (RejectedExecutionException closedDraft) {
+      chip.pending = false;
+    }
+  }
+
+  private void land(Chip chip, long request, Annotation note, FileStamp stamp) {
+    if (closed || chips.get(note.id()) != chip || chip.request != request) return;
+    chip.pending = false;
+    chip.hold(new Attached(note, Optional.of(stamp)));
+    // Only a chip that holds a file stamp is polled, so the timer may need to start now.
+    syncWatch();
+    refresh();
+    changed.run();
   }
 
   Freshness freshness(String id) {
@@ -381,6 +429,7 @@ final class AgentDraft {
   /// Why Send must wait, or null: a held note that no longer matches the site is never sent as if
   /// it did.
   String stale() {
+    for (var chip : chips.values()) if (chip.pending) return PENDING_REASON;
     for (var id : chips.keySet()) if (freshness(id) != Freshness.CURRENT) return STALE_REASON;
     return null;
   }
@@ -472,6 +521,10 @@ final class AgentDraft {
     // The note's file as the draft last read it. It starts as the attached stamp, so a fresh
     // attachment is current until a read of the disk says otherwise.
     private Optional<FileStamp> onDisk;
+    // True while the attach or refresh read of the note's file has not landed. A newer request
+    // gets a higher number, so an older answer can tell it is out of date.
+    private boolean pending;
+    private long request;
     private final JLabel title = Ui.label("", "text-primary");
     private final Prose words = Prose.small("", "text-secondary");
     private final Prose problem = Prose.small("", "warning-text");

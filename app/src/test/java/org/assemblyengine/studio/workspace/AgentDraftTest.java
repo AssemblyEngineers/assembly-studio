@@ -91,8 +91,81 @@ class AgentDraftTest {
       draft.attach(note);
       holder.set(draft);
     });
+    // Attaching reads the file off the event thread too, so let that first read land while the
+    // folder is still fast.
+    awaitSettled(holder.get());
     folder.slow = true;
     return holder.get();
+  }
+
+  private static void awaitSettled(AgentDraft draft) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    var reason = new AtomicReference<String>();
+    do {
+      SwingUtilities.invokeAndWait(() -> reason.set(draft.stale()));
+      if (reason.get() == null) return;
+      Thread.sleep(20);
+    } while (System.nanoTime() < deadline);
+    assertEquals(null, reason.get(), "The attachment never finished loading");
+  }
+
+  @Test
+  void attachingAndRefreshingReadTheFileOffTheEventThread() throws Exception {
+    var folder = new SlowFolder();
+    folder.slow = true;
+    var note = noteOnFile("n1");
+    var changes = new AtomicInteger();
+    var holder = new AtomicReference<AgentDraft>();
+    var reason = new AtomicReference<String>();
+    // A read on the event thread would hold invokeAndWait until the 10 second release timeout.
+    long start = System.nanoTime();
+    SwingUtilities.invokeAndWait(() -> {
+      var draft =
+          new AgentDraft(site, () -> List.of(note), () -> "", changes::incrementAndGet, folder);
+      draft.attach(note);
+      reason.set(draft.stale());
+      holder.set(draft);
+    });
+    assertTrue(
+        System.nanoTime() - start < TimeUnit.SECONDS.toNanos(5), "Attach waited for the disk");
+    assertEquals(AgentDraft.PENDING_REASON, reason.get());
+    assertTrue(folder.entered.await(5, TimeUnit.SECONDS));
+    assertEventThreadAnswers();
+    folder.release.countDown();
+    awaitSettled(holder.get());
+    folder.release = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() -> holder.get().refresh("n1"));
+    assertEventThreadAnswers();
+    SwingUtilities.invokeAndWait(() -> reason.set(holder.get().stale()));
+    assertEquals(AgentDraft.PENDING_REASON, reason.get());
+    folder.release.countDown();
+    awaitSettled(holder.get());
+    SwingUtilities.invokeAndWait(holder.get()::close);
+  }
+
+  @Test
+  void aStampThatLandsAfterCloseIsDropped() throws Exception {
+    var folder = new SlowFolder();
+    folder.slow = true;
+    var note = noteOnFile("n1");
+    var changes = new AtomicInteger();
+    var holder = new AtomicReference<AgentDraft>();
+    SwingUtilities.invokeAndWait(() -> {
+      var draft =
+          new AgentDraft(site, () -> List.of(note), () -> "", changes::incrementAndGet, folder);
+      draft.attach(note);
+      holder.set(draft);
+    });
+    assertTrue(folder.entered.await(5, TimeUnit.SECONDS));
+    var before = new AtomicInteger();
+    SwingUtilities.invokeAndWait(() -> {
+      holder.get().close();
+      before.set(changes.get());
+    });
+    folder.release.countDown();
+    Thread.sleep(500);
+    assertEventThreadAnswers();
+    assertEquals(before.get(), changes.get(), "A closed draft applied a stamp");
   }
 
   private static void assertEventThreadAnswers() throws Exception {
