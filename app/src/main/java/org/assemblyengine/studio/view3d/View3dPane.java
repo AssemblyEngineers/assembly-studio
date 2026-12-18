@@ -756,6 +756,16 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     else if (sightRechecks++ < 25) sightRecheck.restart();
   }
 
+  /// Whether the new elements notice will ask again where they are, for tests.
+  boolean newElementsRecheckPending() {
+    return sightRecheck.isRunning();
+  }
+
+  /// How long the new elements notice waits before it asks again, for tests.
+  void newElementsRecheckDelay(int millis) {
+    sightRecheck.setInitialDelay(millis);
+  }
+
   /// The text of the notice over the 3D view that names new elements, or null while it is hidden.
   public String newElementsNotice() {
     return newElementsNotice.visibleText();

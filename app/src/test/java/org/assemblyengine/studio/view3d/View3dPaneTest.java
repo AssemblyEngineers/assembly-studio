@@ -2223,6 +2223,48 @@ public class View3dPaneTest {
     return new SliceSource.Extent(12, -64, z, 12, -62, z);
   }
 
+  /// Before the scene is drawn the view cannot tell where new elements are, so the notice asks
+  /// again on a short timer. It gives up after a bounded number of tries, and close stops it.
+  @Test
+  void theNewElementsRecheckIsBoundedAndCloseStopsIt() throws Exception {
+    var pane = new View3dPane[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      pane[0] = new View3dPane(new EmptyScene(), ignored -> {});
+      pane[0].setSize(800, 520);
+      layoutAll(pane[0]);
+      pane[0].elementsChecked(newPosts(2, 12));
+      assertTrue(pane[0].newElementsRecheckPending(), "an unplaced view asks again");
+      // A timer that has fired reads as stopped until the event thread runs it, so the next ones
+      // are made short only after the first has been seen pending.
+      pane[0].newElementsRecheckDelay(1);
+    });
+    try {
+      // Stopped means stopped on several looks in a row, not between a firing and its restart.
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+      int stoppedLooks = 0;
+      var pending = new AtomicBoolean();
+      while (stoppedLooks < 5 && System.nanoTime() < deadline) {
+        Thread.sleep(20);
+        SwingUtilities.invokeAndWait(() -> pending.set(pane[0].newElementsRecheckPending()));
+        stoppedLooks = pending.get() ? 0 : stoppedLooks + 1;
+      }
+      assertEquals(5, stoppedLooks, "the recheck never gave up");
+    } finally {
+      SwingUtilities.invokeAndWait(pane[0]::close);
+    }
+
+    SwingUtilities.invokeAndWait(() -> {
+      var closing = new View3dPane(new EmptyScene(), ignored -> {});
+      closing.setSize(800, 520);
+      layoutAll(closing);
+      closing.elementsChecked(newPosts(2, 12));
+      assertTrue(closing.newElementsRecheckPending());
+      closing.close();
+      assertFalse(closing.newElementsRecheckPending(), "close leaves a recheck running");
+    });
+  }
+
   @Test
   void newElementsMarkedDuringAReviewAreNamedAsItCloses() throws Exception {
     var pane = new View3dPane[1];
