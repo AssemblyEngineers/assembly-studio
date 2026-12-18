@@ -238,25 +238,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void frameSelection(SliceSource.Extent box) {
-    frameSelection(box, false);
-  }
-
-  /// @param evenInside whether to bring an element closer even if it fits in the current frame
-  private void frameSelection(SliceSource.Extent box, boolean evenInside) {
-    var framing = sceneProjection().frameClipped(box, StudioTheme.px("space-8"), evenInside);
-    if (framing != null) goToPlace(framing);
+    navigation.frameSelection(box, false);
   }
 
   /// Frames a finding with the same surrounding context as a selected shape.
   public void frameFinding(SliceSource.Extent bounds) {
-    int w = getWidth(), h = getHeight();
-    if (w <= 0 || h <= 0) return;
-    var area = editBounds();
-    if (area.isEmpty()) area = new Rectangle(0, 0, w, h);
-    var fitted =
-        new SceneProjection(pose.camera(), w, h, area)
-            .frameCentered(ViewSelection.withContext(bounds), StudioTheme.px("space-8"));
-    if (fitted != null) goToPlace(fitted);
+    navigation.frameFinding(bounds);
   }
 
   private SceneProjection sceneProjection() {
@@ -367,7 +354,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final JPanel footer = new StudioPanel(new BorderLayout());
   private volatile ReviewComparison comparison;
   private final SlicePane slices;
-  private boolean navigated;
   private final ProfileView profile = new ProfileView();
   private final ProfileFeeds profileFeeds = new ProfileFeeds(this::refreshProfile);
   private final RenderPanel renders = new RenderPanel();
@@ -375,7 +361,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final List<Runnable> modeListeners = new CopyOnWriteArrayList<>();
   private final List<Runnable> optionListeners = new CopyOnWriteArrayList<>();
 
-  private final List<Consumer<Camera>> cameraListeners = new CopyOnWriteArrayList<>();
   private final ElementPicker elementPicker;
   private final ScenePicks picks;
   private final PointerOwnership pointerOwnership = new PointerOwnership();
@@ -383,6 +368,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final SceneFraming framing;
   private final OpeningPreview openingPreview;
   private final ViewPose pose;
+  private final ViewNavigation navigation;
   private final ViewportGeometry viewport;
   private ViewMode mode = ViewMode.SCENE;
   private volatile boolean closed;
@@ -584,7 +570,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     onOptionChange(options);
     return () -> {
       removePropertyChangeListener("selectionVisibility", visibility);
-      cameraListeners.remove(camera);
+      navigation.removeCameraListener(camera);
       optionListeners.remove(options);
     };
   }
@@ -751,7 +737,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   public void showNewElements() {
     if (selection.unseen().notice().names().isEmpty() || comparison != null) return;
     var all = selection.takeNewElementsFrame();
-    if (all != null && mode == ViewMode.SCENE) frameSelection(all, true);
+    if (all != null && mode == ViewMode.SCENE) navigation.frameSelection(all, true);
     refreshOutOfView();
   }
 
@@ -808,7 +794,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     }
     if (mode == ViewMode.SCENE) {
       var frame = selection.withLevels(bounds);
-      frameSelection(frame, sceneSight(frame) == Sight.TOO_SMALL);
+      navigation.frameSelection(frame, sceneSight(frame) == Sight.TOO_SMALL);
     }
     refreshOutOfView();
   }
@@ -966,6 +952,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             this::pickDrawnElement,
             new PickPresentation());
     picks = new ScenePicks(design, outlines, viewport, slices, elementPicker, this::pickNote);
+    navigation = buildNavigation();
     previewNotices = new PreviewNotices(this, slices, this::dispatchPreviewAction);
     slices.outlines(outlines, this::toggleOutlines);
     slices.overlays(extensionOverlays);
@@ -1010,6 +997,20 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     outlines.groundPaths(groundPaths);
     groundPaths.connect(source, this::groundPathsChanged, this::refreshNoticeSlot);
     source.onChange(sourceChanged);
+  }
+
+  // Needs the pose, the framing, the viewport, the slices, the element picker and the opening.
+  private ViewNavigation buildNavigation() {
+    return new ViewNavigation(
+        pose,
+        framing,
+        viewport,
+        slices,
+        () -> mode,
+        elementPicker,
+        openingPreview,
+        pointer,
+        this::cameraPlaced);
   }
 
   private StudioPanel buildSceneCard() {
@@ -1433,7 +1434,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// Calls `listener`, on the event thread, with each camera the pane takes, from the user or from
   /// [#frameCamera].
   public void onCameraChange(Consumer<Camera> listener) {
-    cameraListeners.add(listener);
+    navigation.onCameraChange(listener);
   }
 
   /// Records the site's Reset pose, preserving any camera the user restored or moved.
@@ -1514,45 +1515,27 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// an extension's camera. The camera is the builder's from now on, but Top and Side do not open
   /// on it. A move whose purpose is a particular place goes through [#goToPlace].
   public void moveTo(Camera next) {
-    framing.builderMoved();
-    place(next, null);
+    navigation.moveTo(next);
   }
 
   /// Moves the camera because the builder asked to see a particular place: Show in view, going to a
   /// finding or a changed element. Top and Side open on this place at their next switch.
   public void goToPlace(Camera next) {
-    navigated = true;
-    moveTo(next);
-  }
-
-  private void setCamera(Camera next) {
-    setCamera(next, null);
-  }
-
-  /// A move the builder made by orbiting, panning, zooming, flying or going to a place. Fitting and
-  /// framing go through [#moveTo], which is not a choice of place.
-  private void setCamera(Camera next, PreviewPointer.ZoomAnchor anchor) {
-    navigated = true;
-    framing.builderMoved();
-    place(next, anchor);
+    navigation.goToPlace(next);
   }
 
   private void place(Camera next) {
-    place(next, null);
+    navigation.place(next);
   }
 
-  private void place(Camera next, PreviewPointer.ZoomAnchor anchor) {
-    boolean changed = !next.equals(pose.camera());
-    if (mode == ViewMode.SCENE && changed) elementPicker.clearTarget();
-    pose.place(next);
-    openingPreview.cameraPlaced(next);
-    if (changed) pointer.cameraMoved(anchor);
+  // The view's own reaction to a placed camera, after the pose, the opening and the pointer have it
+  // and before the camera listeners hear of it.
+  private void cameraPlaced() {
     refreshOutOfView();
     extensionOverlays.invalidate();
     showReadout();
     push();
     if (openingPreview.guarded()) refreshEmptyState();
-    for (var listener : cameraListeners) listener.accept(next);
   }
 
   /// Says in the empty state why there is nothing to draw and what to do about it. A graphics
@@ -1795,19 +1778,19 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// Turns around the target by steps of ten degrees. Positive yaw swings the camera toward
   /// positive x, and positive pitch raises it.
   public void orbitSteps(double yaw, double pitch) {
-    setCamera(pose.orbitedBySteps(yaw, pitch));
+    navigation.orbitSteps(yaw, pitch);
     cameraControlUsed();
   }
 
   /// Slides the view by steps of a tenth of its height, right and up.
   public void panSteps(double right, double up) {
-    setCamera(pose.pannedBySteps(right, up));
+    navigation.panSteps(right, up);
   }
 
   /// Moves toward the target for a factor above 1 and away for one below.
   @Override
   public void zoom(double factor) {
-    setCamera(pose.zoomed(factor));
+    navigation.zoom(factor);
     cameraControlUsed();
   }
 
@@ -1816,13 +1799,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// none it zooms toward the spot at the target's depth.
   @Override
   public void zoomAt(double factor, int x, int y) {
-    if (getWidth() <= 0 || getHeight() <= 0) {
-      zoom(factor);
-      return;
-    }
-    var anchor = pointer.zoomAnchorAt(new PreviewPointer.Pixel(x, y));
-    double depth = anchor == null ? Double.NaN : anchor.depth();
-    setCamera(pose.zoomedToward(factor, x, y, getWidth(), getHeight(), depth), anchor);
+    navigation.zoomAt(factor, x, y);
     cameraControlUsed();
   }
 
@@ -1872,13 +1849,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Flies by steps: along the view, across it and up the world's vertical axis.
   public void flySteps(double forward, double right, double up) {
-    setCamera(pose.flownBySteps(forward, right, up));
+    navigation.flySteps(forward, right, up);
   }
 
   /// Looks at a place, keeping the height for two numbers. Navigation backs out of a cell-scale
   /// view and looks down at the destination so the camera does not land inside its terrain.
   public void goTo(Coordinates place) {
-    setCamera(pose.lookingAt(place));
+    navigation.goTo(place);
     status.accept(
         String.format(
             Locale.ROOT,
@@ -1890,7 +1867,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Returns to the site's framed pose, including a frame that is still loading.
   public void resetCamera() {
-    place(framing.reset());
+    navigation.resetCamera();
   }
 
   /// Hides everything above a block level, or shows everything again for null.
@@ -2006,7 +1983,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         var shape = next == ViewMode.PLAN ? SchematicView.Mode.PLAN : SchematicView.Mode.ELEVATION;
         slices.enter(shape);
         show(SLICES_CARD);
-        carryPlaceIntoSlice(from);
+        navigation.carryPlaceIntoSlice(from);
         if (focusInView)
           SwingUtilities.invokeLater(() -> {
             if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) slices.focusView();
@@ -2023,16 +2000,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       }
     }
     modeChanged();
-  }
-
-  /// Top or Side opens on the place the camera looks at, but only when the builder navigated the
-  /// camera since the last switch, so a slice the builder left is not replaced by an unchanged one.
-  private void carryPlaceIntoSlice(ViewMode from) {
-    boolean carry = navigated && from == ViewMode.SCENE && !slices.isPlanShowing();
-    navigated = false;
-    if (carry)
-      slices.showPlaceWhenSized(
-          PlaceHandoff.Place.at(pose.camera()), PlaceHandoff.halfExtent(pose.camera()));
   }
 
   // The schematic view switches between Top and Side on its own key.
@@ -3101,12 +3068,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   @Override
   public void pan(double dx, double dy) {
-    setCamera(pose.pannedByPixels(dx, dy, getHeight()));
+    navigation.panByPixels(dx, dy);
   }
 
   @Override
   public void orbit(double yaw, double pitch) {
-    setCamera(pose.camera().orbit(yaw, pitch));
+    navigation.orbit(yaw, pitch);
     cameraControlUsed();
   }
 
