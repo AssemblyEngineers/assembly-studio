@@ -376,6 +376,35 @@ class CheckpointStoreTest {
   }
 
   @Test
+  void aRestoreClearsLeftoverTemporariesAndPrunesEmptyFoldersUpToTheStoreRoot() throws Exception {
+    var store = open();
+    store.setStorePaths(List.of(".ae/earthworks"));
+    var kept = ".ae/earthworks/.studio-restore-kept.tmp";
+    write(site.resolve(kept), "a store file the checkpoint holds");
+    write(site.resolve(".ae/earthworks/state.bin"), "before");
+    store.create(Optional.empty());
+    var created = ".ae/earthworks/deep/er/created.bin";
+    write(site.resolve(created), "created during the turn");
+    write(site.resolve(".ae/earthworks/state.bin"), "changed");
+    write(site.resolve("floor.ae"), "changed\n");
+    // Beside a restored file, outside anything a checkpoint covers.
+    var leftover = ".studio-restore-left.tmp";
+    var unrelated = "unrelated.tmp";
+    write(site.resolve(leftover), "left by a killed write");
+    write(site.resolve(unrelated), "not Studio's");
+
+    var restored = store.restore();
+
+    assertEquals(List.of(created), restored.deleted());
+    assertEquals("before", read(".ae/earthworks/state.bin"));
+    assertFalse(Files.exists(site.resolve(leftover)));
+    assertEquals("a store file the checkpoint holds", read(kept));
+    assertEquals("not Studio's", read(unrelated));
+    assertFalse(Files.exists(site.resolve(".ae/earthworks/deep")));
+    assertTrue(Files.isDirectory(site.resolve(".ae/earthworks")));
+  }
+
+  @Test
   void interruptedStoreRestoresRecoverWithPersistedRootsBeforeAnyDeclarations() throws Exception {
     var store = CheckpointStore.open(cache, site, failingAfter(1, Integer.MAX_VALUE));
     var changed = ".ae/earthworks/intact/old.bin";
