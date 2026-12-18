@@ -28,6 +28,20 @@ class SavedDocumentWritesTest {
     assertFalse(writes.known(site, grade, false));
   }
 
+  /// A file can change and change back between two polls, and another compile can read the middle
+  /// version meanwhile. A change back to bytes the watcher saw earlier must still be forwarded.
+  @Test
+  void theWatcherOnlyConsultsTheRecordSoAChangeBackIsForwarded() throws Exception {
+    var site = directory.toRealPath();
+    var grade = Files.writeString(site.resolve("grade.ae"), "# First\n");
+    var writes = new SavedDocumentWrites();
+
+    assertFalse(SiteWatchTestSupport.isOwnWrite(writes, site, grade));
+    Files.writeString(grade, "# Second\n");
+    Files.writeString(grade, "# First\n");
+    assertFalse(SiteWatchTestSupport.isOwnWrite(writes, site, grade));
+  }
+
   @Test
   void aDeletionRetiresTheWriteEvenIfTheSameBytesAreBackWhenItArrives() throws Exception {
     var site = directory.toRealPath();

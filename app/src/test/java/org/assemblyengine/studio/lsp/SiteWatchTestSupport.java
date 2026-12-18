@@ -20,6 +20,12 @@ public final class SiteWatchTestSupport {
     return writes.known(site, target, false);
   }
 
+  /// Asks the record, as the watcher does for a deletion event, whether `target`'s absence is
+  /// known.
+  public static boolean isOwnDeletion(SavedDocumentWrites writes, Path site, Path target) {
+    return writes.known(site, target, true);
+  }
+
   /// Completes after the watcher sees this path. The result says whether it queued a notification.
   public static CompletableFuture<Boolean> nextObservation(LanguageServerSession session, Path file)
       throws Exception {
