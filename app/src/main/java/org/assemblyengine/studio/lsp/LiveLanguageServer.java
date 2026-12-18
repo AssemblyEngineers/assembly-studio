@@ -11,12 +11,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -99,8 +96,6 @@ public final class LiveLanguageServer implements LanguageServer {
   static final int MAX_BACKGROUND = 32;
   // The places background streams never take, kept for requests someone waits on.
   static final int RESERVED = 16;
-  private static final int CRASH_LIMIT = 3;
-  private static final Duration CRASH_WINDOW = Duration.ofSeconds(60);
   private static final String GAVE_UP = "The engine stopped three times in a minute.";
   private static final String INITIALIZE_FAILURE = "The engine didn’t finish starting.";
   private static final String START_FAILURE = "Studio couldn’t start the engine.";
@@ -195,8 +190,8 @@ public final class LiveLanguageServer implements LanguageServer {
   /// The key of the one unsent `ae/elements` request worth keeping.
   private static final Object REFRESH = new Object();
 
-  private final Clock clock;
-  private final Deque<Instant> crashes = new ArrayDeque<>();
+  // Under this server's lock.
+  private final CrashBudget crashes;
   private final EngineTimer timer;
   private final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
   private final CopyOnWriteArrayList<Runnable> sourceListeners = new CopyOnWriteArrayList<>();
@@ -440,7 +435,7 @@ public final class LiveLanguageServer implements LanguageServer {
                 scheduled.run();
               };
             };
-    this.clock = clock;
+    this.crashes = new CrashBudget(clock);
     this.environment = environment == null ? null : Map.copyOf(environment);
     if (argv.isEmpty()) throw new IllegalArgumentException("Empty command");
     this.argv = List.copyOf(argv);
@@ -947,20 +942,11 @@ public final class LiveLanguageServer implements LanguageServer {
       exit = new Exit(String.join(" ", argv), cwd.toString(), status, output.snapshot());
       state = State.STOPPED;
       if (!target.retiring && !closed && hadStarted) {
-        if (mayRetry()) startNew();
+        if (crashes.mayRetry()) startNew();
         else startupNotice = GAVE_UP;
       }
     }
     changed();
-  }
-
-  /// Dates a crash and says whether the service may be started again, with the lock held.
-  private boolean mayRetry() {
-    var now = clock.instant();
-    while (!crashes.isEmpty() && !crashes.peekFirst().plus(CRASH_WINDOW).isAfter(now))
-      crashes.removeFirst();
-    crashes.addLast(now);
-    return crashes.size() < CRASH_LIMIT;
   }
 
   /// Closes the watcher on another thread, since closing a watch service can wait on its poller.
