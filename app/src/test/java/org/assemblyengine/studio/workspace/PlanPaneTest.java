@@ -164,6 +164,39 @@ class PlanPaneTest {
     }
   }
 
+  /// With a saved plan listed above it and none chosen, the empty state points to the list rather
+  /// than saying plans will appear, and says so again once the list is empty.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void theEmptyStateAsksForAChoiceWhenPlansAreListed(Theme theme) throws Exception {
+    var pane =
+        edt(() -> {
+          StudioTheme.install(theme);
+          return new PlanPane(site, id -> {});
+        });
+    var listed =
+        new SiteArtifacts.Snapshot(
+            List.of(new SiteArtifacts.Plan("plan-a", Instant.EPOCH, false, true)), List.of());
+    try {
+      edt(() -> {
+        var hint = (JLabel) find(pane, "selectedPlanEmptyHint");
+        assertEquals(PlanPane.NO_PLANS, hint.getText());
+        pane.records.showRecords(listed, Map.of(), null);
+        assertTrue(pane.records.isVisible());
+        assertEquals(PlanPane.CHOOSE_PLAN, hint.getText());
+        return null;
+      });
+      capture(pane, 320, 380, "plan-listed-none-chosen-" + theme.id());
+      edt(() -> {
+        pane.records.showRecords(new SiteArtifacts.Snapshot(List.of(), List.of()), Map.of(), null);
+        assertEquals(PlanPane.NO_PLANS, ((JLabel) find(pane, "selectedPlanEmptyHint")).getText());
+        return null;
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane::close);
+    }
+  }
+
   @Test
   void noSelectedPlanOnlyOffersPlanningWhenItIsNext() throws Exception {
     var requested = new ArrayList<String>();

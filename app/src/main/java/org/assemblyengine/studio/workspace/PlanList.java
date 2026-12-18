@@ -136,6 +136,7 @@ final class PlanList extends StudioPanel {
   private java.util.function.Predicate<String> applicable = id -> false;
   private Consumer<String> selectPlan;
   private Consumer<String> selectReceipt;
+  private Consumer<Boolean> listsPlans = ignored -> {};
   private boolean refreshing;
   private SiteArtifacts.Snapshot shown;
   static final String OUT_OF_DATE = PlanOutOfDate.OUT_OF_DATE;
@@ -253,9 +254,21 @@ final class PlanList extends StudioPanel {
     selectReceipt = receipt;
   }
 
+  /// Tells `listener` whether the list shows at least one plan, each time the rows are replaced.
+  void onListed(Consumer<Boolean> listener) {
+    listsPlans = listener;
+    listener.accept(shown != null && !shown.plans().isEmpty());
+  }
+
   void showRecords(
       SiteArtifacts.Snapshot catalog, Map<String, ArtifactDate> dates, String selected) {
     if (catalog.equals(shown) && dates.equals(shownDates)) return;
+    replaceRows(catalog, dates, selected);
+    listsPlans.accept(!catalog.plans().isEmpty());
+  }
+
+  private void replaceRows(
+      SiteArtifacts.Snapshot catalog, Map<String, ArtifactDate> dates, String selected) {
     shownDates = dates;
     shown = catalog;
     refreshing = true;

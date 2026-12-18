@@ -75,6 +75,8 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
 
   private static final Metadata UNCHECKED =
       new Metadata("Date unavailable", ApplyReceipt.NOT_CHECKED, "Current design not checked");
+  static final String NO_PLANS = "Plans you create appear here.";
+  static final String CHOOSE_PLAN = "Choose a plan from the list to see it here.";
   private final CardLayout cards = new CardLayout();
   private final JPanel detailCards = new StudioPanel(cards);
   final PlanList records = new PlanList();
@@ -112,6 +114,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   private final JButton render = Buttons.secondary("Render…", Buttons.Height.COMPACT);
   private final JButton apply = Buttons.primary("Apply…", Buttons.Height.COMPACT);
   private final JButton create = Buttons.secondary("Create plan…", Buttons.Height.COMPACT);
+  private final JLabel emptyHint = Ui.small(NO_PLANS, "text-secondary");
   // Under the summary's sentence that the site uses another snapshot or block list: the command
   // the sentence points to, there to press. It is offered only while pressing it would work.
   private final JButton again = Buttons.secondary("Create plan…", Buttons.Height.COMPACT);
@@ -305,14 +308,16 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     create.setName("selectedPlanCreate");
     create.addActionListener(
         e -> MenuBars.dispatch(actions, actions.demo() ? "file.open-site" : "plan.again"));
+    emptyHint.setName("selectedPlanEmptyHint");
     detailCards.add(
-        PaneContent.fill(
-            new EmptyState(
-                "plan",
-                Ui.heading("No plan selected"),
-                Ui.small("Plans you create appear here.", "text-secondary"),
-                create)),
+        PaneContent.fill(new EmptyState("plan", Ui.heading("No plan selected"), emptyHint, create)),
         "empty");
+    records.onListed(this::showEmptyHint);
+  }
+
+  /// The list sits right above this state, so with plans listed the hint points to it instead.
+  private void showEmptyHint(boolean plansListed) {
+    emptyHint.setText(plansListed ? CHOOSE_PLAN : NO_PLANS);
   }
 
   static JPanel artifactHeader(JLabel id, JLabel date, JPanel badge) {
