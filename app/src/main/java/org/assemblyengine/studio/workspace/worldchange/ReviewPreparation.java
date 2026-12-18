@@ -121,7 +121,8 @@ final class ReviewPreparation {
 
           @Override
           protected void done() {
-            worker = null;
+            // A discarded worker can finish after a newer one started; close must still reach that.
+            if (worker == this) worker = null;
             done.accept(outcome(this, request.mode()));
           }
         };
