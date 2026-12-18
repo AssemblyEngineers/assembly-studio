@@ -120,22 +120,14 @@ public final class ElementInspector extends ToolWindow {
   private final InspectorPage elementPage = new InspectorPage(content);
   private final JScrollPane elementScroll = scrollPage(elementPage);
   private final JPanel elementTab = new StudioPanel(new BorderLayout());
-  private final JPanel stateLine = new StudioPanel();
-  private final JPanel selectionStrip = new StudioPanel(new BorderLayout());
-  private final JPanel addressMessage = new StudioPanel(new BorderLayout());
-  private final JPanel findingMessage = new StudioPanel(new BorderLayout());
-  private final JPanel repairMessage = new StudioPanel();
-  private final JPanel selectedRegion = new StudioPanel(new BorderLayout());
+  private final MessageSlots slots = new MessageSlots();
   private final JPanel details = new StudioPanel(new BorderLayout());
   private final JPanel elementFacts = new StudioPanel(new GridBagLayout());
   private final PaneContent detailContent = PaneContent.fill(details);
   private final JLabel emptyTitle = Ui.heading("");
   private final JLabel emptyText = Ui.small("", "text-secondary");
   private final JButton emptyAction = Buttons.secondary("Go to element…", Buttons.Height.COMPACT);
-  private final JPanel emptyProblem = new StudioPanel(new BorderLayout());
   private final JPanel emptyPage = new StudioPanel(new BorderLayout());
-  private final JLabel stateNote = Ui.small("", "text-secondary");
-  private String stateNoteText;
   private final PaneContent emptyContent = PaneContent.fill(emptyPage);
   private String emptyActionId = "go.element";
   private String shown;
@@ -652,71 +644,17 @@ public final class ElementInspector extends ToolWindow {
   }
 
   void showDesignMessage(JComponent message, boolean inStrip) {
-    if (message == null
-        && addressMessage.getComponentCount() == 0
-        && findingMessage.getComponentCount() == 0
-        && emptyProblem.getComponentCount() == 0) return;
-    // With no element selected the empty state is what shows, so a problem that belongs to no
-    // element goes above it.
-    boolean empty = shown == null;
-    var target = empty ? emptyProblem : inStrip ? addressMessage : findingMessage;
-    if (message != null && message.getParent() == target) return;
-    for (var other : new JPanel[] {addressMessage, findingMessage, emptyProblem})
-      if (other != target) {
-        replace(other, null);
-        other.setVisible(false);
-      }
-    replace(target, message);
-    target.setVisible(message != null);
-    repairMessage.setVisible(
-        findingMessage.getComponentCount() == 0 && repairMessage.getComponentCount() != 0);
-    updateSelectedRegion();
+    slots.show(message, inStrip, shown == null);
   }
 
   /// Whether the message is still mounted, as it is not after the selection moved.
   boolean holds(JComponent message) {
-    var parent = message.getParent();
-    return parent == addressMessage || parent == findingMessage || parent == emptyProblem;
+    return slots.holds(message);
   }
 
   /// A quiet sentence under the state line for an outcome that needs no change; null clears it.
   void stateNote(String text) {
-    if (Objects.equals(text, stateNoteText)) return;
-    stateNoteText = text;
-    stateNote.setText(text == null ? "" : Html.literal(text));
-    stateNote.getAccessibleContext().setAccessibleName(text == null ? "" : text);
-    stateNote.setVisible(text != null);
-    stateNote.revalidate();
-  }
-
-  private void mountSelectionStrip(JComponent strip) {
-    selectionStrip.setVisible(strip != null);
-    replace(selectionStrip, strip);
-    updateSelectedRegion();
-  }
-
-  private void updateSelectedRegion() {
-    boolean showStrip = selectionStrip.isVisible();
-    boolean showMessage = addressMessage.isVisible();
-    selectedRegion.setVisible(showStrip || showMessage);
-    if (!showStrip && !showMessage) {
-      selectedRegion.setBorder(BorderFactory.createEmptyBorder());
-      return;
-    }
-    String accent =
-        showStrip && selectionStrip.getComponentCount() > 0
-            ? (String)
-                ((JComponent) selectionStrip.getComponent(0)).getClientProperty("selectionAccent")
-            : null;
-    int pad = StudioTheme.px("space-8");
-    var padding = Ui.pad(pad, pad, pad, pad);
-    selectedRegion.setBorder(
-        accent == null
-            ? padding
-            : BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(
-                    0, StudioTheme.px("stroke-focus"), 0, 0, StudioTheme.color(accent)),
-                padding));
+    slots.stateNote(text);
   }
 
   void choiceRepair(MemberForm.ChoiceRepair repair) {
@@ -823,11 +761,8 @@ public final class ElementInspector extends ToolWindow {
             });
     buildElementHeader();
 
-    emptyProblem.setOpaque(false);
-    emptyProblem.setVisible(false);
-    emptyProblem.setName("inspectorEmptyMessage");
     emptyPage.setOpaque(false);
-    emptyPage.add(emptyProblem, BorderLayout.NORTH);
+    emptyPage.add(slots.emptyProblem(), BorderLayout.NORTH);
     emptyPage.add(
         new EmptyState("inspect", emptyTitle, emptyText, emptyAction), BorderLayout.CENTER);
     emptyAction.addActionListener(event -> actions.accept(emptyActionId));
@@ -923,26 +858,6 @@ public final class ElementInspector extends ToolWindow {
             PaneContent.inset(),
             PaneContent.inset(),
             PaneContent.inset()));
-    stateLine.setOpaque(false);
-    stateLine.setName("inspectorStateLine");
-    stateLine.setLayout(new BoxLayout(stateLine, BoxLayout.X_AXIS));
-    selectionStrip.setOpaque(false);
-    selectionStrip.setName("inspectorSelectionStrip");
-    addressMessage.setOpaque(false);
-    addressMessage.setVisible(false);
-    addressMessage.setName("inspectorMessage");
-    findingMessage.setOpaque(false);
-    findingMessage.setVisible(false);
-    findingMessage.setName("inspectorElementMessage");
-    repairMessage.setOpaque(false);
-    repairMessage.setVisible(false);
-    repairMessage.setLayout(new BoxLayout(repairMessage, BoxLayout.Y_AXIS));
-    selectedRegion.setName("inspectorSelectedRegion");
-    selectedRegion.add(selectionStrip, BorderLayout.NORTH);
-    selectedRegion.add(addressMessage, BorderLayout.CENTER);
-    selectedRegion.setOpaque(true);
-    selectedRegion.setVisible(false);
-    StudioTheme.bg(selectedRegion, "surface-panel");
     elementFacts.setOpaque(false);
     elementFacts.setName("inspectorFixedRegion");
     int inset = PaneContent.inset();
@@ -953,13 +868,7 @@ public final class ElementInspector extends ToolWindow {
     line.weightx = 1;
     elementFacts.add(headerFacts(), line);
     line.insets = new Insets(StudioTheme.px("space-2"), 0, 0, 0);
-    elementFacts.add(stateLine, line);
-    stateNote.setName("inspectorStateNote");
-    stateNote.setVisible(false);
-    elementFacts.add(stateNote, line);
-    elementFacts.add(selectedRegion, line);
-    elementFacts.add(findingMessage, line);
-    elementFacts.add(repairMessage, line);
+    slots.mount(elementFacts, line);
     elementFacts.add(memberEditNotice, line);
     var fixed = new StudioPanel(new BorderLayout());
     fixed.setOpaque(false);
@@ -1027,7 +936,7 @@ public final class ElementInspector extends ToolWindow {
       boolean message) {
     if (contributedSections.containsKey(id))
       throw new IllegalArgumentException("Duplicate inspector section " + id);
-    var target = state ? stateLine : message ? repairMessage : extensionSections;
+    var target = state ? slots.stateLine() : message ? slots.repairMessage() : extensionSections;
     String extensionName =
         MemberNames.label(componentId.substring(componentId.lastIndexOf('.') + 1));
     String attribution = "From the " + extensionName + " extension";
@@ -1060,7 +969,7 @@ public final class ElementInspector extends ToolWindow {
     // A section loses this ancestor on removal, while moving the host between cards keeps it.
     target.putClientProperty(InspectorSection.class, Boolean.TRUE);
     target.add(wrapper);
-    target.setVisible(target != repairMessage || findingMessage.getComponentCount() == 0);
+    target.setVisible(target != slots.repairMessage() || !slots.showsFinding());
     target.revalidate();
     return () -> {
       if (!contributedSections.remove(id, wrapper)) return;
@@ -1263,7 +1172,7 @@ public final class ElementInspector extends ToolWindow {
     clearMembers();
     // The strip belongs to a loaded form. A placeholder here would push the settings down and back
     // while the next form loads, so a recompile keeps the strip and a new subject clears it.
-    if (!retain) mountSelectionStrip(null);
+    if (!retain) slots.mountSelectionStrip(null);
     loadingActionHeight = Math.max(loadingActionHeight, settingAction.getPreferredSize().height);
     replace(settingAction, null);
     settingHelp.setText(" ");
@@ -1481,7 +1390,7 @@ public final class ElementInspector extends ToolWindow {
         siteBounds,
         gripFocusReason,
         button -> replace(settingAction, button),
-        this::mountSelectionStrip,
+        slots::mountSelectionStrip,
         selected::printUnavailable);
   }
 
