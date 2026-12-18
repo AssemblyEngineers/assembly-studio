@@ -20,12 +20,8 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
 /// last owner releases, and only then is the step recorded. It also owns the settings files its
 /// edits created, which a later edit that empties one removes again.
 final class WorkspaceEditing {
-  /// What applying an edit asks of the editor. Calls are made on the event thread, except
-  /// [#openBuffer], which the applier also calls from the file worker.
+  /// What applying an edit asks of the editor. Calls are made on the event thread.
   interface Host {
-    /// An open file's buffer as an edit sees it, belonging to `group` when a drawing applies it.
-    Optional<WorkspaceEditApplier.OpenBuffer> openBuffer(Path file, Drawing group);
-
     /// Records an applied edit as one step of the design history.
     DesignHistory.Step remember(String title, WorkspaceEditApplier.Applied edit);
   }
@@ -41,6 +37,7 @@ final class WorkspaceEditing {
   private final DiskActivity disk;
   private final EditorGate gate;
   private final OpenFiles files;
+  private final TabBuffers buffers;
   private final Host host;
 
   // The worker edit and a synchronous finish listener's requests share both the native editor
@@ -58,6 +55,7 @@ final class WorkspaceEditing {
       DiskActivity disk,
       EditorGate gate,
       OpenFiles files,
+      TabBuffers buffers,
       Host host) {
     this.siteRoot = siteRoot;
     this.replaying = replaying;
@@ -65,6 +63,7 @@ final class WorkspaceEditing {
     this.disk = disk;
     this.gate = gate;
     this.files = files;
+    this.buffers = buffers;
     this.host = host;
   }
 
@@ -207,7 +206,7 @@ final class WorkspaceEditing {
 
   /// An open file's buffer as an edit outside a drawing sees it. Callable from any thread.
   Optional<WorkspaceEditApplier.OpenBuffer> openBuffer(Path file) {
-    return host.openBuffer(file, null);
+    return buffers.open(file, null);
   }
 
   /// An applier over `buffers` that may remove the settings files this owner's edits created.
@@ -220,7 +219,7 @@ final class WorkspaceEditing {
       Consumer<WorkspaceEditApplier.Outcome> done,
       Drawing group,
       boolean printed) {
-    var applier = applier(file -> host.openBuffer(file, group));
+    var applier = applier(file -> buffers.open(file, group));
     apply(edit, done, group, printed, applier, true);
   }
 

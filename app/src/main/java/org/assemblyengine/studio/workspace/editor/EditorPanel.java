@@ -35,7 +35,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
-import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -59,7 +58,6 @@ import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.text.BadLocationException;
-import javax.swing.text.DefaultCaret;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.KeyBindings;
@@ -69,7 +67,6 @@ import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction;
-import org.assemblyengine.studio.diff.TextPatch;
 import org.assemblyengine.studio.documents.ReviewDraft;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.StudioDocument.ReloadSnapshot;
@@ -145,6 +142,7 @@ public final class EditorPanel extends ToolWindow
   private final EditorFileQueue fileQueue;
   private final EditorFileOperations fileOperations;
   private final FormatSession.Participant formatParticipant;
+  private final TabBuffers buffers;
   private final AtomicReference<Runnable> nextReviewAdmission = new AtomicReference<>();
   private final DiskActivity disk;
   private final EditorElementRename elementRename;
@@ -343,15 +341,7 @@ public final class EditorPanel extends ToolWindow
     fileQueue = new EditorFileQueue(operations);
     disk = new DiskActivity(languageServer);
     confirmations = new HistoryConfirmations(site.root(), fileQueue, this::historySavedText, this);
-    workspaceEditing =
-        new WorkspaceEditing(
-            site.root(),
-            this::historyReplaying,
-            fileQueue,
-            disk,
-            gate,
-            openFiles,
-            new WorkspaceEditHost());
+    editing = new EditorEditingState(site.root());
     fileOperations =
         new EditorFileOperations(
             fileQueue,
@@ -362,6 +352,27 @@ public final class EditorPanel extends ToolWindow
             new FileOperationTabs(),
             gate,
             navigation);
+    buffers =
+        new TabBuffers(
+            site.root(),
+            languageServer,
+            openFiles,
+            navigation,
+            designHistory,
+            fileOperations,
+            gate,
+            editing,
+            this::refreshTab);
+    workspaceEditing =
+        new WorkspaceEditing(
+            site.root(),
+            this::historyReplaying,
+            fileQueue,
+            disk,
+            gate,
+            openFiles,
+            buffers,
+            new WorkspaceEditHost());
     formatParticipant =
         new FormatSession.Participant(
             site.root(), gate, openFiles, disk, fileOperations, workspaceEditing);
@@ -375,7 +386,6 @@ public final class EditorPanel extends ToolWindow
             disk,
             new RenameWrites());
     this.site = site;
-    editing = new EditorEditingState(site.root());
     this.lsp = languageServer;
     language =
         new EditorLanguageActions(site.root(), site.isDemo(), languageServer, new LanguageView());
@@ -983,7 +993,7 @@ public final class EditorPanel extends ToolWindow
                 && target.selection().equals(sourceRevision())
                 && tab.editor.area().getText().equals(target.text())
                 && target.version().equals(lsp.fileVersions().get(SitePath.slashed(target.file())));
-    var buffer = new FindingFixBuffer(tab, new FindingFixGuard(verified, target.disk()));
+    var buffer = buffers.findingFix(tab, verified, target.disk());
     // A finding fix can empty an open buffer. The settings cleanup used by drawings may delete
     // a file, so this transaction has no settings files eligible for cleanup.
     var applier = new WorkspaceEditApplier(site.root(), buffer::find);
@@ -991,33 +1001,11 @@ public final class EditorPanel extends ToolWindow
         fix.workspaceEdit(target.version()),
         fix.title(),
         outcome -> {
-          buffer.verified = null;
+          buffer.finished();
           done.accept(outcome);
         },
         false,
         applier);
-  }
-
-  private record FindingFixGuard(BooleanSupplier current, FindingFix.SavedText disk) {}
-
-  private final class FindingFixBuffer {
-    private final Tab tab;
-    private TabBuffer verified;
-
-    FindingFixBuffer(Tab tab, FindingFixGuard guard) {
-      this.tab = tab;
-      verified = new TabBuffer(tab, null, guard);
-    }
-
-    Optional<WorkspaceEditApplier.OpenBuffer> find(Path file) {
-      return onEventThread(() -> {
-        if (!file.equals(tab.editor.file()))
-          throw new IllegalArgumentException("A finding fix must edit its verified design file.");
-        if (verified != null) return Optional.of(verified);
-        // Undo and redo can use a new tab for this file, but also stay in the editor.
-        return openBuffer(file).or(() -> Optional.of(new TabBuffer(tab, null)));
-      });
-    }
   }
 
   public AeEditor selectedEditor() {
@@ -1057,14 +1045,8 @@ public final class EditorPanel extends ToolWindow
     return designHistory.replaying();
   }
 
-  /// The editor as workspace edits change its tabs and history.
+  /// The editor as workspace edits change its history.
   private final class WorkspaceEditHost implements WorkspaceEditing.Host {
-    @Override
-    public Optional<WorkspaceEditApplier.OpenBuffer> openBuffer(
-        Path file, WorkspaceEditing.Drawing group) {
-      return EditorPanel.this.openBuffer(file, group);
-    }
-
     @Override
     public DesignHistory.Step remember(String title, WorkspaceEditApplier.Applied edit) {
       return rememberWorkspaceEdit(title, edit);
@@ -1118,7 +1100,7 @@ public final class EditorPanel extends ToolWindow
       return;
     }
     var revisions = TabRevisions.capture(openTabs);
-    var applier = new WorkspaceEditApplier(site.root(), this::openBuffer);
+    var applier = new WorkspaceEditApplier(site.root(), buffers::open);
     gate.setBusy(true);
     gate.changed();
     fileQueue.submit(
@@ -1359,7 +1341,7 @@ public final class EditorPanel extends ToolWindow
       Consumer<WorkspaceEditApplier.Outcome> done) {
     var file = Path.of(finding.file());
     if (site.isDemo() || file.startsWith(Path.of(".ae", "libraries"))) return false;
-    var buffer = openBuffer(file).orElse(null);
+    var buffer = buffers.open(file).orElse(null);
     if (buffer == null) return false;
     var version = buffer.version();
     if (version.isEmpty()
@@ -1425,7 +1407,7 @@ public final class EditorPanel extends ToolWindow
             workspaceEditing,
             designHistory,
             gate,
-            new MoveHost());
+            buffers);
     new BlockMoveTransaction(
             owners,
             offer,
@@ -1459,29 +1441,10 @@ public final class EditorPanel extends ToolWindow
     moveNotice.dismiss();
   }
 
-  /// The tab buffers a Move block edits through.
-  private final class MoveHost implements BlockMoveTransaction.Host {
-    /// The owner of an operation that locked the tab decides when it is writable.
-    @Override
-    public WorkspaceEditApplier.OpenBuffer tabBuffer(Tab tab, BooleanSupplier writable) {
-      return new TabBuffer(tab, null) {
-        @Override
-        public boolean editable() {
-          return onEventThread(writable::getAsBoolean);
-        }
-      };
-    }
-  }
-
   /// Reads an open tab without depending on an engine connection or touching the disk.
   @Override
   public Optional<String> openDesignText(Path file) {
-    return onEventThread(() -> {
-      int index = indexOf(file);
-      return index < 0
-          ? Optional.empty()
-          : Optional.of(openTabs.get(index).editor.area().getText());
-    });
+    return buffers.openDesignText(file);
   }
 
   /// An open document's captured text and service version, read without touching the disk.
@@ -1489,35 +1452,13 @@ public final class EditorPanel extends ToolWindow
 
   /// Captures the authoritative open text on the event thread for a module's proposed edit.
   public Optional<EditBuffer> editBuffer(Path file) {
-    return openBuffer(file)
-        .map(buffer -> {
-          var version = buffer.version();
-          if (version.isEmpty())
-            throw new IllegalStateException(
-                "The engine hasn’t checked the latest version of " + file + ".");
-          return new EditBuffer(buffer.text(), version.getAsLong());
-        });
+    return buffers.editBuffer(file);
   }
 
   /// The service version of an open document, as [#editBuffer] gives it, or null when the file is
   /// not open or the engine has no version of it.
   public Long openVersion(Path file) {
-    var version = openBuffer(file).map(WorkspaceEditApplier.OpenBuffer::version).orElse(null);
-    return version == null || version.isEmpty() ? null : version.getAsLong();
-  }
-
-  Optional<WorkspaceEditApplier.OpenBuffer> openBuffer(Path file) {
-    return openBuffer(file, null);
-  }
-
-  private Optional<WorkspaceEditApplier.OpenBuffer> openBuffer(
-      Path file, WorkspaceEditing.Drawing group) {
-    return onEventThread(() -> {
-      int index = indexOf(file);
-      return index < 0
-          ? Optional.<WorkspaceEditApplier.OpenBuffer>empty()
-          : Optional.of(new TabBuffer(openTabs.get(index), group));
-    });
+    return buffers.openVersion(file);
   }
 
   static <T> T onEventThread(Supplier<T> task) {
@@ -1532,147 +1473,6 @@ public final class EditorPanel extends ToolWindow
       throw new IllegalStateException(e);
     }
     return result.get();
-  }
-
-  /// One tab's text as a workspace edit sees it. Every call hops to the UI thread.
-  private class TabBuffer implements WorkspaceEditApplier.RemovableBuffer {
-    private final Tab tab;
-    private final WorkspaceEditing.Drawing group;
-    private final FindingFixGuard fixGuard;
-
-    TabBuffer(Tab tab, WorkspaceEditing.Drawing group) {
-      this(tab, group, null);
-    }
-
-    TabBuffer(Tab tab, WorkspaceEditing.Drawing group, FindingFixGuard fixGuard) {
-      this.group = group;
-      this.tab = tab;
-      this.fixGuard = fixGuard;
-    }
-
-    @Override
-    public String text() {
-      return onEventThread(() -> openTabs.contains(tab) ? tab.editor.area().getText() : null);
-    }
-
-    @Override
-    public OptionalLong version() {
-      return onEventThread(() -> {
-        var version = lsp.fileVersions().get(tab.editor.file().toString().replace('\\', '/'));
-        return version == null ? OptionalLong.empty() : OptionalLong.of(version);
-      });
-    }
-
-    @Override
-    public boolean editable() {
-      return onEventThread(() ->
-          canEdit(tab)
-              || designHistory.replaying() && !isBusy() && !gate.closed()
-              || group != null
-                  && group.active()
-                  && group.holds(tab)
-                  && !isBusy()
-                  && !gate.closed());
-    }
-
-    @Override
-    public WorkspaceEditApplier.DiskCheck checkDisk() {
-      var document = onEventThread(() -> openTabs.contains(tab) ? tab.buffer.document() : null);
-      if (document == null) return WorkspaceEditApplier.DiskCheck.SAME;
-      if (fixGuard != null) return checkFindingFixDisk(document);
-      StudioDocument.ReloadSnapshot disk;
-      try {
-        disk = document.readReload();
-      } catch (IOException | RuntimeException unreadable) {
-        // A file that cannot be read is no newer text to lose; saving reports what became of it.
-        return WorkspaceEditApplier.DiskCheck.SAME;
-      }
-      return onEventThread(() -> fileOperations.settleDisk(tab, document, disk));
-    }
-
-    private WorkspaceEditApplier.DiskCheck checkFindingFixDisk(StudioDocument document) {
-      try {
-        var disk = FindingFix.readSaved(site.root(), tab.editor.file());
-        if (fixGuard.disk() != null && !fixGuard.disk().matches(disk))
-          return WorkspaceEditApplier.DiskCheck.CHANGED;
-        var snapshot = document.writtenSnapshot(disk.text());
-        // A superseded decision cannot reload the tab or publish an external change.
-        return onEventThread(() ->
-            document.holds(snapshot) || tab.buffer.keptOver(disk.text())
-                ? WorkspaceEditApplier.DiskCheck.SAME
-                : WorkspaceEditApplier.DiskCheck.CHANGED);
-      } catch (IOException unreadable) {
-        return WorkspaceEditApplier.DiskCheck.CHANGED;
-      }
-    }
-
-    @Override
-    public boolean replace(String expected, String text) {
-      return replace(expected, text, null);
-    }
-
-    @Override
-    public boolean replace(String expected, String text, List<TextPatch.Change> patch) {
-      return onEventThread(() -> {
-        var area = tab.editor.area();
-        if (!openTabs.contains(tab)
-            || !editable()
-            || !area.getText().equals(expected)
-            || fixGuard != null && !fixGuard.current().getAsBoolean()) return false;
-        if (group != null && group.active()) group.hold(tab);
-        boolean showChange = patch != null && !designHistory.replaying();
-        var caret = (DefaultCaret) area.getCaret();
-        int caretPolicy = caret.getUpdatePolicy();
-        if (showChange) caret.setUpdatePolicy(DefaultCaret.NEVER_UPDATE);
-        try {
-          editing.replaceText(() ->
-              tab.editor.withoutHistory(() -> {
-                if (patch == null) replaceChangedMiddle(area, expected, text);
-                else
-                  for (var change : patch.reversed())
-                    area.replaceRange(change.text(), change.start(), change.end());
-              }));
-        } finally {
-          if (showChange) caret.setUpdatePolicy(caretPolicy);
-        }
-        if (showChange) tab.changes.mark(patch);
-        return true;
-      });
-    }
-
-    @Override
-    public boolean detach(String expected) {
-      return onEventThread(() -> {
-        if (!openTabs.contains(tab) || !editable() || !tab.editor.area().getText().equals(expected))
-          return false;
-        navigation.changeSelection(() -> openFiles.detach(tab));
-        lsp.closeDocument(tab.editor.file());
-        gate.changed();
-        return true;
-      });
-    }
-
-    @Override
-    public boolean restore() {
-      return onEventThread(() -> {
-        if (gate.closed() || indexOf(tab.editor.file()) >= 0) return false;
-        // Shared history will reopen this editor after the whole replay succeeds.
-        if (designHistory.isParked(tab.editor)) return true;
-        if (!openFiles.reattach(tab)) return false;
-        lsp.openDocument(tab.editor.file(), tab.editor.area().getText());
-        refreshTab(tab);
-        gate.changed();
-        return true;
-      });
-    }
-
-    @Override
-    public boolean detached() {
-      return onEventThread(() ->
-          !gate.closed()
-              && (designHistory.isParked(tab.editor) || openFiles.isDetached(tab))
-              && indexOf(tab.editor.file()) < 0);
-    }
   }
 
   public String elementRenameUnavailableReason() {
@@ -1764,7 +1564,7 @@ public final class EditorPanel extends ToolWindow
     }
   }
 
-  private static void replaceChangedMiddle(RSyntaxTextArea area, String before, String after) {
+  static void replaceChangedMiddle(RSyntaxTextArea area, String before, String after) {
     int shared = Math.min(before.length(), after.length());
     int prefix = 0;
     while (prefix < shared && before.charAt(prefix) == after.charAt(prefix)) prefix++;

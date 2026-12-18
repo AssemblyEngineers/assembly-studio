@@ -8,7 +8,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
-import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.contracts.SitePath;
@@ -37,13 +36,6 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
 /// stopped move has to outlive Studio: after a restart the engine still reports the block in the
 /// source, and moving it again is the safe next step.
 final class BlockMoveTransaction {
-  /// The editor's buffers for the two tabs. Calls are made on the event thread.
-  interface Host {
-    /// The tab's text as a workspace edit sees it, from any thread, writable only while `writable`
-    /// says so on the event thread.
-    WorkspaceEditApplier.OpenBuffer tabBuffer(Tab tab, BooleanSupplier writable);
-  }
-
   /// What every move in one editor works through.
   ///
   /// @param demo whether the site is a recorded one, whose files are never changed
@@ -58,11 +50,10 @@ final class BlockMoveTransaction {
       WorkspaceEditing editing,
       DesignHistory history,
       EditorGate gate,
-      Host host) {}
+      TabBuffers buffers) {}
 
   private final Owners owners;
   private final EditorGate gate;
-  private final Host host;
   private final Path root;
   private final LanguageServer lsp;
   private final MoveOffer offer;
@@ -83,7 +74,6 @@ final class BlockMoveTransaction {
       Consumer<BlockMove.Outcome> done) {
     this.owners = owners;
     this.gate = owners.gate();
-    this.host = owners.host();
     this.root = owners.root();
     this.lsp = owners.lsp();
     this.offer = offer;
@@ -470,7 +460,7 @@ final class BlockMoveTransaction {
 
     MoveBuffer(Tab tab, TabRevisions approved) {
       this.tab = tab;
-      this.live = host.tabBuffer(tab, this::writable);
+      this.live = owners.buffers().heldBy(tab, this::writable);
       this.approved = approved;
       needsSave = tab.buffer.dirty();
     }
