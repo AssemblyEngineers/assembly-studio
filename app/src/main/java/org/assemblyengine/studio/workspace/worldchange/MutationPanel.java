@@ -35,8 +35,6 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.MenuBars;
-import org.assemblyengine.studio.cli.ApplyDryRun;
-import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationEvents;
@@ -50,10 +48,8 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.ui.Banner;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
-import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
-import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Progress;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
@@ -81,6 +77,11 @@ import org.assemblyengine.studio.workspace.worldchange.MutationReviewLifetime.Re
 /// change to the engine's file before the run is caught like a change to the site.
 ///
 /// A frozen review starts on Cancel, and Return never sends the command.
+///
+/// Only [#submit()] starts an Apply or Roll back, behind `admit(MutationAdmission::write)`, and
+/// only the Dry run button starts a dry run, behind `admit(MutationAdmission::dryRun)`. Both gates
+/// stay in this class beside the buttons they serve. The parts this panel hands work to never
+/// submit a command themselves: [ReviewDryRun] runs only the review the gate admitted.
 public final class MutationPanel extends DialogScaffold {
   public interface Capture {
     MutationReview capture(
@@ -107,18 +108,13 @@ public final class MutationPanel extends DialogScaffold {
   private final MutationReview.Mode mode;
   private final JCheckBox stagedRollback =
       new JCheckBox("Roll back all completed stages of the plan, last stage first");
-  private LocalCommandRuns localRuns;
-  private LocalCommandRuns.Entry rehearsal;
-  private final Prose dryResult = Prose.small("", "text-secondary");
-  private final JPanel dryDetails = new StudioPanel(new BorderLayout());
+  private final ReviewDryRun dryRun;
   private final FrozenReviewFacts facts = new FrozenReviewFacts();
   private final JPanel outcomeBanner = new StudioPanel(new BorderLayout());
   private final JButton output = Buttons.secondary("Show output");
   private final JButton fetchFirst = Buttons.secondary("Fetch world first…");
-  private final JButton dry = Buttons.secondary("Apply dry run"),
-      fetch = Buttons.secondary("Fetch world first…"),
+  private final JButton fetch = Buttons.secondary("Fetch world first…"),
       receiptButton = Buttons.secondary("Show receipt");
-  private final Progress dryProgress = Progress.strip("Apply dry run");
   private final Progress progress = Progress.bar("Sending cells to the server");
   private final JLabel stageProgress = new JLabel();
   private final Timer progressTimer = new Timer(250, e -> updateStage());
@@ -132,7 +128,6 @@ public final class MutationPanel extends DialogScaffold {
   private BiFunction<String, Instant, String> receiptDate =
       (receipt, modified) -> ArtifactDate.fileTime(modified);
   private final CommandBlock commandBlock = new CommandBlock("mutation");
-  private final CommandBlock dryCommand = new CommandBlock("mutationDryRunCommand");
   // The reads that follow a finished command. They are shown with the review, so the one
   // confirmation covers them, and they are frozen with it: a later change of region or server does
   // not change what runs after this command.
@@ -237,7 +232,11 @@ public final class MutationPanel extends DialogScaffold {
     this.focusReviewCancel = focusReviewCancel;
     this.engines = Objects.requireNonNull(engines);
     mode = initialMode;
-    localRuns = new LocalCommandRuns(runs.ownership());
+    dryRun =
+        new ReviewDryRun(
+            new LocalCommandRuns(runs.ownership()),
+            this::updateButtons,
+            reviewed -> lifetime.current() == reviewed);
     configureFields();
     inputFields = FormLayout.form();
     serverInputs =
@@ -309,7 +308,6 @@ public final class MutationPanel extends DialogScaffold {
     acknowledge.setVisible(false);
     buttonReason.setName("mutationRunReason");
     commandBlock.withDetails("Full arguments, environment and result", engineLine);
-    dryCommand.withDetails("Full arguments and environment");
     followCommand.withDetails("Full arguments and environment");
     followCommand.setVisible(false);
     followUp.setName("mutationFollowUp");
@@ -340,10 +338,10 @@ public final class MutationPanel extends DialogScaffold {
             .full(output)
             .full(progress)
             .full(receiptButton)
-            .full(dryCommand)
-            .full(dryResult)
-            .full(dryDetails)
-            .full(dryProgress)
+            .full(dryRun.command())
+            .full(dryRun.result())
+            .full(dryRun.details())
+            .full(dryRun.progress())
             .full(commandBlock)
             .full(followCommand)
             .full(followUp)
@@ -356,12 +354,7 @@ public final class MutationPanel extends DialogScaffold {
   private void configureDryRun() {
     output.addActionListener(e -> commandBlock.showDetails());
     stageProgress.setName("mutationStageProgress");
-    dry.setName("mutationDryRun");
-    dry.putClientProperty("studio.actionId", "server.apply-dry-run");
-    dryResult.setName("mutationDryResult");
-    dryDetails.setOpaque(false);
-    dryDetails.setVisible(false);
-    dry.addActionListener(e -> dryRun());
+    dryRun.button().addActionListener(e -> startDryRun());
   }
 
   private void bindRelatedCommands() {
@@ -392,7 +385,8 @@ public final class MutationPanel extends DialogScaffold {
       stopping = null;
       updateButtons();
     });
-    secondary(chooseEngine, next, edit, dry, history.refreshButton(), keepRunning, cancel);
+    secondary(
+        chooseEngine, next, edit, dryRun.button(), history.refreshButton(), keepRunning, cancel);
     closeLabel("Cancel");
     onDismiss(this::close);
     review.setName("mutationReview");
@@ -437,7 +431,7 @@ public final class MutationPanel extends DialogScaffold {
   private void bindReviewActions() {
     review.addActionListener(e -> prepare());
     edit.addActionListener(e -> {
-      if (!canEdit(currentStep(), siteBusy(), rehearsal != null)) return;
+      if (!canEdit(currentStep(), siteBusy(), dryRun.running())) return;
       invalidateReview();
       lockInputs(false);
     });
@@ -502,7 +496,7 @@ public final class MutationPanel extends DialogScaffold {
   }
 
   public void useCommandRuns(LocalCommandRuns commands) {
-    localRuns = Objects.requireNonNull(commands);
+    dryRun.use(commands);
   }
 
   public void onOpenReceipt(Consumer<String> open) {
@@ -510,7 +504,7 @@ public final class MutationPanel extends DialogScaffold {
   }
 
   LocalCommandRuns commandRunsForTest() {
-    return localRuns;
+    return dryRun.runs();
   }
 
   void attachActions(ActionContext actions) {
@@ -648,7 +642,6 @@ public final class MutationPanel extends DialogScaffold {
   }
 
   // Said beside a review that is still on show, where Edit inputs is the way back to the inputs.
-  static final String INPUTS_CHANGED = "Inputs changed. Edit inputs and review the command again.";
   // Said once a review has been ended by a fetch or a block list choice. No file changed, and
   // ReviewInputCheck.SITE_CHANGED would send the builder looking for an edit nobody made.
   static final String INPUTS_MOVED = Refusal.SITE_INPUTS_CHANGED.reason();
@@ -756,9 +749,7 @@ public final class MutationPanel extends DialogScaffold {
     boolean wasReviewing = lifetime.current() != null;
     lifetime.discard();
     if (wasReviewing) lockInputs(false);
-    dryResult.setText("");
-    dry.setText("Apply dry run");
-    dryDetails.removeAll();
+    dryRun.reset();
     inputFields.setVisible(true);
     summary.setVisible(false);
     // The form is back, so it offers what the site has now and not what it had before the run.
@@ -784,7 +775,7 @@ public final class MutationPanel extends DialogScaffold {
     Step step = currentStep();
     // Read job state once. A command can finish while the event thread updates the form.
     boolean busy = siteBusy();
-    boolean drying = rehearsal != null;
+    boolean drying = dryRun.running();
     boolean active = shown != null && shown.running();
     var activity = Activity.current(busy || active, drying);
     var admission = admission(lifetime.current(), activity);
@@ -793,14 +784,15 @@ public final class MutationPanel extends DialogScaffold {
     heading(reviewHeading(step));
     updatePrimary(step, activity, admission);
     updateCommands(step, busy, drying);
-    updateDryRun(admission.dryRun(), drying);
+    dryRun.update(
+        lifetime.current() != null && mode == MutationReview.Mode.APPLY, admission.dryRun());
     updateNextStep(busy, active);
     updateStop(active);
     updateProgress(active && followingRun);
     history.updateControls(displayingRun);
     boolean result = displayingRun && !active;
     updateResult(result);
-    boolean dryOutcome = lifetime.current() != null && !dryResult.getText().isEmpty() && !drying;
+    boolean dryOutcome = lifetime.current() != null && dryRun.hasResult() && !drying;
     closeLabel(result || dryOutcome ? "Close" : "Cancel");
     if (getRootPane() != null) getRootPane().setDefaultButton(defaultButton());
     fit();
@@ -886,17 +878,6 @@ public final class MutationPanel extends DialogScaffold {
   private boolean hasFollowReads() {
     var reviewed = lifetime.current();
     return reviewed != null && !reviewed.followReads().isEmpty();
-  }
-
-  private void updateDryRun(Refusal refusal, boolean drying) {
-    boolean visible = lifetime.current() != null && mode == MutationReview.Mode.APPLY;
-    dryCommand.setVisible(visible);
-    dry.setVisible(visible);
-    dry.setEnabled(refusal == null);
-    dry.setToolTipText(reason(refusal));
-    dryResult.setVisible(visible && !dryResult.getText().isEmpty());
-    dryDetails.setVisible(dryResult.isVisible() && dryDetails.getComponentCount() > 0);
-    dryProgress.setVisible(drying);
   }
 
   private void updateStop(boolean active) {
@@ -1060,7 +1041,7 @@ public final class MutationPanel extends DialogScaffold {
   }
 
   private Activity currentActivity() {
-    return Activity.current(siteBusy() || (shown != null && shown.running()), rehearsal != null);
+    return Activity.current(siteBusy() || (shown != null && shown.running()), dryRun.running());
   }
 
   private void prepare() {
@@ -1182,7 +1163,7 @@ public final class MutationPanel extends DialogScaffold {
 
   public boolean busyDialog() {
     return shown != null && shown.running()
-        || rehearsal != null
+        || dryRun.running()
         || history.anyListedRun(MutationRuns.Run::running);
   }
 
@@ -1254,12 +1235,7 @@ public final class MutationPanel extends DialogScaffold {
     summary.setVisible(false);
     commandBlock.review(apply ? "Apply" : "Roll back", apply ? 2 : 1, apply ? 2 : 1);
     commandBlock.show(CommandConfirmation.commands(List.of(frozen.invocation())));
-    if (apply) {
-      var rehearsal = frozen.dryRunInvocation();
-      dryCommand.review("Dry run (optional)", 1, 2);
-      dryCommand.show(CommandConfirmation.commands(List.of(rehearsal)));
-      dryCommand.setDetails(rehearsal.preview());
-    }
+    if (apply) dryRun.show(frozen);
     acknowledge.setText(
         "<html>I have reviewed the command and understand it changes the world."
             + (!frozen.server().sandbox() ? "<br>Studio cannot roll it back." : "")
@@ -1279,90 +1255,15 @@ public final class MutationPanel extends DialogScaffold {
     stageProgress.setText("Stage " + last + " of " + total + " finished");
   }
 
-  private void dryRun() {
-    var reviewed = admit(MutationAdmission::dryRun);
-    if (reviewed == null) return;
-    var frozen = reviewed.command();
+  /// Like Apply, a dry run starts only from a review the admission gate returns.
+  private void startDryRun() {
+    var admitted = admit(MutationAdmission::dryRun);
+    if (admitted == null) return;
+    var frozen = admitted.command();
     var rememberServer =
         serverInputs.reserveChoice(frozen.config(), frozen.server().name(), facts(frozen), true);
-    var command = new ApplyDryRun();
-    try {
-      var entry =
-          localRuns.submit(
-              "applyDryRun",
-              frozen.dryRunInvocation(),
-              new LocalCommandPanel.Run() {
-                public CommandReport run(Invocation invocation) {
-                  try {
-                    frozen.checkInputs();
-                  } catch (MutationReview.ReviewException ex) {
-                    return new CommandReport(
-                        ex.reason() == MutationReview.Failure.LINK
-                                || ex.reason() == MutationReview.Failure.LIMIT
-                            ? ex.getMessage()
-                            : INPUTS_CHANGED,
-                        "",
-                        "");
-                  }
-                  SwingUtilities.invokeLater(rememberServer);
-                  return command.run(invocation);
-                }
-
-                public void cancel() {
-                  command.cancel();
-                }
-              },
-              120_000);
-      rehearsal = entry;
-      dryDetails.removeAll();
-      dry.setText("Apply dry run");
-      say(dryResult, "Dry run: asking the server…");
-      observeDryRun(entry, reviewed);
-    } catch (IllegalStateException ex) {
-      say(dryResult, "The dry run could not start.");
-      dryDetails.removeAll();
-      dryDetails.add(ProblemDetails.disclosure("mutationDryDetails", ex.toString()));
-    }
+    dryRun.start(admitted, rememberServer);
     updateButtons();
-  }
-
-  private void observeDryRun(LocalCommandRuns.Entry entry, Reviewed reviewed) {
-    Runnable listener =
-        new Runnable() {
-          public void run() {
-            SwingUtilities.invokeLater(() -> {
-              if (entry.running()) return;
-              entry.unsubscribe(this);
-              if (entry != rehearsal) return;
-              // Keep the activity pending until the EDT receives its result. A fast command can
-              // finish before a second activation, or before its completion listener is installed.
-              rehearsal = null;
-              if (closed) return;
-              if (lifetime.current() == reviewed) showDryResult(entry);
-              updateButtons();
-            });
-          }
-        };
-    entry.subscribe(listener);
-    listener.run();
-  }
-
-  private void showDryResult(LocalCommandRuns.Entry entry) {
-    var report = entry.report();
-    String result =
-        entry.releaseBlocked()
-            ? "The dry run may still be running. Check and stop it and its child processes before trying again."
-            : report == null ? "No result was reported." : report.headline();
-    if (report != null) {
-      if (entry.dryRunCanRetry()) dry.setText("Retry");
-      boolean succeeded =
-          !entry.releaseBlocked() && report.observation() instanceof CommandReport.DryRun;
-      dryDetails.add(
-          succeeded
-              ? ProblemDetails.outcome("mutationDryDetails", entry.resultText())
-              : ProblemDetails.disclosure("mutationDryDetails", entry.resultText()));
-    }
-    say(dryResult, "Dry run: " + Dates.format(Instant.now()) + ". " + result);
   }
 
   private void submit() {
@@ -1776,6 +1677,7 @@ public final class MutationPanel extends DialogScaffold {
     lifetime.discard();
     inputCheck.close();
     preparation.close();
+    dryRun.close();
     if (historyWorker != null) historyWorker.cancel(true);
     unsubscribeAvailability.run();
     unsubscribeEngine.run();
