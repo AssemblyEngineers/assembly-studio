@@ -661,6 +661,52 @@ class CheckpointStoreTest {
   }
 
   @Test
+  void aFailedAcceptStateWriteLeavesTheCheckpointPointersAsTheyWere() throws Exception {
+    var store = open();
+    var first = store.create(Optional.empty());
+    write(site.resolve("floor.ae"), "accepted\n");
+    var second = store.accept(Optional.empty());
+    long next = store.nextNumber();
+    var state = store.directory().resolve("state.json");
+    var recorded = Files.readString(state);
+    Files.delete(state);
+    Files.createDirectory(state);
+    write(state.resolve("blocked"), "prevent replacement");
+    write(site.resolve("floor.ae"), "accepted again\n");
+
+    assertThrows(IOException.class, () -> store.accept(Optional.empty()));
+
+    assertEquals(Optional.of(second), store.current());
+    assertEquals(Optional.of(first), store.previous());
+    assertEquals(next, store.nextNumber());
+    assertTrue(Files.exists(first.directory()));
+    Files.delete(state.resolve("blocked"));
+    Files.delete(state);
+    Files.writeString(state, recorded);
+    assertEquals(Optional.of(second), open().current());
+  }
+
+  @Test
+  void aFailedStateWriteWhileSavingACopyDoesNotMoveTheNextNumber() throws Exception {
+    var store = open();
+    var checkpoint = store.create(Optional.empty());
+    write(site.resolve("floor.ae"), "# gold");
+    var approved = store.pendingRestore();
+    long next = store.nextNumber();
+    var state = store.directory().resolve("state.json");
+    Files.delete(state);
+    Files.createDirectory(state);
+    write(state.resolve("blocked"), "prevent replacement");
+
+    assertThrows(IOException.class, () -> store.reject(approved));
+
+    assertEquals(next, store.nextNumber());
+    assertEquals(Optional.of(checkpoint), store.current());
+    assertEquals("# gold", read("floor.ae"));
+    assertFalse(Files.exists(store.directory().resolve("restore.json")));
+  }
+
+  @Test
   void discardingCannotRemoveTheCheckpointAnUnfinishedRestoreNeeds() throws Exception {
     var store =
         CheckpointStore.open(
