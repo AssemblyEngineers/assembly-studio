@@ -49,7 +49,7 @@ class InterfaceGuardTest {
           Map.entry("workspace/FindingCard.java", List.of("DesignMessagePanel", "Buttons")),
           Map.entry("workspace/DesignMessagePanel.java", List.of("Prose", "Buttons")),
           Map.entry(
-              "workspace/RunPane.java",
+              "workspace/run/RunPane.java",
               List.of("PaneContent", "ListRows", "EmptyState", "Buttons")),
           Map.entry(
               "workspace/ElementInspector.java",

@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.run;
 
 import com.formdev.flatlaf.util.UIScale;
 import java.awt.BorderLayout;
@@ -28,7 +28,7 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 
 /// The status bar task control and its two independent sources of work for this site.
-final class TasksPopover {
+public final class TasksPopover {
   private final Path site;
   private final LocalCommandRuns runs;
   private final Runnable showRun;
@@ -52,7 +52,7 @@ final class TasksPopover {
   private boolean stopping;
   private boolean closed;
 
-  TasksPopover(
+  public TasksPopover(
       Path site,
       LocalCommandRuns runs,
       Runnable showRun,
@@ -120,7 +120,7 @@ final class TasksPopover {
     popup = new Popover("tasks-popover-width", body);
   }
 
-  JComponent control() {
+  public JComponent control() {
     return control;
   }
 
@@ -128,17 +128,17 @@ final class TasksPopover {
     return popup;
   }
 
-  boolean available() {
+  public boolean available() {
     return control.isVisible();
   }
 
-  void show() {
+  public void show() {
     if (available() && control.isShowing() && !GraphicsEnvironment.isHeadless()) {
       popup.showAt(control, command.isVisible() ? command.link : check.link);
     }
   }
 
-  void refresh(boolean checking, String checkingFile, boolean canStopEngine) {
+  public void refresh(boolean checking, String checkingFile, boolean canStopEngine) {
     if (closed) return;
     this.checking = checking;
     this.checkingFile = checkingFile;
@@ -278,7 +278,7 @@ final class TasksPopover {
     return local != null && local == runs.backgroundTask(site) ? local : null;
   }
 
-  void close() {
+  public void close() {
     closed = true;
     if (local != null) local.unsubscribeProgress(progressChanged);
     local = null;

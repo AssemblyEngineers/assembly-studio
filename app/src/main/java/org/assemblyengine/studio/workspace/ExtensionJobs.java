@@ -29,6 +29,8 @@ import org.assemblyengine.studio.serve.Target;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.workspace.editor.DesignDocuments;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.run.JobReport;
+import org.assemblyengine.studio.workspace.run.RunLog;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.site.SaveFailureMessage;
 

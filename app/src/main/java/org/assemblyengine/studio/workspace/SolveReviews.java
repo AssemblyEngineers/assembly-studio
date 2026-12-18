@@ -9,6 +9,7 @@ import org.assemblyengine.studio.proposal.SolverAcceptance;
 import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.SolveAdmission;
+import org.assemblyengine.studio.workspace.run.JobReport;
 
 /// The solve under review and its acceptance admission. A review set is one offer in solve order,
 /// so no member can be submitted separately. The editor and transaction still check file versions,

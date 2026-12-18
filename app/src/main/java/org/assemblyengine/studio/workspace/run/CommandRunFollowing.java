@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.run;
 
 import java.nio.file.Path;
 import java.util.HashSet;
@@ -15,9 +15,9 @@ import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 /// The run histories outlive the window and report from their own threads. Each report is carried
 /// to the event thread and dropped once the window has closed. A finished fetch is reported once,
 /// including one that ended before this window opened, which counts as reported already.
-final class CommandRunFollowing {
+public final class CommandRunFollowing {
   /// What the window updates as the site's runs change, in this order.
-  interface Updates {
+  public interface Updates {
     /// The site's Create plan runs, running or finished, which the plan workflow notes as it sees
     /// them start.
     void planRuns(List<LocalCommandRuns.Entry> runs);
@@ -55,7 +55,8 @@ final class CommandRunFollowing {
   private boolean closed;
 
   /// @param root the site's resolved folder, which the histories are kept by
-  CommandRunFollowing(Path root, LocalCommandRuns local, MutationRuns world, Updates updates) {
+  public CommandRunFollowing(
+      Path root, LocalCommandRuns local, MutationRuns world, Updates updates) {
     this.root = root;
     this.local = local;
     this.world = world;
@@ -65,7 +66,7 @@ final class CommandRunFollowing {
   /// Starts following the histories and brings the window up to date with them.
   ///
   /// @return stops following
-  Runnable watch() {
+  public Runnable watch() {
     // Earlier fetches are available to the startup selection. Reconcile after subscribing so a
     // fetch that finishes during registration still reaches the running workspace.
     for (var entry : local.manualFetchesForCanonical(root))
@@ -85,7 +86,7 @@ final class CommandRunFollowing {
   }
 
   /// Drops every report from now on, including one already on its way to the event thread.
-  void close() {
+  public void close() {
     closed = true;
   }
 

@@ -52,6 +52,9 @@ import org.assemblyengine.studio.workspace.command.CommandConfirmation;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.run.RunLog;
+import org.assemblyengine.studio.workspace.run.RunPane;
+import org.assemblyengine.studio.workspace.run.RunTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -487,7 +490,7 @@ class RenderAllPanelTest {
       var received = new AtomicReference<LocalCommandRuns.Entry>();
       runPane.onLocalResult(received::set);
       runPane.showLocalRun(entry);
-      runPane.flush();
+      RunTestHooks.flush(runPane);
       assertEquals(RunLog.State.FAILED, log.selected().state());
       var action = button(runPane, "runLocalResultAction");
       assertEquals("Show findings", action.getText());

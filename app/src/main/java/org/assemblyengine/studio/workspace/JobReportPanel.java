@@ -12,6 +12,7 @@ import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.run.JobReport;
 
 /// The solve's own summary and reasons for stopping, above the local files being reviewed.
 ///

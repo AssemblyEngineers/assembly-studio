@@ -35,6 +35,8 @@ import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.editor.FormatSession;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.run.RunLog;
+import org.assemblyengine.studio.workspace.run.RunTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -114,7 +116,7 @@ class LocalCommandRunsTest {
     awaitDone(run);
     assertEquals("Solve", run.resultActionLabel(), () -> run.report().summary());
     var log = new RunLog();
-    log.selectLocal(run);
+    RunTestHooks.selectLocal(log, run);
     assertEquals(RunLog.State.NEEDS_SOLVE, log.runs().getFirst().state());
   }
 
@@ -344,10 +346,10 @@ class LocalCommandRunsTest {
         assertNull(view.statusBar().actionLabel("server.recovery"));
         assertEquals("Open run", view.statusBar().actionLabel("view.runs"));
         view.statusBar().runAction("view.runs");
-        assertSame(run, view.runLog().selected().localEntry());
+        assertSame(run, RunTestHooks.localEntry(view.runLog().selected()));
         view.runLog()
             .onChange(() -> {
-              if (RunLog.summary(view.runLog().selected()).startsWith("Outcome unknown"))
+              if (RunTestHooks.summary(view.runLog().selected()).startsWith("Outcome unknown"))
                 displayed.countDown();
             });
       });

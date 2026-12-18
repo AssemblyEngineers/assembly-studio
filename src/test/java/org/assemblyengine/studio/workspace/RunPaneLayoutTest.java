@@ -51,6 +51,8 @@ import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.dock.DockActions;
 import org.assemblyengine.studio.workspace.dock.PaneRegion;
+import org.assemblyengine.studio.workspace.run.RunPane;
+import org.assemblyengine.studio.workspace.run.RunTestHooks;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -425,8 +427,8 @@ class RunPaneLayoutTest {
   private static void verifyResultAction(
       Mounted workspace, LocalCommandRuns.Entry entry, Theme theme) throws IOException {
     var view = workspace.view();
-    view.runLog().selectLocal(entry);
-    find(workspace.root(), RunPane.class, null).flush();
+    RunTestHooks.selectLocal(view.runLog(), entry);
+    RunTestHooks.flush(find(workspace.root(), RunPane.class, null));
     for (int height : List.of(640, 580)) {
       workspace.resize(height);
       workspace.settleLayout();
@@ -458,7 +460,7 @@ class RunPaneLayoutTest {
     var root = workspace.root();
     var log = workspace.view().runLog();
     var running = log.start("Fetch world snapshot", COMMAND, () -> {});
-    find(root, RunPane.class, null).flush();
+    RunTestHooks.flush(find(root, RunPane.class, null));
     workspace.settleLayout();
     var cancel = assertControlFits(root, "runCancel");
     var clear = assertControlFits(root, "runClear");
@@ -570,7 +572,7 @@ class RunPaneLayoutTest {
       view.runLog().clearFinished();
       view.runLog().record("Fetch world snapshot", COMMAND, recording);
       view.run("view.runs");
-      find(root, RunPane.class, null).flush();
+      RunTestHooks.flush(find(root, RunPane.class, null));
     }
 
     JList<?> events() {

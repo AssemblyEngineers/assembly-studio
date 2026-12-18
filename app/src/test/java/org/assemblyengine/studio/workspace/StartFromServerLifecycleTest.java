@@ -24,6 +24,7 @@ import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.StreamingRunner;
 import org.assemblyengine.studio.contracts.SiteFile;
 import org.assemblyengine.studio.settings.StudioPreferences.SiteTrust;
+import org.assemblyengine.studio.workspace.run.RunLog;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

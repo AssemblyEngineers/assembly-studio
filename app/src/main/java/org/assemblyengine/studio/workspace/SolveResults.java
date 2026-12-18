@@ -26,6 +26,7 @@ import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.workspace.run.JobReport;
 
 /// Reads, checks and retires job results. Each fetch keeps its original connection and job owner
 /// through preparation on the worker and publication on the event thread.

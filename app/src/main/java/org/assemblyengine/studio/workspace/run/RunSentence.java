@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.run;
 
 /// What happened to a run, in a sentence the Run pane can say beside its history.
 ///

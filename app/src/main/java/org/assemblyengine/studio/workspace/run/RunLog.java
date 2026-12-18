@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.run;
 
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -252,19 +252,19 @@ public final class RunLog {
     }
 
     /// Keeps the row active for cancellation while Studio waits for process confirmation.
-    void holdForTermination() {
+    public void holdForTermination() {
       outcomeUnknown = true;
       changed();
     }
 
-    void finishWithUnknownOutcome() {
+    public void finishWithUnknownOutcome() {
       cancelRequested = false;
       end(State.FAILED);
     }
 
     /// Ends a run whose command reported nothing, such as one refused before it launched. Call it
     /// from a task queued after the command's own, so a result already on its way is not lost.
-    void settle(String reason) {
+    public void settle(String reason) {
       if (state != State.RUNNING) return;
       add(new Line(null, reason));
       end(State.FAILED);
@@ -326,7 +326,7 @@ public final class RunLog {
   }
 
   /// Solver reports are engine results, not a replay or a new CLI invocation.
-  void solverReport(long startedAt, JobReport report, JobClient.Outcome outcome) {
+  public void solverReport(long startedAt, JobReport report, JobClient.Outcome outcome) {
     if (disposed) return;
     Run run;
     synchronized (this) {
@@ -359,7 +359,7 @@ public final class RunLog {
     return run;
   }
 
-  long now() {
+  public long now() {
     return clock.getAsLong();
   }
 
@@ -429,7 +429,7 @@ public final class RunLog {
     changed();
   }
 
-  void bind(CommandBindings commands) {
+  public void bind(CommandBindings commands) {
     commands.bind(
         "run.cancel", this::cancelSelected, () -> cancellable() ? null : "No command is running.");
     commands.bind(

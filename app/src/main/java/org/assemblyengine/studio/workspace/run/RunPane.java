@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.run;
 
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
@@ -60,7 +60,7 @@ import org.assemblyengine.studio.workspace.dock.ToolWindow;
 ///
 /// Everything here is on the event thread. The log reports each change and the pane redraws once
 /// for a burst of them, and a one-second-ish timer repaints the elapsed times while a run is going.
-final class RunPane extends ToolWindow {
+public final class RunPane extends ToolWindow {
   private static final String RUNS_CARD = "runs";
   private static final String EMPTY_CARD = "empty";
   private static final String EVENTS_CARD = "events";
@@ -125,7 +125,7 @@ final class RunPane extends ToolWindow {
   private String nextAction;
   private Runnable unsubscribeActions = () -> {};
 
-  RunPane(RunLog log) {
+  public RunPane(RunLog log) {
     super("run", "Run", "command");
     this.log = log;
     DrawerFocus.install(this, this::focusList);
@@ -266,7 +266,7 @@ final class RunPane extends ToolWindow {
     return PaneContent.fill(empty);
   }
 
-  void attachActions(ActionContext actions) {
+  public void attachActions(ActionContext actions) {
     this.actions = Objects.requireNonNull(actions);
     unsubscribeActions.run();
     unsubscribeActions = actions.onAvailabilityChanged(this::refreshEmptyAction);
@@ -310,20 +310,20 @@ final class RunPane extends ToolWindow {
       MenuBars.dispatch(actions, id);
   }
 
-  void onLocalResult(Consumer<LocalCommandRuns.Entry> action) {
+  public void onLocalResult(Consumer<LocalCommandRuns.Entry> action) {
     localResult = action;
     changed();
   }
 
-  void refreshLocalRuns(List<LocalCommandRuns.Entry> entries) {
+  public void refreshLocalRuns(List<LocalCommandRuns.Entry> entries) {
     log.refreshLocalRuns(entries);
   }
 
-  void showLocalRun(LocalCommandRuns.Entry entry) {
+  public void showLocalRun(LocalCommandRuns.Entry entry) {
     log.selectLocal(entry);
   }
 
-  void refreshDesignCheck(boolean checking, String file, LanguageServer server) {
+  public void refreshDesignCheck(boolean checking, String file, LanguageServer server) {
     if (checking) {
       if (!checkingDesign) {
         checkStartedAt = log.now();
@@ -383,7 +383,7 @@ final class RunPane extends ToolWindow {
         + finding.message();
   }
 
-  void showDesignCheck() {
+  public void showDesignCheck() {
     if (checkingDesign && designCheckRun == null)
       designCheckRun = log.designCheck(checkStartedAt, checkedFile);
     else if (designCheckRun != null) log.select(designCheckRun);
@@ -391,7 +391,7 @@ final class RunPane extends ToolWindow {
 
   /// Moves keyboard focus back to where the person last was in this pane, or else to the runs or
   /// the action that takes their place.
-  void focusList() {
+  public void focusList() {
     flush();
     if (runModel.isEmpty() && !next.isVisible()) return;
     FocusReturn.request(memory.target());
@@ -407,7 +407,7 @@ final class RunPane extends ToolWindow {
   }
 
   /// Stops the timer and listening to the log.
-  void close() {
+  public void close() {
     closed = true;
     ticker.stop();
     followProgress(null);

@@ -10,6 +10,8 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.run.RunLog;
+import org.assemblyengine.studio.workspace.run.RunPane;
 import org.junit.jupiter.api.Test;
 
 class DesignCheckRunTest {

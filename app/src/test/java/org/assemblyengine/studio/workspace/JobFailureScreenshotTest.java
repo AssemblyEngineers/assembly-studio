@@ -19,6 +19,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Chip;
 import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.workspace.run.JobReport;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 

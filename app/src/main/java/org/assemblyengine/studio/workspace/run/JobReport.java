@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.run;
 
 import java.text.BreakIterator;
 import java.time.Instant;
@@ -17,7 +17,7 @@ import org.assemblyengine.studio.serve.Span;
 /// @param summary the report's summary, which may be empty
 /// @param stops one line for each place the solver stopped on: its reason and the cells it concerns
 /// @param reason why there is nothing to preview, or the empty string when the result has an edit
-record JobReport(
+public record JobReport(
     String job,
     Instant received,
     String outcome,
@@ -26,7 +26,7 @@ record JobReport(
     String reason) {
   private static final String CELLS = " (cells ";
 
-  JobReport {
+  public JobReport {
     stops = List.copyOf(stops);
   }
 
@@ -50,7 +50,7 @@ record JobReport(
   /// The summary and the stops as lines for a message, each said once. A solver that stops at one
   /// place often gives that stop's reason as its summary too, and the stop line already says it
   /// with its cells, so such a summary is left out.
-  List<String> lines() {
+  public List<String> lines() {
     var lines = new LinkedHashSet<String>();
     if (!summary.isEmpty() && stops.stream().noneMatch(stop -> stop.startsWith(summary + CELLS)))
       lines.add(summary);
@@ -58,7 +58,7 @@ record JobReport(
     return List.copyOf(lines);
   }
 
-  static JobReport of(JobClient.Result result, Instant received) {
+  public static JobReport of(JobClient.Result result, Instant received) {
     var stops = result.report().stops().stream().map(JobReport::stopDetail).toList();
     return new JobReport(
         result.job(),
@@ -69,11 +69,11 @@ record JobReport(
         reason(result));
   }
 
-  static String stopDetail(JobClient.Stop stop) {
+  public static String stopDetail(JobClient.Stop stop) {
     return stop.reason() + CELLS + box(stop.box()) + ")";
   }
 
-  static String stopSummary(String element, JobClient.Stop stop, boolean builderReason) {
+  public static String stopSummary(String element, JobClient.Stop stop, boolean builderReason) {
     if (!builderReason || stop.reason().isBlank())
       return element.isEmpty()
           ? "The solve could not finish here."

@@ -79,6 +79,9 @@ import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.run.RunLog;
+import org.assemblyengine.studio.workspace.run.RunPane;
+import org.assemblyengine.studio.workspace.run.RunTestHooks;
 import org.assemblyengine.studio.workspace.site.SiteDiskChange;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
@@ -140,7 +143,7 @@ class PlanStagingWorkspaceTest {
         assertFalse(CommandTestHooks.backgrounded(entry));
         assertEquals(1, view.runLog().runs().size());
         var run = view.runLog().selected();
-        assertEquals(entry, run.localEntry());
+        assertEquals(entry, RunTestHooks.localEntry(run));
         assertEquals("Create plan", run.title());
         assertEquals(RunLog.State.FINISHED, run.state());
         assertFalse(run.recorded());
@@ -182,7 +185,7 @@ class PlanStagingWorkspaceTest {
       var clear = (JButton) named(view, "runClear");
       var pane = (RunPane) SwingUtilities.getAncestorOfClass(RunPane.class, clear);
       clear.doClick(0);
-      pane.flush();
+      RunTestHooks.flush(pane);
       assertTrue(view.runLog().runs().isEmpty());
       view.setSize(1150, 750);
       layout(view);

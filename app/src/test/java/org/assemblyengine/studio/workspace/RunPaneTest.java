@@ -67,6 +67,9 @@ import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.run.RunLog;
+import org.assemblyengine.studio.workspace.run.RunPane;
+import org.assemblyengine.studio.workspace.run.RunTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -82,7 +85,7 @@ class RunPaneTest {
   void installTheme() throws Exception {
     SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
     now.set(0);
-    log = new RunLog(now::get);
+    log = RunTestHooks.log(now::get);
   }
 
   private static void onEventThread(Runnable task) throws Exception {
@@ -100,26 +103,26 @@ class RunPaneTest {
   @Test
   void eventsReadAsTheirNameThenTheFieldsThatMatter() {
     var started =
-        RunEventText.describe(
+        RunTestHooks.describe(
             event("{\"command\":\"fetch snapshot\",\"event\":\"started\",\"server\":\"main\"}"));
     assertEquals(new RunLog.Line("started", "command fetch snapshot  server main"), started);
     assertEquals(
         new RunLog.Line("progress", "done 2 of 4"),
-        RunEventText.describe(event("{\"done\":2,\"event\":\"progress\",\"total\":4}")));
+        RunTestHooks.describe(event("{\"done\":2,\"event\":\"progress\",\"total\":4}")));
     assertEquals(
         new RunLog.Line("progress", "done 2"),
-        RunEventText.describe(event("{\"done\":2,\"event\":\"progress\",\"total\":null}")));
+        RunTestHooks.describe(event("{\"done\":2,\"event\":\"progress\",\"total\":null}")));
     assertEquals(
         new RunLog.Line("refused", "findings 2 items"),
-        RunEventText.describe(event("{\"event\":\"refused\",\"findings\":[1,2]}")));
+        RunTestHooks.describe(event("{\"event\":\"refused\",\"findings\":[1,2]}")));
   }
 
   @Test
   void aLineThatIsNotAnEventShowsAsTheRawLine() {
     for (var raw : List.of("not json", "{\"truncated\":", "[1,2]", "{\"no\":\"event\"}")) {
-      assertEquals(new RunLog.Line(null, raw), RunEventText.describe(event(raw)), raw);
+      assertEquals(new RunLog.Line(null, raw), RunTestHooks.describe(event(raw)), raw);
     }
-    assertEquals("(empty line)", RunEventText.describe(event("")).text());
+    assertEquals("(empty line)", RunTestHooks.describe(event("")).text());
   }
 
   @Test
@@ -272,10 +275,10 @@ class RunPaneTest {
 
   @Test
   void durationsReadInTenthsThenMinutes() {
-    assertEquals("0.0 s", RunLog.format(Duration.ZERO));
-    assertEquals("3.2 s", RunLog.format(Duration.ofMillis(3250)));
-    assertEquals("1 min 4 s", RunLog.format(Duration.ofSeconds(64)));
-    assertEquals("1 h 2 min", RunLog.format(Duration.ofMinutes(62)));
+    assertEquals("0.0 s", RunTestHooks.format(Duration.ZERO));
+    assertEquals("3.2 s", RunTestHooks.format(Duration.ofMillis(3250)));
+    assertEquals("1 min 4 s", RunTestHooks.format(Duration.ofSeconds(64)));
+    assertEquals("1 h 2 min", RunTestHooks.format(Duration.ofMinutes(62)));
   }
 
   @Test
@@ -292,7 +295,7 @@ class RunPaneTest {
         running.event(event("{\"event\":\"started\",\"server\":\"main\"}"));
         running.event(event("garbage"));
         now.set(TimeUnit.SECONDS.toNanos(3));
-        pane.flush();
+        RunTestHooks.flush(pane);
         layout(pane);
 
         @SuppressWarnings("unchecked")
@@ -313,13 +316,13 @@ class RunPaneTest {
           assertEquals(Buttons.Height.COMPACT.pixels(), control.getHeight());
           assertEquals(control.getPreferredSize().width, control.getWidth());
         }
-        assertEquals("Running · 3.0 s", RunLog.summary(running));
-        assertEquals("Finished · 0.0 s", RunLog.summary(finished));
+        assertEquals("Running · 3.0 s", RunTestHooks.summary(running));
+        assertEquals("Finished · 0.0 s", RunTestHooks.summary(finished));
         paint(pane);
 
         // Selecting the finished run shows its own events and turns Cancel off.
         log.select(finished);
-        pane.flush();
+        RunTestHooks.flush(pane);
         assertEquals(1, events.getModel().getSize());
         assertFalse(((JButton) find(pane, "runCancel")).isEnabled());
         paint(pane);
@@ -346,19 +349,19 @@ class RunPaneTest {
         first.finished(completed());
         var replacement = log.start("Fetch world", "ae fetch", () -> {});
         assertSame(replacement, log.selected());
-        if (redrawBeforeRelease) pane.flush();
+        if (redrawBeforeRelease) RunTestHooks.flush(pane);
         mouse(cancel, MouseEvent.MOUSE_RELEASED);
         assertEquals(RunLog.State.RUNNING, replacement.state());
         assertFalse(replacement.cancelRequested());
 
-        pane.flush();
+        RunTestHooks.flush(pane);
         var actions = new AtomicInteger();
         cancel.addActionListener(event -> actions.incrementAndGet());
         mouse(cancel, MouseEvent.MOUSE_PRESSED);
         replacement.event(event("First update"));
-        pane.flush();
+        RunTestHooks.flush(pane);
         replacement.event(event("Second update"));
-        pane.flush();
+        RunTestHooks.flush(pane);
         assertTrue(cancel.getModel().isArmed());
         mouse(cancel, MouseEvent.MOUSE_RELEASED);
         mouse(cancel, MouseEvent.MOUSE_RELEASED);
@@ -387,7 +390,7 @@ class RunPaneTest {
         var replacement = log.start("Next run", "ae fetch", () -> {});
         if (redrawBeforeRelease) {
           pane.applyComponentOrientation(ComponentOrientation.LEFT_TO_RIGHT);
-          pane.flush();
+          RunTestHooks.flush(pane);
           layout(pane);
           space(cancel, KEY_PRESSED);
           assertFalse(cancel.getModel().isArmed());
@@ -395,7 +398,7 @@ class RunPaneTest {
         space(cancel, KEY_RELEASED);
         assertFalse(replacement.cancelRequested());
 
-        pane.flush();
+        RunTestHooks.flush(pane);
         space(cancel, KEY_PRESSED);
         space(cancel, KEY_RELEASED);
         assertTrue(replacement.cancelRequested());
@@ -417,7 +420,7 @@ class RunPaneTest {
         var stop = (JButton) find(pane, "runCancel");
         var runs = (JList<?>) find(pane, "runList");
         runs.setSelectedIndex(1);
-        pane.flush();
+        RunTestHooks.flush(pane);
         assertSame(first, log.selected());
 
         var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager();
@@ -426,7 +429,7 @@ class RunPaneTest {
         focus.redispatchEvent(stop, new FocusEvent(stop, FocusEvent.FOCUS_LOST, false, runs));
         focus.redispatchEvent(runs, new FocusEvent(runs, FocusEvent.FOCUS_GAINED, false, stop));
         runs.setSelectedIndex(0);
-        pane.flush();
+        RunTestHooks.flush(pane);
         assertSame(second, log.selected());
         assertFalse(stop.getModel().isArmed());
         focus.redispatchEvent(runs, new FocusEvent(runs, FocusEvent.FOCUS_LOST, false, stop));
@@ -479,12 +482,12 @@ class RunPaneTest {
         var opened = new ArrayList<LocalCommandRuns.Entry>();
         pane.onLocalResult(opened::add);
         pane.showLocalRun(first);
-        pane.flush();
+        RunTestHooks.flush(pane);
         var result = (JButton) find(pane, "runLocalResultAction");
         assertTrue(result.isVisible());
         space(result, KEY_PRESSED);
         pane.showLocalRun(second);
-        pane.flush();
+        RunTestHooks.flush(pane);
         space(result, KEY_RELEASED);
         assertTrue(result.isVisible());
         assertTrue(opened.isEmpty());
@@ -536,7 +539,7 @@ class RunPaneTest {
       run.event(event(line));
       pane.setSize(560, 250);
       try {
-        pane.flush();
+        RunTestHooks.flush(pane);
         layout(pane);
         layout(pane);
         var command = (JTextArea) find(pane, "runCommand");
@@ -571,7 +574,7 @@ class RunPaneTest {
         stopped.event(event("{\"event\":\"finished\"}"));
         var evidence = new ProcessRunner.Evidence(OptionalInt.empty(), new byte[0], new byte[0]);
         stopped.finished(new ProcessRunner.Cancelled(evidence, lifecycle));
-        pane.flush();
+        RunTestHooks.flush(pane);
         layout(pane);
 
         var history = (JList<?>) find(pane, "runList");
@@ -588,7 +591,7 @@ class RunPaneTest {
         assertTrue(details.isSelected());
 
         history.setSelectedIndex(1);
-        pane.flush();
+        RunTestHooks.flush(pane);
         assertFalse(details.isSelected());
         assertSame(failed, log.selected());
         var events = (JList<?>) find(pane, "runEvents");
@@ -806,10 +809,10 @@ class RunPaneTest {
         view.run("view.runs");
         var clear = (JButton) find(view, "runClear");
         var pane = (RunPane) SwingUtilities.getAncestorOfClass(RunPane.class, clear);
-        pane.flush();
+        RunTestHooks.flush(pane);
         assertTrue(clear.isEnabled());
         clear.doClick(0);
-        pane.flush();
+        RunTestHooks.flush(pane);
         assertTrue(view.runLog().runs().isEmpty());
         var open = (JButton) find(pane, "runNext");
         assertTrue(open.isVisible());

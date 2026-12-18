@@ -13,6 +13,9 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.run.RunLog;
+import org.assemblyengine.studio.workspace.run.RunPane;
+import org.assemblyengine.studio.workspace.run.RunTestHooks;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -24,7 +27,7 @@ class RunSentenceTest {
   @BeforeEach
   void installTheme() throws Exception {
     SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
-    log = new RunLog(now::get);
+    log = RunTestHooks.log(now::get);
   }
 
   private static ProcessRunner.Evidence evidence() {
@@ -33,19 +36,20 @@ class RunSentenceTest {
 
   @Test
   void eachStateHasItsOwnPlainSentence() {
-    assertEquals("Finished in 1.2 s.", RunSentence.of("Finished", "1.2 s"));
-    assertEquals("Failed after 3.0 s. The output says why.", RunSentence.of("Failed", "3.0 s"));
-    assertEquals("Cancelled after 0.5 s.", RunSentence.of("Cancelled", "0.5 s"));
-    assertEquals("Running.", RunSentence.of("Running", "9.0 s"));
-    assertTrue(RunSentence.of("Needs solve", "1 s").contains("needs a solve first"));
+    assertEquals("Finished in 1.2 s.", RunTestHooks.sentence("Finished", "1.2 s"));
+    assertEquals(
+        "Failed after 3.0 s. The output says why.", RunTestHooks.sentence("Failed", "3.0 s"));
+    assertEquals("Cancelled after 0.5 s.", RunTestHooks.sentence("Cancelled", "0.5 s"));
+    assertEquals("Running.", RunTestHooks.sentence("Running", "9.0 s"));
+    assertTrue(RunTestHooks.sentence("Needs solve", "1 s").contains("needs a solve first"));
   }
 
   @Test
   void anUncertainEndKeepsItsUncertainty() {
-    var running = RunSentence.of("May still be running", "4.0 s");
+    var running = RunTestHooks.sentence("May still be running", "4.0 s");
     assertTrue(running.startsWith("May still be running."), running);
     assertTrue(running.contains("Check and stop it"), running);
-    var unknown = RunSentence.of("Outcome unknown", "4.0 s");
+    var unknown = RunTestHooks.sentence("Outcome unknown", "4.0 s");
     assertTrue(unknown.contains("couldn’t confirm how this ended"), unknown);
     for (var words : new String[] {running, unknown}) {
       assertFalse(words.startsWith("Failed"), words);
@@ -59,9 +63,11 @@ class RunSentenceTest {
     SwingUtilities.invokeAndWait(() -> {
       var run = log.start("Fetch", "command", () -> {});
       run.holdForTermination();
-      assertTrue(RunSentence.of(run).startsWith("May still be running."), RunSentence.of(run));
+      assertTrue(
+          RunTestHooks.sentence(run).startsWith("May still be running."),
+          RunTestHooks.sentence(run));
       run.finishWithUnknownOutcome();
-      assertTrue(RunSentence.of(run).contains("couldn’t confirm how this ended"));
+      assertTrue(RunTestHooks.sentence(run).contains("couldn’t confirm how this ended"));
     });
   }
 
@@ -70,11 +76,12 @@ class RunSentenceTest {
     SwingUtilities.invokeAndWait(() -> {
       var failed = log.start("Plan", "command", null);
       failed.finished(new ProcessRunner.Nonzero(1, "", "", ProcessRunner.Lifecycle.unknown()));
-      assertTrue(RunSentence.of(failed).startsWith("Failed after"), RunSentence.of(failed));
+      assertTrue(
+          RunTestHooks.sentence(failed).startsWith("Failed after"), RunTestHooks.sentence(failed));
       var cancelled = log.start("Plan", "command", null);
       cancelled.finished(
           new ProcessRunner.Cancelled(evidence(), ProcessRunner.Lifecycle.unknown()));
-      assertTrue(RunSentence.of(cancelled).startsWith("Cancelled after"));
+      assertTrue(RunTestHooks.sentence(cancelled).startsWith("Cancelled after"));
     });
   }
 
@@ -88,13 +95,13 @@ class RunSentenceTest {
         done.finished(new ProcessRunner.Completed("", "", ProcessRunner.Lifecycle.unknown()));
         var unknown = log.start("Apply", "command", () -> {});
         unknown.holdForTermination();
-        pane.flush();
+        RunTestHooks.flush(pane);
         seen[0] = outcome(pane).getText();
         unknown.finishWithUnknownOutcome();
-        pane.flush();
+        RunTestHooks.flush(pane);
         seen[1] = outcome(pane).getText();
         log.select(done);
-        pane.flush();
+        RunTestHooks.flush(pane);
         seen[2] = outcome(pane).getText();
         assertTrue(
             outcome(pane).getAccessibleContext().getAccessibleName().startsWith("Outcome: "));
@@ -123,7 +130,7 @@ class RunSentenceTest {
       var unknown = log.start("Apply plan", "ae --json apply", () -> {});
       unknown.holdForTermination();
       unknown.finishWithUnknownOutcome();
-      pane.flush();
+      RunTestHooks.flush(pane);
       panes.set(pane);
     });
     try {

@@ -13,6 +13,8 @@ import org.assemblyengine.studio.FakeAe;
 import org.assemblyengine.studio.cli.HeldSnapshotLauncher;
 import org.assemblyengine.studio.cli.LateProcess;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.run.RunLog;
+import org.assemblyengine.studio.workspace.run.RunTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -138,11 +140,11 @@ class WizardCommandTerminationTest {
     StartHarness.onEdt(() -> {
       assertEquals(RunLog.State.FAILED, run.state());
       assertFalse(run.cancelRequested());
-      assertTrue(RunLog.summary(run).startsWith("Outcome unknown"));
+      assertTrue(RunTestHooks.summary(run).startsWith("Outcome unknown"));
     });
   }
 
   private static boolean mayStillBeRunning(RunLog.Run run) {
-    return RunLog.summary(run).startsWith("May still be running");
+    return RunTestHooks.summary(run).startsWith("May still be running");
   }
 }

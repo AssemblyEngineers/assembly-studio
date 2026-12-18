@@ -47,6 +47,9 @@ import org.assemblyengine.studio.workspace.command.CommandTarget;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.run.RunLog;
+import org.assemblyengine.studio.workspace.run.RunPane;
+import org.assemblyengine.studio.workspace.run.RunTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -217,9 +220,9 @@ class CheckEvidencePanelTest {
         assertEquals(stdout, entry.report().stdout());
         assertEquals("warning", entry.report().stderr());
         var log = new RunLog();
-        log.refreshLocalRuns(owner.runHistoryForCanonical(site));
-        log.selectLocal(entry);
-        assertSame(entry, log.selected().localEntry());
+        RunTestHooks.refreshLocalRuns(log, owner.runHistoryForCanonical(site));
+        RunTestHooks.selectLocal(log, entry);
+        assertSame(entry, RunTestHooks.localEntry(log.selected()));
         var run = new RunPane(log);
         try {
           String output = ((JTextArea) find(run, "runLocalOutput")).getText();

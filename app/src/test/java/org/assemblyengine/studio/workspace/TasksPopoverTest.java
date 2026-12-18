@@ -37,6 +37,10 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.run.RunLog;
+import org.assemblyengine.studio.workspace.run.RunPane;
+import org.assemblyengine.studio.workspace.run.RunTestHooks;
+import org.assemblyengine.studio.workspace.run.TasksPopover;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -108,7 +112,7 @@ class TasksPopoverTest {
           onEdt(() -> {
             assertTrue(CommandTestHooks.background(first));
             surface.tasks.refresh(false, null, false);
-            var button = button(surface.tasks.popup(), target);
+            var button = button(RunTestHooks.popup(surface.tasks), target);
             space(button, KeyEvent.KEY_PRESSED);
             assertTrue(button.getModel().isPressed());
             return button;
@@ -135,7 +139,7 @@ class TasksPopoverTest {
         space(held, KeyEvent.KEY_PRESSED);
         space(held, KeyEvent.KEY_RELEASED);
         if (target.equals("tasksCancelLocal")) assertTrue(next.cancellationRequested());
-        else assertSame(next, surface.log.selected().localEntry());
+        else assertSame(next, RunTestHooks.localEntry(surface.log.selected()));
       });
     } finally {
       initial.finish.countDown();
@@ -220,7 +224,7 @@ class TasksPopoverTest {
       var status = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
       status.setOpaque(false);
       status.add(tasks.control());
-      var content = Ui.column(StudioTheme.px("space-4"), tasks.popup(), status);
+      var content = Ui.column(StudioTheme.px("space-4"), RunTestHooks.popup(tasks), status);
       StudioTheme.bg(content, "surface-base");
       return new TasksSurface(log, pane, tasks, content, new LanguageServerSession(), engineStops);
     }
@@ -232,31 +236,31 @@ class TasksPopoverTest {
       pane.refreshDesignCheck(true, "station.ae", engine);
       tasks.refresh(true, "station.ae", true);
       assertTrue(tasks.available());
-      assertTrue(hasVisibleLabel(tasks.popup(), "2 tasks running"));
-      assertTrue(hasVisibleLabel(tasks.popup(), "0 of 2 views"));
-      assertTrue(hasVisibleLabel(tasks.popup(), "station.ae"));
+      assertTrue(hasVisibleLabel(RunTestHooks.popup(tasks), "2 tasks running"));
+      assertTrue(hasVisibleLabel(RunTestHooks.popup(tasks), "0 of 2 views"));
+      assertTrue(hasVisibleLabel(RunTestHooks.popup(tasks), "station.ae"));
       assertTrue(hasVisibleLabel(tasks.control(), "0 of 2 views"));
     }
 
     Dimension verifySecondView() {
-      assertTrue(hasVisibleLabel(tasks.popup(), "1 of 2 views"));
-      assertTrue(hasVisibleLabel(tasks.popup(), "south ready · section rendering"));
+      assertTrue(hasVisibleLabel(RunTestHooks.popup(tasks), "1 of 2 views"));
+      assertTrue(hasVisibleLabel(RunTestHooks.popup(tasks), "south ready · section rendering"));
       assertTrue(hasVisibleLabel(tasks.control(), "1 of 2 views"));
-      assertEquals("Stop", button(tasks.popup(), "tasksCancelLocal").getText());
+      assertEquals("Stop", button(RunTestHooks.popup(tasks), "tasksCancelLocal").getText());
       return screen.getPreferredSize();
     }
 
     void inspectAndStopTasks(LocalCommandRuns.Entry entry, PausedRender worker) {
-      button(tasks.popup(), "tasksLocalRun").doClick(0);
+      button(RunTestHooks.popup(tasks), "tasksLocalRun").doClick(0);
       var render = log.selected();
-      pane.flush();
+      RunTestHooks.flush(pane);
       assertTrue(hasVisibleLabel(pane, "1 of 2 views"));
-      assertSame(entry, render.localEntry());
+      assertSame(entry, RunTestHooks.localEntry(render));
       assertEquals(RunLog.State.RUNNING, render.state());
-      button(tasks.popup(), "tasksDesignRun").doClick(0);
+      button(RunTestHooks.popup(tasks), "tasksDesignRun").doClick(0);
       assertEquals("Checking design", log.selected().title());
       assertTrue(log.selected().lines().getFirst().text().contains("station.ae"));
-      button(tasks.popup(), "tasksLocalRun").doClick(0);
+      button(RunTestHooks.popup(tasks), "tasksLocalRun").doClick(0);
       assertSame(render, log.selected());
 
       stopTask("tasksStopEngine", "Waiting for the engine to stop");
@@ -270,17 +274,17 @@ class TasksPopoverTest {
     }
 
     private void stopTask(String name, String expected) {
-      var stop = button(tasks.popup(), name);
+      var stop = button(RunTestHooks.popup(tasks), name);
       stop.doClick(0);
       assertFalse(stop.isEnabled());
-      assertTrue(hasVisibleLabel(tasks.popup(), expected));
+      assertTrue(hasVisibleLabel(RunTestHooks.popup(tasks), expected));
       assertEquals(expected, stop.getToolTipText());
     }
 
     void verifyFinishedTasks(LocalCommandRuns runs, Path site, LocalCommandRuns.Entry entry) {
       tasks.refresh(true, "station.ae", false);
-      assertTrue(hasVisibleLabel(tasks.popup(), "1 task running"));
-      assertFalse(hasVisibleLabel(tasks.popup(), "1 of 2 views"));
+      assertTrue(hasVisibleLabel(RunTestHooks.popup(tasks), "1 task running"));
+      assertFalse(hasVisibleLabel(RunTestHooks.popup(tasks), "1 of 2 views"));
       pane.refreshDesignCheck(false, null, engine);
       var check =
           log.runs().stream()
@@ -294,8 +298,8 @@ class TasksPopoverTest {
       tasks.refresh(false, null, false);
       assertFalse(tasks.available());
       pane.refreshLocalRuns(runs.runHistoryForCanonical(site));
-      pane.flush();
-      assertSame(entry, log.selected().localEntry());
+      RunTestHooks.flush(pane);
+      assertSame(entry, RunTestHooks.localEntry(log.selected()));
       assertEquals(RunLog.State.CANCELLED, log.selected().state());
       assertTrue(
           ((JTextArea) named(pane, "runLocalOutput"))
@@ -303,7 +307,7 @@ class TasksPopoverTest {
               .contains("exact first view output"));
       log.clearFinished();
       pane.refreshLocalRuns(runs.runHistoryForCanonical(site));
-      assertTrue(log.runs().stream().noneMatch(run -> run.localEntry() == entry));
+      assertTrue(log.runs().stream().noneMatch(run -> RunTestHooks.localEntry(run) == entry));
     }
 
     void close() throws Exception {

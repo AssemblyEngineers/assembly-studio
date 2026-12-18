@@ -35,6 +35,7 @@ import org.assemblyengine.studio.settings.StudioPreferences.SiteTrust;
 import org.assemblyengine.studio.workspace.ReviewedDestination.Inspection.Problem;
 import org.assemblyengine.studio.workspace.command.FileBrowser;
 import org.assemblyengine.studio.workspace.command.GameAssets;
+import org.assemblyengine.studio.workspace.run.RunLog;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 
 /// What a person has chosen so far on the way from a server to a site, and what the steps use to
