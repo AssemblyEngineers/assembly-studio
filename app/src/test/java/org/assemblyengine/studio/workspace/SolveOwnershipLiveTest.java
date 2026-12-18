@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -95,25 +96,51 @@ class SolveOwnershipLiveTest {
 
   private static void assertPublishedUndo(WorkspaceView view, Theme theme) throws Exception {
     var runs = new AtomicInteger();
+    onEdt(() -> {
+      context(view, "earthworks").action(gradeUndo(Optional::empty, runs::incrementAndGet));
+      return null;
+    });
     var image =
-        onEdt(() -> {
-          var earthworks = context(view, "earthworks");
-          earthworks.action(gradeUndo(Optional::empty, runs::incrementAndGet));
-          publishUndo(earthworks, "undo-grade");
-          assertEquals("Undo Edit design", view.actionName(Actions.get(HISTORY_UNDO)));
-          var popup = keyboardSolveOptions(view);
-          assertEquals("Undo grade result (earthworks)", enabledGradeUndo(popup).getText());
-          return ReviewScreenshotTest.capture(popup, popup.getPreferredSize(), () -> {});
-        });
+        whenUndoIsOffered(
+            view,
+            () -> {
+              assertEquals("Undo Edit design", view.actionName(Actions.get(HISTORY_UNDO)));
+              var popup = keyboardSolveOptions(view);
+              assertEquals("Undo grade result (earthworks)", enabledGradeUndo(popup).getText());
+              return ReviewScreenshotTest.capture(popup, popup.getPreferredSize(), () -> {});
+            });
     ReviewScreenshotTest.writeCapture("solve-options", theme, image);
     // A design check that starts after the menu opens closes it, because the engine cannot confirm
     // the declaration until the check ends. Open it again, as a person would.
     for (int opening = 0; opening < OPENINGS; opening++) {
-      var popup = onEdt(() -> openPublishedUndo(view));
+      var popup = whenUndoIsOffered(view, () -> openPublishedUndo(view));
       if (onEdt(() -> popup.isVisible() && chooseGradeUndo(popup, runs))) return;
-      awaitGradeSolve(view);
     }
     fail("Solve options closed before a choice " + OPENINGS + " times");
+  }
+
+  /// Runs `then` in the event that first finds the published undo among the solve options. While a
+  /// design check runs the engine cannot confirm the declaration and Studio offers no options, so
+  /// the report is published again until the options are there, and `then` opens the menu in that
+  /// same event, before another check can start.
+  private static <T> T whenUndoIsOffered(WorkspaceView view, Callable<T> then) throws Exception {
+    var result = new AtomicReference<T>();
+    awaitState(
+        () -> {
+          publishUndo(context(view, "earthworks"), "undo-grade");
+          if (view.unavailableReason("solve.options") != null) return false;
+          try {
+            result.set(then.call());
+          } catch (RuntimeException | Error failure) {
+            throw failure;
+          } catch (Exception failure) {
+            throw new IllegalStateException(failure);
+          }
+          return true;
+        },
+        "Solve options that offer the published undo",
+        20);
+    return result.get();
   }
 
   /// Chooses the item as the keyboard does, in a later event than the one that opened the menu.
