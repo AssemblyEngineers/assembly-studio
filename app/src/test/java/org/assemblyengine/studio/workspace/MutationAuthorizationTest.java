@@ -550,8 +550,9 @@ class MutationAuthorizationTest {
     });
     Files.writeString(gate, "");
     awaitDryWorker(entry.get());
-    // Let the dry run's own answer, queued on the event thread, run first.
-    Thread.sleep(100);
+    // The entry tells its listeners in the order they subscribed, so the form's answer was queued
+    // on
+    // the event thread before awaitDryWorker returned. This runs after it.
     SwingUtilities.invokeAndWait(() -> {});
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(dryRunProgress().isVisible(), "a closed form is not refreshed again");
