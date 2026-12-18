@@ -2991,35 +2991,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void fillStatus() {
     if (toolbar != null) updateToolbarSnapshot();
-    var state = engineState();
-    serverStatus.update(state);
-    var engine = engines.current().orElse(null);
-    if (engine != null)
-      serverStatus
-          .control()
-          .setToolTipText(
-              serverStatus.control().getAccessibleContext().getAccessibleName()
-                  + ": "
-                  + engine.executable());
-    else
-      serverStatus
-          .control()
-          .setToolTipText(serverStatus.control().getAccessibleContext().getAccessibleName());
-    refreshEnginePopover(state);
+    serverStatus.follow(engineStage);
     siteCommands.engineProblems().refresh();
     refreshTasks();
     status.setFindings(FindingCount.item(lsp, () -> run("view.findings")));
     fillAgentStatus();
-  }
-
-  private void refreshEnginePopover(ServerStatus.State state) {
-    if (!serverStatus.isOpen()) return;
-    serverStatus.refresh(
-        state == ServerStatus.State.READY ? engineStage.inputs() : null,
-        state == ServerStatus.State.CHECKING ? ServerStatus.checkingFile(lsp) : null,
-        lsp.exit().orElse(null),
-        site.name(),
-        engines.searching());
   }
 
   private void fillAgentStatus() {
@@ -3661,7 +3637,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "engine.settings",
         () -> showSettings(SettingsDialog.Page.ENGINE),
         () -> exploringSample() ? connection.demoReason() : null);
-    commands.bind("engine.details", this::showEngineDetails);
+    commands.bind("engine.details", () -> serverStatus.showDetails(engineStage));
     commands.bind(
         "engine.output",
         this::showEngineOutput,
@@ -3673,16 +3649,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           editor.refresh(false);
         },
         () -> lsp.startingSlowly() ? null : "The engine is not taking longer than usual to start.");
-  }
-
-  private void showEngineDetails() {
-    var state = engineState();
-    serverStatus.show(
-        state == ServerStatus.State.READY ? engineStage.inputs() : null,
-        state == ServerStatus.State.CHECKING ? ServerStatus.checkingFile(lsp) : null,
-        lsp.exit().orElse(null),
-        site.name(),
-        engines.searching());
   }
 
   private void bindSite() {

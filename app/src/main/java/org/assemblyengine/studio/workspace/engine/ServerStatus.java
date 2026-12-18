@@ -66,6 +66,20 @@ public final class ServerStatus {
       String lastCheck,
       int worldTiles) {}
 
+  /// What the control and its popover say of the site's engine, read afresh each time it is shown.
+  public interface Facts {
+    State state();
+
+    /// What the popover lists while the engine is ready.
+    Inputs inputs();
+
+    LanguageServer language();
+
+    String siteName();
+
+    EngineChoice engines();
+  }
+
   private static final String WIDTH = "engine-popover-width";
   private static final String ACTION = "studio.actionId";
   private static final Buttons.Height COMPACT = Buttons.Height.COMPACT;
@@ -130,6 +144,36 @@ public final class ServerStatus {
 
   public void close() {
     popover.dismiss();
+  }
+
+  /// Shows the engine's stage in the control, with the chosen engine's executable in its tooltip,
+  /// and follows it in the popover when that is open.
+  public void follow(Facts facts) {
+    var next = facts.state();
+    update(next);
+    var name = anchor.getAccessibleContext().getAccessibleName();
+    var engine = facts.engines().current().orElse(null);
+    anchor.setToolTipText(engine == null ? name : name + ": " + engine.executable());
+    if (!isOpen()) return;
+    var lsp = facts.language();
+    refresh(
+        next == State.READY ? facts.inputs() : null,
+        next == State.CHECKING ? checkingFile(lsp) : null,
+        lsp.exit().orElse(null),
+        facts.siteName(),
+        facts.engines().searching());
+  }
+
+  /// Opens the popover on the engine's details, or closes it when it is open.
+  public void showDetails(Facts facts) {
+    var current = facts.state();
+    var lsp = facts.language();
+    show(
+        current == State.READY ? facts.inputs() : null,
+        current == State.CHECKING ? checkingFile(lsp) : null,
+        lsp.exit().orElse(null),
+        facts.siteName(),
+        facts.engines().searching());
   }
 
   public void update(State next) {

@@ -16,7 +16,7 @@ import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 /// The startup decides while it runs: it knows whether the site is trusted and which world snapshot
 /// it is waiting for. Once it has finished, a connected session, a search for an engine, or a found
 /// engine decides instead. A demo site has no engine stage.
-final class EngineState {
+final class EngineState implements ServerStatus.Facts {
   private final DemoSite site;
   private final LanguageServer lsp;
   private final LanguageStartup startup;
@@ -38,8 +38,24 @@ final class EngineState {
     this.scene = scene;
   }
 
-  ServerStatus.State state() {
+  @Override
+  public ServerStatus.State state() {
     return ServerStatus.state(lsp, site.isDemo(), phase());
+  }
+
+  @Override
+  public LanguageServer language() {
+    return lsp;
+  }
+
+  @Override
+  public String siteName() {
+    return site.name();
+  }
+
+  @Override
+  public WorkspaceEngine engines() {
+    return engines;
   }
 
   LanguageStartup.Phase phase() {
@@ -57,7 +73,8 @@ final class EngineState {
   }
 
   /// What the engine popover lists while the engine is ready.
-  ServerStatus.Inputs inputs() {
+  @Override
+  public ServerStatus.Inputs inputs() {
     var engine = engines.current().orElse(null);
     var selection = lsp.context().orElse(null);
     var snapshot = selection == null ? null : ServerStatus.selector(selection.snapshot());
