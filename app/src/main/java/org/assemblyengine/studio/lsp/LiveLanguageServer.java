@@ -6,7 +6,6 @@ import java.io.BufferedInputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.net.URI;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -41,8 +40,6 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
 import java.util.function.Supplier;
-import org.assemblyengine.studio.contracts.FindingCells;
-import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
@@ -69,9 +66,6 @@ import org.assemblyengine.studio.lsp.DocumentLifecycle.Publication;
 /// the polite shutdown's bound. Two processes Studio started never write one site's files together.
 public final class LiveLanguageServer implements LanguageServer {
   private static final int MAX_BODY = 8 * 1024 * 1024;
-  // Limit bytes on disk and UTF-16 units in open buffers. An optional location must not delay
-  // the protocol reader or retain a large source snapshot.
-  private static final int MAX_REPAIR_SOURCE = 1024 * 1024;
 
   /// A request that needs a compile may wait for one, so it outlives the compile limit Studio asks
   /// for in the handshake.
@@ -196,6 +190,7 @@ public final class LiveLanguageServer implements LanguageServer {
   private final AtomicLong designSourceRevision = new AtomicLong();
   private final AtomicLong ids = new AtomicLong();
   private final DocumentLifecycle documents = new DocumentLifecycle();
+  private final DiagnosticDecoder decoder;
   private final SavedDocumentWrites written;
   private final EngineOutput output = new EngineOutput();
   private volatile Process process;
@@ -439,6 +434,7 @@ public final class LiveLanguageServer implements LanguageServer {
     this.argv = List.copyOf(argv);
     this.cwd = cwd.toAbsolutePath().normalize();
     this.site = realPath(this.cwd);
+    this.decoder = new DiagnosticDecoder(site);
     this.inputs = new ContextSelection(inherited);
     restart();
   }
@@ -1266,127 +1262,16 @@ public final class LiveLanguageServer implements LanguageServer {
       Path file, Integer version, URI document, Object raw, long epoch) {
     var publication = diagnosticPublication(file, version, epoch);
     if (publication == null) return false;
-    var entries = arr(raw);
-    var repairText =
-        entries.stream().anyMatch(RepairLocation::advertised) ? repairText(publication) : null;
-    var path = SitePath.slashed(file);
-    var findings = new ArrayList<Diagnostic>();
-    for (Object item : entries)
-      findings.add(parseDiagnostic(path, publication.open(), document, repairText, obj(item)));
-    return publishDiagnostics(epoch, publication, findings);
+    return publishDiagnostics(epoch, publication, decoder.decode(publication, document, raw));
   }
 
   private synchronized Publication diagnosticPublication(Path file, Integer version, long epoch) {
     return currentConnection(epoch) ? documents.beginPublication(file, version) : null;
   }
 
-  private String repairText(Publication publication) {
-    if (publication.open() != null) return editorRepairText(publication.open().text());
-    // A late publication of a closed overlay does not say what is in the saved file.
-    return publication.diskBacked() ? readRepairText(site, publication.file()) : null;
-  }
-
-  /// Reads a bounded UTF-8 snapshot, preserving the BOM and line endings the editor can address.
-  static String readRepairText(Path site, Path file) {
-    try {
-      var bytes = SitePath.readBytes(site, file, MAX_REPAIR_SOURCE);
-      return bytes == null
-          ? null
-          : editorRepairText(
-              StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString());
-    } catch (IOException | IllegalArgumentException unreadable) {
-      return null;
-    }
-  }
-
-  private static String editorRepairText(String text) {
-    if (text.length() > MAX_REPAIR_SOURCE) return null;
-    // The Engine counts a lone CR as a new line. The source editor's document counts LF.
-    for (int cr = text.indexOf('\r'); cr >= 0; cr = text.indexOf('\r', cr + 2))
-      if (cr + 1 == text.length() || text.charAt(cr + 1) != '\n') return null;
-    return text;
-  }
-
-  private static Diagnostic parseDiagnostic(
-      String path, Buffer source, URI document, String repairText, Map<String, Object> d) {
-    var primary = primaryDiagnosticRange(d.get("range"));
-    var data = d.get("data") instanceof Map<?, ?> ? obj(d.get("data")) : Map.<String, Object>of();
-    int severity = integer(d.get("severity"));
-    if ((severity != 1
-            && severity != 2
-            && (severity != 3 || !"pending".equals(data.get("standing"))))
-        || !(d.get("code") instanceof String)
-        || !(d.get("message") instanceof String))
-      throw new IllegalArgumentException("Invalid diagnostic");
-    boolean positioned =
-        data.containsKey("line")
-            ? data.get("line") != null
-            : primary.line() != 0 || primary.start() != 0 || primary.end() != 0;
-    return new Diagnostic(
-        path,
-        primary.line(),
-        primary.start(),
-        primary.end(),
-        severity,
-        str(d.get("code")),
-        str(data.get("member")),
-        str(data.get("cause")),
-        str(d.get("message")),
-        FindingCells.parse(data.get("cells"), data.get("cellsOmitted")),
-        firstText(data.get("steps"), "text"),
-        fixTitle(data.get("fixes")),
-        str(data.get("name")),
-        positioned,
-        str(data.get("standing")),
-        diagnosticChoiceSource(source, data, primary),
-        positioned ? RepairLocation.checked(document, d, primary, repairText) : null);
-  }
-
-  private static Diagnostic.SourceRange primaryDiagnosticRange(Object value) {
-    var range = obj(value);
-    var start = obj(range.get("start"));
-    var end = obj(range.get("end"));
-    int line = integer(start.get("line"));
-    int column = integer(start.get("character"));
-    int endLine = integer(end.get("line"));
-    int endColumn = integer(end.get("character"));
-    if (line < 0 || column < 0 || endLine != line || endColumn < column)
-      throw new IllegalArgumentException("Invalid diagnostic range");
-    return new Diagnostic.SourceRange(line, column, endColumn);
-  }
-
-  private static Diagnostic.ChoiceSource diagnosticChoiceSource(
-      Buffer source, Map<String, Object> data, Diagnostic.SourceRange range) {
-    if (source == null || !"unsupported_choice".equals(data.get("cause"))) return null;
-    var text = source.text();
-    int from = Diagnostic.sourceOffset(text, range.line(), range.start(), range.end());
-    int length = range.end() - range.start();
-    // The held value is the bare word the finding marks.
-    if (from < 0 || length < 1) return null;
-    return new Diagnostic.ChoiceSource(text.substring(from, from + length), source.version());
-  }
-
   private synchronized boolean publishDiagnostics(
       long epoch, Publication publication, List<Diagnostic> list) {
     return currentConnection(epoch) && documents.finishPublication(publication, list);
-  }
-
-  private static String fixTitle(Object values) {
-    if (values instanceof List<?> rows)
-      for (var value : rows)
-        if (value instanceof Map<?, ?> row
-            && Boolean.TRUE.equals(row.get("preferred"))
-            && row.get("title") instanceof String title
-            && !title.isBlank()) return title;
-    return firstText(values, "title");
-  }
-
-  private static String firstText(Object values, String key) {
-    if (values instanceof List<?> rows
-        && !rows.isEmpty()
-        && rows.getFirst() instanceof Map<?, ?> row
-        && row.get(key) instanceof String text) return text;
-    return "";
   }
 
   private record RefreshStamp(long generation, long sequence, Map<String, Integer> versions) {}
@@ -2121,10 +2006,6 @@ public final class LiveLanguageServer implements LanguageServer {
 
   private static List<Object> arr(Object o) {
     return Json.array(o);
-  }
-
-  private static String str(Object o) {
-    return o == null ? null : o.toString();
   }
 
   private synchronized void markStale() {

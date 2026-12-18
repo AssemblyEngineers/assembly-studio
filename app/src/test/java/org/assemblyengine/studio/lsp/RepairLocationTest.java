@@ -106,16 +106,16 @@ class RepairLocationTest {
   @Test
   void savedSourceReadIsBoundedAndPreservesStrictUtf8(@TempDir Path site) throws Exception {
     var file = Path.of("pier.ae");
-    assertNull(LiveLanguageServer.readRepairText(site, file));
+    assertNull(DiagnosticDecoder.readRepairText(site, file));
     String withBom = "\uFEFF" + SOURCE;
     Files.writeString(site.resolve(file), withBom);
-    assertEquals(withBom, LiveLanguageServer.readRepairText(site, file));
+    assertEquals(withBom, DiagnosticDecoder.readRepairText(site, file));
     Files.writeString(site.resolve(file), SOURCE.replace("\r\n", "\r"));
-    assertNull(LiveLanguageServer.readRepairText(site, file));
+    assertNull(DiagnosticDecoder.readRepairText(site, file));
     Files.write(site.resolve(file), new byte[] {(byte) 0xc3, 0x28});
-    assertNull(LiveLanguageServer.readRepairText(site, file));
+    assertNull(DiagnosticDecoder.readRepairText(site, file));
     Files.writeString(site.resolve(file), "#" + " ".repeat(1024 * 1024));
-    assertNull(LiveLanguageServer.readRepairText(site, file));
+    assertNull(DiagnosticDecoder.readRepairText(site, file));
   }
 
   private static Map<String, Object> diagnostic(List<?> related) {
