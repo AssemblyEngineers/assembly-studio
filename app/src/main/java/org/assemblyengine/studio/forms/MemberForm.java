@@ -274,12 +274,10 @@ public final class MemberForm extends StudioPanel {
   private ShapeId displayedAddress;
   private final SiteSetup setup;
   private long lastInteraction;
-  private final Map<String, Integer> inputChanges = new HashMap<>();
-  private int inputVersion;
+  private final PendingWrite write = new PendingWrite();
   private Runnable inputChanged = () -> {};
   private final JButton readOnlyAction;
   private ChoiceRepair choiceRepair;
-  private boolean pending;
   private boolean rendering;
   private boolean disposed;
   private SettingPicker picker;
@@ -658,7 +656,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private boolean canEditValues() {
-    return editable() && (!needsSetup() || (staging() && !pending));
+    return editable() && (!needsSetup() || (staging() && !write.pending()));
   }
 
   private String setUnavailable(Member member) {
@@ -876,7 +874,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private boolean setupReady() {
-    if (!staging() || pending || !setup.invalid.isEmpty()) return false;
+    if (!staging() || write.pending() || !setup.invalid.isEmpty()) return false;
     for (var member : setup.required) {
       if (!MemberCollections.complete(value(member))) return false;
     }
@@ -886,6 +884,7 @@ public final class MemberForm extends StudioPanel {
   private void updateSetupActions() {
     boolean ready = setupReady();
     setup.save.setEnabled(ready);
+    boolean pending = write.pending();
     setup.progress.setVisible(pending);
     setup.save.setToolTipText(
         pending || ready ? null : "Fill in each required setting and fix any errors.");
@@ -910,14 +909,14 @@ public final class MemberForm extends StudioPanel {
   private void saveSetup() {
     var submitted = new LinkedHashMap<String, MemberValue>();
     for (var member : setup.required) submitted.put(member.name(), value(member));
-    pending = true;
+    write.begin();
     render();
-    int version = inputVersion;
+    int version = write.version();
     setup.submit.write(
         submitted,
-        () -> !disposed && version == inputVersion,
+        () -> !disposed && version == write.version(),
         result -> {
-          pending = false;
+          write.end();
           if (disposed) return;
           if (result.applied()) {
             setup.open = false;
@@ -2111,7 +2110,7 @@ public final class MemberForm extends StudioPanel {
     if (rendering && submittedInput != null && field == submittedInput.field) return;
     if (!rendering) cancelInheritedSettingFocus();
     if (field == null || submittedInput == null || field != submittedInput.field)
-      inputChanges.put(member.name(), ++inputVersion);
+      write.edited(member.name());
     inputChanged.run();
   }
 
@@ -2124,7 +2123,7 @@ public final class MemberForm extends StudioPanel {
         && !rendering
         && canEditValues()
         && editAvailability.unavailable(member.name(), next == null) == null
-        && !pending;
+        && !write.pending();
   }
 
   private void submitEdit(Member m, MemberInputs.Edit edit, boolean structural) {
@@ -2146,7 +2145,7 @@ public final class MemberForm extends StudioPanel {
       refusals.clear(address);
       return;
     }
-    pending = true;
+    write.begin();
     changeAddress = address;
     var input =
         edit.text() == null ? null : new SubmittedInput(focusTarget(edit.text()), edit.text());
@@ -2154,11 +2153,11 @@ public final class MemberForm extends StudioPanel {
     if (number != null) number.setPending(true);
     MemberInputs.pending(edit.kit(), true);
     submittedInput = input;
-    int version = inputChanges.getOrDefault(m.name(), 0);
+    int version = write.version(m.name());
     BooleanSupplier current =
         () ->
             !disposed
-                && inputChanges.getOrDefault(m.name(), 0) == version
+                && write.version(m.name()) == version
                 && (input == null || ownsFocusTarget(input.field) && input.isCurrent());
     submit.change(
         m.name(),
@@ -2191,7 +2190,7 @@ public final class MemberForm extends StudioPanel {
       SubmittedInput input,
       boolean current,
       Submission result) {
-    pending = false;
+    write.end();
     var address = edit.address();
     var kit = edit.kit();
     var next = edit.value();
@@ -2497,7 +2496,10 @@ public final class MemberForm extends StudioPanel {
   }
 
   private boolean canChooseSetting(Member member) {
-    return !disposed && !pending && setUnavailable(member) == null && values.applies(member);
+    return !disposed
+        && !write.pending()
+        && setUnavailable(member) == null
+        && values.applies(member);
   }
 
   /// Opens the setting. A null `initial` opens an empty field and writes nothing.
@@ -2543,7 +2545,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private boolean acceptsCommands() {
-    return !disposed && !rendering && picker == null && !pending;
+    return !disposed && !rendering && picker == null && !write.pending();
   }
 
   private Runnable currentCommand(String id) {
