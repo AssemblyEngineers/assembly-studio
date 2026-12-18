@@ -354,6 +354,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final AnnotationsPanel annotations;
   // The demo's scene, or null on a local site.
   private final RecordedPreview recordedPreview;
+  // The world the scene layers draw over, which the recorded preview or the local scene fills.
+  private final SwitchingScene worldScene = new SwitchingScene(null);
   private final LayeredScene layers;
   // The plan and finding layers draw over either scene, so a demo site gets them too.
   private final SceneMarks marks;
@@ -373,6 +375,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final RunPane runPane = new RunPane(runLog);
   private final DockHost dock;
   private final WorkspaceLayout workspaceLayout;
+  private final InspectorPin inspectorPin;
   // Closed in this order with the site, each with what runs in it.
   private final CommandWindows commandWindows = new CommandWindows();
   private final CommandWindows.Slot<JDialog> serversDialog =
@@ -555,7 +558,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       tree = createSiteTree(mode());
       findings = new AllFindings(site, localCommandRuns, this::openFinding, this::showFindingRun);
       preview = new PreviewData(lsp, site.isDemo());
-      var worldScene = new SwitchingScene(null);
       layers = new LayeredScene(worldScene);
       view3d = createSceneView();
       recordedPreview = configureSceneView(worldScene);
@@ -581,7 +583,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       findingNavigation = createFindingNavigation();
       findingFixes = createFindingFixes();
       workFocus = new WorkFocus(panes, dock, findingFixes::focusChanged);
-      workspaceLayout = createWorkspaceLayout();
+      workspaceLayout = new WorkspaceLayout(layoutStore, panes, dock, status);
+      inspectorPin = createInspectorPin();
       previewCommands = new PreviewCommands(view3d, dock, memory);
       drawingCommands = new DrawingCommands(tools, shapes, shapeDrawing);
       selections = createSelections();
@@ -625,10 +628,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return new FindingNavigation(editor, lsp, findings, this::workPlace, arrival);
   }
 
-  private WorkspaceLayout createWorkspaceLayout() {
-    var layout = new WorkspaceLayout(layoutStore, panes, dock, status);
-    layout.onPinChoice(this::inspectorPinChosen);
-    return layout;
+  /// Built with the layout, whose pin choice it follows from the first.
+  private InspectorPin createInspectorPin() {
+    var pin =
+        new InspectorPin(
+            workspaceLayout, inspector, () -> disposed, this::notifyCommandAvailability);
+    workspaceLayout.onPinChoice(pin::chosen);
+    return pin;
   }
 
   private RememberedSelection createRememberedSelection() {
@@ -3614,13 +3620,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             plans.display().displayed() != null
                 ? null
                 : "Select a plan in the Plan tab to view its material counts.");
-    commands.bind("view.pin-inspector", () -> pinInspector(!inspectorPinOn()));
+    inspectorPin.bind(commands);
     commands.bind(
         EditorPanel.DISMISS_MOVE_NOTICE,
         editor::dismissMoveNotice,
         () -> editor.moveNotice().isPresent() ? null : "No block move message is showing.");
-    commands.bind(
-        "view.inspector-follow", this::toggleInspectorFollow, this::inspectorFollowUnavailable);
     commands.bind(
         "annotations.frame",
         () -> {
@@ -3898,29 +3902,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     workspaceLayout.pinInspector(pinned);
   }
 
-  /// Pinning the Inspector keeps its element, and unpinning returns it to the selection. While
-  /// pinned, Follow lets the pane stay open and follow the caret.
-  private void inspectorPinChosen(boolean pinned) {
-    if (pinned) inspector.hold();
-    else inspector.follow();
-    notifyCommandAvailability();
-  }
-
   /// Whether the builder pinned the Inspector, wherever the window's width has put it.
   boolean inspectorPinChosen() {
-    return workspaceLayout != null && Boolean.TRUE.equals(workspaceLayout.pinChoice());
-  }
-
-  private String inspectorFollowUnavailable() {
-    if (disposed) return "This site is closed.";
-    return inspectorPinChosen() ? null : "Pin the Inspector first.";
-  }
-
-  private void toggleInspectorFollow() {
-    if (inspectorFollowUnavailable() != null) return;
-    if (inspector.following()) inspector.hold();
-    else inspector.follow();
-    notifyCommandAvailability();
+    return inspectorPin != null && inspectorPin.pinChosen();
   }
 
   public void dispose() {
