@@ -73,8 +73,8 @@ final class OpenReview {
     ended.add(Objects.requireNonNull(listener));
   }
 
-  /// The open review ended without a decision of Review's own, because a new run replaced it or its
-  /// result was rejected: the pane, the 3D view and the findings stop showing it.
+  /// The open review ended because a new run replaced it, its result was rejected or an accepted
+  /// solve was published: the pane, the 3D view and the findings stop showing it.
   void end() {
     for (var listener : ended) listener.run();
   }

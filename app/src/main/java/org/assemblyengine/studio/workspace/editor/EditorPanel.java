@@ -111,7 +111,7 @@ import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 /// elements, and a slot for the banner the server's state calls for. A file opens at most once:
 /// opening it again selects its tab.
 public final class EditorPanel extends ToolWindow
-    implements DesignDocuments, DesignFileEditing, PaneChrome {
+    implements DesignDocuments, DesignFileEditing, PaneChrome, SolveEditing {
   private static final List<EditorPanel> OPEN_EDITORS = new CopyOnWriteArrayList<>();
 
   public static List<ExtensionRecovery.Copy> allRecoverySnapshots() {
@@ -1353,12 +1353,14 @@ public final class EditorPanel extends ToolWindow
   public record EditBuffer(String text, Long version) {}
 
   /// Captures the authoritative open text on the event thread for a module's proposed edit.
+  @Override
   public Optional<EditBuffer> editBuffer(Path file) {
     return buffers.editBuffer(file);
   }
 
   /// The service version of an open document, as [#editBuffer] gives it, or null when the file is
   /// not open or the engine has no version of it.
+  @Override
   public Long openVersion(Path file) {
     return buffers.openVersion(file);
   }
@@ -1637,6 +1639,7 @@ public final class EditorPanel extends ToolWindow
     return editing.designRevision();
   }
 
+  @Override
   public SolveAdmission solveAdmission() {
     if (gate.closed()) return SolveAdmission.CLOSED;
     return isBusy() || operations.pending() ? SolveAdmission.BUSY : SolveAdmission.READY;
@@ -1644,6 +1647,7 @@ public final class EditorPanel extends ToolWindow
 
   /// Accepts one solve, or every proposal of a review set together, as one transaction. Only an
   /// admitted transaction takes the editor reservation and calls the completion callback.
+  @Override
   public SolveAdmission acceptSolvers(
       List<SolverOffer.Request> requests,
       SolverAcceptance.Host host,

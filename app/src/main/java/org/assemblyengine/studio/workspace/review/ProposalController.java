@@ -47,8 +47,6 @@ import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.proposal.Proposal.RedoKeep;
 import org.assemblyengine.studio.proposal.ProposalView;
 import org.assemblyengine.studio.proposal.Review;
-import org.assemblyengine.studio.proposal.SolverAcceptance;
-import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.review.ChangeTree;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
@@ -63,7 +61,6 @@ import org.assemblyengine.studio.workspace.dock.ToolWindow;
 import org.assemblyengine.studio.workspace.editor.DesignHistory;
 import org.assemblyengine.studio.workspace.editor.EditorComparison;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
-import org.assemblyengine.studio.workspace.editor.EditorPanel.SolveAdmission;
 import org.assemblyengine.studio.workspace.editor.RestoreApproval;
 import org.assemblyengine.studio.workspace.editor.TabRevisions;
 import org.assemblyengine.studio.workspace.review.DecisionSubject.Outcome;
@@ -170,12 +167,13 @@ public final class ProposalController implements AutoCloseable {
   static final String SOLVE_OUT_OF_DATE = "solve.out-of-date";
   static final String SET_CHANGED = "The design changed after these solves. Solve again.";
   static final String DESIGN_CHANGED = "The design changed after this solve. Solve again.";
-  private static final String SOLVE_UNAVAILABLE = "This solve is no longer available. Solve again.";
+  static final String SOLVE_UNAVAILABLE = "This solve is no longer available. Solve again.";
 
   private final SolveReviews solves = new SolveReviews();
   private final SolveResults results;
   private final JobResultOpening jobs;
   private final StaleSolveRun staleRun;
+  private final SolveAcceptPress acceptPress;
 
   /// Answers `ae solve --stale` in place of the engine.
   void staleSolveForTest(Function<Invocation, StaleSolveEvents.Outcome> runner) {
@@ -304,6 +302,7 @@ public final class ProposalController implements AutoCloseable {
     this.staleRun =
         new StaleSolveRun(
             results, solves, editor, status, steps, pane, scene, solveView, open, reviewReturn);
+    this.acceptPress = acceptPress();
     var dialogs = new CheckpointDialogs(pane);
     undoConfirmation = dialogs::confirmUndo;
     this.restores = restores(dialogs);
@@ -315,6 +314,22 @@ public final class ProposalController implements AutoCloseable {
     scene.onPick(this::picked);
     if (!site.isDemo() && preferences != null) results.connect();
     followPaneVisibility();
+  }
+
+  /// Built once the decision's return exists, which an acceptance holds and ends.
+  private SolveAcceptPress acceptPress() {
+    return new SolveAcceptPress(
+        solves,
+        results,
+        editor,
+        solveView,
+        history,
+        open,
+        reviewReturn,
+        steps,
+        status,
+        pane,
+        previews);
   }
 
   /// Built once the comparison exists, which it shows the review in.
@@ -680,10 +695,7 @@ public final class ProposalController implements AutoCloseable {
             single.offer().job().equals(results.lastJob())
                 ? null
                 : "Accept or discard the open job result first.";
-        case ACCEPT -> {
-          var facts = solveAcceptanceFacts(single);
-          yield singleAcceptReason(solves.admission(single, facts));
-        }
+        case ACCEPT -> acceptPress.reason(single);
         default -> "Accept or discard the open job result first.";
       };
     boolean open = proposal().isOpen();
@@ -1010,7 +1022,7 @@ public final class ProposalController implements AutoCloseable {
     var single = solves.single();
     if (id.equals(ACCEPT) && single != null) {
       var general = generalReason(id);
-      if (general == null) pressSolveAcceptance(single);
+      if (general == null) acceptPress.press(single);
       else status.message(general);
       return;
     }
@@ -1039,7 +1051,7 @@ public final class ProposalController implements AutoCloseable {
   private void runSetCommand(String id) {
     switch (id) {
       case REVIEW -> reviewReturn.showReview(true);
-      case ACCEPT -> acceptSolve(solves.batch(), editor.designEditGeneration());
+      case ACCEPT -> acceptPress.accept(solves.batch(), editor.designEditGeneration());
       case REJECT -> staleRun.decline("Solves rejected. No files changed.");
       default -> {}
     }
@@ -1279,222 +1291,10 @@ public final class ProposalController implements AutoCloseable {
     open.changed();
   }
 
+  /// Turns a press of Accept the dispatcher refused into a wait for the editor, when only the
+  /// editor's check stands in the way.
   public boolean deferSolveAcceptance(String ignoredDispatchMessage) {
-    // The dispatcher has already refused this press. Its message is for display; only the live
-    // admission of a single solve can turn the press into a wait.
-    var review = solves.single();
-    if (review == null || generalReason(ACCEPT) != null) return false;
-    var facts = solveAcceptanceFacts(review);
-    return switch (solves.admission(review, facts)) {
-      case WAIT_FOR_EDITOR -> {
-        queueSolveAcceptance(review, facts.designGeneration());
-        yield true;
-      }
-      case ALREADY_QUEUED -> true;
-      default -> false;
-    };
-  }
-
-  private SolveReviews.AcceptanceFacts solveAcceptanceFacts(SolveReviews.Single review) {
-    return new SolveReviews.AcceptanceFacts(
-        editor.designEditGeneration(),
-        editor.openVersion(review.offer().design()),
-        results.owns(review),
-        editor.solveAdmission());
-  }
-
-  private static String singleAcceptReason(SolveReviews.Admission admission) {
-    return switch (admission) {
-      case READY -> null;
-      case WAIT_FOR_EDITOR, ALREADY_QUEUED -> SolveAdmission.BUSY.reason();
-      case EDITOR_CLOSED -> SolveAdmission.CLOSED.reason();
-      case STALE_DESIGN -> DESIGN_CHANGED;
-      case STALE_REVIEW, REPLACED_PRESS, REPLACED_REVIEW -> SOLVE_UNAVAILABLE;
-    };
-  }
-
-  private void pressSolveAcceptance(SolveReviews.Single review) {
-    var facts = solveAcceptanceFacts(review);
-    var admission = solves.admission(review, facts);
-    switch (admission) {
-      case READY -> {
-        beginReviewDecision();
-        acceptSolve(review, facts.designGeneration());
-      }
-      case ALREADY_QUEUED -> {}
-      case WAIT_FOR_EDITOR -> queueSolveAcceptance(review, facts.designGeneration());
-      default -> status.message(singleAcceptReason(admission));
-    }
-  }
-
-  private void queueSolveAcceptance(SolveReviews.Single review, long designGeneration) {
-    beginReviewDecision();
-    showDeferredSolveAcceptance(solves.defer(review, designGeneration));
-  }
-
-  private void showDeferredSolveAcceptance(SolveReviews.Deferred waiting) {
-    clearSolveAcceptanceMessages();
-    solveView.waiting(waiting);
-    open.refreshActions();
-    open.changed();
-    // The check might have finished between the original refusal and queuing the press.
-    SwingUtilities.invokeLater(() -> resumeSolveAcceptance(waiting));
-  }
-
-  private void resumeSolveAcceptance(SolveReviews.Deferred waiting) {
-    if (open.closed()) return;
-    var review = waiting.review();
-    switch (solves.resume(waiting, solveAcceptanceFacts(review))) {
-      case READY -> acceptSolve(review, waiting.designGeneration());
-      case WAIT_FOR_EDITOR, ALREADY_QUEUED, REPLACED_PRESS -> {}
-      case EDITOR_CLOSED -> showSolveAdmissionRefusal(review, SolveAdmission.CLOSED);
-      case REPLACED_REVIEW ->
-          refuseDeferredSolve(review, "This solve was replaced or disconnected. Solve again.");
-      case STALE_DESIGN ->
-          refuseDeferredSolve(
-              review, "This proposal is out of date: the design changed. Solve again.");
-      case STALE_REVIEW -> refuseDeferredSolve(review, SOLVE_UNAVAILABLE);
-    }
-  }
-
-  private void refuseDeferredSolve(SolveReviews.Single review, String problem) {
-    endReviewDecision();
-    solveView.endProgress(review);
-    solves.requireRerun(review);
-    previews.revokeData(review.offer().job(), review.origin(), "discarded");
-    if (open.closed() || solves.single() != review) return;
-    status.problem(ReviewSteps.PROBLEM, problem, null, null, null);
-    open.refreshActions();
-    open.changed();
-  }
-
-  private void clearSolveAcceptanceMessages() {
-    steps.clearProblem();
-    status.message(null);
-  }
-
-  private void acceptSolve(SolveReviews.Offer review, long designGeneration) {
-    steps.beginFileChange();
-    clearSolveAcceptanceMessages();
-    solveView.saving(review);
-    if (open.closed()) return;
-    var admission =
-        editor.acceptSolvers(
-            review.requests(),
-            solverHost(review),
-            (accepted, problem) -> {
-              if (open.closed()) return;
-              if (problem == null) publishAcceptedSolve(review, accepted);
-              else showSolveRefusal(review, problem);
-            });
-    if (admission != SolveAdmission.READY) {
-      // Saving progress can publish UI changes before the editor takes its reservation.
-      if (review instanceof SolveReviews.Single single && admission == SolveAdmission.BUSY) {
-        steps.endFileChange();
-        showDeferredSolveAcceptance(solves.defer(single, designGeneration));
-      } else showSolveAdmissionRefusal(review, admission);
-      return;
-    }
-    pane.refreshActions();
-    open.changed();
-  }
-
-  private void endSolveAcceptance(SolveReviews.Offer review) {
-    steps.endFileChange();
-    endReviewDecision();
-    solveView.endProgress(review);
-  }
-
-  private void showSolveAdmissionRefusal(SolveReviews.Offer review, SolveAdmission refusal) {
-    endSolveAcceptance(review);
-    status.message(refusal.reason());
-    refreshSolveAcceptanceActions(review);
-  }
-
-  private void showSolveRefusal(SolveReviews.Offer review, WorkspaceEditApplier.Refused problem) {
-    endSolveAcceptance(review);
-    solves.requireRerun(review);
-    if (review instanceof SolveReviews.Single single)
-      previews.revokeData(single.offer().job(), single.origin(), "discarded");
-    else pane.solveOutOfDate(problem.message());
-    if (open.closed()) return;
-    steps.problem(problem.message(), problem.details(), null, null, null);
-    refreshSolveAcceptanceActions(review);
-  }
-
-  private void refreshSolveAcceptanceActions(SolveReviews.Offer review) {
-    if (review instanceof SolveReviews.Single) pane.refreshActions();
-    else open.refreshActions();
-    open.changed();
-  }
-
-  private void publishAcceptedSolve(SolveReviews.Offer review, List<SolverOffer> accepted) {
-    if (review instanceof SolveReviews.Batch) steps.endFileChange();
-    history.remember(
-        proposal(),
-        proposal().keepAcceptedSolve(),
-        accepted.stream().map(SolverOffer::design).distinct().toList());
-    var decision = history.last();
-    var single = review instanceof SolveReviews.Single solve ? solve : null;
-    // Dispatch while the binding still belongs to this solve. Observe failure after publication
-    // because the extension's decision callback can enter a nested event loop in between.
-    var discard = single == null ? null : results.discard(single);
-    if (single != null) {
-      previews.decide(single.offer().job(), single.origin(), "accepted");
-    }
-    solves.clear();
-    steps.endFileChange();
-    if (open.closed()) return;
-    closeReview();
-    if (open.closed()) return;
-    solveView.accepted(decision, editor.designEditGeneration());
-    open.refreshActions();
-    open.changed();
-    if (single != null) reportDiscardFailure(single.offer().job(), decision, discard);
-  }
-
-  private void reportDiscardFailure(
-      String job, DesignHistory.Step decision, CompletableFuture<Void> discard) {
-    discard.whenComplete((ignored, failure) -> {
-      if (failure == null) return;
-      SwingUtilities.invokeLater(() -> {
-        if (!open.closed()
-            && !isOpen()
-            && solveView.confirms(decision)
-            && history.last() == decision
-            && proposal().canUndoSolve())
-          status.message(SolveResults.discardFailure(job, failure).strip());
-      });
-    });
-  }
-
-  /// The host an acceptance reports its checkpoints to, for one solve or a review set.
-  private SolverAcceptance.Host solverHost(SolveReviews.Offer review) {
-    var owner = proposal();
-    return new SolverAcceptance.Host() {
-      public SolverAcceptance.Buffer buffer(Path path) {
-        return editor
-            .editBuffer(path)
-            .map(b -> new SolverAcceptance.Buffer(b.text(), b.version()))
-            .orElse(null);
-      }
-
-      public String checkpoint() throws IOException {
-        return owner.checkpointBeforeSolve();
-      }
-
-      public void checkpointRolledBack(String before) throws IOException {
-        owner.checkpointRolledBack(before);
-      }
-
-      public boolean current() {
-        return solves.canCommit(review, results::owns);
-      }
-
-      public void checkpointAccepted(List<SolverOffer> accepted) throws IOException {
-        owner.checkpointAcceptedSolve(accepted);
-      }
-    };
+    return generalReason(ACCEPT) == null && acceptPress.defer();
   }
 
   // ---- a review set ----
@@ -1565,9 +1365,7 @@ public final class ProposalController implements AutoCloseable {
     solveView.designEdited(editor.designEditGeneration());
     noteDesignChangedAfterSolve();
     open.refreshActions();
-    var waiting = solves.pending();
-    if (waiting != null && editor.solveAdmission() != SolveAdmission.BUSY)
-      SwingUtilities.invokeLater(() -> resumeSolveAcceptance(waiting));
+    acceptPress.resumeWaiting();
     jobs.scheduleWaiting();
   }
 
