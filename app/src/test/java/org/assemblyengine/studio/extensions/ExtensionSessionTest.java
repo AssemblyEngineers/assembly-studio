@@ -102,6 +102,33 @@ class ExtensionSessionTest {
   }
 
   @Test
+  void aSessionMadeWithoutItsHostLoadsNothingUntilStartGivesIt() throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    Path state = temporary.resolve("state");
+    var session =
+        edt(() ->
+            new ExtensionSession(
+                site, state, (name, fingerprint) -> true, notices::add, notices::add));
+    sessions.add(session);
+    assertTrue(
+        edt(() -> {
+          try {
+            session.start();
+            return false;
+          } catch (IllegalStateException refused) {
+            return session.loadedModules().isEmpty();
+          }
+        }));
+    edt(() -> {
+      session.start(host(site));
+      return null;
+    });
+    session.ready().get(10, TimeUnit.SECONDS);
+    assertEquals(1, edt(() -> session.loadedModules().size()));
+    assertTrue(edt(() -> notices.isEmpty()), notices::toString);
+  }
+
+  @Test
   void consentIsSharedAcrossWindowsAndRememberedAcrossSitesAndStoreInstances() throws Exception {
     Path firstSite = ExtensionFixtures.copy(temporary.resolve("first"));
     Path secondSite = ExtensionFixtures.copy(temporary.resolve("second"));
@@ -547,6 +574,24 @@ class ExtensionSessionTest {
       BiPredicate<String, String> prompt,
       Runnable reopen,
       ExtensionConsent consent) {
+    var host = host(site);
+    var session =
+        new ExtensionSession(
+            site,
+            state,
+            host,
+            prompt,
+            notices::add,
+            problem -> {
+              notices.add(problem);
+              reopen.run();
+            },
+            consent);
+    sessions.add(session);
+    return session;
+  }
+
+  private ExtensionSession.Host host(Path site) {
     List<Consumer<Workspace.Selected>> selectedListeners = new ArrayList<>();
     Workspace.Selection selection =
         new Workspace.Selection() {
@@ -581,39 +626,24 @@ class ExtensionSessionTest {
           }
         };
     List<ExtensionSession.LoadedModule> mounted = new ArrayList<>();
-    var host =
-        new ExtensionSession.Host() {
-          public ModuleContext createContext(String componentId) {
-            return new ModuleContext(
-                site, selection, camera, new TestModuleServices().bindings(), notices::add);
-          }
+    return new ExtensionSession.Host() {
+      public ModuleContext createContext(String componentId) {
+        return new ModuleContext(
+            site, selection, camera, new TestModuleServices().bindings(), notices::add);
+      }
 
-          public void started(ExtensionSession.LoadedModule module) {
-            mounted.add(module);
-          }
+      public void started(ExtensionSession.LoadedModule module) {
+        mounted.add(module);
+      }
 
-          public void stopped(ExtensionSession.LoadedModule module) {
-            mounted.remove(module);
-          }
+      public void stopped(ExtensionSession.LoadedModule module) {
+        mounted.remove(module);
+      }
 
-          public void loadNotices(List<Notice> messages) {
-            notices.addAll(messages);
-          }
-        };
-    var session =
-        new ExtensionSession(
-            site,
-            state,
-            host,
-            prompt,
-            notices::add,
-            problem -> {
-              notices.add(problem);
-              reopen.run();
-            },
-            consent);
-    sessions.add(session);
-    return session;
+      public void loadNotices(List<Notice> messages) {
+        notices.addAll(messages);
+      }
+    };
   }
 
   private static JLabel label(Component component) {

@@ -62,6 +62,7 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
   private final ExtensionCamera camera;
   private final View3dPane view;
   private final ExtensionSession session;
+  private final ModuleHost moduleHost;
   private final Map<String, ExtensionJobs> jobs = new LinkedHashMap<>();
   private final ExtensionPresentation presentation;
   private final ExtensionHost host;
@@ -123,11 +124,11 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
     presentation = new ExtensionPresentation(host, selection, lsp);
     var selected = selection.forExtension(lsp);
     camera = new ExtensionCamera(view);
+    moduleHost = new ModuleHost(site, selected);
     session =
         new ExtensionSession(
             site,
             preferencesDirectory,
-            new ModuleHost(site, selected),
             (name, fingerprint) -> ask(host.window(), name, fingerprint),
             this::report,
             problem -> showLoadNotices(List.of(problem)));
@@ -395,7 +396,7 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
   }
 
   private void startWhenReady() {
-    if (!closed && checkpointsOpened && trusted.getAsBoolean()) session.start();
+    if (!closed && checkpointsOpened && trusted.getAsBoolean()) session.start(moduleHost);
   }
 
   ExtensionSession session() {

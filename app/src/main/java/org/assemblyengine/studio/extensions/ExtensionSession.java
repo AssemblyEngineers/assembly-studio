@@ -31,7 +31,8 @@ public final class ExtensionSession implements AutoCloseable {
   private final Path stateDirectory;
   private ExtensionRecovery recovery;
   private ExtensionWatchdog watchdog;
-  private final Host host;
+  // Given by start(Host); only the constructor Earthworks' host test still calls sets it early.
+  private Host host;
   private final BiPredicate<String, String> prompt;
   private final Consumer<Notice> notice;
   private final Consumer<Notice> invalidated;
@@ -47,6 +48,24 @@ public final class ExtensionSession implements AutoCloseable {
   private boolean stale;
   private boolean checkIncomplete;
 
+  /// A session whose host arrives with `start(Host)`, once every place a module mounts into exists.
+  public ExtensionSession(
+      Path site,
+      Path stateDirectory,
+      BiPredicate<String, String> prompt,
+      Consumer<Notice> notice,
+      Consumer<Notice> invalidated) {
+    this(
+        site,
+        stateDirectory,
+        null,
+        prompt,
+        notice,
+        invalidated,
+        new ExtensionConsent(stateDirectory.resolve("extension-consent")));
+  }
+
+  /// Kept, with `start()`, for Earthworks' host test until it moves to `start(Host)`.
   public ExtensionSession(
       Path site,
       Path stateDirectory,
@@ -57,7 +76,7 @@ public final class ExtensionSession implements AutoCloseable {
     this(
         site,
         stateDirectory,
-        host,
+        java.util.Objects.requireNonNull(host),
         prompt,
         notice,
         invalidated,
@@ -77,7 +96,7 @@ public final class ExtensionSession implements AutoCloseable {
     this.recovery = new ExtensionRecovery(stateDirectory, List::of);
     this.cache = stateDirectory.resolve("cache/studio-modules");
     this.consent = consent;
-    this.host = java.util.Objects.requireNonNull(host);
+    this.host = host;
     this.prompt = prompt;
     this.notice = notice;
     this.invalidated = invalidated;
@@ -133,9 +152,21 @@ public final class ExtensionSession implements AutoCloseable {
     return consent.forget(fingerprint);
   }
 
-  /// Starts once after the site's window exists, so a consent question has a visible owner.
+  /// Starts once after the site's window exists, so a consent question has a visible owner. No
+  /// module loads before this: the host's places must all exist when the first one mounts.
+  public void start(Host host) {
+    edt();
+    java.util.Objects.requireNonNull(host);
+    if (this.host != null && this.host != host)
+      throw new IllegalStateException("This extension session already has a host");
+    this.host = host;
+    start();
+  }
+
+  /// Starts with the host given to the constructor. Kept for Earthworks' host test.
   public void start() {
     edt();
+    if (host == null) throw new IllegalStateException("Start the extension session with its host");
     if (closed || started) return;
     started = true;
     watchdog = new ExtensionWatchdog(Thread.currentThread(), stall -> recovery.stalled(stall));
