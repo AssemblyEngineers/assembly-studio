@@ -150,8 +150,11 @@ public final class SwingTestSignals {
   public static void awaitState(BooleanSupplier matches, String expected, int timeoutSeconds)
       throws Exception {
     var reached = new CompletableFuture<Void>();
+    // A poll the timer already queued can run after the state was reached and before the timer
+    // stops. Conditions that act once they hold, by clicking or opening a menu, must not act again.
     Runnable check =
         () -> {
+          if (reached.isDone()) return;
           try {
             if (matches.getAsBoolean()) reached.complete(null);
           } catch (RuntimeException | Error failure) {
