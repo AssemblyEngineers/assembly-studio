@@ -4078,8 +4078,19 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// The open kit panes, made on first use so a site whose extensions offer no kit has none.
   KitPanes kitPanes() {
-    if (kitPanes == null) kitPanes = new KitPanes(extensionHost, site.root());
+    if (kitPanes == null) kitPanes = new KitPanes(kitPlaces(), site.root());
     return kitPanes;
+  }
+
+  private KitPlaces kitPlaces() {
+    return new KitPlaces(
+        panes,
+        dock,
+        this,
+        this,
+        this::refreshExtensionAvailability,
+        documents::decideConflict,
+        dialogs::askUnsavedKit);
   }
 
   ElementInspector elementInspector() {
@@ -4281,16 +4292,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     @Override
     public void applyDesignEdit(WorkspaceEdit edit, Consumer<WorkspaceEditApplier.Outcome> done) {
       WorkspaceView.this.applyDesignEdit(edit, done);
-    }
-
-    @Override
-    public int decideConflict(Path path) {
-      return documents.decideConflict(path);
-    }
-
-    @Override
-    public int askUnsavedKit(String message) {
-      return dialogs.askUnsavedKit(message);
     }
   }
 

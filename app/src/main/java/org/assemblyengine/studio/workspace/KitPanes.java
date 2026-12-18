@@ -53,7 +53,7 @@ final class KitPanes implements AutoCloseable {
 
   private record OpenKit(Offer offer, String paneId, KitEditor editor) {}
 
-  private final ExtensionHost host;
+  private final KitPlaces places;
   private final Path root;
   // StudioDocument resolves the path inside the site before we compare editable targets.
   private final SequencedMap<Path, OpenKit> open = new LinkedHashMap<>();
@@ -63,10 +63,10 @@ final class KitPanes implements AutoCloseable {
   private KitEditor last;
   private boolean closed;
 
-  KitPanes(ExtensionHost host, Path root) {
-    this.host = host;
+  KitPanes(KitPlaces places, Path root) {
+    this.places = places;
     this.root = root.toAbsolutePath().normalize();
-    unsavedDecision = host::askUnsavedKit;
+    unsavedDecision = places.askUnsavedKit();
   }
 
   /// The action and editors for a single mounted format publication.
@@ -76,7 +76,8 @@ final class KitPanes implements AutoCloseable {
       Supplier<Optional<Contributions.KitFormat>> source) {
     var id = ModuleContext.kitOpenId(componentId);
     var offer = new Offer(id, extensionLabel, source);
-    host.commands()
+    places
+        .commands()
         .siteActions()
         .register(
             SiteActions.SiteAction.of(
@@ -115,9 +116,10 @@ final class KitPanes implements AutoCloseable {
 
     private CompletableFuture<Void> listed(String ending, List<Path> files, Throwable failure) {
       if (format().isPresent()) {
-        if (failure != null) host.commands().status("Studio couldn’t list this site’s kit files.");
+        if (failure != null)
+          places.commands().status("Studio couldn’t list this site’s kit files.");
         else if (files.isEmpty())
-          host.commands().status("This site has no " + ending + " kit files.");
+          places.commands().status("This site has no " + ending + " kit files.");
         else if (files.size() == 1) return open(files.getFirst());
         else showPicker(files);
       }
@@ -127,7 +129,7 @@ final class KitPanes implements AutoCloseable {
     private void showPicker(List<Path> files) {
       closePicker();
       var window =
-          FileNavigator.createPicker(files, this::open, host.commands()).show(host.window());
+          FileNavigator.createPicker(files, this::open, places.commands()).show(places.window());
       if (format().isEmpty()) {
         window.dispose();
         return;
@@ -152,7 +154,7 @@ final class KitPanes implements AutoCloseable {
               (document, failure) -> {
                 if (format().isPresent()) {
                   if (failure == null) show(relative, document);
-                  else host.commands().status("Studio couldn’t read " + display(relative) + ".");
+                  else places.commands().status("Studio couldn’t read " + display(relative) + ".");
                 }
                 return null;
               },
@@ -180,24 +182,26 @@ final class KitPanes implements AutoCloseable {
         return new KitEditor(document, display(relative), format);
       } catch (IllegalArgumentException refused) {
         if (format().isPresent())
-          host.commands()
+          places
+              .commands()
               .status(
                   refused.getMessage() == null
                       ? display(relative) + " isn’t a kit this extension can read."
                       : refused.getMessage());
       } catch (RuntimeException | LinkageError failure) {
         if (format().isPresent())
-          host.commands().status("The extension couldn’t read " + display(relative) + ".");
+          places.commands().status("The extension couldn’t read " + display(relative) + ".");
       }
       return null;
     }
 
     private KitEditor revisit(OpenKit existing, Path relative) {
       if (existing.offer() == this) {
-        host.dock().focusPane(existing.paneId());
+        places.dock().focusPane(existing.paneId());
         return existing.editor();
       }
-      host.commands()
+      places
+          .commands()
           .status(display(relative) + " is already open with " + existing.offer().label + ".");
       return null;
     }
@@ -210,7 +214,7 @@ final class KitPanes implements AutoCloseable {
       var editors = editors();
       try {
         closePicker();
-        host.commands().siteActions().remove(action);
+        places.commands().siteActions().remove(action);
         for (var editor : editors) if (opened(editor) != null) unload(editor);
       } finally {
         for (var editor : editors) KitPanes.this.close(editor);
@@ -262,9 +266,9 @@ final class KitPanes implements AutoCloseable {
     var editor = kit.editor();
     String id = kit.paneId();
     editor.onSave(() -> save(editor));
-    editor.onChange(() -> host.refreshAvailability());
+    editor.onChange(places.refreshAvailability());
     editor.onConflict(
-        changed -> host.decideConflict(relative),
+        changed -> places.decideConflict().applyAsInt(relative),
         () -> {
           close(editor);
           kit.offer().open(relative);
@@ -280,19 +284,21 @@ final class KitPanes implements AutoCloseable {
     last = editor;
     try {
       if (first)
-        host.commands()
+        places
+            .commands()
             .siteActions()
             .register(
                 SiteActions.SiteAction.of(SAVE, "Save kit", this::saveLast)
                     .inMenu("File")
                     .availableWhen(this::saveUnavailable));
       if (opened(editor) == null) return;
-      host.panes()
+      places
+          .panes()
           .register(
               new PaneSpec(
                   id, "Kit", "inspect", PaneRegion.BOTTOM, 2_000, true, true, null, window));
       if (opened(editor) != null) {
-        host.dock().focusPane(id);
+        places.dock().focusPane(id);
         editor.grid().requestFocusInWindow();
       }
     } catch (RuntimeException | LinkageError failure) {
@@ -332,10 +338,10 @@ final class KitPanes implements AutoCloseable {
         saving.whenComplete((outcome, failure) -> {
           pendingSaves.remove(saving);
           if (outcome != null)
-            host.commands().status(outcome.orElse("Saved " + editor.shownPath() + "."));
-          host.refreshAvailability();
+            places.commands().status(outcome.orElse("Saved " + editor.shownPath() + "."));
+          places.refreshAvailability().run();
         });
-    host.refreshAvailability();
+    places.refreshAvailability().run();
     return reported;
   }
 
@@ -391,9 +397,11 @@ final class KitPanes implements AutoCloseable {
   /// format can still write it. Only an explicit Save writes the kit.
   private void unload(KitEditor editor) {
     editor.onConflict(
-        changed -> host.decideConflict(Path.of(editor.shownPath())),
+        changed -> places.decideConflict().applyAsInt(Path.of(editor.shownPath())),
         () ->
-            host.commands().status("Reopen " + editor.shownPath() + " once its extension is on."));
+            places
+                .commands()
+                .status("Reopen " + editor.shownPath() + " once its extension is on."));
     if (!closed && editor.changed()) {
       int choice =
           unsavedDecision.applyAsInt(
@@ -411,8 +419,8 @@ final class KitPanes implements AutoCloseable {
     open.remove(editor.file());
     if (last == editor) last = open.isEmpty() ? null : open.lastEntry().getValue().editor();
     editor.releaseFormat();
-    host.panes().remove(kit.paneId());
-    if (open.isEmpty()) host.commands().siteActions().remove(SAVE);
+    places.panes().remove(kit.paneId());
+    if (open.isEmpty()) places.commands().siteActions().remove(SAVE);
   }
 
   private OpenKit opened(KitEditor editor) {
@@ -453,7 +461,7 @@ final class KitPanes implements AutoCloseable {
     public void focusGained(FocusEvent event) {
       if (opened(editor) == null) return;
       last = editor;
-      host.refreshAvailability();
+      places.refreshAvailability().run();
     }
   }
 }

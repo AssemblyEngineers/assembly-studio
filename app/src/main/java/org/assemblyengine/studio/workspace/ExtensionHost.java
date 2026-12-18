@@ -94,10 +94,4 @@ interface ExtensionHost {
 
   /// Applies an extension's edit to the design as one undoable step.
   void applyDesignEdit(WorkspaceEdit edit, Consumer<WorkspaceEditApplier.Outcome> done);
-
-  /// What to do with a kit file that changed on disk under unsaved painting.
-  int decideConflict(Path path);
-
-  /// Whether to save a kit's unsaved painting before its extension turns off: 0 saves.
-  int askUnsavedKit(String message);
 }
