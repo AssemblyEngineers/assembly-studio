@@ -143,6 +143,51 @@ public class InspectorViewTest {
     });
   }
 
+  /// The grip hint floats over the scene, so the selection's outline and grips stop at its edge
+  /// rather than crossing its text.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void theGripHintPaintsAboveTheSelectedOutline(Theme theme) throws Exception {
+    var opened = new java.util.concurrent.atomic.AtomicReference<Fixture>();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      var fixture = new Fixture();
+      fixture.openOnPad(ViewMode.SCENE);
+      fixture.pane.moveTo(new Camera(9, -58, 7, Math.toRadians(145), Math.toRadians(5), 9));
+      layout(fixture.pane);
+      opened.set(fixture);
+    });
+    var fixture = opened.get();
+    try {
+      View3dPaneTest.awaitCurrentSceneFrame(fixture.pane);
+      SwingUtilities.invokeAndWait(() -> {
+        layout(fixture.pane);
+        var hint = gripArea(fixture.pane, "previewGripHint");
+        assertTrue(hint.isVisible() && hint.getWidth() > 0, "the grip hint shows");
+        BufferedImage image;
+        try {
+          image = capture(fixture.pane, "grip-hint-over-outline", theme);
+        } catch (Exception failure) {
+          throw new AssertionError(failure);
+        }
+        var bounds =
+            SwingUtilities.convertRectangle(hint.getParent(), hint.getBounds(), fixture.pane);
+        // The hint is opaque, so in the pane it must look exactly as it does painted alone.
+        var alone = new BufferedImage(bounds.width, bounds.height, BufferedImage.TYPE_INT_RGB);
+        var g = alone.createGraphics();
+        hint.paint(g);
+        g.dispose();
+        int differing = 0;
+        for (int y = 0; y < bounds.height; y++)
+          for (int x = 0; x < bounds.width; x++)
+            if (alone.getRGB(x, y) != image.getRGB(bounds.x + x, bounds.y + y)) differing++;
+        assertEquals(0, differing, "pixels of the outline or grips painted over the hint");
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(fixture::close);
+    }
+  }
+
   @ParameterizedTest
   @EnumSource(
       value = ViewMode.class,

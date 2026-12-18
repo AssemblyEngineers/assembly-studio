@@ -3175,6 +3175,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       var scene = editBounds();
       g.clip(scene);
       clipAwayFrom(g, toolInset);
+      // The hint floats over the scene, so the outline and grips must not cross its text.
+      var hint = hints.boundsIn(canvas, this);
+      if (hint != null) {
+        var clip = new Area(g.getClip());
+        clip.subtract(new Area(hint));
+        g.setClip(clip);
+      }
       extensionOverlays.paint(g, pose.camera(), getWidth(), getHeight(), scene);
       if (failure == null && outlines.hasSceneGeometry())
         outlines.paintScene(g, pose.camera(), getWidth(), getHeight(), scene);
