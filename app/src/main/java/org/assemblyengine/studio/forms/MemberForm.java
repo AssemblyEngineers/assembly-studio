@@ -129,7 +129,14 @@ public final class MemberForm extends StudioPanel {
       Supplier<String> gripFocusReason,
       Consumer<JButton> headerAction,
       Consumer<JComponent> selectionStrip,
-      EditAvailability edits) {}
+      EditAvailability edits) {
+
+    /// A form outside the element view has no host controls except an optional read-only action.
+    static ElementControls site(JButton readOnlyAction) {
+      return new ElementControls(
+          null, readOnlyAction, null, null, null, null, null, EditAvailability.ALL);
+    }
+  }
 
   /// The bound declaration may support setting and removing a value independently.
   @FunctionalInterface
@@ -303,7 +310,7 @@ public final class MemberForm extends StudioPanel {
   private References references;
   private Supplier<String> gripFocusReason;
   private Span siteBounds;
-  private Consumer<JComponent> mountSelection;
+  private final Consumer<JComponent> mountSelection;
   private ShapeId displayedAddress;
   private final Map<String, SettingValue> siteValues;
   private final SiteSetup setup;
@@ -311,14 +318,14 @@ public final class MemberForm extends StudioPanel {
   private final Map<String, Integer> inputChanges = new HashMap<>();
   private int inputVersion;
   private Runnable inputChanged = () -> {};
-  private JButton readOnlyAction;
+  private final JButton readOnlyAction;
   private ChoiceRepair choiceRepair;
   private boolean pending;
   private boolean rendering;
   private boolean disposed;
   private SettingPicker picker;
   private JButton addSetting;
-  private Consumer<JButton> headerAction;
+  private final Consumer<JButton> headerAction;
 
   private SettingDraft draft;
   private InheritedSettingRequest inheritedRequest;
@@ -367,11 +374,13 @@ public final class MemberForm extends StudioPanel {
         shapes,
         drawing,
         requestFocus,
+        ElementControls.site(null),
         null,
         null);
     initialize(null);
   }
 
+  /// The host controls arrive here, before the first render, so they can be final.
   private MemberForm(
       List<Member> members,
       References references,
@@ -382,10 +391,19 @@ public final class MemberForm extends StudioPanel {
       ElementShapes shapes,
       ShapeDrawing drawing,
       Consumer<JComponent> requestFocus,
+      ElementControls controls,
       Map<String, SettingValue> siteValues,
       SiteSetup setup) {
     super(new BorderLayout());
     this.members = members;
+    cellControls = controls.cells();
+    editAvailability = controls.edits();
+    readOnlyAction = controls.readOnlyAction();
+    choiceRepair = controls.choiceRepair();
+    siteBounds = controls.siteBounds();
+    gripFocusReason = controls.gripFocusReason();
+    headerAction = controls.headerAction();
+    mountSelection = controls.selectionStrip();
     this.references = references;
     this.readOnly = readOnly;
     this.submit = submit;
@@ -445,16 +463,9 @@ public final class MemberForm extends StudioPanel {
             shapes,
             drawing,
             requestFocus,
+            controls,
             null,
             null);
-    form.cellControls = controls.cells();
-    form.editAvailability = controls.edits();
-    form.readOnlyAction = controls.readOnlyAction();
-    form.choiceRepair = controls.choiceRepair();
-    form.siteBounds = controls.siteBounds();
-    form.gripFocusReason = controls.gripFocusReason();
-    form.headerAction = controls.headerAction();
-    form.mountSelection = controls.selectionStrip();
     form.initialize(previous);
     return form;
   }
@@ -527,9 +538,9 @@ public final class MemberForm extends StudioPanel {
             null,
             null,
             null,
+            ElementControls.site(readOnlyAction),
             effective,
             required.isEmpty() ? null : new SiteSetup(required, create));
-    form.readOnlyAction = readOnlyAction;
     form.initialize(previous);
     return form;
   }
@@ -719,8 +730,8 @@ public final class MemberForm extends StudioPanel {
     }
   }
 
-  private CellControls cellControls;
-  private EditAvailability editAvailability = EditAvailability.ALL;
+  private final CellControls cellControls;
+  private final EditAvailability editAvailability;
   private Member inlineAdoption;
 
   public void refreshDrawingAvailability() {
