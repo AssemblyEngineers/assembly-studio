@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.review;
 
 import java.awt.Component;
+import java.awt.GraphicsEnvironment;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -21,6 +22,7 @@ import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.DialogScaffold.Risk;
 import org.assemblyengine.studio.ui.DialogScaffold.Width;
+import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.Rejection;
@@ -47,6 +49,14 @@ final class CheckpointDialogs {
     recovery(recovery, backup, () -> confirmed[0] = true)
         .showModal(SwingUtilities.getWindowAncestor(parent), "Recover checkpoint?");
     return confirmed[0];
+  }
+
+  /// Tells of a restore after the fact, once the event thread is free. A window with no screen
+  /// shows nothing.
+  void inform(String text) {
+    if (GraphicsEnvironment.isHeadless()) return;
+    SwingUtilities.invokeLater(() ->
+        Messages.inform(SwingUtilities.getWindowAncestor(parent), "Checkpoint restore", text));
   }
 
   boolean confirmUndo(Rejection rejection, List<Path> unsaved) {

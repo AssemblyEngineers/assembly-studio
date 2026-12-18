@@ -16,6 +16,7 @@ final class OpenReview {
   private final SolveReviews solves;
   private final Runnable windowChanged;
   private final List<Runnable> actions = new ArrayList<>();
+  private final List<Runnable> stale = new ArrayList<>();
   private Proposal proposal;
   private boolean closed;
 
@@ -64,5 +65,15 @@ final class OpenReview {
   /// Tells the window that what the commands can do may have changed.
   void changed() {
     windowChanged.run();
+  }
+
+  /// Adds what reads the open review again when it may be out of date.
+  void onStale(Runnable listener) {
+    stale.add(Objects.requireNonNull(listener));
+  }
+
+  /// The files under review may have changed, so what Review shows of them is read again soon.
+  void stale() {
+    for (var listener : stale) listener.run();
   }
 }

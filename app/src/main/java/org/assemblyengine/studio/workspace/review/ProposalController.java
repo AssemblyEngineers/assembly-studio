@@ -2,7 +2,6 @@ package org.assemblyengine.studio.workspace.review;
 
 import java.awt.Component;
 import java.awt.Cursor;
-import java.awt.GraphicsEnvironment;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.HierarchyEvent;
@@ -60,7 +59,6 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.AddressChanges;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Icons;
-import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
@@ -69,8 +67,6 @@ import org.assemblyengine.studio.workspace.editor.EditorComparison;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.SolveAdmission;
 import org.assemblyengine.studio.workspace.editor.RestoreApproval;
-import org.assemblyengine.studio.workspace.editor.RestoreSummary;
-import org.assemblyengine.studio.workspace.editor.RestoredFiles;
 import org.assemblyengine.studio.workspace.editor.TabRevisions;
 import org.assemblyengine.studio.workspace.review.DecisionSubject.Outcome;
 import org.assemblyengine.studio.workspace.review.ProposalWork.EditorApproval;
@@ -223,7 +219,6 @@ public final class ProposalController implements AutoCloseable {
   private final ReviewSteps steps;
   private final Timer refreshTimer;
   private BiPredicate<Rejection, List<Path>> undoConfirmation;
-  private Consumer<String> notice = text -> showNotice("Checkpoint restore", text);
   private final JobPreviews previews;
   private long lastDesignChange;
 
@@ -336,9 +331,7 @@ public final class ProposalController implements AutoCloseable {
             links);
     var dialogs = new CheckpointDialogs(pane);
     undoConfirmation = dialogs::confirmUndo;
-    this.restores =
-        new CheckpointRestore(
-            editor, checkpoints, open::proposal, steps, status, dialogs, new RestoreReview());
+    this.restores = restores(dialogs);
     connectComparison();
     followActions();
     this.unsubscribeAvailability = links.actions().onAvailabilityChanged(open::refreshActions);
@@ -347,6 +340,21 @@ public final class ProposalController implements AutoCloseable {
     scene.onPick(this::picked);
     if (!site.isDemo() && preferences != null) results.connect();
     followPaneVisibility();
+  }
+
+  /// Built once the decision's return and the job results exist, which a restore ends and offers.
+  private CheckpointRestore restores(CheckpointDialogs dialogs) {
+    return new CheckpointRestore(
+        editor,
+        checkpoints,
+        open,
+        reviewReturn,
+        steps,
+        status,
+        dialogs,
+        links::sitePublished,
+        jobs::scheduleWaiting,
+        this::restoreBlocked);
   }
 
   /// The editor's comparison commands and the pane's file list both act on the comparison.
@@ -359,8 +367,10 @@ public final class ProposalController implements AutoCloseable {
         };
   }
 
-  /// What Review's commands show, in the order they have always been brought up to date.
+  /// What Review's commands show, in the order they have always been brought up to date, and what
+  /// reads the review again when it may be out of date.
   private void followActions() {
+    open.onStale(this::refreshSoon);
     open.onActionsChanged(pane::refreshActions);
     open.onActionsChanged(comparison::refreshActions);
     open.onActionsChanged(this::updateAgentReviewNotice);
@@ -471,58 +481,10 @@ public final class ProposalController implements AutoCloseable {
     if (result != null && result.closedStaleReview())
       status.message(
           "This site’s files changed outside Studio; earlier reviews for it were closed.");
-    if (result != null) {
-      result.recovered().ifPresent(restore -> recovered(restore, files));
-      result
-          .interruptedRestore()
-          .ifPresent(stopped -> {
-            stopped.applied().ifPresent(restore -> publishStartupFiles(restore, files));
-            reportInterruption(RestoreSummary.stopped(stopped), List.of());
-          });
-    }
+    if (result != null) restores.reportStartup(result, files);
     if (isOpen() && pane.isShowing()) refreshSoon();
     else showIdleReview();
     open.changed();
-  }
-
-  /// A restore the last run of Studio did not finish was finished now. Saying so once, here, is the
-  /// only time the person hears of it.
-  private void recovered(CheckpointStore.AppliedRestore restore, DemoSite.Listing files) {
-    var done = restore.plan();
-    var text =
-        "Studio finished a restore that was cut short. It wrote "
-            + count(done.written().size(), "file")
-            + " and deleted "
-            + count(done.deleted().size(), "file")
-            + (proposal().reopened() ? ". The proposal is open for review again." : ".");
-    status.message("Finished a restore that was cut short.");
-    publishStartupFiles(restore, files);
-    notice.accept(text);
-  }
-
-  private void reportInterruption(String outcome, List<String> reloadFailures) {
-    var text = withReloadWarning(outcome, reloadFailures);
-    status.message(text);
-    notice.accept(text);
-    if (isOpen()) refreshSoon();
-  }
-
-  private void publishStartupFiles(CheckpointStore.AppliedRestore restore, DemoSite.Listing files) {
-    links.sitePublished(files);
-    editor.syncAfterStartup(
-        RestoredFiles.from(restore),
-        failures -> {
-          if (!failures.isEmpty())
-            status.message(
-                "The files were restored, but Studio couldn’t reload "
-                    + String.join(", ", failures));
-        });
-  }
-
-  private void showNotice(String title, String text) {
-    if (GraphicsEnvironment.isHeadless()) return;
-    SwingUtilities.invokeLater(
-        () -> Messages.inform(SwingUtilities.getWindowAncestor(pane), title, text));
   }
 
   /// Whether a proposal is open.
@@ -1055,15 +1017,15 @@ public final class ProposalController implements AutoCloseable {
   /// Reload can fail after the copy is saved. Publish both outcomes together so the recovery action
   /// remains attached to the backup.
   private void restored(boolean agent, String outcome, long backup, List<String> reloadFailures) {
-    var text = withReloadWarning(outcome, reloadFailures);
+    var text = CheckpointRestore.withReloadWarning(outcome, reloadFailures);
     status.message(
         text, RECOVER, "Recover checkpoint " + backup + "…", () -> recoverCheckpoint(backup));
     if (agent) agentOutcome.accept(text);
   }
 
-  private static String withReloadWarning(String outcome, List<String> reloadFailures) {
-    if (reloadFailures.isEmpty()) return outcome;
-    return outcome + " Studio couldn’t reload " + String.join(", ", reloadFailures);
+  /// A recovery is never the agent's.
+  private void recoveryRestored(String outcome, long backup, List<String> reloadFailures) {
+    restored(false, outcome, backup, reloadFailures);
   }
 
   /// Recovers the saved copy numbered `id`, after the same review as one chosen from the list.
@@ -1073,7 +1035,9 @@ public final class ProposalController implements AutoCloseable {
       status.message(why);
       return;
     }
-    steps.background(() -> proposal().pendingRecovery(id), restores::confirmRecovery);
+    steps.background(
+        () -> proposal().pendingRecovery(id),
+        recovery -> restores.confirmRecovery(recovery, this::recoveryRestored));
   }
 
   void recoveryForTest(
@@ -1082,46 +1046,11 @@ public final class ProposalController implements AutoCloseable {
     restores.recoveryForTest(choice, confirmation);
   }
 
-  /// What putting a checkpoint back reads and changes of Review.
-  private final class RestoreReview implements CheckpointRestore.Review {
-    @Override
-    public String blocked() {
-      if (agentOwnsDisk())
-        return "Wait for the agent to finish, then review the changes before restoring.";
-      return busy() || solves.open() ? CheckpointRestore.CHANGED : null;
-    }
-
-    @Override
-    public void endDecision() {
-      endReviewDecision();
-    }
-
-    @Override
-    public void published(DemoSite.Listing files) {
-      links.sitePublished(files);
-    }
-
-    @Override
-    public void interrupted(String outcome, List<String> reloadFailures) {
-      reportInterruption(outcome, reloadFailures);
-    }
-
-    @Override
-    public boolean moved(Throwable failure) {
-      return decisionMoved(failure);
-    }
-
-    @Override
-    public void settled() {
-      open.refreshActions();
-      open.changed();
-      jobs.scheduleWaiting();
-    }
-
-    @Override
-    public void restored(boolean agent, String outcome, long backup, List<String> reloadFailures) {
-      ProposalController.this.restored(agent, outcome, backup, reloadFailures);
-    }
+  /// Why no restore can start now: the one question of a restore only Review's commands answer.
+  private String restoreBlocked() {
+    if (agentOwnsDisk())
+      return "Wait for the agent to finish, then review the changes before restoring.";
+    return busy() || solves.open() ? CheckpointRestore.CHANGED : null;
   }
 
   /// Keeps agent delivery on the event thread, after the send-back disk step releases busy.
@@ -1184,7 +1113,7 @@ public final class ProposalController implements AutoCloseable {
       return;
     }
     if (id.equals(RECOVER)) {
-      restores.recover();
+      restores.recover(this::recoveryRestored);
       return;
     }
     if (id.equals(ACCEPT)
@@ -2202,7 +2131,11 @@ public final class ProposalController implements AutoCloseable {
     ProposalWork.Operation<CheckpointReview.Restored> apply =
         () -> subject.explainRefusal(root, undo.apply());
     restores.restore(
-        subject, approval, apply, (result, failures) -> finishUndo(decision, result, failures));
+        subject,
+        approval,
+        apply,
+        (result, failures) -> finishUndo(decision, result, failures),
+        this::decisionMoved);
   }
 
   /// A modal confirmation can dispatch other actions, typing and a refresh. The pressed subject
@@ -2935,14 +2868,13 @@ public final class ProposalController implements AutoCloseable {
 
   /// Replaces how a finished restore is told, for a test with no window.
   void noticeForTest(Consumer<String> next) {
-    notice = next;
+    restores.noticeForTest(next);
   }
 
   @Override
   public void close() {
     if (open.closed()) return;
     open.close();
-    restores.close();
     retireReviewFileChoices();
     reviewReturn.close();
     editor.reviewDiff(null);
