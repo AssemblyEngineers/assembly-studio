@@ -41,6 +41,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -599,7 +600,7 @@ class ExtensionEditsTest {
       try {
         SwingUtilities.invokeAndWait(() -> {
           tools.panel.select(
-              new ElementInspector.MemberSelection(
+              InspectorTestHooks.memberSelection(
                   new WorkspaceClient.ElementTarget("piece.ae", start), members, false));
           var action =
               tools.actions.actions().stream()

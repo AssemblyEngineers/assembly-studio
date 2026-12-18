@@ -65,6 +65,10 @@ import org.assemblyengine.studio.ui.WrapRow;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.dock.DrawerFocus;
 import org.assemblyengine.studio.workspace.dock.FocusMemory;
+import org.assemblyengine.studio.workspace.inspector.DesignMessage;
+import org.assemblyengine.studio.workspace.inspector.DesignMessagePanel;
+import org.assemblyengine.studio.workspace.inspector.DesignMessages;
+import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 
 /** The source picker changes the list, never what counts as a current diagnostic. */
 final class AllFindings {

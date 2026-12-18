@@ -33,6 +33,7 @@ import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;

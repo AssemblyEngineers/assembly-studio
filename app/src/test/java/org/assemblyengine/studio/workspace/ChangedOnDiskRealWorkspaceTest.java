@@ -59,6 +59,8 @@ import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -661,7 +663,7 @@ class ChangedOnDiskRealWorkspaceTest {
             var selected = inspector.currentMembers();
             var retained = selected == null ? null : selected.members().retained();
             return "element="
-                + inspector.shownElement()
+                + InspectorTestHooks.shownElement(inspector)
                 + ", address="
                 + inspector.currentAddress()
                 + ", area="

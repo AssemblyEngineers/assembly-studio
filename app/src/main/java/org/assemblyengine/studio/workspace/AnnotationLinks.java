@@ -8,6 +8,7 @@ import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.MemberNames;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Decides what a new spatial note is placed on: the selected element, its design file, its kind as

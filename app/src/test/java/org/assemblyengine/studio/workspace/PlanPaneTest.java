@@ -77,6 +77,7 @@ import org.assemblyengine.studio.workspace.command.PlanEvidence;
 import org.assemblyengine.studio.workspace.command.PlanHistory;
 import org.assemblyengine.studio.workspace.command.PlanOutOfDate;
 import org.assemblyengine.studio.workspace.command.SnapshotAge;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -485,7 +486,7 @@ class PlanPaneTest {
     var panel =
         edt(() -> {
           StudioTheme.install(Theme.DARK);
-          return new MaterialPanel(input -> {
+          return InspectorTestHooks.material(input -> {
             assertSame(cells, input);
             if (runs.incrementAndGet() == 1) {
               started.countDown();
@@ -506,7 +507,7 @@ class PlanPaneTest {
       var action = (JButton) find(panel, "materialCountAction");
       assertEquals("plan.cancel-materials", action.getActionCommand());
       action.doClick(0);
-      assertEquals("Stopped counting cells in this plan.", panel.text());
+      assertEquals("Stopped counting cells in this plan.", InspectorTestHooks.text(panel));
       assertEquals("plan.retry-materials", action.getActionCommand());
       panel.onStateChanged(() -> {
         if (!panel.canCancel()) retryFinished.countDown();
@@ -518,7 +519,7 @@ class PlanPaneTest {
     initial.get(5, TimeUnit.SECONDS);
     assertTrue(retryFinished.await(5, TimeUnit.SECONDS), "Retried material counts did not finish");
     assertEquals(2, runs.get());
-    assertTrue(edt(panel::text).contains("Cells to write: 0"));
+    assertTrue(edt(() -> InspectorTestHooks.text(panel)).contains("Cells to write: 0"));
     assertFalse(edt(panel::canRetry));
   }
 

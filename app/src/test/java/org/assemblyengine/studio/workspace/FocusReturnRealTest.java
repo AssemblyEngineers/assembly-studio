@@ -45,6 +45,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -1002,7 +1003,7 @@ class FocusReturnRealTest {
                   .preferences(fixture.preferences())
                   .build();
           window.window = workspace;
-          workspace.elementInspector().focusRequest(window::grant);
+          InspectorTestHooks.focusRequest(workspace.elementInspector(), window::grant);
           workspace.toolsForTest().focusRequest(window::grant);
           return workspace;
         });

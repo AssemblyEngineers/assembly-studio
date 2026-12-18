@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.inspector;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
@@ -42,6 +42,8 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.kit.DescribedMenu;
 import org.assemblyengine.studio.ui.kit.FormRow;
+import org.assemblyengine.studio.workspace.ReviewScreenshotTest;
+import org.assemblyengine.studio.workspace.SwingTestSignals;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;

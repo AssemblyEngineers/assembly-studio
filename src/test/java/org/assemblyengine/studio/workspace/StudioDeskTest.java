@@ -99,6 +99,7 @@ import org.assemblyengine.studio.workspace.dock.LayoutStore;
 import org.assemblyengine.studio.workspace.dock.PaneLayout;
 import org.assemblyengine.studio.workspace.dock.PaneRegion;
 import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.run.RunPane;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
@@ -1136,7 +1137,7 @@ class StudioDeskTest {
     await(
         "other support has its own block",
         () ->
-            "platform_east_leg_ne".equals(owner.elementInspector().shownElement())
+            "platform_east_leg_ne".equals(InspectorTestHooks.shownElement(owner.elementInspector()))
                 && blockIs(owner, "minecraft:stone"));
     SwingUtilities.invokeAndWait(() -> owner.reveal(element));
     await("return to the uncommitted block", () -> blockIs(owner, "minecraft:gold_block"));
@@ -1770,7 +1771,9 @@ class StudioDeskTest {
           () ->
               Path.of("plots/post.ae").equals(owner.editorPanel().currentFile())
                   && owner.editorPanel().currentText().contains("cells post"));
-      await("post selected", () -> "post".equals(owner.elementInspector().shownElement()));
+      await(
+          "post selected",
+          () -> "post".equals(InspectorTestHooks.shownElement(owner.elementInspector())));
       SwingUtilities.invokeAndWait(() -> {
         var eye = owner.view3dPane().camera();
         assertEquals(-1.5, eye.x());

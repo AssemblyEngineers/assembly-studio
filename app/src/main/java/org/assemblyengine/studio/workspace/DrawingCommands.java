@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.view3d.HandleLayer;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 
 /// A drawing command must read the current address when invoked. The Inspector and the preview can

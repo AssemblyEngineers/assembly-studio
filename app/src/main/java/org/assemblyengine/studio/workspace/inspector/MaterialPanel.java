@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.inspector;
 
 import java.awt.BorderLayout;
 import java.awt.Component;
@@ -23,7 +23,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
 /** Read-only counts from the complete selected historical plan, independent of canvas filters. */
-final class MaterialPanel extends StudioPanel {
+public final class MaterialPanel extends StudioPanel {
   private final JTextArea text = new JTextArea();
   private final JTable blocks = new JTable();
   private final JPanel tableBox = new StudioPanel(new BorderLayout());
@@ -45,7 +45,7 @@ final class MaterialPanel extends StudioPanel {
   private final JPanel content = new StudioPanel(cards);
   private boolean needsSelection = true;
 
-  MaterialPanel() {
+  public MaterialPanel() {
     this(PlanMaterials::summarize);
   }
 
@@ -168,11 +168,11 @@ final class MaterialPanel extends StudioPanel {
     }
   }
 
-  void attachActions(org.assemblyengine.studio.actions.ActionContext actions) {
+  public void attachActions(org.assemblyengine.studio.actions.ActionContext actions) {
     this.actions = java.util.Objects.requireNonNull(actions);
   }
 
-  CompletableFuture<Void> showPlan(PlanCells.Result cells) {
+  public CompletableFuture<Void> showPlan(PlanCells.Result cells) {
     clear();
     selectedCells = cells;
     needsSelection = false;
@@ -184,7 +184,7 @@ final class MaterialPanel extends StudioPanel {
     return count();
   }
 
-  void onStateChanged(Runnable listener) {
+  public void onStateChanged(Runnable listener) {
     stateChanged = listener;
   }
 
@@ -224,15 +224,15 @@ final class MaterialPanel extends StudioPanel {
     return completed;
   }
 
-  boolean canCancel() {
+  public boolean canCancel() {
     return pending != null;
   }
 
-  boolean canRetry() {
+  public boolean canRetry() {
     return selectedCells != null && pending == null && "plan.retry-materials".equals(countActionId);
   }
 
-  void cancel() {
+  public void cancel() {
     var previous = pending;
     pending = null;
     if (previous == null) return;
@@ -242,7 +242,7 @@ final class MaterialPanel extends StudioPanel {
     stateChanged.run();
   }
 
-  void retry() {
+  public void retry() {
     if (canRetry()) count();
   }
 
@@ -256,7 +256,7 @@ final class MaterialPanel extends StudioPanel {
         .setAccessibleName(id == null ? null : label + " counting materials");
   }
 
-  void clear() {
+  public void clear() {
     needsSelection = true;
     selectedCells = null;
     countAction(null, "");
@@ -269,7 +269,7 @@ final class MaterialPanel extends StudioPanel {
     stateChanged.run();
   }
 
-  void focusContent() {
+  public void focusContent() {
     if (!needsSelection) text.requestFocusInWindow();
   }
 

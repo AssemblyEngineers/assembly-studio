@@ -59,6 +59,7 @@ import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -164,7 +165,7 @@ class CellEditorWorkspaceTest {
     }
     assertTrue(view.unavailableReason("inspector.redraw").contains("Open a local site"));
     assertTrue(view.unavailableReason("handles.right").contains("Open a local site"));
-    assertNull(inspector.recoveryDetails());
+    assertNull(InspectorTestHooks.recoveryDetails(inspector));
     checkRecordedGrip(view);
     assertEquals(source, view.editorPanel().currentText());
   }
@@ -582,7 +583,7 @@ class CellEditorWorkspaceTest {
     await(
         "second element selected",
         () ->
-            "second".equals(surface.view().elementInspector().shownElement())
+            "second".equals(InspectorTestHooks.shownElement(surface.view().elementInspector()))
                 && surface.view().unavailableReason(CHOOSE) == null);
     edt(() -> {
       assertNull(surface.picker().get());
@@ -783,7 +784,7 @@ class CellEditorWorkspaceTest {
       await(
           element + " block setting",
           () ->
-              element.equals(view.elementInspector().shownElement())
+              element.equals(InspectorTestHooks.shownElement(view.elementInspector()))
                   && view.unavailableReason(CHOOSE) == null);
     }
 

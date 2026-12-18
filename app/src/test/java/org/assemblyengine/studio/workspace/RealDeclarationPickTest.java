@@ -46,6 +46,8 @@ import org.assemblyengine.studio.view3d.DesignLayer;
 import org.assemblyengine.studio.view3d.SliceSource;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -81,7 +83,7 @@ class RealDeclarationPickTest {
         assertEquals(start - POSTS_SOURCE.indexOf('\n'), editor.caretColumn());
         assertEquals(start, editor.selectedEditor().area().getCaretPosition());
         assertEquals("east_post", view.previewSlice().selected());
-        assertEquals("east_post", view.elementInspector().shownElement());
+        assertEquals("east_post", InspectorTestHooks.shownElement(view.elementInspector()));
       });
       awaitMembers(view, "east_post");
     } finally {
@@ -104,7 +106,7 @@ class RealDeclarationPickTest {
       SwingUtilities.invokeAndWait(() -> {
         assertSelected(view, "ne", 11);
         assertEquals(1, view.editorPanel().caretColumn());
-        assertEquals(PREFIX + "ne", view.elementInspector().shownElement());
+        assertEquals(PREFIX + "ne", InspectorTestHooks.shownElement(view.elementInspector()));
       });
       awaitMembers(view, PREFIX + "ne");
     } finally {
@@ -151,7 +153,7 @@ class RealDeclarationPickTest {
     click(pane, pixel);
     assertTrue(editor.opening(), "the picked declaration needs a source read");
     assertEquals("east_post", view.previewSlice().selected());
-    assertEquals("east_post", view.elementInspector().shownElement());
+    assertEquals("east_post", InspectorTestHooks.shownElement(view.elementInspector()));
   }
 
   @Test
@@ -172,12 +174,21 @@ class RealDeclarationPickTest {
           30);
       var inspector = edt(() -> WorkspaceTestSupport.component(view, ElementInspector.class));
       SwingUtilities.invokeAndWait(() -> view.reveal(PREFIX + "nw"));
-      awaitState(() -> (PREFIX + "nw").equals(inspector.shownElement()), "the first leg", 30);
+      awaitState(
+          () -> (PREFIX + "nw").equals(InspectorTestHooks.shownElement(inspector)),
+          "the first leg",
+          30);
       awaitState(pane::hasSceneDeclarationsToPick, "current declaration addresses", 30);
       SwingUtilities.invokeAndWait(() -> pickFrontLeg(view, pane));
-      awaitState(() -> (PREFIX + "se").equals(inspector.shownElement()), "the picked leg", 30);
+      awaitState(
+          () -> (PREFIX + "se").equals(InspectorTestHooks.shownElement(inspector)),
+          "the picked leg",
+          30);
       SwingUtilities.invokeAndWait(() -> pickInSlices(view, pane));
-      awaitState(() -> (PREFIX + "ne").equals(inspector.shownElement()), "the side's leg", 30);
+      awaitState(
+          () -> (PREFIX + "ne").equals(InspectorTestHooks.shownElement(inspector)),
+          "the side's leg",
+          30);
       SwingUtilities.invokeAndWait(() -> pickAtTargetAndKeepWorldFreeOutlinesPickable(view, pane));
       checkRetainedDeclarations(view, pane, session);
       assertNull(session.context().orElseThrow().snapshot());

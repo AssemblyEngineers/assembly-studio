@@ -49,6 +49,7 @@ import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -154,7 +155,7 @@ class SolveOwnershipLiveTest {
         var popup = openPublishedUndo(view);
         var stale = enabledGradeUndo(popup);
         view.reveal("berm");
-        assertEquals("berm", view.elementInspector().shownElement());
+        assertEquals("berm", InspectorTestHooks.shownElement(view.elementInspector()));
         assertExpired(popup, stale, runs);
       });
       openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
@@ -508,7 +509,7 @@ class SolveOwnershipLiveTest {
       earthworks.publishSolveStatus(Optional.of(report("berm", "solve")));
       other.publishSolveStatus(Optional.of(report("grade", "greet")));
       other.refreshActionAvailability();
-      assertEquals("grade", view.elementInspector().shownElement());
+      assertEquals("grade", InspectorTestHooks.shownElement(view.elementInspector()));
       assertEquals("Solve grade", solve(view).getText());
       assertEquals(
           "Needs solve. The extension doesn’t offer Solve in Studio for grade.",
@@ -578,7 +579,9 @@ class SolveOwnershipLiveTest {
         WAIT,
         () -> "Design check did not settle: " + engine.diagnostics());
     awaitState(
-        () -> selected.equals(view.elementInspector().shownElement()) && showsError(view) == broken,
+        () ->
+            selected.equals(InspectorTestHooks.shownElement(view.elementInspector()))
+                && showsError(view) == broken,
         "selection and findings for " + selected,
         20);
   }

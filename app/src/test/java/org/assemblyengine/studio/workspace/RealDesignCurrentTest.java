@@ -27,6 +27,7 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.engine.ServerStatus;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.fife.ui.rsyntaxtextarea.RSyntaxDocument;
 import org.junit.jupiter.api.Test;
@@ -203,14 +204,14 @@ class RealDesignCurrentTest {
     } catch (AssertionError failure) {
       throw new AssertionError(onEdt(() -> solveRecoveryState(view, engine)), failure);
     }
-    assertEquals("grade", onEdt(() -> view.elementInspector().shownElement()));
+    assertEquals("grade", onEdt(() -> InspectorTestHooks.shownElement(view.elementInspector())));
   }
 
   private static String solveRecoveryState(WorkspaceView view, LanguageServerSession engine) {
     var solve = "extension.earthworks.action.solve";
     boolean registered = view.siteActions().has(solve);
     return "Plan recovery for grade: selected="
-        + view.elementInspector().shownElement()
+        + InspectorTestHooks.shownElement(view.elementInspector())
         + ", engine="
         + engine.state()
         + ", connection="

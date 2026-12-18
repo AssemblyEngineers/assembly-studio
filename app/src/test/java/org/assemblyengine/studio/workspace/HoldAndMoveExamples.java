@@ -11,6 +11,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.workspace.editor.BlockMove;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Puts a window, or an Inspector on its own, into the held and partial-move states the screenshots
@@ -41,7 +42,7 @@ public final class HoldAndMoveExamples {
     var selection = new ElementSelection();
     var inspector =
         new ElementInspector(
-            language(elements), new SchematicView(), selection, null, null, id -> {});
+            language(elements), new SchematicView(), selection, null, null, id -> {}, true);
     selection.select("grade", Path.of("grade.ae"));
     inspector.hold();
     elements.clear();

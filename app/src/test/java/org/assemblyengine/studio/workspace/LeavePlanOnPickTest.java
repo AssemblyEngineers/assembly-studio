@@ -19,6 +19,7 @@ import org.assemblyengine.studio.shapes.DesignAddress;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.ToolSession;
+import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

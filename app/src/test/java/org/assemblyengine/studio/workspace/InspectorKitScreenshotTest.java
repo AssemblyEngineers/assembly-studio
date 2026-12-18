@@ -40,6 +40,8 @@ import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.kit.DescribedMenu;
 import org.assemblyengine.studio.ui.kit.ReferenceList;
 import org.assemblyengine.studio.ui.kit.SegmentedChoice;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
+import org.assemblyengine.studio.workspace.inspector.ElementInspectorTest;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 

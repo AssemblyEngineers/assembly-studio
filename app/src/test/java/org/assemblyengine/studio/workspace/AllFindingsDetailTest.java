@@ -29,6 +29,9 @@ import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.inspector.DesignMessage;
+import org.assemblyengine.studio.workspace.inspector.DesignMessagePanel;
+import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.junit.jupiter.api.Test;
 
 class AllFindingsDetailTest {

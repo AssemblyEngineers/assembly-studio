@@ -46,6 +46,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 
 class ToolDiscoveryTest {
@@ -808,7 +809,7 @@ class ToolDiscoveryTest {
               recordedMembers.presentation(),
               recordedMembers.groups());
       panel.select(
-          new ElementInspector.MemberSelection(
+          InspectorTestHooks.memberSelection(
               new WorkspaceClient.ElementTarget("piece.ae", new WorkspaceEdit.Position(0, 0)),
               current,
               false));

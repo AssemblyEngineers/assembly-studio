@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.inspector;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -12,7 +12,7 @@ import org.assemblyengine.studio.serve.WorkspaceEdit.Range;
 
 /// Resolves findings and selections against one list of declarations. A refresh shares the file
 /// lookup across its findings and outcomes, and discards it when it finishes.
-final class DeclarationAttribution {
+public final class DeclarationAttribution {
   private final List<Element> elements;
   private Map<String, List<Element>> byFile;
 
@@ -25,7 +25,7 @@ final class DeclarationAttribution {
   }
 
   /// A selection identifies a declaration only when its name and optional file are unique.
-  static Element selectedDeclaration(List<Element> elements, String name, Path file) {
+  public static Element selectedDeclaration(List<Element> elements, String name, Path file) {
     if (name == null) return null;
     var path = file == null ? null : SitePath.slashed(file);
     Element selected = null;
@@ -53,7 +53,7 @@ final class DeclarationAttribution {
   }
 
   /// A single finding can be resolved without preparing a file lookup.
-  static Element declarationFor(List<Element> elements, Diagnostic diagnostic) {
+  public static Element declarationFor(List<Element> elements, Diagnostic diagnostic) {
     if (diagnostic == null) return null;
     var name = anchorName(diagnostic);
     if (!diagnostic.positioned() && name == null) return null;
@@ -108,7 +108,7 @@ final class DeclarationAttribution {
   }
 
   /// A checked range starts inside the declaration and may end at its exclusive boundary.
-  static boolean containsRange(Element element, Range range) {
+  public static boolean containsRange(Element element, Range range) {
     var start = range.start();
     var end = range.end();
     return containsRange(element, start.line(), start.character(), end.line(), end.character());

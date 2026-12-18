@@ -23,6 +23,7 @@ import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
 import org.assemblyengine.studio.workspace.editor.EditorComparison;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.RetainedDeclaration;
+import org.assemblyengine.studio.workspace.inspector.DeclarationAttribution;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 

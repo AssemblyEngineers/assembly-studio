@@ -63,6 +63,8 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.kit.ValueSource;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.editor.SourceChangeMarks;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -140,7 +142,7 @@ class LiveSelectionTest {
     var window = new Focus();
     SwingUtilities.invokeAndWait(() -> {
       KeyboardFocusManager.setCurrentKeyboardFocusManager(window);
-      view.elementInspector().focusRequest(window::grant);
+      InspectorTestHooks.focusRequest(view.elementInspector(), window::grant);
     });
     edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
     WorkspaceTestSupport.awaitLoaded(view);

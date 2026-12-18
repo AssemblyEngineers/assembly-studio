@@ -217,7 +217,7 @@ public final class ExtensionUiFixture {
     return null;
   }
 
-  static <T> T edt(Callable<T> call) throws Exception {
+  public static <T> T edt(Callable<T> call) throws Exception {
     var task = new FutureTask<>(call);
     SwingUtilities.invokeAndWait(task);
     return task.get();

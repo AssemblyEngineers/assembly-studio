@@ -22,6 +22,7 @@ import org.assemblyengine.studio.shapes.LevelValidation;
 import org.assemblyengine.studio.shapes.MemberNames;
 import org.assemblyengine.studio.shapes.ShapeDrawing;
 import org.assemblyengine.studio.tools.ToolSession;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 
 /// Keeps a draft local to the view until its single whole-member print is confirmed.
 final class HostShapeDrawing implements ShapeDrawing {

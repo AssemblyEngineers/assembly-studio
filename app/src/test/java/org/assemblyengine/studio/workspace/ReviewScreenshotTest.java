@@ -50,7 +50,7 @@ public class ReviewScreenshotTest {
   }
 
   /// @param afterLayout runs once the screen has its first layout, for what needs a size to act on
-  static void shoot(
+  public static void shoot(
       String name, Theme theme, Component screen, Dimension size, Runnable afterLayout)
       throws Exception {
     var frame = new AtomicReference<BufferedImage>();

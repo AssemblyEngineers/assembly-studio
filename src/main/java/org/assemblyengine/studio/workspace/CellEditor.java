@@ -46,6 +46,7 @@ import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.ui.QuickPicker.Choice;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.BlockSwatches;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 
 final class CellEditor implements MemberForm.CellControls {
   private static final String CHOOSE = "studio.choose-block";

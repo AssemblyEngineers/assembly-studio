@@ -42,6 +42,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -415,7 +416,7 @@ class RealToolDiscoveryTest {
       assertFalse(members.retained().stale());
       SwingUtilities.invokeAndWait(() ->
           panel.select(
-              new ElementInspector.MemberSelection(
+              InspectorTestHooks.memberSelection(
                   new WorkspaceClient.ElementTarget("piece.ae", position), members, false)));
     }
 

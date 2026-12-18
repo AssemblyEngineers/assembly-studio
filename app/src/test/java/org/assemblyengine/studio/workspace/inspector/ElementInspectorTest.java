@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.inspector;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -82,6 +82,8 @@ import org.assemblyengine.studio.view3d.HandleLayer;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.ExtensionUiFixture;
+import org.assemblyengine.studio.workspace.ReviewScreenshotTest;
 import org.assemblyengine.studio.workspace.run.JobReport;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.junit.jupiter.api.Test;

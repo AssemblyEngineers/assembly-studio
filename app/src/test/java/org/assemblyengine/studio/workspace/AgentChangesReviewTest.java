@@ -55,6 +55,7 @@ import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.workspace.dock.PaneLayout;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -857,7 +858,7 @@ class AgentChangesReviewTest {
       shapes.rebuild(reply("gate", areas(), height(64)));
       shapes.hover(setting, this);
       assertNull(view.elementInspector().currentAddress());
-      assertTrue(view.elementInspector().selectMessageAddress(setting));
+      assertTrue(InspectorTestHooks.selectMessageAddress(view.elementInspector(), setting));
 
       // The message's setting still exists, so the model alone would leave it selected.
       shapes.rebuild(reply("gate", areas(area.get()), height(64)));

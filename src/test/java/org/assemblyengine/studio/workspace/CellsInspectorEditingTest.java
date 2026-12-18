@@ -46,6 +46,7 @@ import org.assemblyengine.studio.lsp.LanguageContext.Change;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -154,7 +155,7 @@ class CellsInspectorEditingTest {
                 new WorkspaceEditApplier.Refused(
                     "The design changed.", "The file version changed.", null));
         assertAdoptionUnset(surface);
-        assertNotNull(inspector.recoveryDetails());
+        assertNotNull(InspectorTestHooks.recoveryDetails(inspector));
         surface.view().run("inspector.recover-setting");
         assertAdoptionUnset(surface);
         inspector.onNamedEdit(surface.view().editorPanel()::applyPrintedEdit);

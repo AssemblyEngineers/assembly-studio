@@ -48,6 +48,7 @@ import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -283,7 +284,8 @@ class TypedHandlesIntegrationTest {
               selection,
               new WorkspaceClient(channel, recording::supportsPrint),
               this::applyPrint,
-              id -> {});
+              id -> {},
+              true);
       var handles = new HandleLayer(pane, shapes, path -> text.get(), inspector::commit);
       inspector.onMembers(selected -> {
         if (selected == null) handles.show(null, null, true);

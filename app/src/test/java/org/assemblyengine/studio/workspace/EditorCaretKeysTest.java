@@ -23,6 +23,8 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.inspector.DesignMessage;
+import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rtextarea.RTextAreaBase;
 import org.junit.jupiter.api.Test;

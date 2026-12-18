@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.inspector;
 
 import java.math.BigDecimal;
 import javax.swing.JTextField;
@@ -9,16 +9,16 @@ import org.assemblyengine.studio.ui.Prose;
 /// Reads and writes the exact coordinates a person types for a tool point. Blocks are written with
 /// up to three decimals and held as thousandths, so a value that would lose precision is refused
 /// instead of rounded.
-final class ExactCoordinates {
+public final class ExactCoordinates {
   private ExactCoordinates() {}
 
-  static Prose refusal() {
+  public static Prose refusal() {
     var refusal = Prose.small("", "danger-text");
     refusal.setVisible(false);
     return refusal;
   }
 
-  static Point read(DialogScaffold dialog, JTextField field, Prose refusal) {
+  public static Point read(DialogScaffold dialog, JTextField field, Prose refusal) {
     try {
       var point = parse(field.getText());
       if (refusal.isVisible()) {
@@ -52,7 +52,7 @@ final class ExactCoordinates {
     }
   }
 
-  static String text(Point point) {
+  public static String text(Point point) {
     return BigDecimal.valueOf(point.x(), 3).toPlainString()
         + ", "
         + BigDecimal.valueOf(point.y(), 3).toPlainString()

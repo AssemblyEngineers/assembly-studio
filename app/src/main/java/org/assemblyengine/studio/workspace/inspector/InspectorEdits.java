@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.inspector;
 
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -15,8 +15,8 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.serve.WorkspaceClient.PrintResult;
 import org.assemblyengine.studio.ui.EditSaveProgress;
-import org.assemblyengine.studio.workspace.ElementInspector.EditSource;
-import org.assemblyengine.studio.workspace.ElementInspector.NamedEdit;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector.EditSource;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector.NamedEdit;
 import org.assemblyengine.studio.workspace.site.SaveClock;
 
 /// Owns the Inspector's one save on the event thread, from printing through editor completion. The

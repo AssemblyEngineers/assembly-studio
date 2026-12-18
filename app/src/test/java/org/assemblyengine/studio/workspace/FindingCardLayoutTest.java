@@ -20,6 +20,8 @@ import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.inspector.DesignMessage;
+import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.junit.jupiter.api.Test;
 
 /// The finding card under a source line shows its whole button row at every editor width.

@@ -5,7 +5,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.workspace.site.SaveClock;
 
 /// Save feedback time that moves only when the test moves it.
-final class ManualSaveClock implements SaveClock {
+public final class ManualSaveClock implements SaveClock {
   private long now;
   private Runnable ring;
   private long due = Long.MAX_VALUE;
@@ -32,7 +32,7 @@ final class ManualSaveClock implements SaveClock {
   }
 
   /// Moves time on by `step` on the event thread, ringing the alarm each time it falls due.
-  void advance(Duration step) throws Exception {
+  public void advance(Duration step) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       long target = now + step.toNanos();
       while (due <= target) {

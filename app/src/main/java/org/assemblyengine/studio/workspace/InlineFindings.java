@@ -10,6 +10,9 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.inspector.DesignMessage;
+import org.assemblyengine.studio.workspace.inspector.DesignMessages;
+import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 
 /// The finding card open in the source editor, and the finding marks beside its lines.
 ///

@@ -27,6 +27,8 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
@@ -75,9 +77,9 @@ class InspectorSelectionTest {
         site(),
         view -> {
           var inspector = inspector(view);
-          assertEquals("east_approach", inspector.shownElement());
+          assertEquals("east_approach", InspectorTestHooks.shownElement(inspector));
           view.reveal("old_shed");
-          assertEquals("old_shed", inspector.shownElement());
+          assertEquals("old_shed", InspectorTestHooks.shownElement(inspector));
         });
   }
 
@@ -88,10 +90,10 @@ class InspectorSelectionTest {
         view -> {
           var inspector = inspector(view);
           view.previewSlice().choose("platform_deck");
-          assertEquals("platform_deck", inspector.shownElement());
+          assertEquals("platform_deck", InspectorTestHooks.shownElement(inspector));
           assertEquals("plots/east.ae:2", view.caretPlace());
           view.previewSlice().choose(null);
-          assertNull(inspector.shownElement());
+          assertNull(InspectorTestHooks.shownElement(inspector));
         });
   }
 
@@ -104,7 +106,7 @@ class InspectorSelectionTest {
           var target = SiteTreeTest.path(tree, "element:old_shed");
           tree.setSelectionPath(target);
           assertEquals("plots/yard.ae:2", view.caretPlace());
-          assertEquals("old_shed", inspector(view).shownElement());
+          assertEquals("old_shed", InspectorTestHooks.shownElement(inspector(view)));
           assertEquals("old_shed", view.previewSlice().selected());
           assertEquals(target, tree.getSelectionPath());
 
@@ -161,7 +163,7 @@ class InspectorSelectionTest {
         assertEquals(List.of(target), selections);
         assertEquals(target, tree.getSelectionPath());
         assertEquals("plots/yard.ae:7", view.caretPlace());
-        assertEquals("fence_rent_line", inspector(view).shownElement());
+        assertEquals("fence_rent_line", InspectorTestHooks.shownElement(inspector(view)));
         assertEquals("fence_rent_line", view.previewSlice().selected());
       });
     } finally {
@@ -206,7 +208,7 @@ class InspectorSelectionTest {
           for (var mode : List.of(ViewMode.RENDER, ViewMode.PROFILE)) {
             view.view3dPane().setMode(mode);
             tree.setSelectionPath(SiteTreeTest.path(tree, "element:old_shed"));
-            assertEquals("old_shed", inspector(view).shownElement());
+            assertEquals("old_shed", InspectorTestHooks.shownElement(inspector(view)));
             assertEquals(mode, view.view3dPane().mode());
 
             var deck =
@@ -215,7 +217,7 @@ class InspectorSelectionTest {
                     .findFirst()
                     .orElseThrow();
             view.goToElement(deck);
-            assertEquals("platform_deck", inspector(view).shownElement());
+            assertEquals("platform_deck", InspectorTestHooks.shownElement(inspector(view)));
             assertEquals(ViewMode.SCENE, view.view3dPane().mode());
           }
         });
@@ -317,11 +319,11 @@ class InspectorSelectionTest {
               PreviewTestHooks.complete(snapshot.elements(), cells),
               Overlaps.of(cells, List.of("old_shed")));
           var caret = view.caretPlace();
-          assertEquals("east_approach", inspector.shownElement());
+          assertEquals("east_approach", InspectorTestHooks.shownElement(inspector));
 
           view.showConflict("old_shed");
 
-          assertEquals("old_shed", inspector.shownElement());
+          assertEquals("old_shed", InspectorTestHooks.shownElement(inspector));
           assertEquals("old_shed", view.previewSlice().selected());
           // Opening a conflict shows it; it does not move the caret.
           assertEquals(caret, view.caretPlace());

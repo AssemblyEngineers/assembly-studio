@@ -55,6 +55,7 @@ import org.assemblyengine.studio.ui.WrapRow;
 import org.assemblyengine.studio.workspace.ProposedFileCheck.Standing;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Finish;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Presentation;
+import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 
 /// File choices and their status stay together. The editor owns the selected file's diff.
 final class ProposalFiles extends StudioPanel {

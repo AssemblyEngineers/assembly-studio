@@ -46,6 +46,7 @@ import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.PlanEvidence;
 import org.assemblyengine.studio.workspace.command.PlanHistory;
+import org.assemblyengine.studio.workspace.inspector.MaterialPanel;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 
 /// Saved plans and their receipts share one selection list and distinct detail views.

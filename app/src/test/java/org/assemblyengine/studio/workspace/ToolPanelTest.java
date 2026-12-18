@@ -51,6 +51,7 @@ import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -71,13 +72,16 @@ class ToolPanelTest {
 
   @Test
   void coordinateEntryPreservesThousandthsAndRejectsLossyValues() {
-    assertEquals(new Point(-1500, 0, 4250), ExactCoordinates.parse("-1.5, 0, 4.250"));
-    assertEquals(new Point(1000, 2000, 3000), ExactCoordinates.parse("1 2 3"));
-    assertThrows(IllegalArgumentException.class, () -> ExactCoordinates.parse("1, 2"));
-    assertThrows(IllegalArgumentException.class, () -> ExactCoordinates.parse("1.0001, 2, 3"));
-    assertThrows(IllegalArgumentException.class, () -> ExactCoordinates.parse("NaN, 2, 3"));
+    assertEquals(new Point(-1500, 0, 4250), InspectorTestHooks.parseCoordinates("-1.5, 0, 4.250"));
+    assertEquals(new Point(1000, 2000, 3000), InspectorTestHooks.parseCoordinates("1 2 3"));
+    assertThrows(IllegalArgumentException.class, () -> InspectorTestHooks.parseCoordinates("1, 2"));
     assertThrows(
-        IllegalArgumentException.class, () -> ExactCoordinates.parse("9223372036854775807, 2, 3"));
+        IllegalArgumentException.class, () -> InspectorTestHooks.parseCoordinates("1.0001, 2, 3"));
+    assertThrows(
+        IllegalArgumentException.class, () -> InspectorTestHooks.parseCoordinates("NaN, 2, 3"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> InspectorTestHooks.parseCoordinates("9223372036854775807, 2, 3"));
   }
 
   @ParameterizedTest
@@ -421,7 +425,7 @@ class ToolPanelTest {
     var start = startAction(ui);
     assertTrue(actions.actions().stream().noneMatch(a -> a.id().startsWith("tools.solve.")));
     assertNotNull(actions.unavailableReason(start));
-    panel.select(new ElementInspector.MemberSelection(PIECE, members, false));
+    panel.select(InspectorTestHooks.memberSelection(PIECE, members, false));
     assertNull(actions.unavailableReason(start));
     assertFalse(panel.ownsActiveTool("fixture.test", "reshape"));
     var job = new AtomicBoolean(true);
@@ -450,12 +454,12 @@ class ToolPanelTest {
     panel.run("tools.cancel-job");
     assertTrue(cancelled.get());
     job.set(false);
-    panel.select(new ElementInspector.MemberSelection(PIECE, members, true));
+    panel.select(InspectorTestHooks.memberSelection(PIECE, members, true));
     assertFalse(actions.unavailableReason(start).contains("locked library"));
     var library = new WorkspaceClient.ElementTarget(".ae/libraries/piece.ae", PIECE.start());
-    panel.select(new ElementInspector.MemberSelection(library, members, true));
+    panel.select(InspectorTestHooks.memberSelection(library, members, true));
     assertTrue(actions.unavailableReason(start).contains("locked library"));
-    panel.select(new ElementInspector.MemberSelection(PIECE, members, false));
+    panel.select(InspectorTestHooks.memberSelection(PIECE, members, false));
     panel.session().begin(tool, Target.of("piece.ae", PIECE.start()));
     assertTrue(panel.ownsActiveTool("fixture.test", "reshape"));
     assertFalse(panel.ownsActiveTool("another.component", "reshape"));
@@ -518,7 +522,7 @@ class ToolPanelTest {
             () -> new ToolPanelHarness(Theme.DARK, language.server, channel, path -> "original"))) {
       awaitState(() -> !ui.panel.loading(), "recorded tool catalog with findings");
       SwingUtilities.invokeAndWait(() -> {
-        ui.panel.select(new ElementInspector.MemberSelection(PIECE, members, false));
+        ui.panel.select(InspectorTestHooks.memberSelection(PIECE, members, false));
         assertNull(ui.actions.unavailableReason(startAction(ui)));
         language.setState(LanguageServer.State.RELOADING);
       });

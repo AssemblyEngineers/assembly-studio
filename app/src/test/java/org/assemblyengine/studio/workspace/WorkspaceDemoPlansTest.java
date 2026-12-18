@@ -44,6 +44,7 @@ import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.dock.DockArea;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -84,7 +85,7 @@ class WorkspaceDemoPlansTest {
       SwingUtilities.invokeAndWait(() -> {
         assertSame(
             pane, assertInstanceOf(JTabbedPane.class, pane.getParent()).getSelectedComponent());
-        var text = pane.material().text();
+        var text = InspectorTestHooks.text(pane.material());
         assertTrue(text.contains("not item requirements or current world state"));
         for (String count :
             new String[] {

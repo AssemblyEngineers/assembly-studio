@@ -9,6 +9,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
+import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.junit.jupiter.api.Test;
 
 class NewDesignFileFindingTest {

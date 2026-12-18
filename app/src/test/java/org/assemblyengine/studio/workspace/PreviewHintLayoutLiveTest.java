@@ -30,6 +30,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -173,7 +174,7 @@ class PreviewHintLayoutLiveTest {
     });
     awaitState(
         () ->
-            "berm".equals(view.elementInspector().shownElement())
+            "berm".equals(InspectorTestHooks.shownElement(view.elementInspector()))
                 && view.shapesForTest()
                     .currentShape()
                     .filter(shape -> POINTS.equals(shape.id()))

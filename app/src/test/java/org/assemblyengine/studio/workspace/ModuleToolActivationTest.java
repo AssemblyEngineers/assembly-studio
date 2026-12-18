@@ -22,6 +22,7 @@ import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 
 class ModuleToolActivationTest {
@@ -49,7 +50,7 @@ class ModuleToolActivationTest {
     try (var ui = onEdt(() -> new ToolPanelHarness(worker))) {
       awaitState(() -> !ui.panel.loading(), "module worker catalog");
       SwingUtilities.invokeAndWait(() -> {
-        ui.panel.select(new ElementInspector.MemberSelection(PIECE, members, false));
+        ui.panel.select(InspectorTestHooks.memberSelection(PIECE, members, false));
         var first = register(ui.panel, "fixture.test", "Reshape from module", ACTIVATE);
         var other = register(ui.panel, "fixture.other", "Reshape elsewhere", OTHER);
         first.requestActivation();
@@ -95,11 +96,11 @@ class ModuleToolActivationTest {
     assertEquals(
         "Create a design file to draw in.", registration.unavailableReason().orElseThrow());
     var library = new WorkspaceClient.ElementTarget(".ae/libraries/piece.ae", PIECE.start());
-    ui.panel.select(new ElementInspector.MemberSelection(library, members, true));
+    ui.panel.select(InspectorTestHooks.memberSelection(library, members, true));
     assertTrue(registration.unavailableReason().orElseThrow().contains("locked library"));
     registration.requestActivation();
     assertEquals(0, worker.count("ae/tool/begin"));
-    ui.panel.select(new ElementInspector.MemberSelection(PIECE, members, false));
+    ui.panel.select(InspectorTestHooks.memberSelection(PIECE, members, false));
     externalJob.set(true);
     assertTrue(registration.unavailableReason().orElseThrow().contains("solve"));
     registration.requestActivation();

@@ -5,6 +5,8 @@ import java.util.concurrent.CompletableFuture;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.editor.DesignHistory;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.inspector.DesignMessages;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 
 /// Runs Undo and Redo of the site's last design edit, and says what happened.

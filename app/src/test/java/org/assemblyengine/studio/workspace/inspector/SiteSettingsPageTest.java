@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.inspector;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;

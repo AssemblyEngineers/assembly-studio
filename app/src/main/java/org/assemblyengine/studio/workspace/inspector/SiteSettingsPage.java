@@ -1,20 +1,20 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.inspector;
 
-import static org.assemblyengine.studio.workspace.ElementInspector.OPEN_BLOCKING_FINDING;
-import static org.assemblyengine.studio.workspace.ElementInspector.OPEN_SETTINGS_FILE;
-import static org.assemblyengine.studio.workspace.ElementInspector.blockingFinding;
-import static org.assemblyengine.studio.workspace.ElementInspector.detailsOf;
-import static org.assemblyengine.studio.workspace.ElementInspector.findForm;
-import static org.assemblyengine.studio.workspace.ElementInspector.loadProblem;
-import static org.assemblyengine.studio.workspace.ElementInspector.locked;
-import static org.assemblyengine.studio.workspace.ElementInspector.lockedReason;
-import static org.assemblyengine.studio.workspace.ElementInspector.matchingAction;
-import static org.assemblyengine.studio.workspace.ElementInspector.outdated;
-import static org.assemblyengine.studio.workspace.ElementInspector.printMember;
-import static org.assemblyengine.studio.workspace.ElementInspector.readOnlyReason;
-import static org.assemblyengine.studio.workspace.ElementInspector.recoveryButton;
-import static org.assemblyengine.studio.workspace.ElementInspector.referenceDetails;
-import static org.assemblyengine.studio.workspace.ElementInspector.replace;
+import static org.assemblyengine.studio.workspace.inspector.ElementInspector.OPEN_BLOCKING_FINDING;
+import static org.assemblyengine.studio.workspace.inspector.ElementInspector.OPEN_SETTINGS_FILE;
+import static org.assemblyengine.studio.workspace.inspector.ElementInspector.blockingFinding;
+import static org.assemblyengine.studio.workspace.inspector.ElementInspector.detailsOf;
+import static org.assemblyengine.studio.workspace.inspector.ElementInspector.findForm;
+import static org.assemblyengine.studio.workspace.inspector.ElementInspector.loadProblem;
+import static org.assemblyengine.studio.workspace.inspector.ElementInspector.locked;
+import static org.assemblyengine.studio.workspace.inspector.ElementInspector.lockedReason;
+import static org.assemblyengine.studio.workspace.inspector.ElementInspector.matchingAction;
+import static org.assemblyengine.studio.workspace.inspector.ElementInspector.outdated;
+import static org.assemblyengine.studio.workspace.inspector.ElementInspector.printMember;
+import static org.assemblyengine.studio.workspace.inspector.ElementInspector.readOnlyReason;
+import static org.assemblyengine.studio.workspace.inspector.ElementInspector.recoveryButton;
+import static org.assemblyengine.studio.workspace.inspector.ElementInspector.referenceDetails;
+import static org.assemblyengine.studio.workspace.inspector.ElementInspector.replace;
 
 import java.awt.BorderLayout;
 import java.awt.KeyboardFocusManager;
@@ -57,10 +57,10 @@ import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
-import org.assemblyengine.studio.workspace.ElementInspector.EditNotice;
-import org.assemblyengine.studio.workspace.ElementInspector.EditSource;
-import org.assemblyengine.studio.workspace.ElementInspector.ReadState;
-import org.assemblyengine.studio.workspace.ElementInspector.RecoveryNavigation;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector.EditNotice;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector.EditSource;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector.ReadState;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector.RecoveryNavigation;
 
 /// Owns the site's settings reply and its optional Swing presentation on the event thread.
 /// Extensions can read the accepted reply before any settings controls have been built.

@@ -37,6 +37,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -128,7 +129,7 @@ class RealToolRollbackTest {
     return onEdt(() -> {
       ui.view.setSize(800, 520);
       ui.view.moveTo(new Camera(4, 3, 6, Math.toRadians(145), Math.toRadians(30), 22));
-      ui.panel.select(new ElementInspector.MemberSelection(PIECE, members, false));
+      ui.panel.select(InspectorTestHooks.memberSelection(PIECE, members, false));
       return ui.actions.actions().stream()
           .filter(action -> action.name().equals("Reshape"))
           .findFirst()

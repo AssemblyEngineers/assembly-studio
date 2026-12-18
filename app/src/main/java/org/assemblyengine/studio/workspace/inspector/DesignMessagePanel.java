@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.inspector;
 
 import java.awt.BorderLayout;
 import java.awt.Dimension;
@@ -20,8 +20,8 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
 
 /// The same compact message can sit in the Inspector, the preview notice or the source card.
-final class DesignMessagePanel extends StudioPanel {
-  static final String DETAILS = "design.message-details";
+public final class DesignMessagePanel extends StudioPanel {
+  public static final String DETAILS = "design.message-details";
   private final Prose title;
   private final JTextArea raw;
   private final JComponent rawDetails;
@@ -35,7 +35,7 @@ final class DesignMessagePanel extends StudioPanel {
   private final int gap = StudioTheme.px("space-6");
   private int widthHint;
 
-  DesignMessagePanel(DesignMessage message) {
+  public DesignMessagePanel(DesignMessage message) {
     super(new BorderLayout(0, StudioTheme.px("space-4")));
     setName("designMessage");
     setOpaque(false);
@@ -146,7 +146,7 @@ final class DesignMessagePanel extends StudioPanel {
   }
 
   /// An inline finding stays open across checks. Keep its button and keyboard focus in place.
-  void refreshMove(DesignMessage.Action action) {
+  public void refreshMove(DesignMessage.Action action) {
     if (primaryAction != null
         && DesignMessages.MOVE_BLOCK.equals(primaryAction.id())
         && action != null
@@ -180,7 +180,7 @@ final class DesignMessagePanel extends StudioPanel {
   }
 
   /// Binds the host's focus handling to the actions this message creates.
-  void addActionFocusListener(FocusListener listener) {
+  public void addActionFocusListener(FocusListener listener) {
     details.addFocusListener(listener);
     copy.addFocusListener(listener);
     if (primary != null) primary.addFocusListener(listener);
@@ -192,13 +192,13 @@ final class DesignMessagePanel extends StudioPanel {
   /// a height measured for that width is too short once the text wraps in a narrower one.
   ///
   /// @param width the width in pixels, or 0 to measure from the containers above
-  void widthHint(int width) {
+  public void widthHint(int width) {
     widthHint = width;
   }
 
   /// Supplies the column width before the scroll pane asks for the height of wrapped output.
   /// Returns whether the host's cached preferred height needs to be measured again.
-  boolean fitScrollWidth(int width) {
+  public boolean fitScrollWidth(int width) {
     if (widthHint == width) return false;
     widthHint(width);
     // Swing uses the text area's width for wrapping only after it has a positive height.
@@ -221,11 +221,11 @@ final class DesignMessagePanel extends StudioPanel {
   }
 
   /// A source finding sends its first Tab to the repair, or to Details for a state message.
-  void focusFirstAction() {
+  public void focusFirstAction() {
     (primary == null || !Buttons.acts(primary) ? details : primary).requestFocusInWindow();
   }
 
-  void toggleDetails() {
+  public void toggleDetails() {
     if (details.isVisible()) showDetails(!details.isSelected());
   }
 

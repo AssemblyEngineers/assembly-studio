@@ -52,6 +52,8 @@ import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.command.PlanHistory;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.inspector.FindingCopy;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -662,7 +664,7 @@ class FindingSurfacesTest {
       surface.language.outcomes = List.of();
       surface.language.fire();
       surface.await(() ->
-          "sample".equals(surface.view.elementInspector().shownElement())
+          "sample".equals(InspectorTestHooks.shownElement(surface.view.elementInspector()))
               && stateNote(surface) == null);
       var name = assertInstanceOf(JLabel.class, named(surface.inspector(), "inspectorElementName"));
       assertEquals("sample", name.getText());
@@ -1030,7 +1032,7 @@ class FindingSurfacesTest {
 
     void select(String element) throws Exception {
       SwingUtilities.invokeAndWait(() -> view.reveal(element));
-      await(() -> element.equals(view.elementInspector().shownElement()));
+      await(() -> element.equals(InspectorTestHooks.shownElement(view.elementInspector())));
     }
 
     void await(BooleanSupplier condition) throws Exception {

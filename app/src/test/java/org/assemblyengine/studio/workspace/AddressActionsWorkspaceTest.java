@@ -13,6 +13,7 @@ import org.assemblyengine.studio.shapes.DesignAddress;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -53,7 +54,7 @@ class AddressActionsWorkspaceTest {
   @Test
   void aWaitingActionRunsOnceTheInspectorHasItsElement() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      assertEquals("east_approach", view.elementInspector().shownElement());
+      assertEquals("east_approach", InspectorTestHooks.shownElement(view.elementInspector()));
       view.runAt(new DesignAddress("platform_deck", BOX), COUNT);
       assertEquals(0, counted.get(), "The members are still loading");
     });
@@ -66,7 +67,8 @@ class AddressActionsWorkspaceTest {
     settle();
     SwingUtilities.invokeAndWait(() -> view.reveal("platform_deck"));
     settle();
-    assertEquals("platform_deck", onEdt(view.elementInspector()::shownElement));
+    assertEquals(
+        "platform_deck", onEdt(() -> InspectorTestHooks.shownElement(view.elementInspector())));
     assertEquals(1, counted.get());
   }
 
@@ -78,7 +80,7 @@ class AddressActionsWorkspaceTest {
       view.previewSlice().choose("old_shed");
     });
     settle();
-    assertEquals("old_shed", onEdt(view.elementInspector()::shownElement));
+    assertEquals("old_shed", onEdt(() -> InspectorTestHooks.shownElement(view.elementInspector())));
     assertEquals(0, counted.get(), "while on old_shed");
     SwingUtilities.invokeAndWait(() -> view.reveal("platform_deck"));
     settle();

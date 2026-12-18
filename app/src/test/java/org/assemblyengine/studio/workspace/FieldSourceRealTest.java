@@ -49,6 +49,7 @@ import org.assemblyengine.studio.ui.kit.NumberField;
 import org.assemblyengine.studio.ui.kit.ValueSource;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -134,7 +135,7 @@ class FieldSourceRealTest {
           KeyboardFocusManager.setCurrentKeyboardFocusManager(window);
           var workspace =
               WorkspaceView.of(model).changeTheme(t -> {}).preferences(preferences).build();
-          workspace.elementInspector().focusRequest(window::grant);
+          InspectorTestHooks.focusRequest(workspace.elementInspector(), window::grant);
           workspace.toolsForTest().focusRequest(window::grant);
           return workspace;
         });

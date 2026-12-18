@@ -51,6 +51,9 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.inspector.DesignMessagePanel;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -371,7 +374,7 @@ class UndoRealWorkspaceTest {
       SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
       var inspector = edt(view::elementInspector);
       var saving = new ManualSaveClock();
-      SwingUtilities.invokeAndWait(() -> inspector.useSaveClock(saving));
+      SwingUtilities.invokeAndWait(() -> InspectorTestHooks.useSaveClock(inspector, saving));
       var original =
           new OriginalDesign(Files.readString(opened.file()), edt(() -> source(view).getText()));
       var scenario = new DelayedEdits(opened, gate, theme, focus, saving);

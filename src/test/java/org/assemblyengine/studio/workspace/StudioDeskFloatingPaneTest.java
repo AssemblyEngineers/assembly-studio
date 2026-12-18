@@ -47,6 +47,7 @@ import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.dock.DockActions;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -225,7 +226,7 @@ class StudioDeskFloatingPaneTest {
     CellEditorWorkspaceTest.await(
         "the platform block in the Inspector",
         () ->
-            "platform_deck".equals(view.elementInspector().shownElement())
+            "platform_deck".equals(InspectorTestHooks.shownElement(view.elementInspector()))
                 && view.unavailableReason(browse) == null);
     // With Findings floated first, it starts closing before AWT can reach the Inspector's picker.
     var findings = CellEditorWorkspaceTest.onEdt(() -> floatPane("findings"));

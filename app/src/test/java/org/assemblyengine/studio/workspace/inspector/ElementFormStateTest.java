@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.inspector;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -20,11 +20,11 @@ import org.assemblyengine.studio.serve.WorkspaceClient.ElementRef;
 import org.assemblyengine.studio.serve.WorkspaceClient.Members;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Range;
-import org.assemblyengine.studio.workspace.ElementFormState.Binding;
-import org.assemblyengine.studio.workspace.ElementFormState.Declaration;
-import org.assemblyengine.studio.workspace.ElementFormState.FormChange;
-import org.assemblyengine.studio.workspace.ElementInspector.EditSource;
-import org.assemblyengine.studio.workspace.ElementInspector.MemberSelection;
+import org.assemblyengine.studio.workspace.inspector.ElementFormState.Binding;
+import org.assemblyengine.studio.workspace.inspector.ElementFormState.Declaration;
+import org.assemblyengine.studio.workspace.inspector.ElementFormState.FormChange;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector.EditSource;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector.MemberSelection;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;

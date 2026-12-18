@@ -50,6 +50,8 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.kit.NumberField;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -170,7 +172,7 @@ class EarthworksPadReachLiveTest {
                   .changeTheme(t -> {})
                   .preferences(fixture.preferences())
                   .build();
-          workspace.elementInspector().focusRequest(window::grant);
+          InspectorTestHooks.focusRequest(workspace.elementInspector(), window::grant);
           workspace.toolsForTest().focusRequest(window::grant);
           return workspace;
         });

@@ -65,6 +65,8 @@ import org.assemblyengine.studio.ui.kit.DescribedMenu;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.dock.DockingHost;
 import org.assemblyengine.studio.workspace.dock.WorkspaceFit;
+import org.assemblyengine.studio.workspace.inspector.FindingCopy;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -127,7 +129,9 @@ class NeedsSolveScreenshotTest {
           },
           () -> "The engine did not publish grade on startup: " + engine.diagnostics());
       SwingUtilities.invokeAndWait(() -> {
-        assertNull(view.elementInspector().shownElement(), "This must be the first selection.");
+        assertNull(
+            InspectorTestHooks.shownElement(view.elementInspector()),
+            "This must be the first selection.");
         view.dockHost().showPane(surface == SelectionSurface.SITE ? "site" : "inspector");
         view.view3dPane().setMode(ViewMode.PLAN);
         view.view3dPane().sliceView().setLayerY(-60);
@@ -175,7 +179,7 @@ class NeedsSolveScreenshotTest {
   private static boolean firstSelectionReady(WorkspaceView view) {
     var inspector = view.elementInspector();
     return "inspector".equals(view.dockHost().selectedTaskPane())
-        && "grade".equals(inspector.shownElement())
+        && "grade".equals(InspectorTestHooks.shownElement(inspector))
         && new ShapeId("areas", 0, "box").equals(inspector.currentAddress())
         && named(inspector, "earthworks-solve-state") instanceof JTextComponent state
         && state.isVisible()

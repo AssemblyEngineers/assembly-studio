@@ -47,6 +47,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.engine.ServerStatus;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -431,7 +432,10 @@ class WorkspaceDesignStatusLiveTest {
           60);
       layoutWorkspace();
       var refused = edt(() -> surfaces(view, engine));
-      assertEquals("grade", edt(() -> view.elementInspector().shownElement()), refused.toString());
+      assertEquals(
+          "grade",
+          edt(() -> InspectorTestHooks.shownElement(view.elementInspector())),
+          refused.toString());
       assertTrue(edt(() -> !view.shapesForTest().shapes().isEmpty()), refused.toString());
       assertTrue(refused.statusBar().contains("error"), refused.toString());
       assertFalse(refused.statusBar().contains("to solve"), refused.toString());
@@ -468,7 +472,10 @@ class WorkspaceDesignStatusLiveTest {
           60);
       layoutWorkspace();
       var mended = edt(() -> surfaces(view, engine));
-      assertEquals("grade", edt(() -> view.elementInspector().shownElement()), mended.toString());
+      assertEquals(
+          "grade",
+          edt(() -> InspectorTestHooks.shownElement(view.elementInspector())),
+          mended.toString());
       assertTrue(edt(() -> !view.shapesForTest().shapes().isEmpty()), mended.toString());
       assertTrue(
           edt(() ->

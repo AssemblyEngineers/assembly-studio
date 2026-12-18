@@ -71,6 +71,8 @@ import org.assemblyengine.studio.view3d.TileMesh;
 import org.assemblyengine.studio.view3d.VertexLayout;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -448,7 +450,8 @@ class HostShapeDrawingTest {
               selection,
               new WorkspaceClient(channel),
               this::applyPrint,
-              id -> inspector.runFormAction(id));
+              id -> inspector.runFormAction(id),
+              true);
       inspector.onMembers(this::publishMembers);
       drawing =
           new HostShapeDrawing(
@@ -538,8 +541,7 @@ class HostShapeDrawingTest {
       assertEquals(refusal, drawing.addReason("rows"));
       refusal = null;
       var selected = panel.selection();
-      panel.select(
-          new ElementInspector.MemberSelection(selected.target(), selected.members(), true));
+      panel.select(InspectorTestHooks.memberSelection(selected.target(), selected.members(), true));
       assertNotNull(drawing.pickReason(SECOND_ROW));
       panel.select(selected);
 
@@ -693,8 +695,8 @@ class HostShapeDrawingTest {
 
     private void removePathPoint() {
       assertTrue(
-          inspector.runAddressAction(
-              new ElementShapes.ShapeId("points", 1, null), "inspector.removeRow"));
+          InspectorTestHooks.runAddressAction(
+              inspector, new ElementShapes.ShapeId("points", 1, null), "inspector.removeRow"));
     }
 
     private void typePoint(Point point) {

@@ -21,7 +21,8 @@ import org.assemblyengine.studio.serve.Retained;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.shapes.ElementShapes;
-import org.assemblyengine.studio.workspace.ElementInspector.MemberSelection;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector.MemberSelection;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.junit.jupiter.api.Test;
 
@@ -101,7 +102,7 @@ class AnnotationLinksTest {
             Map.of(),
             Map.of(),
             List.of());
-    return new MemberSelection(
+    return InspectorTestHooks.memberSelection(
         new WorkspaceClient.ElementTarget(file, new Position(0, 0)), members, false);
   }
 

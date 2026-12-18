@@ -44,6 +44,8 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.kit.DescribedMenu;
 import org.assemblyengine.studio.ui.kit.NumberField;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -133,7 +135,7 @@ class RealInspectorRefreshTest {
         editor.setCaretPosition(caret);
       });
       awaitForm(view, inspector, new FormValues(dirt, "5×1×3", "804"));
-      assertEquals("crossing", edt(inspector::shownElement));
+      assertEquals("crossing", edt(() -> InspectorTestHooks.shownElement(inspector)));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }

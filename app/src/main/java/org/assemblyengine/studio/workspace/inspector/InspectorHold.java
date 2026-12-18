@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.inspector;
 
 import java.util.Objects;
 import org.assemblyengine.studio.workspace.site.ElementSelection;

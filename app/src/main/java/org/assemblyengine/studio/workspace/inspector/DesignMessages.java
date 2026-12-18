@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.inspector;
 
 import java.awt.KeyboardFocusManager;
 import java.nio.file.Path;
@@ -44,11 +44,11 @@ import org.assemblyengine.studio.workspace.run.JobReport;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Resolves current findings and solver stops to the same design addresses as the form and view.
-final class DesignMessages {
-  static final String GO_TO_SETTING = "finding.go-to-setting";
-  static final String GO_TO_SOURCE = "finding.go-to-source";
+public final class DesignMessages {
+  public static final String GO_TO_SETTING = "finding.go-to-setting";
+  public static final String GO_TO_SOURCE = "finding.go-to-source";
   static final String SHOW_STOP = "solve.show-in-view";
-  static final String MOVE_BLOCK = "finding.move-block";
+  public static final String MOVE_BLOCK = "finding.move-block";
   private static final String FETCH_WORLD = "server.fetch-world";
   private final ElementInspector inspector;
   private final Consumer<JComponent> viewport;
@@ -77,7 +77,7 @@ final class DesignMessages {
   private java.util.function.BooleanSupplier canFetch = () -> false;
   private Runnable fetch = () -> {};
 
-  DesignMessages(
+  public DesignMessages(
       ElementInspector inspector,
       Consumer<JComponent> viewport,
       LanguageServer lsp,
@@ -104,7 +104,7 @@ final class DesignMessages {
   /// @param world what became of the world after the site's world snapshot was fetched
   /// @param canFetch whether Fetch world… can open now
   /// @param fetch opens Fetch world…, which shows its command before it runs
-  void onSnapshotWorld(
+  public void onSnapshotWorld(
       java.util.function.Supplier<PlanHistory.World> world,
       java.util.function.BooleanSupplier canFetch,
       Runnable fetch) {
@@ -113,7 +113,7 @@ final class DesignMessages {
     this.fetch = Objects.requireNonNull(fetch);
   }
 
-  void onShowFinding(Consumer<Findings.Finding> callback) {
+  public void onShowFinding(Consumer<Findings.Finding> callback) {
     showFinding = callback;
   }
 
@@ -124,7 +124,7 @@ final class DesignMessages {
   ///   name, and moves the finding's block into it
   /// @param listed whether the site lists a design file, by its path relative to the site
   /// @param move moves the finding's block into a listed design file
-  void onNewDesignFile(
+  public void onNewDesignFile(
       BiConsumer<String, Diagnostic> create,
       Predicate<Path> listed,
       BiConsumer<Path, Diagnostic> move) {
@@ -149,7 +149,7 @@ final class DesignMessages {
   private record ElementFindings(Diagnostic error, Diagnostic warning) {}
 
   /// Keeps transient feedback ahead of findings for the current selection.
-  void refresh() {
+  public void refresh() {
     if (selectingAddress) return;
     clearExpiredFeedback();
     if (refusal != null) {
@@ -322,12 +322,12 @@ final class DesignMessages {
 
   /// Says in the preview and the Inspector why an out of order undo or redo changed nothing. It
   /// goes when the text, or the element the builder is on, changes.
-  void refuse(String text) {
+  public void refuse(String text) {
     refusal = new Refusal(text, Map.copyOf(lsp.fileVersions()), selection.current());
     refresh();
   }
 
-  void clearRefusal() {
+  public void clearRefusal() {
     if (refusal == null) return;
     refusal = null;
     refresh();
@@ -442,7 +442,7 @@ final class DesignMessages {
     }
   }
 
-  String title(Findings.Finding finding) {
+  public String title(Findings.Finding finding) {
     var address = address(finding.diagnostic());
     return titled(name(address == null ? null : members(address.element()), address), finding);
   }
@@ -461,7 +461,7 @@ final class DesignMessages {
     return prefix(name, title);
   }
 
-  DesignMessage finding(Findings.Finding finding) {
+  public DesignMessage finding(Findings.Finding finding) {
     return finding(finding, address(finding.diagnostic()));
   }
 
@@ -858,7 +858,7 @@ final class DesignMessages {
     return name.isEmpty() ? title : name + ": " + title;
   }
 
-  void toggleDetails() {
+  public void toggleDetails() {
     var panel = detailsPanel();
     if (panel != null) panel.toggleDetails();
   }
@@ -873,7 +873,7 @@ final class DesignMessages {
     return inspectorPanel != null && inspectorPanel.hasDetails() ? inspectorPanel : null;
   }
 
-  String unavailable(String id) {
+  public String unavailable(String id) {
     if (DesignMessagePanel.DETAILS.equals(id) && detailsPanel() != null) return null;
     if (primary != null && id.equals(primary.id()))
       return MOVE_BLOCK.equals(id) ? moveUnavailable() : primary.unavailable();
@@ -881,7 +881,7 @@ final class DesignMessages {
     return "Select a finding or solve stop that offers this action.";
   }
 
-  void runPrimary(String id) {
+  public void runPrimary(String id) {
     if (unavailable(id) != null) return;
     if (primary != null && id.equals(primary.id())) primary.invoke();
     else if (secondary != null && id.equals(secondary.id())) secondary.invoke();

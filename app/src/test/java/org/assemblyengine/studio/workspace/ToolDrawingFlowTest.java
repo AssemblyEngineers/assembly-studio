@@ -41,6 +41,8 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.junit.jupiter.api.Test;
 
@@ -359,7 +361,7 @@ class ToolDrawingFlowTest {
     var original = areas(1, new Span(new Point(0, 0, 0), new Point(1, 1, 1)));
     var reply = original.members();
     var rechecked =
-        new ElementInspector.MemberSelection(
+        InspectorTestHooks.memberSelection(
             original.target(),
             new WorkspaceClient.Members(
                 new Retained(2, reply.retained().snapshot(), reply.retained().versions(), true),
@@ -375,7 +377,7 @@ class ToolDrawingFlowTest {
     assertFalse(
         HostShapeDrawing.sameDrawingInput(
             original,
-            new ElementInspector.MemberSelection(
+            InspectorTestHooks.memberSelection(
                 new WorkspaceClient.ElementTarget("other.ae", original.target().start()),
                 reply,
                 false)));
@@ -396,7 +398,7 @@ class ToolDrawingFlowTest {
             List.of(),
             List.of(new Member.Field("box", MemberType.BOX, true, List.of())),
             Optional.of(new Member.Written(value, new WorkspaceEdit.Range(start, start))));
-    return new ElementInspector.MemberSelection(
+    return InspectorTestHooks.memberSelection(
         new WorkspaceClient.ElementTarget("pad.ae", start),
         new WorkspaceClient.Members(
             new Retained(compile, Integer.toString(compile).repeat(64), Map.of(), false),

@@ -37,6 +37,8 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -326,7 +328,7 @@ class BoundToolDrawingTest {
     ElementInspector.MemberSelection selection() {
       var target = new WorkspaceClient.ElementTarget(PATH, start);
       var reply = new WorkspaceClient(this).members(PATH, start, snapshot).join();
-      return new ElementInspector.MemberSelection(target, reply, false);
+      return InspectorTestHooks.memberSelection(target, reply, false);
     }
 
     String text(String path) {

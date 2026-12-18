@@ -25,6 +25,7 @@ import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.kit.PicturePicker;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -78,7 +79,8 @@ class InspectorPicturesTest {
                 selection,
                 new WorkspaceClient(new Channel()),
                 (edit, done) -> {},
-                id -> {});
+                id -> {},
+                true);
         inspector[0].elementPictures(view::elementPictures);
         inspector[0].onMembers(members -> {
           if (members != null) loaded.complete(null);

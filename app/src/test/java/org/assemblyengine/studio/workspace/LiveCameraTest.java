@@ -68,6 +68,8 @@ import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.inspector.DesignMessages;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -225,7 +227,7 @@ class LiveCameraTest {
                   .prompts(standIns.prompts())
                   .deliveries(standIns.deliveries())
                   .build();
-          workspace.elementInspector().focusRequest(window::grant);
+          InspectorTestHooks.focusRequest(workspace.elementInspector(), window::grant);
           made.accept(workspace);
           return workspace;
         });

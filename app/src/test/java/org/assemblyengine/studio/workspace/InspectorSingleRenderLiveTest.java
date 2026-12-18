@@ -27,6 +27,8 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -94,7 +96,7 @@ class InspectorSingleRenderLiveTest {
     fixture.selectStoredInputs(engine);
     EarthworksWorkspaceFixture.awaitGrade(engine, 60);
     SwingUtilities.invokeAndWait(() -> {
-      view.elementInspector().focusRequest(focus::grant);
+      InspectorTestHooks.focusRequest(view.elementInspector(), focus::grant);
       view.reveal("grade");
     });
     awaitState(() -> named(view.elementInspector(), SLOPE) != null, "the live slope setting", 60);
@@ -106,7 +108,8 @@ class InspectorSingleRenderLiveTest {
         onEdt(() -> {
           var field = named(inspector, SLOPE);
           var presentation = MemberPresentation.from(inspector.currentMembers().members());
-          inspector.presentationProvider(
+          InspectorTestHooks.presentationProvider(
+              inspector,
               new MemberPresentation.Provider() {
                 @Override
                 public MemberPresentation member(Member member) {

@@ -47,12 +47,12 @@ class InterfaceGuardTest {
           Map.entry("workspace/SiteTree.java", List.of("PaneContent", "ListRows")),
           Map.entry("workspace/AllFindings.java", List.of("Popover", "ListRows", "Buttons")),
           Map.entry("workspace/FindingCard.java", List.of("DesignMessagePanel", "Buttons")),
-          Map.entry("workspace/DesignMessagePanel.java", List.of("Prose", "Buttons")),
+          Map.entry("workspace/inspector/DesignMessagePanel.java", List.of("Prose", "Buttons")),
           Map.entry(
               "workspace/run/RunPane.java",
               List.of("PaneContent", "ListRows", "EmptyState", "Buttons")),
           Map.entry(
-              "workspace/ElementInspector.java",
+              "workspace/inspector/ElementInspector.java",
               List.of("PaneContent", "Tabs", "EmptyState", "Buttons")),
           Map.entry("workspace/AgentPanel.java", List.of("PaneContent", "EmptyState", "Buttons")),
           Map.entry(

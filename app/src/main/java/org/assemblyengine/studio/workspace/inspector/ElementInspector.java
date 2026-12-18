@@ -1,8 +1,8 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.inspector;
 
-import static org.assemblyengine.studio.workspace.InspectorEdits.diagnostic;
-import static org.assemblyengine.studio.workspace.InspectorEdits.knownReason;
-import static org.assemblyengine.studio.workspace.InspectorEdits.unwrap;
+import static org.assemblyengine.studio.workspace.inspector.InspectorEdits.diagnostic;
+import static org.assemblyengine.studio.workspace.inspector.InspectorEdits.knownReason;
+import static org.assemblyengine.studio.workspace.inspector.InspectorEdits.unwrap;
 
 import java.awt.BorderLayout;
 import java.awt.Component;
@@ -89,15 +89,15 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.kit.ReferenceList.Reference;
-import org.assemblyengine.studio.workspace.ElementFormState.Binding;
-import org.assemblyengine.studio.workspace.ElementFormState.Declaration;
-import org.assemblyengine.studio.workspace.ElementFormState.Form;
-import org.assemblyengine.studio.workspace.ElementFormState.FormChange;
-import org.assemblyengine.studio.workspace.ElementFormState.Read;
-import org.assemblyengine.studio.workspace.InspectorEdits.Failure;
-import org.assemblyengine.studio.workspace.InspectorEdits.Request;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
 import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
+import org.assemblyengine.studio.workspace.inspector.ElementFormState.Binding;
+import org.assemblyengine.studio.workspace.inspector.ElementFormState.Declaration;
+import org.assemblyengine.studio.workspace.inspector.ElementFormState.Form;
+import org.assemblyengine.studio.workspace.inspector.ElementFormState.FormChange;
+import org.assemblyengine.studio.workspace.inspector.ElementFormState.Read;
+import org.assemblyengine.studio.workspace.inspector.InspectorEdits.Failure;
+import org.assemblyengine.studio.workspace.inspector.InspectorEdits.Request;
 import org.assemblyengine.studio.workspace.preview.LocalScene;
 import org.assemblyengine.studio.workspace.preview.PreviewData;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
@@ -114,7 +114,7 @@ import org.assemblyengine.studio.workspace.site.SaveClock;
 /// A held Inspector keeps its element while the selection follows the caret, clears or is restored.
 /// Only an [ElementSelection.Origin#PICKED] selection replaces a held element, and a held element
 /// that leaves the design is reported where it was, never exchanged for another.
-final class ElementInspector extends ToolWindow {
+public final class ElementInspector extends ToolWindow {
   private static final String OUTDATED_SETTINGS =
       "These settings can’t be edited until the design errors are fixed.";
   private static final String RETRY_SETTINGS = "inspector.retry-settings";
@@ -167,12 +167,13 @@ final class ElementInspector extends ToolWindow {
   private WorkspaceClient workspace;
 
   @FunctionalInterface
-  interface NamedEdit {
+  public interface NamedEdit {
     /// A refusal can arrive synchronously. Completion is delivered on the event thread.
     void apply(WorkspaceEdit edit, String title, Consumer<WorkspaceEditApplier.Outcome> done);
   }
 
-  record MemberChange(String element, String member, MemberValue before, MemberValue after) {}
+  public record MemberChange(
+      String element, String member, MemberValue before, MemberValue after) {}
 
   private Consumer<String> actions;
   private BooleanSupplier trusted = () -> true;
@@ -195,7 +196,7 @@ final class ElementInspector extends ToolWindow {
   private final ElementFormState formState = new ElementFormState();
   private MemberForm elementForm;
   private MemberForm retiredForm;
-  MemberForm.CellControls cellControls;
+  public MemberForm.CellControls cellControls;
   private final Prose settingHelp = Prose.small("", "text-secondary");
   private final JPanel settingAction = new StudioPanel(new BorderLayout());
 
@@ -293,7 +294,7 @@ final class ElementInspector extends ToolWindow {
         && formState.refersTo(Declaration.of(element, lsp.connectionGeneration()));
   }
 
-  record MemberSelection(
+  public record MemberSelection(
       WorkspaceClient.ElementTarget target,
       WorkspaceClient.Members members,
       boolean readOnly,
@@ -307,7 +308,7 @@ final class ElementInspector extends ToolWindow {
       return prints.unavailable(member, remove);
     }
 
-    Set<String> uneditableMembers() {
+    public Set<String> uneditableMembers() {
       return prints.cannotSet();
     }
   }
@@ -345,7 +346,7 @@ final class ElementInspector extends ToolWindow {
     this(lsp, view, selection, workspace, apply, actions, true);
   }
 
-  ElementInspector(
+  public ElementInspector(
       LanguageServer lsp,
       SchematicView view,
       ElementSelection selection,
@@ -425,34 +426,34 @@ final class ElementInspector extends ToolWindow {
     tabs.getModel().addChangeListener(e -> siteSettings.selected(siteTabSelected()));
   }
 
-  void trustState(BooleanSupplier trusted) {
+  public void trustState(BooleanSupplier trusted) {
     this.trusted = trusted;
     refresh();
   }
 
-  void onNamedEdit(NamedEdit edit) {
+  public void onNamedEdit(NamedEdit edit) {
     edits.writeWith(edit);
   }
 
-  void onPickReference(BiFunction<Consumer<String>, Runnable, Registration> picker) {
+  public void onPickReference(BiFunction<Consumer<String>, Runnable, Registration> picker) {
     pickReference = picker;
     if (elementForm != null) elementForm.onPickReference(picker);
     if (siteSettings != null) siteSettings.onPickReference(picker);
   }
 
-  void onPreviewSaving(Consumer<EditSaveProgress> show) {
+  public void onPreviewSaving(Consumer<EditSaveProgress> show) {
     previewSaving = show;
   }
 
-  String cancelSaveUnavailable() {
+  public String cancelSaveUnavailable() {
     return edits.canCancel() ? null : "No edit is waiting for the engine.";
   }
 
-  void cancelSave() {
+  public void cancelSave() {
     edits.cancel();
   }
 
-  void onRecoveryNavigation(
+  public void onRecoveryNavigation(
       Consumer<Diagnostic> openFinding,
       Runnable openSettingsFile,
       BooleanSupplier hasSettingsFile) {
@@ -460,12 +461,12 @@ final class ElementInspector extends ToolWindow {
     if (siteSettings != null) siteSettings.onRecoveryNavigation(navigation);
   }
 
-  void runRecovery(String id) {
+  public void runRecovery(String id) {
     var action = recovery(id);
     if (action != null) action.run().run();
   }
 
-  String recoveryUnavailable(String id) {
+  public String recoveryUnavailable(String id) {
     return recovery(id) == null ? "No Inspector message offers this action." : null;
   }
 
@@ -505,12 +506,12 @@ final class ElementInspector extends ToolWindow {
     return action != null && action.id().equals(id) ? action : null;
   }
 
-  void onMembers(Consumer<MemberSelection> listener) {
+  public void onMembers(Consumer<MemberSelection> listener) {
     membersChanged = listener;
     listener.accept(currentMembers());
   }
 
-  void commit(
+  public void commit(
       ShapeId address, MemberValue value, BooleanSupplier unchanged, Consumer<String> done) {
     var selected = currentMembers();
     if (selected == null) {
@@ -555,7 +556,7 @@ final class ElementInspector extends ToolWindow {
     return rows.rows().get(address.row()).get(address.field());
   }
 
-  void commit(
+  public void commit(
       ShapeId address,
       MemberValue value,
       String act,
@@ -598,7 +599,7 @@ final class ElementInspector extends ToolWindow {
     }
   }
 
-  MemberPresentation presentation(Member member) {
+  public MemberPresentation presentation(Member member) {
     return presentations.member(member);
   }
 
@@ -606,7 +607,7 @@ final class ElementInspector extends ToolWindow {
     presentationOverride = provider;
   }
 
-  void configureShapes(ElementShapes shapes, ShapeDrawing drawing) {
+  public void configureShapes(ElementShapes shapes, ShapeDrawing drawing) {
     unsubscribeShapes.run();
     this.shapes = shapes;
     this.drawing = drawing;
@@ -626,17 +627,17 @@ final class ElementInspector extends ToolWindow {
     focusRequest = request;
   }
 
-  void configureGripFocus(Supplier<String> reason) {
+  public void configureGripFocus(Supplier<String> reason) {
     gripFocusReason = reason;
     if (elementForm != null) elementForm.onGripFocus(reason);
   }
 
-  void setSiteBounds(Span bounds) {
+  public void setSiteBounds(Span bounds) {
     siteBounds = bounds;
     if (elementForm != null) elementForm.setSiteBounds(bounds);
   }
 
-  Optional<LevelSettings> levelSettings(String component, String element) {
+  public Optional<LevelSettings> levelSettings(String component, String element) {
     var publication = formState.publication();
     if (siteSettings == null
         || publication == null
@@ -651,18 +652,18 @@ final class ElementInspector extends ToolWindow {
     return siteSettings.levelSettings(component, element, members.members());
   }
 
-  MemberSelection currentMembers() {
+  public MemberSelection currentMembers() {
     var publication = formState.publication();
     return publication == null ? null : publication.members();
   }
 
   /// The controls can rebuild while a check has temporarily withdrawn the latest selection.
-  MemberSelection formMembers() {
+  public MemberSelection formMembers() {
     var form = formState.form();
     return form == null ? null : form.binding().selected();
   }
 
-  String shapePrintUnavailable() {
+  public String shapePrintUnavailable() {
     var address = currentAddress();
     var members = currentMembers();
     return members == null || address == null
@@ -670,12 +671,12 @@ final class ElementInspector extends ToolWindow {
         : members.printUnavailable(address.member(), false);
   }
 
-  boolean canChooseBlock(MemberSelection selected, String id) {
+  public boolean canChooseBlock(MemberSelection selected, String id) {
     return workspace.canPrint(
         memberRequest(selected, "block", Optional.of(new MemberValue.TextValue(id))));
   }
 
-  ShapeId currentAddress() {
+  public ShapeId currentAddress() {
     return currentAddress;
   }
 
@@ -695,15 +696,15 @@ final class ElementInspector extends ToolWindow {
             || shape.id().row() < 0 && shape.kind() == ElementShapes.ShapeKind.POINTS);
   }
 
-  void onAddressChanged(Runnable listener) {
+  public void onAddressChanged(Runnable listener) {
     addressChanged = listener;
   }
 
-  void onDesignEdit(Consumer<String> listener) {
+  public void onDesignEdit(Consumer<String> listener) {
     designEdited = listener;
   }
 
-  void onMemberWritten(Consumer<MemberChange> listener) {
+  public void onMemberWritten(Consumer<MemberChange> listener) {
     memberWritten = listener;
   }
 
@@ -800,7 +801,7 @@ final class ElementInspector extends ToolWindow {
         setting + " set to " + MemberNames.label(word) + ". " + Actions.designUndoHint());
   }
 
-  boolean revealAddress(ShapeId address) {
+  public boolean revealAddress(ShapeId address) {
     showElementTab();
     return elementForm != null && elementForm.revealAddress(address);
   }
@@ -810,11 +811,11 @@ final class ElementInspector extends ToolWindow {
     return elementForm != null && elementForm.runAddressAction(address, id);
   }
 
-  void refreshDrawingAvailability() {
+  public void refreshDrawingAvailability() {
     if (elementForm != null) elementForm.refreshDrawingAvailability();
   }
 
-  void onLevelSettingsChanged(Runnable listener) {
+  public void onLevelSettingsChanged(Runnable listener) {
     levelSettingsListener = listener;
   }
 
@@ -823,7 +824,7 @@ final class ElementInspector extends ToolWindow {
     levelSettingsListener.run();
   }
 
-  void revealShape(ShapeId id) {
+  public void revealShape(ShapeId id) {
     if (completingShapeWrite != null && !formState.owns(completingShapeWrite)) return;
     formState.pendingShape(id);
     revealPendingShape();
@@ -844,7 +845,7 @@ final class ElementInspector extends ToolWindow {
     return form != null && form.canRunAction(id);
   }
 
-  String formActionUnavailable(String id) {
+  public String formActionUnavailable(String id) {
     if (canRunFormAction(id)) return null;
     var members = currentMembers();
     if (!siteTabSelected() && members != null) {
@@ -859,12 +860,12 @@ final class ElementInspector extends ToolWindow {
     return "Select a matching setting in the Inspector first.";
   }
 
-  String formActionName(String id) {
+  public String formActionName(String id) {
     var form = activeForm();
     return form == null ? null : form.actionName(id);
   }
 
-  void runFormAction(String id) {
+  public void runFormAction(String id) {
     var form = activeForm();
     if (form != null) form.runAction(id);
   }
@@ -963,7 +964,7 @@ final class ElementInspector extends ToolWindow {
   }
 
   /// Whether the pane shows the selection, rather than holding an element of its own.
-  boolean following() {
+  public boolean following() {
     return hold instanceof InspectorHold.Following;
   }
 
@@ -983,7 +984,7 @@ final class ElementInspector extends ToolWindow {
   /// Keeps the element shown now through caret moves, a cleared selection and background reads,
   /// until a pick replaces it or [#follow] returns to the selection. With nothing shown, the pane
   /// holds the first element it shows.
-  void hold() {
+  public void hold() {
     if (disposed || !following()) return;
     hold =
         shown == null
@@ -993,7 +994,7 @@ final class ElementInspector extends ToolWindow {
   }
 
   /// Shows the current selection at once and follows it from now on.
-  void follow() {
+  public void follow() {
     if (following()) return;
     var before = held();
     hold = InspectorHold.FOLLOWING;
@@ -1005,7 +1006,7 @@ final class ElementInspector extends ToolWindow {
 
   /// Runs when a pick replaces the held element or the pane returns to the selection. A selection
   /// change while following reaches the host through the selection itself.
-  void onHeldSubjectChanged(Runnable listener) {
+  public void onHeldSubjectChanged(Runnable listener) {
     heldSubjectChanged = listener;
   }
 
@@ -1140,16 +1141,16 @@ final class ElementInspector extends ToolWindow {
     what.setName("inspectorElementSource");
   }
 
-  void showElementTab() {
+  public void showElementTab() {
     if (tabs.getTabCount() != 0) tabs.setSelectedIndex(0);
   }
 
   /// Reads the selected element's facts again, for a server or a slice that has changed.
-  void refresh() {
+  public void refresh() {
     show(subject(), readState(), true);
   }
 
-  void refreshFromLanguage() {
+  public void refreshFromLanguage() {
     if (disposed) return;
     var read = readState();
     if (!read.equals(lastRead)) {
@@ -1165,7 +1166,7 @@ final class ElementInspector extends ToolWindow {
   }
 
   /// Stops following the selection. Late server and view changes then leave the pane alone.
-  void dispose() {
+  public void dispose() {
     if (disposed) return;
     disposed = true;
     formState.invalidateRead();
@@ -1182,12 +1183,12 @@ final class ElementInspector extends ToolWindow {
     return extensionSection(id, componentId, title, section, false);
   }
 
-  Registration extensionSection(
+  public Registration extensionSection(
       String id, String componentId, String title, JComponent section, boolean state) {
     return extensionSection(id, componentId, title, section, state, false);
   }
 
-  Registration extensionSection(
+  public Registration extensionSection(
       String id,
       String componentId,
       String title,
@@ -1641,14 +1642,14 @@ final class ElementInspector extends ToolWindow {
 
   /// Finds the extension pictures for the setting `member` of a `kind` element.
   @FunctionalInterface
-  interface SettingPictureSource {
+  public interface SettingPictureSource {
     Optional<Function<String, Optional<Picture>>> find(String kind, String member);
   }
 
   private SettingPictureSource pictures = (kind, member) -> Optional.empty();
 
   /// Reads extension pictures for element settings in the forms built from now on.
-  void elementPictures(SettingPictureSource source) {
+  public void elementPictures(SettingPictureSource source) {
     pictures = Objects.requireNonNull(source);
     var form = formState.form();
     if (elementForm != null && form != null) elementForm.pictures(settingPictures(form.kind()));
@@ -2218,7 +2219,7 @@ final class ElementInspector extends ToolWindow {
         .setAccessibleDescription(String.join(". ", tooltip.subList(1, tooltip.size())));
   }
 
-  Diagnostic firstFinding() {
+  public Diagnostic firstFinding() {
     return firstFinding;
   }
 

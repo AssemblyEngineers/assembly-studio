@@ -62,6 +62,8 @@ import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.assemblyengine.studio.workspace.editor.FindingFix;
 import org.assemblyengine.studio.workspace.editor.RetainedDeclaration;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.inspector.FindingCopy;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -279,7 +281,9 @@ class FindingFixPresenterTest {
         "the retained same-line declarations",
         20);
     awaitWorkingSource(SECOND, EAST);
-    awaitState(() -> EAST.equals(view.elementInspector().shownElement()), "the working Inspector");
+    awaitState(
+        () -> EAST.equals(InspectorTestHooks.shownElement(view.elementInspector())),
+        "the working Inspector");
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(1, view.editorPanel().caretColumn());
       focus.move(query());
@@ -332,7 +336,7 @@ class FindingFixPresenterTest {
     awaitState(
         () ->
             sameLineDeclarationsRetained(engine)
-                && WEST.equals(view.elementInspector().shownElement()),
+                && WEST.equals(InspectorTestHooks.shownElement(view.elementInspector())),
         "the restored selection and its retained declarations",
         20);
     SwingUtilities.invokeAndWait(() -> {

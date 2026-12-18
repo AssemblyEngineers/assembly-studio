@@ -44,6 +44,7 @@ import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.dock.WindowPlacement;
+import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -125,7 +126,7 @@ class WorkspaceStateRestorationLiveTest {
                   .changeTheme(t -> {})
                   .preferences(fixture.preferences())
                   .build();
-          workspace.elementInspector().focusRequest(window::grant);
+          InspectorTestHooks.focusRequest(workspace.elementInspector(), window::grant);
           workspace.toolsForTest().focusRequest(window::grant);
           return workspace;
         });
@@ -693,7 +694,7 @@ class WorkspaceStateRestorationLiveTest {
           () ->
               edt(() ->
                   view.elementInspector().currentAddress() != null
-                      && "grade".equals(view.elementInspector().shownElement())),
+                      && "grade".equals(InspectorTestHooks.shownElement(view.elementInspector()))),
           () -> "The Inspector did not show grade: " + edt(() -> text(view.elementInspector())));
       await(
           () -> edt(() -> view.proposals().isOpen() && !view.proposals().busy()),

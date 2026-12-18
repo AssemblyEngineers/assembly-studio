@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.inspector;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -10,8 +10,8 @@ import org.assemblyengine.studio.serve.WorkspaceClient.ElementTarget;
 import org.assemblyengine.studio.serve.WorkspaceClient.Members;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
-import org.assemblyengine.studio.workspace.ElementInspector.EditSource;
-import org.assemblyengine.studio.workspace.ElementInspector.MemberSelection;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector.EditSource;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector.MemberSelection;
 
 /// Owns the Inspector's element form on the event thread. A selection and its resolved declaration
 /// identify a session. A read can supersede an earlier read, and controls can keep their state
