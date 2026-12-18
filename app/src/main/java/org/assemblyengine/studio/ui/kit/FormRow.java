@@ -6,8 +6,11 @@ import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.util.function.Consumer;
+import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
@@ -165,6 +168,59 @@ public final class FormRow extends StudioPanel {
     if (field instanceof NumberField number) fitNumberRow(number);
     super.doLayout();
     setFieldWidthHint(getWidth());
+    alignToFieldText();
+  }
+
+  /// The grid puts the label and meta at the top of the row, which leaves a short label several
+  /// pixels above the text of the taller field beside it. They move down onto that text's baseline.
+  /// A field with no text line to read keeps them at the top.
+  private void alignToFieldText() {
+    if (stackedChoice) return;
+    // The field's own children are laid out after this row, so their places are found early.
+    layOut(field);
+    layOut(meta);
+    int baseline = fieldBaseline();
+    if (baseline < 0) return;
+    onBaseline(label, label, baseline);
+    // A text meta, such as a range hint, reads as part of the same line.
+    if (meta.getComponentCount() == 1 && meta.getComponent(0) instanceof JLabel text)
+      onBaseline(meta, text, baseline);
+  }
+
+  private static void layOut(Component component) {
+    if (!(component instanceof Container container)) return;
+    container.doLayout();
+    for (var child : container.getComponents()) layOut(child);
+  }
+
+  private int fieldBaseline() {
+    var text = firstTextLine(field);
+    if (text == null || text.getHeight() <= 0) return -1;
+    int baseline = text.getBaseline(text.getWidth(), text.getHeight());
+    if (baseline < 0) return -1;
+    return SwingUtilities.convertPoint(text, 0, baseline, this).y;
+  }
+
+  private static JComponent firstTextLine(Component component) {
+    if (!component.isVisible()) return null;
+    if (component instanceof JTextField || component instanceof JComboBox<?>)
+      return (JComponent) component;
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = firstTextLine(child);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  /// Moves `moved`, a child of this row, so the baseline of `text` inside it sits at `baseline`.
+  private void onBaseline(JComponent moved, JLabel text, int baseline) {
+    if (!text.isVisible() || text.getHeight() <= 0) return;
+    int own = text.getBaseline(text.getWidth(), text.getHeight());
+    if (own < 0) return;
+    int offset = SwingUtilities.convertPoint(text, 0, own, moved).y;
+    int y = Math.clamp(baseline - offset, 0, Math.max(0, getHeight() - moved.getHeight()));
+    moved.setLocation(moved.getX(), y);
   }
 
   private void fitNumberRow(NumberField number) {

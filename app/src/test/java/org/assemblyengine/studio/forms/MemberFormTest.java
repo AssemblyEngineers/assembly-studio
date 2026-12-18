@@ -106,6 +106,31 @@ class MemberFormTest {
     });
   }
 
+  /// A shape's row shows as a card when current, so its labels and range hint keep the compact row
+  /// inset from both of its edges instead of touching them.
+  @Test
+  void aShapeCardInsetsItsRowsFromBothEdges() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var fixture = new EarthworkFixture(false);
+      var form =
+          new MemberForm(
+              fixture.members,
+              List.of(),
+              null,
+              (name, value, current, done) -> fail("No edit expected"),
+              id -> fail("No action expected"),
+              fixture,
+              null,
+              null);
+      var pad = named(form, "shape-pads-0-box", JComponent.class);
+      int inset = StudioTheme.px("space-6");
+      assertEquals(inset, pad.getInsets().left);
+      assertEquals(inset, pad.getInsets().right);
+      form.dispose();
+    });
+  }
+
   @Test
   void writtenReplantingOffersTheResetDeclaredByItsSchema() throws Exception {
     SwingUtilities.invokeAndWait(() -> {

@@ -68,6 +68,35 @@ final class FormRowNumberTest {
     });
   }
 
+  /// The label and the range hint read on the same line as the value typed in the taller field,
+  /// rather than at the field's top edge, in every theme and for a row of coordinates.
+  @Test
+  void theLabelAndRangeHintShareTheFieldsBaseline() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      for (var theme : Theme.values()) {
+        StudioTheme.install(theme);
+        var field = new NumberField("Pad level", -59, "blocks");
+        field.setRange(-62, -60);
+        var level = new FormRow("Pad level", field);
+        compactLayout(level);
+        int text = baseline(field.input(), level);
+        assertEquals(text, baseline(level.label(), level), theme + " label");
+        assertEquals(text, baseline(findLabel(level, "-62 to -60"), level), theme + " range");
+
+        var corner = new CoordinateField("Pad Min", 6, -64, 6);
+        var min = new FormRow("Min", corner);
+        compactLayout(min);
+        assertEquals(
+            baseline(corner.axis(0).input(), min), baseline(min.label(), min), theme + " corner");
+      }
+    });
+  }
+
+  private static int baseline(javax.swing.JComponent component, Container row) {
+    int own = component.getBaseline(component.getWidth(), component.getHeight());
+    return SwingUtilities.convertPoint(component, 0, own, row).y;
+  }
+
   @Test
   void compactRowsFitTheEditorWithTechnicalAndLongFiniteIntegerBounds() throws Exception {
     SwingUtilities.invokeAndWait(() -> {

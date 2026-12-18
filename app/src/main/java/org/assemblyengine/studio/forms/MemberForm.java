@@ -1834,8 +1834,12 @@ public final class MemberForm extends StudioPanel {
     row.setFocusable(true);
     row.getAccessibleContext().setAccessibleName(name);
     row.setLayout(new BoxLayout(row, BoxLayout.Y_AXIS));
-    // The ring is drawn inside the row, so its last line (often a refusal) keeps clear of it.
-    row.setBorder(Ui.pad(0, 0, StudioTheme.px("stroke-focus") + StudioTheme.px("space-2"), 0));
+    // The ring is drawn inside the row, so its last line (often a refusal) keeps clear of it. The
+    // row shows as a card when current or hovered, so its labels and range hints keep the
+    // compact row inset from its edges.
+    int inset = StudioTheme.px("space-6");
+    row.setBorder(
+        Ui.pad(0, inset, StudioTheme.px("stroke-focus") + StudioTheme.px("space-2"), inset));
     header.setAlignmentX(Component.LEFT_ALIGNMENT);
     row.add(header);
     if (remove != null) {
