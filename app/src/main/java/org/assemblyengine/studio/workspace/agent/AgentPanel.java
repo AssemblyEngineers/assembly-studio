@@ -68,6 +68,7 @@ import org.assemblyengine.studio.ui.WrapRow;
 import org.assemblyengine.studio.workspace.agent.AgentPermissionCards.Choice;
 import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
+import org.assemblyengine.studio.workspace.review.AgentReview;
 import org.assemblyengine.studio.workspace.review.ProposalController;
 
 /// Presents the workspace's agent connection, conversation and commands on the EDT.
@@ -206,7 +207,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   private AgentClient client;
   private Runnable unsubscribe = () -> {};
   private Runnable changed = () -> {};
-  private final ProposalController proposals;
+  private final AgentReview proposals;
   private boolean starting;
   private boolean disposed;
   private boolean refreshQueued;
@@ -225,7 +226,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       SaveTabs saveTabs,
       Supplier<String> context,
       Supplier<Optional<Path>> engine,
-      ProposalController proposals) {
+      AgentReview proposals) {
     this(
         demo,
         actions,
@@ -305,7 +306,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       SaveTabs saveTabs,
       Supplier<String> context,
       Connect connect,
-      ProposalController proposals) {
+      AgentReview proposals) {
     super("agent", "Agent", "agent");
     this.actions = actions;
     this.site = site;

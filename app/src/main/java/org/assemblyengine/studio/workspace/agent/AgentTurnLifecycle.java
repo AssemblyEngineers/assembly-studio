@@ -19,6 +19,7 @@ import org.assemblyengine.studio.agent.AgentProtocol.Session;
 import org.assemblyengine.studio.agent.AgentReceipts;
 import org.assemblyengine.studio.agent.AgentReviewMessage;
 import org.assemblyengine.studio.proposal.Annotation;
+import org.assemblyengine.studio.workspace.review.AgentReview;
 import org.assemblyengine.studio.workspace.review.ProposalController;
 
 /// Admits one outgoing turn before calling the save, checkpoint or prompt operations. The EDT owns
@@ -150,7 +151,7 @@ final class AgentTurnLifecycle implements AutoCloseable {
   private final Path site;
   private final AgentPanel.SaveTabs saveTabs;
   private final Supplier<String> context;
-  private final ProposalController proposals;
+  private final AgentReview proposals;
   private final BooleanSupplier openReview;
   private final Consumer<Event> event;
   private final ExecutorService receiptWorker =
@@ -167,7 +168,7 @@ final class AgentTurnLifecycle implements AutoCloseable {
       Path site,
       AgentPanel.SaveTabs saveTabs,
       Supplier<String> context,
-      ProposalController proposals,
+      AgentReview proposals,
       BooleanSupplier openReview,
       Consumer<Event> event) {
     this.site = site;

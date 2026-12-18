@@ -91,7 +91,7 @@ import org.assemblyengine.studio.workspace.site.ElementSelection;
 /// A proposal needs a local site and a folder for its checkpoints, which are the preferences', so a
 /// window without either reports why through [#unavailableReason]. Agent turns reserve their
 /// checkpoint through [#prepareAgentTurn] until [#finishAgentTurn] has inspected the disk.
-public final class ProposalController implements AutoCloseable, ReviewIntake {
+public final class ProposalController implements AutoCloseable, ReviewIntake, AgentReview {
   private static final System.Logger LOG = System.getLogger(ProposalController.class.getName());
   public static final String SAVE_CHECKPOINT = "checkpoint.save";
   public static final String REVIEW = "proposal.review";
@@ -826,12 +826,14 @@ public final class ProposalController implements AutoCloseable, ReviewIntake {
     return agent.reserved() || reviewSession.adopting() && isOpen();
   }
 
+  @Override
   public boolean agentTaskSelected() {
     return "agent".equals(links.selectedTaskPane());
   }
 
   /// Reserves the proposal checkpoint before the agent may write. All disk work finishes before the
   /// returned future resolves, on the event thread.
+  @Override
   public CompletableFuture<AgentTurn> prepareAgentTurn() {
     var why = agentTurnUnavailableReason();
     if (why != null) return CompletableFuture.failedFuture(new IllegalStateException(why));
@@ -863,6 +865,7 @@ public final class ProposalController implements AutoCloseable, ReviewIntake {
     return finishAgentTurn(turn, () -> true);
   }
 
+  @Override
   public CompletableFuture<String> finishAgentTurn(AgentTurn turn, BooleanSupplier openComparison) {
     if (open.closed())
       return CompletableFuture.failedFuture(new IllegalStateException("The workspace is closed."));
@@ -902,10 +905,12 @@ public final class ProposalController implements AutoCloseable, ReviewIntake {
   /// Where the Agent pane is told what became of the agent's changes: kept or undone, in the words
   /// the status bar uses. The status bar's word goes with its next message, and after a Keep the
   /// pane where the builder asked for the changes said nothing.
+  @Override
   public void agentOutcomes(Consumer<String> outcome) {
     agentOutcome = Objects.requireNonNull(outcome);
   }
 
+  @Override
   public void agentReviewNotice(Consumer<String> notice) {
     agentReviewNotice = Objects.requireNonNull(notice);
     updateAgentReviewNotice();
@@ -978,6 +983,7 @@ public final class ProposalController implements AutoCloseable, ReviewIntake {
     handoff = () -> next;
   }
 
+  @Override
   public void handoffForReview(Supplier<AgentHandoff> next) {
     handoff = Objects.requireNonNull(next);
   }
