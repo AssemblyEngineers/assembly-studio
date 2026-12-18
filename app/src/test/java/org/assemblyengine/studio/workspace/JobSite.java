@@ -18,12 +18,13 @@ import org.assemblyengine.studio.serve.ServeChannel;
 /// A site that a composed job result of `demo/serve/job.jsonl` applies to, and a channel that
 /// answers with those recordings. The recordings name the site `file:///site/`, so the channel
 /// replaces that with the folder of the site a test built.
-final class JobSite {
+public final class JobSite {
   private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
 
   /// The job whose result holds a rename and a text edit for a file that is not open, with one stop
   /// in its report.
-  static final String DONE = "532fe18c511afb50cc99885ca038653dff14c7d5a4f20466c73f8ecc211d1713";
+  public static final String DONE =
+      "532fe18c511afb50cc99885ca038653dff14c7d5a4f20466c73f8ecc211d1713";
 
   /// The job that stopped, so its result has no edit.
   static final String STOPPED = "f4e3003355fe2b9feef34a93c1b02dcfae9ba9a1d5c689708e409220dd5ec537";
@@ -35,12 +36,12 @@ final class JobSite {
   static final String OPEN_FILE =
       "3f5a0b8c2d9e41766b0c8a1d5e7f92a4c1b3d6e8f0a2c4e6b8d0f1a3c5e7b9d2";
 
-  static final String SOLUTION = ".ae/jobs/" + DONE + "/solution";
-  static final String DATA = "data/solved/crossing.solution";
-  static final org.assemblyengine.studio.serve.JobClient.Binding BINDING =
+  public static final String SOLUTION = ".ae/jobs/" + DONE + "/solution";
+  public static final String DATA = "data/solved/crossing.solution";
+  public static final org.assemblyengine.studio.serve.JobClient.Binding BINDING =
       new org.assemblyengine.studio.serve.JobClient.Binding(
           "decks.ae", "crossing", java.util.Set.of("solution"));
-  static final byte[] BYTES = {1, 2, 3, 0, (byte) 0xff, 9};
+  public static final byte[] BYTES = {1, 2, 3, 0, (byte) 0xff, 9};
 
   /// The recorded `designFingerprint` covers these exact bytes as printed by the engine.
   static final String BEFORE =
@@ -63,7 +64,7 @@ final class JobSite {
   private JobSite() {}
 
   /// Writes the site and the file the job left in its directory.
-  static Path create(Path directory) throws IOException {
+  public static Path create(Path directory) throws IOException {
     var site = Files.createDirectories(directory.resolve("gate")).toRealPath();
     Files.writeString(site.resolve("site.ae"), "site gate {\n  language = 1\n}\n");
     Files.writeString(site.resolve("decks.ae"), BEFORE, StandardCharsets.UTF_8);
@@ -79,11 +80,11 @@ final class JobSite {
   /// The recorded job replies for `site`, with a log of what was asked.
   ///
   /// @param discardFails answers `ae/job/discard` with a failure, as an Engine that is gone would
-  static Channel channel(Path site, boolean discardFails) {
+  public static Channel channel(Path site, boolean discardFails) {
     return new Channel(site, discardFails);
   }
 
-  static final class Channel implements ServeChannel {
+  public static final class Channel implements ServeChannel {
     private final RecordedServe recorded = new RecordedServe(ROOT.resolve("demo/serve"));
     private final String site;
     private final boolean discardFails;
@@ -111,12 +112,12 @@ final class JobSite {
       return discardResponse;
     }
 
-    String enableStore(Path site) throws Exception {
+    public String enableStore(Path site) throws Exception {
       return enableStore(
           site, Map.of("crossing/ground.bin", "ground".getBytes(StandardCharsets.UTF_8)));
     }
 
-    String enableStore(Path site, Map<String, byte[]> proposed) throws Exception {
+    public String enableStore(Path site, Map<String, byte[]> proposed) throws Exception {
       String root = "data/stores/org.example.solver";
       var storeRoot = site.resolve(root);
       var pairs = new java.util.TreeMap<String, String>();

@@ -7,6 +7,7 @@ import static org.assemblyengine.studio.workspace.ScriptedAgent.reply;
 import static org.assemblyengine.studio.workspace.ScriptedAgent.text;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -46,6 +47,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -72,7 +74,7 @@ class ReviewDecisionSubjectTest {
   private Path site;
   private StudioPreferences preferences;
   private WorkspaceView view;
-  private ProposalController review;
+  private ReviewTestHooks.Proposals review;
   private AgentPanel agent;
 
   @BeforeEach
@@ -325,8 +327,10 @@ class ReviewDecisionSubjectTest {
 
   private void assertProgress(int decided, int files) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      var count = assertInstanceOf(JLabel.class, named(review.pane(), "agentDecidedCount"));
-      var bar = assertInstanceOf(JProgressBar.class, named(review.pane(), "agentProgress"));
+      var count =
+          assertInstanceOf(JLabel.class, named(review.pane().component(), "agentDecidedCount"));
+      var bar =
+          assertInstanceOf(JProgressBar.class, named(review.pane().component(), "agentProgress"));
       var said = decided + " of " + files + " files decided";
       assertEquals(decided + " of " + files + " decided", count.getText());
       assertTrue(count.isVisible() && bar.isVisible());
@@ -341,7 +345,7 @@ class ReviewDecisionSubjectTest {
 
   private void openWindow() throws Exception {
     view = onEdt(this::workspace);
-    review = view.proposals();
+    review = proposals(view.proposals());
     agent = view.agentPanelForTest();
     SwingUtilities.invokeAndWait(() -> {
       // Review adopts the adapter's writes explicitly. Keep watcher delivery out of that ordering.
@@ -416,16 +420,17 @@ class ReviewDecisionSubjectTest {
   }
 
   private List<String> pendingFiles() {
-    return review.pane().proposalFiles.pending().stream().map(FileDiff::path).toList();
+    return review.pane().files().pending().stream().map(FileDiff::path).toList();
   }
 
   private FileDiff selectedRow() {
-    return review.pane().proposalFiles.selectedRow();
+    return review.pane().files().selectedRow();
   }
 
   private void chooseFile(String file) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      JList<?> rows = assertInstanceOf(JList.class, named(review.pane(), "proposalFiles"));
+      JList<?> rows =
+          assertInstanceOf(JList.class, named(review.pane().component(), "proposalFiles"));
       for (int i = 0; i < rows.getModel().getSize(); i++) {
         if (((FileDiff) rows.getModel().getElementAt(i)).path().equals(file)) {
           rows.setSelectedIndex(i);
@@ -519,7 +524,7 @@ class ReviewDecisionSubjectTest {
   }
 
   /// The review needs no address evidence for these decisions.
-  private static final class NoAddresses implements ReviewAddresses.Source {
+  private static final class NoAddresses implements ReviewTestHooks.AddressSource {
     @Override
     public List<LanguageServer.Element> elements() {
       return List.of();

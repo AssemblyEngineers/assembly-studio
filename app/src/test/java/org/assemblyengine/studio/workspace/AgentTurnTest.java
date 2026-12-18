@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -58,6 +59,7 @@ import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -115,7 +117,7 @@ class AgentTurnTest {
       pane = find(view, AgentPanel.class);
     });
     WorkspaceTestSupport.awaitLoaded(view);
-    await(() -> view.proposals().proposal() != null);
+    await(() -> proposals(view.proposals()).proposal() != null);
     SwingUtilities.invokeAndWait(this::expectedContext);
   }
 
@@ -148,7 +150,7 @@ class AgentTurnTest {
     var checkpointStarted = new CountDownLatch(1);
     var releaseCheckpoint = new CountDownLatch(1);
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .cellsForTest(() -> {
               checkpointStarted.countDown();
               releaseCheckpoint.await();
@@ -182,7 +184,7 @@ class AgentTurnTest {
     var checkpointStarted = new CountDownLatch(1);
     var releaseCheckpoint = new CountDownLatch(1);
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .cellsForTest(() -> {
               checkpointStarted.countDown();
               releaseCheckpoint.await();
@@ -232,12 +234,13 @@ class AgentTurnTest {
     });
     try {
       var turn = started.get().get(5, TimeUnit.SECONDS);
-      SwingUtilities.invokeAndWait(() -> finished.set(view.proposals().finishAgentTurn(turn)));
+      SwingUtilities.invokeAndWait(
+          () -> finished.set(proposals(view.proposals()).finishAgentTurn(turn)));
       assertEquals(
           "No design file changes from this turn.", finished.get().get(5, TimeUnit.SECONDS));
       SwingUtilities.invokeAndWait(() -> {
         assertFalse(view.proposals().isOpen());
-        assertFalse(view.proposals().busy());
+        assertFalse(proposals(view.proposals()).busy());
       });
     } finally {
       SwingUtilities.invokeAndWait(() -> view.onStateChanged(() -> {}));
@@ -483,14 +486,14 @@ class AgentTurnTest {
     settled();
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(view.proposals().isOpen());
-      var checkpoint = view.proposals().proposal().checkpoint().orElseThrow();
+      var checkpoint = proposals(view.proposals()).proposal().checkpoint().orElseThrow();
       assertEquals(
           List.of("site.ae"),
-          view.proposals().review().files().stream().map(file -> file.path()).toList());
-      var diff = view.proposals().review().files().getFirst();
+          proposals(view.proposals()).review().files().stream().map(file -> file.path()).toList());
+      var diff = proposals(view.proposals()).review().files().getFirst();
       assertEquals(SAVED, diff.before(), "Review starts from the builder’s saved edits");
       assertEquals(AFTER, diff.after(), "Review compares only what the agent wrote next");
-      assertTrue(view.proposals().pane().isVisible());
+      assertTrue(proposals(view.proposals()).pane().component().isVisible());
       assertTrue(transcript().toLowerCase(Locale.ROOT).contains("ready for review"));
       try {
         assertEquals(SAVED, Files.readString(checkpoint.stored("site.ae")));
@@ -512,8 +515,8 @@ class AgentTurnTest {
     SwingUtilities.invokeAndWait(() -> {
       assertFalse(view.proposals().isOpen());
       assertPreviewBesideEditor();
-      assertTrue(view.proposals().proposal().checkpoint().isEmpty());
-      assertNull(view.proposals().review());
+      assertTrue(proposals(view.proposals()).proposal().checkpoint().isEmpty());
+      assertNull(proposals(view.proposals()).review());
     });
     assertEquals(BEFORE, Files.readString(site.resolve("site.ae")));
     try (var files = Files.walk(preferences.checkpointsDirectory())) {
@@ -565,7 +568,7 @@ class AgentTurnTest {
     settled();
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(view.proposals().isOpen());
-      assertEquals(AFTER, view.proposals().review().files().getFirst().after());
+      assertEquals(AFTER, proposals(view.proposals()).review().files().getFirst().after());
     });
   }
 
@@ -591,7 +594,7 @@ class AgentTurnTest {
     var reviewStarted = new CompletableFuture<Boolean>();
     var releaseReview = new CountDownLatch(1);
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .cellsForTest(() -> {
               reviewStarted.complete(Files.exists(secondFile));
               releaseReview.await();
@@ -606,7 +609,7 @@ class AgentTurnTest {
         assertEquals("No agent turn is running.", view.unavailableReason("agent.cancel"));
         assertNotNull(view.unavailableReason("agent.allow"));
         assertTrue(view.proposals().agentOwnsDisk());
-        assertNull(view.proposals().review());
+        assertNull(proposals(view.proposals()).review());
       });
       assertThrows(
           TimeoutException.class,
@@ -629,7 +632,10 @@ class AgentTurnTest {
     SwingUtilities.invokeAndWait(() ->
         assertEquals(
             List.of("second.ae", "site.ae"),
-            view.proposals().review().files().stream().map(file -> file.path()).sorted().toList()));
+            proposals(view.proposals()).review().files().stream()
+                .map(file -> file.path())
+                .sorted()
+                .toList()));
     send("Inspect");
     await(() -> transcript().contains("Replacement inspected"));
     settled();
@@ -677,7 +683,7 @@ class AgentTurnTest {
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(view.proposals().isOpen());
       assertPreviewBesideEditor();
-      assertEquals(AFTER, view.proposals().review().files().getFirst().after());
+      assertEquals(AFTER, proposals(view.proposals()).review().files().getFirst().after());
     });
   }
 
@@ -721,11 +727,11 @@ class AgentTurnTest {
     settled();
     var checkpoint = new AtomicReference<Long>();
     SwingUtilities.invokeAndWait(() -> {
-      checkpoint.set(view.proposals().proposal().checkpoint().orElseThrow().id());
+      checkpoint.set(proposals(view.proposals()).proposal().checkpoint().orElseThrow().id());
       area("agentComposer").setText("Keep my draft");
-      view.proposals().pane().tabs().setSelectedIndex(1);
-      view.proposals().pane().selectFile("site.ae");
-      view.proposals().pane().commentArea().setText("Meet the deck");
+      proposals(view.proposals()).pane().tabs().setSelectedIndex(1);
+      proposals(view.proposals()).pane().selectFile("site.ae");
+      proposals(view.proposals()).pane().commentArea().setText("Meet the deck");
       view.run("proposal.send-back");
     });
     await(() -> transcript().contains("Review handled"));
@@ -733,7 +739,7 @@ class AgentTurnTest {
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(
           checkpoint.get().longValue(),
-          view.proposals().proposal().checkpoint().orElseThrow().id());
+          proposals(view.proposals()).proposal().checkpoint().orElseThrow().id());
       assertEquals("Keep my draft", area("agentComposer").getText());
       assertTrue(view.proposals().isOpen());
     });
@@ -746,10 +752,12 @@ class AgentTurnTest {
     SwingUtilities.invokeAndWait(() -> prepared.set(view.proposals().prepareAgentTurn()));
     var turn = prepared.get().get(20, TimeUnit.SECONDS);
     Files.writeString(site.resolve("site.ae"), AFTER);
-    SwingUtilities.invokeAndWait(() -> view.proposals().finishAgentTurn(turn));
-    await(() -> view.proposals().review() != null && !view.proposals().review().files().isEmpty());
+    SwingUtilities.invokeAndWait(() -> proposals(view.proposals()).finishAgentTurn(turn));
+    await(() ->
+        proposals(view.proposals()).review() != null
+            && !proposals(view.proposals()).review().files().isEmpty());
     SwingUtilities.invokeAndWait(() -> {
-      view.proposals().pane().commentArea().setText("Explain this design");
+      proposals(view.proposals()).pane().commentArea().setText("Explain this design");
       view.run("proposal.send-back");
     });
     await(() -> transcript().contains("saved the review comments in the annotations file"));

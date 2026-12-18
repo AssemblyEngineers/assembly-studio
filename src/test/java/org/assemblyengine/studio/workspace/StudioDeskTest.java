@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.theme.StudioTheme.px;
 import static org.assemblyengine.studio.workspace.CellEditorWorkspaceTest.onEdt;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -1328,7 +1329,7 @@ class StudioDeskTest {
                       report))
               .engine(WorkspaceEngine.none())
               .build();
-      owner.proposals().holdWorkerForTest(recovery);
+      proposals(owner.proposals()).holdWorkerForTest(recovery);
       return owner;
     } finally {
       WorkspaceView.hostFactory = previous;

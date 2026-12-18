@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -34,6 +35,8 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -68,19 +71,19 @@ class ReviewDecisionsTest {
                   .changeTheme(theme -> {})
                   .preferences(preferences)
                   .build();
-          workspace.proposals().noticeForTest(text -> {});
+          proposals(workspace.proposals()).noticeForTest(text -> {});
           return workspace;
         });
     try {
       WorkspaceTestSupport.awaitLoaded(view);
-      var review = view.proposals();
+      var review = proposals(view.proposals());
       awaitState(() -> review.isOpen() && !review.busy(), "the interrupted agent review");
       SwingUtilities.invokeAndWait(() -> view.run("proposal.review"));
       awaitState(() -> review.pane().showingAgent(), "the agent review footer");
       var finish = onEdt(() -> reviewedFinish(view, kept, backup));
       ReviewScreenshotTest.shootEveryTheme(
           kept ? "review-stopped-restore-kept" : "review-stopped-restore-unchanged",
-          review.pane(),
+          review.pane().component(),
           new Dimension(420, 740));
       SwingUtilities.invokeAndWait(() -> finish.doClick(0));
       awaitState(
@@ -96,18 +99,19 @@ class ReviewDecisionsTest {
   }
 
   private static JButton reviewedFinish(WorkspaceView view, boolean kept, long backup) {
-    var review = view.proposals();
+    var review = proposals(view.proposals());
     assertEquals(
         backup, review.proposal().interruptedRestore().orElseThrow().backup().orElseThrow());
     assertEquals(kept ? 1 : 0, review.review().files().size());
-    assertTrue(review.pane().proposalFiles.pending().isEmpty());
+    assertTrue(review.pane().files().pending().isEmpty());
     var action = kept ? KEEP : CLOSE;
     assertNull(view.unavailableReason(action));
-    var finish = assertInstanceOf(JButton.class, named(review.pane(), action));
+    var finish = assertInstanceOf(JButton.class, named(review.pane().component(), action));
     assertTrue(finish.isVisible() && Buttons.acts(finish));
-    var other = assertInstanceOf(JButton.class, named(review.pane(), kept ? CLOSE : KEEP));
+    var other =
+        assertInstanceOf(JButton.class, named(review.pane().component(), kept ? CLOSE : KEEP));
     assertFalse(other.isVisible());
-    var help = assertInstanceOf(Prose.class, named(review.pane(), "agentDecisionHelp"));
+    var help = assertInstanceOf(Prose.class, named(review.pane().component(), "agentDecisionHelp"));
     assertTrue(help.getText().contains("The earlier restore stopped at site.ae."));
     assertTrue(help.getText().contains("leaves your saved files as they are"));
     assertTrue(help.getText().contains("recover checkpoint " + backup));
@@ -136,9 +140,8 @@ class ReviewDecisionsTest {
     var later = Proposal.open(checkpoints, site);
     assertTrue(later.isOpen());
     assertTrue(later.interruptedRestore().isEmpty());
-    var shown = new ReviewDecisions(later.view(), later.review(Optional.empty(), ""));
-    assertEquals(ReviewDecisions.Finish.UNCHANGED, shown.agentFinish());
-    assertEquals("", shown.presentation().finishAdvice());
+    var shown = ReviewTestHooks.agentFinish(later.view(), later.review(Optional.empty(), ""));
+    assertEquals(List.of("UNCHANGED", ""), shown);
     var store = CheckpointStore.open(checkpoints, site);
     assertEquals(backup, store.interruptedRestore().orElseThrow().backup().orElseThrow());
   }

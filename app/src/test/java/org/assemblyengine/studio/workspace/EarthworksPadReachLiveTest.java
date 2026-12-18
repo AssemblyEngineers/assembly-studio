@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -52,6 +53,8 @@ import org.assemblyengine.studio.ui.kit.NumberField;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
+import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -549,7 +552,7 @@ class EarthworksPadReachLiveTest {
         assertNotEquals(before, after);
         source.setText(after);
         assertFalse(statusText(view).contains("Solve accepted."));
-        assertFalse(view.statusBar().hasAction(ProposalController.UNDO_ACCEPT));
+        assertFalse(view.statusBar().hasAction(ReviewTestHooks.UNDO_ACCEPT));
       });
     } finally {
       live.close();
@@ -559,7 +562,7 @@ class EarthworksPadReachLiveTest {
   private static void solveAndAccept(WorkspaceView view) throws Exception {
     runWhenAvailable(view, SOLVE);
     await(
-        () -> edt(() -> view.proposals().isOpen() && !view.proposals().busy()),
+        () -> edt(() -> view.proposals().isOpen() && !proposals(view.proposals()).busy()),
         () -> "The solve did not open Review: " + state(view));
     runWhenAvailable(view, ProposalController.ACCEPT);
     await(
@@ -779,12 +782,14 @@ class EarthworksPadReachLiveTest {
     try {
       runWhenAvailable(view, SOLVE);
       await(
-          () -> edt(() -> view.proposals().isOpen() && !view.proposals().busy()),
+          () -> edt(() -> view.proposals().isOpen() && !proposals(view.proposals()).busy()),
           () -> "The solve did not open Review: " + state(view));
       SwingUtilities.invokeAndWait(() -> {
         for (int pass = 0; pass < 4; pass++) layout(view);
       });
-      var shown = edt(() -> text(named(view.proposals().pane(), "solvePreviewSummary")));
+      var shown =
+          edt(() ->
+              text(named(proposals(view.proposals()).pane().component(), "solvePreviewSummary")));
       // The site's pinned Earthworks module supplies the lead, including on older sites.
       var expected =
           List.of(
@@ -837,7 +842,7 @@ class EarthworksPadReachLiveTest {
         "review open="
             + view.proposals().isOpen()
             + ", busy="
-            + view.proposals().busy()
+            + proposals(view.proposals()).busy()
             + ", Solve: "
             + view.unavailableReason(SOLVE)
             + ", Accept: "

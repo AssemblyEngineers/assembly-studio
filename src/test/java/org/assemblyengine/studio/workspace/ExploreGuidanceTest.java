@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.CellEditorWorkspaceTest.onEdt;
 import static org.assemblyengine.studio.workspace.StudioDeskTest.find;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -318,7 +319,7 @@ class ExploreGuidanceTest {
                             report))
                     .engine(WorkspaceEngine.none())
                     .build();
-            view.proposals().holdWorkerForTest(CompletableFuture.completedFuture(null));
+            proposals(view.proposals()).holdWorkerForTest(CompletableFuture.completedFuture(null));
             view.run("studio.explore");
             return view;
           } finally {

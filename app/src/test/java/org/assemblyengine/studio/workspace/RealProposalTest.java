@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -60,10 +61,12 @@ class RealProposalTest {
     var view = openWorkspace(local);
     try {
       connectAndLower(session, fixture);
-      awaitState(() -> view.proposals().proposal() != null, "the proposal", 90);
+      awaitState(() -> proposals(view.proposals()).proposal() != null, "the proposal", 90);
       SwingUtilities.invokeAndWait(() -> view.run("checkpoint.save"));
       awaitState(
-          () -> view.proposals().proposal().manualCheckpoint(), "the checkpoint to save", 90);
+          () -> proposals(view.proposals()).proposal().manualCheckpoint(),
+          "the checkpoint to save",
+          90);
 
       // Extending the box adds two rows of five cells.
       var edited = original.replace("max = [6, 3, 8]", "max = [6, 3, 10]");
@@ -105,8 +108,8 @@ class RealProposalTest {
     return onEdt(() -> {
       StudioTheme.install(Theme.DARK);
       var view = WorkspaceView.of(local).changeTheme(theme -> {}).preferences(preferences).build();
-      view.proposals().confirmationForTest((plan, unsaved) -> true);
-      view.proposals().noticeForTest(text -> {});
+      proposals(view.proposals()).confirmationForTest((plan, unsaved) -> true);
+      proposals(view.proposals()).noticeForTest(text -> {});
       return view;
     });
   }
@@ -157,15 +160,15 @@ class RealProposalTest {
   }
 
   private static boolean refreshUntilCellsAreShown(WorkspaceView view) {
-    var review = view.proposals().review();
+    var review = proposals(view.proposals()).review();
     if (review != null && review.design().map(d -> !d.isEmpty()).orElse(false)) return true;
     if (view.unavailableReason("proposal.refresh") == null) view.run("proposal.refresh");
     return false;
   }
 
   private static void assertChangedCells(WorkspaceView view) throws Exception {
-    var review = onEdt(() -> view.proposals().review());
-    var checkpoint = onEdt(() -> view.proposals().proposal().checkpoint()).orElseThrow();
+    var review = onEdt(() -> proposals(view.proposals()).review());
+    var checkpoint = onEdt(() -> proposals(view.proposals()).proposal().checkpoint()).orElseThrow();
     assertTrue(checkpoint.hasDesignCells(), "the Engine's design cells were kept");
     assertFalse(checkpoint.designCells().orElseThrow().runs().isEmpty());
     assertEquals(List.of("piece.ae"), review.files().stream().map(f -> f.path()).toList());

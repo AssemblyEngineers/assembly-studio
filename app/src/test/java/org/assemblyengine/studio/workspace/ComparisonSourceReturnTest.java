@@ -28,6 +28,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
+import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

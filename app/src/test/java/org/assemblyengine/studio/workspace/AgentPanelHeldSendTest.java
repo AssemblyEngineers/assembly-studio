@@ -8,6 +8,7 @@ import static org.assemblyengine.studio.workspace.ScriptedAgent.reply;
 import static org.assemblyengine.studio.workspace.ScriptedAgent.text;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -85,7 +86,7 @@ class AgentPanelHeldSendTest {
     awaitState(
         () ->
             DESIGN.equals(view.editorPanel().currentFile())
-                && view.proposals().agentTurnUnavailableReason() == null,
+                && proposals(view.proposals()).agentTurnUnavailableReason() == null,
         "the editor and checkpoint controls");
   }
 
@@ -109,7 +110,7 @@ class AgentPanelHeldSendTest {
 
     var release = new CompletableFuture<Void>();
     try {
-      SwingUtilities.invokeAndWait(() -> view.proposals().holdWorkerForTest(release));
+      SwingUtilities.invokeAndWait(() -> proposals(view.proposals()).holdWorkerForTest(release));
       send(MESSAGE);
       awaitState(view.proposals()::agentOwnsDisk, "the pending checkpoint reservation");
       SwingUtilities.invokeAndWait(() -> {
@@ -175,7 +176,7 @@ class AgentPanelHeldSendTest {
       assertEquals(0, agent.waitingPermissions());
       assertNull(named(agent, "agentPermissionCard"));
       assertFalse(view.proposals().agentOwnsDisk());
-      assertTrue(view.proposals().proposal().checkpoint().isEmpty());
+      assertTrue(proposals(view.proposals()).proposal().checkpoint().isEmpty());
       assertFalse(view.proposals().isOpen());
     });
     assertEquals(SOURCE, Files.readString(site.resolve(DESIGN)));

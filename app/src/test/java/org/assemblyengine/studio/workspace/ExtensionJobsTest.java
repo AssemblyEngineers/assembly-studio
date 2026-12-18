@@ -50,6 +50,8 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.editor.DesignDocuments;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.review.JobPreviews;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.assemblyengine.studio.workspace.run.RunLog;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.junit.jupiter.api.AfterEach;
@@ -73,7 +75,7 @@ class ExtensionJobsTest {
   private Notice currentProblem;
   private final AtomicLong generation = new AtomicLong();
   private final RunLog runs = new RunLog();
-  private final JobPreviews previews = new JobPreviews(Path.of("/site"));
+  private final JobPreviews previews = ReviewTestHooks.jobPreviews(Path.of("/site"));
   private final List<String> completed = new ArrayList<>();
   private final List<Boolean> callbackThreads = new ArrayList<>();
   private ExtensionJobs jobs;

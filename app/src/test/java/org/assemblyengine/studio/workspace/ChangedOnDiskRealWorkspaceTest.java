@@ -4,6 +4,7 @@ import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitText;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -594,7 +595,7 @@ class ChangedOnDiskRealWorkspaceTest {
       var grade = site.resolve(GRADE);
       String text = Files.readString(grade);
       awaitState(
-          () -> view.proposals().agentTurnUnavailableReason() == null,
+          () -> proposals(view.proposals()).agentTurnUnavailableReason() == null,
           "the workspace to allow an agent turn",
           30);
       var turn = edt(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
@@ -603,7 +604,7 @@ class ChangedOnDiskRealWorkspaceTest {
       String savedByAgent = text.replace("min = [4, -64, 4]", "min = [5, -64, 4]");
       writeDuringAgentTurn(grade, savedByAgent);
       assertNull(edt(() -> diskBanner(view)), "No banner while the agent works");
-      edt(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+      edt(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
       var note =
           (JTextComponent) awaitComponent(() -> conflictNote(view), "Review's agent edit conflict");
       assertTrue(

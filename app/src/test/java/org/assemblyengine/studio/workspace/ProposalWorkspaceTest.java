@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -85,6 +86,8 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.EditorSearch;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.assemblyengine.studio.workspace.preview.SceneMarks;
+import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.assemblyengine.studio.workspace.site.SiteDiskChange;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.AfterEach;
@@ -143,12 +146,12 @@ class ProposalWorkspaceTest {
               .prompts(standIns.prompts())
               .deliveries(standIns.deliveries())
               .build();
-      view.proposals().cellsForTest(cellsPath::get);
-      view.proposals().noticeForTest(text -> {});
+      proposals(view.proposals()).cellsForTest(cellsPath::get);
+      proposals(view.proposals()).noticeForTest(text -> {});
       view.view3dPane().setSize(800, 520);
     });
     WorkspaceTestSupport.awaitLoaded(view);
-    until(() -> view.proposals().proposal() != null);
+    until(() -> proposals(view.proposals()).proposal() != null);
   }
 
   @AfterEach
@@ -202,7 +205,7 @@ class ProposalWorkspaceTest {
   /// Runs a proposal command and waits for its background step to end.
   private void step(String id) throws Exception {
     run(id);
-    until(() -> !ui(() -> view.proposals().busy()));
+    until(() -> !ui(() -> proposals(view.proposals()).busy()));
   }
 
   private void startProposal() throws Exception {
@@ -215,7 +218,7 @@ class ProposalWorkspaceTest {
   private void startAgentReview() throws Exception {
     var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
     write("gate.ae", GATE + "\n# Changed by the agent\n");
-    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    ui(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
   }
 
   private void reviewAfterEditing() throws Exception {
@@ -223,7 +226,7 @@ class ProposalWorkspaceTest {
     run("proposal.review");
     // The design cells of today differ from the checkpoint's only once this review has been made.
     until(() -> {
-      var review = ui(() -> view.proposals().review());
+      var review = ui(() -> proposals(view.proposals()).review());
       return review != null && review.design().map(d -> !d.isEmpty()).orElse(false);
     });
   }
@@ -260,7 +263,7 @@ class ProposalWorkspaceTest {
     assertEquals("There is no accept to undo.", reason("proposal.undo-accept"));
     assertEquals("Undo last accepted edit", ui(this::acceptUndoTitle));
     assertNull(reason("checkpoint.save"));
-    assertNull(ui(() -> view.proposals().review()));
+    assertNull(ui(() -> proposals(view.proposals()).review()));
   }
 
   @Test
@@ -296,18 +299,18 @@ class ProposalWorkspaceTest {
     startProposal();
 
     assertTrue(statusText().contains("Checkpoint review open"), statusText());
-    var checkpoint = ui(() -> view.proposals().proposal().checkpoint()).orElseThrow();
+    var checkpoint = ui(() -> proposals(view.proposals()).proposal().checkpoint()).orElseThrow();
     assertTrue(checkpoint.hasDesignCells(), "the cells of the moment are kept");
     assertEquals(List.of("gate.ae", "plots/east.ae", "site.ae"), checkpoint.designFiles());
     assertNull(reason("proposal.review"));
-    until(() -> ui(() -> view.proposals().review() != null));
+    until(() -> ui(() -> proposals(view.proposals()).review() != null));
     assertNull(reason("proposal.accept"));
     assertNull(reason("proposal.reject"));
     assertNotNull(reason("proposal.send-back"));
     assertTrue(reason("checkpoint.save").contains("already open"), reason("checkpoint.save"));
     assertNotNull(reason("proposal.undo-accept"));
     run("proposal.review-files");
-    assertEquals(1, ui(() -> view.proposals().pane().tabs().getSelectedIndex()));
+    assertEquals(1, ui(() -> proposals(view.proposals()).pane().tabs().getSelectedIndex()));
   }
 
   @Test
@@ -315,7 +318,7 @@ class ProposalWorkspaceTest {
     var entered = new CountDownLatch(1);
     var release = new CountDownLatch(1);
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .cellsForTest(() -> {
               assertFalse(SwingUtilities.isEventDispatchThread());
               entered.countDown();
@@ -340,30 +343,30 @@ class ProposalWorkspaceTest {
             blocked.contains("keeping the files from before its changes"), id + ": " + blocked);
       }
       run("proposal.reject");
-      assertNotNull(ui(() -> view.proposals().agentTurnUnavailableReason()));
+      assertNotNull(ui(() -> proposals(view.proposals()).agentTurnUnavailableReason()));
     } finally {
       release.countDown();
     }
     var turn = prepared.get(20, TimeUnit.SECONDS);
     assertTrue(turn.created());
-    var checkpoint = ui(() -> view.proposals().proposal().checkpoint()).orElseThrow();
+    var checkpoint = ui(() -> proposals(view.proposals()).proposal().checkpoint()).orElseThrow();
     assertEquals(turn.checkpoint(), checkpoint.id());
     assertTrue(Files.isRegularFile(checkpoint.directory().resolve("manifest.json")));
     assertTrue(checkpoint.hasDesignCells());
     assertFalse(ui(() -> view.editorPanel().isBusy()));
 
-    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    ui(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
 
     assertFalse(ui(() -> view.proposals().isOpen()));
     assertFalse(Files.exists(checkpoint.directory()));
-    assertNull(ui(() -> view.proposals().agentTurnUnavailableReason()));
+    assertNull(ui(() -> proposals(view.proposals()).agentTurnUnavailableReason()));
   }
 
   @Test
   void statusAndTypingRespondWhileTheCheckpointCopyIsBlocked() throws Exception {
     SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
     openGateSource();
-    var proposal = ui(() -> view.proposals().proposal());
+    var proposal = ui(() -> proposals(view.proposals()).proposal());
     var store = checkpointStore();
     var input = new CompletableFuture<String>();
     var edt = ui(Thread::currentThread);
@@ -386,7 +389,7 @@ class ProposalWorkspaceTest {
       });
       assertTrue(awaitInputDuringCopy(input, edt).endsWith("# Typed during checkpoint\n"));
     }
-    until(() -> !ui(() -> view.proposals().busy()));
+    until(() -> !ui(() -> proposals(view.proposals()).busy()));
     assertTrue(ui(proposal::manualCheckpoint));
     assertEquals(GATE, read("gate.ae"));
   }
@@ -414,7 +417,7 @@ class ProposalWorkspaceTest {
       }
     }
 
-    until(() -> !ui(() -> view.proposals().busy()));
+    until(() -> !ui(() -> proposals(view.proposals()).busy()));
     assertFalse(ui(() -> view.proposals().isOpen()));
     assertEquals(kept, read("gate.ae"));
     if (typeDuringCopy) {
@@ -425,7 +428,8 @@ class ProposalWorkspaceTest {
       assertFalse(ui(editor::currentDirty));
     }
     pressSourceHistory("edit.undo", "Undo Keep changes");
-    until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
+    until(
+        () -> ui(() -> view.proposals().isOpen() && proposals(view.proposals()).review() != null));
     assertEquals(GATE, read("gate.ae"));
     assertEquals(GATE, ui(editor::currentText));
   }
@@ -435,7 +439,7 @@ class ProposalWorkspaceTest {
   void checkpointKeepRefusesAChangedEditorBeforeAdmission(boolean reopenTab) throws Exception {
     var kept = reviewSavedGateEdit();
     var editor = view.editorPanel();
-    var controller = view.proposals();
+    var controller = proposals(view.proposals());
     var checkpoint = ui(() -> controller.proposal().checkpoint());
     var original = ui(editor::selectedEditor);
     var later = "# Typed before admission\n";
@@ -475,14 +479,15 @@ class ProposalWorkspaceTest {
     saveOpenFiles();
     step("proposal.review");
     awaitReviewedFiles("gate.ae");
-    assertEquals(GATE + edit, ui(() -> view.proposals().review().files().getFirst().after()));
+    assertEquals(
+        GATE + edit, ui(() -> proposals(view.proposals()).review().files().getFirst().after()));
     openGateSource();
     assertNull(reason("proposal.accept"));
     return GATE + edit;
   }
 
   private CheckpointStore checkpointStore() throws Exception {
-    var proposal = ui(() -> view.proposals().proposal());
+    var proposal = ui(() -> proposals(view.proposals()).proposal());
     var storeField = Proposal.class.getDeclaredField("store");
     storeField.setAccessible(true);
     return (CheckpointStore) storeField.get(proposal);
@@ -528,7 +533,7 @@ class ProposalWorkspaceTest {
     var completedOnEdt = new CompletableFuture<Boolean>();
     var finished =
         ui(() -> {
-          var future = view.proposals().finishAgentTurn(turn);
+          var future = proposals(view.proposals()).finishAgentTurn(turn);
           future.thenAccept(
               message -> completedOnEdt.complete(SwingUtilities.isEventDispatchThread()));
           return future;
@@ -538,31 +543,36 @@ class ProposalWorkspaceTest {
     assertTrue(completedOnEdt.get(20, TimeUnit.SECONDS));
     assertEquals(
         List.of("agent-added.ae", "gate.ae"),
-        ui(() -> view.proposals().review().files()).stream().map(file -> file.path()).toList());
-    assertEquals(turn.checkpoint(), ui(() -> view.proposals().review().checkpoint()));
+        ui(() -> proposals(view.proposals()).review().files()).stream()
+            .map(file -> file.path())
+            .toList());
+    assertEquals(turn.checkpoint(), ui(() -> proposals(view.proposals()).review().checkpoint()));
     assertTrue(ui(() -> view.proposals().isOpen()));
     assertTrue(statusText().contains("Proposal ready for review."));
     assertNull(reason("proposal.accept"));
-    assertNull(ui(() -> view.proposals().agentTurnUnavailableReason()));
+    assertNull(ui(() -> proposals(view.proposals()).agentTurnUnavailableReason()));
   }
 
   @Test
   void anUnchangedTurnReusesAndPreservesAnAlreadyOpenProposal() throws Exception {
     startAgentReview();
-    var original = ui(() -> view.proposals().proposal().checkpoint()).orElseThrow();
+    var original = ui(() -> proposals(view.proposals()).proposal().checkpoint()).orElseThrow();
 
     var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
     assertFalse(turn.created());
     assertEquals(original.id(), turn.checkpoint());
-    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    ui(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
 
     assertEquals(
         List.of("gate.ae"),
-        ui(() -> view.proposals().review().files()).stream().map(file -> file.path()).toList());
+        ui(() -> proposals(view.proposals()).review().files()).stream()
+            .map(file -> file.path())
+            .toList());
     assertTrue(ui(() -> view.proposals().isOpen()));
     assertTrue(Files.exists(original.directory()));
     assertEquals(
-        original.id(), ui(() -> view.proposals().proposal().checkpoint()).orElseThrow().id());
+        original.id(),
+        ui(() -> proposals(view.proposals()).proposal().checkpoint()).orElseThrow().id());
     assertNull(reason("proposal.reject"));
   }
 
@@ -580,10 +590,12 @@ class ProposalWorkspaceTest {
 
     assertEquals(
         "Proposal ready for review.",
-        ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS));
+        ui(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(20, TimeUnit.SECONDS));
     assertEquals(
         List.of("gate.ae"),
-        ui(() -> view.proposals().review().files()).stream().map(file -> file.path()).toList());
+        ui(() -> proposals(view.proposals()).review().files()).stream()
+            .map(file -> file.path())
+            .toList());
   }
 
   @Test
@@ -591,12 +603,12 @@ class ProposalWorkspaceTest {
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("gate.ae")));
     until(() -> ui(() -> view.editorPanel().selectPath(Path.of("gate.ae"))));
     SwingUtilities.invokeAndWait(() -> view.editorPanel().toggleCommentCurrent());
-    assertTrue(ui(() -> view.proposals().agentTurnUnavailableReason()).contains("Save"));
+    assertTrue(ui(() -> proposals(view.proposals()).agentTurnUnavailableReason()).contains("Save"));
     var refused = ui(() -> view.proposals().prepareAgentTurn());
     assertThrows(ExecutionException.class, () -> refused.get(20, TimeUnit.SECONDS));
     SwingUtilities.invokeAndWait(() -> {
       view.editorPanel().undoCurrent();
-      view.proposals()
+      proposals(view.proposals())
           .cellsForTest(() -> {
             throw new IllegalStateException("cells failed");
           });
@@ -605,8 +617,8 @@ class ProposalWorkspaceTest {
 
     var root = assertThrows(ExecutionException.class, () -> failed.get(20, TimeUnit.SECONDS));
     assertEquals("cells failed", root.getCause().getMessage());
-    assertFalse(ui(() -> view.proposals().busy()));
-    assertNull(ui(() -> view.proposals().agentTurnUnavailableReason()));
+    assertFalse(ui(() -> proposals(view.proposals()).busy()));
+    assertNull(ui(() -> proposals(view.proposals()).agentTurnUnavailableReason()));
     assertFalse(statusText().contains("cells failed"));
     assertFalse(ui(() -> view.proposals().isOpen()));
   }
@@ -616,24 +628,24 @@ class ProposalWorkspaceTest {
     var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
     write("gate.ae", "changed before the agent failed\n");
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .cellsForTest(() -> {
               throw new IllegalStateException("review cells failed");
             }));
 
-    var finished = ui(() -> view.proposals().finishAgentTurn(turn));
+    var finished = ui(() -> proposals(view.proposals()).finishAgentTurn(turn));
 
     var root = assertThrows(ExecutionException.class, () -> finished.get(20, TimeUnit.SECONDS));
     assertEquals("review cells failed", root.getCause().getMessage());
     assertFalse(statusText().contains("review cells failed"));
     assertTrue(ui(() -> view.proposals().isOpen()));
-    assertFalse(ui(() -> view.proposals().busy()));
+    assertFalse(ui(() -> proposals(view.proposals()).busy()));
     assertNull(reason("proposal.reject"));
-    assertNull(ui(() -> view.proposals().agentTurnUnavailableReason()));
+    assertNull(ui(() -> proposals(view.proposals()).agentTurnUnavailableReason()));
     assertEquals("changed before the agent failed\n", read("gate.ae"));
 
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .confirmationForTest((plan, unsaved) -> {
               assertEquals(new CheckpointStore.Restoration(List.of("gate.ae"), List.of()), plan);
               return true;
@@ -649,7 +661,7 @@ class ProposalWorkspaceTest {
     var release = new CountDownLatch(1);
     var interrupted = new CountDownLatch(1);
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .cellsForTest(() -> {
               entered.countDown();
               try {
@@ -665,7 +677,7 @@ class ProposalWorkspaceTest {
     try {
       SwingUtilities.invokeAndWait(() -> view.proposals().close());
       assertThrows(ExecutionException.class, () -> prepared.get(20, TimeUnit.SECONDS));
-      assertNotNull(ui(() -> view.proposals().agentTurnUnavailableReason()));
+      assertNotNull(ui(() -> proposals(view.proposals()).agentTurnUnavailableReason()));
       assertTrue(interrupted.await(5, TimeUnit.SECONDS));
       assertFalse(ui(() -> view.editorPanel().writes().pending()));
       assertFalse(ui(() -> view.proposals().isOpen()));
@@ -682,13 +694,13 @@ class ProposalWorkspaceTest {
     var entered = new CountDownLatch(1);
     var release = new CountDownLatch(1);
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .cellsForTest(() -> {
               entered.countDown();
               release.await();
               return BEFORE_CELLS;
             }));
-    var finished = ui(() -> view.proposals().finishAgentTurn(turn));
+    var finished = ui(() -> proposals(view.proposals()).finishAgentTurn(turn));
     assertTrue(entered.await(20, TimeUnit.SECONDS));
     try {
       SwingUtilities.invokeAndWait(() -> view.proposals().close());
@@ -719,7 +731,8 @@ class ProposalWorkspaceTest {
     var publish = delivery.get(20, TimeUnit.SECONDS);
     try {
       assertEquals(
-          "Updating design files.", ui(() -> view.proposals().agentTurnUnavailableReason()));
+          "Updating design files.",
+          ui(() -> proposals(view.proposals()).agentTurnUnavailableReason()));
       assertEquals("Updating design files.", reason("checkpoint.save"));
       var refused = ui(() -> view.proposals().prepareAgentTurn());
       assertThrows(ExecutionException.class, () -> refused.get(20, TimeUnit.SECONDS));
@@ -728,9 +741,9 @@ class ProposalWorkspaceTest {
       SwingUtilities.invokeAndWait(publish);
     }
     assertNull(saved.get(20, TimeUnit.SECONDS).error());
-    assertNull(ui(() -> view.proposals().agentTurnUnavailableReason()));
+    assertNull(ui(() -> proposals(view.proposals()).agentTurnUnavailableReason()));
     run("checkpoint.save");
-    until(() -> ui(() -> view.proposals().proposal().manualCheckpoint()));
+    until(() -> ui(() -> proposals(view.proposals()).proposal().manualCheckpoint()));
     assertFalse(ui(() -> view.proposals().isOpen()));
   }
 
@@ -738,7 +751,7 @@ class ProposalWorkspaceTest {
   void aCheckpointCanBeComparedWithoutDesignCells() throws Exception {
     // The live source: no service, so no compile to ask the cells of.
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .cellsForTest(() -> {
               throw new IOException("The language service has no compiled design yet.");
             }));
@@ -747,7 +760,10 @@ class ProposalWorkspaceTest {
     step("proposal.review");
 
     assertTrue(ui(() -> view.proposals().isOpen()));
-    assertFalse(ui(() -> view.proposals().proposal().checkpoint()).orElseThrow().hasDesignCells());
+    assertFalse(
+        ui(() -> proposals(view.proposals()).proposal().checkpoint())
+            .orElseThrow()
+            .hasDesignCells());
   }
 
   @Test
@@ -759,7 +775,7 @@ class ProposalWorkspaceTest {
 
     reviewAfterEditing();
 
-    var pane = ui(() -> view.proposals().pane());
+    var pane = ui(() -> proposals(view.proposals()).pane());
     var files = ui(() -> pane.review().files());
     assertEquals(
         List.of("gate.ae", "plots/east.ae", "plots/west.ae"),
@@ -772,7 +788,7 @@ class ProposalWorkspaceTest {
     run("proposal.review-files");
     assertEquals(split, ui(() -> view.dockHost().sizes()));
     assertTrue(ui(() -> view.editorPanel().comparing()));
-    assertNull(ui(() -> ExtensionUiFixture.named(pane, "reviewDiff")));
+    assertNull(ui(() -> ExtensionUiFixture.named(pane.component(), "reviewDiff")));
     assertSame(ui(pane::diffView), ui(this::editorDiff));
     assertTrue(ui(() -> editorDiff().changeCount()) > 0);
   }
@@ -837,7 +853,7 @@ class ProposalWorkspaceTest {
     openGateSource();
     var after = GATE.replace("[1, 1, 1]", "[2, 2, 2]") + "# Second change\n";
     if (agent) {
-      var controller = view.proposals();
+      var controller = proposals(view.proposals());
       var turn = ui(controller::prepareAgentTurn).get(10, TimeUnit.SECONDS);
       write("gate.ae", after);
       ui(() -> controller.finishAgentTurn(turn)).get(10, TimeUnit.SECONDS);
@@ -920,7 +936,9 @@ class ProposalWorkspaceTest {
     until(() -> reason("proposal.undo-accept") == null);
     step("proposal.undo-accept");
     until(() ->
-        ui(() -> view.proposals().proposal().reopened() && view.proposals().pane().showingAgent()));
+        ui(() ->
+            proposals(view.proposals()).proposal().reopened()
+                && proposals(view.proposals()).pane().showingAgent()));
     run("proposal.review-files");
     var diff = ui(() -> mountedDiff(true));
     assertTrue(ui(diff::nextChange));
@@ -970,7 +988,7 @@ class ProposalWorkspaceTest {
   }
 
   private JButton reviewButton(String name) {
-    return (JButton) ExtensionUiFixture.named(view.proposals().pane(), name);
+    return (JButton) ExtensionUiFixture.named(proposals(view.proposals()).pane().component(), name);
   }
 
   private JButton editorButton(String name) {
@@ -994,11 +1012,11 @@ class ProposalWorkspaceTest {
     assertTrue(ui(first::nextChange));
     var previous =
         ui(() -> {
-          var published = view.proposals().review();
+          var published = proposals(view.proposals()).review();
           view.run("proposal.refresh");
           return published;
         });
-    until(() -> ui(() -> view.proposals().review()) != previous);
+    until(() -> ui(() -> proposals(view.proposals()).review()) != previous);
     assertSame(first, ui(this::editorDiff));
     assertEquals(1, ui(first::currentChange));
 
@@ -1009,11 +1027,11 @@ class ProposalWorkspaceTest {
     run("proposal.review-files");
     assertSame(first, ui(this::editorDiff));
     assertFalse(ui(() -> diffArea(first).getText().contains("Unsaved edit")));
-    assertEquals(ProposalController.SAVE_FIRST, reason("proposal.accept"));
+    assertEquals(ReviewTestHooks.SAVE_FIRST, reason("proposal.accept"));
     run("proposal.refresh");
     until(() -> ui(() -> checkpointNote().contains("unsaved edits")));
-    SwingUtilities.invokeAndWait(() -> view.proposals().pane().chooseView(ReviewView.BEFORE));
-    assertEquals(ReviewView.BEFORE, ui(() -> view.proposals().pane().view()));
+    SwingUtilities.invokeAndWait(() -> proposals(view.proposals()).pane().chooseView("BEFORE"));
+    assertEquals("BEFORE", ui(() -> proposals(view.proposals()).pane().view()));
     assertTrue(ui(() -> checkpointNote().contains("unsaved edits")));
 
     SwingUtilities.invokeAndWait(() -> editorButton("openComparisonSource").doClick());
@@ -1023,12 +1041,15 @@ class ProposalWorkspaceTest {
     run("proposal.refresh");
     awaitReviewedFiles("plots/east.ae");
     run("proposal.review-files");
-    assertEquals("plots/east.ae", ui(() -> view.proposals().pane().checkpointFile().path()));
+    assertEquals(
+        "plots/east.ae", ui(() -> proposals(view.proposals()).pane().checkpointFile().path()));
     assertTrue(ui(() -> diffArea(editorDiff()).getText().contains("# Other saved edit")));
   }
 
   private String checkpointNote() {
-    return ((JTextComponent) ExtensionUiFixture.named(view.proposals().pane(), "reviewDesignNote"))
+    return ((JTextComponent)
+            ExtensionUiFixture.named(
+                proposals(view.proposals()).pane().component(), "reviewDesignNote"))
         .getText();
   }
 
@@ -1062,14 +1083,16 @@ class ProposalWorkspaceTest {
   }
 
   private JTextComponent agentConflictNote() {
-    return (JTextComponent) ExtensionUiFixture.named(view.proposals().pane(), "agentEditConflict");
+    return (JTextComponent)
+        ExtensionUiFixture.named(
+            proposals(view.proposals()).pane().component(), "agentEditConflict");
   }
 
   /// Wait for the saved comparison to publish. A refresh read does not reserve a write.
   private void awaitReviewedFiles(String... paths) throws Exception {
     until(() ->
         ui(() -> {
-          var review = view.proposals().review();
+          var review = proposals(view.proposals()).review();
           return review != null
               && review.files().stream().map(FileDiff::path).toList().equals(List.of(paths));
         }));
@@ -1081,7 +1104,7 @@ class ProposalWorkspaceTest {
     var entered = new CountDownLatch(1);
     var release = new CountDownLatch(1);
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .cellsForTest(() -> {
               entered.countDown();
               if (!release.await(10, TimeUnit.SECONDS))
@@ -1093,7 +1116,7 @@ class ProposalWorkspaceTest {
       step("proposal.review");
       assertTrue(entered.await(5, TimeUnit.SECONDS));
       run("proposal.review-files");
-      assertEquals(1, ui(() -> view.proposals().pane().tabs().getSelectedIndex()));
+      assertEquals(1, ui(() -> proposals(view.proposals()).pane().tabs().getSelectedIndex()));
       assertFalse(ui(() -> view.editorPanel().comparing()));
     } finally {
       release.countDown();
@@ -1115,8 +1138,8 @@ class ProposalWorkspaceTest {
     awaitReviewedFiles("gate.ae");
     var human = ui(this::editorDiff);
     assertNotNull(human);
-    assertNotNull(reason(ProposalController.ACCEPT_CHANGE));
-    assertNotNull(reason(ProposalController.RETURN_TO_CHAT));
+    assertNotNull(reason(ReviewTestHooks.ACCEPT_CHANGE));
+    assertNotNull(reason(ReviewTestHooks.RETURN_TO_CHAT));
     run("view.agent");
     assertFalse(ui(() -> view.editorPanel().comparing()));
     run("proposal.review-files");
@@ -1129,8 +1152,8 @@ class ProposalWorkspaceTest {
     run("proposal.review-files");
     assertTrue(ui(() -> view.editorPanel().comparing()));
     assertNull(ui(this::editorDiff), "The agent comparison owns the editor now.");
-    assertNull(reason(ProposalController.RETURN_TO_CHAT));
-    assertNull(reason(ProposalController.ACCEPT_CHANGE));
+    assertNull(reason(ReviewTestHooks.RETURN_TO_CHAT));
+    assertNull(reason(ReviewTestHooks.ACCEPT_CHANGE));
     step("proposal.accept");
     assertFalse(ui(() -> view.editorPanel().comparing()));
 
@@ -1140,7 +1163,7 @@ class ProposalWorkspaceTest {
     awaitReviewedFiles("gate.ae");
     run("proposal.review-files");
     assertTrue(ui(() -> diffArea(editorDiff()).getText().contains("# Another checkpoint edit")));
-    assertNotNull(reason(ProposalController.RETURN_TO_CHAT));
+    assertNotNull(reason(ReviewTestHooks.RETURN_TO_CHAT));
   }
 
   @Test
@@ -1164,7 +1187,8 @@ class ProposalWorkspaceTest {
       var note = (JTextArea) ExtensionUiFixture.named(editor, "reviewNoDiff");
       assertNotNull(note);
       assertTrue(note.getText().startsWith(store + "/state.bin changed."));
-      assertNull(ExtensionUiFixture.named(view.proposals().pane(), "reviewNoDiff"));
+      assertNull(
+          ExtensionUiFixture.named(proposals(view.proposals()).pane().component(), "reviewNoDiff"));
     });
   }
 
@@ -1173,7 +1197,7 @@ class ProposalWorkspaceTest {
     startProposal();
     reviewAfterEditing();
     until(() -> !ui(() -> view.sceneLayers().review().boxes().isEmpty()));
-    var pane = ui(() -> view.proposals().pane());
+    var pane = ui(() -> proposals(view.proposals()).pane());
     var design = ui(() -> pane.review().design()).orElseThrow();
     var element =
         design.elements().stream()
@@ -1195,7 +1219,7 @@ class ProposalWorkspaceTest {
   void aProposalWithoutAWorldKeepsItsSelectedRowWhenTheCanvasIsClicked() throws Exception {
     startProposal();
     reviewAfterEditing();
-    var pane = ui(() -> view.proposals().pane());
+    var pane = ui(() -> proposals(view.proposals()).pane());
     var cells =
         ui(() ->
             pane.review().design().orElseThrow().elements().stream()
@@ -1231,7 +1255,7 @@ class ProposalWorkspaceTest {
   void clickingPresentedReviewCellsSelectsTheirRowAndLeavesTheCameraAlone() throws Exception {
     startProposal();
     reviewAfterEditing();
-    var pane = ui(() -> view.proposals().pane());
+    var pane = ui(() -> proposals(view.proposals()).pane());
     var facts = ui(pane::review);
     var alone =
         facts.design().orElseThrow().elements().stream()
@@ -1243,7 +1267,7 @@ class ProposalWorkspaceTest {
     var layers = new LayeredScene(new TestScene());
     var preview = ui(() -> new View3dPane(layers, ignored -> {}, aimed));
     var marks = ui(() -> new SceneMarks(preview, layers));
-    var scene = ui(() -> new ReviewScene(preview, layers, marks));
+    var scene = ui(() -> ReviewTestHooks.scene(preview, layers, marks));
     try {
       SwingUtilities.invokeAndWait(() -> {
         scene.onPick(target -> {
@@ -1252,7 +1276,7 @@ class ProposalWorkspaceTest {
           return true;
         });
         pane.selectElementQuietly("platform_deck");
-        scene.show(ReviewView.CHANGES, facts, ReviewScene.CellNotice.IN_REVIEW);
+        scene.showChanges(facts);
         preview.setSize(800, 520);
         View3dPaneTest.layoutAfresh(preview);
       });
@@ -1292,24 +1316,24 @@ class ProposalWorkspaceTest {
   void theThreeViewsDrawTheChangesOrTheDesignAsItWasOrIs() throws Exception {
     startProposal();
     reviewAfterEditing();
-    var pane = ui(() -> view.proposals().pane());
+    var pane = ui(() -> proposals(view.proposals()).pane());
     var layer = view.sceneLayers().review();
     until(() -> !ui(() -> layer.boxes().isEmpty()));
     var changeBoxes = ui(() -> layer.boxes().size());
     assertTrue(ui(() -> layer.boxes().stream().allMatch(b -> b.kind() != null)));
     assertFalse(ui(() -> view.sceneLayers().isDesignHidden()));
 
-    SwingUtilities.invokeAndWait(() -> pane.chooseView(ReviewView.BEFORE));
+    SwingUtilities.invokeAndWait(() -> pane.chooseView("BEFORE"));
     until(
         () -> ui(() -> layer.boxes().stream().allMatch(b -> b.kind() == null && b.index() == -1)));
     var before = ui(() -> layer.boxes().size());
     assertTrue(ui(() -> view.sceneLayers().isDesignHidden()), "today's tiles give way");
 
-    SwingUtilities.invokeAndWait(() -> pane.chooseView(ReviewView.AFTER));
+    SwingUtilities.invokeAndWait(() -> pane.chooseView("AFTER"));
     until(() -> ui(() -> layer.boxes().size()) != before);
     assertTrue(ui(() -> view.sceneLayers().isDesignHidden()));
 
-    SwingUtilities.invokeAndWait(() -> pane.chooseView(ReviewView.CHANGES));
+    SwingUtilities.invokeAndWait(() -> pane.chooseView("CHANGES"));
     until(() -> ui(() -> layer.boxes().size()) == changeBoxes);
     assertFalse(ui(() -> view.sceneLayers().isDesignHidden()));
   }
@@ -1319,7 +1343,7 @@ class ProposalWorkspaceTest {
     startProposal();
     write("gate.ae", GATE.replace("[1, 1, 1]", "[2, 2, 2]"));
     reviewAfterEditing();
-    var pane = ui(() -> view.proposals().pane());
+    var pane = ui(() -> proposals(view.proposals()).pane());
 
     SwingUtilities.invokeAndWait(() -> {
       pane.tabs().setSelectedIndex(1);
@@ -1339,7 +1363,7 @@ class ProposalWorkspaceTest {
   void undoCannotTakeAProposalsCheckpointFromAnAgentDuringConfirmation(String command)
       throws Exception {
     startAgentReview();
-    var controller = view.proposals();
+    var controller = proposals(view.proposals());
     var original = ui(() -> controller.proposal().checkpoint().orElseThrow().id());
     var proposed = read("gate.ae");
     var pending = new AtomicReference<ProposalController.AgentTurn>();
@@ -1376,7 +1400,7 @@ class ProposalWorkspaceTest {
   void decisionsForThePendingFileIgnoreTypingInADecidedFile(String command, boolean keepFirst)
       throws Exception {
     SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
-    var controller = view.proposals();
+    var controller = proposals(view.proposals());
     var other = "plots/east.ae";
     var original = read(other);
     var turn = ui(controller::prepareAgentTurn).get(10, TimeUnit.SECONDS);
@@ -1389,7 +1413,7 @@ class ProposalWorkspaceTest {
       controller.pane().selectFile("gate.ae");
     });
     step(keepFirst ? "proposal.accept-file" : "proposal.reject-file");
-    until(() -> ui(() -> controller.pane().proposalFiles.pending().size() == 1));
+    until(() -> ui(() -> controller.pane().files().pending().size() == 1));
 
     var editor = openForDecision("gate.ae");
     SwingUtilities.invokeAndWait(() -> editor.selectedEditor().area().append("# still typing\n"));
@@ -1418,7 +1442,7 @@ class ProposalWorkspaceTest {
   @Test
   void undoUsesTheConfirmedFileWhenSelectionMovesToAnotherPendingFile() throws Exception {
     SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
-    var controller = view.proposals();
+    var controller = proposals(view.proposals());
     var added = "plots/west.ae";
     var proposed = "# Another proposed file\n";
     var turn = ui(controller::prepareAgentTurn).get(10, TimeUnit.SECONDS);
@@ -1441,15 +1465,15 @@ class ProposalWorkspaceTest {
     assertEquals(GATE + "# Proposed gate\n", read("gate.ae"));
     assertTrue(ui(controller::isOpen));
     assertTrue(statusText().contains("Undid the agent’s changes to " + added), statusText());
-    until(() -> ui(() -> controller.pane().proposalFiles.pending().size() == 1));
-    assertEquals("gate.ae", ui(() -> controller.pane().proposalFiles.pending().getFirst().path()));
+    until(() -> ui(() -> controller.pane().files().pending().size() == 1));
+    assertEquals("gate.ae", ui(() -> controller.pane().files().pending().getFirst().path()));
   }
 
   @Test
   void undoAsksAgainWhenAnAgentTurnPublishesNewFilesDuringConfirmation() throws Exception {
     SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
     startAgentReview();
-    var controller = view.proposals();
+    var controller = proposals(view.proposals());
     var proposed = read("gate.ae");
     var other = read("plots/east.ae") + "# Later agent turn\n";
     until(() -> ui(() -> !controller.agentOwnsDisk()));
@@ -1466,7 +1490,7 @@ class ProposalWorkspaceTest {
     assertEquals(proposed, read("gate.ae"));
     assertEquals(other, read("plots/east.ae"));
     assertTrue(statusText().contains("The review changed."), statusText());
-    assertEquals(2, ui(() -> controller.pane().proposalFiles.pending().size()));
+    assertEquals(2, ui(() -> controller.pane().files().pending().size()));
     assertTrue(ui(() -> controller.proposal().decidedFiles().isEmpty()));
   }
 
@@ -1475,7 +1499,7 @@ class ProposalWorkspaceTest {
   void undoChecksTheSavedBytesAndBulkScopeAfterConfirmation(String command) throws Exception {
     SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
     startAgentReview();
-    var controller = view.proposals();
+    var controller = proposals(view.proposals());
     var proposed = read("gate.ae");
     var later = "# Saved after confirmation\n";
     var file = command.equals("proposal.reject-file") ? "gate.ae" : "plots/east.ae";
@@ -1509,7 +1533,7 @@ class ProposalWorkspaceTest {
   void checkpointUndoDoesNotRestoreNewerBytesPublishedDuringConfirmation() throws Exception {
     SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
     startProposal();
-    var controller = view.proposals();
+    var controller = proposals(view.proposals());
     var checkpoint = ui(() -> controller.proposal().checkpoint().orElseThrow());
     var shown = new CompletableFuture<CheckpointStore.Restoration>();
     var answer = new CompletableFuture<Boolean>();
@@ -1553,8 +1577,8 @@ class ProposalWorkspaceTest {
   }
 
   private void selectAgentFile(String path) {
-    var pane = view.proposals().pane();
-    var files = (JList<?>) ExtensionUiFixture.named(pane, "proposalFiles");
+    var pane = proposals(view.proposals()).pane();
+    var files = (JList<?>) ExtensionUiFixture.named(pane.component(), "proposalFiles");
     for (int i = 0; i < files.getModel().getSize(); i++) {
       var file = (FileDiff) files.getModel().getElementAt(i);
       if (file.path().equals(path)) {
@@ -1590,7 +1614,7 @@ class ProposalWorkspaceTest {
     write("plots/west.ae", "block fence {\n  box = [9, 9, 9]\n}\n");
     Files.delete(site.resolve("plots/east.ae"));
     reviewAfterEditing();
-    var pane = ui(() -> view.proposals().pane());
+    var pane = ui(() -> proposals(view.proposals()).pane());
     var editor = view.editorPanel();
     // Both a file that will be written back and one that will be deleted are open.
     for (var path : List.of("gate.ae", "plots/west.ae")) {
@@ -1606,7 +1630,7 @@ class ProposalWorkspaceTest {
     }
     var asked = new ArrayList<Object[]>();
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .confirmationForTest((plan, unsaved) -> {
               asked.add(new Object[] {plan, unsaved});
               return true;
@@ -1629,7 +1653,7 @@ class ProposalWorkspaceTest {
     assertTrue(
         statusText().contains("Your previous files are saved as checkpoint 2."), statusText());
     assertFalse(ui(editor::comparing));
-    assertTrue(ui(() -> view.statusBar().hasAction(ProposalController.RECOVER)));
+    assertTrue(ui(() -> view.statusBar().hasAction(ReviewTestHooks.RECOVER)));
     // The open tab of the restored file reads the restored text, and the one of the deleted file is
     // closed.
     until(() ->
@@ -1649,7 +1673,7 @@ class ProposalWorkspaceTest {
     var gate = Path.of("gate.ae");
     var restored = temp.resolve("restored.ae");
     SwingUtilities.invokeAndWait(() -> {
-      view.proposals().confirmationForTest((plan, dirty) -> true);
+      proposals(view.proposals()).confirmationForTest((plan, dirty) -> true);
       editor.onSiteDiskChange(change -> {
         if (!(change instanceof SiteDiskChange.Written written) || !written.paths().contains(gate))
           return;
@@ -1671,8 +1695,7 @@ class ProposalWorkspaceTest {
       assertTrue(outcome.contains("Checkpoint 1 restored."), outcome);
       assertTrue(outcome.contains("Your previous files are saved as checkpoint 2."), outcome);
       assertEquals(
-          "Recover checkpoint 2…",
-          ui(() -> view.statusBar().actionLabel(ProposalController.RECOVER)));
+          "Recover checkpoint 2…", ui(() -> view.statusBar().actionLabel(ReviewTestHooks.RECOVER)));
     } finally {
       if (Files.exists(restored)) Files.move(restored, site.resolve(gate));
     }
@@ -1680,20 +1703,20 @@ class ProposalWorkspaceTest {
     SwingUtilities.invokeAndWait(view::dispose);
     openWindow();
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .recoveryForTest(
                 saved ->
                     saved.stream().map(CheckpointStore.Saved::id).filter(id -> id == 2).findFirst(),
                 (recovery, backup) -> true));
-    step(ProposalController.RECOVER);
+    step(ReviewTestHooks.RECOVER);
     assertEquals(proposed, read("gate.ae"));
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"proposal.reject", ProposalController.RECOVER})
+  @ValueSource(strings = {"proposal.reject", ReviewTestHooks.RECOVER})
   void checkpointCommandsExplainWhenTheLocalBackupCannotBeSaved(String command) throws Exception {
     SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
-    var controller = view.proposals();
+    var controller = proposals(view.proposals());
     var glass = "cells deck { block = \"minecraft:glass\" }\n";
     var gold = glass.replace("minecraft:glass", "minecraft:gold_block");
     write("gate.ae", glass);
@@ -1706,7 +1729,7 @@ class ProposalWorkspaceTest {
       controller.recoveryForTest(
           saved -> Optional.of(saved.getFirst().id()), (recovery, backup) -> true);
     });
-    boolean recovering = command.equals(ProposalController.RECOVER);
+    boolean recovering = command.equals(ReviewTestHooks.RECOVER);
     if (recovering) step("proposal.reject");
     var proposal = ui(controller::proposal);
     var checkpoint = proposal.checkpoint();
@@ -1745,7 +1768,7 @@ class ProposalWorkspaceTest {
     assertTrue(ui(editor::dirty));
     var asked = new ArrayList<Object[]>();
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .confirmationForTest((plan, unsaved) -> {
               asked.add(new Object[] {plan, unsaved});
               return false;
@@ -1787,13 +1810,13 @@ class ProposalWorkspaceTest {
     boolean recover = command.equals("checkpoint.recover");
     if (command.equals("proposal.reject-file")) {
       startAgentReview();
-      SwingUtilities.invokeAndWait(() -> view.proposals().pane().selectFile("gate.ae"));
+      SwingUtilities.invokeAndWait(() -> proposals(view.proposals()).pane().selectFile("gate.ae"));
     } else {
       startProposal();
       write("gate.ae", proposed);
       if (recover) {
         SwingUtilities.invokeAndWait(
-            () -> view.proposals().confirmationForTest((plan, dirty) -> true));
+            () -> proposals(view.proposals()).confirmationForTest((plan, dirty) -> true));
         step("proposal.reject");
         assertEquals(GATE, read("gate.ae"));
       }
@@ -1824,7 +1847,7 @@ class ProposalWorkspaceTest {
     } finally {
       release.complete(null);
     }
-    until(() -> !ui(() -> view.proposals().busy() || editor.isBusy()));
+    until(() -> !ui(() -> proposals(view.proposals()).busy() || editor.isBusy()));
     String restored = recover ? proposed : GATE;
     assertEquals(saveAgain ? external : restored, read("gate.ae"));
     assertTrue(ui(() -> editor.selectPath(Path.of("gate.ae"))));
@@ -1863,7 +1886,7 @@ class ProposalWorkspaceTest {
   private void holdRestoreAfterConfirmation(
       CompletableFuture<Void> confirmed, CompletableFuture<Void> release) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      var controller = view.proposals();
+      var controller = proposals(view.proposals());
       Runnable hold =
           () -> {
             controller.holdWorkerForTest(release);
@@ -1900,7 +1923,7 @@ class ProposalWorkspaceTest {
     } finally {
       release.complete(null);
     }
-    until(() -> !ui(() -> view.proposals().busy() || editor.isBusy()));
+    until(() -> !ui(() -> proposals(view.proposals()).busy() || editor.isBusy()));
     assertTrue(ui(() -> editor.selectPath(Path.of("gate.ae"))));
     assertEquals(GATE, ui(editor::currentText));
   }
@@ -1922,7 +1945,7 @@ class ProposalWorkspaceTest {
       release.complete(null);
     }
 
-    until(() -> !ui(() -> view.proposals().busy() || editor.isBusy()));
+    until(() -> !ui(() -> proposals(view.proposals()).busy() || editor.isBusy()));
     assertFalse(Files.exists(site.resolve("west.ae")));
     assertTrue(ui(() -> editor.selectPath(Path.of("west.ae"))));
     assertEquals("# proposed\n# keep this\n", ui(editor::currentText));
@@ -1938,7 +1961,7 @@ class ProposalWorkspaceTest {
     write("gate.ae", replacement);
     var editor = openForDecision("gate.ae");
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .confirmationForTest((plan, dirty) -> {
               editor.selectedEditor().area().append("# typed during confirmation\n");
               return true;
@@ -1954,12 +1977,12 @@ class ProposalWorkspaceTest {
   @Test
   void keepingChangesCanBeUndoneAfterReopeningTheSite() throws Exception {
     startProposal();
-    var first = ui(() -> view.proposals().proposal().checkpoint()).orElseThrow();
+    var first = ui(() -> proposals(view.proposals()).proposal().checkpoint()).orElseThrow();
     var edited = GATE.replace("[1, 1, 1]", "[2, 2, 2]");
     write("gate.ae", edited);
 
     reviewAfterEditing();
-    assertEquals(edited, ui(() -> view.proposals().review().files().getFirst().after()));
+    assertEquals(edited, ui(() -> proposals(view.proposals()).review().files().getFirst().after()));
     assertEquals("Keep changes", ui(() -> menuTitle("Agent", "proposal.accept")));
     assertEquals("Restore checkpoint…", ui(() -> menuTitle("Agent", "proposal.reject")));
     step("proposal.accept");
@@ -1982,14 +2005,18 @@ class ProposalWorkspaceTest {
 
     assertTrue(ui(() -> view.proposals().isOpen()));
     assertEquals(GATE, read("gate.ae"));
-    assertEquals(first.id(), ui(() -> view.proposals().proposal().checkpoint()).orElseThrow().id());
+    assertEquals(
+        first.id(),
+        ui(() -> proposals(view.proposals()).proposal().checkpoint()).orElseThrow().id());
     assertNotNull(reason("proposal.undo-accept"));
     assertEquals("Undo last accepted edit", ui(this::acceptUndoTitle));
     assertTrue(statusText().contains("Checkpoint review open"));
-    until(() -> ui(() -> view.proposals().review()) != null);
+    until(() -> ui(() -> proposals(view.proposals()).review()) != null);
     assertEquals(
         List.of("gate.ae"),
-        ui(() -> view.proposals().review().files()).stream().map(f -> f.path()).toList());
+        ui(() -> proposals(view.proposals()).review().files()).stream()
+            .map(f -> f.path())
+            .toList());
   }
 
   @ParameterizedTest
@@ -2015,8 +2042,8 @@ class ProposalWorkspaceTest {
 
     step("proposal.undo-accept");
     assertEquals(original, read(path));
-    assertTrue(ui(() -> view.proposals().proposal().reopened()));
-    assertEquals(agent, ui(() -> view.proposals().proposal().agentReview()));
+    assertTrue(ui(() -> proposals(view.proposals()).proposal().reopened()));
+    assertEquals(agent, ui(() -> proposals(view.proposals()).proposal().agentReview()));
     assertNotNull(reason("proposal.undo-accept"));
     assertEquals("Undo last accepted edit", ui(this::acceptUndoTitle));
   }
@@ -2097,7 +2124,8 @@ class ProposalWorkspaceTest {
     String proposed = acceptGateEdit(baseline);
 
     pressSourceHistory("edit.undo", "Undo Keep changes");
-    until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
+    until(
+        () -> ui(() -> view.proposals().isOpen() && proposals(view.proposals()).review() != null));
     assertEquals(baseline, read("gate.ae"));
     assertEquals(baseline, ui(() -> view.editorPanel().currentText()));
     assertEquals(
@@ -2106,18 +2134,19 @@ class ProposalWorkspaceTest {
     assertEquals("Undo Typing", ui(() -> view.editorPanel().historyName(false, false)));
     assertEquals(
         List.of("gate.ae"),
-        ui(() -> view.proposals().review().files()).stream()
+        ui(() -> proposals(view.proposals()).review().files()).stream()
             .map(fileDiff -> fileDiff.path())
             .toList());
 
     pressSourceHistory("edit.redo", "Redo Keep changes");
-    until(() -> ui(() -> !view.proposals().isOpen() && !view.proposals().busy()));
+    until(() -> ui(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy()));
     assertEquals(proposed, read("gate.ae"));
     assertEquals(proposed, ui(() -> view.editorPanel().currentText()));
     assertEquals("Undo Keep changes", ui(this::acceptUndoTitle));
 
     pressSourceHistory("edit.undo", "Undo Keep changes");
-    until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
+    until(
+        () -> ui(() -> view.proposals().isOpen() && proposals(view.proposals()).review() != null));
     pressSourceHistory("edit.undo", "Undo Typing");
     assertEquals(GATE, ui(() -> view.editorPanel().currentText()));
     assertEquals(baseline, read("gate.ae"), "native undo of typing stays in the editor");
@@ -2270,7 +2299,8 @@ class ProposalWorkspaceTest {
 
   private void undoKeepWithTyping() throws Exception {
     confirmUndoKeep(() -> run("edit.undo-workspace-edit"));
-    until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
+    until(
+        () -> ui(() -> view.proposals().isOpen() && proposals(view.proposals()).review() != null));
     until(() -> reason("edit.redo-workspace-edit") == null);
   }
 
@@ -2467,7 +2497,8 @@ class ProposalWorkspaceTest {
       if (keepFromReview) pressSourceHistory("edit.undo", "Undo Keep agent changes");
       else pressPreviewHistory("edit.undo", "Undo Keep agent changes");
     });
-    until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
+    until(
+        () -> ui(() -> view.proposals().isOpen() && proposals(view.proposals()).review() != null));
     assertFalse(Files.exists(site.resolve(first)));
     assertFalse(Files.exists(site.resolve(second)));
     assertEquals(GATE, read("gate.ae"));
@@ -2475,7 +2506,7 @@ class ProposalWorkspaceTest {
     assertFalse(ui(() -> editor.selectPath(Path.of(second))));
     var reviewed =
         ui(() ->
-            view.proposals().review().files().stream()
+            proposals(view.proposals()).review().files().stream()
                 .filter(row -> row.path().equals(first))
                 .findFirst()
                 .orElseThrow());
@@ -2737,7 +2768,7 @@ class ProposalWorkspaceTest {
     SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
     var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
     for (var file : files.entrySet()) write(file.getKey(), file.getValue());
-    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    ui(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
     until(() -> reason("proposal.accept") == null);
     step("proposal.accept");
     assertFalse(ui(() -> view.proposals().isOpen()));
@@ -2815,7 +2846,8 @@ class ProposalWorkspaceTest {
     String kept = acceptGateEdit(GATE);
 
     pressPreviewHistory("edit.undo", "Undo Keep changes");
-    until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
+    until(
+        () -> ui(() -> view.proposals().isOpen() && proposals(view.proposals()).review() != null));
     assertEquals(GATE, read("gate.ae"));
     assertEquals(
         "Restored the reviewed files from the checkpoint. The changes are open again in Review.",
@@ -2827,7 +2859,7 @@ class ProposalWorkspaceTest {
         new Dimension(900, ui(() -> bar.getPreferredSize().height)));
 
     pressPreviewHistory("edit.redo", "Redo Keep changes");
-    until(() -> ui(() -> !view.proposals().isOpen() && !view.proposals().busy()));
+    until(() -> ui(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy()));
     assertEquals(kept, read("gate.ae"));
     assertEquals("Redid “Keep changes”.", ui(() -> view.statusBar().message()));
   }
@@ -2837,17 +2869,19 @@ class ProposalWorkspaceTest {
     openGateSource();
     String proposed = acceptGateEdit(GATE);
     pressSourceHistory("edit.undo", "Undo Keep changes");
-    until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
+    until(
+        () -> ui(() -> view.proposals().isOpen() && proposals(view.proposals()).review() != null));
     assertEquals(GATE, read("gate.ae"));
-    assertEquals(proposed, ui(() -> view.proposals().review().files().getFirst().after()));
+    assertEquals(
+        proposed, ui(() -> proposals(view.proposals()).review().files().getFirst().after()));
 
     close();
     openWindow();
     assertTrue(ui(() -> view.proposals().isOpen()));
     step("proposal.review");
-    until(() -> ui(() -> view.proposals().review() != null));
+    until(() -> ui(() -> proposals(view.proposals()).review() != null));
 
-    var review = ui(() -> view.proposals().review());
+    var review = ui(() -> proposals(view.proposals()).review());
     assertEquals(List.of("gate.ae"), review.files().stream().map(file -> file.path()).toList());
     assertEquals(proposed, review.files().getFirst().after());
     assertEquals(GATE, read("gate.ae"));
@@ -2859,12 +2893,12 @@ class ProposalWorkspaceTest {
 
     openGateSource();
     pressSourceHistory("edit.undo", "Undo Keep changes");
-    until(() -> ui(() -> view.proposals().isOpen() && !view.proposals().busy()));
+    until(() -> ui(() -> view.proposals().isOpen() && !proposals(view.proposals()).busy()));
     close();
     openWindow();
     openGateSource();
     pressSourceHistory("edit.redo", "Redo Keep changes");
-    until(() -> ui(() -> !view.proposals().isOpen() && !view.proposals().busy()));
+    until(() -> ui(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy()));
     assertEquals(proposed, read("gate.ae"));
     assertEquals(proposed, ui(() -> view.editorPanel().currentText()));
   }
@@ -2872,18 +2906,18 @@ class ProposalWorkspaceTest {
   @Test
   void statusCountsPendingFilesUntilTheAcceptedChangesAreReopenedTogether() throws Exception {
     SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
-    var controller = view.proposals();
+    var controller = proposals(view.proposals());
     var turn = ui(controller::prepareAgentTurn).get(10, TimeUnit.SECONDS);
     write("gate.ae", GATE + "# Changed by the agent\n");
     write("plots/east.ae", read("plots/east.ae") + "# Changed by the agent\n");
     write("plots/west.ae", "# New design file\n");
     ui(() -> controller.finishAgentTurn(turn)).get(10, TimeUnit.SECONDS);
-    until(() -> ui(() -> controller.pane().proposalFiles.pending().size() == 3));
+    until(() -> ui(() -> controller.pane().files().pending().size() == 3));
     assertEquals("Agent changes · 3 files to decide", ui(() -> proposalStatus().getText()));
 
     SwingUtilities.invokeAndWait(() -> controller.pane().selectFile("gate.ae"));
     step("proposal.accept-file");
-    until(() -> ui(() -> controller.pane().proposalFiles.pending().size() == 2));
+    until(() -> ui(() -> controller.pane().files().pending().size() == 2));
     assertEquals("Agent changes · 2 files to decide", ui(() -> proposalStatus().getText()));
 
     step("proposal.accept");
@@ -2927,13 +2961,13 @@ class ProposalWorkspaceTest {
     until(() -> reason("proposal.accept") == null);
     step("proposal.accept");
     step("proposal.undo-accept");
-    until(() -> ui(() -> view.proposals().proposal().reopened()));
+    until(() -> ui(() -> proposals(view.proposals()).proposal().reopened()));
     assertEquals(GATE, read("gate.ae"));
 
     close();
     openWindow();
     step("proposal.review");
-    until(() -> ui(() -> view.proposals().pane().showingAgent()));
+    until(() -> ui(() -> proposals(view.proposals()).pane().showingAgent()));
     assertEquals("Redo Keep agent changes", ui(() -> view.editorPanel().historyName(true, true)));
     var other = "plots/east.ae";
     var saved = read(other);
@@ -2973,7 +3007,7 @@ class ProposalWorkspaceTest {
     SwingUtilities.invokeAndWait(() -> {
       var editor = view.editorPanel();
       editor.selectedEditor().area().append("# Still editing\n");
-      var proposal = view.proposals().proposal();
+      var proposal = proposals(view.proposals()).proposal();
       var held = proposal.view().held();
       assertNotNull(held);
       editor.replayCheckpoint(proposal, held, true, null, result::complete);
@@ -2985,7 +3019,7 @@ class ProposalWorkspaceTest {
         result.get(5, TimeUnit.SECONDS));
     assertEquals(draft, ui(() -> view.editorPanel().currentText()));
     assertEquals(GATE, read("gate.ae"));
-    assertTrue(ui(() -> view.proposals().proposal().reopened()));
+    assertTrue(ui(() -> proposals(view.proposals()).proposal().reopened()));
   }
 
   @Test
@@ -2996,7 +3030,9 @@ class ProposalWorkspaceTest {
     String proposed = acceptGateEdit(GATE);
     pressSourceHistory("edit.undo", "Undo Keep changes");
     until(() ->
-        ui(() -> view.proposals().review() != null && !view.editorPanel().writes().pending()));
+        ui(() ->
+            proposals(view.proposals()).review() != null
+                && !view.editorPanel().writes().pending()));
 
     var store = checkpointStore();
     var edt = ui(Thread::currentThread);
@@ -3018,7 +3054,7 @@ class ProposalWorkspaceTest {
     openGateSource();
     assertEquals(GATE, read("gate.ae"));
     pressSourceHistory("edit.redo", "Redo Keep changes");
-    until(() -> ui(() -> !view.proposals().isOpen() && !view.proposals().busy()));
+    until(() -> ui(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy()));
     assertEquals(proposed, read("gate.ae"));
   }
 
@@ -3038,7 +3074,8 @@ class ProposalWorkspaceTest {
     });
     saveOpenFiles();
     reviewAfterEditing();
-    assertEquals(proposed, ui(() -> view.proposals().review().files().getFirst().after()));
+    assertEquals(
+        proposed, ui(() -> proposals(view.proposals()).review().files().getFirst().after()));
     step("proposal.accept");
     assertEquals(proposed, read("gate.ae"));
     return proposed;
@@ -3099,9 +3136,9 @@ class ProposalWorkspaceTest {
   @Test
   void sendingBackSavesTheCommentAsAnAnnotationAndKeepsTheProposalOpen() throws Exception {
     startAgentReview();
-    var pane = ui(() -> view.proposals().pane());
+    var pane = ui(() -> proposals(view.proposals()).pane());
     SwingUtilities.invokeAndWait(() -> {
-      assertEquals("gate.ae", pane.proposalFiles.selectedFile().path());
+      assertEquals("gate.ae", pane.files().selectedFile().path());
       pane.commentArea().setText("  Keep the deck one block lower.  ");
     });
 
@@ -3112,7 +3149,8 @@ class ProposalWorkspaceTest {
     assertEquals("Keep the deck one block lower.", kept.getFirst().note());
     assertEquals(Optional.of("gate.ae"), kept.getFirst().file());
     assertEquals(
-        Optional.of(ui(() -> view.proposals().proposal().checkpoint()).orElseThrow().id()),
+        Optional.of(
+            ui(() -> proposals(view.proposals()).proposal().checkpoint()).orElseThrow().id()),
         kept.getFirst().proposal());
     assertTrue(ui(() -> view.proposals().isOpen()));
     assertEquals("", ui(() -> pane.commentArea().getText()), "the box is empty once saved");
@@ -3127,11 +3165,11 @@ class ProposalWorkspaceTest {
     startAgentReview();
     var nextTurn = new CompletableFuture<ProposalController.AgentTurn>();
     SwingUtilities.invokeAndWait(() -> {
-      view.proposals()
+      proposals(view.proposals())
           .handoff((checkpoint, comments) -> {
             assertTrue(SwingUtilities.isEventDispatchThread());
-            assertFalse(view.proposals().busy());
-            assertNull(view.proposals().agentTurnUnavailableReason());
+            assertFalse(proposals(view.proposals()).busy());
+            assertNull(proposals(view.proposals()).agentTurnUnavailableReason());
             assertEquals("Please lower the deck.", comments.getFirst().note());
             assertEquals("Saved 1 comment for the agent.", view.statusBar().message());
             view.proposals()
@@ -3141,7 +3179,7 @@ class ProposalWorkspaceTest {
                   else nextTurn.completeExceptionally(failure);
                 });
           });
-      view.proposals().pane().commentArea().setText("Please lower the deck.");
+      proposals(view.proposals()).pane().commentArea().setText("Please lower the deck.");
     });
 
     run("proposal.send-back");
@@ -3149,7 +3187,7 @@ class ProposalWorkspaceTest {
 
     assertFalse(turn.created());
     assertEquals(turn.checkpoint(), Annotations.read(site).getFirst().proposal().orElseThrow());
-    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    ui(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
     assertTrue(ui(() -> view.proposals().isOpen()));
   }
 
@@ -3217,7 +3255,7 @@ class ProposalWorkspaceTest {
     try {
       gateChangedKeptFileRefresh(entered, release);
       SwingUtilities.invokeAndWait(() -> {
-        view.proposals().afterWorkerForTest(() -> exited.complete(null));
+        proposals(view.proposals()).afterWorkerForTest(() -> exited.complete(null));
         view.requestClose(
             view::dispose,
             () -> {
@@ -3233,7 +3271,7 @@ class ProposalWorkspaceTest {
     assertEquals(recorded, Files.readString(state), "the retired refresh rewrote proposal.json");
     run("proposal.refresh");
     until(this::changedGatePending);
-    assertTrue(ui(() -> view.proposals().proposal().decidedFiles().isEmpty()));
+    assertTrue(ui(() -> proposals(view.proposals()).proposal().decidedFiles().isEmpty()));
     assertTrue(Proposal.open(preferences.checkpointsDirectory(), site).decidedFiles().isEmpty());
   }
 
@@ -3249,7 +3287,8 @@ class ProposalWorkspaceTest {
     try {
       gateChangedKeptFileRefresh(entered, releaseRead);
       // Once the read posts its result, keep the worker occupied until the EDT admits the write.
-      SwingUtilities.invokeAndWait(() -> view.proposals().holdWorkerForTest(releaseWrite));
+      SwingUtilities.invokeAndWait(
+          () -> proposals(view.proposals()).holdWorkerForTest(releaseWrite));
       releaseRead.countDown();
       until(() -> ui(() -> view.editorPanel().writes().pending()));
       assertEquals(recorded, Files.readString(state));
@@ -3263,7 +3302,7 @@ class ProposalWorkspaceTest {
     until(() -> ui(() -> !view.editorPanel().writes().pending()));
     assertTrue(requestCloseSite());
     openWindow();
-    assertTrue(ui(() -> view.proposals().proposal().decidedFiles().isEmpty()));
+    assertTrue(ui(() -> proposals(view.proposals()).proposal().decidedFiles().isEmpty()));
   }
 
   private boolean requestCloseSite() throws Exception {
@@ -3285,7 +3324,7 @@ class ProposalWorkspaceTest {
       throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       view.stopWatchingSiteForTest();
-      view.proposals()
+      proposals(view.proposals())
           .cellsForTest(() -> {
             entered.countDown();
             if (!release.await(10, TimeUnit.SECONDS))
@@ -3300,7 +3339,7 @@ class ProposalWorkspaceTest {
 
   private boolean changedGatePending() throws Exception {
     return ui(() ->
-        view.proposals().pane().proposalFiles.pending().stream()
+        proposals(view.proposals()).pane().files().pending().stream()
             .anyMatch(file ->
                 file.path().equals("gate.ae") && "# Changed after Keep\n".equals(file.after())));
   }
@@ -3319,7 +3358,7 @@ class ProposalWorkspaceTest {
   private void assertKeptGate() throws Exception {
     assertEquals(
         Map.of("gate.ae", Proposal.FileDecision.KEPT),
-        ui(() -> view.proposals().proposal().decidedFiles()));
+        ui(() -> proposals(view.proposals()).proposal().decidedFiles()));
   }
 
   private void interruptRestore() throws Exception {
@@ -3362,8 +3401,8 @@ class ProposalWorkspaceTest {
               .changeTheme(theme -> {})
               .preferences(preferences)
               .build();
-      view.proposals().holdWorkerForTest(release);
-      view.proposals().noticeForTest(message -> recovered.complete(null));
+      proposals(view.proposals()).holdWorkerForTest(release);
+      proposals(view.proposals()).noticeForTest(message -> recovered.complete(null));
       view.stopWatchingSiteForTest();
     });
     var editor = view.editorPanel();
@@ -3403,7 +3442,7 @@ class ProposalWorkspaceTest {
               .changeTheme(theme -> {})
               .preferences(preferences)
               .build();
-      view.proposals().noticeForTest(told::add);
+      proposals(view.proposals()).noticeForTest(told::add);
     });
     WorkspaceTestSupport.awaitLoaded(view);
     until(() -> ui(() -> !told.isEmpty()));
@@ -3426,7 +3465,7 @@ class ProposalWorkspaceTest {
               .preferences(preferences)
               .build();
       // Before the first event runs, which opens the proposal.
-      view.proposals().noticeForTest(told::add);
+      proposals(view.proposals()).noticeForTest(told::add);
     });
     WorkspaceTestSupport.awaitLoaded(view);
     until(() -> ui(() -> !told.isEmpty()));
@@ -3469,11 +3508,11 @@ class ProposalWorkspaceTest {
 
     run("proposal.review");
 
-    assertNotNull(ui(() -> view.proposals().pane()));
-    until(() -> ui(() -> view.proposals().review()) != null);
+    assertNotNull(ui(() -> proposals(view.proposals()).pane()));
+    until(() -> ui(() -> proposals(view.proposals()).review()) != null);
     assertEquals(
-        ui(() -> view.proposals().proposal().checkpoint()).orElseThrow().id(),
-        ui(() -> view.proposals().review().checkpoint()));
+        ui(() -> proposals(view.proposals()).proposal().checkpoint()).orElseThrow().id(),
+        ui(() -> proposals(view.proposals()).review().checkpoint()));
   }
 
   @Test

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -33,6 +34,7 @@ import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -254,7 +256,7 @@ final class DiffViewportTest {
     try {
       var image =
           onEdt(() -> {
-            var diff = workspace.proposals().pane().diffView();
+            var diff = proposals(workspace.proposals()).pane().diffView();
             size(workspace, 1440, 900);
             selectChange(diff, 4);
             var wide = ReviewScreenshotTest.capture(workspace, new Dimension(1440, 900), () -> {});
@@ -268,7 +270,7 @@ final class DiffViewportTest {
 
             var compact =
                 ReviewScreenshotTest.capture(workspace, new Dimension(960, 640), () -> {});
-            assertSame(diff, workspace.proposals().pane().diffView());
+            assertSame(diff, proposals(workspace.proposals()).pane().diffView());
             assertEquals(4, diff.currentChange());
             assertChangeInView(diff);
             assertTrue(scroll(diff).getViewport().getViewPosition().y > 0);
@@ -310,8 +312,7 @@ final class DiffViewportTest {
           () -> workspace.unavailableReason(ProposalController.REVIEW) == null, "Review changes");
       Files.writeString(design, AFTER);
       SwingUtilities.invokeAndWait(() -> {
-        workspace
-            .proposals()
+        proposals(workspace.proposals())
             .cellsForTest(() -> {
               throw new IOException("No world snapshot is chosen for design checks.");
             });

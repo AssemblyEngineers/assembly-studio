@@ -7,6 +7,7 @@ import static org.assemblyengine.studio.workspace.ScriptedAgent.reply;
 import static org.assemblyengine.studio.workspace.ScriptedAgent.text;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -61,6 +62,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -86,7 +88,7 @@ class AgentCollaborationReviewTest {
   private Path site;
   private StudioPreferences preferences;
   private WorkspaceView view;
-  private ProposalController review;
+  private ReviewTestHooks.Proposals review;
   private AgentPanel agent;
 
   @BeforeEach
@@ -105,7 +107,7 @@ class AgentCollaborationReviewTest {
 
   private void openWindow() throws Exception {
     view = onEdt(() -> workspace(preferences));
-    review = view.proposals();
+    review = proposals(view.proposals());
     agent = view.agentPanelForTest();
     SwingUtilities.invokeAndWait(() -> {
       // Review adopts the adapter's writes explicitly. Keep watcher delivery out of that ordering.
@@ -215,10 +217,10 @@ class AgentCollaborationReviewTest {
   private void reverseKeepWithReviewOpen() throws Exception {
     var checkpoint = onEdt(() -> review.proposal().checkpoint().orElseThrow());
     long nextNumber = review.proposal().nextNumber();
-    var keptDiff = onEdt(() -> review.pane().proposalFiles.diff());
+    var keptDiff = onEdt(() -> review.pane().files().diff());
     assertKeepAction(UNDO_KEEP, "Undo keep");
     ReviewScreenshotTest.shootEveryTheme(
-        "review-undo-keep", review.pane(), new Dimension(380, 700));
+        "review-undo-keep", review.pane().component(), new Dimension(380, 700));
 
     SwingUtilities.invokeAndWait(() -> fileButton(UNDO_KEEP).doClick());
     awaitBothPending();
@@ -226,11 +228,11 @@ class AgentCollaborationReviewTest {
     assertReviewStanding(keptDiff, "2 files need review.");
     assertNotes(1, 0);
     ReviewScreenshotTest.shootEveryTheme(
-        "review-redo-keep", review.pane(), new Dimension(380, 700));
+        "review-redo-keep", review.pane().component(), new Dimension(380, 700));
     refuseOnWrongFile(REDO_KEEP);
     runUnavailable(UNDO_KEEP);
 
-    var pendingDiff = onEdt(() -> review.pane().proposalFiles.diff());
+    var pendingDiff = onEdt(() -> review.pane().files().diff());
     SwingUtilities.invokeAndWait(
         () -> CommandPaletteTest.findReviewFileAction(view, REDO_KEEP).run());
     awaitPending(PLATFORM, FileDecision.KEPT, RAIL);
@@ -364,13 +366,13 @@ class AgentCollaborationReviewTest {
   }
 
   private AbstractButton fileButton(String id) {
-    return assertInstanceOf(AbstractButton.class, named(review.pane(), id));
+    return assertInstanceOf(AbstractButton.class, named(review.pane().component(), id));
   }
 
   private void assertReviewStanding(Component diff, String pendingNotice) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      assertSame(diff, review.pane().proposalFiles.diff());
-      assertEquals(PLATFORM.path(), review.pane().proposalFiles.selectedPath());
+      assertSame(diff, review.pane().files().diff());
+      assertEquals(PLATFORM.path(), review.pane().files().selectedPath());
       assertTrue(view.editorPanel().comparing());
       var pending = named(agent, "agentPendingReview");
       assertEquals(
@@ -402,7 +404,7 @@ class AgentCollaborationReviewTest {
   @Test
   void aFailedMetadataReplacementLeavesBothDirectionsAvailableForRetry() throws Exception {
     keepPlatform();
-    var diff = onEdt(() -> review.pane().proposalFiles.diff());
+    var diff = onEdt(() -> review.pane().files().diff());
     var state = proposalState();
     blockMetadataReplacement(state, UNDO_KEEP);
     awaitPending(PLATFORM, FileDecision.KEPT, RAIL);
@@ -523,17 +525,14 @@ class AgentCollaborationReviewTest {
     run(REDO_KEEP);
 
     awaitState(
-        () -> !review.busy() && newer.equals(review.pane().proposalFiles.selectedRow().after()),
+        () -> !review.busy() && newer.equals(review.pane().files().selectedRow().after()),
         "the newer version in Review");
     awaitBothPending();
     assertEquals(newer, Files.readString(file));
     Files.writeString(file, PLATFORM.source(Version.AFTER));
     run("proposal.refresh");
     awaitState(
-        () ->
-            PLATFORM
-                .source(Version.AFTER)
-                .equals(review.pane().proposalFiles.selectedRow().after()),
+        () -> PLATFORM.source(Version.AFTER).equals(review.pane().files().selectedRow().after()),
         "the original agent version reaching Review again");
     runUnavailable(REDO_KEEP);
     assertNotes(1, 0);
@@ -565,7 +564,7 @@ class AgentCollaborationReviewTest {
   @Test
   void undoKeepWaitsForFreshRowsBeforeEnablingReviewDecisions() throws Exception {
     keepPlatform();
-    var diff = onEdt(() -> review.pane().proposalFiles.diff());
+    var diff = onEdt(() -> review.pane().files().diff());
     Files.writeString(site.resolve(RAIL.path()), RAIL.source(Version.BEFORE));
     var reading = new CompletableFuture<Void>();
     var firstRead = new CompletableFuture<Void>();
@@ -608,7 +607,7 @@ class AgentCollaborationReviewTest {
     SwingUtilities.invokeAndWait(() -> {
       assertFalse(review.busy());
       assertTrue(review.proposal().decidedFiles().isEmpty());
-      assertSame(diff, review.pane().proposalFiles.diff());
+      assertSame(diff, review.pane().files().diff());
       assertTrue(view.editorPanel().comparing());
       for (var action :
           List.of(
@@ -689,7 +688,7 @@ class AgentCollaborationReviewTest {
       release.complete(null);
     }
     awaitBothPending();
-    assertEquals(RAIL.path(), onEdt(() -> review.pane().proposalFiles.selectedPath()));
+    assertEquals(RAIL.path(), onEdt(() -> review.pane().files().selectedPath()));
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(review.agentTaskSelected());
       assertFalse(view.editorPanel().comparing());
@@ -1038,7 +1037,8 @@ class AgentCollaborationReviewTest {
 
   private void chooseFile(DesignFile file) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      JList<?> rows = assertInstanceOf(JList.class, named(review.pane(), "proposalFiles"));
+      JList<?> rows =
+          assertInstanceOf(JList.class, named(review.pane().component(), "proposalFiles"));
       for (int i = 0; i < rows.getModel().getSize(); i++) {
         var diff = (FileDiff) rows.getModel().getElementAt(i);
         if (diff.path().equals(file.path())) {
@@ -1063,7 +1063,7 @@ class AgentCollaborationReviewTest {
   }
 
   private List<String> pendingFiles() {
-    return review.pane().proposalFiles.pending().stream().map(FileDiff::path).toList();
+    return review.pane().files().pending().stream().map(FileDiff::path).toList();
   }
 
   private void keepPlatform() throws Exception {
@@ -1182,7 +1182,7 @@ class AgentCollaborationReviewTest {
   }
 
   /// Both declarations and member spans come from the same fixture that produces the saved bytes.
-  private record Binding(Set<String> movedFiles) implements ReviewAddresses.Source {
+  private record Binding(Set<String> movedFiles) implements ReviewTestHooks.AddressSource {
     @Override
     public List<LanguageServer.Element> elements() {
       var elements = new ArrayList<LanguageServer.Element>();

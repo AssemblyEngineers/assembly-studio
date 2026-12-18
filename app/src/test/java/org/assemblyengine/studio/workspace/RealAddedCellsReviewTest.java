@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -26,6 +27,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -143,10 +145,7 @@ class RealAddedCellsReviewTest {
               .toList();
       assertFalse(outside.isEmpty(), "the engine reports the untouched file: " + review.state());
       assertTrue(outside.stream().allMatch(d -> d.file().equals("other.ae")), outside.toString());
-      assertEquals(
-          org.assemblyengine.studio.workspace.ProposalFiles.elsewhereText(outside.size()),
-          elsewhere,
-          review.state());
+      assertEquals(ReviewTestHooks.elsewhereText(outside.size()), elsewhere, review.state());
       edt(() -> {
         var listed = new java.util.ArrayList<String>();
         for (var row : ((java.awt.Container) named(view, "agentFindings")).getComponents())
@@ -262,7 +261,7 @@ class RealAddedCellsReviewTest {
           () -> engine.elementsSnapshot().isPresent() && !engine.checkingDesign(),
           () -> "The engine did not settle: " + engine.state() + engine.diagnostics());
       await(
-          () -> edt(() -> view.proposals().agentTurnUnavailableReason()) == null,
+          () -> edt(() -> proposals(view.proposals()).agentTurnUnavailableReason()) == null,
           () -> "The workspace never allowed an agent turn");
       var turn = edt(() -> view.proposals().prepareAgentTurn()).get(60, TimeUnit.SECONDS);
       // The agent writes the file itself, as the real one does.
@@ -279,7 +278,7 @@ class RealAddedCellsReviewTest {
             block = "minecraft:air"
           }
           """);
-      edt(() -> view.proposals().finishAgentTurn(turn)).get(60, TimeUnit.SECONDS);
+      edt(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(60, TimeUnit.SECONDS);
       await(() -> edt(review.pane::comparisonShowing), () -> "The review never showed");
       return review;
     } catch (Exception | Error failed) {

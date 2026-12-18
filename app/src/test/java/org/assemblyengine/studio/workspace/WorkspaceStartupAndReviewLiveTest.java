@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -151,9 +152,9 @@ class WorkspaceStartupAndReviewLiveTest {
         site.resolve(file),
         original.replace("[10, -56, 10]", "[11, -56, 10]"),
         StandardCharsets.UTF_8);
-    edt(() -> view.proposals().finishAgentTurn(turn)).get(30, TimeUnit.SECONDS);
+    edt(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(30, TimeUnit.SECONDS);
     await(
-        () -> edt(() -> view.proposals().pane().showingAgent()),
+        () -> edt(() -> proposals(view.proposals()).pane().showingAgent()),
         () -> "The agent's changes never opened for review.");
 
     SwingUtilities.invokeAndWait(() -> view.run("proposal.accept"));
@@ -161,7 +162,7 @@ class WorkspaceStartupAndReviewLiveTest {
         () ->
             edt(() ->
                 !view.proposals().isOpen()
-                    && !view.proposals().busy()
+                    && !proposals(view.proposals()).busy()
                     && !view.editorPanel().isBusy()),
         () -> "Keep did not finish: " + allText());
     assertEquals(file, edt(() -> view.editorPanel().currentFile()));
@@ -331,11 +332,11 @@ class WorkspaceStartupAndReviewLiveTest {
   private void assertFileNamesWrapOnlyAtSeparators() throws Exception {
     var wrapped = new ArrayList<String>();
     SwingUtilities.invokeAndWait(() -> {
-      var pane = view.proposals().pane();
-      pane.setSize(300, 800);
-      for (int pass = 0; pass < 6; pass++) settle(pane);
+      var pane = proposals(view.proposals()).pane();
+      pane.component().setSize(300, 800);
+      for (int pass = 0; pass < 6; pass++) settle(pane.component());
       var texts = new ArrayList<JTextComponent>();
-      collect(pane, texts);
+      collect(pane.component(), texts);
       for (var text : texts) {
         var name = text.getText();
         if (!name.matches("[\\w./-]*[/.][\\w./-]*")) continue;

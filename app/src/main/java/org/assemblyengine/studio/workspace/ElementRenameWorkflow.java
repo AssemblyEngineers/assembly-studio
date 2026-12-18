@@ -24,6 +24,7 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.ElementRename;
 import org.assemblyengine.studio.workspace.editor.RetainedDeclaration;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Owns one rename prompt and its confirmation on the event thread. The editor owns the accepted

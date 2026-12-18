@@ -9,6 +9,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.review.ProposalController;
 
 /// What a turn left behind: the files it edited, what review still has to decide, and the one way
 /// into the existing review.

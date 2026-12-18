@@ -156,6 +156,8 @@ import org.assemblyengine.studio.workspace.preview.PreviewData;
 import org.assemblyengine.studio.workspace.preview.PreviewPresentation;
 import org.assemblyengine.studio.workspace.preview.RecordedPreview;
 import org.assemblyengine.studio.workspace.preview.SceneMarks;
+import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.assemblyengine.studio.workspace.review.ReviewScene;
 import org.assemblyengine.studio.workspace.run.CommandRunFollowing;
 import org.assemblyengine.studio.workspace.run.RunLog;
 import org.assemblyengine.studio.workspace.run.RunPane;

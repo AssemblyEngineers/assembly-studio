@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -33,6 +34,8 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -73,15 +76,15 @@ class SolveSetWorkspaceTest {
               .operations(operations)
               .engine(WorkspaceEngine.none())
               .build();
-      view.proposals().noticeForTest(text -> {});
-      view.proposals().confirmationForTest((plan, unsaved) -> true);
-      view.proposals().staleSolveForTest(invocation -> this.runs.remove());
-      view.proposals()
+      proposals(view.proposals()).noticeForTest(text -> {});
+      proposals(view.proposals()).confirmationForTest((plan, unsaved) -> true);
+      proposals(view.proposals()).staleSolveForTest(invocation -> this.runs.remove());
+      proposals(view.proposals())
           .setBindingsForTest(
               element -> new JobClient.Binding("design.ae", element, Set.of("solved")));
     });
     WorkspaceTestSupport.awaitLoaded(view);
-    until("load the proposal", () -> ui(() -> view.proposals().proposal() != null));
+    until("load the proposal", () -> ui(() -> proposals(view.proposals()).proposal() != null));
   }
 
   @AfterEach
@@ -105,7 +108,7 @@ class SolveSetWorkspaceTest {
   }
 
   private boolean settled() throws Exception {
-    return ui(() -> !view.proposals().busy() && !operations.pending());
+    return ui(() -> !proposals(view.proposals()).busy() && !operations.pending());
   }
 
   /// Every file of the site but the job directories, by content.
@@ -159,7 +162,7 @@ class SolveSetWorkspaceTest {
     // The files are read once the undo says it is done, and not while it runs: a restore writes
     // each file beside its target and moves it, so a listing taken meanwhile can name a temporary
     // file that is gone when it is read.
-    runWhenAvailable(ProposalController.UNDO_ACCEPT);
+    runWhenAvailable(ReviewTestHooks.UNDO_ACCEPT);
     until("say the solve is undone", () -> statusText().contains("Solve undone."));
     until("settle", this::settled);
     assertEquals(before, files(), "and no temporary file of the restore is left");
@@ -173,7 +176,7 @@ class SolveSetWorkspaceTest {
     var matching = new java.util.concurrent.CountDownLatch(1);
     var release = new java.util.concurrent.CountDownLatch(1);
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .setBindingsForTest(element -> {
               matching.countDown();
               try {
@@ -210,7 +213,7 @@ class SolveSetWorkspaceTest {
     var finish = new java.util.concurrent.CountDownLatch(1);
     var outcome = StaleSolveEvents.parse(set.stdout(), 0);
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .staleSolveForTest(invocation -> {
               running.countDown();
               try {
@@ -310,14 +313,16 @@ class SolveSetWorkspaceTest {
     });
     until(
         "say the set is out of date",
-        () -> ProposalController.SET_CHANGED.equals(reason("proposal.accept")));
+        () -> ReviewTestHooks.SET_CHANGED.equals(reason("proposal.accept")));
     // Review says so at once, with Solve to make a new set in its place.
     var banner = bannerText();
-    assertTrue(banner.contains(ProposalController.SET_CHANGED), banner);
+    assertTrue(banner.contains(ReviewTestHooks.SET_CHANGED), banner);
     // The banner says it once. design.ae is open too, but closing it would not make this set
     // acceptable, so the notice that asks for that stays hidden.
     assertFalse(
-        ui(() -> named(view.proposals().pane(), "reviewSetAcceptBlocked").isVisible()),
+        ui(() ->
+            named(proposals(view.proposals()).pane().component(), "reviewSetAcceptBlocked")
+                .isVisible()),
         "only the banner speaks for an out of date set");
     // Reject still closes it, and nothing was written.
     runWhenAvailable("proposal.reject");
@@ -348,7 +353,7 @@ class SolveSetWorkspaceTest {
 
   private String blockedText() throws Exception {
     return ui(() -> {
-      var shown = named(view.proposals().pane(), "reviewSetAcceptBlocked");
+      var shown = named(proposals(view.proposals()).pane().component(), "reviewSetAcceptBlocked");
       return shown == null || !shown.isVisible()
           ? ""
           : ((javax.swing.text.JTextComponent) shown).getText();
@@ -420,7 +425,7 @@ class SolveSetWorkspaceTest {
   private String bannerText() throws Exception {
     return ui(() -> {
       var text = new StringBuilder();
-      var banner = named(view.proposals().pane(), "reviewSolveOutOfDate");
+      var banner = named(proposals(view.proposals()).pane().component(), "reviewSolveOutOfDate");
       if (banner != null && banner.isVisible()) collect(banner, text);
       return text.toString();
     });
@@ -443,7 +448,7 @@ class SolveSetWorkspaceTest {
   private List<String> paneLabels(String name, String only) throws Exception {
     return ui(() -> {
       var found = new ArrayList<String>();
-      find(view.proposals().pane(), name, found);
+      find(proposals(view.proposals()).pane().component(), name, found);
       return only == null ? found : found.stream().filter(only::equals).distinct().toList();
     });
   }

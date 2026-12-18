@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -70,8 +71,8 @@ class NewDesignFileGuardTest {
               .prompts(standIns.prompts())
               .deliveries(standIns.deliveries())
               .build();
-      view.proposals().cellsForTest(cellsPath::get);
-      view.proposals().noticeForTest(text -> {});
+      proposals(view.proposals()).cellsForTest(cellsPath::get);
+      proposals(view.proposals()).noticeForTest(text -> {});
       // The dialog is kept open, as a builder leaves it open, so a later Create can be pressed.
       standIns.newDesignFile.set((suggested, blocked, io, done) -> {
         var dialog =
@@ -91,7 +92,7 @@ class NewDesignFileGuardTest {
     });
     WorkspaceTestSupport.awaitLoaded(view);
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-    while (ui(() -> view.proposals().proposal()) == null) {
+    while (ui(() -> proposals(view.proposals()).proposal()) == null) {
       assertTrue(System.nanoTime() < deadline, "the review store never opened");
       Thread.sleep(5);
     }
@@ -125,7 +126,7 @@ class NewDesignFileGuardTest {
     assertTrue(created.isEmpty());
     assertEquals(List.of("gate.ae", "site.ae"), designFilesOnDisk());
 
-    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    ui(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
     assertFalse(ui(() -> view.proposals().isOpen()), "a turn that changed nothing opens no review");
     assertNull(ui(() -> view.unavailableReason(ID)));
     assertEquals("Wait for the engine to check the selected element.", renameUnavailableReason());
@@ -142,7 +143,7 @@ class NewDesignFileGuardTest {
     var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
     Files.writeString(site.resolve("gate.ae"), "the agent changed the design\n");
     cellsPath.set(AFTER_CELLS);
-    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    ui(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
     assertTrue(ui(() -> view.proposals().isOpen()));
     assertFalse(ui(() -> view.proposals().agentOwnsDisk()), "the agent has finished writing");
 

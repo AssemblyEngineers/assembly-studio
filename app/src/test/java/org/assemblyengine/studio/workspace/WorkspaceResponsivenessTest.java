@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -39,6 +40,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -322,14 +324,14 @@ class WorkspaceResponsivenessTest {
     meter.start("solve-review");
     onEdt(() -> view.run(SOLVE));
     await(
-        () -> edt(() -> view.proposals().isOpen() && !view.proposals().busy()),
+        () -> edt(() -> view.proposals().isOpen() && !proposals(view.proposals()).busy()),
         "real solve opened Review");
     frame(() -> {
       layout(view);
       paint(view, pixels);
     });
     meter.stop();
-    onEdt(() -> view.run(ProposalController.REJECT));
+    onEdt(() -> view.run(ReviewTestHooks.REJECT));
     await(() -> edt(() -> !view.proposals().isOpen()), "Review closed");
   }
 

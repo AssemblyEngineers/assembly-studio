@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -23,6 +24,7 @@ import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -65,7 +67,7 @@ class CheckpointReviewIoTest {
           StudioTheme.install(Theme.DARK);
           var workspace =
               WorkspaceView.of(site).changeTheme(theme -> {}).preferences(preferences).build();
-          workspace.proposals().noticeForTest(text -> {});
+          proposals(workspace.proposals()).noticeForTest(text -> {});
           return workspace;
         });
     WorkspaceTestSupport.awaitLoaded(view);
@@ -129,7 +131,7 @@ class CheckpointReviewIoTest {
     run("proposal.review");
     awaitState(() -> reviewedPaths().equals(List.of("gate.ae", "shed.ae")), "Review");
     run("proposal.reject");
-    var review = view.proposals();
+    var review = proposals(view.proposals());
     assertFalse(onEdt(review::isOpen));
     openTab(GATE);
     openTab(SHED);
@@ -175,14 +177,15 @@ class CheckpointReviewIoTest {
     run("checkpoint.save");
     Files.writeString(root.resolve(GATE), GATE_EDITED);
     Files.writeString(root.resolve(SHED), SHED_EDITED);
-    SwingUtilities.invokeAndWait(() -> view.proposals().confirmationForTest((plan, dirty) -> true));
+    SwingUtilities.invokeAndWait(
+        () -> proposals(view.proposals()).confirmationForTest((plan, dirty) -> true));
   }
 
   private void recoverWhileTyping(long copy, String draft) throws Exception {
     var admitted = new CompletableFuture<Void>();
     var release = new CompletableFuture<Void>();
     try {
-      var review = view.proposals();
+      var review = proposals(view.proposals());
       SwingUtilities.invokeAndWait(() -> {
         review.recoveryForTest(
             saved -> Optional.of(copy),
@@ -191,7 +194,7 @@ class CheckpointReviewIoTest {
               admitted.complete(null);
               return true;
             });
-        view.run(ProposalController.RECOVER);
+        view.run(ReviewTestHooks.RECOVER);
       });
       admitted.get(5, TimeUnit.SECONDS);
       SwingUtilities.invokeAndWait(() -> {
@@ -201,7 +204,7 @@ class CheckpointReviewIoTest {
     } finally {
       release.complete(null);
     }
-    awaitState(() -> !view.proposals().busy(), "checkpoint recovery to stop");
+    awaitState(() -> !proposals(view.proposals()).busy(), "checkpoint recovery to stop");
   }
 
   private Path pendingJournal(CheckpointStore store) {
@@ -227,13 +230,13 @@ class CheckpointReviewIoTest {
   }
 
   private List<String> reviewedPaths() {
-    var review = view.proposals().review();
+    var review = proposals(view.proposals()).review();
     return review == null ? List.of() : review.files().stream().map(file -> file.path()).toList();
   }
 
   private void run(String action) throws Exception {
     SwingUtilities.invokeAndWait(() -> view.run(action));
-    awaitState(() -> !view.proposals().busy(), action + " to finish");
+    awaitState(() -> !proposals(view.proposals()).busy(), action + " to finish");
   }
 
   private void openTab(Path file) throws Exception {
@@ -259,7 +262,7 @@ class CheckpointReviewIoTest {
   private CheckpointStore failMove(Path file, FailurePoint point) throws Exception {
     var storeField = Proposal.class.getDeclaredField("store");
     storeField.setAccessible(true);
-    var store = (CheckpointStore) storeField.get(onEdt(view.proposals()::proposal));
+    var store = (CheckpointStore) storeField.get(onEdt(proposals(view.proposals())::proposal));
     var writes = CheckpointStore.class.getDeclaredField("writes");
     writes.setAccessible(true);
     writes.set(

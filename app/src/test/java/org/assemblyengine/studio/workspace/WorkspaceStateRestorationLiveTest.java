@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -45,6 +46,8 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.dock.WindowPlacement;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
+import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -334,7 +337,7 @@ class WorkspaceStateRestorationLiveTest {
     var view = live.view();
     var inspector = view.elementInspector();
     try {
-      var review = ReviewAddresses.Source.of(live.engine());
+      var review = ReviewTestHooks.AddressSource.of(live.engine());
       var elements = review.elements();
       assertEquals(
           List.of("cells", "earthwork", "landform", "terrace_edge", "water_body"),
@@ -479,7 +482,7 @@ class WorkspaceStateRestorationLiveTest {
 
   /// Whether Review's notice row says its solve is out of date.
   private static boolean outOfDateShown(WorkspaceView view) {
-    var banner = named(view.proposals().pane(), "reviewSolveOutOfDate");
+    var banner = named(proposals(view.proposals()).pane().component(), "reviewSolveOutOfDate");
     return banner != null
         && banner.isVisible()
         && banner.getParent().isVisible()
@@ -533,7 +536,7 @@ class WorkspaceStateRestorationLiveTest {
         () -> "The engine did not report the edit: " + live.engine().diagnostics());
     runWhenAvailable(view, SOLVE);
     await(
-        () -> edt(() -> view.proposals().isOpen() && !view.proposals().busy()),
+        () -> edt(() -> view.proposals().isOpen() && !proposals(view.proposals()).busy()),
         () -> "The solve did not open Review: " + state(view));
     await(
         () -> edt(() -> view.unavailableReason(ProposalController.ACCEPT) == null),
@@ -549,14 +552,18 @@ class WorkspaceStateRestorationLiveTest {
     });
     await(
         () -> edt(() -> outOfDateShown(view)),
-        () -> "Review did not say it is out of date: " + edt(() -> texts(view.proposals().pane())));
+        () ->
+            "Review did not say it is out of date: "
+                + edt(() -> texts(proposals(view.proposals()).pane().component())));
     SwingUtilities.invokeAndWait(() -> {
       for (int pass = 0; pass < 4; pass++) layout(view);
       assertTrue(view.proposals().isOpen(), "Review stays open to show what changed");
       assertEquals(OUT_OF_DATE, view.unavailableReason(ProposalController.ACCEPT));
-      var accept = (JButton) named(view.proposals().pane(), "reviewSolveAccept");
+      var accept =
+          (JButton) named(proposals(view.proposals()).pane().component(), "reviewSolveAccept");
       BlockedButtons.assertInert(accept);
-      var again = (JButton) named(view.proposals().pane(), "reviewSolveAgain");
+      var again =
+          (JButton) named(proposals(view.proposals()).pane().component(), "reviewSolveAgain");
       assertNotNull(again);
       assertTrue(again.isShowing() || again.isVisible());
       assertEquals("Solve", again.getText());
@@ -573,17 +580,21 @@ class WorkspaceStateRestorationLiveTest {
     await(
         () ->
             edt(() -> {
-              var again = (JButton) named(view.proposals().pane(), "reviewSolveAgain");
+              var again =
+                  (JButton)
+                      named(proposals(view.proposals()).pane().component(), "reviewSolveAgain");
               return reviewCanSolve(view, again);
             }),
         () -> "Review's Solve did not become available: " + state(view));
   }
 
   private static void checkReviewWhileGradeReloads(WorkspaceView view, AtomicInteger clicks) {
-    var again = (JButton) named(view.proposals().pane(), "reviewSolveAgain");
+    var again = (JButton) named(proposals(view.proposals()).pane().component(), "reviewSolveAgain");
     again.addActionListener(event -> clicks.incrementAndGet());
     view.selectElementForTest(null);
-    var reason = (JTextComponent) named(view.proposals().pane(), "reviewSolveAgainReason");
+    var reason =
+        (JTextComponent)
+            named(proposals(view.proposals()).pane().component(), "reviewSolveAgainReason");
     assertEquals("Select an element to solve it.", reason.getText());
     view.selectElementForTest("grade");
     BlockedButtons.assertInert(again);
@@ -604,7 +615,9 @@ class WorkspaceStateRestorationLiveTest {
     await(
         () ->
             edt(() -> {
-              var again = (JButton) named(view.proposals().pane(), "reviewSolveAgain");
+              var again =
+                  (JButton)
+                      named(proposals(view.proposals()).pane().component(), "reviewSolveAgain");
               if (!reviewCanSolve(view, again)) return false;
               again.doClick(0);
               assertEquals(1, clicks.get(), "The enabled button must dispatch the click");
@@ -615,7 +628,7 @@ class WorkspaceStateRestorationLiveTest {
         () ->
             edt(() ->
                 view.proposals().isOpen()
-                    && !view.proposals().busy()
+                    && !proposals(view.proposals()).busy()
                     && view.unavailableReason(ProposalController.ACCEPT) == null
                     && !outOfDateShown(view)),
         () -> "Solving again did not replace the out-of-date result: " + state(view));
@@ -697,7 +710,7 @@ class WorkspaceStateRestorationLiveTest {
                       && "grade".equals(InspectorTestHooks.shownElement(view.elementInspector()))),
           () -> "The Inspector did not show grade: " + edt(() -> text(view.elementInspector())));
       await(
-          () -> edt(() -> view.proposals().isOpen() && !view.proposals().busy()),
+          () -> edt(() -> view.proposals().isOpen() && !proposals(view.proposals()).busy()),
           () -> "Solve grade did not solve grade: " + state(view));
       SwingUtilities.invokeAndWait(() -> {
         assertEquals("grade", view.selectedElementForTest());
@@ -712,7 +725,8 @@ class WorkspaceStateRestorationLiveTest {
 
   private static void assertSolvePreviewReady(WorkspaceView view) {
     for (String name : List.of("solvePreviewBefore", "solvePreviewProposed")) {
-      var choice = (javax.swing.JToggleButton) named(view.proposals().pane(), name);
+      var choice =
+          (javax.swing.JToggleButton) named(proposals(view.proposals()).pane().component(), name);
       assertTrue(choice.isEnabled());
       assertTrue(
           choice.getVisibleRect().width >= choice.getPreferredSize().width, choice.getText());
@@ -792,7 +806,7 @@ class WorkspaceStateRestorationLiveTest {
         "review open="
             + view.proposals().isOpen()
             + ", busy="
-            + view.proposals().busy()
+            + proposals(view.proposals()).busy()
             + ", Solve: "
             + view.unavailableReason(SOLVE)
             + ", Accept: "

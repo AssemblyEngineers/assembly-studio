@@ -8,6 +8,7 @@ import static org.assemblyengine.studio.workspace.ExtensionWorkspace.SolveEngine
 import static org.assemblyengine.studio.workspace.ExtensionWorkspace.SolveEngine.STARTING;
 import static org.assemblyengine.studio.workspace.ExtensionWorkspace.SolveEngine.UNAVAILABLE;
 import static org.assemblyengine.studio.workspace.ExtensionWorkspace.missingSolveReason;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -540,7 +541,7 @@ class ExtensionContributionsTest {
       var store = Files.createDirectories(opened.site().root().resolve(".ae/fixture-test"));
       var existing = Files.writeString(store.resolve("result.json"), "{}");
       var sibling = Files.writeString(store.resolveSibling("other.json"), "original");
-      var proposal = ExtensionUiFixture.edt(() -> view.proposals().proposal());
+      var proposal = ExtensionUiFixture.edt(() -> proposals(view.proposals()).proposal());
       assertNotNull(proposal);
       proposal.start(Optional.empty());
 

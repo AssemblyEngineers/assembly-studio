@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -1205,10 +1206,10 @@ class LiveCameraTest {
   private static void openAgentPosts(WorkspaceView view, Fixture fixture, boolean createPlan)
       throws Exception {
     await(
-        () -> edt(() -> view.proposals().agentTurnUnavailableReason()) == null,
+        () -> edt(() -> proposals(view.proposals()).agentTurnUnavailableReason()) == null,
         () ->
             "The workspace never allowed an agent turn: "
-                + edt(() -> view.proposals().agentTurnUnavailableReason()));
+                + edt(() -> proposals(view.proposals()).agentTurnUnavailableReason()));
     var turn = edt(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
     Files.writeString(
         fixture.site().resolve("posts.ae"),
@@ -1226,7 +1227,7 @@ class LiveCameraTest {
     if (createPlan) {
       makePlan(fixture);
     }
-    edt(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    edt(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
     await(
         () -> edt(() -> view.proposals().isOpen()),
         () -> "The agent's changes were not opened for review");
@@ -1260,7 +1261,7 @@ class LiveCameraTest {
   private static void keepAgentPosts(WorkspaceView view) throws Exception {
     SwingUtilities.invokeAndWait(() -> view.run("proposal.accept"));
     await(
-        () -> edt(() -> !view.proposals().isOpen() && !view.proposals().busy()),
+        () -> edt(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy()),
         () -> "Keep did not finish");
   }
 

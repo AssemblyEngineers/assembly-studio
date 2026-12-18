@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -82,7 +83,7 @@ class CheckpointReplayIoTest {
         });
     WorkspaceTestSupport.awaitLoaded(view);
     SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
-    var review = view.proposals();
+    var review = proposals(view.proposals());
     awaitState(() -> review.agentTurnUnavailableReason() == null, "agent checkpoint controls");
     var turn = onEdt(review::prepareAgentTurn).get(5, TimeUnit.SECONDS);
     Files.writeString(site.resolve(FIRST), FIRST_KEPT);
@@ -204,7 +205,9 @@ class CheckpointReplayIoTest {
     awaitState(() -> view.unavailableReason("proposal.accept") == null, "Keep changes from Review");
     if (fromReview) {
       SwingUtilities.invokeAndWait(() -> view.run("proposal.accept"));
-      awaitState(() -> !view.proposals().isOpen() && !view.proposals().busy(), "the kept proposal");
+      awaitState(
+          () -> !view.proposals().isOpen() && !proposals(view.proposals()).busy(),
+          "the kept proposal");
     } else {
       assertEquals(Optional.empty(), onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS));
     }
@@ -347,7 +350,9 @@ class CheckpointReplayIoTest {
       awaitState(
           () -> view.unavailableReason("proposal.accept") == null, "Keep changes from Review");
       SwingUtilities.invokeAndWait(() -> view.run("proposal.accept"));
-      awaitState(() -> !view.proposals().isOpen() && !view.proposals().busy(), "the kept proposal");
+      awaitState(
+          () -> !view.proposals().isOpen() && !proposals(view.proposals()).busy(),
+          "the kept proposal");
     } else {
       assertEquals(Optional.empty(), onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS));
     }
@@ -455,7 +460,9 @@ class CheckpointReplayIoTest {
 
     awaitState(() -> view.unavailableReason("proposal.reject") == null, "close the held Review");
     SwingUtilities.invokeAndWait(() -> view.run("proposal.reject"));
-    awaitState(() -> !view.proposals().isOpen() && !view.proposals().busy(), "the closed Review");
+    awaitState(
+        () -> !view.proposals().isOpen() && !proposals(view.proposals()).busy(),
+        "the closed Review");
     assertFalse(Files.exists(journal()));
     assertEquals(later, Files.readString(site.resolve(SECOND)));
     assertTab(FIRST, firstSaved, FIRST_DRAFT);
@@ -700,7 +707,7 @@ class CheckpointReplayIoTest {
       assertTrue(panel.selectPath(SECOND));
       panel.selectedEditor().area().undoLastAction();
     });
-    var review = view.proposals();
+    var review = proposals(view.proposals());
     awaitState(() -> review.agentTurnUnavailableReason() == null, "agent checkpoint controls");
     var turn = onEdt(review::prepareAgentTurn).get(5, TimeUnit.SECONDS);
     Files.writeString(site.resolve(added), addedText);

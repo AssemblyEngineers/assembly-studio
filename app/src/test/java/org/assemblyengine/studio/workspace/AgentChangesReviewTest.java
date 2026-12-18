@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.assemblyengine.studio.shapes.AddressFixtures.areas;
 import static org.assemblyengine.studio.shapes.AddressFixtures.height;
 import static org.assemblyengine.studio.shapes.AddressFixtures.reply;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -56,6 +57,8 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.workspace.dock.PaneLayout;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
+import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -93,8 +96,8 @@ class AgentChangesReviewTest {
     return new Span(new Point(x0, 63, -38), new Point(x1, 66, -30));
   }
 
-  private final ReviewAddresses.Source source =
-      new ReviewAddresses.Source() {
+  private final ReviewTestHooks.AddressSource source =
+      new ReviewTestHooks.AddressSource() {
         @Override
         public List<LanguageServer.Element> elements() {
           return List.of(
@@ -148,14 +151,14 @@ class AgentChangesReviewTest {
               .changeTheme(next -> {})
               .preferences(preferences)
               .build();
-      view.proposals().cellsForTest(cellsPath::get);
-      view.proposals().noticeForTest(text -> {});
-      view.proposals().confirmationForTest((plan, unsaved) -> true);
-      view.proposals().addressesForTest(source);
+      proposals(view.proposals()).cellsForTest(cellsPath::get);
+      proposals(view.proposals()).noticeForTest(text -> {});
+      proposals(view.proposals()).confirmationForTest((plan, unsaved) -> true);
+      proposals(view.proposals()).addressesForTest(source);
       view.view3dPane().setSize(800, 520);
     });
     WorkspaceTestSupport.awaitLoaded(view);
-    until(() -> view.proposals().proposal() != null);
+    until(() -> proposals(view.proposals()).proposal() != null);
   }
 
   @AfterEach
@@ -264,7 +267,7 @@ class AgentChangesReviewTest {
     return ui(() -> {
       var found = new ArrayList<Component>();
       all(
-          view.proposals().pane(),
+          proposals(view.proposals()).pane().component(),
           c ->
               c instanceof AbstractButton b
                   && actionId.equals(b.getClientProperty("studio.actionId")),
@@ -280,10 +283,10 @@ class AgentChangesReviewTest {
     write("gate.ae", MOVED);
     area.set(span(97, 107));
     cellsPath.set(AFTER_CELLS);
-    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    ui(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
     until(() ->
-        view.proposals().pane().showingAgent()
-            && !view.proposals().addressChangesForTest().isEmpty());
+        proposals(view.proposals()).pane().showingAgent()
+            && !proposals(view.proposals()).addressChangesForTest().isEmpty());
     return turn;
   }
 
@@ -291,7 +294,7 @@ class AgentChangesReviewTest {
   void aFastAgentWriteComparesAgainstTheSavedSourceThatWasStillChecking() throws Exception {
     checking.set(true);
     var preparation = ui(() -> view.proposals().prepareAgentTurn());
-    until(() -> view.proposals().proposal().checkpoint().isPresent());
+    until(() -> proposals(view.proposals()).proposal().checkpoint().isPresent());
     assertFalse(preparation.isDone(), "the saved version is not yet bound");
     SwingUtilities.invokeAndWait(() -> {
       checking.set(false);
@@ -301,14 +304,15 @@ class AgentChangesReviewTest {
     write("gate.ae", MOVED);
     area.set(span(97, 107));
     checking.set(true);
-    ui(() -> view.proposals().finishAgentTurn(turn)).get(10, TimeUnit.SECONDS);
-    assertTrue(ui(() -> view.proposals().addressChangesForTest().isEmpty()));
+    ui(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(10, TimeUnit.SECONDS);
+    assertTrue(ui(() -> proposals(view.proposals()).addressChangesForTest().isEmpty()));
     SwingUtilities.invokeAndWait(() -> {
       checking.set(false);
       view.proposals().languageChanged();
     });
-    until(() -> !view.proposals().addressChangesForTest().isEmpty());
-    assertEquals(MOVE, ui(() -> view.proposals().addressChangesForTest().getFirst().sentence()));
+    until(() -> !proposals(view.proposals()).addressChangesForTest().isEmpty());
+    assertEquals(
+        MOVE, ui(() -> proposals(view.proposals()).addressChangesForTest().getFirst().sentence()));
   }
 
   @Test
@@ -316,13 +320,13 @@ class AgentChangesReviewTest {
     checking.set(true);
     var turn = ui(() -> view.proposals().prepareAgentTurn()).get(10, TimeUnit.SECONDS);
     write("gate.ae", MOVED);
-    ui(() -> view.proposals().finishAgentTurn(turn)).get(10, TimeUnit.SECONDS);
+    ui(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(10, TimeUnit.SECONDS);
     until(() ->
         showsText(
-            view.proposals().pane(),
+            proposals(view.proposals()).pane().component(),
             "Studio couldn’t read the design before the agent’s change, so this shows the text difference."));
-    assertTrue(ui(() -> view.proposals().addressChangesForTest().isEmpty()));
-    assertEquals(MOVED, ui(() -> view.proposals().review().files().getFirst().after()));
+    assertTrue(ui(() -> proposals(view.proposals()).addressChangesForTest().isEmpty()));
+    assertEquals(MOVED, ui(() -> proposals(view.proposals()).review().files().getFirst().after()));
   }
 
   @ParameterizedTest
@@ -339,17 +343,20 @@ class AgentChangesReviewTest {
         () -> view.editorPanel().selectedEditor().area().setText(ownEdits));
     write("gate.ae", MOVED);
     area.set(span(97, 107));
-    ui(() -> view.proposals().finishAgentTurn(turn)).get(10, TimeUnit.SECONDS);
-    until(() -> view.proposals().pane().showingAgent());
+    ui(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(10, TimeUnit.SECONDS);
+    until(() -> proposals(view.proposals()).pane().showingAgent());
     var note =
         (JTextComponent)
-            ui(() -> ExtensionUiFixture.named(view.proposals().pane(), "agentEditConflict"));
+            ui(() ->
+                ExtensionUiFixture.named(
+                    proposals(view.proposals()).pane().component(), "agentEditConflict"));
     assertTrue(
         ui(() ->
             note.isVisible()
                 && note.getText().startsWith("You changed gate.ae while the agent was working.")));
-    until(() -> !view.proposals().addressChangesForTest().isEmpty());
-    assertEquals(MOVE, ui(() -> view.proposals().addressChangesForTest().getFirst().sentence()));
+    until(() -> !proposals(view.proposals()).addressChangesForTest().isEmpty());
+    assertEquals(
+        MOVE, ui(() -> proposals(view.proposals()).addressChangesForTest().getFirst().sentence()));
     assertTrue(ui(() -> view.view3dPane().comparisonShowing()));
     for (String action :
         List.of(
@@ -364,10 +371,10 @@ class AgentChangesReviewTest {
       assertEquals(
           description, ui(() -> decision.getAccessibleContext().getAccessibleDescription()));
     }
-    until(() -> !view.proposals().busy());
-    assertTrue(ui(() -> view.proposals().proposal().decidedFiles().isEmpty()));
+    until(() -> !proposals(view.proposals()).busy());
+    assertTrue(ui(() -> proposals(view.proposals()).proposal().decidedFiles().isEmpty()));
     assertEquals(MOVED, read("gate.ae"));
-    assertEquals(MOVED, ui(() -> view.proposals().review().files().getFirst().after()));
+    assertEquals(MOVED, ui(() -> proposals(view.proposals()).review().files().getFirst().after()));
     assertEquals(ownEdits, ui(() -> view.editorPanel().currentText()));
     var open = button("proposal.open-conflicting-file");
     assertTrue(ui(() -> open.isVisible() && Buttons.acts(open) && open.isFocusable()));
@@ -394,7 +401,7 @@ class AgentChangesReviewTest {
     openWindow(theme);
     var failing = new AtomicBoolean();
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .cellsForTest(() -> {
               if (failing.get()) throw new IOException("No answer.");
               return cellsPath.get();
@@ -404,7 +411,7 @@ class AgentChangesReviewTest {
     write("gate.ae", MOVED);
     area.set(span(97, 107));
     cellsPath.set(AFTER_CELLS);
-    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    ui(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
     until(() ->
         ExtensionUiFixture.named(view, "reviewCellsRetry") instanceof AbstractButton retry
             && retry.isVisible());
@@ -434,14 +441,14 @@ class AgentChangesReviewTest {
             java.util.Map.of("finding", java.util.Map.of("cause", "no_design", "code", "AE7006")));
     String reason = "No block list is chosen for design checks.";
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .cellsForTest(() -> {
               throw new IOException(reason, refusal);
             }));
     var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
     write("gate.ae", MOVED);
     area.set(span(97, 107));
-    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    ui(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
     var pane = view.view3dPane();
     until(() -> pane.reviewSaysForTest(false).endsWith(reason));
     assertEquals(
@@ -470,14 +477,18 @@ class AgentChangesReviewTest {
   void anAgentsChangesAreOneScreenListedByAddressWithKeepAndUndo() throws Exception {
     agentMovesTheArea();
 
-    assertTrue(ui(() -> showsText(view.proposals().pane(), "Changes from the agent")));
+    assertTrue(
+        ui(() ->
+            showsText(proposals(view.proposals()).pane().component(), "Changes from the agent")));
     assertEquals("Keep changes", button("proposal.accept").getText());
     assertEquals("Undo changes…", button("proposal.reject").getText());
-    assertTrue(ui(() -> showsText(view.proposals().pane(), "1 file to decide")));
+    assertTrue(
+        ui(() -> showsText(proposals(view.proposals()).pane().component(), "1 file to decide")));
     assertFileChoices(true);
     assertFileHelp("Keep leaves the saved file in place. Undo restores the checkpoint copy.");
-    assertFalse(ui(() -> showsText(view.proposals().pane(), "Accept all 1 file")));
-    var listed = ui(() -> view.proposals().pane().addresses().changes());
+    assertFalse(
+        ui(() -> showsText(proposals(view.proposals()).pane().component(), "Accept all 1 file")));
+    var listed = ui(() -> proposals(view.proposals()).pane().addresses().changes());
     assertEquals(List.of(MOVE), listed.stream().map(c -> c.sentence()).toList());
     assertEquals(new DesignAddress("gate", AREA), listed.getFirst().designAddress());
     assertTrue(statusText().contains("Agent changes · 1 file to decide"), statusText());
@@ -488,7 +499,7 @@ class AgentChangesReviewTest {
     var folder = "designs/east-approach/service-platform/retaining-walls/";
     var path = folder + "north-platform-retaining-wall.ae";
     var shortPath = folder + "south.ae";
-    var controller = view.proposals();
+    var controller = proposals(view.proposals());
     SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
     var turn = ui(controller::prepareAgentTurn).get(20, TimeUnit.SECONDS);
     var nestedFiles =
@@ -505,7 +516,7 @@ class AgentChangesReviewTest {
     for (var file : nestedFiles) write(file, "# New approach work\n");
     ui(() -> controller.finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
     until(() -> controller.pane().showingAgent() && !controller.busy());
-    assertEquals(nestedFiles.size(), ui(() -> controller.pane().proposalFiles.pending().size()));
+    assertEquals(nestedFiles.size(), ui(() -> controller.pane().files().pending().size()));
     selectReviewFile(path);
     assertSelectedFile(path + ", Added");
 
@@ -522,7 +533,8 @@ class AgentChangesReviewTest {
         dock.sizes(new PaneLayout.Sizes(width, sizes.right(), sizes.editor(), sizes.bottom()));
         settle(view);
         assertEquals("review", dock.selectedTaskPane());
-        assertEquals(width, controller.pane().getWidth(), "the review fits its allotted width");
+        assertEquals(
+            width, controller.pane().component().getWidth(), "the review fits its allotted width");
         assertFileButtonsCanScrollIntoView(keep, undo);
         assertButtonFullyVisible(undoAll);
       }
@@ -542,10 +554,14 @@ class AgentChangesReviewTest {
   }
 
   private static void assertNestedFileTarget(
-      ReviewPane pane, AbstractButton keep, AbstractButton undo, String path, boolean nameFits) {
-    var list = (JList<?>) ExtensionUiFixture.named(pane, "proposalFiles");
+      ReviewTestHooks.Pane pane,
+      AbstractButton keep,
+      AbstractButton undo,
+      String path,
+      boolean nameFits) {
+    var list = (JList<?>) ExtensionUiFixture.named(pane.component(), "proposalFiles");
     assertSelectedPathInRow(list, path, nameFits);
-    assertTrue(showsText(pane.proposalFiles.diff(), path), path);
+    assertTrue(showsText(pane.files().diff(), path), path);
     assertFileButtonTarget(keep, "Keep file", path);
     assertFileButtonTarget(undo, "Undo file…", path);
   }
@@ -614,9 +630,9 @@ class AgentChangesReviewTest {
     for (int width : List.of(460, 300, 340, 420, 300)) {
       var overlaps =
           ui(() -> {
-            var pane = view.proposals().pane();
-            pane.setSize(width, 640);
-            settle(pane);
+            var pane = proposals(view.proposals()).pane();
+            pane.component().setSize(width, 640);
+            settle(pane.component());
             var list = pane.addresses();
             var row = list.row(list.changes().getFirst());
             assertNotNull(row);
@@ -633,17 +649,17 @@ class AgentChangesReviewTest {
             // And nothing in the pane draws over any other text.
             var texts = new ArrayList<Component>();
             all(
-                pane,
+                pane.component(),
                 c ->
-                    isVisibleTo(pane, c)
+                    isVisibleTo(pane.component(), c)
                         && ((c instanceof JLabel l && l.getText() != null && !l.getText().isBlank())
                             || (c instanceof JTextComponent t && !t.getText().isBlank())),
                 texts);
             var found = new StringBuilder();
             for (int i = 0; i < texts.size(); i++)
               for (int j = i + 1; j < texts.size(); j++) {
-                var a = bounds(texts.get(i), pane);
-                var b = bounds(texts.get(j), pane);
+                var a = bounds(texts.get(i), pane.component());
+                var b = bounds(texts.get(j), pane.component());
                 if (a.intersects(b))
                   found
                       .append(describe(texts.get(i)))
@@ -678,7 +694,7 @@ class AgentChangesReviewTest {
       throws Exception {
     agentMovesTheArea();
     SwingUtilities.invokeAndWait(() -> {
-      var list = view.proposals().pane().addresses();
+      var list = proposals(view.proposals()).pane().addresses();
       list.selectQuietly(list.changes().getFirst());
     });
     assertNull(ui(() -> view.unavailableReason("review.reveal-change")));
@@ -708,7 +724,8 @@ class AgentChangesReviewTest {
     write("gate.ae", MOVED);
     area.set(span(97, 107));
     cellsPath.set(AFTER_CELLS);
-    ui(() -> view.proposals().finishAgentTurn(turn, () -> false)).get(20, TimeUnit.SECONDS);
+    ui(() -> proposals(view.proposals()).finishAgentTurn(turn, () -> false))
+        .get(20, TimeUnit.SECONDS);
 
     var editor = view.editorPanel();
     assertFalse(ui(editor::comparing));
@@ -718,7 +735,7 @@ class AgentChangesReviewTest {
     assertTrue(ui(() -> ExtensionUiFixture.named(agent, "agentPendingReview").isVisible()));
     SwingUtilities.invokeAndWait(reviewEdits::doClick);
     assertTrue(ui(editor::comparing));
-    var diff = ui(() -> view.proposals().pane().proposalFiles.diff());
+    var diff = ui(() -> proposals(view.proposals()).pane().files().diff());
 
     var pause = (AbstractButton) ui(() -> ExtensionUiFixture.named(editor, "pauseComparison"));
     SwingUtilities.invokeAndWait(pause::doClick);
@@ -728,7 +745,7 @@ class AgentChangesReviewTest {
 
     run("proposal.review-files");
     assertTrue(ui(editor::comparing));
-    assertSame(diff, ui(() -> view.proposals().pane().proposalFiles.diff()));
+    assertSame(diff, ui(() -> proposals(view.proposals()).pane().files().diff()));
     run("review.return-to-chat");
     assertFalse(ui(editor::comparing));
     assertTrue(ui(() -> view.proposals().isOpen()));
@@ -739,7 +756,7 @@ class AgentChangesReviewTest {
     var deleted = Path.of("fence.ae");
     var fence = "# Fence design\n";
     write(deleted.toString(), fence);
-    var controller = view.proposals();
+    var controller = proposals(view.proposals());
     var editor = view.editorPanel();
     SwingUtilities.invokeAndWait(() -> {
       view.stopWatchingSiteForTest();
@@ -834,7 +851,7 @@ class AgentChangesReviewTest {
     });
 
     run("proposal.accept");
-    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    until(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy());
     SwingUtilities.invokeAndWait(() -> {
       view.shapesForTest().rebuild(threeAreaMembers());
       assertEquals(cycle ? next : original, view.elementInspector().currentAddress());
@@ -867,7 +884,7 @@ class AgentChangesReviewTest {
   }
 
   private void selectFirstReviewAddress() {
-    var list = view.proposals().pane().addresses();
+    var list = proposals(view.proposals()).pane().addresses();
     var row = list.row(list.changes().getFirst());
     row.dispatchEvent(
         new MouseEvent(row, MouseEvent.MOUSE_PRESSED, 0, 0, 3, 3, 1, false, MouseEvent.BUTTON1));
@@ -890,30 +907,31 @@ class AgentChangesReviewTest {
     write("gate.ae", MOVED);
     area.set(span(97, 107));
     cellsPath.set(AFTER_CELLS);
-    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
-    until(() -> view.proposals().pane().showingAgent() && !view.proposals().busy());
-    assertEquals(List.of(), ui(() -> view.proposals().addressChangesForTest()));
+    ui(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    until(() ->
+        proposals(view.proposals()).pane().showingAgent() && !proposals(view.proposals()).busy());
+    assertEquals(List.of(), ui(() -> proposals(view.proposals()).addressChangesForTest()));
 
     // The builder keeps the changes before the engine has said what moved.
     run("proposal.accept");
-    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    until(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy());
     held.set(null);
     if (!afterUndo) answers.complete(null);
 
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("gate.ae")));
     until(() -> view.editorPanel().selectPath(Path.of("gate.ae")) && !view.editorPanel().isBusy());
     undoKeptChanges();
-    until(() -> view.proposals().isOpen() && view.proposals().pane().showingAgent());
+    until(() -> view.proposals().isOpen() && proposals(view.proposals()).pane().showingAgent());
     if (afterUndo) answers.complete(null);
 
     until(() ->
-        view.proposals().addressChangesForTest().stream()
+        proposals(view.proposals()).addressChangesForTest().stream()
             .map(c -> c.sentence())
             .toList()
             .equals(List.of(MOVE)));
     assertEquals(
         List.of(MOVE),
-        ui(() -> view.proposals().pane().addresses().changes()).stream()
+        ui(() -> proposals(view.proposals()).pane().addresses().changes()).stream()
             .map(c -> c.sentence())
             .toList());
   }
@@ -926,8 +944,9 @@ class AgentChangesReviewTest {
     write("gate.ae", text);
     area.set(to);
     cellsPath.set(AFTER_CELLS);
-    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
-    until(() -> view.proposals().pane().showingAgent() && !view.proposals().busy());
+    ui(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    until(() ->
+        proposals(view.proposals()).pane().showingAgent() && !proposals(view.proposals()).busy());
     held.set(null);
   }
 
@@ -946,7 +965,7 @@ class AgentChangesReviewTest {
     var committed = new CompletableFuture<Void>();
     var publish = new CompletableFuture<Void>();
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .afterKeepCommitForTest(() -> {
               committed.complete(null);
               publish.join();
@@ -956,27 +975,27 @@ class AgentChangesReviewTest {
       committed.get(20, TimeUnit.SECONDS);
       SwingUtilities.invokeAndWait(() -> {
         assertFalse(view.proposals().isOpen());
-        assertTrue(view.proposals().busy());
+        assertTrue(proposals(view.proposals()).busy());
         meanwhile.run();
         answers.complete(null);
       });
       // Completing the engine answer above posts its address delivery ahead of this EDT check.
-      SwingUtilities.invokeAndWait(() -> assertTrue(view.proposals().busy()));
+      SwingUtilities.invokeAndWait(() -> assertTrue(proposals(view.proposals()).busy()));
     } finally {
       publish.complete(null);
     }
-    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    until(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy());
   }
 
   private void undoTheKeep() throws Exception {
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("gate.ae")));
     until(() -> view.editorPanel().selectPath(Path.of("gate.ae")) && !view.editorPanel().isBusy());
     undoKeptChanges();
-    until(() -> view.proposals().isOpen() && view.proposals().pane().showingAgent());
+    until(() -> view.proposals().isOpen() && proposals(view.proposals()).pane().showingAgent());
   }
 
   private List<String> listed() throws Exception {
-    return ui(() -> view.proposals().addressChangesForTest()).stream()
+    return ui(() -> proposals(view.proposals()).addressChangesForTest()).stream()
         .map(c -> c.sentence())
         .toList();
   }
@@ -990,7 +1009,7 @@ class AgentChangesReviewTest {
     var answers = new CompletableFuture<Void>();
     agentMovesTheAreaWithHeldAnswers(answers, span(97, 107), MOVED);
     keepWhileTheAnswerArrives(answers, () -> {});
-    assertEquals(1, ui(() -> view.proposals().answersWhileClosingForTest()));
+    assertEquals(1, ui(() -> proposals(view.proposals()).answersWhileClosingForTest()));
     undoTheKeep();
     assertEquals(List.of(MOVE), listed());
   }
@@ -1003,7 +1022,7 @@ class AgentChangesReviewTest {
     var answers = new CompletableFuture<Void>();
     agentMovesTheAreaWithHeldAnswers(answers, span(97, 107), MOVED);
     keepWhileTheAnswerArrives(answers, () -> checking.set(true));
-    assertEquals(0, ui(() -> view.proposals().answersWhileClosingForTest()));
+    assertEquals(0, ui(() -> proposals(view.proposals()).answersWhileClosingForTest()));
     checking.set(false);
     undoTheKeep();
     assertEquals(List.of(), listed());
@@ -1017,25 +1036,25 @@ class AgentChangesReviewTest {
     var first = new CompletableFuture<Void>();
     agentMovesTheAreaWithHeldAnswers(first, span(97, 107), MOVED);
     run("proposal.accept");
-    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
-    var kept = ui(() -> view.proposals().lastAcceptanceForTest());
-    assertEquals(List.of(), ui(() -> view.proposals().acceptedChangesForTest(kept)));
+    until(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy());
+    var kept = ui(() -> proposals(view.proposals()).lastAcceptanceForTest());
+    assertEquals(List.of(), ui(() -> proposals(view.proposals()).acceptedChangesForTest(kept)));
 
     // A second agent turn is kept, with its own answer at once, before the first answer lands.
     agentMovesTheAreaWithHeldAnswers(
         CompletableFuture.completedFuture(null), span(98, 108), "# Again\n" + MOVED);
-    until(() -> !view.proposals().addressChangesForTest().isEmpty());
+    until(() -> !proposals(view.proposals()).addressChangesForTest().isEmpty());
     run("proposal.accept");
-    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
-    assertTrue(ui(() -> view.proposals().lastAcceptanceForTest()) != kept);
+    until(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy());
+    assertTrue(ui(() -> proposals(view.proposals()).lastAcceptanceForTest()) != kept);
 
     first.complete(null);
     until(() ->
-        view.proposals().acceptedChangesForTest(kept) != null
-            && !view.proposals().acceptedChangesForTest(kept).isEmpty());
+        proposals(view.proposals()).acceptedChangesForTest(kept) != null
+            && !proposals(view.proposals()).acceptedChangesForTest(kept).isEmpty());
     assertEquals(
         List.of(MOVE),
-        ui(() -> view.proposals().acceptedChangesForTest(kept)).stream()
+        ui(() -> proposals(view.proposals()).acceptedChangesForTest(kept)).stream()
             .map(c -> c.sentence())
             .toList());
   }
@@ -1048,19 +1067,19 @@ class AgentChangesReviewTest {
     var answers = new CompletableFuture<Void>();
     agentMovesTheAreaWithHeldAnswers(answers, span(97, 107), MOVED);
     run("proposal.accept");
-    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
-    var kept = ui(() -> view.proposals().lastAcceptanceForTest());
+    until(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy());
+    var kept = ui(() -> proposals(view.proposals()).lastAcceptanceForTest());
     undoTheKeep();
 
     // Undo changes lets the reopened Keep go, so it leaves the history.
     run("proposal.reject");
-    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
-    assertEquals(null, ui(() -> view.proposals().acceptedChangesForTest(kept)));
+    until(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy());
+    assertEquals(null, ui(() -> proposals(view.proposals()).acceptedChangesForTest(kept)));
 
     answers.complete(null);
     SwingUtilities.invokeAndWait(() -> {});
     SwingUtilities.invokeAndWait(() -> {});
-    assertEquals(null, ui(() -> view.proposals().acceptedChangesForTest(kept)));
+    assertEquals(null, ui(() -> proposals(view.proposals()).acceptedChangesForTest(kept)));
   }
 
   @Test
@@ -1074,7 +1093,7 @@ class AgentChangesReviewTest {
     agentMovesTheArea();
 
     run("proposal.accept");
-    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    until(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy());
 
     assertTrue(statusText().contains("Changes kept."), statusText());
     // Keep the decision in the conversation after the status message expires.
@@ -1093,30 +1112,32 @@ class AgentChangesReviewTest {
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("gate.ae")));
     until(() -> view.editorPanel().selectPath(Path.of("gate.ae")) && !view.editorPanel().isBusy());
     undoKeptChanges();
-    until(() -> view.proposals().isOpen() && view.proposals().review() != null);
-    until(() -> view.proposals().pane().showingAgent());
+    until(() -> view.proposals().isOpen() && proposals(view.proposals()).review() != null);
+    until(() -> proposals(view.proposals()).pane().showingAgent());
 
     // The same comparison and addresses return, with one decision for the saved changes.
-    assertTrue(ui(() -> showsText(view.proposals().pane(), "Changes from the agent")));
+    assertTrue(
+        ui(() ->
+            showsText(proposals(view.proposals()).pane().component(), "Changes from the agent")));
     assertEquals("Keep changes", button("proposal.accept").getText());
     assertEquals("Undo changes", button("proposal.reject").getText());
     assertEquals(
         List.of(MOVE),
-        ui(() -> view.proposals().pane().addresses().changes()).stream()
+        ui(() -> proposals(view.proposals()).pane().addresses().changes()).stream()
             .map(c -> c.sentence())
             .toList());
     assertFileChoices(false);
     assertEquals(MOVED.replace("# The agent moved the area\n", ""), read("gate.ae"));
 
     run("proposal.accept");
-    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    until(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy());
     assertEquals(MOVED, read("gate.ae"));
     assertTrue(statusText().contains("Changes kept."), statusText());
   }
 
   @Test
   void reopenedReviewOffersOneDecisionForTheKeptPartOfTheTurn() throws Exception {
-    var controller = view.proposals();
+    var controller = proposals(view.proposals());
     var pane = controller.pane();
     write("fence.ae", "# Fence\n");
     write("rail.ae", "# Rail\n");
@@ -1131,7 +1152,7 @@ class AgentChangesReviewTest {
 
     decidePartOfTurn(pane);
     ReviewScreenshotTest.shootEveryTheme(
-        "review-agent-partly-decided", pane, new Dimension(460, 700));
+        "review-agent-partly-decided", pane.component(), new Dimension(460, 700));
     selectReviewFile("signal.ae");
     assertFileChoices(true);
     assertFileHelp("Keep leaves the new file in place. Undo removes it.");
@@ -1144,18 +1165,18 @@ class AgentChangesReviewTest {
     until(() -> pane.showingAgent() && controller.proposal().reopened());
     assertReopenedDecision(pane);
     ReviewScreenshotTest.shootEveryTheme(
-        "review-agent-reopened-part", pane, new Dimension(460, 700));
+        "review-agent-reopened-part", pane.component(), new Dimension(460, 700));
 
     dropReviewWithNewTyping();
   }
 
-  private void decidePartOfTurn(ReviewPane pane) throws Exception {
+  private void decidePartOfTurn(ReviewTestHooks.Pane pane) throws Exception {
     selectReviewFile("gate.ae");
-    var diff = ui(pane.proposalFiles::diff);
+    var diff = ui(pane.files()::diff);
     run("proposal.accept-file");
-    until(() -> pane.proposalFiles.pending().size() == 3);
+    until(() -> pane.files().pending().size() == 3);
     assertSelectedFile("gate.ae, Kept");
-    assertSame(diff, ui(pane.proposalFiles::diff));
+    assertSame(diff, ui(pane.files()::diff));
     assertFileChoices(false);
     assertFileHelp(
         "Undo keep clears your decision. You’ll need to review this file again."
@@ -1164,26 +1185,28 @@ class AgentChangesReviewTest {
     selectReviewFile("fence.ae");
     assertFileHelp("Keep leaves the file deleted. Undo brings back the checkpoint copy.");
     run("proposal.reject-file");
-    until(() -> pane.proposalFiles.pending().size() == 2);
+    until(() -> pane.files().pending().size() == 2);
     assertSelectedFile("fence.ae, Undone");
     assertFileChoices(false);
     assertFileHelp("You undid this change. The comparison shows the agent’s saved change.");
     assertTrue(
         ui(() ->
             showsText(
-                pane.proposalFiles.diff(),
+                pane.files().diff(),
                 "Checkpoint "
                     + pane.review().checkpoint()
                     + " compared with the saved change you undid")));
-    assertTrue(ui(() -> showsText(pane, "2 files to decide")));
+    assertTrue(ui(() -> showsText(pane.component(), "2 files to decide")));
     assertTrue(
         ui(() ->
-            showsText(pane, "Keep changes and Undo changes apply only to files still to decide.")));
+            showsText(
+                pane.component(),
+                "Keep changes and Undo changes apply only to files still to decide.")));
   }
 
   @Test
   void undoingKeepLeavesNewAndDeletedFilesAsTheAgentSavedThem() throws Exception {
-    var controller = view.proposals();
+    var controller = proposals(view.proposals());
     write("fence.ae", "# Fence\n");
     SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
     var turn = ui(controller::prepareAgentTurn).get(20, TimeUnit.SECONDS);
@@ -1207,9 +1230,9 @@ class AgentChangesReviewTest {
 
   private void assertKeepRoundTrip(
       String path, String diskHelp, String undoHelp, Optional<String> saved) throws Exception {
-    var controller = view.proposals();
+    var controller = proposals(view.proposals());
     selectReviewFile(path);
-    var diff = ui(controller.pane().proposalFiles::diff);
+    var diff = ui(controller.pane().files()::diff);
     SwingUtilities.invokeAndWait(button("proposal.accept-file")::doClick);
     awaitFileDecision(path, FileDecision.KEPT);
     assertFileHelp(
@@ -1221,7 +1244,7 @@ class AgentChangesReviewTest {
       undoKeep.doClick();
     });
     awaitFileDecision(path, null);
-    assertSame(diff, ui(controller.pane().proposalFiles::diff));
+    assertSame(diff, ui(controller.pane().files()::diff));
     assertFileHelp("This file needs review again. " + diskHelp + " " + undoHelp);
     assertFileOnDisk(path, saved);
 
@@ -1237,7 +1260,7 @@ class AgentChangesReviewTest {
   }
 
   private void redoKeepWithRefreshHeld(String path, String pendingStanding) throws Exception {
-    var controller = view.proposals();
+    var controller = proposals(view.proposals());
     var redoKeep = button(ProposalController.REDO_KEEP);
     var release = new CompletableFuture<Void>();
     try {
@@ -1252,7 +1275,7 @@ class AgentChangesReviewTest {
       assertSelectedFile(path + ", " + pendingStanding);
       assertFalse(ui(() -> Buttons.acts(redoKeep)));
       assertEquals(
-          ReviewDecisions.Block.REFRESHING_COMPARISON.reason(),
+          ReviewTestHooks.REFRESHING_COMPARISON,
           ui(() -> view.unavailableReason(ProposalController.UNDO_KEEP)));
     } finally {
       release.complete(null);
@@ -1260,8 +1283,8 @@ class AgentChangesReviewTest {
   }
 
   private void awaitFileDecision(String path, FileDecision decision) throws Exception {
-    var controller = view.proposals();
-    var files = controller.pane().proposalFiles;
+    var controller = proposals(view.proposals());
+    var files = controller.pane().files();
     // The ledger can advance before the comparison and its selected row are published on the EDT.
     until(() -> {
       boolean pending = files.pending().stream().anyMatch(file -> file.path().equals(path));
@@ -1275,7 +1298,7 @@ class AgentChangesReviewTest {
     else assertTrue(Files.notExists(site.resolve(path)), path);
   }
 
-  private void assertReopenedDecision(ReviewPane pane) throws Exception {
+  private void assertReopenedDecision(ReviewTestHooks.Pane pane) throws Exception {
     assertEquals(
         List.of("gate.ae", "rail.ae", "signal.ae"),
         ui(() -> pane.review().files().stream().map(file -> file.path()).toList()));
@@ -1289,20 +1312,22 @@ class AgentChangesReviewTest {
     assertTrue(
         ui(() ->
             showsText(
-                pane.proposalFiles.diff(),
+                pane.files().diff(),
                 "Checkpoint "
                     + pane.review().checkpoint()
                     + " compared with the saved change you previously kept")));
     SwingUtilities.invokeAndWait(() -> {
-      assertFalse(ExtensionUiFixture.named(pane, "agentRemaining").isVisible());
-      var commentHost = (Container) ExtensionUiFixture.named(pane, "agentReviewComments");
+      assertFalse(ExtensionUiFixture.named(pane.component(), "agentRemaining").isVisible());
+      var commentHost =
+          (Container) ExtensionUiFixture.named(pane.component(), "agentReviewComments");
       assertFalse(
           commentHost.isVisible(), "Send back and its draft are out of the reopened review");
       assertEquals(0, commentHost.getAccessibleContext().getAccessibleChildrenCount());
-      var summary = (JTextComponent) ExtensionUiFixture.named(pane, "agentApplied");
+      var summary = (JTextComponent) ExtensionUiFixture.named(pane.component(), "agentApplied");
       assertTrue(
           summary.getText().contains("This review shows the saved changes you previously kept."));
-      var decision = (JTextComponent) ExtensionUiFixture.named(pane, "agentDecisionHelp");
+      var decision =
+          (JTextComponent) ExtensionUiFixture.named(pane.component(), "agentDecisionHelp");
       assertTrue(decision.isVisible());
       assertTrue(decision.getText().contains("all the saved changes in this review"));
       assertTrue(decision.getText().contains("unsaved edits undone at the same time"));
@@ -1326,7 +1351,7 @@ class AgentChangesReviewTest {
         () -> BlockedButtons.assertInert(keep, shortcuts("proposal.accept")));
     assertEquals(reason, ui(() -> keep.getAccessibleContext().getAccessibleDescription()));
     run("proposal.reject");
-    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    until(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy());
     assertEquals(GATE + "# My new edit\n", ui(editor::currentText));
     assertEquals(GATE, read("gate.ae"));
     assertEquals("# Fence\n", read("fence.ae"));
@@ -1336,7 +1361,10 @@ class AgentChangesReviewTest {
 
   private void assertSelectedFile(String spoken) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      var list = (JList<?>) ExtensionUiFixture.named(view.proposals().pane(), "proposalFiles");
+      var list =
+          (JList<?>)
+              ExtensionUiFixture.named(
+                  proposals(view.proposals()).pane().component(), "proposalFiles");
       var selection = list.getAccessibleContext().getAccessibleSelection();
       assertEquals(
           spoken, selection.getAccessibleSelection(0).getAccessibleContext().getAccessibleName());
@@ -1350,7 +1378,10 @@ class AgentChangesReviewTest {
 
   private void selectReviewFile(String path) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      var files = (JList<?>) ExtensionUiFixture.named(view.proposals().pane(), "proposalFiles");
+      var files =
+          (JList<?>)
+              ExtensionUiFixture.named(
+                  proposals(view.proposals()).pane().component(), "proposalFiles");
       for (int i = 0; i < files.getModel().getSize(); i++) {
         if (((FileDiff) files.getModel().getElementAt(i)).path().equals(path)) {
           files.setSelectedIndex(i);
@@ -1375,7 +1406,9 @@ class AgentChangesReviewTest {
   private void assertFileHelp(String expected) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       var help =
-          (JTextComponent) ExtensionUiFixture.named(view.proposals().pane(), "agentFileHelp");
+          (JTextComponent)
+              ExtensionUiFixture.named(
+                  proposals(view.proposals()).pane().component(), "agentFileHelp");
       assertTrue(help.isVisible());
       assertEquals(expected, help.getText());
     });
@@ -1386,7 +1419,7 @@ class AgentChangesReviewTest {
     agentMovesTheArea();
 
     run("proposal.reject");
-    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    until(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy());
     assertEquals(GATE, read("gate.ae"));
     var status = statusText();
     assertTrue(status.contains("Changes undone."), status);
@@ -1405,14 +1438,14 @@ class AgentChangesReviewTest {
       throws Exception {
     agentMovesTheArea();
     run("proposal.reject");
-    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    until(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy());
     assertEquals(GATE, read("gate.ae"));
 
     var offered = new ArrayList<Long>();
     var shown = new ArrayList<org.assemblyengine.studio.checkpoint.CheckpointStore.Recovery>();
     var backups = new ArrayList<Long>();
     SwingUtilities.invokeAndWait(() ->
-        view.proposals()
+        proposals(view.proposals())
             .recoveryForTest(
                 saved -> {
                   saved.forEach(copy -> offered.add(copy.id()));
@@ -1425,7 +1458,7 @@ class AgentChangesReviewTest {
                 }));
     assertNull(ui(() -> view.unavailableReason("checkpoint.recover")));
     run("checkpoint.recover");
-    until(() -> !shown.isEmpty() && !view.proposals().busy());
+    until(() -> !shown.isEmpty() && !proposals(view.proposals()).busy());
     until(() -> MOVED.equals(read("gate.ae")));
     assertEquals(List.of("gate.ae"), shown.getFirst().plan().written());
     var status = statusText();
@@ -1440,7 +1473,7 @@ class AgentChangesReviewTest {
     // The copy kept before the recovery is offered next, newest first, and puts the undo back.
     shown.clear();
     run("checkpoint.recover");
-    until(() -> !shown.isEmpty() && !view.proposals().busy());
+    until(() -> !shown.isEmpty() && !proposals(view.proposals()).busy());
     until(() -> GATE.equals(read("gate.ae")));
     assertEquals(backups.getFirst(), offered.get(1), "the newest copy is first");
   }
@@ -1452,7 +1485,7 @@ class AgentChangesReviewTest {
       SwingUtilities.invokeAndWait(view::dispose);
       openWindow(theme);
     }
-    var pane = view.proposals().pane();
+    var pane = proposals(view.proposals()).pane();
     SwingUtilities.invokeAndWait(() -> view.selectElementForTest("gate"));
     agentMovesTheArea();
     var size = new java.awt.Dimension(1440, 900);
@@ -1478,23 +1511,24 @@ class AgentChangesReviewTest {
     }
     assertTrue(drawn);
     var unchecked = "The engine has not checked the proposed files.";
-    assertTrue(ui(() -> showsText(pane, unchecked)));
+    assertTrue(ui(() -> showsText(pane.component(), unchecked)));
     assertTrue(
         ui(() -> showsText(view.view3dPane(), unchecked)),
         "The comparison and the decision must report the same check");
     ReviewScreenshotTest.shoot("review-agent-workspace", theme, view, size);
-    ReviewScreenshotTest.shoot("review-agent", theme, pane, new java.awt.Dimension(460, 700));
     ReviewScreenshotTest.shoot(
-        "review-agent-narrow", theme, pane, new java.awt.Dimension(340, 640));
+        "review-agent", theme, pane.component(), new java.awt.Dimension(460, 700));
+    ReviewScreenshotTest.shoot(
+        "review-agent-narrow", theme, pane.component(), new java.awt.Dimension(340, 640));
 
     run("proposal.accept");
-    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    until(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy());
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("gate.ae")));
     until(() -> view.editorPanel().selectPath(Path.of("gate.ae")) && !view.editorPanel().isBusy());
     undoKeptChanges();
-    until(() -> view.proposals().isOpen() && view.proposals().pane().showingAgent());
+    until(() -> view.proposals().isOpen() && proposals(view.proposals()).pane().showingAgent());
     ReviewScreenshotTest.shoot(
-        "review-agent-reopened", theme, pane, new java.awt.Dimension(460, 700));
+        "review-agent-reopened", theme, pane.component(), new java.awt.Dimension(460, 700));
   }
 
   private void undoKeptChanges() throws Exception {
@@ -1517,7 +1551,7 @@ class AgentChangesReviewTest {
             java.util.Map.of("gate", reply("gate", areas(span(97, 107)))),
             name -> true);
 
-    var marks = ReviewScene.marks(changes);
+    var marks = ReviewTestHooks.marks(changes);
 
     assertEquals(List.of(changes.getFirst().before().orElseThrow()), marks.before());
     assertEquals(List.of(changes.getFirst().after().orElseThrow()), marks.after());

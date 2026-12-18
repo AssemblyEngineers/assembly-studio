@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -881,7 +882,7 @@ class FocusReturnRealTest {
           layout(view);
           window.settle();
           recordSolveFocus(live, solve, editor, activation, seen);
-          return !view.proposals().busy()
+          return !proposals(view.proposals()).busy()
               && view.runLog().runs().stream()
                   .anyMatch(
                       run -> !priorRuns.contains(run) && run.title().startsWith("Solver job "));

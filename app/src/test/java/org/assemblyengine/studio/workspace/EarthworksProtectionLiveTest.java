@@ -4,6 +4,7 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -45,6 +46,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.ui.kit.NumberField;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -182,7 +184,8 @@ class EarthworksProtectionLiveTest {
 
   private static void acceptFreshSurvey(WorkspaceView view) throws Exception {
     runAvailable(view, SOLVE);
-    awaitState(() -> view.proposals().isOpen() && !view.proposals().busy(), "solve review", 60);
+    awaitState(
+        () -> view.proposals().isOpen() && !proposals(view.proposals()).busy(), "solve review", 60);
     runAvailable(view, ProposalController.ACCEPT);
     awaitState(
         () ->

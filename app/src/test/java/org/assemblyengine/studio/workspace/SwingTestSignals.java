@@ -147,7 +147,7 @@ public final class SwingTestSignals {
     awaitState(matches, expected, 5);
   }
 
-  static void awaitState(BooleanSupplier matches, String expected, int timeoutSeconds)
+  public static void awaitState(BooleanSupplier matches, String expected, int timeoutSeconds)
       throws Exception {
     var reached = new CompletableFuture<Void>();
     Runnable check =

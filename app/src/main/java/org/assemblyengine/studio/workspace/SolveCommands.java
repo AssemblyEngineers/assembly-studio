@@ -7,6 +7,7 @@ import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.cli.StaleSolve;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 

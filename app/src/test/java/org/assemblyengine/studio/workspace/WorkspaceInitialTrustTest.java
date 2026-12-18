@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -67,7 +68,7 @@ class WorkspaceInitialTrustTest {
         edt(() -> {
           view.run("language.trust");
           assertEquals(1, question.asked);
-          view.proposals().afterWorkerForTest(() -> recovered.complete(null));
+          proposals(view.proposals()).afterWorkerForTest(() -> recovered.complete(null));
           return view.extensionSession().ready();
         });
     releaseCheckpointWorker.complete(null);
@@ -149,7 +150,7 @@ class WorkspaceInitialTrustTest {
                           report))
                   .engine(WorkspaceEngine.none())
                   .build();
-          opening.proposals().holdWorkerForTest(releaseCheckpointWorker);
+          proposals(opening.proposals()).holdWorkerForTest(releaseCheckpointWorker);
           return opening;
         });
   }

@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -42,6 +43,8 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
+import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -71,12 +74,12 @@ class ExtensionEditsTest {
       StudioTheme.install(Theme.DARK);
       var model = DemoSite.openLocal(site);
       view = WorkspaceView.of(model).changeTheme(theme -> {}).preferences(preferences).build();
-      view.proposals()
+      proposals(view.proposals())
           .cellsForTest(() -> {
             throw new IOException("No cells in this fixture.");
           });
-      view.proposals().confirmationForTest((plan, unsaved) -> true);
-      view.proposals().noticeForTest(message -> {});
+      proposals(view.proposals()).confirmationForTest((plan, unsaved) -> true);
+      proposals(view.proposals()).noticeForTest(message -> {});
       host.set(view::applyDesignEdit);
       edits =
           new ExtensionEdits(
@@ -99,7 +102,7 @@ class ExtensionEditsTest {
               });
     });
     WorkspaceTestSupport.awaitLoaded(view);
-    until(() -> ui(() -> view.proposals().proposal()) != null);
+    until(() -> ui(() -> proposals(view.proposals()).proposal()) != null);
   }
 
   @AfterEach
@@ -146,12 +149,12 @@ class ExtensionEditsTest {
       release.complete(null);
     }
 
-    until(() -> ui(() -> !notices.isEmpty() && !view.proposals().busy()));
+    until(() -> ui(() -> !notices.isEmpty() && !proposals(view.proposals()).busy()));
     assertEquals("newer external save\n", read("first.ae"));
     assertEquals("written during review\n", read("unrelated.ae"));
     assertFalse(ui(() -> view.proposals().isOpen()));
-    assertTrue(ui(() -> view.proposals().proposal().manualCheckpoint()));
-    assertTrue(view.proposals().proposal().savedCheckpoints().isEmpty());
+    assertTrue(ui(() -> proposals(view.proposals()).proposal().manualCheckpoint()));
+    assertTrue(proposals(view.proposals()).proposal().savedCheckpoints().isEmpty());
     assertFalse(Files.exists(site.resolve("new/added.ae")));
   }
 
@@ -165,10 +168,10 @@ class ExtensionEditsTest {
     } finally {
       release.complete(null);
     }
-    until(() -> ui(() -> !view.proposals().busy()));
+    until(() -> ui(() -> !proposals(view.proposals()).busy()));
     assertOriginalFiles();
     assertFalse(ui(() -> view.proposals().isOpen()));
-    assertTrue(ui(() -> view.proposals().proposal().manualCheckpoint()));
+    assertTrue(ui(() -> proposals(view.proposals()).proposal().manualCheckpoint()));
     assertTrue(ui(notices::isEmpty), notices::toString);
   }
 
@@ -178,10 +181,10 @@ class ExtensionEditsTest {
     var cancelled = new AtomicBoolean();
     try {
       SwingUtilities.invokeAndWait(() -> {
-        view.proposals().holdWorkerForTest(release);
+        proposals(view.proposals()).holdWorkerForTest(release);
         edits.review(completeProposal());
       });
-      until(() -> ui(() -> view.proposals().busy()));
+      until(() -> ui(() -> proposals(view.proposals()).busy()));
       SwingUtilities.invokeAndWait(() -> {
         assertFalse(view.editorPanel().isBusy());
         view.requestClose(() -> {}, () -> cancelled.set(true));
@@ -190,7 +193,7 @@ class ExtensionEditsTest {
     } finally {
       release.complete(null);
     }
-    until(() -> ui(() -> view.proposals().review() != null || !notices.isEmpty()));
+    until(() -> ui(() -> proposals(view.proposals()).review() != null || !notices.isEmpty()));
     assertTrue(ui(notices::isEmpty), notices::toString);
   }
 
@@ -208,7 +211,7 @@ class ExtensionEditsTest {
       release.complete(null);
     }
 
-    until(() -> ui(() -> view.proposals().review() != null || !notices.isEmpty()));
+    until(() -> ui(() -> proposals(view.proposals()).review() != null || !notices.isEmpty()));
     assertTrue(ui(notices::isEmpty), notices::toString);
     assertEquals("after\n", read("first.ae"));
     assertEquals(original, read("site.ae"));
@@ -239,7 +242,7 @@ class ExtensionEditsTest {
   @Test
   void reviewPreviewsAllOperationsAndRejectRestoresOriginalFiles() throws Exception {
     SwingUtilities.invokeAndWait(() -> edits.review(completeProposal()));
-    until(() -> ui(() -> view.proposals().review()) != null);
+    until(() -> ui(() -> proposals(view.proposals()).review()) != null);
     assertTrue(ui(() -> view.proposals().isOpen()), "review must never silently accept");
     assertEquals("after\n", read("first.ae"));
     assertEquals("created\n", read("new/added.ae"));
@@ -247,20 +250,20 @@ class ExtensionEditsTest {
     assertFalse(Files.exists(site.resolve("move.ae")));
     assertFalse(Files.exists(site.resolve("delete.ae")));
     assertTrue(ui(() -> notices.isEmpty()));
-    step(ProposalController.REJECT);
+    step(ReviewTestHooks.REJECT);
     assertOriginalFiles();
   }
 
   @Test
   void acceptedModuleProposalCanBeReopenedAndRejectedByUndoAccept() throws Exception {
     SwingUtilities.invokeAndWait(() -> edits.review(completeProposal()));
-    until(() -> ui(() -> view.proposals().review()) != null);
+    until(() -> ui(() -> proposals(view.proposals()).review()) != null);
     step(ProposalController.ACCEPT);
     assertFalse(ui(() -> view.proposals().isOpen()));
     assertEquals("after\n", read("first.ae"));
-    step(ProposalController.UNDO_ACCEPT);
+    step(ReviewTestHooks.UNDO_ACCEPT);
     assertTrue(ui(() -> view.proposals().isOpen()));
-    step(ProposalController.REJECT);
+    step(ReviewTestHooks.REJECT);
     assertOriginalFiles();
   }
 
@@ -272,7 +275,7 @@ class ExtensionEditsTest {
     try {
       SwingUtilities.invokeAndWait(() -> {
         view.stopWatchingSiteForTest();
-        view.proposals()
+        proposals(view.proposals())
             .cellsForTest(() -> {
               if (!first.getAndSet(false)) {
                 reading.countDown();
@@ -283,16 +286,16 @@ class ExtensionEditsTest {
         edits.review(completeProposal());
       });
       assertTrue(reading.await(10, TimeUnit.SECONDS));
-      assertNull(ui(() -> view.proposals().review()));
+      assertNull(ui(() -> proposals(view.proposals()).review()));
       assertEquals(
           "Wait for the comparison to appear in Review.",
           ui(() -> view.unavailableReason(ProposalController.ACCEPT)));
       SwingUtilities.invokeAndWait(() -> view.run(ProposalController.ACCEPT));
-      assertFalse(ui(() -> view.proposals().busy()));
+      assertFalse(ui(() -> proposals(view.proposals()).busy()));
     } finally {
       release.countDown();
     }
-    until(() -> ui(() -> view.proposals().review() != null));
+    until(() -> ui(() -> proposals(view.proposals()).review() != null));
     assertNull(ui(() -> view.unavailableReason(ProposalController.ACCEPT)));
   }
 
@@ -303,16 +306,16 @@ class ExtensionEditsTest {
       edits.review(
           new Proposal("Extension edit", List.of(new Replace("first.ae", "before\n", "after\n"))));
     });
-    until(() -> ui(() -> view.proposals().review() != null));
-    var shown = ui(() -> view.proposals().review());
+    until(() -> ui(() -> proposals(view.proposals()).review() != null));
+    var shown = ui(() -> proposals(view.proposals()).review());
     assertEquals(List.of("first.ae"), shown.files().stream().map(file -> file.path()).toList());
-    var proposal = ui(() -> view.proposals().proposal());
+    var proposal = ui(() -> proposals(view.proposals()).proposal());
     long next = proposal.nextNumber();
     var reading = new CountDownLatch(1);
     var release = new CountDownLatch(1);
     try {
       SwingUtilities.invokeAndWait(() -> {
-        view.proposals()
+        proposals(view.proposals())
             .cellsForTest(() -> {
               reading.countDown();
               assertTrue(release.await(10, TimeUnit.SECONDS));
@@ -326,11 +329,11 @@ class ExtensionEditsTest {
     } finally {
       release.countDown();
     }
-    until(() -> !ui(() -> view.proposals().busy()));
+    until(() -> !ui(() -> proposals(view.proposals()).busy()));
     assertTrue(proposal.isOpen(), "the unreviewed changes must not close the proposal");
     assertEquals(shown.checkpoint(), proposal.checkpoint().orElseThrow().id());
     assertEquals(next, proposal.nextNumber());
-    assertNull(ui(() -> view.proposals().lastAcceptanceForTest()));
+    assertNull(ui(() -> proposals(view.proposals()).lastAcceptanceForTest()));
     assertEquals(
         "The saved files don’t match this comparison. Refresh Review and try again.",
         ui(() -> view.statusBar().message()));
@@ -338,16 +341,19 @@ class ExtensionEditsTest {
     assertEquals("external save\n", read("move.ae"));
     assertEquals("new file\n", read("external.ae"));
 
-    step(ProposalController.REFRESH);
+    step(ReviewTestHooks.REFRESH);
     var reviewed = List.of("external.ae", "first.ae", "move.ae");
     until(() ->
-        ui(() -> view.proposals().review().files().stream().map(file -> file.path()).toList())
+        ui(() ->
+                proposals(view.proposals()).review().files().stream()
+                    .map(file -> file.path())
+                    .toList())
             .equals(reviewed));
     step(ProposalController.ACCEPT);
     assertFalse(proposal.isOpen());
     assertEquals(
         reviewed.stream().map(Path::of).toList(),
-        ui(() -> view.proposals().lastAcceptanceForTest().files));
+        ui(() -> proposals(view.proposals()).lastAcceptanceForTest().files));
   }
 
   @Test
@@ -534,9 +540,9 @@ class ExtensionEditsTest {
                 new Replace("first.ae", "before\n", "block one { source = \"new.bin\" }\n"),
                 new Create("data/new.bin", "new data")));
     SwingUtilities.invokeAndWait(() -> edits.review(withData));
-    until(() -> ui(() -> view.proposals().review()) != null);
+    until(() -> ui(() -> proposals(view.proposals()).review()) != null);
     assertEquals("new data", read("data/new.bin"));
-    step(ProposalController.REJECT);
+    step(ReviewTestHooks.REJECT);
     assertFalse(Files.exists(site.resolve("data/new.bin")));
     int before = ui(notices::size);
     SwingUtilities.invokeAndWait(() ->
@@ -668,10 +674,10 @@ class ExtensionEditsTest {
                     new Replace("first.ae", design, "block one { source = \"renamed.bin\" }\n"),
                     new Rename("data/old.bin", "data/renamed.bin", false),
                     new Delete("data/remove.bin", "remove data")))));
-    until(() -> ui(() -> view.proposals().review()) != null);
+    until(() -> ui(() -> proposals(view.proposals()).review()) != null);
     assertEquals("old data", read("data/renamed.bin"));
     assertFalse(Files.exists(site.resolve("data/remove.bin")));
-    step(ProposalController.REJECT);
+    step(ReviewTestHooks.REJECT);
     assertEquals(design, read("first.ae"));
     assertEquals("old data", read("data/old.bin"));
     assertEquals("remove data", read("data/remove.bin"));
@@ -680,7 +686,7 @@ class ExtensionEditsTest {
 
   private void step(String command) throws Exception {
     SwingUtilities.invokeAndWait(() -> view.run(command));
-    until(() -> !ui(() -> view.proposals().busy()));
+    until(() -> !ui(() -> proposals(view.proposals()).busy()));
   }
 
   private interface Condition {

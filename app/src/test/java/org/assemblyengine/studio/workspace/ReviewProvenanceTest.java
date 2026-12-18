@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -33,6 +34,8 @@ import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.serve.DesignCellsFile;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -94,7 +97,7 @@ class ReviewProvenanceTest {
     awaitState(() -> cellsInReview("extra") == 2, "the cells from the earlier check");
     assertEquals("These cells are from an earlier design check.", onEdt(this::afterNote));
     assertEquals(UNCOUNTED, onEdt(this::counts));
-    assertEquals(ProposalFiles.elsewhereText(1), onEdt(this::elsewhere));
+    assertEquals(ReviewTestHooks.elsewhereText(1), onEdt(this::elsewhere));
   }
 
   @Test
@@ -156,7 +159,10 @@ class ReviewProvenanceTest {
     assertEquals(AUXILIARY_SAVED, Files.readString(fixture.site().resolve(AUXILIARY)));
     assertEquals(
         List.of(DESIGN.toString()),
-        onEdt(() -> view.proposals().review().files().stream().map(file -> file.path()).toList()));
+        onEdt(() ->
+            proposals(view.proposals()).review().files().stream()
+                .map(file -> file.path())
+                .toList()));
     assertFalse(CHECKED.equals(onEdt(this::check)), "Review must withhold the saved-file verdict");
     assertTrue(onEdt(this::findingsAreStale));
     assertEquals(onEdt(this::check), onEdt(this::afterNote));
@@ -180,7 +186,7 @@ class ReviewProvenanceTest {
     openSavedReview(extension, original, saved);
     awaitCheckpointEvidence();
     var findings = onEdt(this::checkpointFindingCount);
-    var addresses = onEdt(() -> view.proposals().pane().addresses().changes());
+    var addresses = onEdt(() -> proposals(view.proposals()).pane().addresses().changes());
 
     editWhileTheReviewWorkerWaits(moved + cells("platform", 4, "air"), saved);
     EngineWaits.await(
@@ -194,7 +200,7 @@ class ReviewProvenanceTest {
     EngineWaits.await(engine, () -> engine.designCurrent() && platformFinding(), "the saved text");
     awaitCheckpointEvidence();
     assertEquals(findings, onEdt(this::checkpointFindingCount));
-    assertEquals(addresses, onEdt(() -> view.proposals().pane().addresses().changes()));
+    assertEquals(addresses, onEdt(() -> proposals(view.proposals()).pane().addresses().changes()));
   }
 
   @Test
@@ -209,9 +215,10 @@ class ReviewProvenanceTest {
     saveAndOpenCheckpoint(saved);
     awaitCheckpointEvidence();
     SwingUtilities.invokeAndWait(() -> view.run(ProposalController.ACCEPT));
-    awaitState(() -> !view.proposals().isOpen() && !view.proposals().busy(), "Keep to finish");
+    awaitState(
+        () -> !view.proposals().isOpen() && !proposals(view.proposals()).busy(), "Keep to finish");
 
-    SwingUtilities.invokeAndWait(() -> view.run(ProposalController.UNDO_ACCEPT));
+    SwingUtilities.invokeAndWait(() -> view.run(ReviewTestHooks.UNDO_ACCEPT));
     EngineWaits.await(
         engine,
         () ->
@@ -221,10 +228,11 @@ class ReviewProvenanceTest {
         "the findings of the restored file");
     refresh();
     awaitState(
-        () -> view.proposals().proposal().reopened() && cellsInReview("platform") == 2,
+        () -> proposals(view.proposals()).proposal().reopened() && cellsInReview("platform") == 2,
         "the reopened comparison of the decided cells");
     assertEquals(original, Files.readString(fixture.site().resolve(DESIGN)));
-    assertEquals(saved, onEdt(() -> view.proposals().review().files().getFirst().after()));
+    assertEquals(
+        saved, onEdt(() -> proposals(view.proposals()).review().files().getFirst().after()));
     assertEquals(0, onEdt(this::checkpointFindingCount), "the restored file has a different check");
   }
 
@@ -261,15 +269,15 @@ class ReviewProvenanceTest {
       assertEquals(binding, engine.elementsSnapshot().orElseThrow(), "the retained binding");
       cells.deliver();
       awaitState(
-          () -> view.proposals().review() != null && checkpointFindingCount() > 0,
+          () -> proposals(view.proposals()).review() != null && checkpointFindingCount() > 0,
           "the syntax findings for the saved file");
-      var review = onEdt(() -> view.proposals().review());
+      var review = onEdt(() -> proposals(view.proposals()).review());
       assertEquals(invalid, review.files().getFirst().after());
       assertTrue(review.before().isPresent(), () -> review.beforeUnread().toString());
       assertTrue(review.after().isEmpty());
       assertTrue(review.design().isEmpty());
       assertFalse(onEdt(() -> afterView().isEnabled()));
-      assertTrue(onEdt(() -> view.proposals().pane().addresses().changes().isEmpty()));
+      assertTrue(onEdt(() -> proposals(view.proposals()).pane().addresses().changes().isEmpty()));
     }
   }
 
@@ -279,7 +287,7 @@ class ReviewProvenanceTest {
     open(null);
     openFile(DESIGN);
     var replies = new AddressReplies(engine);
-    SwingUtilities.invokeAndWait(() -> view.proposals().addressesForTest(replies));
+    SwingUtilities.invokeAndWait(() -> proposals(view.proposals()).addressesForTest(replies));
     saveCheckpoint();
     var saved = openReviewBeforeAddressesAreReady(replies);
 
@@ -291,16 +299,19 @@ class ReviewProvenanceTest {
       originalInput.answered().get(20, TimeUnit.SECONDS);
       engine.setContext(Change.CLEAR, Change.KEEP).get(20, TimeUnit.SECONDS);
       awaitState(
-          () -> view.proposals().pane().review().after().isEmpty() && !afterView().isEnabled(),
+          () ->
+              proposals(view.proposals()).pane().review().after().isEmpty()
+                  && !afterView().isEnabled(),
           "the comparison without a world snapshot");
-      assertEquals(saved, onEdt(() -> view.proposals().review().files().getFirst().after()));
+      assertEquals(
+          saved, onEdt(() -> proposals(view.proposals()).review().files().getFirst().after()));
 
       try (var selectedAgain = onEdt(replies::hold)) {
         fixture.selectStoredInputs(engine);
         awaitSavedFindingsAndCells();
         selectedAgain.answered().get(20, TimeUnit.SECONDS);
         originalInput.deliver();
-        assertTrue(onEdt(() -> view.proposals().pane().addresses().changes().isEmpty()));
+        assertTrue(onEdt(() -> proposals(view.proposals()).pane().addresses().changes().isEmpty()));
       }
     }
     awaitMovedArea();
@@ -315,7 +326,7 @@ class ReviewProvenanceTest {
     open(null);
     openFile(DESIGN);
     var replies = new AddressReplies(engine);
-    SwingUtilities.invokeAndWait(() -> view.proposals().addressesForTest(replies));
+    SwingUtilities.invokeAndWait(() -> proposals(view.proposals()).addressesForTest(replies));
     saveCheckpoint();
 
     openReviewBeforeAddressesAreReady(replies);
@@ -336,10 +347,10 @@ class ReviewProvenanceTest {
     open(null);
     openFile(DESIGN);
     var replies = new AddressReplies(engine);
-    SwingUtilities.invokeAndWait(() -> view.proposals().addressesForTest(replies));
+    SwingUtilities.invokeAndWait(() -> proposals(view.proposals()).addressesForTest(replies));
     try (var before = onEdt(replies::hold)) {
       SwingUtilities.invokeAndWait(() -> view.run(ProposalController.SAVE_CHECKPOINT));
-      awaitState(() -> !view.proposals().busy(), "the checkpoint to save");
+      awaitState(() -> !proposals(view.proposals()).busy(), "the checkpoint to save");
       before.answered().get(20, TimeUnit.SECONDS);
       SwingUtilities.invokeAndWait(() -> replies.held = null);
 
@@ -358,14 +369,14 @@ class ReviewProvenanceTest {
     open(null);
     openFile(DESIGN);
     var replies = new AddressReplies(engine);
-    SwingUtilities.invokeAndWait(() -> view.proposals().addressesForTest(replies));
+    SwingUtilities.invokeAndWait(() -> proposals(view.proposals()).addressesForTest(replies));
     saveCheckpoint();
     var saved = openReviewBeforeAddressesAreReady(replies);
 
     try (var answer = onEdt(replies::hold)) {
       var release = new CompletableFuture<Void>();
       try {
-        SwingUtilities.invokeAndWait(() -> view.proposals().holdWorkerForTest(release));
+        SwingUtilities.invokeAndWait(() -> proposals(view.proposals()).holdWorkerForTest(release));
         replaceOpenDesign(saved + cells("extra", 3, "stone"));
         EngineWaits.await(
             engine,
@@ -400,7 +411,7 @@ class ReviewProvenanceTest {
     var saved = movedAreaWithFinding(original);
     saveAndOpenCheckpoint(saved);
     awaitSavedFindingsAndCells();
-    assertTrue(onEdt(() -> view.proposals().addressChangesForTest().isEmpty()));
+    assertTrue(onEdt(() -> proposals(view.proposals()).addressChangesForTest().isEmpty()));
     return saved;
   }
 
@@ -410,11 +421,12 @@ class ReviewProvenanceTest {
   }
 
   private void undoKeepBeforeTheAddressReply(AddressReplies.Held answer) throws Exception {
-    awaitState(() -> !view.proposals().isOpen() && !view.proposals().busy(), "Keep to finish");
+    awaitState(
+        () -> !view.proposals().isOpen() && !proposals(view.proposals()).busy(), "Keep to finish");
     answer.answered().get(20, TimeUnit.SECONDS);
-    SwingUtilities.invokeAndWait(() -> view.run(ProposalController.UNDO_ACCEPT));
-    awaitState(() -> view.proposals().proposal().reopened(), "Undo to reopen Review");
-    assertTrue(onEdt(() -> view.proposals().addressChangesForTest().isEmpty()));
+    SwingUtilities.invokeAndWait(() -> view.run(ReviewTestHooks.UNDO_ACCEPT));
+    awaitState(() -> proposals(view.proposals()).proposal().reopened(), "Undo to reopen Review");
+    assertTrue(onEdt(() -> proposals(view.proposals()).addressChangesForTest().isEmpty()));
     answer.deliver();
     awaitMovedArea();
   }
@@ -422,7 +434,7 @@ class ReviewProvenanceTest {
   private void awaitMovedArea() throws Exception {
     awaitState(
         () ->
-            view.proposals().addressChangesForTest().stream()
+            proposals(view.proposals()).addressChangesForTest().stream()
                 .anyMatch(change -> change.sentence().contains("Area 1 moved 1 block east")),
         "the Area 1 address change",
         20);
@@ -435,21 +447,23 @@ class ReviewProvenanceTest {
     openFile(AUXILIARY);
     openFile(DESIGN);
     var replies = new AddressReplies(engine);
-    long number = onEdt(() -> view.proposals().proposal().nextNumber());
+    long number = onEdt(() -> proposals(view.proposals()).proposal().nextNumber());
     SwingUtilities.invokeAndWait(() -> {
-      view.proposals().addressesForTest(replies);
+      proposals(view.proposals()).addressesForTest(replies);
       replies.checking = true;
       view.run(ProposalController.SAVE_CHECKPOINT);
     });
-    awaitState(() -> !view.proposals().busy(), "saving while the original files bind");
+    awaitState(() -> !proposals(view.proposals()).busy(), "saving while the original files bind");
     SwingUtilities.invokeAndWait(() -> {
       assertFalse(
-          view.proposals().addressesCapturedForTest(number),
+          proposals(view.proposals()).addressesCapturedForTest(number),
           "The original design has not finished binding");
       replies.checking = false;
       view.proposals().languageChanged();
     });
-    awaitState(() -> view.proposals().addressesCapturedForTest(number), "the original addresses");
+    awaitState(
+        () -> proposals(view.proposals()).addressesCapturedForTest(number),
+        "the original addresses");
     var saved =
         moveArea(Files.readString(fixture.site().resolve(DESIGN))) + cells("platform", 2, "stone");
 
@@ -474,7 +488,7 @@ class ReviewProvenanceTest {
         awaitSavedFindingsAndCells();
         restored.answered().get(20, TimeUnit.SECONDS);
         earlier.deliver();
-        assertTrue(onEdt(() -> view.proposals().pane().addresses().changes().isEmpty()));
+        assertTrue(onEdt(() -> proposals(view.proposals()).pane().addresses().changes().isEmpty()));
       }
     }
     awaitCheckpointEvidence();
@@ -495,14 +509,14 @@ class ReviewProvenanceTest {
     var release = new CompletableFuture<Void>();
     try {
       SwingUtilities.invokeAndWait(() -> {
-        var pane = view.proposals().pane();
+        var pane = proposals(view.proposals()).pane();
         pane.selectElementQuietly("platform");
-        assertNull(view.unavailableReason(ProposalController.REVEAL_CHANGE));
-        pane.chooseView(ReviewView.AFTER);
+        assertNull(view.unavailableReason(ReviewTestHooks.REVEAL_CHANGE));
+        pane.chooseView("AFTER");
         pane.findingList().setSelectedIndex(0);
-        var openFinding = (AbstractButton) named(pane, "reviewOpenFinding");
+        var openFinding = (AbstractButton) named(pane.component(), "reviewOpenFinding");
         assertNotNull(openFinding);
-        view.proposals().holdWorkerForTest(release);
+        proposals(view.proposals()).holdWorkerForTest(release);
 
         var editor = view.editorPanel().selectedEditor().area();
         editor.setText(unsaved);
@@ -517,9 +531,10 @@ class ReviewProvenanceTest {
   }
 
   private void captureWithheldFindings() throws Exception {
-    var pane = view.proposals().pane();
+    var pane = proposals(view.proposals()).pane();
     SwingUtilities.invokeAndWait(() -> pane.tabs().setSelectedIndex(2));
-    ReviewScreenshotTest.shootEveryTheme("review-unsaved-findings", pane, new Dimension(460, 640));
+    ReviewScreenshotTest.shootEveryTheme(
+        "review-unsaved-findings", pane.component(), new Dimension(460, 640));
   }
 
   private void openSavedReview(boolean extension, String original, String saved) throws Exception {
@@ -543,17 +558,21 @@ class ReviewProvenanceTest {
       module.context().proposedEdits().review(proposal);
     });
     awaitState(
-        () -> !view.proposals().busy() && view.proposals().proposal().namedSource().isPresent(),
+        () ->
+            !proposals(view.proposals()).busy()
+                && proposals(view.proposals()).proposal().namedSource().isPresent(),
         "the extension review to open",
         20);
     assertEquals(saved, Files.readString(fixture.site().resolve(DESIGN)));
   }
 
   private void saveCheckpoint() throws Exception {
-    var number = onEdt(() -> view.proposals().proposal().nextNumber());
+    var number = onEdt(() -> proposals(view.proposals()).proposal().nextNumber());
     SwingUtilities.invokeAndWait(() -> view.run(ProposalController.SAVE_CHECKPOINT));
     awaitState(
-        () -> !view.proposals().busy() && view.proposals().addressesCapturedForTest(number),
+        () ->
+            !proposals(view.proposals()).busy()
+                && proposals(view.proposals()).addressesCapturedForTest(number),
         "the checkpoint to save its addresses");
   }
 
@@ -592,7 +611,7 @@ class ReviewProvenanceTest {
   }
 
   private int checkpointFindingCount() {
-    return view.proposals().pane().findingList().getModel().getSize();
+    return proposals(view.proposals()).pane().findingList().getModel().getSize();
   }
 
   private AbstractButton afterView() {
@@ -600,13 +619,13 @@ class ReviewProvenanceTest {
   }
 
   private boolean checkpointReviewIsQualified() {
-    return view.proposals().pane().review().designNote().contains("unsaved edits");
+    return proposals(view.proposals()).pane().review().designNote().contains("unsaved edits");
   }
 
   private void awaitCheckpointEvidence() throws Exception {
     awaitSavedFindingsAndCells();
     awaitState(
-        () -> !view.proposals().pane().addresses().changes().isEmpty(),
+        () -> !proposals(view.proposals()).pane().addresses().changes().isEmpty(),
         "the saved address changes",
         20);
   }
@@ -615,7 +634,7 @@ class ReviewProvenanceTest {
     awaitState(
         () ->
             cellsInReview("platform") == 2
-                && view.proposals()
+                && proposals(view.proposals())
                     .pane()
                     .review()
                     .design()
@@ -630,7 +649,7 @@ class ReviewProvenanceTest {
   private void assertCheckpointEvidenceWithheld(String saved) throws Exception {
     assertEquals(saved, Files.readString(fixture.site().resolve(DESIGN)));
     onEdt(() -> {
-      var pane = view.proposals().pane();
+      var pane = proposals(view.proposals()).pane();
       var review = pane.review();
       assertEquals(saved, review.files().getFirst().after());
       assertTrue(
@@ -648,18 +667,18 @@ class ReviewProvenanceTest {
       assertTrue(review.after().isEmpty());
       assertFalse(afterView().isEnabled());
       assertTrue(review.before().isPresent());
-      assertEquals(ReviewView.CHANGES, pane.view());
+      assertEquals("CHANGES", pane.view());
       assertTrue(pane.changeTree().selected().isEmpty());
       assertTrue(pane.addresses().changes().isEmpty());
       assertTrue(view.sceneLayers().review().boxes().isEmpty());
       assertTrue(view.sceneLayers().isDesignHidden());
-      var note = (JTextComponent) named(pane, "reviewDesignNote");
+      var note = (JTextComponent) named(pane.component(), "reviewDesignNote");
       assertTrue(note.isVisible());
       assertTrue(note.getText().contains("Save or undo your unsaved edits"));
       assertFalse(view.view3dPane().shownReadoutForTest().contains("unsaved edits"));
-      assertNotNull(view.unavailableReason(ProposalController.REVEAL_CHANGE));
-      assertNull(view.unavailableReason(ProposalController.REVIEW_FILES));
-      assertNull(view.unavailableReason(ProposalController.REFRESH));
+      assertNotNull(view.unavailableReason(ReviewTestHooks.REVEAL_CHANGE));
+      assertNull(view.unavailableReason(ReviewTestHooks.REVIEW_FILES));
+      assertNull(view.unavailableReason(ReviewTestHooks.REFRESH));
       return null;
     });
   }
@@ -687,7 +706,9 @@ class ReviewProvenanceTest {
     WorkspaceTestSupport.awaitLoaded(view);
     fixture.selectStoredInputs(engine);
     EngineWaits.await(engine, engine::designCurrent, "the initial design check");
-    awaitState(() -> view.proposals().agentTurnUnavailableReason() == null, "agent turn admission");
+    awaitState(
+        () -> proposals(view.proposals()).agentTurnUnavailableReason() == null,
+        "agent turn admission");
   }
 
   private ReviewEngineReplies openProposalForManualRefresh() throws Exception {
@@ -702,16 +723,18 @@ class ReviewProvenanceTest {
     assertTrue(opened.before().isPresent(), "the checkpoint already has its cells");
     // The agent step clears old refreshes. Adoption still schedules one of its own even when
     // notifications are muted. Observe its publication before starting any held reads.
-    awaitState(() -> view.proposals().review() != opened, "the refresh after proposal adoption");
+    awaitState(
+        () -> proposals(view.proposals()).review() != opened,
+        "the refresh after proposal adoption");
     EngineWaits.await(
         engine,
         () -> engine.designCurrent() && !engine.elementsSnapshot().orElseThrow().equals(before),
         "the engine to check the adopted proposal");
-    var adopted = onEdt(() -> view.proposals().review());
+    var adopted = onEdt(() -> proposals(view.proposals()).review());
     refresh();
     awaitState(
         () ->
-            view.proposals().review() != adopted
+            proposals(view.proposals()).review() != adopted
                 && cellsInReview("platform") == 2
                 && counts().isEmpty(),
         "the first comparison of the checked proposal");
@@ -723,16 +746,16 @@ class ReviewProvenanceTest {
     write(file, text);
     var opened =
         onEdt(() ->
-                view.proposals()
+                proposals(view.proposals())
                     .finishAgentTurn(turn)
-                    .thenApply(message -> view.proposals().review()))
+                    .thenApply(message -> proposals(view.proposals()).review()))
             .get(20, TimeUnit.SECONDS);
     awaitState(view.view3dPane()::comparisonShowing, "the proposal comparison");
     return opened;
   }
 
   private void refresh() throws Exception {
-    SwingUtilities.invokeAndWait(() -> view.run(ProposalController.REFRESH));
+    SwingUtilities.invokeAndWait(() -> view.run(ReviewTestHooks.REFRESH));
   }
 
   private String changeOverlay(String source) throws Exception {
@@ -778,7 +801,7 @@ class ReviewProvenanceTest {
   }
 
   private long cellsInReview(String element) {
-    var review = view.proposals().review();
+    var review = proposals(view.proposals()).review();
     if (review == null) return 0;
     return review.after().stream()
         .flatMap(cells -> cells.runs().stream())
@@ -804,7 +827,7 @@ class ReviewProvenanceTest {
 
   /// A single element makes an address response deliverable on demand, with no other member
   /// requests still in flight when the test releases it.
-  private static final class AddressReplies implements ReviewAddresses.Source {
+  private static final class AddressReplies implements ReviewTestHooks.AddressSource {
     record Held(CompletableFuture<String> answered, CompletableFuture<Void> release)
         implements AutoCloseable {
       void deliver() {
@@ -817,12 +840,12 @@ class ReviewProvenanceTest {
       }
     }
 
-    private final ReviewAddresses.Source live;
+    private final ReviewTestHooks.AddressSource live;
     private boolean checking;
     private Held held;
 
     AddressReplies(LanguageServer engine) {
-      live = ReviewAddresses.Source.of(engine);
+      live = ReviewTestHooks.AddressSource.of(engine);
     }
 
     Held hold() {

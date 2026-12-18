@@ -67,6 +67,7 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
 import org.assemblyengine.studio.workspace.AgentPermissionCards.Choice;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
+import org.assemblyengine.studio.workspace.review.ProposalController;
 
 /// Presents the workspace's agent connection, conversation and commands on the EDT.
 final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff {

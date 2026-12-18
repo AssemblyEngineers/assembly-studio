@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.EarthworksSite.selector;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -43,6 +44,8 @@ import org.assemblyengine.studio.view3d.ToolLayer;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -89,7 +92,9 @@ class SolveAndCheckpointReviewLiveTest {
     open(Theme.DARK);
     awaitQuiet();
     runWhenAvailable(ProposalController.SAVE_CHECKPOINT);
-    await(() -> edt(() -> !view.proposals().busy()), () -> "Checkpoint did not save: " + state());
+    await(
+        () -> edt(() -> !proposals(view.proposals()).busy()),
+        () -> "Checkpoint did not save: " + state());
     var original = moveGradeAndSave();
     runWhenAvailable(ProposalController.REVIEW);
     await(
@@ -97,7 +102,7 @@ class SolveAndCheckpointReviewLiveTest {
         () -> "The first review did not show the pending solve: " + state());
     runWhenAvailable(ProposalController.ACCEPT);
     await(
-        () -> edt(() -> !view.proposals().isOpen() && !view.proposals().busy()),
+        () -> edt(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy()),
         () -> "Keep did not finish: " + state());
 
     undoKeptChanges(original);
@@ -136,7 +141,7 @@ class SolveAndCheckpointReviewLiveTest {
 
   private boolean reviewShowsGradeChangedWithUnknownCells() throws Exception {
     return edt(() -> {
-      var review = view.proposals().pane().review();
+      var review = proposals(view.proposals()).pane().review();
       return review != null
           && review.design().isPresent()
           && review.design().orElseThrow().elements().stream()
@@ -165,7 +170,7 @@ class SolveAndCheckpointReviewLiveTest {
 
   private void assertRestoredGrade() throws Exception {
     edt(() -> {
-      var review = view.proposals().pane().review();
+      var review = proposals(view.proposals()).pane().review();
       var grade =
           review.design().orElseThrow().elements().stream()
               .filter(e -> e.name().equals("grade"))
@@ -180,9 +185,9 @@ class SolveAndCheckpointReviewLiveTest {
     await(
         () ->
             edt(() ->
-                view.proposals().addressChangesForTest().stream()
+                proposals(view.proposals()).addressChangesForTest().stream()
                     .anyMatch(change -> change.sentence().contains("Area 1 moved 1 block east"))),
-        () -> "Address changes: " + edt(() -> view.proposals().addressChangesForTest()));
+        () -> "Address changes: " + edt(() -> proposals(view.proposals()).addressChangesForTest()));
   }
 
   @Test
@@ -190,11 +195,11 @@ class SolveAndCheckpointReviewLiveTest {
     open(Theme.DARK);
     runWhenAvailable(SOLVE);
     await(
-        () -> edt(() -> view.proposals().isOpen() && !view.proposals().busy()),
+        () -> edt(() -> view.proposals().isOpen() && !proposals(view.proposals()).busy()),
         () -> "Solve did not open Review: " + state());
     runWhenAvailable(ProposalController.ACCEPT);
     await(
-        () -> edt(() -> !view.proposals().isOpen() && !view.proposals().busy()),
+        () -> edt(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy()),
         () -> "Solve was not accepted: " + state());
     saveCheckpointWithAddresses();
     var grade = site.resolve("grade.ae");
@@ -218,7 +223,7 @@ class SolveAndCheckpointReviewLiveTest {
     await(
         () ->
             edt(() -> {
-              var review = view.proposals().pane().review();
+              var review = proposals(view.proposals()).pane().review();
               return review != null
                   && review.design().isPresent()
                   && review.design().get().elements().stream()
@@ -228,11 +233,11 @@ class SolveAndCheckpointReviewLiveTest {
     await(
         () ->
             edt(() ->
-                view.proposals().addressChangesForTest().stream()
+                proposals(view.proposals()).addressChangesForTest().stream()
                     .anyMatch(change -> change.sentence().contains("Area 1 moved 1 block east"))),
         () -> "The area move was not listed: " + state());
     edt(() -> {
-      var review = view.proposals().pane().review();
+      var review = proposals(view.proposals()).pane().review();
       assertTrue(
           review.before().orElseThrow().runs().stream()
               .anyMatch(run -> run.elements().contains("grade")),
@@ -251,9 +256,9 @@ class SolveAndCheckpointReviewLiveTest {
       assertEquals(0, gradeChange.cellsRemoved());
       assertTrue(review.designNote().contains("Keep changes, then solve grade"));
       assertTrue(
-          view.proposals().addressChangesForTest().stream()
+          proposals(view.proposals()).addressChangesForTest().stream()
               .anyMatch(change -> change.sentence().contains("Area 1 moved 1 block east")),
-          () -> "Address changes: " + view.proposals().addressChangesForTest());
+          () -> "Address changes: " + proposals(view.proposals()).addressChangesForTest());
       return null;
     });
     edt(this::revealGradeSourceInCheckpointComparison);
@@ -262,15 +267,18 @@ class SolveAndCheckpointReviewLiveTest {
   private void saveCheckpointWithAddresses() throws Exception {
     awaitQuiet();
     await(engine::designCurrent, () -> "The accepted design did not bind: " + state());
-    var id = edt(() -> view.proposals().proposal().nextNumber());
+    var id = edt(() -> proposals(view.proposals()).proposal().nextNumber());
     runWhenAvailable(ProposalController.SAVE_CHECKPOINT);
     await(
-        () -> edt(() -> !view.proposals().busy() && view.proposals().addressesCapturedForTest(id)),
+        () ->
+            edt(() ->
+                !proposals(view.proposals()).busy()
+                    && proposals(view.proposals()).addressesCapturedForTest(id)),
         () -> "The checkpoint's original addresses did not arrive: " + state());
   }
 
   private Void revealGradeSourceInCheckpointComparison() {
-    var pane = view.proposals().pane();
+    var pane = proposals(view.proposals()).pane();
     pane.showChangesTab();
     pane.changeTree().select("grade");
     assertGradeSourceComparison(pane);
@@ -288,7 +296,7 @@ class SolveAndCheckpointReviewLiveTest {
     return null;
   }
 
-  private void assertGradeSourceComparison(ReviewPane pane) {
+  private void assertGradeSourceComparison(ReviewTestHooks.Pane pane) {
     assertEquals(0, pane.tabs().getSelectedIndex());
     assertEquals("grade.ae", pane.checkpointFile().path());
     var shown = (DiffView) ExtensionUiFixture.named(view.editorPanel(), "reviewDiff");
@@ -303,7 +311,7 @@ class SolveAndCheckpointReviewLiveTest {
     solveIntoReview();
     invalidate();
 
-    runWhenAvailable(ProposalController.REJECT);
+    runWhenAvailable(ReviewTestHooks.REJECT);
     await(() -> edt(() -> !view.proposals().isOpen()), () -> "Reject left Review open: " + state());
     assertSolveRunsAgain();
   }
@@ -344,7 +352,7 @@ class SolveAndCheckpointReviewLiveTest {
     // is available, until the result opens in Review.
     boolean runningSaysSo = false;
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
-    while (!edt(() -> view.proposals().isOpen() && !view.proposals().busy())) {
+    while (!edt(() -> view.proposals().isOpen() && !proposals(view.proposals()).busy())) {
       if (System.nanoTime() >= deadline) fail("The held solve did not start by itself: " + state());
       runningSaysSo |=
           edt(() ->
@@ -425,7 +433,7 @@ class SolveAndCheckpointReviewLiveTest {
   /// Running the returned release lets the last one settle.
   private Runnable holdChecksAfterReject() throws Exception {
     solveIntoReview();
-    runWhenAvailable(ProposalController.REJECT);
+    runWhenAvailable(ReviewTestHooks.REJECT);
     await(() -> edt(() -> !view.proposals().isOpen()), () -> "Reject left Review open: " + state());
     awaitQuiet();
     await(
@@ -530,7 +538,7 @@ class SolveAndCheckpointReviewLiveTest {
     solveIntoReview();
     invalidate();
     assertEquals(
-        ProposalController.DESIGN_CHANGED,
+        ReviewTestHooks.DESIGN_CHANGED,
         edt(() -> view.unavailableReason(ProposalController.ACCEPT)));
 
     runWhenAvailable(SOLVE);
@@ -538,10 +546,12 @@ class SolveAndCheckpointReviewLiveTest {
         () ->
             edt(() ->
                 view.proposals().isOpen()
-                    && !view.proposals().busy()
+                    && !proposals(view.proposals()).busy()
                     && view.unavailableReason(ProposalController.ACCEPT) == null),
         () -> "The new result did not replace the out-of-date one: " + state());
-    assertNull(edt(() -> view.proposals().previews().waiting(engine.connectionGeneration())));
+    assertNull(
+        edt(() ->
+            ReviewTestHooks.waiting(view.proposals().previews(), engine.connectionGeneration())));
     assertTrue(
         edt(() -> statusText().contains("Solve grade replaced the out-of-date solve.")), state());
     // Solve also waits while the editor reads the design file the new result selects, so its
@@ -552,7 +562,7 @@ class SolveAndCheckpointReviewLiveTest {
         () -> "Solve did not wait for Review: " + edt(() -> view.unavailableReason(SOLVE)));
     ReviewScreenshotTest.shoot("solve-replaced", theme, view, WINDOW);
 
-    runWhenAvailable(ProposalController.REJECT);
+    runWhenAvailable(ReviewTestHooks.REJECT);
     await(() -> edt(() -> !view.proposals().isOpen()), () -> "Reject left Review open: " + state());
     assertSolveRunsAgain();
   }
@@ -633,7 +643,7 @@ class SolveAndCheckpointReviewLiveTest {
     await(
         () ->
             edt(() ->
-                ProposalController.DESIGN_CHANGED.equals(
+                ReviewTestHooks.DESIGN_CHANGED.equals(
                     view.unavailableReason(ProposalController.ACCEPT))),
         () -> "Review did not say the solve is out of date: " + state());
     assertTrue(edt(() -> view.proposals().isOpen()), state());
@@ -653,16 +663,16 @@ class SolveAndCheckpointReviewLiveTest {
         assertEquals(
             EditorPanel.SOLVE_ADMISSION_WAIT, view.unavailableReason(ProposalController.ACCEPT));
         view.run(ProposalController.ACCEPT);
-        assertNull(view.unavailableReason(ProposalController.CANCEL_ACCEPT), "accept waits");
-        assertNull(view.unavailableReason(ProposalController.REJECT));
-        view.run(ProposalController.REJECT);
+        assertNull(view.unavailableReason(ReviewTestHooks.CANCEL_ACCEPT), "accept waits");
+        assertNull(view.unavailableReason(ReviewTestHooks.REJECT));
+        view.run(ReviewTestHooks.REJECT);
       } finally {
         token.workerExited();
         token.published();
       }
     });
     await(() -> edt(() -> !view.proposals().isOpen()), () -> "Reject left Review open: " + state());
-    assertNotNull(edt(() -> view.unavailableReason(ProposalController.CANCEL_ACCEPT)));
+    assertNotNull(edt(() -> view.unavailableReason(ReviewTestHooks.CANCEL_ACCEPT)));
     assertSolveRunsAgain();
     assertArrayEquals(before, Files.readAllBytes(solved), "the waiting accept never ran");
   }
@@ -676,10 +686,10 @@ class SolveAndCheckpointReviewLiveTest {
     open(Theme.DARK, stall);
     awaitQuiet();
     await(
-        () -> edt(() -> view.proposals().agentTurnUnavailableReason() == null),
+        () -> edt(() -> proposals(view.proposals()).agentTurnUnavailableReason() == null),
         () ->
             "An agent turn could not start: "
-                + edt(() -> view.proposals().agentTurnUnavailableReason()));
+                + edt(() -> proposals(view.proposals()).agentTurnUnavailableReason()));
     var turn = edt(() -> view.proposals().prepareAgentTurn()).get(60, TimeUnit.SECONDS);
     SwingUtilities.invokeAndWait(
         () -> ExtensionUiFixture.currentEditor(view.editorPanel()).insert("# Mine\n", 0));
@@ -688,18 +698,18 @@ class SolveAndCheckpointReviewLiveTest {
     assertTrue(saved.contains("level = -60"));
     Files.writeString(grade, saved.replace("level = -60", "level = -62"));
     Files.createFile(stall);
-    edt(() -> view.proposals().finishAgentTurn(turn)).get(60, TimeUnit.SECONDS);
+    edt(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(60, TimeUnit.SECONDS);
     String failed =
         "Studio couldn’t read addresses in the agent’s saved files. Refresh review retries the read.";
     await(
         () -> edt(() -> texts().contains(failed)),
         () -> "The stalled read was not reported: " + reviewState());
-    assertTrue(edt(() -> view.proposals().addressChangesForTest().isEmpty()));
+    assertTrue(edt(() -> proposals(view.proposals()).addressChangesForTest().isEmpty()));
 
     Files.delete(stall);
-    runWhenAvailable(ProposalController.REFRESH);
+    runWhenAvailable(ReviewTestHooks.REFRESH);
     await(
-        () -> edt(() -> !view.proposals().addressChangesForTest().isEmpty()),
+        () -> edt(() -> !proposals(view.proposals()).addressChangesForTest().isEmpty()),
         () -> "Refresh review did not read the saved files again: " + reviewState());
     assertFalse(edt(() -> texts().contains(failed)));
     assertEquals("# Mine\n" + saved, edt(() -> view.editorPanel().currentText()));
@@ -708,9 +718,9 @@ class SolveAndCheckpointReviewLiveTest {
   private String reviewState() throws Exception {
     return edt(() ->
         "agent review shown="
-            + view.proposals().pane().showingAgent()
+            + proposals(view.proposals()).pane().showingAgent()
             + ", addresses="
-            + view.proposals().addressChangesForTest()
+            + proposals(view.proposals()).addressChangesForTest()
             + ", texts="
             + texts());
   }
@@ -718,7 +728,7 @@ class SolveAndCheckpointReviewLiveTest {
   /// The texts Review shows, through visible components only.
   private List<String> texts() {
     var found = new java.util.ArrayList<String>();
-    collectTexts(view.proposals().pane(), found);
+    collectTexts(proposals(view.proposals()).pane().component(), found);
     return found;
   }
 
@@ -827,7 +837,7 @@ class SolveAndCheckpointReviewLiveTest {
         () -> "The engine did not report the edit: " + engine.diagnostics());
     runWhenAvailable(SOLVE);
     await(
-        () -> edt(() -> view.proposals().isOpen() && !view.proposals().busy()),
+        () -> edt(() -> view.proposals().isOpen() && !proposals(view.proposals()).busy()),
         () -> "The Review did not open: " + state());
     awaitQuiet();
   }
@@ -856,13 +866,13 @@ class SolveAndCheckpointReviewLiveTest {
         "review open="
             + view.proposals().isOpen()
             + ", busy="
-            + view.proposals().busy()
+            + proposals(view.proposals()).busy()
             + ", Solve: "
             + view.unavailableReason(SOLVE)
             + ", Accept: "
             + view.unavailableReason(ProposalController.ACCEPT)
             + ", Reject: "
-            + view.unavailableReason(ProposalController.REJECT)
+            + view.unavailableReason(ReviewTestHooks.REJECT)
             + ", status: "
             + statusText());
   }

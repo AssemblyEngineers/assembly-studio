@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.CellEditorWorkspaceTest.onEdt;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -409,7 +410,7 @@ class FindingDestinationDeskTest {
   void findActionResumesTheHiddenAgentComparisonAndDropsItsCaptionWhenFinished(
       @TempDir Path temporary) throws Exception {
     var site = openBankSource(temporary);
-    var controller = view.proposals();
+    var controller = proposals(view.proposals());
     awaitReviewState(
         "the agent checkpoint controls", () -> controller.agentTurnUnavailableReason() == null);
     var turn = onEdt(controller::prepareAgentTurn).get(10, TimeUnit.SECONDS);
@@ -468,7 +469,7 @@ class FindingDestinationDeskTest {
     awaitReviewState(
         "the reviewed revision",
         () -> {
-          var review = view.proposals().review();
+          var review = proposals(view.proposals()).review();
           return review != null
               && review.files().stream()
                   .anyMatch(change ->
@@ -570,7 +571,7 @@ class FindingDestinationDeskTest {
     view.run("view.findings");
     assertEquals("agent", view.dockHost().selectedTaskPane());
     assertFalse(view.dockHost().isOpen("review"));
-    assertFalse(view.proposals().pane().isShowing());
+    assertFalse(proposals(view.proposals()).pane().component().isShowing());
     assertEquals("findings", view.dockHost().selectedDrawerPane());
     assertTrue(FindingsTestHooks.surface(view.allFindings()).isVisible());
     assertFalse(view.editorPanel().comparing());

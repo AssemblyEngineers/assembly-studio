@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -23,6 +24,8 @@ import org.assemblyengine.studio.api.StudioContext;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -43,17 +46,17 @@ class CompactReviewWorkspaceTest {
     var size = new Dimension(960, 640);
     var root = onEdt(() -> mount(size));
     SwingUtilities.invokeAndWait(this::proposeDesignFiles);
-    awaitState(() -> view.proposals().review() != null, "the named extension review");
+    awaitState(() -> proposals(view.proposals()).review() != null, "the named extension review");
     openCompactFiles(root);
     SwingUtilities.invokeAndWait(() -> assertEmbeddedFiles("plot7.ae", "# A proposed plot"));
 
     run(ProposalController.ACCEPT);
     awaitState(() -> !view.proposals().isOpen(), "the named review to close");
-    run(ProposalController.UNDO_ACCEPT);
-    awaitState(() -> view.proposals().review() != null, "the saved named review");
+    run(ReviewTestHooks.UNDO_ACCEPT);
+    awaitState(() -> proposals(view.proposals()).review() != null, "the saved named review");
     openCompactFiles(root);
     SwingUtilities.invokeAndWait(() -> {
-      assertTrue(view.proposals().proposal().reopened());
+      assertTrue(proposals(view.proposals()).proposal().reopened());
       assertEmbeddedFiles("plot7.ae", "# A proposed plot");
     });
   }
@@ -69,7 +72,7 @@ class CompactReviewWorkspaceTest {
       notes.add(Files.writeString(directory.resolve("part" + index + ".txt"), "Before\n"));
     }
     onEdt(() -> moduleContext().checkpointStore(store));
-    var proposals = view.proposals();
+    var proposals = proposals(view.proposals());
     var turn = onEdt(proposals::prepareAgentTurn).get(20, TimeUnit.SECONDS);
     for (var note : notes) Files.writeString(note, "After\n".repeat(20));
     onEdt(() -> proposals.finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
@@ -77,7 +80,7 @@ class CompactReviewWorkspaceTest {
     openCompactFiles(root);
     SwingUtilities.invokeAndWait(() -> {
       assertFalse(proposals.pane().showingAgent());
-      assertTrue(Buttons.acts(proposals.pane().button(ProposalController.SEND_BACK)));
+      assertTrue(Buttons.acts(proposals.pane().button(ReviewTestHooks.SEND_BACK)));
       assertTrue(reviewScroll().getVerticalScrollBar().isVisible());
       assertEmbeddedFiles(store + "/part7.txt", "After");
     });
@@ -86,7 +89,7 @@ class CompactReviewWorkspaceTest {
   private Path openSite() throws Exception {
     var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
     view = opened.view();
-    awaitState(() -> view.proposals().proposal() != null, "the site's checkpoint store");
+    awaitState(() -> proposals(view.proposals()).proposal() != null, "the site's checkpoint store");
     return opened.site().root();
   }
 
@@ -97,7 +100,7 @@ class CompactReviewWorkspaceTest {
 
   private void openCompactFiles(JRootPane root) throws Exception {
     run("view.runs");
-    run(ProposalController.REVIEW_FILES);
+    run(ReviewTestHooks.REVIEW_FILES);
     SwingUtilities.invokeAndWait(() -> {
       settle(root);
       assertEquals("run", view.dockHost().selectedDrawerPane());
@@ -143,7 +146,7 @@ class CompactReviewWorkspaceTest {
   }
 
   private void assertEmbeddedFiles(String path, String content) {
-    var pane = view.proposals().pane();
+    var pane = proposals(view.proposals()).pane();
     assertEquals("review", view.dockHost().selectedTaskPane());
     assertFalse(view.editorPanel().comparing());
     assertEquals("Changed files", pane.fileList().getAccessibleContext().getAccessibleName());
@@ -170,7 +173,9 @@ class CompactReviewWorkspaceTest {
 
   private JScrollPane reviewScroll() {
     return assertInstanceOf(
-        JScrollPane.class, ExtensionUiFixture.named(view.proposals().pane(), "reviewPageScroll"));
+        JScrollPane.class,
+        ExtensionUiFixture.named(
+            proposals(view.proposals()).pane().component(), "reviewPageScroll"));
   }
 
   private void assertFocusRevealsReview(JScrollPane scroll, RSyntaxTextArea area) {
@@ -180,9 +185,9 @@ class CompactReviewWorkspaceTest {
       try {
         scroll.getVerticalScrollBar().setValue(0);
         assertFocusableDecision(focus, ProposalController.ACCEPT);
-        assertFocusableDecision(focus, ProposalController.REJECT);
-        var sendBack = view.proposals().pane().button(ProposalController.SEND_BACK);
-        if (Buttons.acts(sendBack)) assertFocusableDecision(focus, ProposalController.SEND_BACK);
+        assertFocusableDecision(focus, ReviewTestHooks.REJECT);
+        var sendBack = proposals(view.proposals()).pane().button(ReviewTestHooks.SEND_BACK);
+        if (Buttons.acts(sendBack)) assertFocusableDecision(focus, ReviewTestHooks.SEND_BACK);
         assertTrue(area.isFocusable());
         focus.focus(area);
         assertTrue(
@@ -195,7 +200,7 @@ class CompactReviewWorkspaceTest {
   }
 
   private void assertFocusableDecision(DesignEditUndoTest.Focus focus, String action) {
-    var decision = view.proposals().pane().button(action);
+    var decision = proposals(view.proposals()).pane().button(action);
     assertTrue(Buttons.acts(decision), action);
     assertTrue(decision.isFocusable(), action);
     focus.focus(decision);

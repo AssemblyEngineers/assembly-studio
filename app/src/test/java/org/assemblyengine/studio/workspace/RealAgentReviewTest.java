@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -136,7 +137,7 @@ class RealAgentReviewTest {
             () -> ExtensionUiFixture.currentEditor(view.editorPanel()).setText(builderEdit));
       var agentEdit = scenario.agentEdit(original);
       Files.writeString(grade, agentEdit);
-      edt(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+      edt(() -> proposals(view.proposals()).finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
 
       assertAddressComparison(view, engine, scenario);
       if (scenario == ReviewScenario.CONFLICT) {
@@ -168,7 +169,7 @@ class RealAgentReviewTest {
         () -> engine.elementsSnapshot().isPresent() && !engine.checkingDesign(),
         () -> "The engine did not settle with the file open");
     SwingTestSignals.awaitState(
-        () -> view.proposals().agentTurnUnavailableReason() == null,
+        () -> proposals(view.proposals()).agentTurnUnavailableReason() == null,
         "the workspace to allow an agent turn",
         60);
   }
@@ -176,7 +177,7 @@ class RealAgentReviewTest {
   private static void assertAddressComparison(
       WorkspaceView view, LanguageServerSession engine, ReviewScenario scenario) throws Exception {
     await(
-        () -> !edt(() -> view.proposals().addressChangesForTest()).isEmpty(),
+        () -> !edt(() -> proposals(view.proposals()).addressChangesForTest()).isEmpty(),
         () ->
             "No address lines: current="
                 + engine.designCurrent()
@@ -197,7 +198,7 @@ class RealAgentReviewTest {
                 + " diagnostics="
                 + engine.diagnostics());
     var sentences =
-        edt(() -> view.proposals().addressChangesForTest()).stream()
+        edt(() -> proposals(view.proposals()).addressChangesForTest()).stream()
             .map(change -> change.sentence())
             .toList();
     var pane = view.view3dPane();

@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -368,7 +369,7 @@ class RealSolveOutOfDateWorkspaceTest {
   }
 
   private boolean busy() throws Exception {
-    return ui(() -> view.proposals().busy());
+    return ui(() -> proposals(view.proposals()).busy());
   }
 
   private String reason(String id) throws Exception {
@@ -398,7 +399,7 @@ class RealSolveOutOfDateWorkspaceTest {
   private String paneText() throws Exception {
     return ui(() -> {
       var text = new StringBuilder();
-      collect(view.proposals().pane(), text);
+      collect(proposals(view.proposals()).pane().component(), text);
       return text.toString();
     });
   }
@@ -407,7 +408,7 @@ class RealSolveOutOfDateWorkspaceTest {
   private List<String> setElements() throws Exception {
     return ui(() -> {
       var found = new java.util.ArrayList<String>();
-      setElements(view.proposals().pane(), found);
+      setElements(proposals(view.proposals()).pane().component(), found);
       return found;
     });
   }

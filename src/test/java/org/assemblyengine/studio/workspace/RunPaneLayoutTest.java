@@ -51,6 +51,7 @@ import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.dock.DockActions;
 import org.assemblyengine.studio.workspace.dock.PaneRegion;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.assemblyengine.studio.workspace.run.RunPane;
 import org.assemblyengine.studio.workspace.run.RunTestHooks;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -564,8 +565,8 @@ class RunPaneLayoutTest {
       view.run("view.review");
       assertEquals("review", view.dockHost().selectedTaskPane());
       // The demo replays a site without proposing edits. Put a recorded pair in Review's Files tab.
-      var reviewer = (ReviewPane) view.extensionPanes().find("review").component();
-      reviewer.showReview(review, ReviewPane.Source.AGENT);
+      var reviewer = ReviewTestHooks.pane(view.extensionPanes().find("review").component());
+      reviewer.showAgentReview(review);
       reviewer.tabs().setSelectedIndex(1);
       reviewer.selectFile("plots/east.ae");
       assertNotNull(reviewer.diffView());

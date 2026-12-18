@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -49,6 +50,8 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -72,7 +75,7 @@ class EmptyAgentReviewTest {
   private final SessionOperations operations = new SessionOperations();
   private Path site;
   private WorkspaceView view;
-  private ProposalController review;
+  private ReviewTestHooks.Proposals review;
   private StudioPreferences preferences;
   private JMenuBar menuBar;
 
@@ -94,7 +97,7 @@ class EmptyAgentReviewTest {
               .mutationRuns(mutations)
               .operations(operations)
               .build();
-      review = view.proposals();
+      review = proposals(view.proposals());
       view.stopWatchingSiteForTest();
       review.cellsForTest(EmptyAgentReviewTest::noCells);
     });
@@ -127,7 +130,7 @@ class EmptyAgentReviewTest {
       assertTrue(close.isVisible() && Buttons.acts(close) && close.isFocusable());
     });
     ReviewScreenshotTest.shootEveryTheme(
-        "review-no-saved-changes", review.pane(), new Dimension(420, 740));
+        "review-no-saved-changes", review.pane().component(), new Dimension(420, 740));
     var release = new CompletableFuture<Void>();
     try {
       review.holdWorkerForTest(release);
@@ -308,7 +311,7 @@ class EmptyAgentReviewTest {
     run(REFRESH);
     awaitState(
         () ->
-            review.pane().proposalFiles.pending().stream()
+            review.pane().files().pending().stream()
                 .anyMatch(row -> GATE.equals(row.path()) && source(GATE, 3).equals(row.after())),
         "the new saved version of the gate");
 
@@ -326,7 +329,7 @@ class EmptyAgentReviewTest {
     openKeptOnlyReview();
     assertNotNull(onEdt(() -> view.unavailableReason(FINISH)));
     ReviewScreenshotTest.shootEveryTheme(
-        "review-kept-files-ready-to-finish", review.pane(), new Dimension(420, 740));
+        "review-kept-files-ready-to-finish", review.pane().component(), new Dimension(420, 740));
 
     run(KEEP);
     awaitClosed();
@@ -371,7 +374,7 @@ class EmptyAgentReviewTest {
     awaitState(
         () -> pending().isEmpty() && fileList().getModel().getSize() == 2, "the two kept rows");
     openEditor(GATE, KEEP);
-    assertEquals(RAIL, onEdt(() -> review.pane().proposalFiles.selectedPath()));
+    assertEquals(RAIL, onEdt(() -> review.pane().files().selectedPath()));
 
     var release = new CompletableFuture<Void>();
     try {
@@ -387,7 +390,7 @@ class EmptyAgentReviewTest {
                 && view.statusBar().message().contains("changed in the editor after you decided"),
         "the stale revision refusal");
     awaitState(
-        () -> ReviewDecisions.Block.KEPT_CONFLICT.reason().equals(view.unavailableReason(KEEP)),
+        () -> ReviewTestHooks.KEPT_CONFLICT.equals(view.unavailableReason(KEEP)),
         "the dirty kept file to block another attempt");
     assertTrue(review.proposal().isOpen());
     assertEquals(source(GATE, 2) + DRAFT, onEdt(() -> view.editorPanel().currentText()));
@@ -862,7 +865,7 @@ class EmptyAgentReviewTest {
   }
 
   private List<String> pending() {
-    return review.pane().proposalFiles.pending().stream().map(file -> file.path()).toList();
+    return review.pane().files().pending().stream().map(file -> file.path()).toList();
   }
 
   private void awaitPending(String file) throws Exception {
@@ -872,11 +875,11 @@ class EmptyAgentReviewTest {
   }
 
   private JList<?> fileList() {
-    return assertInstanceOf(JList.class, named(review.pane(), "proposalFiles"));
+    return assertInstanceOf(JList.class, named(review.pane().component(), "proposalFiles"));
   }
 
   private JButton closeButton() {
-    return assertInstanceOf(JButton.class, named(review.pane(), FINISH));
+    return assertInstanceOf(JButton.class, named(review.pane().component(), FINISH));
   }
 
   private JMenuItem openAgentItem(String action) {

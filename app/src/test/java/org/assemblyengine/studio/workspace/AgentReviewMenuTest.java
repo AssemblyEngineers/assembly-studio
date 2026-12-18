@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -46,6 +47,8 @@ import org.assemblyengine.studio.proposal.Review.FileDiff;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.review.ProposalController;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -62,7 +65,7 @@ class AgentReviewMenuTest {
   @TempDir Path temporary;
   private Path site;
   private WorkspaceView view;
-  private ProposalController review;
+  private ReviewTestHooks.Proposals review;
   private JMenuBar bar;
 
   @Test
@@ -96,9 +99,9 @@ class AgentReviewMenuTest {
           var item = menuItem(selectAgentMenu(), ProposalController.ACCEPT);
           assertTitle(item, "Accept changes");
           assertFalse(item.isEnabled());
-          assertEquals(ProposalController.NO_PROPOSAL, item.getToolTipText());
+          assertEquals(ReviewTestHooks.NO_PROPOSAL, item.getToolTipText());
           deliverQueuedChoice(item);
-          assertEquals(ProposalController.NO_PROPOSAL, statusText());
+          assertEquals(ReviewTestHooks.NO_PROPOSAL, statusText());
           return item;
         });
 
@@ -110,7 +113,7 @@ class AgentReviewMenuTest {
           var accept = menuItem(agent, ProposalController.ACCEPT);
           assertNotSame(absent, accept);
           assertTitle(accept, "Keep changes");
-          assertTitle(menuItem(agent, ProposalController.REJECT), "Undo changes…");
+          assertTitle(menuItem(agent, ReviewTestHooks.REJECT), "Undo changes…");
           assertEquals(Actions.get(ProposalController.ACCEPT).keyStroke(), accept.getAccelerator());
           deliverQueuedChoice(absent);
           assertStaleReviewChoice();
@@ -144,7 +147,7 @@ class AgentReviewMenuTest {
       bar = MenuBars.build(view);
       var agent = selectAgentMenu();
       assertTitle(menuItem(agent, ProposalController.ACCEPT), "Keep changes");
-      assertTitle(menuItem(agent, ProposalController.REJECT), "Restore checkpoint…");
+      assertTitle(menuItem(agent, ReviewTestHooks.REJECT), "Restore checkpoint…");
     });
   }
 
@@ -154,7 +157,7 @@ class AgentReviewMenuTest {
     keepFile(PLATFORM);
     keepFile(APPROACH);
     Files.delete(site.resolve(MARKER));
-    SwingUtilities.invokeAndWait(() -> view.run(ProposalController.REFRESH));
+    SwingUtilities.invokeAndWait(() -> view.run(ReviewTestHooks.REFRESH));
     awaitState(
         () -> review.isOpen() && !review.busy() && pendingPaths().isEmpty(),
         "the agent review to show its finish decision");
@@ -162,7 +165,7 @@ class AgentReviewMenuTest {
       bar = MenuBars.build(view);
       var agent = selectAgentMenu();
       var keep = menuItem(agent, ProposalController.ACCEPT);
-      var reject = menuItem(agent, ProposalController.REJECT);
+      var reject = menuItem(agent, ReviewTestHooks.REJECT);
       assertTrue(keep.isEnabled());
       assertTitle(keep, "Keep changes");
       assertFalse(reject.isEnabled());
@@ -249,12 +252,12 @@ class AgentReviewMenuTest {
           selectFile(APPROACH);
           bar = MenuBars.build(view);
           bar.addNotify();
-          return review.pane().proposalFiles.selectedRow();
+          return review.pane().files().selectedRow();
         });
     var undo = onEdt(this::openAgentMenu);
     refreshMarker("# Second revision\n");
     SwingUtilities.invokeAndWait(() -> {
-      var after = review.pane().proposalFiles.selectedRow();
+      var after = review.pane().files().selectedRow();
       assertNotSame(before, after);
       assertEquals(before, after);
       clickMenuItem(undo);
@@ -270,7 +273,7 @@ class AgentReviewMenuTest {
     SwingUtilities.invokeAndWait(() -> {
       selectFile(PLATFORM);
       bar = MenuBars.build(view);
-      var id = ProposalController.ACCEPT_CHANGE;
+      var id = ReviewTestHooks.ACCEPT_CHANGE;
       var original = menuItem(selectAgentMenu(), id);
       assertTrue(original.isEnabled());
 
@@ -302,14 +305,14 @@ class AgentReviewMenuTest {
     var before =
         onEdt(() -> {
           selectFile(MARKER);
-          return review.pane().proposalFiles.selectedRow();
+          return review.pane().files().selectedRow();
         });
     var target = onEdt(review::captureReviewFileTarget);
     var publication = onEdt(() -> review.proposal().view());
     refreshMarker("# New contents\n");
     SwingUtilities.invokeAndWait(() -> {
       assertSame(publication, review.proposal().view());
-      var after = review.pane().proposalFiles.selectedRow();
+      var after = review.pane().files().selectedRow();
       assertEquals(MARKER, after.path());
       assertNotEquals(before.digest(), after.digest());
       assertEquals(
@@ -339,7 +342,7 @@ class AgentReviewMenuTest {
 
     var undo = openMenuDuringRefresh();
     awaitState(
-        () -> APPROACH.equals(review.pane().proposalFiles.selectedPath()),
+        () -> APPROACH.equals(review.pane().files().selectedPath()),
         "the approach to be selected after the platform leaves Review");
     return undo;
   }
@@ -374,7 +377,7 @@ class AgentReviewMenuTest {
           workspace.stopWatchingSiteForTest();
           return workspace;
         });
-    review = view.proposals();
+    review = proposals(view.proposals());
     WorkspaceTestSupport.awaitLoaded(view);
     awaitState(() -> review.agentTurnUnavailableReason() == null, "the agent checkpoint controls");
   }
@@ -421,7 +424,7 @@ class AgentReviewMenuTest {
       Files.writeString(site.resolve(PLATFORM), BEFORE);
       return onEdt(() -> {
         view.run("proposal.refresh");
-        assertEquals(PLATFORM, review.pane().proposalFiles.selectedPath());
+        assertEquals(PLATFORM, review.pane().files().selectedPath());
         assertEquals(
             Map.of(PLATFORM, FileDecision.KEPT, APPROACH, FileDecision.KEPT),
             review.proposal().decidedFiles());
@@ -473,7 +476,7 @@ class AgentReviewMenuTest {
     awaitState(
         () ->
             !review.busy()
-                && review.pane().proposalFiles.pending().stream()
+                && review.pane().files().pending().stream()
                     .anyMatch(file -> file.path().equals(MARKER) && contents.equals(file.after())),
         "the marker changes to be refreshed");
   }
@@ -552,11 +555,11 @@ class AgentReviewMenuTest {
   }
 
   private JList<?> reviewFileList() {
-    return assertInstanceOf(JList.class, named(review.pane(), "proposalFiles"));
+    return assertInstanceOf(JList.class, named(review.pane().component(), "proposalFiles"));
   }
 
   private List<String> pendingPaths() {
-    return review.pane().proposalFiles.pending().stream().map(FileDiff::path).toList();
+    return review.pane().files().pending().stream().map(FileDiff::path).toList();
   }
 
   @AfterEach

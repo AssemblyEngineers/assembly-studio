@@ -19,6 +19,7 @@ import org.assemblyengine.studio.agent.AgentProtocol.Session;
 import org.assemblyengine.studio.agent.AgentReceipts;
 import org.assemblyengine.studio.agent.AgentReviewMessage;
 import org.assemblyengine.studio.proposal.Annotation;
+import org.assemblyengine.studio.workspace.review.ProposalController;
 
 /// Admits one outgoing turn before calling the save, checkpoint or prompt operations. The EDT owns
 /// admission and all phase changes. A conversation can end while its turn still owns a site

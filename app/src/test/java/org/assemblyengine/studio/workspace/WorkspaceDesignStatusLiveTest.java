@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -49,6 +50,7 @@ import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.engine.ServerStatus;
 import org.assemblyengine.studio.workspace.findings.FindingCount;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -392,7 +394,7 @@ class WorkspaceDesignStatusLiveTest {
       SwingUtilities.invokeAndWait(accept::doClick);
       await(
           () ->
-              edt(() -> !view.proposals().isOpen() && !view.proposals().busy())
+              edt(() -> !view.proposals().isOpen() && !proposals(view.proposals()).busy())
                   && !Arrays.equals(saved.bytes(), Files.readAllBytes(saved.solvedFile())),
           () -> "The reviewed solve was not saved");
       assertEquals(-60, edt(() -> preview.sliceView().layerY()));
@@ -400,10 +402,10 @@ class WorkspaceDesignStatusLiveTest {
         preview.sliceView().setLayerY(-61);
         preview.sliceView().setSectionZ(4);
       });
-      SwingUtilities.invokeAndWait(() -> view.run(ProposalController.UNDO_ACCEPT));
+      SwingUtilities.invokeAndWait(() -> view.run(ReviewTestHooks.UNDO_ACCEPT));
       await(
           () ->
-              edt(() -> !view.proposals().busy())
+              edt(() -> !proposals(view.proposals()).busy())
                   && Arrays.equals(saved.bytes(), Files.readAllBytes(saved.solvedFile())),
           () -> "Undo did not restore the last solve");
       assertEquals(-61, edt(() -> preview.sliceView().layerY()));
