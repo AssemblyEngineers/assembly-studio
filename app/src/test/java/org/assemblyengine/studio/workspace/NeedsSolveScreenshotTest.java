@@ -799,11 +799,18 @@ class NeedsSolveScreenshotTest {
     changeText(view, "[11, -56, 10]", "[10, -56, 10]");
     changeText(view, "level = -60", "level = -59");
     clickSolveWhenReady(view);
+    // Earthworks shows the stop before it has read the last solve's counts, which its state's
+    // tooltip then names, so wait for both.
     await(
-        () -> edt(() -> readyMessages(view, "Pick pad level")),
         () ->
-            "The solve stop did not name the pad: "
-                + edt(() -> text(view.elementInspector(), "designMessageText")));
+            edt(() ->
+                readyMessages(view, "Pick pad level")
+                    && solveStateTip(view).contains("Last solve, before your changes")),
+        () ->
+            "The solve stop did not name the pad and the last solve: "
+                + edt(() -> text(view.elementInspector(), "designMessageText"))
+                + " / "
+                + edt(() -> solveStateTip(view)));
     SwingUtilities.invokeAndWait(() -> {
       var inspector = view.elementInspector();
       var preview = view.view3dPane();
@@ -811,7 +818,6 @@ class NeedsSolveScreenshotTest {
           assertInstanceOf(JTextComponent.class, named(inspector, "earthworks-solve-state"));
       assertEquals("Solve stopped", state.getText());
       assertEquals(StudioTheme.color("warning-text"), state.getForeground());
-      assertTrue(state.getToolTipText().contains("Last solve, before your changes"));
       String headline = text(inspector, "designMessageText");
       assertEquals(
           "Pad 1's level of -59 is above what Area 1's slopes can reach (highest -60).", headline);
@@ -1223,6 +1229,13 @@ class NeedsSolveScreenshotTest {
           || !label.equals(button.getText())) return false;
     }
     return true;
+  }
+
+  private static String solveStateTip(WorkspaceView view) {
+    return named(view.elementInspector(), "earthworks-solve-state") instanceof JTextComponent state
+            && state.getToolTipText() != null
+        ? state.getToolTipText()
+        : "";
   }
 
   private static void changeText(WorkspaceView view, String from, String to) throws Exception {
