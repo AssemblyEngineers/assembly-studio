@@ -234,24 +234,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// The visible 3D scene in pane coordinates. The projection and rays still use the full pane, so
   /// the drawing prompt can change height without shifting the world under the pointer.
   public Rectangle editBounds() {
-    var bounds = sceneBounds();
-    if (drawingPromptInset() > 0) {
-      int promptTop = layers.promptTop();
-      bounds.height = Math.clamp(promptTop - bounds.y, 0, bounds.height);
-    }
-    return bounds;
-  }
-
-  private Rectangle sceneBounds() {
-    var bounds = canvas.getBounds();
-    bounds.width = Math.max(0, Math.min(bounds.width, getWidth() - bounds.x));
-    bounds.height = Math.max(0, Math.min(bounds.height, getHeight() - bounds.y));
-    // BorderLayout reserves the header's preferred height. Its children may still have bounds
-    // from the previous size while the pane lays out.
-    int top = Math.min(bounds.height, sceneHeader.getPreferredSize().height);
-    bounds.y += top;
-    bounds.height -= top;
-    return bounds;
+    return viewport.editBounds();
   }
 
   private void frameSelection(SliceSource.Extent box) {
@@ -277,14 +260,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private SceneProjection sceneProjection() {
-    return new SceneProjection(pose.camera(), getWidth(), getHeight(), editBounds());
+    return viewport.sceneProjection();
   }
 
   private SceneFraming.View framingView() {
-    return new SceneFraming.View(
-        mode,
-        new SceneProjection(pose.camera(), getWidth(), getHeight(), sceneBounds()),
-        StudioTheme.px("space-8"));
+    return new SceneFraming.View(mode, viewport.framingProjection(), StudioTheme.px("space-8"));
   }
 
   private final PreviewDesignCheck design =
@@ -403,6 +383,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final SceneFraming framing;
   private final OpeningPreview openingPreview;
   private final ViewPose pose;
+  private final ViewportGeometry viewport;
   private ViewMode mode = ViewMode.SCENE;
   private volatile boolean closed;
   private Span shownStop;
@@ -957,6 +938,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     rendering = new SceneRendering(source, this::presentLatestFrame, this::fail);
     this.status = status;
     pose = new ViewPose(home);
+    viewport = new ViewportGeometry(pose, this, layers, sceneHeader);
     framing = new SceneFraming(home, homeReady, this::place, this::outlineDeadlinePassed);
     openingPreview = new OpeningPreview(framing, home);
     setFocusable(true);
@@ -3219,16 +3201,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private boolean frameMatchesPickInputs() {
-    double scale = renderScale();
-    return getWidth() > 0
-        && getHeight() > 0
-        && rendering.answersInput(
-            pose.camera(),
-            pose.seeThrough(),
-            (int) Math.round(getWidth() * scale),
-            (int) Math.round(getHeight() * scale),
-            (float) scale,
-            pose.cutLevel());
+    return viewport.frameMatchesPickInputs(rendering);
   }
 
   private boolean sceneAvailableForInput() {
@@ -3240,18 +3213,15 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   Ray rayAt(int x, int y) {
-    return SceneProjection.rayAt(pose.camera(), getWidth(), getHeight(), x, y);
+    return viewport.rayAt(x, y);
   }
 
   // ---- render thread hand-off ----
 
-  private double renderScale() {
-    var configuration = getGraphicsConfiguration();
-    return configuration == null ? 1 : configuration.getDefaultTransform().getScaleX();
-  }
-
+  // Built on the event thread from the viewport as it is now. The render thread gets only this
+  // immutable copy, so the two threads share no mutable state.
   private RenderThread.Params params() {
-    double scale = renderScale();
+    double scale = viewport.renderScale();
     Color background = StudioTheme.color("surface-canvas");
     return new RenderThread.Params(
         pose.camera(),
@@ -3286,7 +3256,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         openingPreview.readback(
             fresh.params().placement(),
             fresh.isEmpty(),
-            !openingPreview.guarded() || frameMatchesViewport(fresh.params()));
+            !openingPreview.guarded() || viewport.frameMatchesViewport(fresh.params()));
     if (readback == OpeningPreview.Readback.DISCARD) {
       rendering.discard(fresh);
       return;
@@ -3313,18 +3283,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       showReadout();
     }
     publishSelectionVisibility();
-  }
-
-  private boolean frameMatchesViewport(RenderThread.Params drawn) {
-    int width = getWidth();
-    int height = getHeight();
-    if (width <= 0 || height <= 0) return false;
-    double scale = renderScale();
-    return drawn.matchesViewport(
-        (int) Math.round(width * scale),
-        (int) Math.round(height * scale),
-        (float) scale,
-        pose.cutLevel());
   }
 
   private boolean hasShownMesh() {
