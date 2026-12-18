@@ -64,7 +64,6 @@ class SolveOwnershipLiveTest {
   private static final String GRADE_UNDO = "extension.earthworks.action.undo-grade";
   private static final String HISTORY_UNDO = "edit.undo-workspace-edit";
   private static final Duration WAIT = Duration.ofSeconds(20);
-  private static final int OPENINGS = 3;
 
   @TempDir Path temporary;
 
@@ -117,12 +116,16 @@ class SolveOwnershipLiveTest {
             });
     ReviewScreenshotTest.writeCapture("solve-options", theme, image);
     // A design check that starts after the menu opens closes it, because the engine cannot confirm
-    // the declaration until the check ends. Open it again, as a person would.
-    for (int opening = 0; opening < OPENINGS; opening++) {
+    // the declaration until the check ends. Earthworks also publishes its own solve status each
+    // time a read of the selection ends, which replaces the published undo and closes the menu,
+    // and the reads that the edit started can end in a burst. Open it again, as a person would,
+    // until the reads have settled.
+    long deadline = System.nanoTime() + WAIT.toNanos();
+    while (System.nanoTime() < deadline) {
       var popup = whenUndoIsOffered(view, () -> openPublishedUndo(view));
       if (onEdt(() -> popup.isVisible() && chooseGradeUndo(popup, runs))) return;
     }
-    fail("Solve options closed before a choice " + OPENINGS + " times");
+    fail("Solve options closed before a choice for " + WAIT.toSeconds() + " seconds");
   }
 
   /// Runs `then` in the event that first finds the published undo among the solve options. While a
