@@ -67,6 +67,9 @@ class ArchitectureTest {
     Set<String> productionPackages = new HashSet<>(packages(main));
     productionPackages.addAll(packages(api));
     productionPackages.addAll(packages(desktop));
+    assertTrue(
+        productionPackages.contains(STUDIO + ".workspace.editor"),
+        () -> "the app's own packages were not found: " + productionPackages);
     assertFalse(
         hasCycle(mainEdges, productionPackages),
         () -> "production package dependencies contain a cycle: " + mainEdges);
@@ -304,10 +307,14 @@ class ArchitectureTest {
   }
 
   private static Set<String> packages(Path classes) throws Exception {
-    try (var files = Files.walk(classes)) {
+    // The test runtime sees the app's main classes as a jar, which walks as one file.
+    try (var jar =
+            Files.isDirectory(classes) ? null : java.nio.file.FileSystems.newFileSystem(classes);
+        var files = Files.walk(jar == null ? classes : jar.getPath("/"))) {
+      Path root = jar == null ? classes : jar.getPath("/");
       return files
           .filter(path -> path.toString().endsWith(".class"))
-          .map(classes::relativize)
+          .map(root::relativize)
           .map(Path::getParent)
           .filter(java.util.Objects::nonNull)
           .map(path -> path.toString().replace(path.getFileSystem().getSeparator(), "."))
