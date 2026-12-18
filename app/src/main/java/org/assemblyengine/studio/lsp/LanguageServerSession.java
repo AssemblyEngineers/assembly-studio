@@ -336,7 +336,7 @@ public final class LanguageServerSession implements LanguageServer {
   public synchronized Runnable subscribeWithGeneration(
       String method, ObjLongConsumer<Map<String, Object>> listener) {
     if (closed) throw new IllegalStateException("Session closed");
-    LiveLanguageServer.requireSubscribable(method);
+    NotificationListeners.requireSubscribable(method);
     var subscription = new Subscription(method, Objects.requireNonNull(listener));
     subscriptions.add(subscription);
     subscription.attach(delegate);

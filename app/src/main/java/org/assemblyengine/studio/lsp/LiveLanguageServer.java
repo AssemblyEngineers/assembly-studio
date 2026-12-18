@@ -289,6 +289,9 @@ public final class LiveLanguageServer implements LanguageServer {
     }
   }
 
+  /// Listeners hear on the reader thread, with the generation `receive` checked.
+  private final NotificationListeners subscribers = new NotificationListeners();
+
   // Each handler is given the generation of the connection the notification was read from.
   private final Map<String, ObjLongConsumer<Map<String, Object>>> notifications =
       Map.of(
@@ -297,16 +300,10 @@ public final class LiveLanguageServer implements LanguageServer {
           "ae/status", this::statusMessage,
           "ae/compile/stopped", this::compileStopped,
           "ae/worker/stopped", this::workerStopped,
-          "ae/tool/preview", (params, epoch) -> publish("ae/tool/preview", params, epoch),
-          "ae/job/progress", (params, epoch) -> publish("ae/job/progress", params, epoch));
-
-  /// The notifications a caller may listen for, which `ae serve` sends for the tool sessions and
-  /// jobs a client began.
-  private static final Set<String> SUBSCRIBABLE =
-      Set.of("ae/tool/preview", "ae/job/progress", "ae/worker/stopped");
-
-  private final Map<String, CopyOnWriteArrayList<ObjLongConsumer<Map<String, Object>>>>
-      subscribers = new ConcurrentHashMap<>();
+          "ae/tool/preview",
+              (params, epoch) -> subscribers.publish("ae/tool/preview", params, epoch),
+          "ae/job/progress",
+              (params, epoch) -> subscribers.publish("ae/job/progress", params, epoch));
 
   /// The latest `ae/status` the service sent.
   ///
@@ -1246,7 +1243,7 @@ public final class LiveLanguageServer implements LanguageServer {
               List::of);
       changed();
     }
-    publish("ae/worker/stopped", params, epoch);
+    subscribers.publish("ae/worker/stopped", params, epoch);
   }
 
   private void recordCompileStop(CompileStop stop, String details, long epoch) {
@@ -1987,32 +1984,7 @@ public final class LiveLanguageServer implements LanguageServer {
   @Override
   public Runnable subscribeWithGeneration(
       String method, ObjLongConsumer<Map<String, Object>> listener) {
-    requireSubscribable(method);
-    var list = subscribers.computeIfAbsent(method, m -> new CopyOnWriteArrayList<>());
-    list.add(listener);
-    return () -> list.remove(listener);
-  }
-
-  static void requireSubscribable(String method) {
-    if (!SUBSCRIBABLE.contains(method))
-      throw new IllegalArgumentException("Not a notification to listen for: " + method);
-  }
-
-  /// Hands a notification to its listeners on the reader thread, with the generation `receive`
-  /// checked it against. Each gets the same read-only parameters, and a listener that fails does
-  /// not stop the others or end the connection.
-  private void publish(String method, Map<String, Object> params, long epoch) {
-    var list = subscribers.get(method);
-    if (list == null) return;
-    var shared = Collections.unmodifiableMap(params);
-    for (var listener : list) {
-      try {
-        listener.accept(shared, epoch);
-      } catch (RuntimeException failed) {
-        // A listener's fault is the listener's. Ending the connection for it would stop every
-        // other part of Studio that talks to the service.
-      }
-    }
+    return subscribers.subscribe(method, listener);
   }
 
   private CompletableFuture<Object> sendRequest(String method, Object params) {
