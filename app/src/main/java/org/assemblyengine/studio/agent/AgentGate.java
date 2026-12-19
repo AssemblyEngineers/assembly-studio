@@ -14,6 +14,11 @@ import org.assemblyengine.studio.agent.AgentProtocol.PermissionRequest;
 /// judges each request itself, by the fields the agent reports. It cannot see what actually runs:
 /// this is a policy on what the agent says, not confinement.
 ///
+/// Where Studio cannot be sure what a call touches, the answer is to ask, never to allow. Deny is
+/// for the engine subcommands Studio refuses and for the servers files. A call whose fields Studio
+/// did not read whole, a path it cannot place, and a path that reads differently by two tools are
+/// all asked about, and no grant covers them.
+///
 /// The rules run in order and the first that applies decides:
 ///
 /// 1. Deny a request whose choices share an id.
@@ -28,6 +33,9 @@ import org.assemblyengine.studio.agent.AgentProtocol.PermissionRequest;
 public final class AgentGate {
   /// The word after `ae` of a subcommand the Always allow button can name.
   private static final Pattern WORD = Pattern.compile("[a-z][a-z-]*");
+
+  private static final String INCOMPLETE =
+      "The agent sent more than Studio reads, so Studio can’t tell what this touches.";
 
   private AgentGate() {}
 
@@ -73,9 +81,12 @@ public final class AgentGate {
     if (request.sameIds())
       return new Ruling(
           Verdict.DENY, Rule.AMBIGUOUS, "Two of the agent’s choices had the same id.");
-    var asked = AgentCall.of(request.network(), call, policy.site());
+    var asked = AgentCall.of(request.network(), call, policy);
     var forbidden = forbidden(asked, policy);
     if (forbidden != null) return forbidden;
+    // What the agent sent past a limit is not known, and may be the one path that matters. Nothing
+    // below can allow it, and no grant can cover it.
+    if (!asked.whole()) return new Ruling(Verdict.ASK, Rule.ASKED, INCOMPLETE);
     var allowed = allowed(asked, policy);
     if (allowed != null) return allowed;
     for (var grant : grants)
@@ -108,15 +119,16 @@ public final class AgentGate {
   private static boolean namesRefusedPath(AgentCall asked, AgentPolicy policy) {
     var refused = new RefusedPaths(policy);
     for (var place : asked.files())
-      if (place.real().filter(refused::holds).isPresent()) return true;
+      if (place.reach().stream().anyMatch(refused::holds)) return true;
     var command = asked.command();
     if (command == null) return false;
-    var words = command.arguments();
+    var all = command.pathWords();
+    var words = all.isEmpty() ? all : all.subList(1, all.size());
     // A long command is read as far as a person would read it. The rest goes to the builder.
     for (var word : words.subList(0, Math.min(words.size(), AgentLimits.ENTRIES))) {
       if (word.startsWith("-") && !word.contains("=")) continue;
       var value = word.contains("=") ? word.substring(word.indexOf('=') + 1) : word;
-      if (AgentPaths.real(value, policy.site()).filter(refused::holds).isPresent()) return true;
+      if (AgentPaths.reach(value, policy).stream().anyMatch(refused::holds)) return true;
     }
     return false;
   }
@@ -143,19 +155,41 @@ public final class AgentGate {
 
   private static boolean readsOnlyTheSite(AgentCall asked, AgentPolicy policy) {
     boolean read = asked.kind() == AgentToolText.Kind.READ;
-    if (!read && asked.kind() != AgentToolText.Kind.SEARCH) return false;
+    boolean search = asked.kind() == AgentToolText.Kind.SEARCH;
+    if (!read && !search) return false;
     // A read that names no file says nothing Studio can check. A search with none runs in the site.
     if (read && asked.files().isEmpty()) return false;
-    if (asked.widePattern()) return false;
-    var site = realSite(policy);
-    return asked.files().stream().allMatch(place -> inside(place, site));
+    if (asked.widePattern() || asked.strayPath()) return false;
+    if (!asked.files().stream().allMatch(AgentCall.Place::inside)) return false;
+    return !search || !searchReachesASecret(asked, policy);
+  }
+
+  /// Whether a search of the places it names, or of the site when it names none, would look in a
+  /// servers file that lies inside the site. A read of a named file is judged by the file, but a
+  /// search reads whatever is under the folder it runs in.
+  private static boolean searchReachesASecret(AgentCall asked, AgentPolicy policy) {
+    var refused = new RefusedPaths(policy);
+    var scopes =
+        asked.files().isEmpty()
+            ? List.of(AgentPaths.realSite(policy))
+            : asked.files().stream().map(place -> place.real().get()).toList();
+    return scopes.stream().anyMatch(refused::within);
   }
 
   private static boolean editsOnlyDesignAndData(AgentCall asked, AgentPolicy policy) {
     if (asked.kind() != AgentToolText.Kind.WRITE || asked.files().isEmpty()) return false;
-    var site = realSite(policy);
+    var site = AgentPaths.realSite(policy);
+    // Both readings of the path must be a file Review shows, so a link cannot move it into one.
     return asked.files().stream()
-        .allMatch(place -> inside(place, site) && reviewed(site.relativize(place.real().get())));
+        .allMatch(place ->
+            place.inside()
+                && reviewed(site.relativize(place.real().get()))
+                && reviewed(relativeLexical(place, site, policy)));
+  }
+
+  private static Path relativeLexical(AgentCall.Place place, Path site, AgentPolicy policy) {
+    var lexical = place.lexical().get();
+    return lexical.startsWith(site) ? site.relativize(lexical) : policy.site().relativize(lexical);
   }
 
   /// Whether Review shows a change to the file at `relative`, which is also what Studio's rules for
@@ -168,14 +202,6 @@ public final class AgentGate {
     var file = relative.getFileName().toString();
     if (file.equals(".ae")) return false;
     return file.endsWith(".ae") || (names > 1 && relative.getName(0).toString().equals("data"));
-  }
-
-  private static boolean inside(AgentCall.Place place, Path site) {
-    return place.real().filter(real -> real.startsWith(site)).isPresent();
-  }
-
-  private static Path realSite(AgentPolicy policy) {
-    return AgentPaths.real(policy.site().toString(), policy.site()).orElse(policy.site());
   }
 
   /// Rule 6: exactly one of the engine forms that only reads or checks, run as Studio's own engine.
@@ -203,7 +229,8 @@ public final class AgentGate {
   public static Optional<AgentGrant> offer(
       PermissionRequest request, AgentFields call, AgentPolicy policy) {
     if (judge(request, call, policy, List.of()).verdict() != Verdict.ASK) return Optional.empty();
-    var asked = AgentCall.of(request.network(), call, policy.site());
+    if (!call.whole()) return Optional.empty();
+    var asked = AgentCall.of(request.network(), call, policy);
     if (asked.command() != null) return commandGrant(asked.command(), policy);
     if (asked.host() != null) return Optional.of(new AgentGrant.Host(asked.host()));
     return asked.kind() == AgentToolText.Kind.WRITE ? fileGrant(asked, policy) : Optional.empty();
@@ -223,9 +250,8 @@ public final class AgentGate {
   /// An edit that Review does not show can be allowed for one file, when the file is in the site.
   private static Optional<AgentGrant> fileGrant(AgentCall asked, AgentPolicy policy) {
     if (asked.files().size() != 1) return Optional.empty();
-    var site = realSite(policy);
     var place = asked.files().getFirst();
-    if (!inside(place, site) || place.real().get().getFileName() == null) return Optional.empty();
+    if (!place.inside() || place.real().get().getFileName() == null) return Optional.empty();
     var real = place.real().get();
     return Optional.of(new AgentGrant.FileEdits(real, AgentSaid.of(real.getFileName().toString())));
   }
@@ -236,7 +262,7 @@ public final class AgentGate {
     private final List<Path> exempt = new ArrayList<>();
 
     RefusedPaths(AgentPolicy policy) {
-      var site = realSite(policy);
+      var site = AgentPaths.realSite(policy);
       for (var secret : policy.secrets()) {
         var places = new ArrayList<Path>(List.of(secret));
         AgentPaths.real(secret.toString(), policy.site()).ifPresent(places::add);
@@ -247,6 +273,11 @@ public final class AgentGate {
       // The engine's own folders are open to the agent's commands unless the policy shut them.
       if (!policy.engineShut() && policy.engine().isPresent())
         exempt.addAll(AgentPolicy.engineFolders(policy.engine().get()));
+    }
+
+    /// Whether a refused path is `folder` or under it, so a search of `folder` would read it.
+    boolean within(Path folder) {
+      return refused.stream().anyMatch(path -> path.startsWith(folder));
     }
 
     boolean holds(Path path) {

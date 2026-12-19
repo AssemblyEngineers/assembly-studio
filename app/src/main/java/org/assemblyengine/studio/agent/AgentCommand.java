@@ -16,9 +16,15 @@ import java.util.Optional;
 ///
 /// @param tokens the words of the command. A command sent as a list keeps its elements.
 /// @param simple whether the command is a program and plain words
-record AgentCommand(List<String> tokens, boolean simple) {
+/// @param pathWords the words of the command as a path in it would be read: like `tokens`, but a
+///   `$` and a `~` stay in the word, so `$HOME/x` and `~/x` can be told from `HOME/x` and `x`
+record AgentCommand(List<String> tokens, boolean simple, List<String> pathWords) {
   /// The characters a shell reads as a break between commands or a substitution.
   private static final String BREAKS = ";&|<>$(){}`";
+
+  /// The breaks that leave a `$` or a `~` in the word it starts, which a path in a command may
+  /// hold.
+  private static final String PATH_BREAKS = ";&|<>()`";
 
   /// The characters a shell reads as more than a word: the breaks, quoting, and the characters that
   /// make a word a pattern or a home folder.
@@ -26,6 +32,7 @@ record AgentCommand(List<String> tokens, boolean simple) {
 
   AgentCommand {
     tokens = List.copyOf(tokens);
+    pathWords = List.copyOf(pathWords);
   }
 
   /// The command the call reports, or nothing when it reports none.
@@ -39,7 +46,8 @@ record AgentCommand(List<String> tokens, boolean simple) {
   private static AgentCommand parse(AgentSaid text) {
     var raw = text.raw();
     boolean plain = !text.isCut() && plain(raw, true);
-    return new AgentCommand(plain ? split(raw) : scan(raw), plain && !raw.isBlank());
+    return new AgentCommand(
+        plain ? split(raw) : scan(raw, BREAKS), plain && !raw.isBlank(), scan(raw, PATH_BREAKS));
   }
 
   /// A command sent as a list is matched on its elements. It is simple only when every element is
@@ -53,16 +61,18 @@ record AgentCommand(List<String> tokens, boolean simple) {
         simple &= !said.raw().isEmpty() && plain(said.raw(), false);
       } else {
         simple = false;
-        if (item instanceof AgentSaid said) words.addAll(scan(said.raw()));
+        if (item instanceof AgentSaid said) words.addAll(scan(said.raw(), BREAKS));
       }
     }
+    var pathWords = new ArrayList<String>();
+    for (var word : words) pathWords.addAll(scan(word, PATH_BREAKS));
     if (!simple) {
       // A command that is not plain is searched as text: a shell given an element reads it whole.
       var scanned = new ArrayList<String>();
-      for (var word : words) scanned.addAll(scan(word));
+      for (var word : words) scanned.addAll(scan(word, BREAKS));
       words = scanned;
     }
-    return new AgentCommand(words, simple);
+    return new AgentCommand(words, simple, pathWords);
   }
 
   private static boolean plain(String text, boolean spaces) {
@@ -82,14 +92,14 @@ record AgentCommand(List<String> tokens, boolean simple) {
   }
 
   /// The words of a command that is not plain, with quotes and backslashes removed as a shell
-  /// would, so `"ae" apply` and `a''e apply` are read as `ae apply`, and with everything else a
-  /// shell reads as a break between commands treated as a space.
-  private static List<String> scan(String text) {
+  /// would, so `"ae" apply` and `a''e apply` are read as `ae apply`, and with everything in
+  /// `breaks` and every line break treated as a space.
+  private static List<String> scan(String text, String breaks) {
     var cleaned = new StringBuilder();
     for (char c : text.toCharArray()) {
       if (c == '\'' || c == '"' || c == '\\') continue;
-      boolean breaks = BREAKS.indexOf(c) >= 0 || Character.isWhitespace(c) || c < ' ';
-      cleaned.append(breaks ? ' ' : c);
+      boolean breaking = breaks.indexOf(c) >= 0 || Character.isWhitespace(c) || c < ' ';
+      cleaned.append(breaking ? ' ' : c);
     }
     return split(cleaned.toString());
   }
@@ -111,11 +121,17 @@ record AgentCommand(List<String> tokens, boolean simple) {
     return Optional.empty();
   }
 
-  /// Whether `word` names an engine program, by its path or by its file name in any folder.
+  /// Whether `word` names an engine program, by its path or by its file name in any folder. Names
+  /// are compared without regard to case, because a Mac's files are: `AE apply` runs the engine
+  /// there. [#studioEngine] stays exact, so a name that only differs in case is refused whenever it
+  /// is an engine subcommand and is never one of the quiet forms.
   static boolean engineName(String word, AgentPolicy policy) {
     var name = fileName(word);
-    if (name.equals("ae") || name.equals("assembly")) return true;
-    return policy.engine().map(path -> path.getFileName().toString().equals(name)).orElse(false);
+    if (name.equalsIgnoreCase("ae") || name.equalsIgnoreCase("assembly")) return true;
+    return policy
+        .engine()
+        .map(path -> path.getFileName().toString().equalsIgnoreCase(name))
+        .orElse(false);
   }
 
   /// Whether `word` is the program Studio checks this site with: its path, or its bare name, which

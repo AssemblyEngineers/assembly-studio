@@ -173,11 +173,20 @@ public final class AgentPolicy {
   /// Studio's preferences or a servers file, which the sandbox hides.
   private boolean holdsWhatIsHidden(Path folder) {
     var hidden = new ArrayList<Path>(secrets);
+    for (var home : homes()) hidden.addAll(real(home));
+    return hidden.stream().anyMatch(path -> path.startsWith(folder));
+  }
+
+  /// The home folders a `~` or `$HOME` in an agent's path can mean: the one in Studio's
+  /// environment, which the agent inherits, and the one Java reports. They differ only when Studio
+  /// is started oddly, and a path is checked against both.
+  List<Path> homes() {
+    var homes = new LinkedHashSet<Path>();
     for (var home :
         List.of(inherited.getOrDefault("HOME", ""), System.getProperty("user.home", "")))
       if (!home.isBlank() && Path.of(home).isAbsolute())
-        hidden.addAll(real(Path.of(home).toAbsolutePath().normalize()));
-    return hidden.stream().anyMatch(path -> path.startsWith(folder));
+        homes.add(Path.of(home).toAbsolutePath().normalize());
+    return List.copyOf(homes);
   }
 
   /// A policy that knows of no servers file.
