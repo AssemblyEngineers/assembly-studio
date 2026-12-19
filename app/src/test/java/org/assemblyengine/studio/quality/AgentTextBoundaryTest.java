@@ -22,10 +22,20 @@ import org.junit.jupiter.api.Test;
 /// the type gives its characters to other packages only by a method that makes them safe to show.
 /// These tests hold the rest, so a later change cannot open a way round it.
 class AgentTextBoundaryTest {
-  // Strings the protocol's values may hold: ids, which are answered with and never shown, and
-  // words that are checked against the ones Studio knows where they are read.
+  // Strings the protocol's values may hold: ids and the values of choices, which are answered with
+  // and shown only through AgentSaid.code, and words that are checked against the ones Studio
+  // knows where they are read.
   private static final Set<String> PLAIN =
-      Set.of("id", "sessionId", "kind", "stopReason", "optionId");
+      Set.of(
+          "id",
+          "sessionId",
+          "kind",
+          "stopReason",
+          "optionId",
+          "value",
+          "category",
+          "type",
+          "currentValue");
 
   /// No value of the protocol holds an agent's text as a string.
   @Test

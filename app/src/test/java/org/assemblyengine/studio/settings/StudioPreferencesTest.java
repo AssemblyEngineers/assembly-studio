@@ -52,6 +52,33 @@ final class StudioPreferencesTest {
   }
 
   @Test
+  void anAgentsChoicesAreRememberedPerOptionNewestFirstAndAtMostFive() throws Exception {
+    var file = temporaryDirectory.resolve("agent/preferences.properties");
+    var preferences = new StudioPreferences(file);
+    assertEquals(List.of(), preferences.agentChoices("omp", "model"));
+    for (var model : List.of("a/1", "a/2", "a/3", "a/4", "a/5", "a/6", "a/3"))
+      preferences.rememberAgentChoice("omp", "model", model);
+    preferences.rememberAgentChoice("omp", "thinking", "high");
+    preferences.rememberAgentChoice("claude", "model", "opus");
+    assertEquals(
+        List.of("a/3", "a/6", "a/5", "a/4", "a/2"),
+        preferences.agentChoices("omp", "model"),
+        "a repeat moves to the front, and the oldest falls off");
+    StudioPreferences.flushPendingWrites().get(5, TimeUnit.SECONDS);
+    var reloaded = new StudioPreferences(file);
+    assertEquals(List.of("a/3", "a/6", "a/5", "a/4", "a/2"), reloaded.agentChoices("omp", "model"));
+    assertEquals(List.of("high"), reloaded.agentChoices("omp", "thinking"));
+    assertEquals(List.of("opus"), reloaded.agentChoices("claude", "model"));
+    assertEquals(List.of(), reloaded.agentChoices("claude", "thinking"));
+    reloaded.setSelectedTheme("light");
+    StudioPreferences.flushPendingWrites().get(5, TimeUnit.SECONDS);
+    assertEquals(
+        List.of("high"),
+        new StudioPreferences(file).agentChoices("omp", "thinking"),
+        "other edits keep them");
+  }
+
+  @Test
   void usingTheViewControlsIsRememberedAcrossLaunchesAndOtherEdits() throws Exception {
     var file = temporaryDirectory.resolve("hint/preferences.properties");
     var preferences = new StudioPreferences(file);

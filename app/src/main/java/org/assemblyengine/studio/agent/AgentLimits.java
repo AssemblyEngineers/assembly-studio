@@ -42,6 +42,13 @@ public final class AgentLimits {
   /// Characters of the agent's own label for a choice.
   public static final int OPTION_LABEL = 80;
 
+  /// Config options of one session, such as its model and its mode. The rest are not offered.
+  public static final int CONFIG_OPTIONS = 16;
+
+  /// Choices of one config option. A model list can run to hundreds. The rest are counted, not
+  /// offered.
+  public static final int CONFIG_CHOICES = 2_000;
+
   /// Characters of one part of a reply.
   public static final int CHUNK = 16_000;
 

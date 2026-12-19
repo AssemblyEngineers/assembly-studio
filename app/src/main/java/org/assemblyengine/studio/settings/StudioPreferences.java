@@ -31,6 +31,11 @@ public final class StudioPreferences {
   private static final String FORMAT_VERSION = "1";
   private static final int MAX_RECENT_SITES = 1000;
   private static final int MAX_SITE_SETTINGS = 1000;
+  private static final int MAX_AGENT_OPTIONS = 64;
+
+  /// How many values are kept for an option an agent offers.
+  public static final int MAX_AGENT_CHOICES = 5;
+
   private static final Pattern DIGEST = Pattern.compile("[0-9a-f]{64}");
   private static final java.util.Set<CompletableFuture<Void>> PENDING_WRITES =
       ConcurrentHashMap.newKeySet();
@@ -261,6 +266,39 @@ public final class StudioPreferences {
     if (command != null && command.isBlank())
       throw new IllegalArgumentException("agent command must not be blank");
     change(stored -> stored.withAgentCommand(command));
+  }
+
+  /// What the builder last chose for one option of an agent, such as its model, newest first and at
+  /// most [#MAX_AGENT_CHOICES] values. The agent is named as Studio names it.
+  public List<String> agentChoices(String agent, String option) {
+    return state.agentChoices().getOrDefault(new AgentOption(agent, option), List.of());
+  }
+
+  /// Remembers a choice, so the next session can offer it again. It is not worth keeping the
+  /// builder waiting for the file: a choice that is not saved is chosen once more.
+  public void rememberAgentChoice(String agent, String option, String value) {
+    var key = new AgentOption(agent, option);
+    queueChange(
+            stored -> {
+              var choices = new ArrayList<String>();
+              choices.add(value);
+              for (var earlier : stored.agentChoices().getOrDefault(key, List.of()))
+                if (choices.size() < MAX_AGENT_CHOICES && !earlier.equals(value))
+                  choices.add(earlier);
+              // The options that were chosen most lately are kept.
+              var all = new LinkedHashMap<>(stored.agentChoices());
+              all.remove(key);
+              all.put(key, List.copyOf(choices));
+              while (all.size() > MAX_AGENT_OPTIONS) all.remove(all.keySet().iterator().next());
+              return stored.withAgentChoices(all);
+            },
+            false,
+            false)
+        .exceptionallyAsync(failure -> {
+          System.getLogger(StudioPreferences.class.getName())
+              .log(System.Logger.Level.WARNING, "Could not save Studio preferences", failure);
+          return null;
+        });
   }
 
   /// Returns the selected engine server, if one has been selected.
@@ -555,9 +593,48 @@ public final class StudioPreferences {
     }
     if (stored.agentCommand() != null)
       properties.setProperty("agent.command", stored.agentCommand());
+    writeAgentChoices(properties, stored.agentChoices());
     if (stored.viewControlsUsed()) properties.setProperty("hint.view-controls-used", "true");
     if (!stored.labels().workspace()) properties.setProperty("labels.workspace", "false");
     if (!stored.labels().preview()) properties.setProperty("labels.preview", "false");
+  }
+
+  private static void writeAgentChoices(
+      Properties properties, Map<AgentOption, List<String>> choices) {
+    properties.setProperty("agent.choice.count", Integer.toString(choices.size()));
+    int index = 0;
+    for (var entry : choices.entrySet()) {
+      var prefix = "agent.choice." + index++;
+      properties.setProperty(prefix + ".agent", entry.getKey().agent());
+      properties.setProperty(prefix + ".option", entry.getKey().option());
+      var values = entry.getValue();
+      for (int at = 0; at < values.size(); at++)
+        properties.setProperty(prefix + "." + at, values.get(at));
+    }
+  }
+
+  /// A choice that cannot be read costs only itself, as the rest of the preferences stay usable.
+  private static Map<AgentOption, List<String>> readAgentChoices(Properties properties) {
+    var choices = new LinkedHashMap<AgentOption, List<String>>();
+    int count = 0;
+    try {
+      count = Integer.parseInt(properties.getProperty("agent.choice.count", "0"));
+    } catch (NumberFormatException unreadable) {
+      return choices;
+    }
+    for (int index = 0; index < Math.min(count, MAX_AGENT_OPTIONS); index++) {
+      var prefix = "agent.choice." + index;
+      var agent = properties.getProperty(prefix + ".agent");
+      var option = properties.getProperty(prefix + ".option");
+      var values = new ArrayList<String>();
+      for (int at = 0; at < MAX_AGENT_CHOICES; at++) {
+        var value = properties.getProperty(prefix + "." + at);
+        if (value != null && !value.isEmpty() && !values.contains(value)) values.add(value);
+      }
+      if (agent != null && option != null && !values.isEmpty())
+        choices.put(new AgentOption(agent, option), List.copyOf(values));
+    }
+    return choices;
   }
 
   private static void writeStartup(Properties properties, Startup startup) {
@@ -611,6 +688,7 @@ public final class StudioPreferences {
           enginePath(properties),
           readSites(properties),
           properties.getProperty("agent.command"),
+          readAgentChoices(properties),
           readStartup(properties),
           "true".equals(properties.getProperty("hint.view-controls-used")),
           new SidebarLabels(
@@ -740,6 +818,9 @@ public final class StudioPreferences {
     return site.toAbsolutePath().normalize();
   }
 
+  /// An option of an agent, which is what a remembered choice belongs to.
+  private record AgentOption(String agent, String option) {}
+
   /// A persisted server choice containing no server credentials or configuration contents.
   public record ServerSelection(Path configuration, String serverName) {}
 
@@ -755,11 +836,13 @@ public final class StudioPreferences {
       Path enginePath,
       Map<Path, SiteSettings> sites,
       String agentCommand,
+      Map<AgentOption, List<String>> agentChoices,
       Startup startup,
       boolean viewControlsUsed,
       SidebarLabels labels) {
     private StoredPreferences {
       sites = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(sites));
+      agentChoices = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(agentChoices));
     }
 
     private static StoredPreferences empty() {
@@ -770,6 +853,7 @@ public final class StudioPreferences {
           null,
           Map.of(),
           null,
+          Map.of(),
           new Startup(true, List.of()),
           false,
           new SidebarLabels(true, true));
@@ -783,6 +867,7 @@ public final class StudioPreferences {
           enginePath,
           sites,
           agentCommand,
+          agentChoices,
           startup,
           viewControlsUsed,
           updated);
@@ -796,6 +881,7 @@ public final class StudioPreferences {
           enginePath,
           sites,
           agentCommand,
+          agentChoices,
           startup,
           viewControlsUsed,
           labels);
@@ -809,6 +895,7 @@ public final class StudioPreferences {
           enginePath,
           sites,
           agentCommand,
+          agentChoices,
           startup,
           viewControlsUsed,
           labels);
@@ -822,6 +909,7 @@ public final class StudioPreferences {
           enginePath,
           sites,
           agentCommand,
+          agentChoices,
           startup,
           viewControlsUsed,
           labels);
@@ -835,6 +923,7 @@ public final class StudioPreferences {
           updated,
           sites,
           agentCommand,
+          agentChoices,
           startup,
           viewControlsUsed,
           labels);
@@ -848,6 +937,7 @@ public final class StudioPreferences {
           enginePath,
           updated,
           agentCommand,
+          agentChoices,
           startup,
           viewControlsUsed,
           labels);
@@ -861,6 +951,7 @@ public final class StudioPreferences {
           enginePath,
           sites,
           updated,
+          agentChoices,
           startup,
           viewControlsUsed,
           labels);
@@ -874,7 +965,22 @@ public final class StudioPreferences {
           enginePath,
           sites,
           agentCommand,
+          agentChoices,
           updated,
+          viewControlsUsed,
+          labels);
+    }
+
+    private StoredPreferences withAgentChoices(Map<AgentOption, List<String>> updated) {
+      return new StoredPreferences(
+          recentSites,
+          selectedTheme,
+          serverSelection,
+          enginePath,
+          sites,
+          agentCommand,
+          updated,
+          startup,
           viewControlsUsed,
           labels);
     }
@@ -889,6 +995,7 @@ public final class StudioPreferences {
               enginePath,
               sites,
               agentCommand,
+              agentChoices,
               startup,
               true,
               labels);

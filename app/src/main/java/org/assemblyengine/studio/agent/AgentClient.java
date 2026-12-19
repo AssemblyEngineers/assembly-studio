@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.agent;
 
+import static org.assemblyengine.studio.agent.AgentProtocol.ConfigOption;
 import static org.assemblyengine.studio.agent.AgentProtocol.Initialized;
 import static org.assemblyengine.studio.agent.AgentProtocol.PermissionDecision;
 import static org.assemblyengine.studio.agent.AgentProtocol.PermissionRequest;
@@ -209,10 +210,43 @@ public final class AgentClient implements AutoCloseable {
         Map.of("cwd", policy.site().toString(), "mcpServers", List.of(), "_meta", policy.meta()),
         epoch,
         value -> {
-          var created = new Session(string(object(value), "sessionId"), epoch);
+          var result = object(value);
+          var created = new Session(string(result, "sessionId"), epoch, configOptions(result));
           session = created;
           return created;
         });
+  }
+
+  /// Chooses a value for one of the session's options and returns all the options as the agent now
+  /// has them. An option that is on or off is sent as a boolean, with its type, as the protocol
+  /// asks. The agent may refuse, and a session that was replaced meanwhile fails the request.
+  ///
+  /// @param value the choice's value, or `true` or `false` for an option that is on or off
+  public synchronized CompletableFuture<List<ConfigOption>> setConfigOption(
+      Session target, String configId, String value) {
+    requireSession(target);
+    var params = new LinkedHashMap<String, Object>();
+    params.put("sessionId", target.id());
+    params.put("configId", configId);
+    boolean toggle =
+        target.options().stream()
+            .anyMatch(option -> option.id().equals(configId) && option.isBoolean());
+    if (toggle) params.put("type", ConfigOption.BOOLEAN);
+    params.put("value", toggle ? (Object) Boolean.valueOf(value) : value);
+    return request(
+        "session/set_config_option",
+        params,
+        target.generation(),
+        result -> {
+          var all = object(result).get("configOptions");
+          if (!(all instanceof List<?>))
+            throw new IllegalArgumentException("The agent did not say which options it has");
+          return AgentProtocol.configOptions(all);
+        });
+  }
+
+  private static List<ConfigOption> configOptions(Map<String, Object> result) {
+    return AgentProtocol.configOptions(result.get("configOptions"));
   }
 
   /// Call with "default" after session/new to request the adapter's manual permission mode.
