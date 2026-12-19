@@ -289,7 +289,7 @@ public final class AgentProtocol {
   /// The options an agent advertises. A list that is missing or is not an array holds none, and an
   /// option Studio cannot offer is left out, so what an agent offers beyond Studio never fails a
   /// session. Studio offers the types `select` and `boolean`, whose choices may sit in groups.
-  static List<ConfigOption> configOptions(Object raw) {
+  public static List<ConfigOption> configOptions(Object raw) {
     var options = new ArrayList<ConfigOption>();
     if (!(raw instanceof List<?> items)) return options;
     var ids = new java.util.HashSet<String>();

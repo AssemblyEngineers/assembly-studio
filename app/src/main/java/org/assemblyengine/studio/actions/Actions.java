@@ -466,6 +466,12 @@ public final class Actions {
     // are. Allow has none, so nothing the agent may do to the files is one stroke away.
     addKeyedLocal("agent.previous-message", "Previous message", "alt meta UP", "alt shift PAGE_UP");
     addKeyedLocal("agent.next-message", "Next message", "alt meta DOWN", "alt shift PAGE_DOWN");
+    // Choosing a model, thinking level or mode only changes how the agent answers the next
+    // message. It changes no file and no world, so each may have a chord.
+    addKeyedLocal("agent.choose-model", "Choose agent model…", "alt meta P", "ctrl alt P");
+    addKeyedLocal(
+        "agent.choose-thinking", "Choose agent thinking level…", "alt meta T", "ctrl alt T");
+    addKeyedLocal("agent.choose-mode", "Choose agent mode…", "alt meta E", "ctrl alt E");
     addLocal("agent.send", "Send agent message");
     addLocal("agent.retry-review-send", "Retry sending review comments");
     addLocal("agent.dismiss-review-send", "Dismiss unsent review comments");
