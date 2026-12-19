@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollBar;
 import javax.swing.JTextArea;
@@ -194,12 +195,11 @@ class AgentConversationTest {
         // Submitting the draft, by the keys it binds, answers nothing.
         composer.getActionMap().get("agent.send").actionPerformed(null);
         assertEquals(1, panel.waitingPermissions(), "typing and sending are not consent");
-        assertTrue(component(panel, "agentShowRequest").isVisible());
+        // The turn's last step says it waits and is the way to the request.
+        assertEquals("Waiting for you", ((JLabel) component(panel, "agentTurnState")).getText());
+        assertTrue(component(panel, "agentTurnRequest").isVisible());
         var stop = (JButton) component(panel, "agentCancel");
         assertTrue(stop.isVisible() && Buttons.acts(stop));
-        assertTrue(
-            textOf(panel, "agentTurnNote").contains("Stop keeps the edits already made"),
-            "Stop says what it leaves");
         assertEquals("Wait for this turn to finish.", panel.unavailableReason("agent.send"));
       });
       SwingUtilities.invokeAndWait(() -> ((JButton) component(panel, "agentReject")).doClick());

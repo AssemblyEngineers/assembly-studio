@@ -4,6 +4,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -38,10 +39,10 @@ final class AgentDiffs {
         thread.setDaemon(true);
         return thread;
       });
-  private final Map<Change, String> done =
+  private final Map<Change, Done> done =
       new LinkedHashMap<>(KEPT, 0.75f, true) {
         @Override
-        protected boolean removeEldestEntry(Map.Entry<Change, String> eldest) {
+        protected boolean removeEldestEntry(Map.Entry<Change, Done> eldest) {
           return size() > KEPT;
         }
       };
@@ -60,12 +61,36 @@ final class AgentDiffs {
     this.millis = millis;
   }
 
+  /// What an answer is: the lines, and whether they are a comparison. A write that was too long,
+  /// too slow or failed to compare has lines that only say so, and no counts.
+  private record Done(String lines, boolean compared) {}
+
+  /// How many lines a write adds and removes.
+  record Counts(int added, int removed) {}
+
+  /// How many lines a write adds and removes, once it has been compared. Nothing while it is still
+  /// being compared, and nothing for a write that is never compared, since a count taken from only
+  /// the start and end of its new text would be wrong. `again` runs on the event thread once the
+  /// comparison is here, for the caller to ask again.
+  Optional<Counts> counts(Change change, Runnable again) {
+    lines(change, again);
+    var known = done.get(change);
+    if (known == null || !known.compared()) return Optional.empty();
+    int added = 0;
+    int removed = 0;
+    for (var line : known.lines().split("\n")) {
+      if (line.startsWith("+ ")) added++;
+      else if (line.startsWith("- ")) removed++;
+    }
+    return Optional.of(new Counts(added, removed));
+  }
+
   /// The lines of one write as they stand now. When a comparison is still to come, `again` runs on
   /// the event thread once it is here, for the caller to ask again.
   String lines(Change change, Runnable again) {
     if (!change.comparable()) return AgentToolText.uncompared(change, TOO_LONG);
     var known = done.get(change);
-    if (known != null) return known;
+    if (known != null) return known.lines();
     var asked = waiting.get(change);
     if (asked != null) {
       asked.add(again);
@@ -77,12 +102,14 @@ final class AgentDiffs {
     Future<?> task =
         worker.submit(() -> {
           String lines;
+          boolean compared = true;
           try {
             lines = compare.apply(change);
           } catch (RuntimeException | Error failed) {
             lines = AgentToolText.uncompared(change, "Studio couldn’t compare this.");
+            compared = false;
           }
-          var result = lines;
+          var result = new Done(lines, compared);
           SwingUtilities.invokeLater(() -> finish(change, result));
         });
     var limit =
@@ -90,7 +117,7 @@ final class AgentDiffs {
             millis,
             event -> {
               task.cancel(true);
-              finish(change, AgentToolText.uncompared(change, TOO_SLOW));
+              finish(change, new Done(AgentToolText.uncompared(change, TOO_SLOW), false));
             });
     limit.setRepeats(false);
     limit.start();
@@ -98,10 +125,10 @@ final class AgentDiffs {
   }
 
   /// The first answer for a write stands: the comparison, or that it took too long.
-  private void finish(Change change, String lines) {
+  private void finish(Change change, Done answer) {
     var callers = waiting.remove(change);
     if (callers == null) return;
-    done.put(change, lines);
+    done.put(change, answer);
     for (var caller : List.copyOf(callers)) caller.run();
   }
 

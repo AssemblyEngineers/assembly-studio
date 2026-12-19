@@ -1,18 +1,34 @@
 package org.assemblyengine.studio.workspace.agent;
 
+import com.formdev.flatlaf.util.UIScale;
 import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.LayoutManager;
+import java.awt.RenderingHints;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import javax.accessibility.AccessibleContext;
+import javax.accessibility.AccessibleRole;
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
 import javax.swing.JCheckBoxMenuItem;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
+import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JTextArea;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Icons;
+import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
@@ -26,6 +42,17 @@ final class AgentHeader extends StudioPanel {
   sealed interface Connection {
     /// A line under the site's name.
     String line();
+
+    /// The connection in words, which is the name of its dot for a screen reader.
+    String state();
+
+    /// The agent's name, or an empty text when no agent is known.
+    default String agent() {
+      return "";
+    }
+
+    /// How the dot is colored.
+    Dot dot();
 
     /// What the pane says in place of a conversation when there is none.
     String headline();
@@ -42,6 +69,16 @@ final class AgentHeader extends StudioPanel {
       @Override
       public String line() {
         return "Looking for an agent…";
+      }
+
+      @Override
+      public String state() {
+        return "Looking for an agent";
+      }
+
+      @Override
+      public Dot dot() {
+        return Dot.WARNING;
       }
 
       @Override
@@ -63,6 +100,16 @@ final class AgentHeader extends StudioPanel {
       }
 
       @Override
+      public String state() {
+        return "No agent set up";
+      }
+
+      @Override
+      public Dot dot() {
+        return Dot.MUTED;
+      }
+
+      @Override
       public String headline() {
         return "No agent connected";
       }
@@ -73,6 +120,8 @@ final class AgentHeader extends StudioPanel {
             + site
             + ". "
             + ACCESS
+            + " "
+            + TURN_NOTE
             + " "
             + NOT_KEPT;
       }
@@ -86,13 +135,35 @@ final class AgentHeader extends StudioPanel {
       }
 
       @Override
+      public String state() {
+        return "Not connected";
+      }
+
+      @Override
+      public String agent() {
+        return agent;
+      }
+
+      @Override
+      public Dot dot() {
+        return Dot.MUTED;
+      }
+
+      @Override
       public String headline() {
         return "Agent found";
       }
 
       @Override
       public String explanation(String site) {
-        return "Connect the agent Studio found to work on " + site + ". " + ACCESS + " " + NOT_KEPT;
+        return "Connect the agent Studio found to work on "
+            + site
+            + ". "
+            + ACCESS
+            + " "
+            + TURN_NOTE
+            + " "
+            + NOT_KEPT;
       }
     }
 
@@ -100,6 +171,21 @@ final class AgentHeader extends StudioPanel {
       @Override
       public String line() {
         return "Connecting to " + agent + "…";
+      }
+
+      @Override
+      public String state() {
+        return "Connecting";
+      }
+
+      @Override
+      public String agent() {
+        return agent;
+      }
+
+      @Override
+      public Dot dot() {
+        return Dot.WARNING;
       }
 
       @Override
@@ -117,6 +203,21 @@ final class AgentHeader extends StudioPanel {
       @Override
       public String line() {
         return "Connected to " + agent;
+      }
+
+      @Override
+      public String state() {
+        return "Connected";
+      }
+
+      @Override
+      public String agent() {
+        return agent;
+      }
+
+      @Override
+      public Dot dot() {
+        return Dot.SUCCESS;
       }
 
       @Override
@@ -143,6 +244,16 @@ final class AgentHeader extends StudioPanel {
       }
 
       @Override
+      public String state() {
+        return "Recorded sample";
+      }
+
+      @Override
+      public Dot dot() {
+        return Dot.MUTED;
+      }
+
+      @Override
       public String headline() {
         return "";
       }
@@ -160,16 +271,43 @@ final class AgentHeader extends StudioPanel {
           + " reads or checks, and asks you about the rest. Studio takes a checkpoint before each"
           + " turn.";
 
+  /// What a running turn does to the site. An agent writes its files as it goes, before anything is
+  /// reviewed, so this is said before the first connection and kept under "About agent turns" in
+  /// the options menu, not as a paragraph in every conversation.
+  static final String TURN_NOTE =
+      "The agent changes files in this site as it works. Stop keeps the edits already made."
+          + " Review follows when the turn ends.";
+
   /// Said wherever a conversation would be expected back: Studio holds a conversation only in the
   /// open window, and the agent's session ends with its process.
   static final String NOT_KEPT = "An earlier conversation is not kept.";
 
+  /// How the connection dot is colored, always with the state in words beside it for a screen
+  /// reader.
+  enum Dot {
+    SUCCESS("success-text"),
+    WARNING("warning-text"),
+    MUTED("text-muted");
+
+    private final String token;
+
+    Dot(String token) {
+      this.token = token;
+    }
+  }
+
+  private final ConnectionDot dot = new ConnectionDot();
   private final JLabel site = Ui.title("");
+  private final JLabel agent = Ui.small("", "text-secondary");
   private final JTextArea line = AgentPanel.note("", "text-secondary");
   private final AgentText lineText;
   private final JCheckBoxMenuItem transcript = new JCheckBoxMenuItem("Show complete transcript");
   private final JMenuItem setup = new JMenuItem("Set up agent…");
+  private final JMenuItem about = new JMenuItem("About agent turns");
   private final JMenuItem disconnect = new JMenuItem("Disconnect agent");
+  private final JButton newConversation =
+      Buttons.quiet(Icons.get("new-conversation"), "New conversation", Buttons.Height.COMPACT);
+  private final JPanel titles = new StudioPanel(new TitleLayout());
   private Connection shown;
   private String shownTooltip;
 
@@ -185,24 +323,37 @@ final class AgentHeader extends StudioPanel {
       Function<String, String> availability,
       Consumer<String> run,
       Consumer<Boolean> transcript) {
-    super(new BorderLayout(StudioTheme.px("space-6"), 0));
+    super(new BorderLayout());
     setOpaque(false);
+    int quarter = StudioTheme.px("space-4");
+    // One compact control tall, with a quiet line under it.
+    setBorder(
+        BorderFactory.createCompoundBorder(
+            Ui.line(0, 0, StudioTheme.px("stroke-hairline"), 0), Ui.pad(quarter, 0, quarter, 0)));
     site.setText(siteName);
     site.setName("agentSite");
+    site.setToolTipText(siteName);
+    agent.setName("agentName");
     line.setName("agentDiscovery");
+    line.setBorder(Ui.pad(StudioTheme.px("space-2"), 0, 0, 0));
     lineText = new AgentText(line, failure, changed);
-    var options = Buttons.quiet("Options", Buttons.Height.COMPACT);
+    newConversation.setName("agentNewConversationButton");
+    newConversation.setActionCommand("agent.new-conversation");
+    newConversation.addActionListener(event -> run.accept("agent.new-conversation"));
+    var options = Buttons.quiet(Icons.get("more"), "Agent options", Buttons.Height.COMPACT);
     options.setName("agentOptions");
-    options.setIcon(Icons.get("more"));
-    options.getAccessibleContext().setAccessibleName("Agent options");
+    // The menu has no key of its own, so the button keeps the keyboard's way to it.
+    options.setFocusable(true);
     var menu = new JPopupMenu();
     menu.getAccessibleContext().setAccessibleName("Agent options");
     menu.add(setup);
     menu.add(this.transcript);
+    menu.add(about);
     menu.addSeparator();
     menu.add(disconnect);
     setup.addActionListener(event -> run.accept("agent.configure"));
     disconnect.addActionListener(event -> run.accept("agent.stop"));
+    about.addActionListener(event -> Messages.inform(this, "About agent turns", TURN_NOTE));
     this.transcript.addActionListener(event -> transcript.accept(this.transcript.isSelected()));
     options.addActionListener(event -> {
       for (var entry : Map.of("agent.configure", setup, "agent.stop", disconnect).entrySet()) {
@@ -212,15 +363,29 @@ final class AgentHeader extends StudioPanel {
       }
       menu.show(options, 0, options.getHeight());
     });
-    // The words wrap before they push the options button out of the pane.
-    var words = Ui.column(StudioTheme.px("space-2"), site, line);
-    add(words, BorderLayout.CENTER);
-    add(options, BorderLayout.EAST);
+    titles.setOpaque(false);
+    titles.add(site);
+    titles.add(agent);
+    var buttons = Ui.row(0, newConversation, options);
+    var row = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
+    row.setOpaque(false);
+    row.add(dot, BorderLayout.WEST);
+    row.add(titles, BorderLayout.CENTER);
+    row.add(buttons, BorderLayout.EAST);
+    // The words under the row wrap before they push anything out of the pane.
+    add(row, BorderLayout.NORTH);
+    add(line, BorderLayout.CENTER);
     getAccessibleContext().setAccessibleName("Agent connection");
   }
 
+  /// The button that starts a new conversation, which the pane blocks with a reason when none can
+  /// start.
+  JButton newConversation() {
+    return newConversation;
+  }
+
   /// The words under the site's name, which carry the agent's own name and so are set through
-  /// [AgentText].
+  /// [AgentText]. They show only while no session is open.
   JTextArea line() {
     return line;
   }
@@ -237,6 +402,16 @@ final class AgentHeader extends StudioPanel {
     return site.getText();
   }
 
+  /// The label that names the agent beside the site, which a narrow pane leaves out.
+  JLabel agentName() {
+    return agent;
+  }
+
+  /// The dot that says whether the agent is connected.
+  JComponent connectionDot() {
+    return dot;
+  }
+
   /// Says how the agent is connected. The words are set only when they change, since setting them
   /// again would announce them again.
   void show(Connection connection, String command) {
@@ -245,14 +420,123 @@ final class AgentHeader extends StudioPanel {
       lineText.setText(connection.line());
       lineText.flush();
       line.getAccessibleContext().setAccessibleName(connection.line());
+      // The words are the dot's once a session is open, and stay as text only before.
+      line.setVisible(!connection.connected());
+      agent.setText(connection.agent());
+      agent.setVisible(!connection.agent().isEmpty());
+      titles.revalidate();
+      dot.show(connection);
     }
     var tooltip = connection.connected() ? command : null;
     if (Objects.equals(tooltip, shownTooltip)) return;
     shownTooltip = tooltip;
-    line.setToolTipText(tooltip);
+    dot.setToolTipText(
+        tooltip == null ? connection.line() : connection.line() + " (" + tooltip + ")");
   }
 
   Connection connection() {
     return shown;
+  }
+
+  /// A round mark of the connection's state. It says the state in words to a screen reader, and the
+  /// line of words is its description.
+  private static final class ConnectionDot extends JComponent {
+    private Dot kind = Dot.MUTED;
+
+    ConnectionDot() {
+      setName("agentConnection");
+    }
+
+    void show(Connection connection) {
+      kind = connection.dot();
+      getAccessibleContext().setAccessibleName(connection.state());
+      getAccessibleContext().setAccessibleDescription(connection.line());
+      repaint();
+    }
+
+    @Override
+    public AccessibleContext getAccessibleContext() {
+      if (accessibleContext == null) {
+        accessibleContext =
+            new AccessibleJComponent() {
+              @Override
+              public AccessibleRole getAccessibleRole() {
+                return AccessibleRole.LABEL;
+              }
+            };
+      }
+      return accessibleContext;
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      int side = UIScale.scale(StudioTheme.px("icon-sm"));
+      return new Dimension(side, side);
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+      var g = (Graphics2D) graphics.create();
+      try {
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setColor(StudioTheme.color(kind.token));
+        int side =
+            Math.min(Math.min(getWidth(), getHeight()), UIScale.scale(StudioTheme.px("space-8")));
+        g.fillOval((getWidth() - side) / 2, (getHeight() - side) / 2, side, side);
+      } finally {
+        g.dispose();
+      }
+    }
+  }
+
+  /// Lays out the site's name and, beside it, the agent's. The agent's name is the one to go: it is
+  /// dropped in a narrow pane, and whenever the site's name would otherwise be cut to make room for
+  /// it.
+  private final class TitleLayout implements LayoutManager {
+    @Override
+    public void addLayoutComponent(String name, Component component) {}
+
+    @Override
+    public void removeLayoutComponent(Component component) {}
+
+    private int gap() {
+      return UIScale.scale(StudioTheme.px("space-8"));
+    }
+
+    /// Whether the pane is narrower than the width under which the agent's name is left out. The
+    /// pane's own width is read here, at layout, so the name never lags a resize.
+    private boolean narrow() {
+      var pane = SwingUtilities.getAncestorOfClass(AgentPanel.class, AgentHeader.this);
+      int width = (pane != null ? pane : AgentHeader.this).getWidth();
+      return UIScale.unscale(width) < StudioTheme.px("agent-narrow-width");
+    }
+
+    private boolean names() {
+      return agent.isVisible() && !narrow();
+    }
+
+    @Override
+    public Dimension preferredLayoutSize(Container parent) {
+      var one = site.getPreferredSize();
+      if (!names()) return one;
+      var two = agent.getPreferredSize();
+      return new Dimension(one.width + gap() + two.width, Math.max(one.height, two.height));
+    }
+
+    @Override
+    public Dimension minimumLayoutSize(Container parent) {
+      return new Dimension(0, preferredLayoutSize(parent).height);
+    }
+
+    @Override
+    public void layoutContainer(Container parent) {
+      int width = parent.getWidth();
+      int height = parent.getHeight();
+      var one = site.getPreferredSize();
+      var two = agent.getPreferredSize();
+      boolean both = names() && one.width + gap() + two.width <= width;
+      site.setBounds(0, 0, both ? one.width : width, height);
+      agent.setBounds(both ? one.width + gap() : 0, 0, both ? two.width : 0, both ? height : 0);
+    }
   }
 }

@@ -962,9 +962,7 @@ class AgentTurnTest {
     send("Change design");
     await(() -> transcript().contains("Edit made"));
     SwingUtilities.invokeAndWait(() -> {
-      assertTrue(
-          area("agentTurnNote").getText().contains("Stop keeps the edits already made"),
-          "Stop says what it leaves");
+      assertNull(named(pane, "agentTurnNote"), "no paragraph stands in the pane while it runs");
       assertNull(view.unavailableReason("agent.cancel"));
       view.run("agent.cancel");
     });
@@ -976,9 +974,9 @@ class AgentTurnTest {
       assertTrue(route.isVisible());
       assertEquals(1, countNamed(pane, "agentReviewEdits"), "there is one route to review");
       assertNotNull(named(pane, "agentTurnSummary"));
-      assertTrue(
-          area("agentTurnSummaryFiles").getText().contains("Edited 1 file"),
-          area("agentTurnSummaryFiles").getText());
+      assertEquals("Review 1 file", route.getText(), "the button counts the files it opens");
+      assertNotNull(named(pane, "agentTurnCheckpoint"), "and says a checkpoint came first");
+      assertNotNull(named(pane, "agentCall:edit-1"), "the edit is a step of its own above it");
       assertTrue(area("agentPendingReview").getText().contains("review"), "review's own words");
     });
   }

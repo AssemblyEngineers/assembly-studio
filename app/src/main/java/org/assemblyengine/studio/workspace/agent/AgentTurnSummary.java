@@ -2,28 +2,30 @@ package org.assemblyengine.studio.workspace.agent;
 
 import java.awt.BorderLayout;
 import java.util.List;
-import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.ui.WrapRow;
 import org.assemblyengine.studio.workspace.review.ProposalController;
 
-/// What a turn left behind: the files it edited, what review still has to decide, and the one way
-/// into the existing review.
+/// What a turn left behind: the one way into the existing review, and what review still has to
+/// decide.
 ///
-/// It decides nothing. Keep and Undo stay in Review, and the decisions text is the review's own
-/// account, set as it changes, so this row never states a count the review does not.
+/// The files the turn edited are steps of the thread above it, so this row only counts them on the
+/// button. It decides nothing. Keep and Undo stay in Review, and the decisions text is the review's
+/// own account, set as it changes, so this row never states a count the review does not.
 final class AgentTurnSummary extends StudioPanel {
-  /// Files listed before the rest are counted in one line.
-  private static final int LISTED = 5;
+  /// Said beside the button: Studio takes the checkpoint before a turn that can edit files.
+  static final String CHECKPOINT = "Checkpoint taken before this turn";
 
   private final Prose edited = Prose.small("", "text-primary");
   private final Prose decisions = Prose.small("", "text-primary");
-  private final JButton route = Buttons.secondary("Review changes", Buttons.Height.COMPACT);
-  private final Prose where = Prose.small("Keep and Undo are in Review.", "text-secondary");
+  private final JButton route;
+  private final Prose checkpoint = Prose.small(CHECKPOINT, "text-secondary");
+  private final WrapRow routeRow;
   private final boolean offersRoute;
 
   /// @param files the files the turn edited, as the agent named them, already safe to show
@@ -32,41 +34,34 @@ final class AgentTurnSummary extends StudioPanel {
     super(new BorderLayout());
     setOpaque(false);
     setName("agentTurnSummary");
-    // A recorded sample edited nothing, so it has no changes to open.
+    // A recorded sample edited nothing, so it has no changes to open and took no checkpoint.
     offersRoute = !files.isEmpty() && simulated.isEmpty();
-    int pad = StudioTheme.px("space-8");
+    // The summary sits under the steps, in line with the text of their rows.
     setBorder(
-        BorderFactory.createCompoundBorder(
-            Ui.pad(0, 0, StudioTheme.px("space-12"), 0),
-            BorderFactory.createCompoundBorder(
-                Ui.outline("border-control", StudioTheme.px("stroke-hairline"), true),
-                Ui.pad(pad, pad, pad, pad))));
+        Ui.pad(
+            StudioTheme.px("space-4"),
+            StudioTheme.px("icon-md") + StudioTheme.px("space-8"),
+            StudioTheme.px("space-12"),
+            0));
+    route =
+        Buttons.secondary(
+            files.isEmpty()
+                ? "Review changes"
+                : "Review " + files.size() + (files.size() == 1 ? " file" : " files"),
+            Buttons.Height.COMPACT);
+    route.setToolTipText("Keep and Undo are in Review.");
     edited.setName("agentTurnSummaryFiles");
     decisions.setName("agentPendingReview");
+    checkpoint.setName("agentTurnCheckpoint");
     route.setName("agentReviewEdits");
     route.putClientProperty("studio.actionId", ProposalController.REVIEW);
     route.addActionListener(event -> review.run());
-    var lines = new StringBuilder();
-    if (!simulated.isEmpty()) lines.append(simulated).append('\n');
-    String edit = simulated.isEmpty() ? "Edited " : "Edit in the recording: ";
-    if (!files.isEmpty())
-      lines.append(edit).append(files.size()).append(files.size() == 1 ? " file" : " files");
-    edited.setText(lines.toString());
-    edited.setVisible(!lines.isEmpty());
-    var list = new StringBuilder();
-    for (int i = 0; i < Math.min(LISTED, files.size()); i++)
-      list.append(i == 0 ? "" : "\n").append(files.get(i));
-    if (files.size() > LISTED) list.append("\nand ").append(files.size() - LISTED).append(" more");
-    var names = Prose.small(list.toString(), "text-primary");
-    names.setFont(StudioTheme.font("code-small"));
-    names.setName("agentTurnSummaryNames");
-    // The files are the agent's words, so they sit where its words always sit.
-    var namesBlock = AgentThread.agents(names);
-    namesBlock.setVisible(!files.isEmpty());
+    edited.setText(simulated);
+    edited.setVisible(!simulated.isEmpty());
     decisions.setVisible(false);
-    add(
-        Ui.stack(StudioTheme.px("space-4"), edited, namesBlock, decisions, Ui.row(0, route), where),
-        BorderLayout.CENTER);
+    checkpoint.setVisible(offersRoute);
+    routeRow = new WrapRow(StudioTheme.px("space-8"), route, checkpoint);
+    add(Ui.stack(StudioTheme.px("space-4"), edited, decisions, routeRow), BorderLayout.CENTER);
     getAccessibleContext().setAccessibleName("Changes from this turn");
   }
 
@@ -79,7 +74,7 @@ final class AgentTurnSummary extends StudioPanel {
     decisions.setVisible(!notice.isEmpty());
     Buttons.block(route, blocked);
     route.setVisible(offersRoute || !notice.isEmpty());
-    where.setVisible(route.isVisible());
+    routeRow.setVisible(route.isVisible());
   }
 
   /// Whether the route is offered.
@@ -87,10 +82,11 @@ final class AgentTurnSummary extends StudioPanel {
     return route.isVisible();
   }
 
-  /// Leaves only the record of the files once a later turn has its own summary.
+  /// Leaves nothing once a later turn has its own summary: the files are steps of the thread.
   void supersede() {
     route.setVisible(false);
     decisions.setVisible(false);
-    where.setVisible(false);
+    routeRow.setVisible(false);
+    edited.setVisible(false);
   }
 }
