@@ -7,6 +7,7 @@ import com.formdev.flatlaf.util.UIScale;
 import java.awt.AlphaComposite;
 import java.awt.BasicStroke;
 import java.awt.Dimension;
+import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Insets;
@@ -188,6 +189,14 @@ public final class Buttons {
     return button;
   }
 
+  /// A link whose label is set in `face`, such as the exact words of a command.
+  public static JButton link(String text, Height height, Font face) {
+    var button = quiet(text, height);
+    button.setFont(face);
+    linkStyle(button);
+    return button;
+  }
+
   public static JToggleButton linkToggle(String text, Height height) {
     var button = quietToggle(text, height);
     linkStyle(button);
@@ -252,10 +261,15 @@ public final class Buttons {
 
   /// An icon-only quiet toggle, square at the toolbar button size.
   public static JToggleButton quietToggle(Icon icon, String accessibleName) {
-    var button = new ControlToggle(null, Height.CONTROL);
+    return quietToggle(icon, accessibleName, Height.CONTROL);
+  }
+
+  /// An icon-only quiet toggle, square at the size of the given height.
+  public static JToggleButton quietToggle(Icon icon, String accessibleName, Height height) {
+    var button = new ControlToggle(null, height);
     button.setIcon(icon);
     quietStyle(button);
-    iconOnly(button, accessibleName, Height.CONTROL);
+    iconOnly(button, accessibleName, height);
     return button;
   }
 
