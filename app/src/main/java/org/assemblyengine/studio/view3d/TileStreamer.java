@@ -379,7 +379,8 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
         keep,
         (tx, tz) -> {
           for (var layer : layers)
-            if (before.containsKey(new TilePlan.Id(layer, tx, tz, TilePlan.WHOLE))) return true;
+            for (int detail : new int[] {TilePlan.WHOLE, TilePlan.FULL})
+              if (before.containsKey(new TilePlan.Id(layer, tx, tz, detail))) return true;
           return false;
         },
         worldTiles,
@@ -456,7 +457,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     long cost = 0;
     var farther = new ArrayList<TilePlan.Wanted>();
     for (var tile : roomy) {
-      if (tile.id().detail() == TilePlan.WHOLE && tile.distance() > had) {
+      if (TilePlan.isWholeSized(tile.id().detail()) && tile.distance() > had) {
         farther.add(tile);
         cost += size(tile.id().withDetail(TilePlan.SKIN));
       } else {
@@ -1435,7 +1436,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     long need = bytes(own) - budget;
     double reach = wholeReach;
     for (var entry : own) {
-      if (entry.id().detail() != TilePlan.WHOLE) continue;
+      if (!TilePlan.isWholeSized(entry.id().detail())) continue;
       double distance = wanted.get(entry.id()).distance();
       // Tiles as far as one that goes go with it, since the reach is a distance.
       if (need <= 0 && distance < reach) break;

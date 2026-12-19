@@ -211,6 +211,62 @@ class TileStreamerTest {
     assertEquals(5, streamer.meshes().size());
   }
 
+  private static final OptionalInt UNDER_A_CUT = OptionalInt.of(-1000);
+
+  private static void viewUnderCut(TileStreamer streamer, double x, double z, double distance) {
+    streamer.view(x, z, distance, Double.POSITIVE_INFINITY, Optional.empty(), UNDER_A_CUT);
+  }
+
+  @Test
+  void aFullTileStandsInForItsSkinUntilTheSkinArrives() throws Exception {
+    var engine = new FakeEngine(site, true);
+    var streamer = streamer(engine, config(10, 100, 1 << 26, 1, 1));
+    viewUnderCut(streamer, 32, 32, 0);
+    await(() -> engine.requests().size() == 1);
+    engine.answer(0);
+    await(() -> streamer.idle() && streamer.meshes().size() == 1);
+    var full = meshOf(streamer, 0, 0).orElseThrow();
+    assertTrue(full.key().endsWith("#full"));
+
+    // The camera moves on, so the tile is a skin, and nothing the engine is asked for is answered.
+    viewUnderCut(streamer, 100, 32, 40);
+    await(() -> engine.requests().size() == 2);
+
+    assertSame(full, meshOf(streamer, 0, 0).orElseThrow(), "the full tile stands in");
+  }
+
+  @Test
+  void aFullTileIsKeptFullPastTheNearDistanceByTheMarginAWholeTileHas() throws Exception {
+    var engine = new FakeEngine(site, false);
+    var streamer = streamer(engine, config(64, 100, 1 << 26, 3, 2));
+
+    // Tile (2, 0) is 64 blocks from a camera at x 64, so it is near, and the cut makes it full.
+    viewUnderCut(streamer, 64, 32, 100);
+    await(streamer::idle);
+    var tile = meshOf(streamer, 2, 0).orElseThrow();
+    assertTrue(tile.key().endsWith("#full"));
+
+    // 74 blocks is past the near distance and inside the margin.
+    viewUnderCut(streamer, 54, 32, 100);
+    await(streamer::idle);
+    assertSame(tile, meshOf(streamer, 2, 0).orElseThrow(), "the tile was swapped");
+  }
+
+  @Test
+  void fullTilesGiveWayToSkinsInTheBudgetAsWholeTilesDo() throws Exception {
+    var engine = new FakeEngine(site, false);
+    engine.buried = 20;
+    long[] bytes = meshBytes(engine);
+    // Nine tiles are near enough to be whole, and the cache has room for five of them and four
+    // skins. Full tiles are larger than shells, so fewer than five fit.
+    var streamer = streamer(engine, config(64, 100, 5 * bytes[0] + 4 * bytes[1], 3, 2));
+
+    viewUnderCut(streamer, 32, 32, 64);
+    await(streamer::idle);
+
+    assertEquals(0, streamer.worldProgress().leftOut(), "no tile is left out");
+  }
+
   @Test
   void aTileTheEyeIsInIsMadeFullAndItsShellStaysOnScreenUntilThen() throws Exception {
     var engine = new FakeEngine(site, true);
@@ -230,10 +286,27 @@ class TileStreamerTest {
     engine.answer(1);
     await(() -> streamer.idle() && meshOf(streamer, 0, 0).orElseThrow() != shell);
     assertTrue(meshOf(streamer, 0, 0).orElseThrow().key().endsWith("#full"));
+  }
 
-    // With the eye gone the tile is a shell again, and the full mesh stands in until it is.
+  @Test
+  void aFullTileStandsInForItsShellWhenTheEyeLeavesBeforeAnyShellWasMade() throws Exception {
+    var engine = new FakeEngine(site, true);
+    var streamer = streamer(engine, config(10, 100, 1 << 26, 1, 1));
+    var eye = new TilePlan.Reveal(Optional.of(new WalkingEye(32, 32)), OptionalInt.empty());
+    streamer.view(32, 32, 0, Double.POSITIVE_INFINITY, eye);
+    await(() -> engine.requests().size() == 1);
+    engine.answer(0);
+    await(() -> streamer.idle() && streamer.meshes().size() == 1);
+    var full = meshOf(streamer, 0, 0).orElseThrow();
+    assertTrue(full.key().endsWith("#full"));
+
     streamer.view(32, 32, 0, Double.POSITIVE_INFINITY, TilePlan.Reveal.NONE);
-    assertEquals(1, streamer.meshes().size());
+    await(() -> engine.requests().size() == 2);
+
+    assertSame(full, meshOf(streamer, 0, 0).orElseThrow(), "no gap while the shell is made");
+    engine.answer(1);
+    await(() -> streamer.idle() && meshOf(streamer, 0, 0).orElseThrow() != full);
+    assertFalse(meshOf(streamer, 0, 0).orElseThrow().key().endsWith("#full"));
   }
 
   @Test

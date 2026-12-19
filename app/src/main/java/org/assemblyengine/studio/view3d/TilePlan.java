@@ -104,7 +104,7 @@ final class TilePlan {
   static int[] standIns(int detail) {
     return switch (detail) {
       case FULL -> new int[] {WHOLE, SKIN};
-      case SKIN -> new int[] {WHOLE};
+      case SKIN -> new int[] {WHOLE, FULL};
       default -> new int[] {FULL, SKIN};
     };
   }
@@ -113,6 +113,12 @@ final class TilePlan {
   /// level of the cut, if one is active.
   record Reveal(Optional<WalkingEye> eye, OptionalInt cutLevel) {
     static final Reveal NONE = new Reveal(Optional.empty(), OptionalInt.empty());
+  }
+
+  /// Whether a detail is drawn where a tile is near the camera, as a shell or a full tile, and so
+  /// is the kind the cache budget gives up first by pulling the near distance in.
+  static boolean isWholeSized(int detail) {
+    return detail == WHOLE || detail == FULL;
   }
 
   /// A world tile is full when the eye is within this many blocks of it, so the eye can walk across
@@ -124,9 +130,11 @@ final class TilePlan {
   ///
   /// The eye makes a tile full when it is within [#EYE_REACH] of the tile. A cut makes a tile full
   /// when something of the tile stands above the cut, since the shell has dropped the interior
-  /// below that top. A tile whose top is not known yet is full, so a tile under a cut is built once
-  /// in the form it needs. With neither, a tile is never full, so a view with no cut and no walking
-  /// eye costs what it did before.
+  /// below that top. A tile whose top is not known yet is full, so a tile under a cut loads once in
+  /// the form it needs. If its top then proves to be at or below the cut, the shell is wanted
+  /// instead and the full mesh stands in until the shell arrives, so that tile is made twice. With
+  /// neither, a tile is never full, so a view with no cut and no walking eye costs what it did
+  /// before.
   static boolean full(long tx, long tz, Reveal reveal, OptionalInt top) {
     var eye = reveal.eye();
     if (eye.isPresent() && distance(eye.get().x(), eye.get().z(), tx, tz) <= EYE_REACH) return true;
