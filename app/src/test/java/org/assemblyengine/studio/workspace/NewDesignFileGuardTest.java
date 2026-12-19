@@ -150,6 +150,9 @@ class NewDesignFileGuardTest {
 
     assertEquals(REVIEW, ui(() -> view.unavailableReason(ID)));
     assertEquals("Finish the open review before renaming an element.", renameUnavailableReason());
+    assertEquals(
+        "Finish the open review before editing shapes.",
+        ui(() -> view.unavailableReason("scene.retry-edit")));
     run(ID);
     assertEquals(1, dialogs.size(), "no second dialog opens");
     assertEquals(REVIEW, ui(() -> view.statusBar().message()));
