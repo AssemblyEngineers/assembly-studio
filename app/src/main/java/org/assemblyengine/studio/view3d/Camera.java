@@ -139,10 +139,11 @@ public record Camera(double x, double y, double z, double yaw, double pitch, dou
         MIN_DISTANCE);
   }
 
-  /// The distance of the near plane: nearer for a camera at [#MIN_DISTANCE] from its target, which
-  /// is a walking camera (or an orbit one zoomed fully in), and the usual one for every other.
-  double near() {
-    return distance <= MIN_DISTANCE ? WALK_NEAR : NEAR;
+  /// The distance of the near plane: nearer while walking, and the usual one for every other view.
+  /// Whether the pose walks decides it and the camera's distance does not, since an orbit view
+  /// zoomed in to [#MIN_DISTANCE] is no corridor walker and keeps the plane it always had.
+  static double near(boolean walking) {
+    return walking ? WALK_NEAR : NEAR;
   }
 
   /// The distance of the far plane.
@@ -276,8 +277,18 @@ public record Camera(double x, double y, double z, double yaw, double pitch, dou
     return new Ray(eye(), forwardVector());
   }
 
-  /// The projection times the view, as a column-major matrix for a viewport of this aspect ratio.
+  /// The matrix of an orbit view, for projecting points to pixels. The near plane moves only the
+  /// depth of a point, never where it lands on screen, so overlays that place marks use this. A
+  /// reader that clips or draws by the planes (the renderer, a frustum test) takes
+  /// [#viewProjection(double, boolean)] with the pose's own answer.
   public float[] viewProjection(double aspect) {
+    return viewProjection(aspect, false);
+  }
+
+  /// The projection times the view, as a column-major matrix for a viewport of this aspect ratio.
+  /// Every reader of the planes (the draw, the frustum, picking) takes the same `walking` from the
+  /// pose, so they agree on what the near plane cuts.
+  public float[] viewProjection(double aspect, boolean walking) {
     double[] eye = eye();
     double[] f = forwardVector();
     double[] s = rightVector();
@@ -301,7 +312,7 @@ public record Camera(double x, double y, double z, double yaw, double pitch, dou
     double[] projection = new double[16];
     projection[0] = t / aspect;
     projection[5] = t;
-    double near = near();
+    double near = near(walking);
     double far = far();
     projection[10] = (far + near) / (near - far);
     projection[11] = -1;

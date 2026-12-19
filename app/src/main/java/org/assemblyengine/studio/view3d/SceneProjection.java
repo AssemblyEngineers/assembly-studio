@@ -6,7 +6,15 @@ import org.assemblyengine.studio.view3d.SliceSource.Extent;
 
 /// Projects inclusive cell extents into the part of the pane unobstructed by controls. The area
 /// uses full viewport coordinates, so the lens stays centered even when one side is covered.
-record SceneProjection(Camera camera, int width, int height, Rectangle area) {
+///
+/// @param walking whether the pose walks, which picks the near plane the frustum is built from, as
+///   the draw does
+record SceneProjection(Camera camera, int width, int height, Rectangle area, boolean walking) {
+  /// A projection of an orbit camera, as framing fits one.
+  SceneProjection(Camera camera, int width, int height, Rectangle area) {
+    this(camera, width, height, area, false);
+  }
+
   static Ray rayAt(Camera camera, int width, int height, int x, int y) {
     // Pixel centres make the middle of a one pixel wide view the middle of the view.
     double ndcX = 2 * (x + 0.5) / width - 1;
@@ -27,7 +35,7 @@ record SceneProjection(Camera camera, int width, int height, Rectangle area) {
 
   Sight sight(Extent box, int minimumMark) {
     if (!hasRoom()) return Sight.UNKNOWN;
-    var matrix = camera.viewProjection((double) width / height);
+    var matrix = camera.viewProjection((double) width / height, walking);
     if (!new Frustum(matrix)
         .sees(
             box.minX(),
@@ -104,7 +112,7 @@ record SceneProjection(Camera camera, int width, int height, Rectangle area) {
   }
 
   private boolean contains(Extent box, Rectangle padded) {
-    var matrix = camera.viewProjection((double) width / height);
+    var matrix = camera.viewProjection((double) width / height, walking);
     for (int corner = 0; corner < 8; corner++) {
       var point = project(box, corner, matrix);
       if (point.depth() <= 0

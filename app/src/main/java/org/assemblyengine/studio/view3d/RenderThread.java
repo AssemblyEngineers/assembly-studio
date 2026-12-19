@@ -41,6 +41,7 @@ final class RenderThread implements AutoCloseable {
   ///   highlight, then the layers' swatches. See [MarkStyle].
   /// @param placement the opening authority this draw belongs to
   /// @param sceneRevision the scene change this draw includes, or [#INCOMPLETE_SCENE] during upload
+  /// @param walking whether the pose walks, which picks the near plane the draw and the frustum use
   record Params(
       Camera camera,
       CutRegion cut,
@@ -53,7 +54,37 @@ final class RenderThread implements AutoCloseable {
       float seeThrough,
       List<Integer> marks,
       long placement,
-      long sceneRevision) {
+      long sceneRevision,
+      boolean walking) {
+    Params(
+        Camera camera,
+        CutRegion cut,
+        int width,
+        int height,
+        float scale,
+        float red,
+        float green,
+        float blue,
+        float seeThrough,
+        List<Integer> marks,
+        long placement,
+        long sceneRevision) {
+      this(
+          camera,
+          cut,
+          width,
+          height,
+          scale,
+          red,
+          green,
+          blue,
+          seeThrough,
+          marks,
+          placement,
+          sceneRevision,
+          false);
+    }
+
     Params(
         Camera camera,
         CutRegion cut,
@@ -88,7 +119,8 @@ final class RenderThread implements AutoCloseable {
           seeThrough,
           marks,
           placement,
-          revision);
+          revision,
+          walking);
     }
 
     boolean matchesViewport(int pixelsWide, int pixelsHigh, float pixelScale, CutRegion cutRegion) {
@@ -472,7 +504,7 @@ final class RenderThread implements AutoCloseable {
             : GlScene.SeeThrough.OFF;
     long drawBegun = System.nanoTime();
     scene.draw(
-        camera.viewProjection((double) p.width() / p.height()),
+        camera.viewProjection((double) p.width() / p.height(), p.walking()),
         camera.eye(),
         p.cut(),
         markRgb(p),

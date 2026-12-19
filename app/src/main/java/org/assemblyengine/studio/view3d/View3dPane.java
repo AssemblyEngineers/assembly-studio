@@ -3386,7 +3386,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   // Built on the event thread from the viewport as it is now. The render thread gets only this
   // immutable copy, so the two threads share no mutable state.
-  private RenderThread.Params params() {
+  RenderThread.Params params() {
     double scale = viewport.renderScale();
     Color background = StudioTheme.color("surface-canvas");
     return new RenderThread.Params(
@@ -3401,7 +3401,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         pose.seeThrough() ? SEE_THROUGH_RADIUS : 0f,
         MarkStyle.fromTheme(),
         openingPreview.placement(),
-        rendering.revision());
+        rendering.revision(),
+        pose.walking());
   }
 
   private void push() {

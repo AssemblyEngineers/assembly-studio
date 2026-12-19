@@ -70,7 +70,7 @@ final class ViewportGeometry {
 
   /// The projection over the visible scene.
   SceneProjection sceneProjection() {
-    return new SceneProjection(pose.camera(), width(), height(), editBounds());
+    return new SceneProjection(pose.camera(), width(), height(), editBounds(), pose.walking());
   }
 
   /// The projection over the scene below the header, which framing fits into.

@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.view3d;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -257,22 +258,43 @@ class CameraTest {
   void aWalkingCameraDrawsNearerAndEveryOtherCameraKeepsItsPlanes() {
     var walking = Camera.walking(0, 70, 0, 0, 0);
     var orbit = Camera.initial();
-    assertEquals(0.1, walking.near(), EPSILON);
-    assertEquals(0.5, orbit.near(), EPSILON);
+    assertEquals(0.1, Camera.near(true), EPSILON);
+    assertEquals(0.5, Camera.near(false), EPSILON);
     assertEquals(8000, walking.far(), EPSILON);
     assertEquals(8000, orbit.far(), EPSILON);
-    for (double distance : new double[] {2.01, 3, 5, 9.9}) {
+    // A wall 0.3 ahead of the eye, in a corridor one block wide, is in front of the walking near
+    // plane and behind the usual one.
+    assertTrue(insideClipVolume(walking, true), "a walker sees a surface 0.3 ahead");
+    assertFalse(insideClipVolume(walking, false), "the usual plane would clip it");
+  }
+
+  /// An orbit view zoomed in to the minimum distance has the same distance as a walker's camera,
+  /// and still gets the usual planes: the pose says whether it walks, the distance does not.
+  @Test
+  void anOrbitViewAtTheMinimumDistanceKeepsTheUsualNearPlane() {
+    for (double distance : new double[] {Camera.MIN_DISTANCE, 2.01, 3, 5, 9.9}) {
       var close = new Camera(0, 70, 0, 0.4, 0.3, distance);
-      assertEquals(0.5, close.near(), EPSILON, "an orbit view at " + distance);
-      assertEquals(8000, close.far(), EPSILON);
+      assertFalse(insideClipVolume(close, false), "an orbit view at " + distance);
+      assertEquals(
+          java.util.Arrays.toString(close.viewProjection(1.6, false)),
+          java.util.Arrays.toString(close.viewProjection(1.6)),
+          "the orbit matrix is the default");
     }
-    // A wall half a block ahead, in a corridor one block wide, is in front of the near plane.
-    float[] m = walking.viewProjection(1.6);
-    double depth = 0.3;
-    double w = m[3] * 0 + m[7] * 70 + m[11] * depth + m[15];
-    assertTrue(w > walking.near() - 1e-6, "clip w is the distance ahead of the eye");
-    double z = m[2] * 0 + m[6] * 70 + m[10] * depth + m[14];
-    assertTrue(z / w > -1, "a surface 0.3 ahead is inside the clip volume");
+    var atMinimum = new Camera(0, 70, 0, 0.4, 0.3, Camera.MIN_DISTANCE);
+    assertTrue(insideClipVolume(atMinimum, true), "the same camera walking gets the near plane");
+  }
+
+  // Whether the point 0.3 blocks ahead of the eye is inside the clip volume, by the planes of an
+  // orbit view or of a walking one.
+  private static boolean insideClipVolume(Camera camera, boolean walking) {
+    float[] m = camera.viewProjection(1.6, walking);
+    double[] eye = camera.eye();
+    double[] ahead = camera.forwardVector();
+    double[] p = {eye[0] + 0.3 * ahead[0], eye[1] + 0.3 * ahead[1], eye[2] + 0.3 * ahead[2]};
+    double[] clip = new double[4];
+    for (int row = 0; row < 4; row++)
+      clip[row] = m[row] * p[0] + m[4 + row] * p[1] + m[8 + row] * p[2] + m[12 + row];
+    return clip[3] > 0 && clip[2] / clip[3] > -1;
   }
 
   private static void assertEye(Camera expected, Camera actual) {

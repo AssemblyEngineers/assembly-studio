@@ -102,6 +102,18 @@ class WalkNavigationTest {
   }
 
   @Test
+  void theDrawIsToldWhetherThePoseWalksAndNotHowCloseTheCameraIs() throws Exception {
+    inPane(pane -> {
+      pane.moveTo(new Camera(0.5, 70, 0.5, 0, 0, Camera.MIN_DISTANCE));
+      assertFalse(pane.params().walking(), "an orbit view zoomed all the way in");
+      pane.walkFromHere();
+      assertTrue(pane.params().walking());
+      pane.leaveWalk();
+      assertFalse(pane.params().walking());
+    });
+  }
+
+  @Test
   void flyingAndScrollingMoveTheEyeAlongTheView() throws Exception {
     inPane(pane -> {
       pane.moveTo(new Camera(0.5, 70, 0.5, 0, 0, 30));
