@@ -1989,6 +1989,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           dock != null && dock.sidebarSelected(id);
       case "app.reopen-sites" -> preferences == null || preferences.reopenSitesAtStartup();
       case "view.soft-wrap-source" -> editor.softWrap();
+      case "view.show-commands" -> preferences != null && preferences.showCommands();
       case "view.pin-inspector" -> inspectorPinOn();
       case "view.inspector-follow" -> inspector.following();
       case "scene.toggle-world" ->
@@ -3547,6 +3548,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.bind("view.theme-light", () -> changeTheme.accept(Theme.LIGHT));
     commands.bind("view.theme-hc", () -> changeTheme.accept(Theme.HIGH_CONTRAST));
     commands.bind("view.soft-wrap-source", this::toggleSourceSoftWrap);
+    commands.bind(
+        "view.show-commands",
+        () -> preferences.setShowCommands(!preferences.showCommands()),
+        () ->
+            preferences == null
+                ? "Studio can’t save preferences without its settings folder."
+                : null);
     commands.bind("view.site", () -> dock.togglePane("site"));
     commands.bind("view.plan", () -> dock.togglePane("plan"));
     commands.bind("view.inspector", () -> dock.togglePane("inspector"));

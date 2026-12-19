@@ -110,6 +110,10 @@ class CheckEvidencePanelTest {
       }
       field(p, "Snapshot").setText("sha256:abc123");
       assertTrue(Buttons.acts(button(p, "Run")));
+      assertEquals(
+          "Studio will compare receipt r-123456789012 with world snapshot abc123. It reads saved"
+              + " files only and does not contact a server.",
+          area(p, "Effect").getText());
       assertEquals(0, created.get());
       button(p, "Run").doClick();
     });

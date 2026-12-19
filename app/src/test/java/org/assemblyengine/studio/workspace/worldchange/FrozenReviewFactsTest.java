@@ -65,6 +65,9 @@ class FrozenReviewFactsTest {
     SwingUtilities.invokeAndWait(() -> {
       var rows = rowsFor(review);
       assertEquals("Roll back the Apply on sandbox.", FrozenReviewFacts.heading(review));
+      assertEquals(
+          "Studio will ask sandbox to put back the blocks recorded in receipt r-3.",
+          FrozenReviewFacts.effect(review));
       assertEquals(List.of("Original Apply scope", "0 cells"), rows.subList(0, 2));
       var request = rows.get(rows.indexOf("Reversal request") + 1);
       assertTrue(request.startsWith("0 cells requested for reversal."));
@@ -104,7 +107,18 @@ class FrozenReviewFactsTest {
     StudioTheme.install(Theme.LIGHT);
     var facts = new FrozenReviewFacts();
     facts.showReview(review, "", "", "", "File modified recorded", "", "", new JButton(), null);
+    var effect = Prose.class.cast(find(facts, "mutationEffect"));
+    assertEquals(FrozenReviewFacts.effect(review), effect.getText(), "the effect leads the review");
     return rowText((Container) facts.getComponent(0));
+  }
+
+  private static java.awt.Component find(Container root, String name) {
+    for (var child : root.getComponents()) {
+      if (name.equals(child.getName())) return child;
+      if (child instanceof Container nested && find(nested, name) != null)
+        return find(nested, name);
+    }
+    return null;
   }
 
   private static List<String> rowText(Container rows) {

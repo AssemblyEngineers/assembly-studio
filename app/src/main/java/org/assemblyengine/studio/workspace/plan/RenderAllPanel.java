@@ -371,6 +371,19 @@ final class RenderAllPanel extends LocalCommandPanel {
   }
 
   @Override
+  protected String effect(List<Invocation> frozen) {
+    var views = frozen.stream().map(run -> run.arguments().get(6)).collect(Collectors.toList());
+    return "Studio will render "
+        + counted(views.size(), "view")
+        + " of plan "
+        + CommandDefaults.shortId(frozen.getFirst().arguments().get(2))
+        + ": "
+        + String.join(", ", views)
+        + ". The images are saved in this site. No server is contacted and the world is not"
+        + " changed.";
+  }
+
+  @Override
   protected List<Invocation> invocations() {
     var manifest = prepared == null ? null : prepared.manifest();
     if (manifest == null || !manifest.planId().equals(plan.getText()))

@@ -7,6 +7,7 @@ import java.awt.Graphics;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.FocusEvent;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
@@ -16,12 +17,18 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
+import javax.swing.JToggleButton;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.text.View;
 import org.assemblyengine.studio.theme.StudioTheme;
 
 /// The exact `ae` command a dialog is about to run, shown recessed in the mono face with a Copy
 /// button.
+///
+/// The command is one click away rather than on show: the dialog around the block says what will
+/// happen, and the block holds the exact text for anyone who wants to read it or copy it. Copy
+/// works while the block is folded. A person who opens one block keeps seeing commands, through
+/// [#remember].
 ///
 /// The block is one line high for a short command and grows to [#MAX_LINES] lines for a long one,
 /// then scrolls, so it never reserves lines the command does not use. Full arguments and
@@ -35,9 +42,29 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
 
   private static final int DETAIL_LINES = 8;
 
+  private static BooleanSupplier rememberedOpen = () -> false;
+  private static Consumer<Boolean> rememberOpen = open -> {};
+
+  /// Installs where blocks read and write whether the person keeps commands open. Without it every
+  /// block starts folded and forgets, which keeps tests and captures the same on every machine.
+  ///
+  /// @param read whether blocks start open
+  /// @param write told each time the person opens or folds a block
+  public static void remember(BooleanSupplier read, Consumer<Boolean> write) {
+    rememberedOpen = java.util.Objects.requireNonNull(read);
+    rememberOpen = java.util.Objects.requireNonNull(write);
+  }
+
   private final String name;
   private final JTextArea area = new Area();
   private final JLabel heading = Ui.small("Exact command", "text-secondary");
+  private final JToggleButton fold = Buttons.quietToggle("Show command", Buttons.Height.COMPACT);
+  private final JLabel placeholder = Ui.small("", "text-secondary");
+  private boolean unfolded;
+  private boolean reviewed;
+  private String foldLabel = "command";
+  private int position = 1;
+  private int count = 1;
   private final JButton expand = Buttons.quiet("Show full", Buttons.Height.COMPACT);
   private final JButton copy = Buttons.secondary("Copy", Buttons.Height.COMPACT);
   private final JPanel inner = new StudioPanel();
@@ -84,7 +111,22 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
 
     var header = new StudioPanel(new BorderLayout());
     header.setOpaque(false);
-    header.add(heading, BorderLayout.CENTER);
+    fold.setName(name + "Toggle");
+    fold.setFont(StudioTheme.font("ui-small"));
+    fold.setIcon(Icons.get("chevron-right", StudioTheme.px("icon-sm"), "text-secondary"));
+    fold.setSelectedIcon(Icons.get("chevron-down", StudioTheme.px("icon-sm"), "text-secondary"));
+    fold.setIconTextGap(StudioTheme.px("space-4"));
+    fold.addActionListener(event -> {
+      unfold(fold.isSelected());
+      rememberOpen.accept(unfolded);
+    });
+    placeholder.setName(name + "Placeholder");
+    placeholder.setVisible(false);
+    var lead = new StudioPanel(new BorderLayout());
+    lead.setOpaque(false);
+    lead.add(fold, BorderLayout.WEST);
+    lead.add(placeholder, BorderLayout.CENTER);
+    header.add(lead, BorderLayout.CENTER);
     header.add(Ui.row(StudioTheme.px("space-4"), expand, copy), BorderLayout.EAST);
     expand.setName(name + "FullCommand");
     expand.setVisible(false);
@@ -101,6 +143,40 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
     inner.add(javax.swing.Box.createVerticalStrut(StudioTheme.px("space-4")));
     inner.add(scroll);
     add(inner, BorderLayout.CENTER);
+    unfolded = rememberedOpen.getAsBoolean();
+    fold.setSelected(unfolded);
+    applyFold();
+  }
+
+  /// Opens or folds the command. Folded, only the header with Copy shows.
+  private void unfold(boolean open) {
+    unfolded = open;
+    fold.setSelected(open);
+    applyFold();
+    for (Component parent = this; parent != null; parent = parent.getParent()) {
+      parent.invalidate();
+    }
+    DialogScaffold.refit(this);
+  }
+
+  /// Sets what shows from the fold, whether this is a reviewed command, and whether there is a
+  /// command at all. One place decides, since each of these used to move the same parts.
+  private void applyFold() {
+    boolean command = !exact.isBlank();
+    boolean full = scroll.maxLines == Integer.MAX_VALUE;
+    fold.setVisible(command);
+    placeholder.setVisible(!command && !placeholder.getText().isEmpty());
+    scroll.setVisible(unfolded && command);
+    expand.setVisible(unfolded && command && reviewed);
+    boolean detailed = disclosure != null && unfolded && command && (!reviewed || full);
+    if (disclosure != null) {
+      detailGap.setVisible(detailed);
+      disclosure.setVisible(detailed);
+    }
+    String verb = unfolded ? "Hide" : "Show";
+    fold.setText(count > 1 ? verb + " command " + position + " of " + count : verb + " command");
+    fold.getAccessibleContext().setAccessibleName(verb + " " + foldLabel);
+    fold.setToolTipText(heading.getText());
   }
 
   /// Shows every line of what the block holds, for a page that lists several commands one after the
@@ -147,11 +223,9 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
         note == null ? detailScroll : Ui.column(StudioTheme.px("space-4"), note, detailScroll);
     disclosure = new Disclosure(label, name + "Details", content);
     detailGap = javax.swing.Box.createVerticalStrut(StudioTheme.px("space-4"));
-    boolean showDetails = !expand.isVisible() || scroll.maxLines == Integer.MAX_VALUE;
-    detailGap.setVisible(showDetails);
-    disclosure.setVisible(showDetails);
     inner.add(detailGap);
     inner.add(disclosure);
+    applyFold();
     return this;
   }
 
@@ -164,11 +238,13 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
     exact = command;
     area.setText(shown);
     area.setCaretPosition(0);
+    placeholder.setText(command.isBlank() ? shown : "");
     copy.setEnabled(!command.isBlank());
+    applyFold();
     for (Component parent = this; parent != null; parent = parent.getParent()) {
       parent.invalidate();
     }
-    if (!expand.isVisible()) DialogScaffold.refit(this);
+    DialogScaffold.refit(this);
   }
 
   /// Gives one command its own heading and independent full-text disclosure and Copy.
@@ -180,10 +256,14 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
     heading.setLabelFor(area);
     area.getAccessibleContext().setAccessibleName(heading.getText());
     copy.getAccessibleContext().setAccessibleName("Copy " + label + " command");
-    if (!expand.isVisible()) {
-      expand.setVisible(true);
+    foldLabel = label + " command";
+    this.position = position;
+    this.count = count;
+    if (!reviewed) {
+      reviewed = true;
       fullCommand(false);
     } else {
+      applyFold();
       updateExpandName();
     }
     return this;
@@ -196,10 +276,7 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
     updateExpandName();
     if (disclosure != null && !expanded && disclosure.toggle().isSelected())
       disclosure.setExpanded(false);
-    if (disclosure != null) {
-      detailGap.setVisible(expanded);
-      disclosure.setVisible(expanded);
-    }
+    applyFold();
     if (!expanded) area.setCaretPosition(0);
     for (Component parent = this; parent != null; parent = parent.getParent()) {
       parent.invalidate();
@@ -213,7 +290,8 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
   /// Opens the argument and result disclosure directly from an action in the surrounding dialog.
   public void showDetails() {
     if (disclosure == null) return;
-    if (expand.isVisible()) fullCommand(true);
+    if (!unfolded) unfold(true);
+    if (reviewed) fullCommand(true);
     disclosure.setExpanded(true);
     disclosure.toggle().requestFocusInWindow();
   }
@@ -245,6 +323,11 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
   /// The command text, for tests and accessibility.
   public JTextArea area() {
     return area;
+  }
+
+  /// The toggle that shows and hides the command.
+  public JToggleButton foldToggle() {
+    return fold;
   }
 
   /// The Copy button.
@@ -329,7 +412,9 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
   @Override
   protected void paintBorder(Graphics graphics) {
     super.paintBorder(graphics);
-    if (!area.isFocusOwner() && (details == null || !details.isFocusOwner())) return;
+    if (!area.isFocusOwner()
+        && !fold.isFocusOwner()
+        && (details == null || !details.isFocusOwner())) return;
     graphics.setColor(StudioTheme.color("focus-ring"));
     for (int i = 0; i < Focus.width(); i++) {
       graphics.drawRect(i, i, getWidth() - 1 - 2 * i, getHeight() - 1 - 2 * i);

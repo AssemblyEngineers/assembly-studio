@@ -141,6 +141,13 @@ class PlanGenerationPanelTest {
       }
       field(p, "Stage").setText("42");
       assertTrue(Buttons.acts(button(p, "Run")));
+      assertEquals(
+          "Studio will create a plan of the saved design in "
+              + site.getFileName()
+              + ", using world snapshot abc123 and block list def456. The plan is saved in this"
+              + " site. No server is contacted and the world is not changed. The plan is split"
+              + " into stages of at most 42 cells.",
+          area(p, "Effect").getText());
       assertEquals(0, created.get());
       button(p, "Run").doClick();
     });

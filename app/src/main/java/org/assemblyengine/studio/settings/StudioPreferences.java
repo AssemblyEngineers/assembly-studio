@@ -238,6 +238,24 @@ public final class StudioPreferences {
         false);
   }
 
+  /// Whether confirmations show the exact command without being asked. Off by default: a
+  /// confirmation says what will happen, and the command is one click away.
+  public boolean showCommands() {
+    return state.showCommands();
+  }
+
+  /// Remembers whether confirmations show the exact command. A person who opens one keeps seeing
+  /// them, so a failed write only costs the next start its default.
+  public void setShowCommands(boolean show) {
+    if (state.showCommands() == show) return;
+    queueChange(stored -> stored.withShowCommands(show), false, false)
+        .exceptionallyAsync(failure -> {
+          System.getLogger(StudioPreferences.class.getName())
+              .log(System.Logger.Level.WARNING, "Could not save Studio preferences", failure);
+          return null;
+        });
+  }
+
   /// Whether the builder has orbited or zoomed a 3D view, on any site. Until then the view shows
   /// how, since neither move is found by trying; after it the hint would only be in the way.
   public boolean viewControlsUsed() {
@@ -599,6 +617,7 @@ public final class StudioPreferences {
     if (stored.viewControlsUsed()) properties.setProperty("hint.view-controls-used", "true");
     if (!stored.labels().workspace()) properties.setProperty("labels.workspace", "false");
     if (!stored.labels().preview()) properties.setProperty("labels.preview", "false");
+    if (stored.showCommands()) properties.setProperty("confirmation.show-commands", "true");
   }
 
   private static void writeAgentChoices(
@@ -695,7 +714,8 @@ public final class StudioPreferences {
           "true".equals(properties.getProperty("hint.view-controls-used")),
           new SidebarLabels(
               !"false".equals(properties.getProperty("labels.workspace")),
-              !"false".equals(properties.getProperty("labels.preview"))));
+              !"false".equals(properties.getProperty("labels.preview"))),
+          "true".equals(properties.getProperty("confirmation.show-commands")));
     } catch (IOException | IllegalArgumentException exception) {
       return StoredPreferences.empty();
     }
@@ -841,7 +861,8 @@ public final class StudioPreferences {
       Map<AgentOption, List<String>> agentChoices,
       Startup startup,
       boolean viewControlsUsed,
-      SidebarLabels labels) {
+      SidebarLabels labels,
+      boolean showCommands) {
     private StoredPreferences {
       sites = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(sites));
       agentChoices = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(agentChoices));
@@ -858,7 +879,8 @@ public final class StudioPreferences {
           Map.of(),
           new Startup(true, List.of()),
           false,
-          new SidebarLabels(true, true));
+          new SidebarLabels(true, true),
+          false);
     }
 
     private StoredPreferences withLabels(SidebarLabels updated) {
@@ -872,7 +894,8 @@ public final class StudioPreferences {
           agentChoices,
           startup,
           viewControlsUsed,
-          updated);
+          updated,
+          showCommands);
     }
 
     private StoredPreferences withRecentSites(List<RecentSite> updated) {
@@ -886,7 +909,8 @@ public final class StudioPreferences {
           agentChoices,
           startup,
           viewControlsUsed,
-          labels);
+          labels,
+          showCommands);
     }
 
     private StoredPreferences withSelectedTheme(String updated) {
@@ -900,7 +924,8 @@ public final class StudioPreferences {
           agentChoices,
           startup,
           viewControlsUsed,
-          labels);
+          labels,
+          showCommands);
     }
 
     private StoredPreferences withServerSelection(ServerSelection updated) {
@@ -914,7 +939,8 @@ public final class StudioPreferences {
           agentChoices,
           startup,
           viewControlsUsed,
-          labels);
+          labels,
+          showCommands);
     }
 
     private StoredPreferences withEnginePath(Path updated) {
@@ -928,7 +954,8 @@ public final class StudioPreferences {
           agentChoices,
           startup,
           viewControlsUsed,
-          labels);
+          labels,
+          showCommands);
     }
 
     private StoredPreferences withSites(Map<Path, SiteSettings> updated) {
@@ -942,7 +969,8 @@ public final class StudioPreferences {
           agentChoices,
           startup,
           viewControlsUsed,
-          labels);
+          labels,
+          showCommands);
     }
 
     private StoredPreferences withAgentCommand(String updated) {
@@ -956,7 +984,8 @@ public final class StudioPreferences {
           agentChoices,
           startup,
           viewControlsUsed,
-          labels);
+          labels,
+          showCommands);
     }
 
     private StoredPreferences withStartup(Startup updated) {
@@ -970,7 +999,8 @@ public final class StudioPreferences {
           agentChoices,
           updated,
           viewControlsUsed,
-          labels);
+          labels,
+          showCommands);
     }
 
     private StoredPreferences withAgentChoices(Map<AgentOption, List<String>> updated) {
@@ -984,7 +1014,8 @@ public final class StudioPreferences {
           updated,
           startup,
           viewControlsUsed,
-          labels);
+          labels,
+          showCommands);
     }
 
     private StoredPreferences withViewControlsUsed() {
@@ -1000,7 +1031,23 @@ public final class StudioPreferences {
               agentChoices,
               startup,
               true,
-              labels);
+              labels,
+              showCommands);
+    }
+
+    private StoredPreferences withShowCommands(boolean updated) {
+      return new StoredPreferences(
+          recentSites,
+          selectedTheme,
+          serverSelection,
+          enginePath,
+          sites,
+          agentCommand,
+          agentChoices,
+          startup,
+          viewControlsUsed,
+          labels,
+          updated);
     }
   }
 }

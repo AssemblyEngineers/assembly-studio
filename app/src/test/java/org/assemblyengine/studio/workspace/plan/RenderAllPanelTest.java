@@ -624,11 +624,16 @@ class RenderAllPanelTest {
           name);
     }
     assertTrue(((JTextArea) find(panel, "renderAllPreview")).getText().contains("custom"));
+    var effect = ((JTextArea) find(panel, "renderAllEffect")).getText();
+    assertTrue(effect.startsWith("Studio will render "), effect);
+    assertTrue(effect.contains(" of plan ") && effect.contains("custom"), effect);
     assertTrue(
         ((JTextComponent) find(panel, "renderAllDiscovery")).getText().contains("3 saved views"));
   }
 
   private static void assertCompactPreview(RenderAllPanel panel) throws BadLocationException {
+    ((AbstractButton) find(panel, "renderAllToggle")).doClick();
+    settle(panel);
     var fullCommand = (AbstractButton) find(panel, "renderAllFullCommand");
     var details = (AbstractButton) find(panel, "renderAllDetails");
     fullCommand.doClick();

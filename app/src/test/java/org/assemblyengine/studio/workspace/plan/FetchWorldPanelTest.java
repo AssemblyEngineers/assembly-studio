@@ -229,6 +229,13 @@ class FetchWorldPanelTest {
         var part = index == 0 ? "fetchWorld" : "fetchWorldCommand2";
         var preview = (JTextArea) find(p, part + "Preview");
         var block = (CommandBlock) SwingUtilities.getAncestorOfClass(CommandBlock.class, preview);
+        assertEquals(
+            "Studio will read 100 by 100 chunks of minecraft:overworld from main, starting at"
+                + " chunk 0, 0, then the server’s block list. Both are saved in this site. The"
+                + " world is not changed.",
+            ((JTextArea) find(p, "fetchWorldEffect")).getText());
+        assertTrue(!block.foldToggle().isSelected(), "commands start folded");
+        block.foldToggle().doClick();
         var command = expected.get(index);
         var exact = CommandConfirmation.commands(List.of(command));
         assertEquals(exact, preview.getText());

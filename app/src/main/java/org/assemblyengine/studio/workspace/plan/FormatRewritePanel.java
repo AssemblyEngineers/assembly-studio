@@ -74,6 +74,13 @@ public final class FormatRewritePanel extends LocalCommandPanel {
   }
 
   @Override
+  protected String effect(List<Invocation> frozen) {
+    return "Studio will rewrite the formatting of every saved design file in "
+        + siteName()
+        + ", including files not open here.";
+  }
+
+  @Override
   protected Invocation invocation() {
     return FormatRewrite.invocation(engine(), site());
   }

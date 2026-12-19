@@ -7,9 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.List;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -20,6 +24,17 @@ class CommandBlockTest {
       "'/Engine tools/ae' --json render p-0123456789abcdef --assets '/Game assets/a'\\''b.zip' "
           + "--view iso --image change --output '/sites/neotrains east/renders/out' "
           + "--format png --width 1920 --height 1080 --background transparent --samples 64";
+
+  /// The layout tests measure the open block, so they start from a person who keeps commands open.
+  @BeforeEach
+  void commandsOpen() {
+    CommandBlock.remember(() -> true, open -> {});
+  }
+
+  @AfterEach
+  void commandsFolded() {
+    CommandBlock.remember(() -> false, open -> {});
+  }
 
   private static javax.swing.JScrollPane wholeScroll(String text, int width) {
     var block = new CommandBlock("test").whole();
@@ -63,7 +78,6 @@ class CommandBlockTest {
       var all = wholeScroll(LONG.repeat(6), width);
       assertTrue(half.getHeight() > CommandBlock.MAX_LINES * line, "past four lines");
       assertTrue(all.getHeight() > half.getHeight(), "and on past that");
-      assertEquals("Exact command", exactLabel(one));
       Layouts.paint(one, "command-block-one-" + theme.id());
       Layouts.paint(many, "command-block-many-" + theme.id());
     });
@@ -188,18 +202,80 @@ class CommandBlockTest {
     return null;
   }
 
-  private static String exactLabel(CommandBlock block) {
-    for (var label : labels(block))
-      if ("Exact command".equals(label.getText())) return label.getText();
-    return null;
+  @Test
+  void startsFoldedWithCopyWorkingAndOpensOnTheToggle() throws Exception {
+    CommandBlock.remember(() -> false, open -> {});
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.LIGHT);
+      var block = new CommandBlock("test").withDetails("Full arguments and environment");
+      block.show(SHORT);
+      var copied = new ArrayList<String>();
+      block.copier(copied::add);
+      var toggle = block.foldToggle();
+      assertEquals("Show command", toggle.getText());
+      assertFalse(block.area().getParent().getParent().isVisible(), "the command is folded away");
+      assertFalse(block.disclosure().isVisible());
+      assertTrue(block.copyButton().isEnabled());
+      block.copyButton().doClick();
+      assertEquals(List.of(SHORT), copied);
+      toggle.doClick();
+      assertEquals("Hide command", toggle.getText());
+      assertTrue(block.area().getParent().getParent().isVisible());
+      toggle.doClick();
+      assertEquals("Show command", toggle.getText());
+    });
   }
 
-  private static java.util.List<javax.swing.JLabel> labels(java.awt.Container root) {
-    var found = new java.util.ArrayList<javax.swing.JLabel>();
-    for (var child : root.getComponents()) {
-      if (child instanceof javax.swing.JLabel label) found.add(label);
-      if (child instanceof java.awt.Container nested) found.addAll(labels(nested));
-    }
-    return found;
+  @Test
+  void numberedBlocksSayWhichCommandTheToggleShows() throws Exception {
+    CommandBlock.remember(() -> false, open -> {});
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.LIGHT);
+      var block = new CommandBlock("test");
+      block.show(SHORT);
+      block.review("Apply", 2, 3);
+      assertEquals("Show command 2 of 3", block.foldToggle().getText());
+      assertEquals(
+          "Show Apply command", block.foldToggle().getAccessibleContext().getAccessibleName());
+      block.foldToggle().doClick();
+      assertEquals("Hide command 2 of 3", block.foldToggle().getText());
+      assertEquals("Show full", ((javax.swing.JButton) find(block, "testFullCommand")).getText());
+    });
+  }
+
+  @Test
+  void rememberHookIsWrittenOnToggleAndReadOnConstruction() throws Exception {
+    var written = new ArrayList<Boolean>();
+    CommandBlock.remember(() -> !written.isEmpty() && written.getLast(), written::add);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.LIGHT);
+      var first = new CommandBlock("one");
+      first.show(SHORT);
+      assertFalse(first.foldToggle().isSelected());
+      first.foldToggle().doClick();
+      assertEquals(List.of(true), written);
+      var second = new CommandBlock("two");
+      second.show(SHORT);
+      assertTrue(second.foldToggle().isSelected(), "a person who opened one keeps seeing them");
+      assertEquals("Hide command", second.foldToggle().getText());
+    });
+  }
+
+  @Test
+  void aPlaceholderIsPlainTextWithNoToggle() throws Exception {
+    CommandBlock.remember(() -> false, open -> {});
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.LIGHT);
+      var block = new CommandBlock("test");
+      block.show("Choose an engine first.", "");
+      assertFalse(block.foldToggle().isVisible());
+      var placeholder = (javax.swing.JLabel) find(block, "testPlaceholder");
+      assertTrue(placeholder.isVisible());
+      assertEquals("Choose an engine first.", placeholder.getText());
+      assertFalse(block.copyButton().isEnabled());
+      block.show(SHORT);
+      assertTrue(block.foldToggle().isVisible());
+      assertFalse(placeholder.isVisible());
+    });
   }
 }

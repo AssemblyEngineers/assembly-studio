@@ -12,6 +12,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.AppIcon;
+import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.workspace.StudioDesk;
 
 /// Starts Studio.
@@ -57,6 +58,7 @@ public final class StudioMain {
                 ".config",
                 "assembly-studio",
                 "preferences.properties"));
+    CommandBlock.remember(preferences::showCommands, preferences::setShowCommands);
     // Covers an exit that never reaches the quit flow. It only kills, without waiting, so it cannot
     // hold the exit up.
     Runtime.getRuntime()

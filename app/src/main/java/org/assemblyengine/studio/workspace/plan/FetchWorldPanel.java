@@ -211,6 +211,24 @@ final class FetchWorldPanel extends LocalCommandPanel {
   }
 
   @Override
+  protected String effect(List<Invocation> frozen) {
+    return "Studio will read "
+        + countX.getText()
+        + " by "
+        + countZ.getText()
+        + " chunks of "
+        + dimension.getText()
+        + " from "
+        + server.getText()
+        + ", starting at chunk "
+        + cx.getText()
+        + ", "
+        + cz.getText()
+        + ", then the server’s block list. Both are saved in this site. The world is not"
+        + " changed.";
+  }
+
+  @Override
   protected String commandName(Invocation invocation) {
     return invocation.arguments().get(2).equals("snapshot")
         ? "Fetch world snapshot"

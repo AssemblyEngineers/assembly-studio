@@ -959,8 +959,11 @@ public final class Screens {
 
     @Override
     public boolean isActionSelected(String id) {
-      return id.equals("app.reopen-sites")
-          && (preferences == null || preferences.reopenSitesAtStartup());
+      return switch (id) {
+        case "app.reopen-sites" -> preferences == null || preferences.reopenSitesAtStartup();
+        case "view.show-commands" -> preferences != null && preferences.showCommands();
+        default -> false;
+      };
     }
 
     @Override
@@ -989,6 +992,7 @@ public final class Screens {
             status("Studio couldn’t save your startup setting.");
           }
         }
+        case "view.show-commands" -> preferences.setShowCommands(!preferences.showCommands());
         case "help.keymap" -> HelpDialogs.showShortcuts(frame, this);
         case "help.view-controls" -> HelpDialogs.showViewControls(frame, this);
         case "help.findings" -> HelpDialogs.showFindingDocumentation(frame);
@@ -1072,7 +1076,7 @@ public final class Screens {
             "window.next" ->
             MenuBars.windowActionUnavailableReason(id, this);
         case "file.start-from-server" -> serverUnavailableReason();
-        case "app.reopen-sites" ->
+        case "app.reopen-sites", "view.show-commands" ->
             preferences == null
                 ? "Studio can’t save preferences without its settings folder."
                 : null;

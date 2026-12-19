@@ -113,6 +113,10 @@ class FormatRewritePanelTest {
     select(panel[0], selection);
     var preview = new AtomicReference<String>();
     SwingUtilities.invokeAndWait(() -> {
+      assertTrue(
+          ((JTextArea) named(panel[0], "formatRewriteEffect"))
+              .getText()
+              .startsWith("Studio will rewrite the formatting of every saved design file in "));
       preview.set(((JTextArea) named(panel[0], "formatRewritePreview")).getText());
       ((JButton) named(panel[0], "formatRewriteRun")).doClick();
     });

@@ -295,7 +295,7 @@ final class WorkspaceTextures {
               client.getText(),
               mods.getText(),
               output);
-      if (shown == null) block.show("Choose the client jar to see the command.", "");
+      if (shown == null) block.show("Choose the client jar first.", "");
       else {
         var exact = CommandConfirmation.commands(List.of(shown));
         block.show(exact + "\n\nRuns in " + site, exact);

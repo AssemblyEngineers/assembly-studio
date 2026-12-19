@@ -397,9 +397,9 @@ final class AssetsStep implements WizardStep {
     var jar = pathIn(client);
     var folder = pathIn(mods);
     if (journey.engine == null) {
-      command.show("Choose an engine to see the command.", "");
+      command.show("Choose an engine first.", "");
     } else if (client.getText().isBlank()) {
-      command.show("Choose the client jar to see the command.", "");
+      command.show("Choose the client jar first.", "");
     } else if (jar == null || !jar.isAbsolute()) {
       command.show("Enter the full path to the client jar or choose a file.", "");
     } else if (!mods.getText().isBlank() && (folder == null || !folder.isAbsolute())) {

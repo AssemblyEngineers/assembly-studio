@@ -196,6 +196,8 @@ class LanguageConnectionPanelTest {
                   assets(),
                   trust());
           try {
+            // The command is folded until asked for. This capture is of the open block.
+            find(panel, org.assemblyengine.studio.ui.CommandBlock.class).foldToggle().doClick();
             var size = panel.getPreferredSize();
             assertEquals(DialogScaffold.Width.COMPACT.pixels(), size.width);
             panel.setSize(size);

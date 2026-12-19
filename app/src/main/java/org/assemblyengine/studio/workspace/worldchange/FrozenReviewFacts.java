@@ -56,11 +56,17 @@ final class FrozenReviewFacts extends StudioPanel {
       addRollbackFacts(facts, review);
     }
     addConnectionFacts(facts, review, recordDate);
-    if (serverNotice != null) {
-      // Above the facts: it is the one thing here the person did not choose.
-      add(prose("mutationServerNotice", serverNotice, "warning-text"), BorderLayout.NORTH);
-    }
     add(facts);
+    var effect = Prose.of(effect(review), "text-primary");
+    effect.setName("mutationEffect");
+    // Above the facts, the whole width: what the command does leads, then the one thing here the
+    // person did not choose.
+    var lead = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-8")));
+    lead.setOpaque(false);
+    lead.add(effect, BorderLayout.NORTH);
+    if (serverNotice != null)
+      lead.add(prose("mutationServerNotice", serverNotice, "warning-text"), BorderLayout.CENTER);
+    add(lead, BorderLayout.NORTH);
     setVisible(true);
   }
 
@@ -80,11 +86,9 @@ final class FrozenReviewFacts extends StudioPanel {
     if (!previousApply.isEmpty()) facts.exact("Earlier receipt", previousApply);
     else if (!rolledBackApply.isEmpty()) facts.row("Earlier apply", rolledBackApply);
     else facts.row("Earlier apply", "No finished receipt recorded.");
-    facts.row(
-        "Afterwards",
-        review.server().sandbox()
-            ? "Roll back is available on this sandbox."
-            : "Studio cannot roll this back. Take a server backup if you need a way back.");
+    // The effect line already says a live server cannot be rolled back.
+    if (review.server().sandbox())
+      facts.row("Afterwards", "Roll back is available on this sandbox.");
     facts.exact("Plan", review.artifact());
   }
 
@@ -218,6 +222,39 @@ final class FrozenReviewFacts extends StudioPanel {
     var text = Prose.small(value, color);
     text.setName(name);
     return text;
+  }
+
+  /// One sentence on what the command does and to what, for a reader who will not read it.
+  static String effect(MutationReview review) {
+    String server = review.server().name();
+    return switch (review.mode()) {
+      case APPLY -> {
+        var plan = review.planMetadata().orElseThrow();
+        var text =
+            "Studio will send plan "
+                + CommandDefaults.shortId(review.artifact())
+                + " to "
+                + server
+                + " and change cells in "
+                + plan.dimension()
+                + ".";
+        yield review.server().sandbox()
+            ? text
+            : text + " Studio can’t undo this. Take a server backup first if you need a way back.";
+      }
+      case ROLLBACK ->
+          "Studio will ask "
+              + server
+              + " to put back the blocks recorded in receipt "
+              + CommandDefaults.shortId(review.artifact())
+              + ".";
+      case ROLLBACK_STAGED ->
+          "Studio will ask "
+              + server
+              + " to put back the blocks of "
+              + stages(review.rollbackScope().orElseThrow().stages().size())
+              + ", last stage first.";
+    };
   }
 
   static String heading(MutationReview review) {

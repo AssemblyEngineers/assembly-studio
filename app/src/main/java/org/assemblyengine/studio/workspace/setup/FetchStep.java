@@ -58,7 +58,9 @@ final class FetchStep implements WizardStep {
   private final CommandBlock commands = new CommandBlock("startFetch").whole();
   private final JPanel commandReview =
       WizardStep.page(
-          Prose.small("The commands Studio runs, in this order", "text-secondary"),
+          Prose.small(
+              "Studio will read the region from the server, then the server’s block list.",
+              "text-secondary"),
           commands,
           Prose.small(
               "They read from the server and write only into this site’s .ae folder. They change"
@@ -162,7 +164,7 @@ final class FetchStep implements WizardStep {
     if (journey.destination == null) {
       commands.show("", "");
     } else if (shown == null) {
-      commands.show("Choose an engine to see the commands.", "");
+      commands.show("Choose an engine first.", "");
     } else {
       var exact = CommandConfirmation.commands(shown.commands());
       commands.show(exact + "\n\nRuns in " + shown.registry().invocation().directory(), exact);
@@ -172,9 +174,7 @@ final class FetchStep implements WizardStep {
   @Override
   public String blocker() {
     if (journey.running()) return StartFromServer.WAIT_FOR_COMMAND;
-    return shown == null && journey.destination != null
-        ? "Choose an engine to see the command."
-        : null;
+    return shown == null && journey.destination != null ? "Choose an engine first." : null;
   }
 
   @Override

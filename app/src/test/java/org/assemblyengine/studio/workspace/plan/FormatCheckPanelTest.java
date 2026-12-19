@@ -512,12 +512,20 @@ class FormatCheckPanelTest {
         assertTrue(details.startsWith("Engine: "));
         assertTrue(details.contains(executable.toString()));
         assertInside(panel.get(), button(panel.get(), "formatCheckChooseEngine"));
+        assertEquals(
+            "Studio will check the formatting of every saved design file in "
+                + temporary.getFileName()
+                + ". No file is changed.",
+            area(panel.get(), "formatCheckEffect").getText());
         var preview = area(panel.get(), "formatCheckPreview");
         var expected =
             new Invocation(executable, temporary, List.of("--json", "fmt", "--check"))
                 .with(new Engine(executable));
         assertEquals(CommandConfirmation.commands(List.of(expected)), preview.getText());
         assertTrue(details.endsWith(expected.preview()));
+        var block = (CommandBlock) SwingUtilities.getAncestorOfClass(CommandBlock.class, preview);
+        block.foldToggle().doClick();
+        settle(panel.get());
         assertTrue(preview.getParent().getHeight() > 0);
         assertTrue(Buttons.acts(button(panel.get(), "formatCheckRun")));
         paint(panel.get(), "format-check-engine-" + theme.id());

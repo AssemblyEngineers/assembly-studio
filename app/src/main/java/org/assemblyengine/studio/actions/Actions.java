@@ -21,6 +21,10 @@ public final class Actions {
   static {
     addKeyedLocal("app.settings", "Settings…", "meta COMMA", "ctrl COMMA");
     addLocal("app.reopen-sites", "Reopen sites at startup");
+    addLocal(
+        "view.show-commands",
+        "Show exact commands in confirmations",
+        "ae command terminal copy confirm");
     addKeyedLocal(PALETTE, "Find action…", "shift meta A", "shift ctrl A", "command palette");
     addKeyedLocal("app.quit", "Quit Assembly Studio", "meta Q", null);
 

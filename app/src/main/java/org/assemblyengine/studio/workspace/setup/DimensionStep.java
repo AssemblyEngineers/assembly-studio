@@ -139,7 +139,7 @@ final class DimensionStep implements WizardStep {
     if (target == null) {
       command.show("", "");
     } else if (shown == null) {
-      command.show("Choose an engine to see the command.", "");
+      command.show("Choose an engine first.", "");
     } else {
       var invocation = shown.invocation();
       var exact = CommandConfirmation.commands(List.of(invocation));
@@ -281,7 +281,7 @@ final class DimensionStep implements WizardStep {
   @Override
   public String blocker() {
     if (journey.destination == null) return "Review the server again to continue.";
-    if (shown == null) return "Choose an engine to see the command.";
+    if (shown == null) return "Choose an engine first.";
     if (journey.running()) return StartFromServer.WAIT_FOR_COMMAND;
     if (journey.info == null) return "Run ae info to list the server’s dimensions.";
     return journey.dimension == null ? "Choose a dimension." : null;

@@ -104,6 +104,15 @@ public final class ApplyDryRunPanel extends LocalCommandPanel {
   }
 
   @Override
+  protected String effect(java.util.List<Invocation> frozen) {
+    return "Studio will ask "
+        + server.getText()
+        + " what applying plan "
+        + CommandDefaults.shortId(plan.getText())
+        + " would change. The world is not changed.";
+  }
+
+  @Override
   protected boolean asksOnly() {
     return true;
   }

@@ -69,6 +69,7 @@ public abstract class LocalCommandPanel extends DialogScaffold {
   private final List<JComponent> inputs = new ArrayList<>();
   private final int deadlineMillis;
   private final FormLayout.Form commands = FormLayout.form();
+  private final Prose effectLine = Prose.of("", "text-primary");
   private final List<CommandBlock> commandBlocks = new ArrayList<>();
   private final Prose startReason = Prose.small("", "text-secondary");
   private final JPanel inputDetails = DetailSlot.create();
@@ -381,6 +382,9 @@ public abstract class LocalCommandPanel extends DialogScaffold {
 
     confirmation = FormLayout.form();
     addFields(confirmation);
+    effectLine.setName(prefix + "Effect");
+    effectLine.setVisible(false);
+    commands.full(effectLine);
     confirmation.full(commands);
     confirmation.full(inputDetails);
     confirmation.full(summary);
@@ -680,6 +684,34 @@ public abstract class LocalCommandPanel extends DialogScaffold {
 
   protected void describeCommands(List<Invocation> frozen) {}
 
+  /// What the commands will do and to what, in one short paragraph above them: the site, server,
+  /// world area or files they act on and whether the world changes. The commands themselves stay
+  /// one click away. Read from the form's own fields, since a person decides from those.
+  ///
+  /// @param frozen the commands about to run, never empty
+  /// @return the paragraph, or null to say nothing
+  protected String effect(List<Invocation> frozen) {
+    return null;
+  }
+
+  /// The name of the site folder, for effect text.
+  protected final String siteName() {
+    var name = site.getFileName();
+    return name == null ? site.toString() : name.toString();
+  }
+
+  /// `count` and `noun`, with the noun made plural when the count is not one.
+  protected static String counted(int count, String noun) {
+    return count + " " + noun + (count == 1 ? "" : "s");
+  }
+
+  /// A digest for effect text: the form shows picker labels, and a bare hash is cut to the length a
+  /// person can still tell apart.
+  protected static String shortSelector(String value) {
+    var bare = value.startsWith("sha256:") ? value.substring("sha256:".length()) : value;
+    return bare.length() > 12 ? bare.substring(0, 12) : bare;
+  }
+
   protected final void selectionChanged() {
     if (closed || active != null || preparing || engines == null || failureShown != null) return;
     displayed = null;
@@ -724,6 +756,10 @@ public abstract class LocalCommandPanel extends DialogScaffold {
 
   private void showCommands(List<Invocation> frozen) {
     describeCommands(frozen);
+    var effect = frozen.isEmpty() ? null : effect(frozen);
+    effectLine.setText(effect == null ? "" : effect);
+    effectLine.getAccessibleContext().setAccessibleName(effect);
+    effectLine.setVisible(effect != null);
     String engineLine = frozen.isEmpty() ? null : engines.describe();
     for (int index = 0; index < frozen.size(); index++) {
       var invocation = frozen.get(index);

@@ -41,6 +41,7 @@ final class ReviewDryRun {
   private final Predicate<Reviewed> stillShown;
   private final JButton button = Buttons.secondary("Apply dry run");
   private final CommandBlock command = new CommandBlock("mutationDryRunCommand");
+  private final Prose effect = Prose.small("", "text-secondary");
   private final Prose result = Prose.small("", "text-secondary");
   private final JPanel details = new StudioPanel(new BorderLayout());
   private final Progress progress = Progress.strip("Apply dry run");
@@ -55,6 +56,7 @@ final class ReviewDryRun {
     this.changed = Objects.requireNonNull(changed);
     this.stillShown = Objects.requireNonNull(stillShown);
     command.withDetails("Full arguments and environment");
+    effect.setName("mutationDryRunEffect");
     button.setName("mutationDryRun");
     button.putClientProperty("studio.actionId", "server.apply-dry-run");
     result.setName("mutationDryResult");
@@ -64,6 +66,11 @@ final class ReviewDryRun {
 
   JButton button() {
     return button;
+  }
+
+  /// The line that says what the optional dry run does, above its command.
+  Prose effect() {
+    return effect;
   }
 
   CommandBlock command() {
@@ -148,6 +155,10 @@ final class ReviewDryRun {
   /// Shows the dry run's command beside a frozen Apply review.
   void show(MutationReview frozen) {
     var invocation = frozen.dryRunInvocation();
+    effect.setText(
+        "Optional: Apply dry run asks "
+            + frozen.server().name()
+            + " what this Apply would change, without changing the world.");
     command.review("Dry run (optional)", 1, 2);
     command.show(CommandConfirmation.commands(List.of(invocation)));
     command.setDetails(invocation.preview());
@@ -164,6 +175,7 @@ final class ReviewDryRun {
   /// @param refusal why a dry run cannot start now, or null
   void update(boolean visible, Refusal refusal) {
     command.setVisible(visible);
+    effect.setVisible(visible);
     button.setVisible(visible);
     button.setEnabled(refusal == null);
     button.setToolTipText(refusal == null ? null : refusal.reason());

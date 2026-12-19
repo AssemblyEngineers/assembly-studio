@@ -385,6 +385,8 @@ class ApplyDryRunPanelTest {
         for (String name : List.of("Configuration", "Server", "Plan")) {
           assertInside(panel.get(), field(panel.get(), name));
         }
+        assertTrue(area(panel.get(), "Effect").getText().startsWith("Studio will ask "));
+        assertTrue(area(panel.get(), "Effect").getText().endsWith("The world is not changed."));
         assertInside(
             panel.get(),
             SwingUtilities.getAncestorOfClass(CommandBlock.class, area(panel.get(), "Preview")));

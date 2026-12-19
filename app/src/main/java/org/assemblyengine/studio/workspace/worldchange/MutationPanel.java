@@ -123,7 +123,7 @@ public final class MutationPanel extends DialogScaffold {
   private final ReviewInputCheck inputCheck = new ReviewInputCheck(this::finishCheck);
   private final ServerInputs serverInputs;
   private final JCheckBox acknowledge = new JCheckBox();
-  private final JButton review = Buttons.primary("Review command"),
+  private final JButton review = Buttons.primary("Review change"),
       edit = Buttons.secondary("Edit inputs"),
       submit = Buttons.primary("Run Apply"),
       cancel = Buttons.secondary("Cancel");
@@ -294,6 +294,7 @@ public final class MutationPanel extends DialogScaffold {
             .full(output)
             .full(progress)
             .full(receiptButton)
+            .full(dryRun.effect())
             .full(dryRun.command())
             .full(dryRun.result())
             .full(dryRun.details())
@@ -668,8 +669,8 @@ public final class MutationPanel extends DialogScaffold {
       case CONFIRM -> FrozenReviewFacts.heading(lifetime.current().command());
       case INPUTS ->
           mode == MutationReview.Mode.APPLY
-              ? "Choose the plan and the server, then review the command."
-              : "Choose the receipt and the server, then review the command.";
+              ? "Choose the plan and the server, then review the change."
+              : "Choose the receipt and the server, then review the change.";
       case HISTORY -> history.title(shown);
     };
   }
@@ -992,8 +993,10 @@ public final class MutationPanel extends DialogScaffold {
     commandBlock.show(CommandConfirmation.commands(List.of(frozen.invocation())));
     if (apply) dryRun.show(frozen);
     acknowledge.setText(
-        "<html>I have reviewed the command and understand it changes the world."
-            + (!frozen.server().sandbox() ? "<br>Studio cannot roll it back." : "")
+        "<html>I understand this changes the world on "
+            + frozen.server().name()
+            + "."
+            + (!frozen.server().sandbox() ? "<br>Studio can’t roll it back." : "")
             + "</html>");
   }
 
@@ -1168,7 +1171,7 @@ public final class MutationPanel extends DialogScaffold {
 
   private void previewInputs() {
     if (engines.current().isEmpty() || !inputs.filled()) {
-      commandBlock.show("Choose the server and plan or receipt to see the command.", "");
+      commandBlock.show("Choose the server and the plan or receipt.", "");
       commandBlock.setDetails("");
       return;
     }

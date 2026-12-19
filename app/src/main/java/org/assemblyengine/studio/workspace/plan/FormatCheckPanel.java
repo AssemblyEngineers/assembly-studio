@@ -60,6 +60,13 @@ public final class FormatCheckPanel extends LocalCommandPanel {
   }
 
   @Override
+  protected String effect(java.util.List<Invocation> frozen) {
+    return "Studio will check the formatting of every saved design file in "
+        + siteName()
+        + ". No file is changed.";
+  }
+
+  @Override
   protected Invocation invocation() {
     return FormatCheck.invocation(executablePath(), site());
   }

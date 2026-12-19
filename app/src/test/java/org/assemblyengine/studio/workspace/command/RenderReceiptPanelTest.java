@@ -135,6 +135,11 @@ class RenderReceiptPanelTest {
       assertEquals(
           CommandConfirmation.commands(List.of(expected)),
           ((JTextArea) find(p, "receiptNotePreview")).getText());
+      assertEquals(
+          "Studio will record that inspector inspected 1 render of plan "
+              + CommandDefaults.shortId(plan)
+              + ". The record is saved in this site. No server is contacted.",
+          ((JTextArea) find(p, "receiptNoteEffect")).getText());
       var details = ((JTextArea) find(p, "receiptNoteArguments")).getText();
       assertTrue(details.startsWith("Engine: "));
       assertTrue(details.endsWith(expected.preview()));

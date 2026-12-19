@@ -263,6 +263,19 @@ public final class ReceiptNotePanel extends LocalCommandPanel {
   }
 
   @Override
+  protected String effect(List<Invocation> frozen) {
+    var review = displayedReview;
+    if (review == null) return null;
+    return "Studio will record that "
+        + review.name()
+        + " inspected "
+        + counted(review.renders().size(), "render")
+        + " of plan "
+        + CommandDefaults.shortId(review.plan().id())
+        + ". The record is saved in this site. No server is contacted.";
+  }
+
+  @Override
   protected Invocation invocation() {
     var review = currentReview();
     var invocation =

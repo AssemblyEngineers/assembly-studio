@@ -132,6 +132,22 @@ public final class PlanGenerationPanel extends LocalCommandPanel {
   }
 
   @Override
+  protected String effect(List<Invocation> frozen) {
+    var text =
+        "Studio will create a plan of the saved design in "
+            + siteName()
+            + ", using world snapshot "
+            + shortSelector(snapshot.getText())
+            + " and block list "
+            + shortSelector(registry.getText())
+            + ". The plan is saved in this site. No server is contacted and the world is not"
+            + " changed.";
+    return stage.getText().isBlank()
+        ? text
+        : text + " The plan is split into stages of at most " + stage.getText() + " cells.";
+  }
+
+  @Override
   protected void applyDefaults(CommandDefaults defaults) {
     pick(snapshot, defaults.snapshots());
     pick(registry, defaults.registries());

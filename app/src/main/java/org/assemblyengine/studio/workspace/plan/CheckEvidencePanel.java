@@ -93,6 +93,15 @@ final class CheckEvidencePanel extends LocalCommandPanel {
   }
 
   @Override
+  protected String effect(List<Invocation> frozen) {
+    return "Studio will compare receipt "
+        + CommandDefaults.shortId(receipt.getText())
+        + " with world snapshot "
+        + shortSelector(snapshot.getText())
+        + ". It reads saved files only and does not contact a server.";
+  }
+
+  @Override
   protected Invocation invocation() {
     if (receipt.getText().isBlank())
       throw new IllegalArgumentException("Choose a receipt to check.");

@@ -890,6 +890,12 @@ class MutationPanelTest {
       Thread.sleep(10);
     }
     screenshots(panel[0], "review");
+    // The same review with both commands open, so the expanded state stays covered.
+    var toggles = List.of("mutationDryRunCommandToggle", "mutationToggle");
+    SwingUtilities.invokeAndWait(() -> toggles.forEach(name -> unfold(panel[0], name)));
+    screenshots(panel[0], "review-command-open");
+    SwingUtilities.invokeAndWait(() ->
+        toggles.forEach(name -> ((javax.swing.JToggleButton) named(panel[0], name)).doClick()));
     SwingUtilities.invokeAndWait(() -> {
       assertFrozenReviewLayout(panel[0], exe, focusRequests);
       assertFalse(((JButton) named(panel[0], "mutationSubmit")).isEnabled());
@@ -924,6 +930,14 @@ class MutationPanelTest {
     assertNotNull(dimension);
     assertEquals("minecraft:overworld", ((JTextArea) dimension.getLabelFor()).getText());
     assertTrue(dimension.isVisible() && dimension.getWidth() > 0);
+    // ASS-113: the review says what happens before it shows a command, and the command waits.
+    var effect = (JTextComponent) named(panel, "mutationEffect");
+    assertTrue(effect.getText().startsWith("Studio will send plan "), effect.getText());
+    var commandArea = named(panel, "mutationPreview");
+    assertFalse(commandArea.getParent().getParent().isVisible(), "the command starts folded");
+    assertEquals(
+        "Show command 2 of 2", ((AbstractButton) named(panel, "mutationToggle")).getText());
+    unfold(panel, "mutationToggle");
     ((JButton) named(panel, "mutationFullCommand")).doClick();
     disclosure.doClick();
     var preview = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, details);
@@ -1272,6 +1286,12 @@ class MutationPanelTest {
     return panel[0];
   }
 
+  /// Commands start folded, so a check of the command text opens its block first.
+  private void unfold(Container panel, String toggle) {
+    var button = (javax.swing.JToggleButton) named(panel, toggle);
+    if (!button.isSelected()) button.doClick();
+  }
+
   private void assertReopenedResult(MutationPanel panel, MutationRuns.Run first) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       assertSame(first, ((JComboBox<?>) named(panel, "mutationHistory")).getSelectedItem());
@@ -1286,6 +1306,7 @@ class MutationPanelTest {
       assertFalse(text.contains("private credential"));
       assertTrue(details.getLineWrap());
       assertEquals(0, details.getCaretPosition());
+      unfold(panel, "mutationToggle");
       ((JButton) named(panel, "mutationFullCommand")).doClick();
       ((AbstractButton) named(panel, "mutationDetails")).doClick();
       ((AbstractButton) named(panel, "mutationEarlierRuns")).doClick();
@@ -2212,6 +2233,8 @@ class MutationPanelTest {
               CommandConfirmation.commands(List.of(captured.dryRunInvocation())),
               CommandConfirmation.commands(List.of(captured.invocation()))),
           copied);
+      unfold(p, "mutationDryRunCommandToggle");
+      unfold(p, "mutationToggle");
       assertTrue(named(p, "mutationDryRunCommandFullCommand").isVisible());
       assertTrue(named(p, "mutationFullCommand").isVisible());
       var button = (JButton) named(p, "mutationDryRun");
@@ -2300,6 +2323,7 @@ class MutationPanelTest {
                 MutationReview::capture);
         setReviewInputs(panel, Path.of("/config"));
         assertFalse(((AbstractButton) named(panel, "mutationDetails")).isSelected());
+        unfold(panel, "mutationToggle");
         ((JButton) named(panel, "mutationFullCommand")).doClick();
         ((AbstractButton) named(panel, "mutationDetails")).doClick();
         image[0] = paint(panel);

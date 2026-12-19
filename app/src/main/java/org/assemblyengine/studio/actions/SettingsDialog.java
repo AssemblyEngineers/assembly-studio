@@ -146,7 +146,10 @@ public final class SettingsDialog {
       group.add(button);
     }
     int width = panel.pageWidth();
-    var general = FormLayout.form().field("Startup", panel.reopenSites);
+    var general =
+        FormLayout.form()
+            .field("Startup", panel.reopenSites)
+            .field("Confirmations", panel.showCommands);
     general.setWidthHint(width);
     var appearance =
         FormLayout.form()
@@ -242,6 +245,7 @@ public final class SettingsDialog {
     }
 
     private final JCheckBox reopenSites = new JCheckBox(Actions.get("app.reopen-sites").name());
+    private final JCheckBox showCommands = new JCheckBox(Actions.get("view.show-commands").name());
     private final Setting shortcuts = setting("help.keymap", "View keyboard shortcuts");
     private final Setting agent = setting("agent.configure", "Set up agent…");
     private final CardLayout cards = new CardLayout();
@@ -260,6 +264,10 @@ public final class SettingsDialog {
       reopenSites.setName("reopenSitesAtStartup");
       reopenSites.putClientProperty("studio.actionId", "app.reopen-sites");
       reopenSites.addActionListener(event -> run("app.reopen-sites"));
+      showCommands.setOpaque(false);
+      showCommands.setName("showCommandsInConfirmations");
+      showCommands.putClientProperty("studio.actionId", "view.show-commands");
+      showCommands.addActionListener(event -> run("view.show-commands"));
       pages.setOpaque(false);
       list.setName("settingsPages");
       list.getAccessibleContext().setAccessibleName("Settings pages");
@@ -352,7 +360,9 @@ public final class SettingsDialog {
         option.setSelected(context.isActionSelected(option.getName()));
         setAvailability(context, option.getName(), option);
       }
+      showCommands.setSelected(context.isActionSelected("view.show-commands"));
       setAvailability(context, "app.reopen-sites", reopenSites);
+      setAvailability(context, "view.show-commands", showCommands);
       for (var button : themeButtons) setAvailability(context, button.getName(), button);
       shortcuts.refresh(
           context, StudioAction.MAC ? "macOS shortcuts" : "Shortcuts for this system");
