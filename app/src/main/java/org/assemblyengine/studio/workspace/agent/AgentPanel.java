@@ -1318,6 +1318,11 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     FocusReturn.request(composer);
   }
 
+  /// What gets the keys when a request arrives while `focus` has them, or null when none does.
+  Component permissionArrival(Component focus) {
+    return permissionCards.arrival(focus);
+  }
+
   public void focusPermission() {
     permissionCards.focus();
   }
