@@ -303,12 +303,24 @@ final class GlScene {
         // lowest layer is the one exception: the old cutaway kept it, as a ceiling seen from below.
         // Quads wind counterclockwise from outside, so the side the fragment is seen from says which
         // way the face points: toward the eye for a front face and away from it for a back face.
-        vec3 facing = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
-        if (!gl_FrontFacing) facing = -facing;
-        vec3 owner = vWorld - 0.01 * facing;
-        bool underside = facing.y < -0.5 && abs(vWorld.y - uCutLow.y) < 0.001;
-        if (all(greaterThanEqual(owner, uCutLow)) && all(lessThan(owner, uCutHigh)) && !underside)
-          discard;
+        // A fragment whose world position does not vary across the quad (an annotation pin puts one
+        // anchor on all four corners) or varies along one line has no face to take a side from.
+        // It is cut by where it is, strictly inside the region, as the cutaway always cut it.
+        // Keep this in step with CutRegion.hidesSurface, which picking uses.
+        vec3 across = dFdx(vWorld);
+        vec3 down = dFdy(vWorld);
+        vec3 normal = cross(across, down);
+        float area = length(across) * length(down);
+        if (area < 1e-20 || length(normal) < 1e-3 * area) {
+          if (all(greaterThan(vWorld, uCutLow)) && all(lessThan(vWorld, uCutHigh))) discard;
+        } else {
+          vec3 facing = normalize(normal);
+          if (!gl_FrontFacing) facing = -facing;
+          vec3 owner = vWorld - 0.01 * facing;
+          bool underside = facing.y < -0.5 && abs(vWorld.y - uCutLow.y) < 0.001;
+          if (all(greaterThanEqual(owner, uCutLow)) && all(lessThan(owner, uCutHigh)) && !underside)
+            discard;
+        }
         float see = 1.0;
         if (uSeePass != 0) {
           float d = distance(vWorld, uSee.xyz);

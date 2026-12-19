@@ -181,9 +181,30 @@ public record CutRegion(int minX, int maxX, int minY, int maxY, int minZ, int ma
   }
 
   /// Whether any cell of a column of the world, given by its inclusive corner cells in x and z,
-  /// lies over the region, whatever the height.
-  public boolean overlapsColumns(long x0, long z0, long x1, long z1) {
-    return x1 >= minX && x0 <= maxX && z1 >= minZ && z0 <= maxZ;
+  /// lies over the region or against its edge, whatever the height. The cells against the edge are
+  /// outside the region and stay drawn, and the cut leaves their walls facing it exposed.
+  public boolean reachesColumns(long x0, long z0, long x1, long z1) {
+    return x1 >= (long) minX - 1
+        && x0 <= (long) maxX + 1
+        && z1 >= (long) minZ - 1
+        && z0 <= (long) maxZ + 1;
+  }
+
+  /// The rectangles of cells in the layer at `y` that are outside the region, from the inclusive
+  /// rectangle `x0` to `x1` by `z0` to `z1`, each as `{x0, x1, z0, z1}`. A layer the region does
+  /// not reach is the whole rectangle, and one it covers is none.
+  public java.util.List<long[]> outsideCells(long x0, long x1, long y, long z0, long z1) {
+    var whole = new long[] {x0, x1, z0, z1};
+    if (y < minY || y > maxY || x1 < minX || x0 > maxX || z1 < minZ || z0 > maxZ)
+      return java.util.List.of(whole);
+    var pieces = new java.util.ArrayList<long[]>(4);
+    if (z0 < minZ) pieces.add(new long[] {x0, x1, z0, (long) minZ - 1});
+    if (z1 > maxZ) pieces.add(new long[] {x0, x1, (long) maxZ + 1, z1});
+    long zLow = Math.max(z0, minZ);
+    long zHigh = Math.min(z1, maxZ);
+    if (x0 < minX) pieces.add(new long[] {x0, (long) minX - 1, zLow, zHigh});
+    if (x1 > maxX) pieces.add(new long[] {(long) maxX + 1, x1, zLow, zHigh});
+    return pieces;
   }
 
   /// Whether a flat shape in the horizontal plane at height `level` is hidden: the plane is inside

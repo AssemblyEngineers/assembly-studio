@@ -120,6 +120,20 @@ class ReviewLayerTest {
   }
 
   @Test
+  void aBoxHalfInsideARegionIsPickedOnlyThroughItsVisibleHalf() throws Exception {
+    try (var layer = new ReviewLayer(() -> {})) {
+      layer.showChanges(List.of(box("deck", 0, ReviewLayer.Kind.ADDED, 0, 5, 0, 2, 1)));
+      built(layer, true);
+      // The region takes the cell at x 0 of the two the deck holds.
+      var cut = CutRegion.over(0, 0, 5, 0, 0);
+
+      assertEquals(Optional.empty(), layer.pick(down(0.5, 0.5), cut), "through the hidden cell");
+      assertEquals(
+          Optional.of("deck"), layer.pick(down(1.5, 0.5), cut).map(ReviewLayer.Box::element));
+    }
+  }
+
+  @Test
   void aHiddenLayerDrawsAndPicksNothingAndAClearedOneIsEmpty() throws Exception {
     try (var layer = new ReviewLayer(() -> {})) {
       layer.showChanges(List.of(box("deck", 0, ReviewLayer.Kind.ADDED, 0, 5, 0, 2, 1)));

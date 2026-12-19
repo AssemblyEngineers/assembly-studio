@@ -150,24 +150,31 @@ public final class ReviewLayer implements AutoCloseable {
     int seen = 0;
     for (Box box : pickableBoxes()) {
       if (seen++ >= MAX_RUNS) break;
-      if (cut != null
-          && cut.hidesBox(
-              box.x(),
-              box.y(),
-              box.z(),
-              box.x() + box.length() - 1L,
-              box.y(),
-              box.z() + box.depth() - 1L)) continue;
-      low[0] = box.x();
-      low[1] = box.y();
-      low[2] = box.z();
-      high[0] = box.x() + box.length();
-      high[1] = box.y() + 1;
-      high[2] = box.z() + box.depth();
-      var crossing = ray.crossing(low, high);
-      if (crossing != null && crossing[0] < best) {
-        best = crossing[0];
-        found = box;
+      // A region can take part of a box, so only the cells outside it can be pointed at.
+      var visible =
+          cut == null
+              ? List.of(
+                  new long[] {
+                    box.x(), box.x() + box.length() - 1L, box.z(), box.z() + box.depth() - 1L
+                  })
+              : cut.outsideCells(
+                  box.x(),
+                  box.x() + box.length() - 1L,
+                  box.y(),
+                  box.z(),
+                  box.z() + box.depth() - 1L);
+      for (var piece : visible) {
+        low[0] = piece[0];
+        low[1] = box.y();
+        low[2] = piece[2];
+        high[0] = piece[1] + 1;
+        high[1] = box.y() + 1;
+        high[2] = piece[3] + 1;
+        var crossing = ray.crossing(low, high);
+        if (crossing != null && crossing[0] < best) {
+          best = crossing[0];
+          found = box;
+        }
       }
     }
     return Optional.ofNullable(found);

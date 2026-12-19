@@ -139,10 +139,11 @@ public final class WorldCellPick {
       double px = origin[0] + t * direction[0];
       double py = origin[1] + t * direction[1];
       double pz = origin[2] + t * direction[2];
-      // The face the ray meets looks back at it, which is the outward side the renderer owns it by.
-      double toward = facing > 0 ? -1 : 1;
+      // The renderer owns a face by the cell behind its wound side, whichever side the eye is on,
+      // so
+      // the wound normal decides here too. A face seen from behind still belongs to its own cell.
       if (py > ceiling
-          || (cut != null && cut.hidesSurface(px, py, pz, toward * nx, toward * ny, toward * nz))
+          || (cut != null && cut.hidesSurface(px, py, pz, nx, ny, nz))
           || !contains(px, py, pz, nx, ny, nz)) return;
 
       best = t;
