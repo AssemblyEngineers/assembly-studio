@@ -225,7 +225,7 @@ class WorkspaceAvailabilityTest {
           tools.raise-box-top tools.lower-box-top tools.raise-box-bottom tools.lower-box-bottom
           annotations.copy annotations.edit annotations.relink annotations.remove annotations.mark-done annotations.reopen
           server.apply server.rollback
-          agent.start agent.configure agent.stop agent.send agent.cancel agent.allow agent.allow-always agent.reject agent.previous-message agent.next-message
+          agent.start agent.configure agent.stop agent.choose-model agent.choose-thinking agent.choose-mode agent.send agent.cancel agent.allow agent.allow-always agent.reject agent.previous-message agent.next-message
           agent.retry-review-send agent.dismiss-review-send
           agent.attach-annotation agent.remove-annotation checkpoint.save proposal.accept-file proposal.reject-file proposal.open-conflicting-file
           job.preview-result proposal.review proposal.review-files proposal.refresh proposal.accept proposal.send-back proposal.reject proposal.undo-accept
@@ -319,7 +319,7 @@ class WorkspaceAvailabilityTest {
           plan.again plan.staging plan.render plan.note
           server.fetch-world server.apply-dry-run server.apply server.rollback server.check operation.verify view.reveal-selection view.restore-reveal server.recovery
           servers.add-server servers.edit-server servers.add-site
-          agent.start agent.configure agent.stop agent.send agent.cancel agent.allow agent.allow-always agent.reject agent.previous-message agent.next-message
+          agent.start agent.configure agent.stop agent.choose-model agent.choose-thinking agent.choose-mode agent.send agent.cancel agent.allow agent.allow-always agent.reject agent.previous-message agent.next-message
           agent.retry-review-send agent.dismiss-review-send
           agent.attach-annotation agent.remove-annotation checkpoint.save proposal.accept-file proposal.reject-file proposal.open-conflicting-file
           job.preview-result proposal.review proposal.review-files proposal.refresh proposal.accept proposal.send-back proposal.reject proposal.undo-accept

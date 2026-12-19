@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace.agent;
 
+import com.formdev.flatlaf.util.UIScale;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Component;
@@ -8,6 +9,8 @@ import java.awt.GridBagConstraints;
 import java.awt.Insets;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -37,6 +40,7 @@ import org.assemblyengine.studio.agent.AgentDiscovery;
 import org.assemblyengine.studio.agent.AgentLimits;
 import org.assemblyengine.studio.agent.AgentPolicy;
 import org.assemblyengine.studio.agent.AgentProtocol;
+import org.assemblyengine.studio.agent.AgentProtocol.ConfigUpdate;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionDecision;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionRequest;
 import org.assemblyengine.studio.agent.AgentProtocol.Session;
@@ -199,6 +203,9 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   private final JTextArea composer;
   // What the builder allowed for good in this session, which the gate honors.
   private final AgentGrants grants = new AgentGrants();
+  private final AgentOptions agentOptions =
+      new AgentOptions(this::preferences, this::optionsChanged, this::optionProblem);
+  private final AgentOptionChips optionChips = new AgentOptionChips(agentOptions);
   private final AgentPermissionCards permissionCards;
   private final Map<String, JButton> buttons = new LinkedHashMap<>();
   private AgentDiscovery.Found found;
@@ -359,10 +366,21 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     sendOrStopCards.setOpaque(false);
     sendOrStopCards.add(send, "send");
     sendOrStopCards.add(cancel, "stop");
-    messageActions = new StudioPanel(new BorderLayout(gap, 0));
-    messageActions.setOpaque(false);
-    messageActions.add(attach, BorderLayout.WEST);
-    messageActions.add(sendOrStopCards, BorderLayout.EAST);
+    var sendRow = new StudioPanel(new BorderLayout(gap, 0));
+    sendRow.setOpaque(false);
+    sendRow.add(attach, BorderLayout.WEST);
+    sendRow.add(sendOrStopCards, BorderLayout.EAST);
+    // The model controls sit above Attach and Send: beside them, a pane of the usual width would
+    // cut every chip short. The fold below keeps the row to one line in a narrow pane.
+    messageActions = Ui.stack(StudioTheme.px("space-4"), optionChips, sendRow);
+    // The chips fold to one button in a narrow pane, which only the pane's own width says.
+    addComponentListener(
+        new ComponentAdapter() {
+          @Override
+          public void componentResized(ComponentEvent event) {
+            optionChips.paneWidth(UIScale.unscale(getWidth()));
+          }
+        });
     turnNote.setName("agentTurnNote");
     // The composer is anchored to the foot of the pane. What appears above it takes room from the
     // conversation, so the controls the builder is about to press do not move.
@@ -809,6 +827,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
           };
       case "agent.previous-message" -> thread.messageMoveReason(-1);
       case "agent.next-message" -> thread.messageMoveReason(1);
+      case "agent.choose-model", "agent.choose-thinking", "agent.choose-mode" ->
+          agentOptions.unavailableReason(optionCategory(id));
       case "agent.allow" -> permissionCards.unavailableReason(Choice.ALLOW);
       case "agent.allow-always" -> permissionCards.unavailableReason(Choice.ALWAYS);
       case "agent.reject" -> permissionCards.unavailableReason(Choice.REJECT);
@@ -843,11 +863,35 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       case "agent.check-receipts" -> turns.retryReceipts();
       case "agent.previous-message" -> thread.moveMessage(-1);
       case "agent.next-message" -> thread.moveMessage(1);
+      case "agent.choose-model", "agent.choose-thinking", "agent.choose-mode" ->
+          optionChips.open(agentOptions.first(optionCategory(id)).orElseThrow().id());
       case "agent.allow" -> permissionCards.decide(Choice.ALLOW);
       case "agent.allow-always" -> permissionCards.decide(Choice.ALWAYS);
       case "agent.reject" -> permissionCards.decide(Choice.REJECT);
       default -> {}
     }
+  }
+
+  /// The category of the option an action chooses.
+  private static String optionCategory(String id) {
+    return switch (id) {
+      case "agent.choose-model" -> "model";
+      case "agent.choose-thinking" -> "thought_level";
+      default -> "mode";
+    };
+  }
+
+  private StudioPreferences preferences() {
+    return preferences;
+  }
+
+  private void optionsChanged() {
+    optionChips.refresh();
+    changed.run();
+  }
+
+  private void optionProblem(String line) {
+    optionChips.problem(line);
   }
 
   private void open() {
@@ -926,6 +970,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       unsubscribe = () -> {};
       starting = false;
       grants.clear();
+      agentOptions.close();
       var unsent = turns.disconnect();
       render(() -> showAgentExit(exit, unsent));
       refresh();
@@ -965,6 +1010,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       grants.clear();
       turns.connect(
           epoch, opened, created, sessionPolicy.secrets(), sessionPolicy.instructionsBlock());
+      agentOptions.open(opened, created, found == null ? "the agent" : found.name());
       sessionEngine = sessionPolicy.engine();
       engineNoted = false;
       if (sessionPolicy.engineShut()) {
@@ -1304,6 +1350,10 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     // What a closed session, or one Studio never opened, still sends has no place here.
     var session = turns.session();
     if (!demo && (session == null || !session.id().equals(update.sessionId()))) return;
+    if (update instanceof ConfigUpdate config) {
+      agentOptions.replace(config.options());
+      return;
+    }
     if (update instanceof TextUpdate text) updateText(text);
     else if (update instanceof ToolUpdate tool) updateTool(tool);
     else return;
@@ -1455,6 +1505,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     discoveryGeneration++;
     discovering = false;
     grants.clear();
+    agentOptions.close();
     var stopped = client;
     client = null;
     starting = false;
