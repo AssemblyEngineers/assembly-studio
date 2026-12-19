@@ -30,6 +30,9 @@ public final class ViewControls {
   /// The views the 3D camera's controls work in. Review's Before and After share the mapping.
   public static final String SCENE = "3D and Review";
 
+  /// The 3D view while its camera walks, with the eye fixed and the view turning about it.
+  public static final String WALKING = "3D, walking";
+
   /// The views that look straight down or north through one cut.
   public static final String SLICE = "Top and Side";
 
@@ -59,6 +62,17 @@ public final class ViewControls {
     if (mac) rows.add(new Control(SCENE, "Pinch", Effect.ZOOM, "Zooms"));
     // Review compares two drawings and selects nothing, so a click is the 3D view's alone.
     rows.add(new Control("3D", "Click", Effect.SELECT, "Selects the element of a cell"));
+    // The same handler runs while walking. Navigation reads its pan and orbit as looks and its
+    // zoom as a step along the view, which `ViewNavigationTest` holds.
+    rows.add(new Control(WALKING, "Drag", Effect.PAN, "Looks around from the eye"));
+    rows.add(
+        new Control(
+            WALKING,
+            "Right-drag or " + option + "-drag",
+            Effect.ORBIT,
+            "Looks around from the eye"));
+    rows.add(new Control(WALKING, "Scroll", Effect.ZOOM, "Moves forward or back"));
+    rows.add(new Control(WALKING, "Click", Effect.SELECT, "Selects the element of a cell"));
     rows.add(new Control(SLICE, "Drag", Effect.PAN, "Pans the drawing"));
     rows.add(new Control(SLICE, "Scroll", Effect.PAN, "Pans up or down"));
     rows.add(new Control(SLICE, "Shift-scroll", Effect.PAN_SIDEWAYS, "Pans left or right"));
@@ -73,6 +87,11 @@ public final class ViewControls {
   /// builder needs, of which only the first is found by trying.
   public static String sceneHint() {
     return sceneHint(StudioAction.MAC);
+  }
+
+  /// The line the 3D view shows while the camera walks.
+  public static String walkHint() {
+    return "Drag to look. Scroll to move. Escape to stop walking.";
   }
 
   /// The hint with a Mac's or another system's key names.

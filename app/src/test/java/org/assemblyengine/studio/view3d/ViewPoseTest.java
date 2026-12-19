@@ -41,6 +41,22 @@ class ViewPoseTest {
   }
 
   @Test
+  void walkingKeepsTheOrbitCameraAndLeavingGivesItBack() {
+    var pose = new ViewPose(HOME);
+    assertEquals(NavigationStyle.ORBIT, pose.style());
+    assertEquals(null, pose.leaveWalk());
+    pose.beginWalk();
+    pose.place(Camera.walking(1, 70, 1, 0, 0));
+    pose.beginWalk();
+    assertTrue(pose.walking());
+    assertEquals(NavigationStyle.WALK, pose.style());
+    assertEquals(1, pose.walkingEye()[0], 1e-9);
+    assertEquals(HOME, pose.leaveWalk());
+    assertFalse(pose.walking());
+    assertEquals(null, pose.walkingEye());
+  }
+
+  @Test
   void seeThroughReportsChanges() {
     var pose = new ViewPose(HOME);
     assertTrue(pose.seeThrough(true));

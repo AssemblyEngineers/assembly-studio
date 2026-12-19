@@ -19,7 +19,17 @@ final class ViewPose {
   private static final double GO_TO_MIN_DISTANCE = 24;
   private static final double GO_TO_MIN_PITCH = Math.toRadians(30);
 
+  // A walking builder moves a block for each notch of scroll.
+  private static final double WALK_BLOCKS_PER_NOTCH = 1;
+  private static final double SCROLL_NOTCH_BASE = 1.1;
+
+  // A drag of this many pixels looks by one radian, as it orbits by one.
+  private static final double LOOK_PIXELS_PER_RADIAN = 200;
+
   private Camera camera;
+  private NavigationStyle style = NavigationStyle.ORBIT;
+  // The orbit camera from before walking began, which leaving walk restores.
+  private Camera orbitBeforeWalk;
   private int cutLevel = RenderThread.NO_CUT;
   private boolean seeThrough;
   private String lastGoToCoordinates = "";
@@ -35,6 +45,40 @@ final class ViewPose {
 
   void place(Camera next) {
     camera = next;
+  }
+
+  /// The navigation style in force. This is where it is read, and [#beginWalk] and [#leaveWalk] are
+  /// where it is set.
+  NavigationStyle style() {
+    return style;
+  }
+
+  boolean walking() {
+    return style == NavigationStyle.WALK;
+  }
+
+  /// The walking camera's eye, or null while the camera orbits. A reader that streams terrain near
+  /// the eye asks this and [#walking] together.
+  double[] walkingEye() {
+    return walking() ? camera.eye() : null;
+  }
+
+  /// Switches to walking and remembers the camera to return to. Already walking, it keeps the orbit
+  /// camera it has, so walking from one place to another still returns to the first view.
+  void beginWalk() {
+    if (walking()) return;
+    orbitBeforeWalk = camera;
+    style = NavigationStyle.WALK;
+  }
+
+  /// Switches back to orbiting and returns the orbit camera to restore, or null when not walking.
+  /// It does not place that camera: the caller does, so the move is announced like any other.
+  Camera leaveWalk() {
+    if (!walking()) return null;
+    var back = orbitBeforeWalk;
+    orbitBeforeWalk = null;
+    style = NavigationStyle.ORBIT;
+    return back;
   }
 
   /// The highest block level drawn, or [RenderThread#NO_CUT].
@@ -86,7 +130,17 @@ final class ViewPose {
   }
 
   Camera orbitedBySteps(double yaw, double pitch) {
-    return camera.orbit(yaw * ORBIT_STEP, pitch * ORBIT_STEP);
+    return turned(yaw * ORBIT_STEP, pitch * ORBIT_STEP);
+  }
+
+  /// Turns by angles: around the target while orbiting, about the eye while walking.
+  Camera turned(double yaw, double pitch) {
+    return walking() ? camera.look(yaw, pitch) : camera.orbit(yaw, pitch);
+  }
+
+  /// A pointer drag in pixels as a look about the eye, at the same rate a drag orbits.
+  Camera lookedByPixels(double dx, double dy) {
+    return camera.look(dx / LOOK_PIXELS_PER_RADIAN, dy / LOOK_PIXELS_PER_RADIAN);
   }
 
   Camera pannedBySteps(double right, double up) {
@@ -95,17 +149,28 @@ final class ViewPose {
 
   /// The world follows the pointer, so the target slides the other way on x.
   Camera pannedByPixels(double dx, double dy, double viewHeight) {
+    // The drag that pans while orbiting looks while walking.
+    if (walking()) return lookedByPixels(dx, dy);
     double height = Math.max(1, viewHeight);
     return camera.pan(-dx / height, dy / height);
   }
 
   Camera zoomed(double factor) {
-    return camera.zoom(factor);
+    return walking() ? walkedBy(factor) : camera.zoom(factor);
+  }
+
+  /// Moves along the view for a zoom factor: forward above 1 and back below, a block for a scroll
+  /// notch, which is a factor of [#SCROLL_NOTCH_BASE]. The eye goes where it points, without
+  /// stopping short of anything, since walking has no collision.
+  Camera walkedBy(double factor) {
+    double notches = Math.log(factor) / Math.log(SCROLL_NOTCH_BASE);
+    return camera.fly(notches * WALK_BLOCKS_PER_NOTCH, 0, 0);
   }
 
   /// Zooms toward the spot at pixel (`x`, `y`) of a view `width` by `height`, at `depth` from the
   /// camera, or at the target's depth for NaN.
   Camera zoomedToward(double factor, int x, int y, int width, int height, double depth) {
+    if (walking()) return walkedBy(factor);
     double ndcX = 2 * (x + 0.5) / width - 1;
     double ndcY = 1 - 2 * (y + 0.5) / height;
     return camera.zoomToward(factor, ndcX, ndcY, (double) width / height, depth);

@@ -8,6 +8,7 @@ import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JPopupMenu;
 import javax.swing.JRadioButtonMenuItem;
 import org.assemblyengine.studio.actions.Actions;
@@ -36,6 +37,10 @@ final class ModeBar extends StudioPanel {
       Buttons.quiet(Icons.get("more"), "View options", Buttons.Height.COMPACT);
   private final JCheckBoxMenuItem seeThrough = new JCheckBoxMenuItem("See through nearby terrain");
   private final JCheckBoxMenuItem renderDetails = new JCheckBoxMenuItem("Render details");
+  private final JCheckBoxMenuItem walk = new JCheckBoxMenuItem("Walk");
+  // Says which navigation style is on, and shows only while walking, the one that is not the
+  // default.
+  private final JLabel walkingLabel = new JLabel("Walking");
   private final JPopupMenu options = new JPopupMenu();
   private final EnumMap<ViewMode, JRadioButtonMenuItem> modeItems = new EnumMap<>(ViewMode.class);
   private final ButtonGroup modeGroup = new ButtonGroup();
@@ -47,10 +52,12 @@ final class ModeBar extends StudioPanel {
   /// @param choose asks for a mode, from its tab or the options menu
   /// @param chooseSeeThrough asks to turn see-through on or off
   /// @param showRenderDetails shows or hides the render card's details
+  /// @param chooseWalk asks to start or stop walking
   ModeBar(
       Consumer<ViewMode> choose,
       Consumer<Boolean> chooseSeeThrough,
-      Consumer<Boolean> showRenderDetails) {
+      Consumer<Boolean> showRenderDetails,
+      Consumer<Boolean> chooseWalk) {
     super(null);
     tabs =
         Tabs.strip(
@@ -65,6 +72,14 @@ final class ModeBar extends StudioPanel {
     seeThrough
         .getAccessibleContext()
         .setAccessibleDescription("Makes terrain near the camera target partly transparent.");
+    walk.addActionListener(event -> chooseWalk.accept(walk.isSelected()));
+    walk.getAccessibleContext()
+        .setAccessibleDescription("Turns the camera about its eye, to look around inside.");
+    walkingLabel.setName("previewWalking");
+    walkingLabel.setFont(StudioTheme.font("ui-small"));
+    StudioTheme.fg(walkingLabel, "text-primary");
+    walkingLabel.setVisible(false);
+    add(walkingLabel);
     renderDetails.addActionListener(event -> showRenderDetails.accept(renderDetails.isSelected()));
     more.setName("previewOptions");
     more.setFocusable(true);
@@ -108,6 +123,16 @@ final class ModeBar extends StudioPanel {
     else tabs.tab(0).getModel().getGroup().clearSelection();
     tabs.revalidate();
     seeThrough.setVisible(next == ViewMode.SCENE);
+    walk.setVisible(next == ViewMode.SCENE);
+    walkingLabel.setVisible(walk.isSelected() && next == ViewMode.SCENE);
+    revalidate();
+  }
+
+  /// Shows which navigation style is on.
+  void walking(boolean on) {
+    walk.setSelected(on);
+    walkingLabel.setVisible(on && mode == ViewMode.SCENE);
+    revalidate();
   }
 
   void seeThrough(boolean on) {
@@ -145,10 +170,11 @@ final class ModeBar extends StudioPanel {
       if (showsTab(choice)) options.add(item);
     });
     options.add(divider);
+    options.add(walk);
     options.add(seeThrough);
     var selected = modeItems.get(mode);
     if (selected != null) selected.setSelected(true);
-    divider.setVisible(seeThrough.isVisible());
+    divider.setVisible(seeThrough.isVisible() || walk.isVisible());
     if (mode == ViewMode.RENDER) {
       options.addSeparator();
       options.add(renderDetails);
@@ -186,7 +212,15 @@ final class ModeBar extends StudioPanel {
     int optionsX = Math.max(left, right - optionsSize.width);
     more.setBounds(
         optionsX, (getHeight() - optionsSize.height) / 2, right - optionsX, optionsSize.height);
-    int tabsSpace = Math.max(0, optionsX - left - gap);
+    int labelRight = optionsX;
+    if (walkingLabel.isVisible()) {
+      var labelSize = walkingLabel.getPreferredSize();
+      int labelX = Math.max(left, optionsX - gap - labelSize.width);
+      walkingLabel.setBounds(
+          labelX, (getHeight() - labelSize.height) / 2, optionsX - gap - labelX, labelSize.height);
+      labelRight = labelX;
+    }
+    int tabsSpace = Math.max(0, labelRight - left - gap);
     tabs.setBounds(left, 0, tabsSpace, getHeight());
     boolean showAll = tabsWidth <= tabsSpace;
     int x = 0;

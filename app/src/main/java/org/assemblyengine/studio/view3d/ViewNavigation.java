@@ -74,6 +74,7 @@ final class ViewNavigation {
   /// an extension's camera. The camera is the builder's from now on, but Top and Side do not open
   /// on it. A move whose purpose is a particular place goes through [#goToPlace].
   void moveTo(Camera next) {
+    leaveWalk();
     framing.builderMoved();
     place(next, null);
   }
@@ -87,7 +88,41 @@ final class ViewNavigation {
 
   /// Returns to the site's framed pose, including a frame that is still loading.
   void resetCamera() {
+    leaveWalk();
     place(framing.reset());
+  }
+
+  /// Walks with the eye [Camera#EYE_HEIGHT] above the top of a cell, looking level along the
+  /// heading the camera had. The orbit camera from before is kept for [#leaveWalk]. Already
+  /// walking, this moves the eye without losing that camera.
+  ///
+  /// @param x the x of the cell, whose middle the eye is above
+  /// @param y the y of the cell, whose top face the builder stands on
+  /// @param z the z of the cell, whose middle the eye is above
+  void walkFromCell(long x, long y, long z) {
+    walkWithEyeAt(x + 0.5, y + 1 + Camera.EYE_HEIGHT, z + 0.5);
+  }
+
+  /// Walks from inside a box, at its middle and on its floor, or at its height's middle where the
+  /// box is lower than a standing eye. The eye starts within the box either way.
+  void walkInside(SliceSource.Extent box) {
+    double top = box.maxY() + 1.0;
+    double eyeY = box.minY() + 1 + Camera.EYE_HEIGHT;
+    if (eyeY > top - 0.1) eyeY = (box.minY() + top) / 2;
+    walkWithEyeAt((box.minX() + box.maxX() + 1) / 2.0, eyeY, (box.minZ() + box.maxZ() + 1) / 2.0);
+  }
+
+  private void walkWithEyeAt(double x, double y, double z) {
+    var from = pose.camera();
+    pose.beginWalk();
+    builderMove(Camera.walking(x, y, z, from.yaw(), 0), null);
+  }
+
+  /// Returns to the orbit camera from before walking, or does nothing when not walking. Framing
+  /// moves call this first, so they fit from the orbit view they always have.
+  void leaveWalk() {
+    var back = pose.leaveWalk();
+    if (back != null) builderMove(back, null);
   }
 
   /// Places the camera without making it the builder's, as framing does.
@@ -116,7 +151,7 @@ final class ViewNavigation {
   /// none it zooms toward the spot at the target's depth.
   void zoomAt(double factor, int x, int y) {
     int width = viewport.width(), height = viewport.height();
-    if (width <= 0 || height <= 0) {
+    if (pose.walking() || width <= 0 || height <= 0) {
       zoom(factor);
       return;
     }
@@ -132,11 +167,12 @@ final class ViewNavigation {
 
   /// Turns around the target by a pointer drag, in radians.
   void orbit(double yaw, double pitch) {
-    builderMove(pose.camera().orbit(yaw, pitch), null);
+    builderMove(pose.turned(yaw, pitch), null);
   }
 
   /// Looks at a place, keeping the height for two numbers.
   void goTo(Coordinates place) {
+    leaveWalk();
     builderMove(pose.lookingAt(place), null);
   }
 
@@ -144,6 +180,7 @@ final class ViewNavigation {
   ///
   /// @param evenInside whether to bring an element closer even if it fits in the current frame
   void frameSelection(SliceSource.Extent box, boolean evenInside) {
+    leaveWalk();
     var fitted =
         viewport.sceneProjection().frameClipped(box, StudioTheme.px("space-8"), evenInside);
     if (fitted != null) goToPlace(fitted);
@@ -153,6 +190,7 @@ final class ViewNavigation {
   void frameFinding(SliceSource.Extent bounds) {
     int w = viewport.width(), h = viewport.height();
     if (w <= 0 || h <= 0) return;
+    leaveWalk();
     var area = viewport.editBounds();
     if (area.isEmpty()) area = new Rectangle(0, 0, w, h);
     var fitted =
@@ -166,9 +204,10 @@ final class ViewNavigation {
   void carryPlaceIntoSlice(ViewMode from) {
     boolean carry = navigated && from == ViewMode.SCENE && !slices.isPlanShowing();
     navigated = false;
-    if (carry)
-      slices.showPlaceWhenSized(
-          PlaceHandoff.Place.at(pose.camera()), PlaceHandoff.halfExtent(pose.camera()));
+    // A walking builder is at the eye, not at the target two blocks ahead of it.
+    var camera = pose.camera();
+    var place = pose.walking() ? PlaceHandoff.Place.atEye(camera) : PlaceHandoff.Place.at(camera);
+    if (carry) slices.showPlaceWhenSized(place, PlaceHandoff.halfExtent(camera));
   }
 
   /// A move the builder made by orbiting, panning, zooming, flying or going to a place. Fitting and

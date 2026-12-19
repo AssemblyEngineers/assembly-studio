@@ -180,6 +180,17 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
     commands.bind("camera.fly-right", moving(() -> view.flySteps(0, 1, 0)));
     commands.bind("camera.fly-up", moving(() -> view.flySteps(0, 0, 1)));
     commands.bind("camera.fly-down", moving(() -> view.flySteps(0, 0, -1)));
+    // Leaving walking is always possible, so the toggle is unavailable only where walking cannot
+    // start.
+    commands.bind(
+        "camera.toggle-walk",
+        moving(view::toggleWalk),
+        () -> view.isWalking() ? null : view.walkUnavailable());
+    commands.bind("camera.walk-from-here", moving(view::walkFromHere), view::walkUnavailable);
+    commands.bind(
+        "camera.walk-inside-selection",
+        moving(view::walkInsideSelection),
+        view::walkInsideUnavailable);
     commands.bind("camera.go-to", moving(view::promptGoTo));
     commands.bind("camera.reset", moving(view::resetCamera));
     commands.bind("camera.cut-above", moving(view::promptCut));

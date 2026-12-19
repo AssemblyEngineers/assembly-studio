@@ -793,6 +793,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       return;
     }
     if (mode == ViewMode.SCENE) {
+      // Judge what is in sight from the orbit view the framing will fit from.
+      navigation.leaveWalk();
       var frame = selection.withLevels(bounds);
       navigation.frameSelection(frame, sceneSight(frame) == Sight.TOO_SMALL);
     }
@@ -873,7 +875,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             && !layers.promptShowing()
             && !elementPicker.isActive()
             && !hasToolSession()
-            && hints.cameraWanted();
+            && (hints.cameraWanted() || pose.walking());
     if (!hints.showCamera(show)) return;
     canvas.revalidate();
     canvas.repaint();
@@ -961,7 +963,16 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     center.setOpaque(false);
     center.add(sceneCard, SCENE_CARD);
     mountPreviewCards();
-    header = new ModeBar(this::chooseMode, this::setSeeThrough, on -> renders.showDetails(on));
+    header =
+        new ModeBar(
+            this::chooseMode,
+            this::setSeeThrough,
+            on -> renders.showDetails(on),
+            on -> {
+              if (on) walkFromHere();
+              else leaveWalk();
+              syncNavigationStyle();
+            });
     syncProfileTab();
     add(header, BorderLayout.NORTH);
     bindSliceInteractions();
@@ -1204,6 +1215,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     addMouseMotionListener(mouse);
     addMouseWheelListener(mouse);
     MacGestures.onMagnify(this, magnification -> zoom(1 + magnification));
+    bindWalkEscape();
     addComponentListener(
         new ComponentAdapter() {
           @Override
@@ -1227,6 +1239,27 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         push();
       }
     });
+  }
+
+  // Escape leaves walking. The action is disabled when the camera orbits, and Swing passes a key
+  // whose action is disabled on, so Escape keeps every other meaning in the pane.
+  private void bindWalkEscape() {
+    String id = "studio.leaveWalk";
+    getInputMap(JComponent.WHEN_FOCUSED).put(javax.swing.KeyStroke.getKeyStroke("ESCAPE"), id);
+    getActionMap()
+        .put(
+            id,
+            new AbstractAction() {
+              @Override
+              public boolean isEnabled() {
+                return pose.walking();
+              }
+
+              @Override
+              public void actionPerformed(ActionEvent event) {
+                leaveWalk();
+              }
+            });
   }
 
   private void sceneSourceChanged() {
@@ -1575,6 +1608,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   // The view's own reaction to a placed camera, after the pose, the opening and the pointer have it
   // and before the camera listeners hear of it.
   private void cameraPlaced() {
+    syncNavigationStyle();
     refreshOutOfView();
     extensionOverlays.invalidate();
     annotationCanvas.cameraOrLayoutChanged();
@@ -1894,6 +1928,88 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// Flies by steps: along the view, across it and up the world's vertical axis.
   public void flySteps(double forward, double right, double up) {
     navigation.flySteps(forward, right, up);
+  }
+
+  /// Whether the camera is walking: turning about its eye, not orbiting a target. Streaming that
+  /// wants whole geometry near the eye asks this with [#walkingEye].
+  public boolean isWalking() {
+    return pose.walking();
+  }
+
+  /// The walking camera's eye as x, y and z in blocks, or null while the camera orbits.
+  public double[] walkingEye() {
+    return pose.walkingEye();
+  }
+
+  /// Why walking cannot start now, or null when it can.
+  public String walkUnavailable() {
+    if (mode != ViewMode.SCENE) return "Switch to the 3D view to walk.";
+    if (comparison != null) return "Walking is not available while comparing a review.";
+    return null;
+  }
+
+  /// Why Walk inside selection cannot run now, or null when it can.
+  public String walkInsideUnavailable() {
+    if (walkUnavailable() != null) return walkUnavailable();
+    return selection.bounds() == null ? "Select an element to walk inside it." : null;
+  }
+
+  /// Starts walking when orbiting, and leaves walking when walking.
+  public void toggleWalk() {
+    if (pose.walking()) leaveWalk();
+    else walkFromHere();
+  }
+
+  /// Walks with the eye above the cell under the pointer, or at the camera's target when the
+  /// pointer is on none. Already walking, it stays where it is unless the pointer is on a cell.
+  public void walkFromHere() {
+    if (walkUnavailable() != null) return;
+    var pointed = pointer.shown();
+    if (pointed != null) {
+      var cell = pointed.cell();
+      navigation.walkFromCell(cell.x(), cell.y(), cell.z());
+    } else if (pose.walking()) {
+      var eye = pose.walkingEye();
+      long footY = Math.round(eye[1] - Camera.EYE_HEIGHT) - 1;
+      navigation.walkFromCell((long) Math.floor(eye[0]), footY, (long) Math.floor(eye[2]));
+    } else {
+      var target = pose.camera();
+      navigation.walkFromCell(
+          (long) Math.floor(target.x()),
+          (long) Math.floor(target.y()),
+          (long) Math.floor(target.z()));
+    }
+    announceWalk();
+  }
+
+  /// Walks from inside the selected element's bounds.
+  public void walkInsideSelection() {
+    if (walkInsideUnavailable() != null) return;
+    walkInside(selection.withLevels(selection.bounds()));
+  }
+
+  void walkInside(SliceSource.Extent box) {
+    navigation.walkInside(box);
+    announceWalk();
+  }
+
+  /// Returns to the orbit camera from before walking.
+  public void leaveWalk() {
+    if (!pose.walking()) return;
+    navigation.leaveWalk();
+    status.accept("Back in the orbit view.");
+  }
+
+  private void announceWalk() {
+    status.accept("Walking. Drag to look, scroll to move, Escape to stop.");
+  }
+
+  // The mode bar and the hint follow the navigation style, whichever move changed it.
+  private void syncNavigationStyle() {
+    if (header == null) return;
+    header.walking(pose.walking());
+    hints.walking(pose.walking());
+    syncCameraHint();
   }
 
   /// Looks at a place, keeping the height for two numbers. Navigation backs out of a cell-scale

@@ -12,6 +12,13 @@ final class PlaceHandoff {
       return new Place(
           (int) Math.floor(camera.x()), (int) Math.floor(camera.y()), (int) Math.floor(camera.z()));
     }
+
+    /// The cell the camera's eye is in, for a walking camera.
+    static Place atEye(Camera camera) {
+      var eye = camera.eye();
+      return new Place(
+          (int) Math.floor(eye[0]), (int) Math.floor(eye[1]), (int) Math.floor(eye[2]));
+    }
   }
 
   private static final int MIN_HALF_EXTENT = 8;

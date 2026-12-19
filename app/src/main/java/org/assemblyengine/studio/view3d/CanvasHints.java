@@ -38,6 +38,11 @@ final class CanvasHints {
     cameraUsed = Objects.requireNonNull(used);
   }
 
+  /// Words the camera hint for walking or for orbiting.
+  void walking(boolean on) {
+    camera.setText(on ? ViewControls.walkHint() : ViewControls.sceneHint());
+  }
+
   boolean cameraWanted() {
     return cameraWanted.getAsBoolean();
   }

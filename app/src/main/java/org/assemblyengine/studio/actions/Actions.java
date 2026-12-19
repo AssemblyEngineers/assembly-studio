@@ -250,6 +250,20 @@ public final class Actions {
     addKeyedLocal("camera.fly-right", "Fly right", "alt D", "alt D");
     addKeyedLocal("camera.fly-up", "Fly up", "alt E", "alt E");
     addKeyedLocal("camera.fly-down", "Fly down", "alt Q", "alt Q");
+    // Walking turns the camera about its eye. Escape also leaves it, from the 3D view itself.
+    addKeyedLocal("camera.toggle-walk", "Walk in 3D", "alt Z", "alt Z", "walk first person eye");
+    addKeyedLocal(
+        "camera.walk-from-here",
+        "Walk from here",
+        "alt shift Z",
+        "alt shift Z",
+        "walk first person stand eye cell");
+    addKeyedLocal(
+        "camera.walk-inside-selection",
+        "Walk inside selection",
+        "alt meta V",
+        "ctrl alt V",
+        "walk first person interior room inside element");
     addKeyedLocal("camera.go-to", "Go to coordinates…", "alt meta G", "ctrl alt G");
     addKeyedLocal("camera.reset", "Reset camera", "alt HOME", "alt HOME");
     addKeyedLocal("camera.cut-above", "3D cutaway height…", "alt meta Y", "ctrl alt Y");
