@@ -245,4 +245,36 @@ class AgentOptionsTest {
     assertEquals("mode=default thinking=high", shown());
     assertEquals(List.of("high"), preferences.agentChoices("omp", "thinking"));
   }
+
+  /// The scripted agent fails on a request it was not told to expect, so a mode that was sent would
+  /// take the place of the thinking request below and the thinking would never settle.
+  @Test
+  void aRememberedModeIsNeverChosenAgainButTheOtherChoicesAre() throws Exception {
+    preferences.rememberAgentChoice("omp", "mode", "plan");
+    preferences.rememberAgentChoice("omp", "thinking", "high");
+    StudioPreferences.flushPendingWrites().get(5, TimeUnit.SECONDS);
+    open(
+        Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
+        List.of(set(4, "thinking", "high"), reply(4, all("high", "default"))));
+    await(() -> options.find("thinking").orElseThrow().currentValue().equals("high"));
+    assertEquals("mode=default thinking=high", shown(), "the session's own mode is in force");
+    assertEquals(List.of(), options.recent("mode"), "a mode has no recent choices");
+  }
+
+  @Test
+  void aModeTheBuilderChoosesIsNotRemembered() throws Exception {
+    open(
+        Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
+        List.of(
+            set(4, "mode", "plan"),
+            reply(4, all("medium", "plan")),
+            set(5, "thinking", "high"),
+            reply(5, all("high", "plan"))));
+    SwingUtilities.invokeAndWait(() -> options.choose("mode", "plan"));
+    await(() -> options.find("mode").orElseThrow().currentValue().equals("plan"));
+    SwingUtilities.invokeAndWait(() -> options.choose("thinking", "high"));
+    await(() -> !preferences.agentChoices("omp", "thinking").isEmpty());
+    StudioPreferences.flushPendingWrites().get(5, TimeUnit.SECONDS);
+    assertEquals(List.of(), preferences.agentChoices("omp", "mode"));
+  }
 }
