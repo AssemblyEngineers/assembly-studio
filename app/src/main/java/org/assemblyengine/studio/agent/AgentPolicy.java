@@ -461,6 +461,13 @@ public final class AgentPolicy {
         .append("When the builder denies a request, don't look for another way to do the same")
         .append(" thing and don't start on something else: say what you couldn't do, and ask")
         .append(" what they want instead.\n\n")
+        // Both come from the engine's language: block state is a cells member, and the overlap rule
+        // lets one wall be written whole with its openings after it.
+        .append("A cells element takes block state in properties, such as properties = { facing =")
+        .append(" south hinge = left } for a door. Within one design file the element written")
+        .append(" later takes a cell two elements share, so write a wall whole and the door or")
+        .append(" opening after it. Elements in different files that share a cell still conflict")
+        .append(" (AE3004).\n\n")
         // For two nine-block-wide elements, a 20-block offset between corresponding edges leaves
         // an 11-block gap.
         .append("If you notice spacing, overlap or ambiguity in a request, such as a distance")

@@ -529,6 +529,11 @@ class AgentPolicyTest {
     assertTrue(text.contains("no cd, ;, &&, pipe, loop or echo around it"), text);
     assertTrue(text.contains("never with a script"), text);
     assertTrue(text.contains("When the builder denies a request"), text);
+    // The two language rules the engine added: block state in properties, later element wins a
+    // cell.
+    assertTrue(text.contains("takes block state in properties"), text);
+    assertTrue(text.contains("properties = { facing = south hinge = left }"), text);
+    assertTrue(text.contains("the element written later takes a cell two elements share"), text);
     assertFalse(text.contains("servers"), text);
     var none = new AgentPolicy(Path.of("/s"), null, SHELL).instructions();
     assertTrue(none.contains("no engine for this site yet, so don't run any ae program"), none);

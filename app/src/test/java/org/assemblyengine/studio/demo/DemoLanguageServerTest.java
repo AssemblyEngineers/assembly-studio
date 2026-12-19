@@ -94,5 +94,7 @@ class DemoLanguageServerTest {
 
     assertEquals("compose.conflict", entry.name());
     assertTrue(entry.remedy().startsWith("Move or shrink one of the elements"));
+    // The pinned engine settles overlaps within one design file, so the remedy offers that.
+    assertTrue(entry.remedy().contains("the element written later takes the cells they share"));
   }
 }
