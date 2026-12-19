@@ -1,0 +1,207 @@
+[
+  {
+    "id": "mode",
+    "name": "Mode",
+    "description": "Session mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+      {
+        "value": "default",
+        "name": "Default",
+        "description": "Ask before running commands"
+      },
+      {
+        "value": "plan",
+        "name": "Plan",
+        "description": "Plan without making changes"
+      }
+    ]
+  },
+  {
+    "id": "model",
+    "name": "Model",
+    "description": "Model for this session",
+    "category": "model",
+    "type": "select",
+    "currentValue": "anthropic/claude-opus-5-5",
+    "options": [
+      {
+        "value": "anthropic/claude-opus-5-5",
+        "name": "Claude Opus 5.5",
+        "description": "Claude Opus 5.5 through anthropic"
+      },
+      {
+        "value": "anthropic/claude-sonnet-5-5",
+        "name": "Claude Sonnet 5.5",
+        "description": "Claude Sonnet 5.5 through anthropic"
+      },
+      {
+        "value": "anthropic/claude-haiku-4-5",
+        "name": "Claude Haiku 4.5",
+        "description": "Claude Haiku 4.5 through anthropic"
+      },
+      {
+        "value": "anthropic/claude-opus-4-1",
+        "name": "Claude Opus 4.1",
+        "description": "Claude Opus 4.1 through anthropic"
+      },
+      {
+        "value": "anthropic/claude-sonnet-4",
+        "name": "Claude Sonnet 4",
+        "description": "Claude Sonnet 4 through anthropic"
+      },
+      {
+        "value": "anthropic/claude-3-7-sonnet",
+        "name": "Claude Sonnet 3.7",
+        "description": "Claude Sonnet 3.7 through anthropic"
+      },
+      {
+        "value": "anthropic/claude-3-5-haiku",
+        "name": "Claude Haiku 3.5",
+        "description": "Claude Haiku 3.5 through anthropic"
+      },
+      {
+        "value": "google/gemini-3-pro",
+        "name": "Gemini 3 Pro",
+        "description": "Gemini 3 Pro through google"
+      },
+      {
+        "value": "google/gemini-3-flash",
+        "name": "Gemini 3 Flash",
+        "description": "Gemini 3 Flash through google"
+      },
+      {
+        "value": "google/gemini-2.5-pro",
+        "name": "Gemini 2.5 Pro",
+        "description": "Gemini 2.5 Pro through google"
+      },
+      {
+        "value": "google/gemini-2.5-flash",
+        "name": "Gemini 2.5 Flash",
+        "description": "Gemini 2.5 Flash through google"
+      },
+      {
+        "value": "google/gemini-2.5-flash-lite",
+        "name": "Gemini 2.5 Flash Lite",
+        "description": "Gemini 2.5 Flash Lite through google"
+      },
+      {
+        "value": "google/gemma-3-27b",
+        "name": "Gemma 3 27B",
+        "description": "Gemma 3 27B through google"
+      },
+      {
+        "value": "google/gemini-2.0-flash",
+        "name": "Gemini 2.0 Flash",
+        "description": "Gemini 2.0 Flash through google"
+      },
+      {
+        "value": "openrouter/meta-llama/llama-4-maverick",
+        "name": "Llama 4 Maverick",
+        "description": "Llama 4 Maverick through openrouter"
+      },
+      {
+        "value": "openrouter/meta-llama/llama-4-scout",
+        "name": "Llama 4 Scout",
+        "description": "Llama 4 Scout through openrouter"
+      },
+      {
+        "value": "openrouter/deepseek/deepseek-r2",
+        "name": "DeepSeek R2",
+        "description": "DeepSeek R2 through openrouter"
+      },
+      {
+        "value": "openrouter/deepseek/deepseek-v4",
+        "name": "DeepSeek V4",
+        "description": "DeepSeek V4 through openrouter"
+      },
+      {
+        "value": "openrouter/qwen/qwen3-coder",
+        "name": "Qwen3 Coder",
+        "description": "Qwen3 Coder through openrouter"
+      },
+      {
+        "value": "openrouter/mistralai/mistral-large-3",
+        "name": "Mistral Large 3",
+        "description": "Mistral Large 3 through openrouter"
+      },
+      {
+        "value": "openrouter/x-ai/grok-5",
+        "name": "Grok 5",
+        "description": "Grok 5 through openrouter"
+      },
+      {
+        "value": "openrouter/moonshotai/kimi-k3",
+        "name": "Kimi K3",
+        "description": "Kimi K3 through openrouter"
+      },
+      {
+        "value": "zai/glm-5",
+        "name": "GLM 5",
+        "description": "GLM 5 through zai"
+      },
+      {
+        "value": "zai/glm-5-air",
+        "name": "GLM 5 Air",
+        "description": "GLM 5 Air through zai"
+      },
+      {
+        "value": "zai/glm-4.6",
+        "name": "GLM 4.6",
+        "description": "GLM 4.6 through zai"
+      },
+      {
+        "value": "zai/glm-4.5-flash",
+        "name": "GLM 4.5 Flash",
+        "description": "GLM 4.5 Flash through zai"
+      }
+    ]
+  },
+  {
+    "id": "thinking",
+    "name": "Thinking",
+    "description": "Thinking level",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": "medium",
+    "options": [
+      {
+        "value": "off",
+        "name": "Off",
+        "description": "Thinking level off"
+      },
+      {
+        "value": "auto",
+        "name": "Auto",
+        "description": "Thinking level auto"
+      },
+      {
+        "value": "low",
+        "name": "Low",
+        "description": "Thinking level low"
+      },
+      {
+        "value": "medium",
+        "name": "Medium",
+        "description": "Thinking level medium"
+      },
+      {
+        "value": "high",
+        "name": "High",
+        "description": "Thinking level high"
+      },
+      {
+        "value": "xhigh",
+        "name": "Extra high",
+        "description": "Thinking level xhigh"
+      },
+      {
+        "value": "max",
+        "name": "Max",
+        "description": "Thinking level max"
+      }
+    ]
+  }
+]

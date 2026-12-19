@@ -600,6 +600,218 @@ class AgentClientTest {
     assertTrue(children.isEmpty());
   }
 
+  private static final Map<String, Object> THINKING =
+      Map.of(
+          "id",
+          "thinking",
+          "name",
+          "Thinking",
+          "category",
+          "thought_level",
+          "type",
+          "select",
+          "currentValue",
+          "medium",
+          "options",
+          List.of(
+              Map.of("value", "medium", "name", "Medium"),
+              Map.of("value", "high", "name", "High")));
+  private static final Map<String, Object> EXTENDED =
+      Map.of("id", "extended", "name", "Extended", "type", "boolean", "currentValue", false);
+
+  private static Map<String, Object> withOptions(Object... options) {
+    return Map.of("sessionId", "s", "configOptions", List.of(options));
+  }
+
+  private static Map<String, Object> thinkingNow(String value) {
+    var changed = new java.util.HashMap<>(THINKING);
+    changed.put("currentValue", value);
+    return Map.of("configOptions", List.of(changed, EXTENDED));
+  }
+
+  @Test
+  void aSessionCarriesTheOptionsTheAgentOfferedAndSettingOneSendsTheValue() throws Exception {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var script =
+        miniOpening(
+            withOptions(THINKING, EXTENDED),
+            expect(
+                3,
+                "session/set_config_option",
+                Map.of("sessionId", "s", "configId", "thinking", "value", "high")),
+            reply(3, thinkingNow("high")));
+    try (var client =
+        start(
+            script,
+            children,
+            request -> CompletableFuture.completedFuture(PermissionDecision.cancel()),
+            new AtomicReference<>())) {
+      client.initialize().get(5, TimeUnit.SECONDS);
+      var session = client.newSession().get(5, TimeUnit.SECONDS);
+      assertEquals(
+          List.of("thinking", "extended"), session.options().stream().map(o -> o.id()).toList());
+      var after = client.setConfigOption(session, "thinking", "high").get(5, TimeUnit.SECONDS);
+      assertEquals("high", after.getFirst().currentValue());
+      assertEquals(2, after.size());
+    } finally {
+      children.stopAll();
+    }
+  }
+
+  @Test
+  void anOptionThatIsOnOrOffIsSentAsABooleanWithItsType() throws Exception {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var script =
+        miniOpening(
+            withOptions(THINKING, EXTENDED),
+            expect(
+                3,
+                "session/set_config_option",
+                Map.of("sessionId", "s", "configId", "extended", "type", "boolean", "value", true)),
+            reply(3, thinkingNow("medium")));
+    try (var client =
+        start(
+            script,
+            children,
+            request -> CompletableFuture.completedFuture(PermissionDecision.cancel()),
+            new AtomicReference<>())) {
+      client.initialize().get(5, TimeUnit.SECONDS);
+      var session = client.newSession().get(5, TimeUnit.SECONDS);
+      assertEquals(
+          2, client.setConfigOption(session, "extended", "true").get(5, TimeUnit.SECONDS).size());
+    } finally {
+      children.stopAll();
+    }
+  }
+
+  @Test
+  void anAgentCanRefuseAChoiceAndTheSessionGoesOn() throws Exception {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var script =
+        miniOpening(
+            withOptions(THINKING),
+            expect(
+                3,
+                "session/set_config_option",
+                Map.of("sessionId", "s", "configId", "thinking", "value", "max")),
+            Map.of(
+                "send",
+                Map.of(
+                    "jsonrpc",
+                    "2.0",
+                    "id",
+                    3,
+                    "error",
+                    Map.of("code", -32602, "message", "No such value"))),
+            expect(
+                4,
+                "session/prompt",
+                Map.of("sessionId", "s", "prompt", List.of(Map.of("type", "text", "text", "hi")))),
+            reply(4, Map.of("stopReason", "end_turn")));
+    try (var client =
+        start(
+            script,
+            children,
+            request -> CompletableFuture.completedFuture(PermissionDecision.cancel()),
+            new AtomicReference<>())) {
+      client.initialize().get(5, TimeUnit.SECONDS);
+      var session = client.newSession().get(5, TimeUnit.SECONDS);
+      var refused =
+          assertThrows(
+              ExecutionException.class,
+              () -> client.setConfigOption(session, "thinking", "max").get(5, TimeUnit.SECONDS));
+      assertEquals(
+          "No such value", assertInstanceOf(Refusal.class, refused.getCause()).getMessage());
+      assertEquals("end_turn", client.prompt(session, "hi").get(5, TimeUnit.SECONDS).stopReason());
+    } finally {
+      children.stopAll();
+    }
+  }
+
+  @Test
+  void aConfigOptionUpdateReachesListenersForTheCurrentSessionOnly() throws Exception {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var changed =
+        Map.of(
+            "sessionUpdate",
+            "config_option_update",
+            "configOptions",
+            thinkingNow("high").get("configOptions"));
+    var script =
+        miniOpening(
+            withOptions(THINKING),
+            expect(3, "session/new", sessionNew()),
+            reply(3, Map.of("sessionId", "replacement")),
+            Map.of(
+                "send",
+                Map.of(
+                    "jsonrpc",
+                    "2.0",
+                    "method",
+                    "session/update",
+                    "params",
+                    Map.of("sessionId", "s", "update", changed))),
+            Map.of(
+                "send",
+                Map.of(
+                    "jsonrpc",
+                    "2.0",
+                    "method",
+                    "session/update",
+                    "params",
+                    Map.of("sessionId", "replacement", "update", changed))));
+    try (var client =
+        start(
+            script,
+            children,
+            request -> CompletableFuture.completedFuture(PermissionDecision.cancel()),
+            new AtomicReference<>())) {
+      client.initialize().get(5, TimeUnit.SECONDS);
+      client.newSession().get(5, TimeUnit.SECONDS);
+      var updates = new LinkedBlockingQueue<Update>();
+      client.subscribe(updates::add);
+      client.newSession().get(5, TimeUnit.SECONDS);
+      var config =
+          assertInstanceOf(AgentProtocol.ConfigUpdate.class, updates.poll(5, TimeUnit.SECONDS));
+      assertEquals("replacement", config.sessionId());
+      assertEquals("high", config.options().getFirst().currentValue());
+      assertTrue(updates.isEmpty(), "what the replaced session says is not heard");
+    } finally {
+      children.stopAll();
+    }
+  }
+
+  @Test
+  void aChoiceForASessionThatWasReplacedFailsAndIsNeverAnswered() throws Exception {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var script =
+        miniOpening(
+            withOptions(THINKING),
+            expect(
+                3,
+                "session/set_config_option",
+                Map.of("sessionId", "s", "configId", "thinking", "value", "high")),
+            expect(4, "session/new", sessionNew()),
+            reply(4, Map.of("sessionId", "replacement")),
+            reply(3, thinkingNow("high")));
+    try (var client =
+        start(
+            script,
+            children,
+            request -> CompletableFuture.completedFuture(PermissionDecision.cancel()),
+            new AtomicReference<>())) {
+      client.initialize().get(5, TimeUnit.SECONDS);
+      var session = client.newSession().get(5, TimeUnit.SECONDS);
+      var old = client.setConfigOption(session, "thinking", "high");
+      client.newSession().get(5, TimeUnit.SECONDS);
+      assertThrows(ExecutionException.class, () -> old.get(5, TimeUnit.SECONDS));
+      assertThrows(
+          IllegalStateException.class, () -> client.setConfigOption(session, "thinking", "low"));
+    } finally {
+      children.stopAll();
+    }
+  }
+
   private AgentClient start(
       Path script,
       ChildProcesses children,
@@ -664,6 +876,13 @@ class AgentClientTest {
 
   @SafeVarargs
   private final Path mini(Map<String, Object>... tail) throws Exception {
+    return miniOpening(Map.of("sessionId", "s"), tail);
+  }
+
+  /// A script whose session/new answer is `opened`.
+  @SafeVarargs
+  private final Path miniOpening(Map<String, Object> opened, Map<String, Object>... tail)
+      throws Exception {
     var lines = new java.util.ArrayList<String>();
     lines.add(
         Json.encode(
@@ -684,7 +903,7 @@ class AgentClientTest {
                         "name", "assembly-studio", "title", "Assembly Studio", "version", "1")))));
     lines.add(Json.encode(reply(1, Map.of("protocolVersion", 1))));
     lines.add(Json.encode(expect(2, "session/new", sessionNew())));
-    lines.add(Json.encode(reply(2, Map.of("sessionId", "s"))));
+    lines.add(Json.encode(reply(2, opened)));
     for (var entry : tail) lines.add(Json.encode(entry));
     var file = Files.createTempFile(site, "agent-", ".jsonl");
     Files.write(file, lines, StandardCharsets.UTF_8);
