@@ -54,6 +54,7 @@ import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.actions.ViewControls;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.Viewport;
@@ -2038,7 +2039,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void announceWalk() {
-    status.accept("Walking. Drag to look, scroll to move, Escape to stop.");
+    status.accept("Walking. " + ViewControls.walkHint());
   }
 
   // The mode bar's Walk item: it shows the item as the move left it, which is unchanged when

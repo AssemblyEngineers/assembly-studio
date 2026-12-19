@@ -946,6 +946,25 @@ class ScreenshotTest {
         });
   }
 
+  /// Walking in the 3D view puts a Walking label on the mode bar and the walk hint over the scene.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void sceneWalking(Theme theme) throws Exception {
+    shoot(
+        "scene-walking",
+        theme,
+        screens -> screens.workspaceView(DEMO_SITE),
+        1,
+        screen -> {
+          var pane = (View3dPane) named(screen, "view3d");
+          pane.walkFromHere();
+          assertTrue(pane.isWalking());
+          var label = named(screen, "previewWalking");
+          assertTrue(label.isShowing() || label.isVisible(), "the Walking label shows");
+          assertEquals("Walking", ((javax.swing.JLabel) label).getText());
+        });
+  }
+
   /// Cut to selection on the demo's shed makes the region over its footprint from its top layer up,
   /// and leaves the fence beside it outside the region.
   @ParameterizedTest
