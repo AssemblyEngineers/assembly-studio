@@ -37,6 +37,26 @@ class FindingCopyTest {
         FindingCopy.inlineTitle(finding, finding.message()));
   }
 
+  /// The open card holds the whole explanation, so the line keeps its first sentence. The engine
+  /// breaks sentences with a newline, which the line drew as nothing: "support.Build".
+  @Test
+  void theInlineTitleKeepsTheFirstSentenceOfTheElementsMessage() {
+    var finding =
+        new Findings.Finding(
+            "platform.ae",
+            Findings.ERROR,
+            "AE5010",
+            "platform_two",
+            null,
+            "The cells of `platform_two` leave a component of blocks with no support.\n"
+                + "Build a support under the component. A cells element that sets air raises it.",
+            "platform.ae:15:1",
+            null);
+    assertEquals(
+        "platform_two: The cells of platform_two leave a component of blocks with no support.",
+        FindingCopy.inlineTitle(finding, "platform_two: " + finding.message()));
+  }
+
   @ParameterizedTest
   @CsvSource(
       delimiter = '|',

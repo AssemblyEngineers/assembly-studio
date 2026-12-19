@@ -921,6 +921,30 @@ class InlineSourceAreaTest {
         }));
   }
 
+  /// The card stays at the visible left edge however the editor scrolls. It followed a scroll to
+  /// the right only when something else relaid the editor, and never came back on the way left.
+  @Test
+  void theCardFollowsAHorizontalScrollBothWays() throws Exception {
+    SwingUtilities.invokeAndWait(() ->
+        assertDoesNotThrow(() -> {
+          var f = new Fixture(Theme.DARK);
+          var a = f.area;
+          a.insert("stone ".repeat(100), a.getLineStartOffset(ANCHOR));
+          f.layout();
+          var card = card(Buttons.quiet("Close"));
+          a.showAfter(ANCHOR, card);
+          f.layout();
+          int home = card.getX();
+          var viewport = f.scroll.getViewport();
+          viewport.setViewPosition(new Point(200, 0));
+          assertEquals(home + 200, card.getX());
+          viewport.setViewPosition(new Point(80, 0));
+          assertEquals(home + 80, card.getX());
+          viewport.setViewPosition(new Point());
+          assertEquals(home, card.getX());
+        }));
+  }
+
   @Test
   void wrappedAnchorReservesSpaceAfterItsLastVisualRow() throws Exception {
     SwingUtilities.invokeAndWait(() ->

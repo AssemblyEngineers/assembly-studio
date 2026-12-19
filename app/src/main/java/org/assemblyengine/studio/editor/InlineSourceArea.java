@@ -9,6 +9,7 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.Shape;
 import java.awt.event.ActionEvent;
+import java.awt.event.HierarchyEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.InputMethodEvent;
 import java.awt.event.KeyEvent;
@@ -25,8 +26,10 @@ import javax.swing.Icon;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPopupMenu;
+import javax.swing.JViewport;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.event.ChangeListener;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultEditorKit;
 import javax.swing.text.Document;
@@ -76,6 +79,10 @@ class InlineSourceArea extends OffscreenTextArea {
   private Map<Integer, FindingMark> findingMarks = Map.of();
   private List<JLabel> accessibleMarks;
   private JComponent card;
+  // The card is pinned to the visible left edge. Layout alone placed it only when something else
+  // relaid the editor, so a horizontal scroll moved it one way and left it behind the other way.
+  private final ChangeListener viewMoved = event -> pinCard();
+  private JViewport scrolledBy;
   private Position anchor;
   private int cardHeight;
   private Runnable layoutChanged = () -> {};
@@ -148,6 +155,9 @@ class InlineSourceArea extends OffscreenTextArea {
     // Studio owns the menu and its stable action names.
     setPopupMenu(null);
     setLayout(null);
+    addHierarchyListener(event -> {
+      if ((event.getChangeFlags() & HierarchyEvent.PARENT_CHANGED) != 0) followViewport();
+    });
     getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
         .put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), CLOSE_CARD);
     // The library binds Home and End to the ends of the whole document on macOS, so End on a
@@ -485,6 +495,21 @@ class InlineSourceArea extends OffscreenTextArea {
       revalidate();
     }
     card.setBounds(getVisibleRect().x + x, gapStart(insets.top) + padding(), width, height);
+  }
+
+  /// Follows the viewport the area is in, so a scroll in either direction keeps the card pinned.
+  private void followViewport() {
+    var now = getParent() instanceof JViewport viewport ? viewport : null;
+    if (now == scrolledBy) return;
+    if (scrolledBy != null) scrolledBy.removeChangeListener(viewMoved);
+    scrolledBy = now;
+    if (now != null) now.addChangeListener(viewMoved);
+  }
+
+  private void pinCard() {
+    if (card == null || !card.isVisible()) return;
+    int x = getVisibleRect().x + getInsets().left + padding();
+    if (card.getX() != x) card.setLocation(x, card.getY());
   }
 
   private int gapLine() {

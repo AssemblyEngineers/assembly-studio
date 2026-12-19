@@ -135,10 +135,23 @@ public final class FindingCopy {
   }
 
   /// The title drawn beside a finding's line in the editor, which is plain text: the catalog's
-  /// backticks around names such as `site.ae` showed there as they are.
+  /// backticks around names such as `site.ae` showed there as they are. The line has room for one
+  /// sentence, and a press on it opens the card with the rest.
   public static String inlineTitle(Finding finding, String fullTitle) {
     if (unlistedBlock(finding.diagnostic())) return "Unlisted block";
-    return solveStanding(finding) == SolveStanding.STALE ? "Needs solve" : plain(fullTitle);
+    return solveStanding(finding) == SolveStanding.STALE
+        ? "Needs solve"
+        : leadSentence(plain(fullTitle));
+  }
+
+  /// The first sentence with its full stop. Engine messages break between sentences with a newline,
+  /// which the line drew as nothing: "support.Build".
+  private static String leadSentence(String text) {
+    var first = text.strip();
+    int line = first.indexOf('\n');
+    if (line >= 0) first = first.substring(0, line).strip();
+    int stop = first.indexOf(". ");
+    return stop < 0 ? first : first.substring(0, stop + 1);
   }
 
   private static SolveStanding solveStanding(Finding finding) {
