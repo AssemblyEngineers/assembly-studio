@@ -57,7 +57,7 @@ class ViewPoseTest {
   }
 
   @Test
-  void aSectionWhileWalkingIsCutFromTheWalkersSideAndNotTheOrbitCameras() {
+  void aSectionWhileWalkingCutsWhatLiesBetweenTheWalkerAndThePointLookedAt() {
     var pose = new ViewPose(HOME);
     var orbitSection = pose.sectionSeenFromHere();
     assertTrue(orbitSection.activeAt() > 0, "the orbit camera looks at x 5, z 3");
@@ -66,10 +66,17 @@ class ViewPoseTest {
     pose.place(Camera.walking(-30, 70, -20, 0, 0));
     var section = pose.sectionSeenFromHere();
 
-    assertTrue(section.activeAt() < -10, "the plane runs through the walker, not the orbit view");
+    assertTrue(section.activeAt() < -10, "the plane is at the walker, not the orbit view");
     // The walker looks along +z, so the eye is on the -z side of the point looked at.
     assertEquals(CutRegion.Face.MAX_Z, section.active());
-    assertEquals(-21, section.activeAt());
+    double[] eye = pose.camera().eye();
+    double targetZ = pose.camera().z();
+    assertTrue(targetZ > eye[2], "the point looked at is ahead of the walker");
+    assertEquals((int) Math.floor(targetZ) - 1, section.activeAt());
+    // A cell in front of the walker, between the eye and the point looked at, is cut.
+    assertTrue(section.hidesCell(-30, 70, (long) Math.floor(eye[2]) + 1), "a cell ahead is cut");
+    assertTrue(section.hidesCell(-30, 70, (long) Math.floor(eye[2]) - 1), "a cell behind is cut");
+    assertFalse(section.hidesCell(-30, 70, (long) Math.floor(targetZ) + 1), "the target stays");
   }
 
   @Test

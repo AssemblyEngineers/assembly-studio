@@ -116,14 +116,15 @@ final class ViewPose {
 
   /// The section that cuts away the side of the site nearest the view, from a vertical plane
   /// through the point looked at. It reads the live camera, so a walker gets the side they look
-  /// from and not the orbit view they left. A walker's plane runs through the eye, since the point
-  /// looked at is a distance ahead and cutting up to it would empty the view.
+  /// from and not the orbit view they left. Walking or orbiting, the plane runs through the point
+  /// looked at, so what lies between the viewer and that point is what goes. A plane through the
+  /// eye would hide only what is behind a walker, which changes nothing on screen.
   CutRegion sectionSeenFromHere() {
     double[] eye = camera.eye();
     double dx = eye[0] - camera.x();
     double dz = eye[2] - camera.z();
-    double atX = walking() ? eye[0] : camera.x();
-    double atZ = walking() ? eye[2] : camera.z();
+    double atX = camera.x();
+    double atZ = camera.z();
     if (Math.abs(dx) >= Math.abs(dz)) {
       int plane = (int) Math.floor(atX);
       return dx >= 0
