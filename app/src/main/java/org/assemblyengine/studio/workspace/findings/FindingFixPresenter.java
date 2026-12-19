@@ -97,7 +97,8 @@ public final class FindingFixPresenter implements AutoCloseable {
   }
 
   private String navigationReason() {
-    if (editor.isBusy()) return "Wait for the current file operation.";
+    var busy = editor.busyReason();
+    if (busy != null) return busy;
     if (findings.canNavigateFinding()) return null;
     return findings.filterText().isEmpty()
         ? "No visible findings to navigate."
@@ -115,7 +116,8 @@ public final class FindingFixPresenter implements AutoCloseable {
     var maximized = dock.maximizedPane();
     if (maximized != null && !maximized.equals("editor"))
       return "Restore the expanded pane to see the editor.";
-    if (editor.isBusy()) return "Wait for the current file operation.";
+    var busy = editor.busyReason();
+    if (busy != null) return busy;
     if (waitingForCheck()) return "Wait for the engine to finish checking the design.";
     return null;
   }
@@ -301,14 +303,16 @@ public final class FindingFixPresenter implements AutoCloseable {
     if (session == null) return closedReason();
     if (session.update.busy() || session.deciding) return "Wait for the fix check to finish.";
     if (eligible().isEmpty()) return "The findings or design text changed. Review fixes again.";
-    if (editor.isBusy()) return "Wait for the current file operation.";
+    var busy = editor.busyReason();
+    if (busy != null) return busy;
     var row = selectedRow();
     return row == null ? "Select a finding with a proposed fix." : row.reason();
   }
 
   private String sourceReason() {
     if (session == null || session.deciding) return "Open a fix comparison first.";
-    if (editor.isBusy()) return "Wait for the current file operation.";
+    var busy = editor.busyReason();
+    if (busy != null) return busy;
     var finding = findings.selectedLiveFinding();
     if (finding == null) return "Select a live finding in the drawer.";
     return DiagnosticLocation.fromFinding(finding).isEmpty()

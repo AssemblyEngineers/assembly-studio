@@ -1747,7 +1747,8 @@ public final class EditorPanel extends ToolWindow
   }
 
   public String diskComparisonReason() {
-    if (isBusy()) return "Wait for the current file operation.";
+    var busy = busyReason();
+    if (busy != null) return busy;
     if (current() == null) return "Open a saved text file first.";
     if (comparing()) return "Close the current comparison first.";
     return currentChangedOnDisk() ? null : "The open file has no disk change to compare.";

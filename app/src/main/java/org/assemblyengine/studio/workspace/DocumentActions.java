@@ -169,10 +169,8 @@ final class DocumentActions implements AutoCloseable {
   private void retryFileAction(String id, Path target) {
     if (disposed) return;
     if (editor.isBusy() || !editor.selectPath(target)) {
-      status.message(
-          editor.isBusy()
-              ? "Wait for the current file operation."
-              : target + " is no longer open.");
+      var busy = editor.busyReason();
+      status.message(busy != null ? busy : target + " is no longer open.");
       return;
     }
     run.accept(id);
@@ -198,8 +196,9 @@ final class DocumentActions implements AutoCloseable {
   /// it active, except while a disk conflict has to be shown to be resolved.
   void closeTab(EditorPanel.Tab tab) {
     if (disposed || tab == null || !editor.hasOpenTab(tab)) return;
-    if (editor.isBusy()) {
-      status.message("Wait for the current file operation.");
+    var busy = editor.busyReason();
+    if (busy != null) {
+      status.message(busy);
       return;
     }
     if (!tab.buffer.dirty()) {

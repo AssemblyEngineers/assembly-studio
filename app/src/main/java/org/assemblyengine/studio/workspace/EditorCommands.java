@@ -63,7 +63,8 @@ record EditorCommands(
         "finding.open-line",
         editor::openFindingAtAction,
         () -> {
-          if (editor.isBusy()) return "Wait for the current file operation.";
+          var busy = editor.busyReason();
+          if (busy != null) return busy;
           return editor.hasFindingAtAction() ? null : "There is no finding on this line.";
         });
     service(commands, "edit.complete", editor::complete);
@@ -78,12 +79,14 @@ record EditorCommands(
   }
 
   String fileReason() {
-    if (editor.isBusy()) return "Wait for the current file operation.";
+    var busy = editor.busyReason();
+    if (busy != null) return busy;
     return editor.currentFile() == null ? "Open a file first." : null;
   }
 
   private String conflictReason() {
-    if (editor.isBusy()) return "Wait for the current file operation.";
+    var busy = editor.busyReason();
+    if (busy != null) return busy;
     return editor.currentChangedOnDisk() ? null : "The open file has not changed on disk.";
   }
 
@@ -99,7 +102,8 @@ record EditorCommands(
     if (lsp.state() == LanguageServer.State.STOPPED)
       return "The engine stopped. Restart it to use this action.";
     if (lsp.state() == LanguageServer.State.UNAVAILABLE) return "The engine is starting.";
-    if (editor.isBusy()) return "Wait for the current file operation.";
+    var busy = editor.busyReason();
+    if (busy != null) return busy;
     if (id.equals("edit.format-document") && !editor.canFormatDocument())
       return "Open an editable design file first.";
     return null;

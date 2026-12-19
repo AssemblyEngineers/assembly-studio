@@ -11,6 +11,12 @@ public interface DesignFileEditing {
   /// Whether the editor is saving, reloading, formatting or opening a file now.
   boolean isBusy();
 
+  /// Why a file command must wait now, or null when the editor is not busy. Every command that may
+  /// not start beside a save, reload, format or open gives this reason, in these words.
+  default String busyReason() {
+    return isBusy() ? "Wait for the current file operation." : null;
+  }
+
   /// Opens `file` in a tab, or selects the tab that has it.
   void open(Path file);
 

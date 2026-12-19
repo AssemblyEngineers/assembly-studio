@@ -104,8 +104,8 @@ final class DesignFileWorkflow {
   String creationUnavailableReason() {
     if (closed) return "This site is closed.";
     if (site.isDemo()) return "Creating a design file requires a local site.";
-    if (editor.isBusy()) return "Wait for the current file operation.";
-    return creationContextUnavailableReason();
+    var busy = editor.busyReason();
+    return busy != null ? busy : creationContextUnavailableReason();
   }
 
   private String creationContextUnavailableReason() {

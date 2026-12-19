@@ -102,7 +102,7 @@ public final class InlineFindings {
     if (reason != null) return reason;
     if (finding.diagnostic().fixTitle().isBlank()) return "This finding has no fix.";
     if (editor.comparing()) return "Open the working file to use its inline fix.";
-    return editor.isBusy() ? "Wait for the current file operation." : null;
+    return editor.busyReason();
   }
 
   public void fix() {
