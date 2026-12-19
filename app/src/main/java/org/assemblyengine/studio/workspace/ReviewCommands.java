@@ -25,6 +25,7 @@ final class ReviewCommands {
         "agent.check-receipts",
         "agent.cancel",
         "agent.allow",
+        "agent.allow-always",
         "agent.reject",
         "agent.previous-message",
         "agent.next-message");

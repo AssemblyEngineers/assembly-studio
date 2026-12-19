@@ -156,9 +156,11 @@ public final class CommandPalette {
 
   private static String actionTitle(ActionContext context, StudioAction action, Component origin) {
     if (isPermissionChoice(action.id())) {
-      return action.id().equals("agent.allow")
-          ? "Go to permission request to allow a command"
-          : "Go to permission request to reject a command";
+      return switch (action.id()) {
+        case "agent.allow" -> "Go to permission request to allow a command";
+        case "agent.allow-always" -> "Go to permission request to always allow it this session";
+        default -> "Go to permission request to reject a command";
+      };
     }
     if (action.id().equals("solve.show-in-view")) return action.name() + ": solve stop";
     return origin != null && isFocusedHistory(action.id())
@@ -221,7 +223,7 @@ public final class CommandPalette {
   }
 
   private static boolean isPermissionChoice(String id) {
-    return id.equals("agent.allow") || id.equals("agent.reject");
+    return id.equals("agent.allow") || id.equals("agent.allow-always") || id.equals("agent.reject");
   }
 
   /// Runs the chosen action, or says why it cannot run and leaves the palette open.
