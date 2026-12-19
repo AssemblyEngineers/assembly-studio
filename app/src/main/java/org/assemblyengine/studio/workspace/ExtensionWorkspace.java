@@ -272,7 +272,11 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   static ModuleContext.ShapeServices shapeServices(
       ExtensionHost host, String component, Workspace.Selection selected, LanguageServer language) {
     return new ModuleContext.ShapeServices(
-        tool -> shapeToolUnavailable(tool, selected, language),
+        // The selection's kind comes first, so a tool for another kind says what to select. The
+        // window's own refusal follows, so the tool is offered only when starting it would draw.
+        tool ->
+            shapeToolUnavailable(tool, selected, language)
+                .or(() -> Optional.ofNullable(host.shapeToolRefusal(tool.member()))),
         tool -> host.startShapeTool(tool.member()),
         address -> host.inspector().levelSettings(component, address.element()));
   }

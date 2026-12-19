@@ -4223,6 +4223,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
+    public String shapeToolRefusal(String member) {
+      return shapeDrawing.addReason(member);
+    }
+
+    @Override
     public void startShapeTool(String member) {
       if (disposed) throw new IllegalStateException("This workspace is closed.");
       shapeDrawing.add(member);

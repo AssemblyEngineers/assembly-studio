@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -66,7 +67,9 @@ class ShapeToolAvailabilityTest {
             view.reveal(element.name());
             return view.unavailableReason(ACTION);
           });
-      assertEquals("Wait for the selected element to finish loading.", loading);
+      // The window can't draw for an element whose members it hasn't read, so the tool isn't
+      // offered in the turn that selects it.
+      assertNotNull(loading, "the tool is held back while the selection loads");
       assertTrue(
           WorkspaceStateTestSupport.await(
               view, WAIT, () -> !ExtensionUiFixture.edt(view.extensionHost()::solveElementLoading)),

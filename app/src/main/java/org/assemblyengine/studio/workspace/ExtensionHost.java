@@ -52,6 +52,9 @@ interface ExtensionHost {
   /// Whether the selected element's settings are still being read.
   boolean solveElementLoading();
 
+  /// Why [#startShapeTool] would refuse `member` now, or null when it would start drawing.
+  String shapeToolRefusal(String member);
+
   /// Starts drawing a new shape for the selected element's member `member`.
   void startShapeTool(String member);
 
