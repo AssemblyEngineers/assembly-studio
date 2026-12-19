@@ -102,7 +102,8 @@ public final class RecordedSite {
         ? List.of(
             new EditorStart(Path.of("plots/yard.ae"), 1, 1),
             new EditorStart(Path.of("site.ae"), 1, 1),
-            new EditorStart(Path.of("plots/east.ae"), 11, 3))
+            new EditorStart(Path.of("plots/approach.ae"), 6, 3),
+            new EditorStart(Path.of("plots/east.ae"), 4, 3))
         : List.of(sample.editor());
   }
 

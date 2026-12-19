@@ -1,0 +1,7 @@
+# East approach: the road that joins the platform deck
+road east_approach {
+  joins = platform_deck
+  width = 5
+  surface = "minecraft:stone_bricks"
+  bounds = { min = [96, 60, -39] max = [116, 66, -33] }
+}

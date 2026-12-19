@@ -89,6 +89,22 @@ class DemoLanguageServerTest {
   }
 
   @Test
+  void theRecordedConflictIsBetweenElementsInDifferentDesignFiles() {
+    var server = server();
+    var elements = server.elements();
+    var approach = elements.stream().filter(e -> e.name().equals("east_approach")).findFirst();
+    var deck = elements.stream().filter(e -> e.name().equals("platform_deck")).findFirst();
+    var conflict = server.diagnostics().stream().filter(d -> d.code().equals("AE3004")).findFirst();
+
+    assertTrue(conflict.isPresent());
+    assertTrue(conflict.get().message().contains("east_approach"));
+    // The pinned engine lets the element written later take the cells two elements share in one
+    // file, so AE3004 can only be real when the two elements sit in different files.
+    assertEquals(approach.orElseThrow().path(), conflict.get().file());
+    assertTrue(!approach.orElseThrow().path().equals(deck.orElseThrow().path()));
+  }
+
+  @Test
   void catalogEntriesAreTheEnginesWordForWord() {
     var entry = server().catalog("AE3004").orElseThrow();
 

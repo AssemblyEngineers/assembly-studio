@@ -1,7 +1,7 @@
 {
  "comment": "The ae/elementCells result for east_approach, per #388: runs along X, each ending where the role or the block changes; adopt runs carry no block.",
  "versions": {
-  "plots/east.ae": 17
+  "plots/approach.ae": 6
  },
  "element": "east_approach",
  "runs": [

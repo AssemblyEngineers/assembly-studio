@@ -134,6 +134,7 @@ class FindingDestinationDeskTest {
     openDemo();
     SwingUtilities.invokeAndWait(() -> {
       var editor = view.editorPanel();
+      assertTrue(editor.selectPath(Path.of("plots/approach.ae")));
       var area = sourceArea();
       prepareCompactProfile();
       var dock = view.dockHost();
@@ -189,6 +190,7 @@ class FindingDestinationDeskTest {
       prepareCompactProfile();
       click(view, "view.editor");
       var editor = view.editorPanel();
+      assertTrue(editor.selectPath(Path.of("plots/approach.ae")));
       var area = sourceArea();
       area.setCaretPosition(area.getDocument().getLength());
       area.replaceSelection("\n// Keep these edits\n");
@@ -228,7 +230,7 @@ class FindingDestinationDeskTest {
       var dock = view.dockHost();
       var sizes = new PaneLayout.Sizes(dock.sizes().left(), dock.sizes().right(), .44, .27);
       dock.sizes(sizes);
-      view.goTo(location("plots/east.ae", 7, 6));
+      view.goTo(location("plots/approach.ae", 2, 6));
       dock.maximizePane("view3d");
       layout(view);
       assertEquals("view3d", dock.maximizedPane());
@@ -239,11 +241,11 @@ class FindingDestinationDeskTest {
       assertTrue(dock.isOpen("editor"));
       assertEquals("inspector", dock.selectedTaskPane());
       assertEquals(sizes, dock.sizes());
-      assertEquals("plots/east.ae:7", view.caretPlace());
+      assertEquals("plots/approach.ae:2", view.caretPlace());
       assertSame(sourceArea(), focus.getFocusOwner());
 
       dock.maximizePane("editor");
-      view.goTo(location("plots/east.ae", 7, 6));
+      view.goTo(location("plots/approach.ae", 2, 6));
       assertEquals("editor", dock.maximizedPane());
     });
   }
@@ -270,7 +272,7 @@ class FindingDestinationDeskTest {
       assertTrue(dock.isOpen("editor"));
       assertFalse(dock.bottomExpanded());
       assertNull(dock.selectedDrawerPane());
-      assertEquals("plots/east.ae:7", view.caretPlace());
+      assertEquals("plots/approach.ae:2", view.caretPlace());
       assertEquals(6, view.editorPanel().caretColumn());
       var card = assertInstanceOf(FindingsTestHooks.CARD, focus.getFocusOwner());
       assertTrue(SwingUtilities.isDescendingFrom(card, sourceArea()));
@@ -627,7 +629,7 @@ class FindingDestinationDeskTest {
     var replies = new LinkedBlockingQueue<Runnable>();
     SwingUtilities.invokeAndWait(() -> {
       resize(1440, 900);
-      assertTrue(view.editorPanel().selectPath(Path.of("plots/east.ae")));
+      assertTrue(view.editorPanel().selectPath(Path.of("plots/approach.ae")));
       view.run("file.close-tab");
       view.run("view.findings");
       layout(view);
@@ -652,7 +654,7 @@ class FindingDestinationDeskTest {
     SwingUtilities.invokeAndWait(() -> {
       reply.run();
       layout(view);
-      assertEquals("plots/east.ae:7", view.caretPlace());
+      assertEquals("plots/approach.ae:2", view.caretPlace());
       assertEquals(6, view.editorPanel().caretColumn());
       assertInstanceOf(FindingsTestHooks.CARD, focus.getFocusOwner());
       assertEquals("findings", view.dockHost().selectedDrawerPane());
@@ -741,7 +743,7 @@ class FindingDestinationDeskTest {
 
   private void assertSourceVisible() {
     var editor = view.editorPanel();
-    assertEquals("plots/east.ae:7", view.caretPlace());
+    assertEquals("plots/approach.ae:2", view.caretPlace());
     assertEquals(6, editor.caretColumn());
     assertEquals("east_approach", view.selectedElementForTest());
     assertTrue(view.dockHost().isOpen("editor"));
@@ -753,7 +755,7 @@ class FindingDestinationDeskTest {
     return find(
         view.editorPanel(),
         JTextComponent.class,
-        item -> item.getText().contains("cells platform_deck"));
+        item -> item.getText().contains("road east_approach"));
   }
 
   private void click(Container surface, String action) {

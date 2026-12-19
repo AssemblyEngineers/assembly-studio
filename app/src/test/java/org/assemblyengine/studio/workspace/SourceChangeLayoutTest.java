@@ -44,9 +44,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 /// Exercises the editor actions and layout after a versioned print edit in the recorded workspace.
 class SourceChangeLayoutTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
-  private static final Path DESIGN = Path.of("plots/east.ae");
-  private static final long RECORDED_VERSION = 17;
-  private static final int BOUNDS_LINE = 10;
+  private static final Path DESIGN = Path.of("plots/approach.ae");
+  private static final long RECORDED_VERSION = 6;
+  private static final int BOUNDS_LINE = 5;
   private static final String BOUNDS = "  bounds = { min = [96, 60, -39] max = [116, 66, -33] }";
   private static final String NOTE =
       " # Keep the approach clear for track work and leave enough room between the platform"
@@ -138,8 +138,8 @@ class SourceChangeLayoutTest {
               .build();
         });
     WorkspaceTestSupport.awaitLoaded(view);
-    awaitState(() -> DESIGN.equals(view.editorPanel().currentFile()), "the recorded design tab");
     SwingUtilities.invokeAndWait(() -> {
+      assertTrue(view.editorPanel().selectPath(DESIGN), "the recorded design tab");
       view.view3dPane().setMode(ViewMode.PLAN);
       view.setSize(WINDOW);
       layoutWorkspace();
