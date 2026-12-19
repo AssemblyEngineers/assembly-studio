@@ -41,6 +41,7 @@ import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
@@ -737,6 +738,42 @@ class WorkspaceAvailabilityTest {
     if (component instanceof Container container)
       for (var child : container.getComponents()) if (hasText(child, text)) return true;
     return false;
+  }
+
+  /// Every file command that must not start beside a save, reload, format or open gives the same
+  /// reason while one runs, and its own reason again once it has finished.
+  @Test
+  void aFileOperationInFlightHoldsBackTheFileCommandsWithOneReason() throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site\n");
+    var view = new WorkspaceView[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      view[0] = new WorkspaceView(DemoSite.openLocal(root));
+    });
+    try {
+      WorkspaceTestSupport.awaitLoaded(view[0]);
+      var busy = "Wait for the current file operation.";
+      var ids =
+          List.of(
+              "file.save-all",
+              "file.reload",
+              "file.close-tab",
+              EditorPanel.COMPARE_WITH_DISK,
+              EditorPanel.RELOAD_FROM_DISK,
+              EditorPanel.KEEP_MY_VERSION,
+              "finding.open-line",
+              NewDesignFileDialog.ACTION,
+              "file.add-example-design");
+      SwingUtilities.invokeAndWait(() -> {
+        var editor = view[0].editorPanel();
+        editor.setFileOperationBusy(true);
+        for (var id : ids) assertEquals(busy, view[0].unavailableReason(id), id);
+        editor.setFileOperationBusy(false);
+        for (var id : ids) assertNotEquals(busy, view[0].unavailableReason(id), id);
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(() -> view[0].dispose());
+    }
   }
 
   private static Set<String> ids(String values) {
