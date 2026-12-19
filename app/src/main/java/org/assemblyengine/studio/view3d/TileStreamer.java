@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -223,6 +224,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   private double cameraZ;
   private double viewDistance;
   private double blockPixels = Double.POSITIVE_INFINITY;
+  private TilePlan.Reveal reveal = TilePlan.Reveal.NONE;
   // Whether a block is so small in the picture that every tile is a skin.
   private boolean allSkins;
   // No tile farther than this from the point the camera looks at is whole, because the cache has
@@ -326,6 +328,23 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   /// @param distance the requested view radius around the target in world blocks
   /// @param blockPixels the projected width of one block at the target in device pixels
   public void view(double x, double z, double distance, double blockPixels) {
+    view(x, z, distance, blockPixels, TilePlan.Reveal.NONE);
+  }
+
+  /// As [#view(double, double, double, double)], also saying what the view asks to see inside: the
+  /// walking eye and the cut level. World tiles the eye is in or near, and those a cut opens up,
+  /// are built with every quad ([TilePlan#FULL]) and the rest stay shells.
+  public void view(
+      double x,
+      double z,
+      double distance,
+      double blockPixels,
+      Optional<WalkingEye> eye,
+      OptionalInt cutLevel) {
+    view(x, z, distance, blockPixels, new TilePlan.Reveal(eye, cutLevel));
+  }
+
+  void view(double x, double z, double distance, double blockPixels, TilePlan.Reveal reveal) {
     boolean changed;
     List<TilePlan.Wanted> next;
     synchronized (lock) {
@@ -334,6 +353,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
       cameraZ = z;
       viewDistance = distance;
       this.blockPixels = blockPixels;
+      this.reveal = reveal;
       allSkins = TilePlan.allSkins(blockPixels, allSkins);
       viewed = true;
       changed = replan(true);
@@ -363,8 +383,19 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
           return false;
         },
         worldTiles,
+        (tx, tz) -> TilePlan.full(tx, tz, reveal, topOf(tx, tz)),
         config.maxTiles(),
         drawnLayers());
+  }
+
+  /// The highest block of a world tile's geometry, from any mesh of it that is loaded. Every form
+  /// of a tile keeps its highest quad, so the answer does not depend on which form is there.
+  private OptionalInt topOf(long tx, long tz) {
+    for (int detail : new int[] {TilePlan.FULL, TilePlan.WHOLE, TilePlan.SKIN}) {
+      var entry = loaded(new TilePlan.Id(SceneTile.Layer.WORLD, tx, tz, detail));
+      if (entry != null) return OptionalInt.of(entry.mesh().bounds().maxY());
+    }
+    return OptionalInt.empty();
   }
 
   /// Restricts requests to world tiles that intersect the snapshot's block bounds. The maximum
@@ -641,8 +672,13 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
 
   private MeshCache.Entry tileToDraw(TilePlan.Id id) {
     var entry = loaded(id);
-    // Until the mesh asked for arrives, the other one of the same tile stands in for it.
-    return entry != null ? entry : loaded(id.withDetail(TilePlan.otherDetail(id.detail())));
+    if (entry != null) return entry;
+    // Until the mesh asked for arrives, another form of the same tile stands in for it.
+    for (int detail : TilePlan.standIns(id.detail())) {
+      entry = loaded(id.withDetail(detail));
+      if (entry != null) return entry;
+    }
+    return null;
   }
 
   /// Protects wanted meshes and their visible stand-ins during cache eviction. Treat the arriving
@@ -650,8 +686,14 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   private boolean drawnForView(MeshCache.Entry entry, TilePlan.Id arriving) {
     var id = entry.id();
     if (wanted.containsKey(id)) return true;
-    var other = id.withDetail(TilePlan.otherDetail(id.detail()));
-    return wanted.containsKey(other) && !other.equals(arriving) && loaded(other) == null;
+    for (int detail : new int[] {TilePlan.FULL, TilePlan.WHOLE, TilePlan.SKIN}) {
+      var other = id.withDetail(detail);
+      if (detail == id.detail() || !wanted.containsKey(other)) continue;
+      boolean standsIn = false;
+      for (int in : TilePlan.standIns(detail)) standsIn |= in == id.detail();
+      if (standsIn && !other.equals(arriving) && loaded(other) == null) return true;
+    }
+    return false;
   }
 
   /// Counts exact-detail world tiles wanted by the current view, not every tile in the snapshot.
@@ -1219,7 +1261,11 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   /// The key a tile's mesh is cached under: the engine's key, and for a skin a key of its own,
   /// since it is a different mesh of the same file.
   private static String meshKey(TileRef ref, TilePlan.Id id) {
-    return id.detail() == TilePlan.SKIN ? ref.key() + "#skin" : ref.key();
+    return switch (id.detail()) {
+      case TilePlan.SKIN -> ref.key() + "#skin";
+      case TilePlan.FULL -> ref.key() + "#full";
+      default -> ref.key();
+    };
   }
 
   private static Throwable unwrapped(Throwable failure) {
@@ -1301,16 +1347,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
         var tile = tileReader.read(config.site(), ref.path());
         if (!tile.assets().orElse(NO_ARCHIVE).equals(target.fingerprint()))
           throw new IOException("The tile was built with another asset archive than the atlas");
-        built =
-            MeshBuilder.build(
-                meshKey(ref, id),
-                tile,
-                target,
-                id.detail() == TilePlan.SKIN
-                    ? MeshBuilder.Form.SKIN
-                    : tile.layer() == SceneTile.Layer.WORLD
-                        ? MeshBuilder.Form.SHELL
-                        : MeshBuilder.Form.ALL);
+        built = MeshBuilder.build(meshKey(ref, id), tile, target, formOf(id, tile));
       } catch (Throwable failure) {
         settle(null, failure);
         return;
@@ -1367,6 +1404,14 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
       if (old != null && !old.equals(key)) cache.remove(old);
       return relieve();
     }
+  }
+
+  /// How a tile's mesh is built: a skin for skin detail, every quad of a design tile or of a full
+  /// world tile, and otherwise the shell of a world tile.
+  private static MeshBuilder.Form formOf(TilePlan.Id id, SceneTile tile) {
+    if (id.detail() == TilePlan.SKIN) return MeshBuilder.Form.SKIN;
+    if (tile.layer() != SceneTile.Layer.WORLD) return MeshBuilder.Form.ALL;
+    return id.detail() == TilePlan.FULL ? MeshBuilder.Form.FULL : MeshBuilder.Form.SHELL;
   }
 
   private void forget(List<MeshCache.Entry> removed) {

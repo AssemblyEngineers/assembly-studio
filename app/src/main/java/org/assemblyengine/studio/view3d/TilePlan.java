@@ -5,6 +5,8 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.SceneTile;
 import org.assemblyengine.studio.serve.Span;
@@ -84,9 +86,52 @@ final class TilePlan {
   /// of a MiB. The number is not the engine's detail 1, which is never asked for.
   static final int SKIN = 2;
 
+  /// A world tile built with every quad, for where the eye is in or near it or a cut opens it up
+  /// (see [Reveal]). A [#WHOLE] world tile is a shell that drops faces [MeshBuilder#BURIED_DEPTH]
+  /// or more rows below the highest top in a column, which for a building is the roof. The mesh
+  /// itself reports detail [#WHOLE]; this number only tells the plan and the cache which form of
+  /// the tile is wanted.
+  static final int FULL = 3;
+
   /// The other way a tile is drawn, which stands in for it until its own mesh is ready.
   static int otherDetail(int detail) {
-    return detail == SKIN ? WHOLE : SKIN;
+    return detail == SKIN ? WHOLE : detail == FULL ? WHOLE : SKIN;
+  }
+
+  /// The details that stand in for `detail`, best first, until its own mesh is ready. A full tile
+  /// is replaced by its shell, so there is no gap while the full mesh is made. A full mesh also
+  /// stands in for the shell when a cut that needed it is lifted, until the shell is made.
+  static int[] standIns(int detail) {
+    return switch (detail) {
+      case FULL -> new int[] {WHOLE, SKIN};
+      case SKIN -> new int[] {WHOLE};
+      default -> new int[] {FULL, SKIN};
+    };
+  }
+
+  /// What the view asks to see inside: where the walking eye is, if one is walking, and the block
+  /// level of the cut, if one is active.
+  record Reveal(Optional<WalkingEye> eye, OptionalInt cutLevel) {
+    static final Reveal NONE = new Reveal(Optional.empty(), OptionalInt.empty());
+  }
+
+  /// A world tile is full when the eye is within this many blocks of it, so the eye can walk across
+  /// a tile edge into a building without the next tile popping from a shell to full in view.
+  static final double EYE_REACH = TILE_BLOCKS / 2.0;
+
+  /// Whether a world tile is built with every quad, for a [Reveal] and the highest block of the
+  /// tile's geometry (empty while no mesh of it has been made).
+  ///
+  /// The eye makes a tile full when it is within [#EYE_REACH] of the tile. A cut makes a tile full
+  /// when something of the tile stands above the cut, since the shell has dropped the interior
+  /// below that top. A tile whose top is not known yet is full, so a tile under a cut is built once
+  /// in the form it needs. With neither, a tile is never full, so a view with no cut and no walking
+  /// eye costs what it did before.
+  static boolean full(long tx, long tz, Reveal reveal, OptionalInt top) {
+    var eye = reveal.eye();
+    if (eye.isPresent() && distance(eye.get().x(), eye.get().z(), tx, tz) <= EYE_REACH) return true;
+    return reveal.cutLevel().isPresent()
+        && top.orElse(Integer.MAX_VALUE) > reveal.cutLevel().getAsInt();
   }
 
   /// A block narrower than this many pixels of the picture, at the point the camera looks at, is
@@ -142,11 +187,7 @@ final class TilePlan {
     return wanted(x, z, view, near, keep, whole, (tx, tz) -> true, limit, layers);
   }
 
-  /// As above, with world tiles only where `world` has them: the tiles of the snapshot. A tile
-  /// beyond the snapshot has no ground to draw, yet each one is a file the engine writes and a
-  /// request it answers. A far view of a site of 16 tiles asked for 1,024 of them, and the world
-  /// took 14.5 s to load where its 16 tiles take a fraction of that. The design is not bound by the
-  /// snapshot, so its tiles are wanted as before.
+  /// As above, with world tiles only where `world` has them.
   static List<Wanted> wanted(
       double x,
       double z,
@@ -155,6 +196,28 @@ final class TilePlan {
       double keep,
       Tiles whole,
       Tiles world,
+      int limit,
+      List<SceneTile.Layer> layers) {
+    return wanted(x, z, view, near, keep, whole, world, (tx, tz) -> false, limit, layers);
+  }
+
+  /// As above, with world tiles only where `world` has them: the tiles of the snapshot. A tile
+  /// beyond the snapshot has no ground to draw, yet each one is a file the engine writes and a
+  /// request it answers. A far view of a site of 16 tiles asked for 1,024 of them, and the world
+  /// took 14.5 s to load where its 16 tiles take a fraction of that. The design is not bound by the
+  /// snapshot, so its tiles are wanted as before.
+  ///
+  /// A world tile that is drawn whole and that `full` names is wanted as [#FULL]. Other tiles and
+  /// the design are never full.
+  static List<Wanted> wanted(
+      double x,
+      double z,
+      double view,
+      double near,
+      double keep,
+      Tiles whole,
+      Tiles world,
+      Tiles full,
       int limit,
       List<SceneTile.Layer> layers) {
     // A circle of this radius holds more than `limit` tiles, so no larger one is worth walking.
@@ -183,7 +246,10 @@ final class TilePlan {
       for (int i = 0; i < found.size() && taken < limit; i++) {
         var spot = found.get(i);
         if (layer == SceneTile.Layer.WORLD && !world.has(spot.tx(), spot.tz())) continue;
-        result.add(new Wanted(new Id(layer, spot.tx(), spot.tz(), spot.detail()), spot.distance()));
+        int detail = spot.detail();
+        if (layer == SceneTile.Layer.WORLD && detail == WHOLE && full.has(spot.tx(), spot.tz()))
+          detail = FULL;
+        result.add(new Wanted(new Id(layer, spot.tx(), spot.tz(), detail), spot.distance()));
         taken++;
       }
     }

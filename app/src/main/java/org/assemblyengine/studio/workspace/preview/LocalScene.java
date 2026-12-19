@@ -10,6 +10,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
@@ -48,6 +49,7 @@ import org.assemblyengine.studio.view3d.TileMesh;
 import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.VertexLayout;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.view3d.WalkingEye;
 import org.assemblyengine.studio.view3d.WorldCellPick;
 import org.assemblyengine.studio.workspace.command.ArchiveSelection.Checked;
 import org.assemblyengine.studio.workspace.command.ArchiveSelection.Surface;
@@ -365,6 +367,7 @@ public final class LocalScene implements AutoCloseable {
             });
     pause.setRepeats(false);
     pane.onCameraChange(camera -> driveSoon());
+    pane.onOptionChange(this::driveSoon);
     // How large a block is in the pane says whether the tiles are whole or skins, and that follows
     // the pane's height and the scale of the display it is on as well as the camera. A pane made
     // taller, or moved to a display of another scale, is asked about again.
@@ -1083,12 +1086,37 @@ public final class LocalScene implements AutoCloseable {
       var extent = target.get();
       double distance = FRAMING_DISTANCE * extent.span();
       now.streamer.view(
-          extent.centerX(), extent.centerZ(), viewBlocks(distance), blockPixels(distance));
+          extent.centerX(),
+          extent.centerZ(),
+          viewBlocks(distance),
+          blockPixels(distance),
+          walkingEye(),
+          cutLevel());
       return;
     }
     var camera = pane.camera();
     now.streamer.view(
-        camera.x(), camera.z(), viewBlocks(camera.distance()), blockPixels(camera.distance()));
+        camera.x(),
+        camera.z(),
+        viewBlocks(camera.distance()),
+        blockPixels(camera.distance()),
+        walkingEye(),
+        cutLevel());
+  }
+
+  /// The seam for walk navigation (ASS-115). World tiles within reach of the returned eye are built
+  /// with every quad, so a building's lower interiors are drawn. Walk navigation returns the eye's
+  /// x and z in blocks while it is on, and empty while the camera orbits. Nothing walks yet, so
+  /// this is always empty. The camera driving [#driveView] must also call [#driveSoon] when the eye
+  /// moves, as it does for any camera change.
+  private Optional<WalkingEye> walkingEye() {
+    return Optional.empty();
+  }
+
+  /// The block level of the active 3D cut, or none. A cut makes the world tiles it opens up full.
+  private OptionalInt cutLevel() {
+    var level = pane.cutLevel();
+    return level == null ? OptionalInt.empty() : OptionalInt.of(level);
   }
 
   /// How many of the screen's pixels a block is across at the point a camera `distance` blocks off

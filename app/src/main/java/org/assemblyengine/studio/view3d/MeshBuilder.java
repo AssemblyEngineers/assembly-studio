@@ -39,7 +39,12 @@ final class MeshBuilder {
     SHELL,
 
     /// The tops of the ground and the walls between them, for a far camera.
-    SKIN
+    SKIN,
+
+    /// Every quad of a world tile, with the same caps and floor as [#SHELL]. It keeps the interiors
+    /// a shell drops below the highest top of a column, for an eye inside a building or a cut that
+    /// opens one.
+    FULL
   }
 
   static Built build(String key, SceneTile tile, AtlasBuilder atlas) {
@@ -58,7 +63,8 @@ final class MeshBuilder {
   /// insufficient ground information are retained if representable.
   ///
   /// The shell caps enclosed openings at a cut edge. Both forms add a floor behind cave mouths that
-  /// remain visible.
+  /// remain visible. A [Form#FULL] keeps every quad and adds the same caps and floor, so a full
+  /// tile looks the same as its shell neighbours at a tile edge.
   static Built build(String key, SceneTile tile, AtlasBuilder atlas, Form form) {
     var quads = tile.quads();
     int[] slots = atlas.slots(tile.textures());
@@ -70,8 +76,8 @@ final class MeshBuilder {
       keep = skinned.keep();
       // The floor covers gaps where wall bands meet at different heights.
       added = skinned.walls().and(floorQuads(quads, tile.tx(), tile.tz()));
-    } else if (form == Form.SHELL) {
-      keep = shellQuads(quads, tile.tx(), tile.tz());
+    } else if (form == Form.SHELL || form == Form.FULL) {
+      if (form == Form.SHELL) keep = shellQuads(quads, tile.tx(), tile.tz());
       added =
           capQuads(quads, tile.tx(), tile.tz(), slots, atlas)
               .and(floorQuads(quads, tile.tx(), tile.tz()));
@@ -86,11 +92,9 @@ final class MeshBuilder {
   }
 
   private static int selectedCount(SceneTile.Quads quads, boolean[] keep, Added added) {
-    int capacity = quads.count();
-    if (keep != null) {
-      capacity = added.count();
-      for (boolean one : keep) if (one) capacity++;
-    }
+    if (keep == null) return quads.count() + added.count();
+    int capacity = added.count();
+    for (boolean one : keep) if (one) capacity++;
     return capacity;
   }
 

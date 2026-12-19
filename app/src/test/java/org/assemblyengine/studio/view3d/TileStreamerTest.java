@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -208,6 +209,52 @@ class TileStreamerTest {
     assertEquals(TilePlan.SKIN, meshOf(streamer, 0, 0).orElseThrow().detail());
     assertFalse(streamer.worldProgress().loading());
     assertEquals(5, streamer.meshes().size());
+  }
+
+  @Test
+  void aTileTheEyeIsInIsMadeFullAndItsShellStaysOnScreenUntilThen() throws Exception {
+    var engine = new FakeEngine(site, true);
+    var streamer = streamer(engine, config(10, 100, 1 << 26, 1, 1));
+    streamer.view(32, 32, 0);
+    await(() -> engine.requests().size() == 1);
+    engine.answer(0);
+    await(() -> streamer.idle() && streamer.meshes().size() == 1);
+    var shell = meshOf(streamer, 0, 0).orElseThrow();
+    assertFalse(shell.key().endsWith("#full"));
+
+    var eye = new TilePlan.Reveal(Optional.of(new WalkingEye(32, 32)), OptionalInt.empty());
+    streamer.view(32, 32, 0, Double.POSITIVE_INFINITY, eye);
+    await(() -> engine.requests().size() == 2);
+
+    assertSame(shell, meshOf(streamer, 0, 0).orElseThrow(), "the shell stands in");
+    engine.answer(1);
+    await(() -> streamer.idle() && meshOf(streamer, 0, 0).orElseThrow() != shell);
+    assertTrue(meshOf(streamer, 0, 0).orElseThrow().key().endsWith("#full"));
+
+    // With the eye gone the tile is a shell again, and the full mesh stands in until it is.
+    streamer.view(32, 32, 0, Double.POSITIVE_INFINITY, TilePlan.Reveal.NONE);
+    assertEquals(1, streamer.meshes().size());
+  }
+
+  @Test
+  void aTileACutOpensUpIsMadeFullAndOneItLeavesAloneIsNot() throws Exception {
+    var engine = new FakeEngine(site, true);
+    var streamer = streamer(engine, config(10, 100, 1 << 26, 1, 1));
+    streamer.view(32, 32, 0);
+    await(() -> engine.requests().size() == 1);
+    engine.answer(0);
+    await(() -> streamer.idle() && streamer.meshes().size() == 1);
+    int top = meshOf(streamer, 0, 0).orElseThrow().bounds().maxY();
+
+    var above = new TilePlan.Reveal(Optional.empty(), OptionalInt.of(top + 1));
+    streamer.view(32, 32, 0, Double.POSITIVE_INFINITY, above);
+    assertTrue(engine.requests().size() == 1, "a cut above the top asks for nothing");
+
+    var below = new TilePlan.Reveal(Optional.empty(), OptionalInt.of(top - 1));
+    streamer.view(32, 32, 0, Double.POSITIVE_INFINITY, below);
+    await(() -> engine.requests().size() == 2);
+    engine.answer(1);
+    await(() -> streamer.idle() && meshOf(streamer, 0, 0).orElseThrow().key().endsWith("#full"));
   }
 
   /// The bytes of a whole tile and of a skin of the stand-in engine, as a streamer makes them.

@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.view3d;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -7,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.stream.Collectors;
 import org.assemblyengine.studio.serve.SceneTile.Layer;
 import org.assemblyengine.studio.view3d.TilePlan.Id;
@@ -259,5 +262,78 @@ class TilePlanTest {
       for (long tz = batch.tzMin(); tz <= batch.tzMax(); tz++)
         for (long tx = batch.txMin(); tx <= batch.txMax(); tx++)
           assertTrue(named.add(tx + "," + tz), "tile " + tx + "," + tz + " is in two requests");
+  }
+
+  private static TilePlan.Reveal eyeAt(double x, double z) {
+    return new TilePlan.Reveal(Optional.of(new WalkingEye(x, z)), OptionalInt.empty());
+  }
+
+  private static TilePlan.Reveal cutAt(int level) {
+    return new TilePlan.Reveal(Optional.empty(), OptionalInt.of(level));
+  }
+
+  @Test
+  void noEyeAndNoCutMakeNoTileFull() {
+    assertFalse(TilePlan.full(0, 0, TilePlan.Reveal.NONE, OptionalInt.of(200)));
+    assertFalse(TilePlan.full(0, 0, TilePlan.Reveal.NONE, OptionalInt.empty()));
+  }
+
+  @Test
+  void aTileTheEyeIsInOrNearIsFullAndAFarOneIsNot() {
+    var top = OptionalInt.of(80);
+    // The eye is in tile (0, 0), 10 blocks from its east edge.
+    var eye = eyeAt(54, 20);
+
+    assertTrue(TilePlan.full(0, 0, eye, top));
+    assertTrue(TilePlan.full(1, 0, eye, top), "the next tile starts 10 blocks away");
+    assertFalse(TilePlan.full(2, 0, eye, top), "this one starts 74 blocks away");
+    assertFalse(TilePlan.full(-1, 0, eye, top), "this one ends 54 blocks away");
+  }
+
+  @Test
+  void aTileACutOpensUpIsFullAndAnotherIsNot() {
+    assertTrue(TilePlan.full(0, 0, cutAt(60), OptionalInt.of(80)), "a roof above the cut");
+    assertFalse(TilePlan.full(0, 0, cutAt(90), OptionalInt.of(80)), "nothing above the cut");
+    assertFalse(TilePlan.full(0, 0, cutAt(80), OptionalInt.of(80)), "the top is at the cut");
+    assertTrue(
+        TilePlan.full(0, 0, cutAt(60), OptionalInt.empty()),
+        "a tile not built yet is built in the form the cut needs");
+  }
+
+  @Test
+  void onlyWholeWorldTilesAreWantedFullAndTheDesignNever() {
+    var wanted =
+        TilePlan.wanted(
+            32,
+            32,
+            500,
+            100,
+            100,
+            (tx, tz) -> false,
+            (tx, tz) -> true,
+            (tx, tz) -> tx == 0 || tx == 4,
+            400,
+            List.of(Layer.WORLD, Layer.DESIGN));
+
+    var origin =
+        wanted.stream()
+            .filter(w -> w.id().layer() == Layer.WORLD && w.id().tx() == 0 && w.id().tz() == 0)
+            .findFirst()
+            .orElseThrow();
+    assertEquals(TilePlan.FULL, origin.id().detail());
+    assertTrue(
+        wanted.stream()
+            .filter(w -> w.id().layer() == Layer.WORLD && w.id().tx() == 4)
+            .allMatch(w -> w.id().detail() == TilePlan.SKIN),
+        "a skin is not made full");
+    assertTrue(
+        wanted.stream()
+            .filter(w -> w.id().layer() == Layer.DESIGN)
+            .noneMatch(w -> w.id().detail() == TilePlan.FULL));
+  }
+
+  @Test
+  void aFullTileIsStoodInForByItsShellThenItsSkin() {
+    assertArrayEquals(new int[] {TilePlan.WHOLE, TilePlan.SKIN}, TilePlan.standIns(TilePlan.FULL));
   }
 }

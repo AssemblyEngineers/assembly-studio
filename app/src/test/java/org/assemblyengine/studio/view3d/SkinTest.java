@@ -334,6 +334,10 @@ class SkinTest {
   }
 
   private TileMesh shell(boolean on) {
+    return shellOf(on ? MeshBuilder.Form.SHELL : MeshBuilder.Form.ALL);
+  }
+
+  private TileMesh shellOf(MeshBuilder.Form form) {
     var quads =
         List.of(
             ground(5, 100, 5),
@@ -350,12 +354,16 @@ class SkinTest {
             wall(8 * BLOCK, 50 * BLOCK, 5 * BLOCK, 1));
     var tile =
         TestTiles.read(temp, TestTiles.json(null, 1, 0, 0, List.of("minecraft:block/a"), quads));
-    return MeshBuilder.build(
-            "k",
-            tile,
-            AtlasBuilder.flat("none", 0x808080),
-            on ? MeshBuilder.Form.SHELL : MeshBuilder.Form.ALL)
-        .mesh();
+    return MeshBuilder.build("k", tile, AtlasBuilder.flat("none", 0x808080), form).mesh();
+  }
+
+  @Test
+  void aFullWorldTileKeepsTheInteriorsAShellDropsAndHasTheSameFloor() {
+    var full = shellOf(MeshBuilder.Form.FULL);
+
+    assertEquals(
+        8 + 1, full.quadCount(), "every quad of the tile, and the floor the shell has as well");
+    assertEquals(1, full.detail());
   }
 
   @Test
