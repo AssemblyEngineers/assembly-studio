@@ -614,7 +614,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private FindingNavigation createFindingNavigation() {
     var arrival =
         new FindingArrival(
-            editor,
+            editor::revealDiagnosticCaret,
+            editor::editorElementAtAction,
             lsp,
             status,
             marks,
@@ -623,7 +624,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             selection,
             this::returnToDesign,
             this::actionWindow);
-    return new FindingNavigation(editor, lsp, findings, this::workPlace, arrival);
+    return new FindingNavigation(
+        editor::openFindingLocation, lsp, findings, this::workPlace, arrival);
   }
 
   /// Built with the layout, whose pin choice it follows from the first.
@@ -1596,7 +1598,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         inspector,
         view3d::designMessage,
         lsp,
-        editor,
+        new DesignMessages.Editing(editor::openDesignText, editor::repairChoice),
         selection,
         this::runAt,
         extensions::stopsFor,
@@ -3502,7 +3504,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         () -> editor.editorElementAtAction().isPresent() ? null : "Place the caret in an element.");
     commands.bind("go.file", () -> filePicker().show(this));
     commands.bind("go.element", this::showElementNavigator, this::elementNavigationReason);
-    var lines = new GoToLineDialog(editor, this);
+    var lines = new GoToLineDialog(editor::currentFile, editor::goToLine, editor::focusText, this);
     commands.bind("go.line", lines::show, () -> editor.canGoToLine() ? null : "Open a file first.");
   }
 

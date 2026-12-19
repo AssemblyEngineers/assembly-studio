@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -38,7 +39,6 @@ import org.assemblyengine.studio.shapes.MemberNames;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.command.PlanHistory;
 import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
-import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.preview.PreviewData;
 import org.assemblyengine.studio.workspace.run.JobReport;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
@@ -51,10 +51,27 @@ public final class DesignMessages {
   static final String SHOW_STOP = "solve.show-in-view";
   public static final String MOVE_BLOCK = "finding.move-block";
   private static final String FETCH_WORLD = "server.fetch-world";
+
+  /// What a message reads and changes in the editor: the text of an open design file, and a stale
+  /// choice set to one of its words.
+  public record Editing(Function<Path, Optional<String>> openText, ChoiceRepair repair) {}
+
+  /// Sets the setting `member` that `finding` names to `word`, as one undoable edit called `title`,
+  /// and says whether the editor could start it.
+  @FunctionalInterface
+  public interface ChoiceRepair {
+    boolean repair(
+        Diagnostic finding,
+        String member,
+        String word,
+        String title,
+        Consumer<WorkspaceEditApplier.Outcome> done);
+  }
+
   private final ElementInspector inspector;
   private final Consumer<JComponent> viewport;
   private final LanguageServer lsp;
-  private final EditorPanel editor;
+  private final Editing editor;
   private final ElementSelection selection;
   private final BiConsumer<DesignAddress, String> runAt;
   private final Function<String, List<ReportedStop>> stops;
@@ -82,7 +99,7 @@ public final class DesignMessages {
       ElementInspector inspector,
       Consumer<JComponent> viewport,
       LanguageServer lsp,
-      EditorPanel editor,
+      Editing editor,
       ElementSelection selection,
       BiConsumer<DesignAddress, String> runAt,
       Function<String, List<ReportedStop>> stops,
@@ -612,7 +629,7 @@ public final class DesignMessages {
           element.name(), member == null ? null : new ShapeId(member.name(), -1, null));
     }
     return DesignAddress.finding(
-        members, range, editor.openDesignText(Path.of(element.path())).orElse(""));
+        members, range, editor.openText().apply(Path.of(element.path())).orElse(""));
   }
 
   private boolean staleChoiceSource(Members members, Diagnostic diagnostic) {
@@ -629,7 +646,8 @@ public final class DesignMessages {
     var version = lsp.fileVersions().get(diagnostic.file());
     return version != null
         && editor
-            .openDesignText(Path.of(diagnostic.file()))
+            .openText()
+            .apply(Path.of(diagnostic.file()))
             .map(text -> diagnostic.currentChoice(text, member, version))
             .orElse(false);
   }
@@ -668,16 +686,18 @@ public final class DesignMessages {
         FindingCopy.title(finding),
         word -> {
           if (!address.element().equals(selection.current())
-              || !editor.repairChoice(
-                  diagnostic,
-                  member,
-                  word,
-                  "Set " + label,
-                  outcome -> {
-                    if (outcome instanceof WorkspaceEditApplier.Applied)
-                      inspector.reportChoiceRepair(label, word);
-                    else openFinding.accept(finding);
-                  })) openFinding.accept(finding);
+              || !editor
+                  .repair()
+                  .repair(
+                      diagnostic,
+                      member,
+                      word,
+                      "Set " + label,
+                      outcome -> {
+                        if (outcome instanceof WorkspaceEditApplier.Applied)
+                          inspector.reportChoiceRepair(label, word);
+                        else openFinding.accept(finding);
+                      })) openFinding.accept(finding);
         });
   }
 

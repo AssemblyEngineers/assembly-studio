@@ -1,12 +1,14 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
+import java.nio.file.Path;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
-import org.assemblyengine.studio.workspace.editor.EditorPanel;
 
 /// Asks for a line, or line:column, in the open file and moves the caret there.
 ///
@@ -14,18 +16,29 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel;
 /// The last line gone to is offered again next time. A file changed while the dialog was open is
 /// not moved in.
 final class GoToLineDialog {
-  private final EditorPanel editor;
+  private final Supplier<Path> currentFile;
+  private final Function<String, String> goToLine;
+  private final Runnable focusText;
   private final Component parent;
   private String last = "";
 
+  /// @param currentFile the file open in the editor now
+  /// @param goToLine moves the editor's caret to the line or line:column typed, or says why not
+  /// @param focusText gives the editor's text keyboard focus
   /// @param parent the component whose window the dialog sits over
-  GoToLineDialog(EditorPanel editor, Component parent) {
-    this.editor = editor;
+  GoToLineDialog(
+      Supplier<Path> currentFile,
+      Function<String, String> goToLine,
+      Runnable focusText,
+      Component parent) {
+    this.currentFile = currentFile;
+    this.goToLine = goToLine;
+    this.focusText = focusText;
     this.parent = parent;
   }
 
   void show() {
-    var target = editor.currentFile();
+    var target = currentFile.get();
     var field = new JTextField(last);
     field.setName("messageInput");
     field.selectAll();
@@ -40,13 +53,13 @@ final class GoToLineDialog {
     go.setActionCommand("go.line");
     go.addActionListener(event -> {
       var problem =
-          target.equals(editor.currentFile())
-              ? editor.goToLine(field.getText())
+          target.equals(currentFile.get())
+              ? goToLine.apply(field.getText())
               : "The active design file changed.";
       if (problem == null) {
         last = field.getText().strip();
         dialog.dismiss();
-        SwingUtilities.invokeLater(editor::focusText);
+        SwingUtilities.invokeLater(focusText);
       } else {
         var hint = form.hintAt(0, 0);
         hint.setText(problem);

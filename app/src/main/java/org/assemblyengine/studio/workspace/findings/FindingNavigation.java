@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.workspace.findings;
 
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -17,18 +19,29 @@ import org.assemblyengine.studio.workspace.findings.FindingArrival.Presentation;
 /// nothing changes: no caret, open file, message or focus. A finding the engine no longer reported
 /// when asked is opened at its primary place, since its exact range may no longer fit the file.
 public final class FindingNavigation {
-  private final EditorPanel editor;
+  /// How the editor opens a finding's place: once the file is read, and only while `current` still
+  /// holds, it moves there and gives its answer to `completed`.
+  @FunctionalInterface
+  public interface Opening {
+    void open(
+        Optional<DiagnosticLocation> target,
+        BooleanSupplier current,
+        Consumer<EditorPanel.DiagnosticNavigation> completed);
+  }
+
+  private final Opening editor;
   private final LanguageServer lsp;
   private final AllFindings findings;
   private final Supplier<WorkPlace> place;
   private final FindingArrival arrival;
   private boolean closed;
 
+  /// @param editor how the editor opens a finding's place
   /// @param findings the listed findings, which [#jumpTo] looks a diagnostic up in
   /// @param place where the builder is working now
   /// @param arrival what a jump shows once the editor has answered it
   public FindingNavigation(
-      EditorPanel editor,
+      Opening editor,
       LanguageServer lsp,
       AllFindings findings,
       Supplier<WorkPlace> place,
@@ -88,7 +101,7 @@ public final class FindingNavigation {
     if (closed) return;
     var asked = place.get();
     boolean live = diagnostic != null && lsp.diagnostics().contains(diagnostic);
-    editor.openFindingLocation(
+    editor.open(
         diagnostic != null && !live ? location.map(DiagnosticLocation::primary) : location,
         () ->
             !closed

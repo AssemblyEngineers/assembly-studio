@@ -2,7 +2,9 @@ package org.assemblyengine.studio.workspace.findings;
 
 import java.awt.Window;
 import java.nio.file.Path;
+import java.util.Optional;
 import java.util.function.Supplier;
+import javax.swing.JComponent;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.ui.FocusReturn;
@@ -26,7 +28,8 @@ public final class FindingArrival {
     INLINE
   }
 
-  private final EditorPanel editor;
+  private final Supplier<JComponent> revealCaret;
+  private final Supplier<Optional<LanguageServer.Element>> elementAtCaret;
   private final LanguageServer lsp;
   private final StatusBar status;
   private final SceneMarks marks;
@@ -38,11 +41,14 @@ public final class FindingArrival {
 
   /// Each part is one thing a jump updates, so the list is as long as what a jump changes.
   ///
+  /// @param revealCaret scrolls the editor to its caret and gives the component that takes focus
+  /// @param elementAtCaret the design element the editor's caret is in, if any
   /// @param marks the preview's finding marks, told which finding's source was opened
   /// @param leavePlan returns the preview to the design when it shows a plan
   /// @param window the window that holds the editor, or null while it is not in one
   public FindingArrival(
-      EditorPanel editor,
+      Supplier<JComponent> revealCaret,
+      Supplier<Optional<LanguageServer.Element>> elementAtCaret,
       LanguageServer lsp,
       StatusBar status,
       SceneMarks marks,
@@ -51,7 +57,8 @@ public final class FindingArrival {
       ElementSelection selection,
       Runnable leavePlan,
       Supplier<Window> window) {
-    this.editor = editor;
+    this.revealCaret = revealCaret;
+    this.elementAtCaret = elementAtCaret;
     this.lsp = lsp;
     this.status = status;
     this.marks = marks;
@@ -86,10 +93,10 @@ public final class FindingArrival {
         presentation == Presentation.INLINE && lsp.diagnostics().contains(finding.diagnostic())
             ? inline.show(finding)
             : null;
-    var focus = card == null ? editor.revealDiagnosticCaret() : card;
+    var focus = card == null ? revealCaret.get() : card;
     // Opening a finding is a pick, so a held Inspector moves to the element it is in.
-    editor
-        .editorElementAtAction()
+    elementAtCaret
+        .get()
         .ifPresent(element -> {
           leavePlan.run();
           selection.select(element.name(), Path.of(element.path()), ElementSelection.Origin.PICKED);
