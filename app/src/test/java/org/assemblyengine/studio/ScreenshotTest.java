@@ -69,6 +69,7 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.kit.FormRow;
 import org.assemblyengine.studio.ui.kit.ValueSource;
+import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.CutRegion;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
@@ -964,6 +965,11 @@ class ScreenshotTest {
           var expected = CutRegion.over(120, 125, 67, -30, -28);
           assertEquals(expected, pane.cutRegion());
           assertFalse(expected.hidesCell(100, 65, -42), "the fence along the road stays whole");
+          // Frame the shed with the fence beside it, from above and to the side. The recorded demo
+          // world holds nothing above y 63 here, so the shed's cells are plan only and the region
+          // has no drawn blocks to take.
+          pane.moveTo(
+              Camera.framing(new double[] {104, 58, -46}, new double[] {140, 72, -22}, 0.9, 0.6));
         });
   }
 
