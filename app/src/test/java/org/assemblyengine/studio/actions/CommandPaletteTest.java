@@ -82,6 +82,8 @@ public final class CommandPaletteTest {
             action
                 .name()
                 .replace("Assembly Studio", "")
+                // The product's name, which "What Studio sends" says as it is said in the pane.
+                .replace("Studio", "")
                 .replace("3D", "")
                 .replace("Top", "")
                 .replace("Side", "")

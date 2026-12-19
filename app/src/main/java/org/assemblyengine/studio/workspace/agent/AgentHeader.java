@@ -13,7 +13,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Supplier;
 import javax.accessibility.AccessibleContext;
 import javax.accessibility.AccessibleRole;
 import javax.swing.BorderFactory;
@@ -324,15 +323,13 @@ final class AgentHeader extends StudioPanel {
   /// @param availability the reason an action cannot run, or null
   /// @param run runs an action by id
   /// @param transcript told when the builder chooses the complete transcript
-  /// @param sentWithMessages the whole text of the site details a message carries, read when asked
   AgentHeader(
       String siteName,
       Consumer<RuntimeException> failure,
       Runnable changed,
       Function<String, String> availability,
       Consumer<String> run,
-      Consumer<Boolean> transcript,
-      Supplier<String> sentWithMessages) {
+      Consumer<Boolean> transcript) {
     super(new BorderLayout());
     setOpaque(false);
     int quarter = StudioTheme.px("space-4");
@@ -364,8 +361,9 @@ final class AgentHeader extends StudioPanel {
     menu.add(disconnect);
     setup.addActionListener(event -> run.accept("agent.configure"));
     disconnect.addActionListener(event -> run.accept("agent.stop"));
-    about.addActionListener(event -> Messages.inform(this, "About agent turns", TURN_NOTE));
-    sent.addActionListener(event -> showSent(sentWithMessages.get()));
+    // Both are actions, so the palette and the Agent menu reach them as this menu does.
+    about.addActionListener(event -> run.accept("agent.about-turns"));
+    sent.addActionListener(event -> run.accept("agent.show-sent"));
     this.transcript.addActionListener(event -> transcript.accept(this.transcript.isSelected()));
     options.addActionListener(event -> {
       for (var entry : Map.of("agent.configure", setup, "agent.stop", disconnect).entrySet()) {
@@ -390,9 +388,14 @@ final class AgentHeader extends StudioPanel {
     getAccessibleContext().setAccessibleName("Agent connection");
   }
 
+  /// Says what a running turn does to the site.
+  void showAbout() {
+    Messages.inform(this, "About agent turns", TURN_NOTE);
+  }
+
   /// Shows the whole text Studio sends with every message. The dock shows only a chip for each
   /// part, so this is where the rest can be read, by keyboard like the rest of the menu.
-  private void showSent(String text) {
+  void showSent(String text) {
     var area = AgentPanel.note(text, "text-primary");
     area.setFont(StudioTheme.font("code-small"));
     area.setName("agentSentFull");

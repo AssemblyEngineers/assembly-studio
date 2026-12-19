@@ -183,7 +183,7 @@ class WorkspaceAvailabilityTest {
           server.fetch-world server.apply-dry-run server.check server.recovery server.servers
           servers.add-server servers.edit-server servers.add-site
           window.reset-layout window.resize-panes help.keymap help.view-controls help.findings help.engine help.about
-          plan.repeat view.pin-inspector
+          plan.repeat view.pin-inspector agent.about-turns agent.show-sent
           """);
 
   private static final Set<String> LOCAL_DISABLED =
@@ -276,7 +276,7 @@ class WorkspaceAvailabilityTest {
           run.clear-finished
           demo.ready demo.paused demo.reloading demo.stopped
           window.reset-layout window.resize-panes help.keymap help.view-controls help.findings help.engine help.about
-          view.pin-inspector
+          view.pin-inspector agent.about-turns agent.show-sent
           """);
 
   private static final Set<String> DEMO_DISABLED =

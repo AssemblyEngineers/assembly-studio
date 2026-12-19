@@ -474,6 +474,10 @@ public final class Actions {
     addKeyedLocal(
         "agent.choose-thinking", "Choose agent thinking level…", "alt meta T", "ctrl alt T");
     addKeyedLocal("agent.choose-mode", "Choose agent mode…", "alt meta E", "ctrl alt E");
+    // These two only show words in a dialog, so they need no chord: the Agent menu, the palette and
+    // the options menu of the pane reach them by keyboard.
+    addLocal("agent.about-turns", "About agent turns");
+    addLocal("agent.show-sent", "What Studio sends");
     addLocal("agent.send", "Send agent message");
     addLocal("agent.retry-review-send", "Retry sending review comments");
     addLocal("agent.dismiss-review-send", "Dismiss unsent review comments");
