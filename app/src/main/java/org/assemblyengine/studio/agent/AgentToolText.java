@@ -178,11 +178,10 @@ public final class AgentToolText {
             && place.get("path") instanceof AgentSaid path
             && !path.isBlank()) located.add(inSite(path, site));
     var given = new LinkedHashSet<AgentSaid>();
+    // Every one is read: a call that names two paths touches both, whichever key comes first.
     for (var key : List.of("file_path", "path", "notebook_path"))
-      if (input(fields).get(key) instanceof AgentSaid path && !path.isBlank()) {
+      if (input(fields).get(key) instanceof AgentSaid path && !path.isBlank())
         given.add(inSite(path, site));
-        break;
-      }
     var written = new LinkedHashSet<AgentSaid>();
     for (var change : changes(fields)) written.add(inSite(change.path(), site));
     return List.of(located, given, written);

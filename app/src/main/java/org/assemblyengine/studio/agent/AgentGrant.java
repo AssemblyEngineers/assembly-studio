@@ -66,7 +66,8 @@ public sealed interface AgentGrant {
     public boolean covers(AgentCall call) {
       return call.kind() == AgentToolText.Kind.WRITE
           && !call.files().isEmpty()
-          && call.files().stream().allMatch(entry -> entry.real().filter(file::equals).isPresent());
+          && call.files().stream()
+              .allMatch(entry -> entry.inside() && entry.real().filter(file::equals).isPresent());
     }
 
     @Override

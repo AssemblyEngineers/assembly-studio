@@ -212,6 +212,24 @@ public final class AgentFields {
     return "";
   }
 
+  /// Whether every field that says what the call asks for is here whole. It is not when a list or
+  /// an object in them was cut at a limit, or when a field was left out of the call for want of
+  /// room. Studio decides by what it has read, so a call with more than it read is a call it cannot
+  /// be sure of: a 21st location, or a path dropped because the input spent the call's values, may
+  /// be the one that matters.
+  public boolean whole() {
+    if (tree.get("…") instanceof Cut) return false;
+    for (var key : ASKS) if (cutIn(tree.get(key))) return false;
+    return true;
+  }
+
+  private static boolean cutIn(Object value) {
+    if (value instanceof Cut) return true;
+    if (value instanceof Map<?, ?> map) return map.values().stream().anyMatch(AgentFields::cutIn);
+    if (value instanceof List<?> items) return items.stream().anyMatch(AgentFields::cutIn);
+    return false;
+  }
+
   /// All the fields as JSON, for the details of a row.
   public AgentSaid json() {
     return AgentSaid.cut(Json.encode(plain(tree)), AgentLimits.DIFF, Integer.MAX_VALUE);

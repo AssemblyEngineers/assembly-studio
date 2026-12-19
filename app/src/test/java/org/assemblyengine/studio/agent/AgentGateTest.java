@@ -78,6 +78,15 @@ class AgentGateTest {
     return ask(Map.of("kind", "edit", "locations", locations));
   }
 
+  /// The policy of [#setUp] without the servers file it keeps inside the site.
+  private AgentPolicy withoutSecretInSite() {
+    return new AgentPolicy(
+        site,
+        Path.of(ENGINE),
+        List.of(preferences, preferences.resolve("servers.json")),
+        Map.of("HOME", temporary.resolve("home").toString(), "PATH", "/usr/bin"));
+  }
+
   private AgentGate.Ruling judge(PermissionRequest request, AgentGrant... grants) {
     return AgentGate.judge(request, policy, List.of(grants));
   }
@@ -215,9 +224,14 @@ class AgentGateTest {
     assertRule(Rule.SITE_READ, read(site + "/notes.txt"));
     assertRule(Rule.SITE_READ, read("not-yet-there/more.ae"));
     assertRule(Rule.SITE_READ, read(".ae/plans"));
-    assertRule(
-        Rule.SITE_READ, ask(Map.of("kind", "search", "rawInput", Map.of("pattern", "**/*.ae"))));
     assertRule(Rule.SITE_READ, ask(Map.of("kind", "search", "rawInput", Map.of("path", "data"))));
+    assertEquals(
+        Rule.SITE_READ,
+        AgentGate.judge(
+                ask(Map.of("kind", "search", "rawInput", Map.of("pattern", "**/*.ae"))),
+                withoutSecretInSite(),
+                List.of())
+            .rule());
     assertEquals("Reads only files in this site.", judge(read("notes.txt")).reason());
   }
 
@@ -254,7 +268,9 @@ class AgentGateTest {
 
   @Test
   void aSearchWithNoPathIsInTheSiteUnlessItsPatternReachesOut() {
-    assertRule(Rule.SITE_READ, ask(Map.of("kind", "search")));
+    assertEquals(
+        Rule.SITE_READ,
+        AgentGate.judge(ask(Map.of("kind", "search")), withoutSecretInSite(), List.of()).rule());
     for (var pattern : List.of("/etc/*", "../*", "a/../../b", "~/x"))
       assertVerdict(
           Verdict.ASK, ask(Map.of("kind", "search", "rawInput", Map.of("pattern", pattern))));
@@ -535,6 +551,287 @@ class AgentGateTest {
     var name = "x\u202E.txt";
     var grant = AgentGate.offer(edit(name), policy).orElseThrow();
     assertEquals("Always allow edits to x\\u202E.txt", grant.label());
+  }
+
+  /// 21 places, with the 21st the one that matters. Studio keeps 20, and what it did not keep it
+  /// cannot have checked.
+  private static List<Object> places(String last) {
+    var places = new ArrayList<Object>();
+    for (int at = 0; at < AgentLimits.LOCATIONS; at++) places.add(Map.of("path", "p" + at + ".ae"));
+    places.add(Map.of("path", last));
+    return places;
+  }
+
+  @Test
+  void aCallWithMoreLocationsThanStudioReadsIsAskedAndNoGrantCoversIt() {
+    for (var last : List.of(outside + "/x.ae", preferences.resolve("anything").toString())) {
+      for (var kind : List.of("edit", "read", "search")) {
+        var request = ask(Map.of("kind", kind, "locations", places(last)));
+        var ruling = judge(request);
+        assertEquals(Rule.ASKED, ruling.rule(), kind + " " + last);
+        assertEquals(Verdict.ASK, ruling.verdict());
+        assertEquals(Optional.empty(), AgentGate.offer(request, policy), "no Always allow");
+      }
+    }
+    // The names that were read still count: a servers file among the first 20 is denied.
+    var first = places(outside + "/x.ae");
+    first.set(3, Map.of("path", "servers.json"));
+    assertRule(Rule.REFUSED_PATH, ask(Map.of("kind", "read", "locations", first)));
+    // Exactly the limit is read whole.
+    assertRule(
+        Rule.SITE_EDIT, ask(Map.of("kind", "edit", "locations", places("p20.ae").subList(1, 21))));
+  }
+
+  @Test
+  void aCallWithMoreDiffBlocksThanStudioReadsIsAsked() {
+    var blocks = new ArrayList<Object>();
+    for (int at = 0; at <= AgentLimits.CONTENT_BLOCKS; at++)
+      blocks.add(
+          Map.of(
+              "type",
+              "diff",
+              "path",
+              at < AgentLimits.CONTENT_BLOCKS ? "p" + at + ".ae" : outside + "/x.ae",
+              "newText",
+              "x"));
+    var request = ask(Map.of("kind", "edit", "content", blocks));
+    assertRule(Rule.ASKED, request);
+    assertEquals(Optional.empty(), AgentGate.offer(request, policy));
+  }
+
+  @Test
+  void aCallWhoseInputSpentTheValueBudgetBeforeItsLocationsWereReadIsAsked() {
+    var input = new java.util.LinkedHashMap<String, Object>();
+    input.put("path", "notes.txt");
+    for (int key = 0; key < AgentLimits.ENTRIES - 1; key++) {
+      var values = new ArrayList<String>();
+      for (int value = 0; value < AgentLimits.ENTRIES; value++) values.add("v");
+      input.put("filler" + key, values);
+    }
+    var request =
+        ask(
+            Map.of(
+                "kind",
+                "read",
+                "rawInput",
+                input,
+                "locations",
+                List.of(Map.of("path", outside + "/passwd"))));
+    assertRule(Rule.ASKED, request);
+    assertVerdict(Verdict.ASK, request);
+    // The same call with no filler is the read of one file in the site.
+    assertRule(Rule.SITE_READ, read("notes.txt"));
+  }
+
+  @Test
+  void aGrantNeverCoversACallStudioDidNotReadWhole() {
+    var request = ask(Map.of("kind", "edit", "locations", places("notes.txt")));
+    var file = new AgentGrant.FileEdits(site.resolve("notes.txt"), AgentSaid.of("notes.txt"));
+    assertRule(Rule.ASKED, request, file);
+    var command = new java.util.LinkedHashMap<String, Object>();
+    command.put("command", "ls -la");
+    for (int key = 0; key < AgentLimits.ENTRIES; key++) command.put("extra" + key, "x");
+    var many = ask(Map.of("kind", "execute", "rawInput", command));
+    assertRule(Rule.ASKED, many, new AgentGrant.ExactCommand(List.of("ls", "-la")));
+    assertEquals(Optional.empty(), AgentGate.offer(many, policy));
+  }
+
+  @Test
+  void theEngineProgramIsRecognisedWhateverItsCase() {
+    for (var command :
+        List.of(
+            "AE apply",
+            "Ae --json apply",
+            "ASSEMBLY rollback",
+            "Assembly fetch x",
+            new java.io.File(ENGINE).getParent() + "/AE apply",
+            "/ENGINES/DEV/ae apply",
+            "env AE info")) {
+      var request = run(command);
+      assertRule(Rule.REFUSED_COMMAND, request);
+      assertEquals(Optional.empty(), AgentGate.offer(request, policy), command);
+      assertEquals(
+          Verdict.DENY,
+          AgentGate.judge(
+                  request,
+                  policy,
+                  List.of(new AgentGrant.ExactCommand(List.of(command.split(" ")))))
+              .verdict(),
+          command);
+    }
+    assertRule(Rule.REFUSED_COMMAND, run(List.of("AE", "apply")));
+    assertRule(Rule.REFUSED_COMMAND, run(List.of("/engines/dev/Ae", "--json", "receipt", "x")));
+    // The quiet forms stay exact to Studio's own program, so a name that differs in case is asked.
+    assertVerdict(Verdict.ASK, run("AE check"));
+    assertVerdict(Verdict.ASK, run(ENGINE.replace("/ae", "/AE") + " check"));
+    // A subcommand is the engine's own word and is case sensitive.
+    assertVerdict(Verdict.ASK, run("ae APPLY"));
+  }
+
+  @Test
+  void aLinkIsFollowedAndDotDotIsFoldedAndBothMustStayInTheSite() throws IOException {
+    var deep = Files.createDirectories(site.resolve("d1/d2/d3"));
+    Files.createSymbolicLink(site.resolve("a"), deep);
+    // Followed first, this stays in the site. Folded first, as Node and Bun read it, it names the
+    // servers file next to the site.
+    assertRule(Rule.REFUSED_PATH, read("a/../../prefs/servers.json"));
+    assertRule(Rule.REFUSED_PATH, edit("a/../../prefs/servers.json"));
+    assertRule(Rule.REFUSED_PATH, run("cat a/../../prefs/servers.json"));
+    // Folded first it leaves the site, followed first it stays: still not the site's.
+    assertVerdict(Verdict.ASK, read("a/../../../notes.txt"));
+    assertVerdict(Verdict.ASK, read("a/../../../elsewhere/passwd"));
+    assertVerdict(Verdict.ASK, edit("a/../../../x.ae"));
+    assertEquals(Optional.empty(), AgentGate.offer(edit("a/../../../x.txt"), policy));
+    // A link that stays in the site, read both ways, is still the site's.
+    assertRule(Rule.SITE_READ, read("a/../notes.txt"));
+    assertRule(Rule.SITE_READ, read("a/x.txt"));
+  }
+
+  @Test
+  void aHomeFolderOrAVariableIsNeverInTheSiteAndHomeIsExpandedForTheSecrets() throws IOException {
+    var home = Files.createDirectories(temporary.toRealPath().resolve("home"));
+    var servers = home.resolve(".config/assembly/servers.json");
+    Files.createDirectories(servers.getParent());
+    Files.writeString(servers, "{}");
+    var homed =
+        new AgentPolicy(
+            site, Path.of(ENGINE), List.of(servers), Map.of("HOME", home.toString(), "PATH", "/x"));
+    for (var path :
+        List.of(
+            "~/.config/assembly/servers.json",
+            "$HOME/.config/assembly/servers.json",
+            "${HOME}/.config/assembly/servers.json",
+            "~/.config/../.config/assembly/servers.json")) {
+      for (var request : List.of(read(path), edit(path), run("cat " + path))) {
+        assertEquals(Rule.REFUSED_PATH, AgentGate.judge(request, homed, List.of()).rule(), path);
+      }
+    }
+    assertEquals(
+        Rule.REFUSED_PATH,
+        AgentGate.judge(run("ls " + "--file=~/.config/assembly/servers.json"), homed, List.of())
+            .rule());
+    // Other homes and variables lead somewhere Studio cannot name: asked, with no rule to offer.
+    for (var path : List.of("~/notes.txt", "$HOME/notes.txt", "~notes.txt", "$X/notes.txt", "~")) {
+      assertEquals(Verdict.ASK, AgentGate.judge(read(path), homed, List.of()).verdict(), path);
+      assertEquals(Verdict.ASK, AgentGate.judge(edit(path), homed, List.of()).verdict(), path);
+      assertEquals(Optional.empty(), AgentGate.offer(edit(path), homed), path);
+      assertEquals(Optional.empty(), AgentGate.offer(read(path), homed), path);
+    }
+    var file = new AgentGrant.FileEdits(site.resolve("notes.txt"), AgentSaid.of("notes.txt"));
+    assertEquals(Rule.ASKED, AgentGate.judge(edit("~/notes.txt"), homed, List.of(file)).rule());
+  }
+
+  @Test
+  void everyPathTheCallNamesIsCheckedNotTheFirst() {
+    var input = new java.util.LinkedHashMap<String, Object>();
+    input.put("file_path", "notes.txt");
+    input.put("path", outside + "/passwd");
+    assertVerdict(Verdict.ASK, ask(Map.of("kind", "read", "rawInput", input)));
+    var all = new java.util.LinkedHashMap<String, Object>();
+    all.put("file_path", "notes.txt");
+    all.put("path", "data");
+    all.put("notebook_path", preferences.resolve("servers.json").toString());
+    assertRule(Rule.REFUSED_PATH, ask(Map.of("kind", "read", "rawInput", all)));
+    var books = new java.util.LinkedHashMap<String, Object>();
+    books.put("path", "notes.txt");
+    books.put("notebook_path", "../elsewhere/passwd");
+    assertVerdict(Verdict.ASK, ask(Map.of("kind", "edit", "rawInput", books)));
+    assertEquals(
+        List.of("notes.txt", "data"),
+        AgentToolText.files(
+                ask(Map.of(
+                        "kind",
+                        "read",
+                        "rawInput",
+                        Map.of("file_path", "notes.txt", "path", "data")))
+                    .tool()
+                    .fields(),
+                site)
+            .stream()
+            .map(AgentSaid::raw)
+            .toList());
+  }
+
+  @Test
+  void aSearchWithAKeyStudioDoesNotKnowForAPathIsAsked() {
+    var quiet = withoutSecretInSite();
+    for (var key : List.of("dir_path", "directory", "cwd", "root", "where"))
+      for (var value : List.of("/etc", "..", "~", "./x", "elsewhere/x", ".")) {
+        var request = ask(Map.of("kind", "search", "rawInput", Map.of("pattern", "x", key, value)));
+        assertEquals(
+            Verdict.ASK, AgentGate.judge(request, quiet, List.of()).verdict(), key + value);
+      }
+    // Words that are not paths, and the keys Studio reads, leave a search in the site.
+    var plain =
+        ask(
+            Map.of(
+                "kind",
+                "search",
+                "rawInput",
+                Map.of("pattern", "**/*.ae", "type", "ae", "output_mode", "content", "-i", "x")));
+    assertEquals(Rule.SITE_READ, AgentGate.judge(plain, quiet, List.of()).rule());
+  }
+
+  @Test
+  void aSearchOfTheWholeSiteIsAskedWhenAServersFileLiesInsideIt() throws IOException {
+    for (var request :
+        List.of(
+            ask(Map.of("kind", "search")),
+            ask(Map.of("kind", "search", "rawInput", Map.of("pattern", "key"))),
+            ask(Map.of("kind", "search", "rawInput", Map.of("path", "."))),
+            ask(Map.of("kind", "search", "rawInput", Map.of("path", site.toString()))))) {
+      assertRule(Rule.ASKED, request);
+      assertEquals(
+          Rule.SITE_READ,
+          AgentGate.judge(request, withoutSecretInSite(), List.of()).rule(),
+          "it is a search of the site when nothing secret is in it");
+    }
+    // A folder that does not hold the file is still the site's to search, and so is a read.
+    assertRule(Rule.SITE_READ, ask(Map.of("kind", "search", "rawInput", Map.of("path", "data"))));
+    assertRule(Rule.SITE_READ, read("notes.txt"));
+    Files.createDirectories(site.resolve("nested"));
+    Files.writeString(site.resolve("nested/servers.json"), "{}");
+    var nested =
+        new AgentPolicy(
+            site, Path.of(ENGINE), List.of(site.resolve("nested/servers.json")), Map.of());
+    assertEquals(
+        Rule.ASKED,
+        AgentGate.judge(
+                ask(Map.of("kind", "search", "rawInput", Map.of("path", "nested"))),
+                nested,
+                List.of())
+            .rule());
+    assertEquals(
+        Rule.SITE_READ,
+        AgentGate.judge(
+                ask(Map.of("kind", "search", "rawInput", Map.of("path", "data"))),
+                nested,
+                List.of())
+            .rule());
+  }
+
+  @Test
+  void aHostIsOnlyGrantedForWebAddresses() {
+    for (var url :
+        List.of(
+            "ftp://example.com/file",
+            "gopher://example.com/",
+            "s3://example.com/key",
+            "ws://example.com/",
+            "ssh://example.com/")) {
+      for (var request :
+          List.of(read(url), ask(Map.of("kind", "fetch", "rawInput", Map.of("url", url))))) {
+        assertRule(Rule.ASKED, request);
+        assertEquals(Optional.empty(), AgentGate.offer(request, policy), url);
+        assertRule(Rule.ASKED, request, new AgentGrant.Host("example.com"));
+      }
+    }
+    assertEquals(
+        new AgentGrant.Host("example.com"),
+        AgentGate.offer(read("HTTP://Example.com/x"), policy).orElseThrow());
+    assertEquals(
+        new AgentGrant.Host("example.com"),
+        AgentGate.offer(read("https://example.com/x"), policy).orElseThrow());
   }
 
   @Test
