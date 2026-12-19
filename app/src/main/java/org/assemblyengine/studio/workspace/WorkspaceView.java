@@ -342,7 +342,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           this::stillReads,
           this::markSolvingElements,
           this::syncNeedsSolve,
-          this::announceAvailability);
+          this::notifyCommandAvailability);
   private final PendingSolves pendingSolves;
   private final ElementSolveWorkflow solves;
   private final SiteCommands siteCommands;
@@ -1832,7 +1832,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         operations.onAvailabilityChanged(() -> {
           if (disposed) return;
           proposals.fileOperationsChanged();
-          for (var listener : List.copyOf(availabilityListeners)) listener.run();
+          notifyCommandAvailability();
         });
     files.watch(
         proposals::designFileChanged,
@@ -2006,7 +2006,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// Native docking changes also update the window menu.
   private void arrangementChanged() {
     if (disposed) return;
-    for (var listener : List.copyOf(availabilityListeners)) listener.run();
+    notifyCommandAvailability();
   }
 
   private void toggleSourceSoftWrap() {
@@ -2295,7 +2295,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       if (disposed) return;
       inspector.refreshDrawingAvailability();
       fillStatus();
-      for (var listener : List.copyOf(availabilityListeners)) listener.run();
+      notifyCommandAvailability();
       stateChanged.run();
     }
 
@@ -2507,10 +2507,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void markSolvingElements(boolean withoutOwnSolve, List<String> names) {
     view3d.solvingElements(withoutOwnSolve, names);
-  }
-
-  private void announceAvailability() {
-    for (var listener : List.copyOf(availabilityListeners)) listener.run();
   }
 
   private CompletableFuture<List<LanguageServer.Element>> findSolveOwners(
@@ -4145,7 +4141,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (messages != null) messages.refresh();
     if (inspector != null) inspector.refreshDrawingAvailability();
     if (tools != null) tools.layer().drawingInputChanged();
-    for (var listener : List.copyOf(availabilityListeners)) listener.run();
+    notifyCommandAvailability();
     stateChanged.run();
   }
 
