@@ -1007,7 +1007,11 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       grants.clear();
       turns.connect(
           epoch, opened, created, sessionPolicy.secrets(), sessionPolicy.instructionsBlock());
-      agentOptions.open(opened, created, found == null ? "the agent" : found.name());
+      agentOptions.open(
+          opened,
+          created,
+          found == null ? "the agent" : found.name(),
+          found == null ? "the agent" : String.join(" ", found.command()));
       sessionEngine = sessionPolicy.engine();
       engineNoted = false;
       if (sessionPolicy.engineShut()) {

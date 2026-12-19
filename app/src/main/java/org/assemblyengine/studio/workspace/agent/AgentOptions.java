@@ -30,6 +30,7 @@ final class AgentOptions {
   private AgentClient client;
   private Session session;
   private String agent = "";
+  private String memory = "";
   private List<ConfigOption> options = List.of();
   private long sent;
   private long applied;
@@ -56,11 +57,15 @@ final class AgentOptions {
   /// accepting edits lets the agent change files without asking Studio, so it must not come back in
   /// a later session or on another site that the builder did not choose it for.
   ///
-  /// @param agentName the agent as Studio names it, which remembered choices are kept under
-  void open(AgentClient opened, Session created, String agentName) {
+  /// @param agentName the agent as Studio names it, for what is shown
+  /// @param memoryKey what remembered choices are kept under: the agent's resolved command. The
+  ///   name is not enough, since every custom command is named alike, and agents that offer
+  ///   different models would share choices.
+  void open(AgentClient opened, Session created, String agentName, String memoryKey) {
     client = opened;
     session = created;
     agent = agentName;
+    memory = memoryKey;
     options = created.options();
     latest.clear();
     problem.accept("");
@@ -69,7 +74,7 @@ final class AgentOptions {
     if (saved == null) return;
     for (var option : List.copyOf(options)) {
       if (!keptForLater(option)) continue;
-      var remembered = saved.agentChoices(agent, option.id()).stream().findFirst();
+      var remembered = saved.agentChoices(memory, option.id()).stream().findFirst();
       if (remembered.isPresent()
           && !remembered.get().equals(option.currentValue())
           && offered(option, remembered.get())) send(option, remembered.get(), false);
@@ -112,7 +117,7 @@ final class AgentOptions {
   List<String> recent(String id) {
     var saved = preferences.get();
     if (saved == null || find(id).filter(AgentOptions::keptForLater).isEmpty()) return List.of();
-    return saved.agentChoices(agent, id);
+    return saved.agentChoices(memory, id);
   }
 
   /// Whether a choice for the option is kept for later sessions. Every session starts in the manual
@@ -198,7 +203,7 @@ final class AgentOptions {
       }
       var saved = preferences.get();
       if (change.remember() && saved != null && keptForLater(option))
-        saved.rememberAgentChoice(agent, option.id(), change.value());
+        saved.rememberAgentChoice(memory, option.id(), change.value());
       return;
     }
     // A newer choice for the same option is the one to show, whatever became of this one.
