@@ -383,7 +383,9 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
           return false;
         },
         worldTiles,
-        (tx, tz) -> TilePlan.full(tx, tz, reveal, topOf(tx, tz)),
+        (tx, tz) ->
+            // No eye and no cut is the common case, which asks no mesh for its top.
+            !reveal.equals(TilePlan.Reveal.NONE) && TilePlan.full(tx, tz, reveal, topOf(tx, tz)),
         config.maxTiles(),
         drawnLayers());
   }
