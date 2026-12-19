@@ -9,13 +9,16 @@ import org.assemblyengine.studio.workspace.preview.PreviewData;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
-/// Show in view: brings the selected element, or the selected plan when no element is selected,
-/// into the preview, and says why it cannot.
+/// Frame selection brings the selected element into the preview, and Show plan in preview brings
+/// the selected plan, each saying why it cannot.
 ///
-/// An element's framing and the reveal that may follow it belong to [SelectionReveal]. A plan owns
-/// the camera itself: it is shown in Plan mode, after its files have been read if they have not.
+/// They are two commands because one button that framed an element, or switched to Plan mode when
+/// only a plan was selected, moved the camera somewhere the person did not expect. An element's
+/// framing and the reveal that may follow it belong to [SelectionReveal]. A plan owns the camera
+/// itself: it is shown in Plan mode, after its files have been read if they have not.
 final class PreviewSelection {
   private static final String SHOW = "view.show-selection";
+  static final String SHOW_PLAN = "plan.show-in-preview";
 
   private final ElementSelection selection;
   private final SavedPlanDisplay plans;
@@ -25,7 +28,7 @@ final class PreviewSelection {
   private final PreviewCommands camera;
   private final SelectionReveal reveal;
 
-  /// @param plans the selected plan, which is shown when no element is selected
+  /// @param plans the selected plan, which Show plan in preview shows
   /// @param preview whether the preview already draws that plan's cells
   /// @param camera moves the view, bringing the preview forward first
   /// @param reveal frames the selected element
@@ -47,20 +50,11 @@ final class PreviewSelection {
   }
 
   void bind(CommandBindings commands) {
-    commands.bind(SHOW, this::show, this::unavailableReason);
+    commands.bind(SHOW, reveal::showInView, this::unavailableReason);
+    commands.bind(SHOW_PLAN, this::showPlan, this::planUnavailableReason);
   }
 
-  /// Whether Show in view would show the selected plan rather than an element.
-  boolean planSelected() {
-    return plans.selectedPlanId() != null && selection.current() == null;
-  }
-
-  private void show() {
-    // New elements have their own framing command. Here the selected plan owns the camera.
-    if (!planSelected()) {
-      reveal.showInView();
-      return;
-    }
+  private void showPlan() {
     Runnable showPlan =
         () -> {
           if (!previewShowing()) dock.revealPreview();
@@ -73,14 +67,17 @@ final class PreviewSelection {
     else plans.open(plan, showPlan);
   }
 
+  private String planUnavailableReason() {
+    var plan = plans.selectedPlanId();
+    if (plan == null) return "Select a plan to show in the preview.";
+    if (!preview.isPlan(plan)) return null;
+    if (!preview.isPlanAvailable()) return "Studio couldn’t show this plan’s cells.";
+    if (!preview.planReason().isEmpty()) return "This plan contains no cells.";
+    return previewShowing() && inPlanMode() ? "The plan is already in the preview." : null;
+  }
+
   private String unavailableReason() {
-    if (planSelected()) {
-      if (!preview.isPlan(plans.selectedPlanId())) return null;
-      if (!preview.isPlanAvailable()) return "Studio couldn’t show this plan’s cells.";
-      if (!preview.planReason().isEmpty()) return "This plan contains no cells.";
-      return previewShowing() && inPlanMode() ? "The plan is already in the preview." : null;
-    }
-    if (selection.current() == null) return "Select an element or plan to show in the preview.";
+    if (selection.current() == null) return "Select an element to frame.";
     var blocked = view.selectionFramingUnavailable();
     if (blocked != null) return blocked;
     if (view.selectionOutOfView() != null || view.selectionObstruction() != null) return null;

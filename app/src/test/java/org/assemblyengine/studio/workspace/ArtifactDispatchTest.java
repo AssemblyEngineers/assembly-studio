@@ -272,7 +272,7 @@ class ArtifactDispatchTest {
     try {
       awaitLoaded(view);
       awaitState(() -> PlanTestHooks.readWhole(view.planPane(), BOX), "the default plan");
-      SwingUtilities.invokeAndWait(() -> view.run("view.show-selection"));
+      SwingUtilities.invokeAndWait(() -> view.run("plan.show-in-preview"));
       awaitState(() -> view.view3dPane().mode() == ViewMode.PLAN, "the plan cells in Top");
 
       var catalogs = new LinkedBlockingQueue<Runnable>();
@@ -501,7 +501,7 @@ class ArtifactDispatchTest {
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(selected, view.selectedPlanId());
       assertEquals(BOX, view.planPane().selectedPlanId());
-      view.run("view.show-selection");
+      view.run("plan.show-in-preview");
     });
     var queuedPreview = completedRead(details);
     SwingUtilities.invokeAndWait(() -> {

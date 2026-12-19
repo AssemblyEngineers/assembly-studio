@@ -1146,11 +1146,10 @@ class LiveCameraTest {
   }
 
   private static void showAgentPostsFromFarAway(WorkspaceView view, Camera far) throws Exception {
-    // Show in view is for the selection, here the plan, and says so; only the notice's own
-    // command frames the new elements.
+    // Frame selection is for the selected element; only the notice's own command frames the new
+    // elements.
     SwingUtilities.invokeAndWait(() -> {
-      assertEquals(
-          "Show in view: plan", view.paletteActionName(Actions.get("view.show-selection")));
+      assertEquals("Frame selection", view.paletteActionName(Actions.get("view.show-selection")));
       assertNull(view.unavailableReason("view.show-new-elements"));
       assertEquals(
           View3dPane.SHOW_NEW_ELEMENTS,

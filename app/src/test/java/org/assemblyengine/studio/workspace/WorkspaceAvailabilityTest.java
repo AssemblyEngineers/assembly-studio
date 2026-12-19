@@ -206,7 +206,7 @@ class WorkspaceAvailabilityTest {
           scene.cancel-loading scene.retry-loading scene.loading-details
           inspector.addSiteSetting inspector.removeSiteSetting inspector.resetToSite
           inspector.saveRequiredSiteSettings inspector.cancelRequiredSiteSettings
-          inspector.addShape scene.next-shape scene.previous-shape view.nearest-design-layer view.nearest-changed-layer view.show-selection view.show-new-elements view.dismiss-new-elements view.copy-position proposal.togglePreview
+          inspector.addShape scene.next-shape scene.previous-shape view.nearest-design-layer view.nearest-changed-layer view.show-selection plan.show-in-preview view.show-new-elements view.dismiss-new-elements view.copy-position proposal.togglePreview
           go.element go.definition go.references go.next-finding go.prev-finding go.back go.forward go.newest-plan go.newest-receipt
           window.close window.minimize window.zoom window.full-screen window.next window.welcome window.bring-all-to-front edit.delete
           edit.cut edit.copy edit.paste finding.open-line go.select-element-in-preview
@@ -250,6 +250,7 @@ class WorkspaceAvailabilityTest {
   private static final Set<String> DEMO_ENABLED =
       ids(
           """
+          plan.show-in-preview
           app.settings app.palette app.quit engine.settings engine.details
           file.open-site file.open-plan file.refresh-site file.save file.save-all file.reload file.close-tab file.next-tab file.previous-tab file.move-tab-left
           file.open-design file.copy-relative-path file.choose-recent-site

@@ -297,7 +297,7 @@ final class SelectionReveal implements AutoCloseable {
       return request.remaining(hidden) == null ? NO_LONGER_HIDDEN : null;
     return hidden == null
         ? "Nothing hides the selection."
-        : hidden.message() + " Use Show in view first.";
+        : hidden.message() + " Use Frame selection first.";
   }
 
   private void reveal() {

@@ -83,6 +83,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
       new Metadata("Date unavailable", ApplyReceipt.NOT_CHECKED, "Current design not checked");
   static final String NO_PLANS = "Plans you create appear here.";
   static final String CHOOSE_PLAN = "Choose a plan from the list to see it here.";
+  private static final String SHOW_PLAN = "plan.show-in-preview";
   private final CardLayout cards = new CardLayout();
   private final JPanel detailCards = new StudioPanel(cards);
   public final PlanList records = new PlanList();
@@ -118,6 +119,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   private final PlanRenders renders;
   private final JTabbedPane information = Tabs.create();
   private final JButton render = Buttons.secondary("Render…", Buttons.Height.COMPACT);
+  private final JButton showInPreview = Buttons.quiet("Show in preview", Buttons.Height.COMPACT);
   private final JButton apply = Buttons.primary("Apply…", Buttons.Height.COMPACT);
   private final JButton create = Buttons.secondary("Create plan…", Buttons.Height.COMPACT);
   private final JLabel emptyHint = Ui.small(NO_PLANS, "text-secondary");
@@ -230,7 +232,15 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     configureAction(render, "renderPlan", "Render selected plan", this::renderDisplayedPlan);
     configureAction(
         apply, "applyPlan", "Apply selected plan", () -> applyRequested.accept(selectedPlan));
-    var actionsRow = Ui.row(gap, apply, render);
+    // Showing a plan switches the preview to Plan mode, so the plan's own actions offer it rather
+    // than the preview's Frame button, which only frames the selected element.
+    configureAction(
+        showInPreview,
+        "showPlanInPreview",
+        "Show selected plan in preview",
+        () -> MenuBars.dispatch(actions, SHOW_PLAN));
+    showInPreview.putClientProperty("studio.actionId", SHOW_PLAN);
+    var actionsRow = Ui.row(gap, apply, render, showInPreview);
     actionsRow.setName("selectedPlanActions");
 
     var detailFacts = Ui.column(gap, header, design, facts, details, inspectionRecord);
@@ -720,6 +730,13 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     showRecovery(decision.recovery());
     showPlanCreation();
     showStaging();
+    // Only the selection decides this here. Whether the plan is already shown changes with the
+    // preview's mode, which this pane does not follow, so the command says that when pressed.
+    Buttons.block(
+        showInPreview,
+        actions == null || closed || receiptShowing || selectedPlan == null
+            ? "Select a plan first."
+            : null);
   }
 
   private String recoveryAction(PlanEvidence.Recovery recovery) {

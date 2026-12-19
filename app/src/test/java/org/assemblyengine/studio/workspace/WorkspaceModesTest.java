@@ -11,6 +11,7 @@ import java.awt.event.MouseEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import javax.swing.AbstractButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.artifacts.PlanInspection;
@@ -237,12 +238,17 @@ public class WorkspaceModesTest {
       view.view3dPane().setMode(ViewMode.PLAN);
       var dock = view.dockHost();
       assertTrue(dock.toggleBottom());
-      var id = "view.show-selection";
+      var id = "plan.show-in-preview";
       var action = org.assemblyengine.studio.actions.Actions.get(id);
-      assertEquals("Show in view", view.actionName(action));
-      assertEquals("Show in view: plan", view.paletteActionName(action));
+      assertEquals("Show plan in preview", view.paletteActionName(action));
+      // Frame selection frames elements only, so a selected plan alone gives it nothing to frame.
+      assertEquals("Select an element to frame.", view.unavailableReason("view.show-selection"));
       assertNull(view.unavailableReason(id));
-      view.run(id);
+      // The plan's own Show in preview button, in the Plans pane, runs the command.
+      var button = (AbstractButton) ExtensionUiFixture.named(view.planPane(), "showPlanInPreview");
+      assertTrue(button.isEnabled());
+      assertEquals(id, button.getClientProperty("studio.actionId"));
+      button.doClick();
       assertFalse(dock.bottomExpanded());
       assertEquals(ViewMode.PLAN, view.view3dPane().mode());
       assertEquals("The plan is already in the preview.", view.unavailableReason(id));

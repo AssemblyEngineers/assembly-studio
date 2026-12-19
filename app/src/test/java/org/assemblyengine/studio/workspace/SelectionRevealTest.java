@@ -101,7 +101,7 @@ class SelectionRevealTest {
         assertEquals(shared, previewText(pane).getText());
         assertInlineAction(pane, REVEAL, "Reveal above cutaway");
         assertEquals(AWAY, pane.camera());
-        assertEquals(shared + " Use Show in view first.", view.unavailableReason(REVEAL));
+        assertEquals(shared + " Use Frame selection first.", view.unavailableReason(REVEAL));
         var show = viewMenuItem(view, SHOW);
         assertTrue(show.isEnabled());
         show.doClick(0);
@@ -575,7 +575,7 @@ class SelectionRevealTest {
         assertSame(button, assertInlineAction(pane, REVEAL, COMBINED));
         assertEquals(
             "The design layer is hidden and the 3D cutaway at Y -62 is below platform."
-                + " Use Show in view first.",
+                + " Use Frame selection first.",
             view.unavailableReason(REVEAL));
         assertFalse(view.statusBar().hasAction(REVEAL));
       });

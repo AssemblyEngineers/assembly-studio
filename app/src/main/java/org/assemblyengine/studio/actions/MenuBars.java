@@ -609,7 +609,8 @@ public final class MenuBars {
         SEPARATOR,
         "plan.note",
         SEPARATOR,
-        "plan.compare");
+        "plan.compare",
+        "plan.show-in-preview");
   }
 
   private static JMenu serverMenu(ActionContext context, Surface surface) {

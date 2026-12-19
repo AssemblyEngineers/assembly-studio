@@ -220,7 +220,7 @@ public final class Actions {
     addKeyedLocal("view.zoom-reset", "Fit to site", "meta 0", "ctrl 0");
     addLocal("view.nearest-design-layer", "Show nearest design layer");
     addLocal("view.nearest-changed-layer", "Show nearest changed layer");
-    addLocal("view.show-selection", "Show in view");
+    addLocal("view.show-selection", "Frame selection", "show in view zoom to element");
     // Show in view names a cutaway or hidden layer that keeps the selection out of sight; these
     // two lift it and put it back, with the camera, without the builder hunting for each setting.
     addLocal("view.reveal-selection", "Reveal selection");
@@ -394,6 +394,7 @@ public final class Actions {
         "Record inspected renders…",
         "ae --json receipt note {plan} --by {who} --render {file}");
     addLocal("plan.compare", "Compare with another plan…", "compare plans");
+    addLocal("plan.show-in-preview", "Show plan in preview", "plan mode top view cells");
     addLocal("plan.retry-renders", "Retry saved renders");
     addLocal("plan.stop-render", "Stop render");
     addLocal("plan.retry-read", "Retry reading plan");
