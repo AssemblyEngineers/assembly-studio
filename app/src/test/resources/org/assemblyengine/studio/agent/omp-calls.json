@@ -1,0 +1,58 @@
+{
+  "permission": {
+    "sessionId": "S",
+    "toolCall": {
+      "toolCallId": "toolu_X",
+      "title": "echo hi",
+      "kind": "execute",
+      "status": "pending",
+      "rawInput": {"command": "echo hi"},
+      "content": [{"type": "content", "content": {"type": "text", "text": "$ echo hi"}}],
+      "locations": []
+    },
+    "options": [
+      {"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+      {"optionId": "allow_always", "name": "Always allow", "kind": "allow_always"},
+      {"optionId": "reject_once", "name": "Reject", "kind": "reject_once"},
+      {"optionId": "reject_always", "name": "Always reject", "kind": "reject_always"}
+    ]
+  },
+  "read": {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "toolu_A",
+    "name": "read",
+    "title": "read: notes.txt",
+    "kind": "read",
+    "status": "pending",
+    "rawInput": {"path": "notes.txt"},
+    "locations": [{"path": "${site}/notes.txt"}]
+  },
+  "bash": {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "toolu_B",
+    "name": "bash",
+    "title": "$ echo hi",
+    "kind": "execute",
+    "status": "pending",
+    "rawInput": {"command": "echo hi"},
+    "content": [{"type": "content", "content": {"type": "text", "text": "$ echo hi"}}]
+  },
+  "edit": {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "toolu_C",
+    "name": "edit",
+    "title": "edit",
+    "kind": "edit",
+    "status": "pending",
+    "rawInput": {"input": "[notes.txt#702E]\nPUT >1:\n+bye"}
+  },
+  "fetch": {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "toolu_D",
+    "name": "read",
+    "title": "https://example.com",
+    "kind": "read",
+    "status": "pending",
+    "rawInput": {"path": "https://example.com"}
+  }
+}
