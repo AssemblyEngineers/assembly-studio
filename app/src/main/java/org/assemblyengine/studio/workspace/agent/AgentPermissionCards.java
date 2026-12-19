@@ -6,6 +6,7 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
+import java.awt.event.ActionEvent;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.FocusAdapter;
@@ -14,18 +15,24 @@ import java.awt.event.KeyEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.BiConsumer;
+import javax.swing.AbstractAction;
+import javax.swing.ActionMap;
+import javax.swing.InputMap;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JViewport;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
-import javax.swing.Timer;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.agent.AgentGate;
+import org.assemblyengine.studio.agent.AgentGrant;
 import org.assemblyengine.studio.agent.AgentLimits;
+import org.assemblyengine.studio.agent.AgentPolicy;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionDecision;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionOption;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionRequest;
@@ -40,8 +47,6 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
 import org.assemblyengine.studio.workspace.agent.AgentPermissions.Pending;
-import org.assemblyengine.studio.workspace.agent.AgentPermissions.Reading;
-import org.assemblyengine.studio.workspace.agent.AgentPermissions.Review;
 import org.assemblyengine.studio.workspace.agent.AgentThread.CallRow;
 import org.assemblyengine.studio.workspace.dock.PinnedFoot;
 
@@ -50,6 +55,7 @@ import org.assemblyengine.studio.workspace.dock.PinnedFoot;
 final class AgentPermissionCards {
   enum Choice {
     ALLOW("agent.allow", "agentAllow"),
+    ALWAYS("agent.allow-always", "agentAlwaysAllow"),
     REJECT("agent.reject", "agentReject");
 
     private final String id;
@@ -60,8 +66,10 @@ final class AgentPermissionCards {
       this.componentName = componentName;
     }
 
+    /// The choice of the agent's that answers for this one. Always allow answers with allow once:
+    /// the rule it adds is Studio's own, and the agent's own allow always is never sent.
     Optional<PermissionOption> option(Pending pending) {
-      return this == ALLOW ? pending.allowOnce() : pending.rejectOnce();
+      return this == REJECT ? pending.rejectOnce() : pending.allowOnce();
     }
   }
 
@@ -69,8 +77,20 @@ final class AgentPermissionCards {
 
   private record PermissionChoices(WrapRow row, String labels) {}
 
-  /// The first and each changed version of a request get their own interval on screen.
-  static final int READ_MILLIS = 1_500;
+  /// Said under the choices when Always allow is one of them.
+  static final String ALWAYS_SCOPE = "Always allow lasts until this agent is disconnected.";
+
+  /// What each choice says on hover when the keys are not in its group: the keymap shortcut, if the
+  /// action has one. Allow has none, so nothing the agent may do to the files is one stroke away.
+  private static final Map<Choice, String> HINTS =
+      Map.of(
+          Choice.ALLOW, "Use Allow once from the command palette",
+          Choice.ALWAYS, "Use Always allow from the command palette",
+          Choice.REJECT, "Shortcut: " + Actions.get("agent.reject").keyText());
+
+  /// The same when the keys are in the group of choices.
+  private static final Map<Choice, String> PLAIN_KEYS =
+      Map.of(Choice.ALLOW, "Return", Choice.ALWAYS, "A", Choice.REJECT, "Escape");
 
   static final String NETWORK =
       "This is a network request: a command the agent runs wants to reach another computer. If"
@@ -88,21 +108,20 @@ final class AgentPermissionCards {
   private final ActionContext actions;
   private final Path site;
   private final AgentPermissions queue;
+  private final AgentGrants grants;
   private final JPanel view = new StudioPanel(new BorderLayout());
   private HeldCall held;
   private Card installed;
-  private BiConsumer<Integer, Runnable> later =
-      (millis, task) -> {
-        var timer = new Timer(millis, event -> task.run());
-        timer.setRepeats(false);
-        timer.start();
-      };
+  // The policy of the open session, which the gate and the Always allow offer judge by.
+  private AgentPolicy policy;
 
-  AgentPermissionCards(AgentPanel panel, AgentThread thread, ActionContext actions, Path site) {
+  AgentPermissionCards(
+      AgentPanel panel, AgentThread thread, ActionContext actions, Path site, AgentGrants grants) {
     this.panel = panel;
     this.thread = thread;
     this.actions = actions;
     this.site = site;
+    this.grants = grants;
     queue = new AgentPermissions(resolution -> panel.render(() -> recorded(resolution)));
     configurePermissionFocus();
   }
@@ -123,8 +142,21 @@ final class AgentPermissionCards {
     return queue.size();
   }
 
+  /// Studio answers the request itself when the gate rules on it, and otherwise queues it for the
+  /// builder.
   void offer(
-      Session accepting, PermissionRequest request, CompletableFuture<PermissionDecision> answer) {
+      Session accepting,
+      PermissionRequest request,
+      CompletableFuture<PermissionDecision> answer,
+      AgentPolicy sessionPolicy) {
+    policy = sessionPolicy;
+    if (sessionPolicy != null && accepting != null && !request.sameIds()) {
+      // The gate judges the call as the builder would be shown it: what the agent said of it
+      // before, with this request merged in.
+      var call = thread.callFor(request.tool()).latest();
+      var ruling = AgentGate.judge(request, call, sessionPolicy, grants.all());
+      if (queue.answerForStudio(accepting, request, answer, ruling)) return;
+    }
     switch (queue.offer(accepting, request, answer)) {
       case FIRST -> showFirst();
       case REFUSED -> panel.presentationChanged();
@@ -135,27 +167,36 @@ final class AgentPermissionCards {
   private void showFirst() {
     var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     showAndRefresh();
-    // A builder typing a message keeps the keys: a request never takes focus from the draft, and
-    // the pane offers "Show request" instead.
-    if (focus == null || SwingUtilities.isDescendingFrom(focus, panel) && !panel.drafting(focus))
-      focus();
+    // A builder typing a message keeps the keys: a request never takes focus from a draft with
+    // words in it, so a Return meant for the message cannot reach a choice. The pane offers "Show
+    // request" instead. An empty draft has nothing to lose, so the keys go to Allow once.
+    if (focus != null && panel.drafting(focus)) {
+      if (panel.draftEmpty()) focus();
+    } else if (focus == null || SwingUtilities.isDescendingFrom(focus, panel)) focusCard();
   }
 
+  /// Brings the request into view with the keys on its card, which no key acts on, so a key the
+  /// builder was already pressing cannot answer it.
+  private void focusCard() {
+    focus(false);
+  }
+
+  /// Brings the request into view with the keys on Allow once.
   void focus() {
+    focus(true);
+  }
+
+  private void focus(boolean onChoice) {
     var pending = queue.first();
     if (pending == null) return;
     panel.setTranscriptMode(false);
     SwingUtilities.invokeLater(() -> {
       if (!panel.isShowing() || !queue.isFirst(pending)) return;
       view.scrollRectToVisible(new Rectangle(view.getSize()));
-      view.requestFocusInWindow();
+      var card = installed;
+      var target = card == null || !onChoice ? null : card.firstChoice();
+      (target != null ? target : view).requestFocusInWindow();
     });
-  }
-
-  void toolUpdated(CallRow row) {
-    if (held == null || row != held.row() || !row.changedWhileHeld()) return;
-    if (!queue.changed(held.pending())) return;
-    showAndRestoreFocus(hasFocus());
   }
 
   void cancelAll() {
@@ -171,29 +212,22 @@ final class AgentPermissionCards {
 
   String unavailableReason(Choice action) {
     if (installed == null || !installed.isCurrent()) return "No permission request is pending.";
-    return choiceUnavailable(installed.call.pending(), action);
+    return choiceUnavailable(installed, action);
   }
 
-  private String choiceUnavailable(Pending pending, Choice action) {
-    if (action.option(pending).isEmpty()) return "The agent did not offer this permission choice.";
-    if (action == Choice.REJECT) return null;
-    return switch (queue.review()) {
-      case READING -> "Read the request first.";
-      case CHANGED -> "Show the changed request first.";
-      case READING_CHANGE -> "Read the changed request first.";
-      case READY -> null;
-    };
+  private static String choiceUnavailable(Card card, Choice action) {
+    if (action.option(card.call.pending()).isEmpty())
+      return "The agent did not offer this permission choice.";
+    if (action == Choice.ALWAYS && card.always.isEmpty())
+      return "Studio can’t offer Always allow for this request.";
+    return null;
   }
 
   void decide(Choice action) {
     var card = installed;
     if (card == null || !card.isCurrent()) return;
-    action.option(card.call.pending()).ifPresent(card::answer);
-  }
-
-  /// Replaces the read interval in tests so transitions can be exercised without a wall clock.
-  void laterWith(BiConsumer<Integer, Runnable> later) {
-    this.later = later;
+    if (action == Choice.ALWAYS) card.alwaysAllow();
+    else action.option(card.call.pending()).ifPresent(card::answer);
   }
 
   private void showAndRefresh() {
@@ -204,11 +238,6 @@ final class AgentPermissionCards {
   private boolean hasFocus() {
     var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     return focus != null && SwingUtilities.isDescendingFrom(focus, view);
-  }
-
-  private void showAndRestoreFocus(boolean restoreFocus) {
-    showAndRefresh();
-    if (restoreFocus) focus();
   }
 
   private void renderCard() {
@@ -242,8 +271,6 @@ final class AgentPermissionCards {
       row.hold();
       held = new HeldCall(pending, row);
     }
-    // Register the read hold before file comparisons queue their own layout updates.
-    queue.startReading(pending).ifPresent(this::waitForRead);
     var card = new Card(held);
     var row = held.row();
     view.add(card.foot, BorderLayout.CENTER);
@@ -254,16 +281,7 @@ final class AgentPermissionCards {
     var root = SwingUtilities.getRootPane(panel);
     if (root != null) root.setDefaultButton(null);
     row.refreshDetails();
-    queue.displayed(pending);
     installed = card;
-  }
-
-  private void waitForRead(Reading ticket) {
-    later.accept(
-        READ_MILLIS,
-        () -> {
-          if (queue.read(ticket) && installed != null && installed.isCurrent()) showAndRefresh();
-        });
   }
 
   private void configurePermissionFocus() {
@@ -311,22 +329,34 @@ final class AgentPermissionCards {
           case CANCELLED -> "Cancelled";
           case DENIED -> "Denied";
           case ALLOWED_ONCE -> "Allowed once";
+          case ALLOWED_BY_STUDIO -> "Allowed by Studio";
+          case ALLOWED_BY_GRANT -> "Allowed by Always allow";
+          case DENIED_BY_STUDIO -> "Denied by Studio";
           case ALWAYS_ALLOWED -> "Always allowed";
           case REJECTED_ONCE -> "Rejected once";
           case ALWAYS_DENIED -> "Always denied";
           case ANSWERED -> "Answered";
         };
-    row.outcome = label;
-    boolean refused = resolution.outcome() == AgentPermissions.Outcome.AMBIGUOUS;
-    if (refused) {
-      row.refusal.setText(SAME_IDS);
+    var outcome = resolution.outcome();
+    // A call Studio allowed is an ordinary step in its run: it stays folded away like one that
+    // needed no permission. Anything Studio refused or the builder decided stays in view.
+    boolean quiet =
+        outcome == AgentPermissions.Outcome.ALLOWED_BY_STUDIO
+            || outcome == AgentPermissions.Outcome.ALLOWED_BY_GRANT;
+    if (!quiet) row.outcome = label;
+    boolean refused = outcome == AgentPermissions.Outcome.AMBIGUOUS;
+    boolean denied = outcome == AgentPermissions.Outcome.DENIED_BY_STUDIO;
+    if (refused || denied) {
+      row.refusal.setText(refused ? SAME_IDS : resolution.reason());
       row.refusal.setVisible(true);
     }
     row.status();
-    var detail = refused ? SAME_IDS : tool.command().orElse(tool.title()).code() + "\n" + label;
+    var said = tool.command().orElse(tool.title()).code() + "\n" + label;
+    var detail =
+        refused
+            ? SAME_IDS
+            : resolution.reason().isEmpty() ? said : said + ": " + resolution.reason();
     panel.permissionRecorded(tool, detail);
-    // A refused request can still update the held row when it names the same tool call.
-    if (refused) toolUpdated(row);
   }
 
   /// Studio's name for a choice, by the kind the protocol gives it. A kind Studio does not know is
@@ -400,9 +430,18 @@ final class AgentPermissionCards {
   private final class Card {
     private final HeldCall call;
     private final PinnedFoot foot;
+    // The rule Always allow would add, judged by the request as the builder is shown it.
+    private final Optional<AgentGrant> always;
+    private JButton allowButton;
+    private JButton rejectButton;
+    private JButton denyButton;
 
     Card(HeldCall call) {
       this.call = call;
+      always =
+          policy == null
+              ? Optional.empty()
+              : AgentGate.offer(call.pending().request(), call.row().fields, policy);
       foot = build();
     }
 
@@ -416,7 +455,6 @@ final class AgentPermissionCards {
       var heading = Ui.title("Permission requested · " + asked.kind().card());
       heading.setName("agentPermissionTitle");
       parts.add(heading);
-      addPermissionChangeNotice(parts);
       boolean runs = asked.kind() == AgentToolText.Kind.TERMINAL;
       var exact = exactText(asked);
       addPermissionSubject(parts, asked, runs, exact);
@@ -439,12 +477,10 @@ final class AgentPermissionCards {
       return installed == this && queue.isFirst(call.pending());
     }
 
-    private void showChangedRequest() {
-      if (!isCurrent() || queue.review() != Review.CHANGED) return;
-      call.row().release();
-      call.row().hold();
-      queue.showChange(call.pending());
-      showAndRefresh();
+    /// The choice the keys go to when a request arrives: Allow once, or the one the agent gave.
+    private JButton firstChoice() {
+      if (allowButton != null) return allowButton;
+      return rejectButton != null ? rejectButton : denyButton;
     }
 
     private void answer(PermissionOption option) {
@@ -465,7 +501,7 @@ final class AgentPermissionCards {
     private void showAndKeepFocus(boolean focused) {
       showAndRefresh();
       if (!focused) return;
-      if (queue.first() != null) focus();
+      if (queue.first() != null) focusCard();
       else if (shown(call.row().title)) FocusReturn.request(call.row().title);
       else panel.focusDraft();
     }
@@ -474,28 +510,6 @@ final class AgentPermissionCards {
       for (var at = component; at != null && at != panel; at = at.getParent())
         if (!at.isVisible()) return false;
       return SwingUtilities.isDescendingFrom(component, panel);
-    }
-
-    private void addPermissionChangeNotice(List<Component> parts) {
-      if (queue.review() == Review.CHANGED) {
-        var again =
-            note(
-                "The agent changed this request after asking. This is what it asked first, and it"
-                    + " can no longer be allowed.",
-                "text-primary");
-        again.setName("agentPermissionChanged");
-        parts.add(again);
-        var show = Buttons.secondary("Show the changed request", Buttons.Height.COMPACT);
-        show.setName("agentPermissionShowChange");
-        show.setDefaultCapable(false);
-        show.addActionListener(event -> showChangedRequest());
-        parts.add(Ui.row(0, show));
-      } else if (queue.review() == Review.READING_CHANGE) {
-        var read =
-            note("This is the changed request. Read it before you allow it.", "text-primary");
-        read.setName("agentPermissionChanged");
-        parts.add(read);
-      }
     }
 
     private static void addPermissionSubject(
@@ -602,18 +616,14 @@ final class AgentPermissionCards {
       // Each choice is named by Studio for what its kind does. The agent's own label for it is
       // never on the button, and is under the choices for whoever wants to read it.
       var pending = call.pending();
-      boolean mayAllow = queue.review() == Review.READY;
       var choices = new ArrayList<JButton>();
       var labels = new StringBuilder();
       boolean denies = false;
       var allowOnce = pending.allowOnce().orElse(null);
       var rejectOnce = pending.rejectOnce().orElse(null);
       for (var offered : pending.choices()) {
-        boolean deny = AgentPermissions.rejects(offered);
-        denies |= deny;
+        denies |= AgentPermissions.rejects(offered);
         var choice = permissionOptionButton(offered, choices.size(), rejectOnce, allowOnce);
-        // Only a denial stays live while a changed request is unread.
-        if (!deny) choice.setEnabled(mayAllow);
         if (!offered.name().isBlank())
           labels
               .append(labels.isEmpty() ? "" : "\n")
@@ -621,6 +631,7 @@ final class AgentPermissionCards {
               .append(": ")
               .append(offered.name().codeLine(AgentLimits.OPTION_LABEL));
         choices.add(choice);
+        if (offered.equals(allowOnce) && always.isPresent()) choices.add(alwaysButton());
       }
       if (!denies) {
         // A request can always be turned down, whatever the agent offered.
@@ -628,16 +639,109 @@ final class AgentPermissionCards {
         deny.setName("agentDeny");
         deny.setDefaultCapable(false);
         deny.addActionListener(e -> deny());
+        denyButton = deny;
         choices.addFirst(deny);
       }
       for (var button : choices) {
-        // Even a look and feel that maps Enter on a focused button cannot approve a tool.
+        // Even a look and feel that maps Enter on a focused button cannot approve a tool. The
+        // keys of the group below are the only way Return reaches a choice.
         button.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "none");
         button.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0, true), "none");
       }
       var optionList = new WrapRow(StudioTheme.px("space-4"), choices.toArray(Component[]::new));
       optionList.setName("agentPermissionChoices");
+      groupKeys(optionList, choices);
       return new PermissionChoices(optionList, labels.toString());
+    }
+
+    private JButton alwaysButton() {
+      var grant = always.orElseThrow();
+      var button = Buttons.secondary(grant.label(), Buttons.Height.COMPACT);
+      button.setName(Choice.ALWAYS.componentName);
+      button.setActionCommand(Choice.ALWAYS.id);
+      button.setDefaultCapable(false);
+      // A file name in the label is the agent's, so no markup in it is read as markup.
+      button.putClientProperty("html.disable", Boolean.TRUE);
+      button.setToolTipText(HINTS.get(Choice.ALWAYS));
+      button.addActionListener(event -> {
+        if (isCurrent()) actions.run(Choice.ALWAYS.id);
+      });
+      return button;
+    }
+
+    /// Return, A and Escape act on the request only while the keys are in its group of buttons, so
+    /// a Return meant for the message can never allow a command. The keymap shortcuts of the
+    /// actions work from anywhere in the window.
+    private void groupKeys(WrapRow group, List<JButton> choices) {
+      var inputs = group.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
+      var map = group.getActionMap();
+      key(inputs, map, KeyEvent.VK_ENTER, "choose", this::pressFocusedOrAllow);
+      key(inputs, map, KeyEvent.VK_A, "always", () -> press(Choice.ALWAYS.componentName, group));
+      key(inputs, map, KeyEvent.VK_ESCAPE, "deny", this::pressDeny);
+      var focusing =
+          new FocusAdapter() {
+            @Override
+            public void focusGained(FocusEvent event) {
+              hints(choices, true);
+            }
+
+            @Override
+            public void focusLost(FocusEvent event) {
+              if (event.getOppositeComponent() == null
+                  || !SwingUtilities.isDescendingFrom(event.getOppositeComponent(), group))
+                hints(choices, false);
+            }
+          };
+      for (var button : choices) button.addFocusListener(focusing);
+      hints(choices, false);
+    }
+
+    private static void key(
+        InputMap inputs, ActionMap map, int code, String name, Runnable action) {
+      inputs.put(KeyStroke.getKeyStroke(code, 0), name);
+      map.put(
+          name,
+          new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent event) {
+              action.run();
+            }
+          });
+    }
+
+    /// Return presses the choice that has the keys, as Space does, and Allow once when the keys are
+    /// on the group and no choice.
+    private void pressFocusedOrAllow() {
+      var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+      if (focus instanceof JButton button && button.getName() != null && button.isEnabled())
+        button.doClick();
+      else if (allowButton != null) allowButton.doClick();
+    }
+
+    private void press(String name, JComponent group) {
+      for (var component : group.getComponents())
+        if (component instanceof JButton button && name.equals(button.getName())) button.doClick();
+    }
+
+    private void pressDeny() {
+      var button = denyButton != null ? denyButton : rejectButton;
+      if (button != null) button.doClick();
+    }
+
+    private void hints(List<JButton> choices, boolean plain) {
+      for (var button : choices) {
+        var name = button.getName();
+        var choice =
+            Choice.ALLOW.componentName.equals(name)
+                ? Choice.ALLOW
+                : Choice.ALWAYS.componentName.equals(name)
+                    ? Choice.ALWAYS
+                    : Choice.REJECT.componentName.equals(name) || "agentDeny".equals(name)
+                        ? Choice.REJECT
+                        : null;
+        if (choice == null) continue;
+        button.setToolTipText(plain ? PLAIN_KEYS.get(choice) : HINTS.get(choice));
+      }
     }
 
     private JButton permissionOptionButton(
@@ -645,8 +749,9 @@ final class AgentPermissionCards {
         int position,
         PermissionOption rejectOnce,
         PermissionOption allowOnce) {
-      if (offered.equals(rejectOnce)) return registeredButton(Choice.REJECT, offered);
-      if (offered.equals(allowOnce)) return registeredButton(Choice.ALLOW, offered);
+      if (offered.equals(rejectOnce))
+        return rejectButton = registeredButton(Choice.REJECT, offered);
+      if (offered.equals(allowOnce)) return allowButton = registeredButton(Choice.ALLOW, offered);
       var choice = Buttons.secondary(choiceName(offered.kind()), Buttons.Height.COMPACT);
       choice.setName("agentChoice:" + position);
       choice.setDefaultCapable(false);
@@ -659,9 +764,7 @@ final class AgentPermissionCards {
       button.setName(action.componentName);
       button.setActionCommand(action.id);
       button.setDefaultCapable(false);
-      var reason = choiceUnavailable(call.pending(), action);
-      button.setToolTipText(reason);
-      button.getAccessibleContext().setAccessibleDescription(reason);
+      button.setToolTipText(HINTS.get(action));
       // The workspace dispatches the action synchronously. Only the installed card can invoke it.
       button.addActionListener(event -> {
         if (isCurrent()) actions.run(action.id);
@@ -669,11 +772,28 @@ final class AgentPermissionCards {
       return button;
     }
 
+    /// Answers allow once and adds the rule, which belongs to the session and to Studio. The
+    /// agent's own allow always is never sent.
+    private void alwaysAllow() {
+      var grant = always.orElse(null);
+      var once = call.pending().allowOnce();
+      if (grant == null || once.isEmpty()) return;
+      boolean focused = hasFocus();
+      if (!isCurrent() || !queue.answer(call.pending(), once.get(), grant.label())) return;
+      grants.add(grant);
+      showAndKeepFocus(focused);
+    }
+
     private List<Component> permissionChoiceDetails(PermissionRequest request, String labels) {
       var after = new ArrayList<Component>();
       var reach = note(reach(request.options()), "text-primary");
       reach.setName("agentPermissionReach");
       after.add(reach);
+      if (always.isPresent()) {
+        var scope = note(ALWAYS_SCOPE, "text-primary");
+        scope.setName("agentPermissionAlwaysScope");
+        after.add(scope);
+      }
       if (request.onlyPermanent()) {
         var permanent = note(ONLY_PERMANENT, "text-primary");
         permanent.setName("agentPermissionPermanentOnly");

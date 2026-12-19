@@ -18,7 +18,6 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -198,6 +197,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   private final AgentText receiptText =
       new AgentText(receiptNotice, this::displayFailure, this::presentationChanged);
   private final JTextArea composer;
+  // What the builder allowed for good in this session, which the gate honors.
+  private final AgentGrants grants = new AgentGrants();
   private final AgentPermissionCards permissionCards;
   private final Map<String, JButton> buttons = new LinkedHashMap<>();
   private AgentDiscovery.Found found;
@@ -335,7 +336,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     configureConnectionLabels();
     var gap = StudioTheme.px("space-6");
     configureComposerAndReceiptNotice();
-    permissionCards = new AgentPermissionCards(this, thread, actions, site);
+    permissionCards = new AgentPermissionCards(this, thread, actions, site, grants);
     var send = button("agent.send", "Send", "agentSend");
     send.getAccessibleContext().setAccessibleName("Send message");
     var attach = Buttons.secondary("Attach", Buttons.Height.COMPACT);
@@ -809,6 +810,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       case "agent.previous-message" -> thread.messageMoveReason(-1);
       case "agent.next-message" -> thread.messageMoveReason(1);
       case "agent.allow" -> permissionCards.unavailableReason(Choice.ALLOW);
+      case "agent.allow-always" -> permissionCards.unavailableReason(Choice.ALWAYS);
       case "agent.reject" -> permissionCards.unavailableReason(Choice.REJECT);
       default -> "Proposal review is separate from the agent session.";
     };
@@ -842,6 +844,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       case "agent.previous-message" -> thread.moveMessage(-1);
       case "agent.next-message" -> thread.moveMessage(1);
       case "agent.allow" -> permissionCards.decide(Choice.ALLOW);
+      case "agent.allow-always" -> permissionCards.decide(Choice.ALWAYS);
       case "agent.reject" -> permissionCards.decide(Choice.REJECT);
       default -> {}
     }
@@ -874,8 +877,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
           .name("agent-settings")
           .start(() -> ignoredFiles.complete(AgentPolicy.ignoredSettings(site)));
     policy
-        .thenCompose(
-            ready -> connect.start(found, ready, request -> requestPermission(epoch, request)))
+        .thenCompose(ready ->
+            connect.start(found, ready, request -> requestPermission(epoch, ready, request)))
         .whenComplete((opened, failure) ->
             SwingUtilities.invokeLater(
                 () -> connectSession(epoch, policy, ignoredFiles, opened, failure)));
@@ -922,6 +925,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       unsubscribe.run();
       unsubscribe = () -> {};
       starting = false;
+      grants.clear();
       var unsent = turns.disconnect();
       render(() -> showAgentExit(exit, unsent));
       refresh();
@@ -957,6 +961,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       // Insert the divider before publishing the session so its first message appears below it.
       if (thread.divide(NEW_CONVERSATION)) append("\n" + NEW_CONVERSATION + "\n");
       var sessionPolicy = policy.join();
+      // A rule belongs to the session it was given in.
+      grants.clear();
       turns.connect(
           epoch, opened, created, sessionPolicy.secrets(), sessionPolicy.instructionsBlock());
       sessionEngine = sessionPolicy.engine();
@@ -1005,9 +1011,12 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   /// The window's engine changed. A session keeps the engine it was told about as it started, so
   /// the builder is told once that the agent still runs that one.
   public void engineChanged() {
-    if (turns.session() == null || engineNoted) return;
+    if (turns.session() == null) return;
     var now = engine.get();
     if (now.equals(sessionEngine)) return;
+    // What the builder allowed was allowed for the engine the session started with.
+    grants.clear();
+    if (engineNoted) return;
     engineNoted = true;
     var says =
         "The agent still uses the engine it started with. Stop the agent and connect it again to"
@@ -1057,6 +1066,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       showReviewSendFailure(
           "Studio didn’t send your review comments. Connect the agent again to send messages.",
           null);
+    // The agent was told to stay out of other servers files than the ones Studio knows now.
+    grants.clear();
     thread.note("agentServersChanged", SERVERS_CHANGED);
     append("\n" + SERVERS_CHANGED + "\n");
     textRole = "";
@@ -1236,12 +1247,12 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   }
 
   private CompletableFuture<PermissionDecision> requestPermission(
-      long epoch, PermissionRequest request) {
+      long epoch, AgentPolicy policy, PermissionRequest request) {
     var answer = new CompletableFuture<PermissionDecision>();
     SwingUtilities.invokeLater(() -> {
       // A replacement agent may reuse a session ID, but only the current connection may ask.
       var accepting = !disposed && epoch == generation ? turns.permissionSession() : null;
-      permissionCards.offer(accepting, request, answer);
+      permissionCards.offer(accepting, request, answer, policy);
     });
     return answer;
   }
@@ -1249,6 +1260,11 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   /// Whether `focus` is the message being written.
   boolean drafting(Component focus) {
     return focus == composer;
+  }
+
+  /// Whether the message being written has no words in it.
+  boolean draftEmpty() {
+    return composer.getText().isBlank();
   }
 
   /// Puts the keys in the message being written.
@@ -1266,10 +1282,6 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     if (view.isVisible()) return;
     ((CardLayout) threadView.getLayout()).show(threadView, log ? "log" : "thread");
     threadView.scrollRectToVisible(new Rectangle(0, 0, 1, 1));
-  }
-
-  void laterWith(BiConsumer<Integer, Runnable> later) {
-    permissionCards.laterWith(later);
   }
 
   void permissionRecorded(ToolCall tool, String detail) {
@@ -1316,7 +1328,6 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
 
   private void updateTool(ToolUpdate tool) {
     var updated = thread.call(tool.tool());
-    permissionCards.toolUpdated(updated);
     turnActivity = "Using a tool";
     if (turns.running() && !needsPermission() && !turns.cancelling()) say(turnActivity);
     var merged = updated != null ? updated.latest() : tool.tool().fields();
@@ -1443,6 +1454,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     generation++;
     discoveryGeneration++;
     discovering = false;
+    grants.clear();
     var stopped = client;
     client = null;
     starting = false;
