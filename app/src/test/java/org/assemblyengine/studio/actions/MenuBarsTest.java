@@ -95,6 +95,9 @@ final class MenuBarsTest {
     assertEquals("Help", paths.get("app.palette"));
     // The pointer's controls have no keys, so Help is where a builder looks for them.
     assertEquals("Help", paths.get("help.view-controls"));
+    // The notes of the agent pane's options menu have no chord, so the Agent menu is their way.
+    assertEquals("Agent", paths.get("agent.about-turns"));
+    assertEquals("Agent", paths.get("agent.show-sent"));
     // The pointer leaves the view to reach the menu, so Copy position works from there too.
     assertEquals("View", paths.get("view.copy-position"));
     assertEquals("Go", paths.get("finding.open-element"));

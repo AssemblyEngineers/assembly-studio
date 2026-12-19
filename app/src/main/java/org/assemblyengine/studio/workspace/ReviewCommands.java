@@ -21,6 +21,8 @@ final class ReviewCommands {
         "agent.choose-model",
         "agent.choose-thinking",
         "agent.choose-mode",
+        "agent.about-turns",
+        "agent.show-sent",
         "agent.send",
         "agent.retry-review-send",
         "agent.dismiss-review-send",

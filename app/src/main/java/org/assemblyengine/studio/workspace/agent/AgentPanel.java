@@ -317,8 +317,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
             this::presentationChanged,
             id -> availability(id).reason(),
             this::run,
-            this::setTranscriptMode,
-            this::sentWithMessages);
+            this::setTranscriptMode);
     draft =
         new AgentDraft(
             site,
@@ -771,6 +770,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
 
   public String unavailableReason(String id) {
     if (disposed) return "This site is closed.";
+    // These two only show words, so a recorded session has them too.
+    if (id.equals("agent.about-turns") || id.equals("agent.show-sent")) return null;
     if (demo) return "The recorded agent session is read-only.";
     return switch (id) {
       case "agent.start", "agent.configure" ->
@@ -848,6 +849,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
         stop();
         open();
       }
+      case "agent.about-turns" -> header.showAbout();
+      case "agent.show-sent" -> header.showSent(sentWithMessages());
       case "agent.send" -> send();
       case "agent.retry-review-send" -> turns.retryReviewSend();
       case "agent.dismiss-review-send" -> {
