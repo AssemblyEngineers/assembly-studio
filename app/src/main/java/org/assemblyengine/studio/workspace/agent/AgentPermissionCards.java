@@ -149,7 +149,9 @@ final class AgentPermissionCards {
       PermissionRequest request,
       CompletableFuture<PermissionDecision> answer,
       AgentPolicy sessionPolicy) {
-    policy = sessionPolicy;
+    // Only the current connection's policy is kept. A late request from one that was replaced is
+    // answered cancelled below, and must not decide what the next card offers Always allow for.
+    if (accepting != null) policy = sessionPolicy;
     if (sessionPolicy != null && accepting != null && !request.sameIds()) {
       // The gate judges the call as the builder would be shown it: what the agent said of it
       // before, with this request merged in.
@@ -167,12 +169,23 @@ final class AgentPermissionCards {
   private void showFirst() {
     var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     showAndRefresh();
-    // A builder typing a message keeps the keys: a request never takes focus from a draft with
-    // words in it, so a Return meant for the message cannot reach a choice. The pane offers "Show
-    // request" instead. An empty draft has nothing to lose, so the keys go to Allow once.
-    if (focus != null && panel.drafting(focus)) {
-      if (panel.draftEmpty()) focus();
-    } else if (focus == null || SwingUtilities.isDescendingFrom(focus, panel)) focusCard();
+    if (arrival(focus) != null) focusCard();
+  }
+
+  /// What gets the keys when a request arrives while `focus` has them, or null when the builder
+  /// keeps them.
+  Component arrival(Component focus) {
+    return takesKeys(focus) ? keysTarget(false) : null;
+  }
+
+  /// Whether a request that has just arrived takes the keys from `focus`. A builder typing a
+  /// message keeps them: a Return meant for the message cannot reach a choice. An empty draft has
+  /// nothing to lose, but a key the builder is about to type must not land on a choice either, so
+  /// the keys go to the card, which no key acts on. Tab then reaches the choices. The pane offers
+  /// "Show request" when the request left the keys where they were.
+  private boolean takesKeys(Component focus) {
+    if (focus != null && panel.drafting(focus)) return panel.draftEmpty();
+    return focus == null || SwingUtilities.isDescendingFrom(focus, panel);
   }
 
   /// Brings the request into view with the keys on its card, which no key acts on, so a key the
@@ -193,10 +206,15 @@ final class AgentPermissionCards {
     SwingUtilities.invokeLater(() -> {
       if (!panel.isShowing() || !queue.isFirst(pending)) return;
       view.scrollRectToVisible(new Rectangle(view.getSize()));
-      var card = installed;
-      var target = card == null || !onChoice ? null : card.firstChoice();
-      (target != null ? target : view).requestFocusInWindow();
+      keysTarget(onChoice).requestFocusInWindow();
     });
+  }
+
+  /// The card, or its first choice when `onChoice` and there is one.
+  private Component keysTarget(boolean onChoice) {
+    var card = installed;
+    var choice = card == null || !onChoice ? null : card.firstChoice();
+    return choice != null ? choice : view;
   }
 
   void cancelAll() {

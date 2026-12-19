@@ -430,6 +430,60 @@ class AgentStudioAnswersTest {
   }
 
   @Test
+  void aRequestThatArrivesOverAnEmptyDraftTakesTheKeysOnTheCardNotOnAChoice() throws Exception {
+    var handler = connect();
+    var answer = handler.request(command("ls -la")).toCompletableFuture();
+    await(panel::needsPermission);
+    SwingUtilities.invokeAndWait(() -> {
+      var composer = find(panel, "agentComposer");
+      var group = find(panel, "agentPermissionChoices");
+      assertTrue(panel.draftEmpty());
+      var target = panel.permissionArrival(composer);
+      assertNotNull(target, "an empty draft has nothing to lose");
+      assertFalse(target instanceof javax.swing.AbstractButton, "no key acts on the card");
+      assertTrue(SwingUtilities.isDescendingFrom(group, target), "the choices are one Tab away");
+      assertFalse(SwingUtilities.isDescendingFrom(target, group));
+      // Nothing to hold the keys, or the keys already in the pane, are taken too. A word typed
+      // or a control outside the pane keeps them.
+      assertEquals(target, panel.permissionArrival(null));
+      assertEquals(target, panel.permissionArrival(group));
+      assertNull(panel.permissionArrival(new JButton("elsewhere")));
+      ((JTextComponent) composer).setText("Check the ramp");
+      assertNull(panel.permissionArrival(composer));
+    });
+    SwingUtilities.invokeAndWait(() -> panel.run("agent.reject"));
+    answerOf(answer);
+  }
+
+  @Test
+  void aRequestFromAnOldConnectionDoesNotChangeWhatTheNextCardOffers() throws Exception {
+    var old = connect();
+    SwingUtilities.invokeAndWait(() -> panel.run("agent.stop"));
+    engine = Path.of("/engines/other/ae");
+    // The agent is told which engine it has as its session starts, so the recording follows.
+    recording();
+    var current = connect();
+    var first = current.request(command("ls -la")).toCompletableFuture();
+    await(panel::needsPermission);
+    var plan = current.request(command(engine + " plan --snapshot a")).toCompletableFuture();
+    await(() -> panel.waitingPermissions() == 2);
+    // A late request from the connection that was replaced is cancelled. It says nothing of the
+    // engine the new session was told about, which the card queued behind the first builds on.
+    assertEquals(
+        PermissionDecision.cancel(),
+        answerOf(old.request(command(ENGINE + " plan")).toCompletableFuture()));
+    SwingUtilities.invokeAndWait(() -> panel.run("agent.reject"));
+    answerOf(first);
+    await(() -> panel.waitingPermissions() == 1);
+    SwingUtilities.invokeAndWait(() -> {
+      var always = (JButton) find(panel, "agentAlwaysAllow");
+      assertEquals("Always allow ae plan", always.getText());
+    });
+    SwingUtilities.invokeAndWait(() -> panel.run("agent.reject"));
+    answerOf(plan);
+  }
+
+  @Test
   void theKeymapGivesRejectItsChordAndAllowAndAlwaysAllowNone() throws Exception {
     var handler = connect();
     handler.request(command("ls -la"));
@@ -505,7 +559,7 @@ class AgentStudioAnswersTest {
             "mcpServers",
             List.of(),
             "_meta",
-            AgentPolicy.of(site, ENGINE).meta());
+            AgentPolicy.of(site, engine).meta());
     var entries = new ArrayList<Map<String, Object>>();
     entries.add(expect(1, "initialize", capabilities));
     entries.add(reply(1, Map.of("protocolVersion", 1)));
