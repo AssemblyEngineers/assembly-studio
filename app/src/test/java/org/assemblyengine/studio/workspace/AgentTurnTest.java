@@ -1129,21 +1129,17 @@ class AgentTurnTest {
     entries.add(
         Map.of("send", Map.of("jsonrpc", "2.0", "id", 1, "result", Map.of("protocolVersion", 1))));
     // The window has no engine in these tests, as the context above says.
+    var policy = AgentPolicy.of(site, null, AgentPolicy.secrets(preferences));
     entries.add(
         expect(
             2,
             "session/new",
-            Map.of(
-                "cwd",
-                site.toString(),
-                "mcpServers",
-                List.of(),
-                "_meta",
-                AgentPolicy.of(site, null, AgentPolicy.secrets(preferences)).meta())));
+            Map.of("cwd", site.toString(), "mcpServers", List.of(), "_meta", policy.meta())));
     entries.add(
         Map.of("send", Map.of("jsonrpc", "2.0", "id", 2, "result", Map.of("sessionId", "s"))));
     entries.add(expect(3, "session/set_mode", Map.of("sessionId", "s", "modeId", "default")));
     entries.add(Map.of("send", Map.of("jsonrpc", "2.0", "id", 3, "result", Map.of())));
+    entries.add(ScriptedAgent.instructions(policy));
     entries.addAll(tail);
     Files.write(script, entries.stream().map(Json::encode).toList());
   }

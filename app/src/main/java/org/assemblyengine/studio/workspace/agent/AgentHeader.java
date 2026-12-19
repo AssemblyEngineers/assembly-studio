@@ -156,8 +156,9 @@ final class AgentHeader extends StudioPanel {
 
   /// What file access means, said before connecting and again in the sample.
   static final String ACCESS =
-      "Once connected, the agent can read and edit files in this site. It asks before it runs a"
-          + " command, and Studio takes a checkpoint before each turn.";
+      "Once connected, the agent can read and edit files in this site. Studio allows what only"
+          + " reads or checks, and asks you about the rest. Studio takes a checkpoint before each"
+          + " turn.";
 
   /// Said wherever a conversation would be expected back: Studio holds a conversation only in the
   /// open window, and the agent's session ends with its process.

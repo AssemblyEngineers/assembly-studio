@@ -130,6 +130,39 @@ class AgentConversationTest {
     }
   }
 
+  /// An agent that ignores `_meta` never reads the system prompt, so the site instructions travel
+  /// in the first prompt. The scripted agent checks they open that prompt word for word and that
+  /// the second prompt is exactly what the builder sent, with nothing ahead of the site details.
+  @Test
+  void theFirstPromptOfASessionAloneCarriesTheSiteInstructions() throws Exception {
+    var tail = new ArrayList<Map<String, Object>>();
+    tail.add(expect(4, "session/prompt", ScriptedAgent.prompt(CONTEXT_TEXT, "First")));
+    tail.add(text("First reply"));
+    tail.add(reply(4, Map.of("stopReason", "end_turn")));
+    tail.add(expect(5, "session/prompt", ScriptedAgent.prompt(CONTEXT_TEXT, "Second")));
+    tail.add(text("Second reply"));
+    tail.add(reply(5, Map.of("stopReason", "end_turn")));
+    try (var live = open(Theme.LIGHT, tail)) {
+      var panel = live.panel();
+      connect(panel);
+      send(panel, "First");
+      await(panel, () -> logOf(panel).contains("First reply") && !panel.turnRunning(), "turn 1");
+      send(panel, "Second");
+      await(panel, () -> logOf(panel).contains("Second reply") && !panel.turnRunning(), "turn 2");
+      SwingUtilities.invokeAndWait(
+          () -> assertEquals(1, count(panel, "agentSentInstructions"), "marked once, on turn 1"));
+    }
+  }
+
+  private static int count(Container root, String name) {
+    int found = 0;
+    for (var child : root.getComponents()) {
+      if (name.equals(child.getName())) found++;
+      if (child instanceof Container nested) found += count(nested, name);
+    }
+    return found;
+  }
+
   @Test
   void aRequestWhileTheBuilderTypesNeverBecomesConsentAndTheDraftIsKept() throws Exception {
     var tail = new ArrayList<Map<String, Object>>();

@@ -31,22 +31,30 @@ final class AgentTurnLifecycle implements AutoCloseable {
     private final AgentClient client;
     private final Session session;
     private final List<Path> excludedServers;
+    private final String instructions;
     private final AgentReviewQueue reviews = new AgentReviewQueue();
     private boolean serversChanged;
+    private boolean instructed;
 
     private Conversation(
-        long connection, AgentClient client, Session session, List<Path> excludedServers) {
+        long connection,
+        AgentClient client,
+        Session session,
+        List<Path> excludedServers,
+        String instructions) {
       this.connection = connection;
       this.client = client;
       this.session = session;
       this.excludedServers = List.copyOf(excludedServers);
+      this.instructions = instructions;
     }
   }
 
   record Attachment(Annotation annotation, String text) {}
 
   /// What one message carries, in the order the agent reads it: the site details, each attachment
-  /// as it was when attached, then the builder's words.
+  /// as it was when attached, then the builder's words. The first prompt of a session also carries
+  /// the site instructions ahead of all of these.
   record Outgoing(Conversation conversation, String text, List<Attachment> attachments) {
     Outgoing {
       attachments = List.copyOf(attachments);
@@ -87,7 +95,9 @@ final class AgentTurnLifecycle implements AutoCloseable {
   record SendFailed(Conversation conversation, boolean review, SendStep step, Throwable problem)
       implements Event {}
 
-  record Sent(Outgoing outgoing, boolean review) implements Event {}
+  /// @param instructed whether this prompt carried the site instructions, which only the first
+  ///   prompt handed to a session does
+  record Sent(Outgoing outgoing, boolean review, boolean instructed) implements Event {}
 
   record CancelFailed(Throwable problem) implements Event {}
 
@@ -179,9 +189,15 @@ final class AgentTurnLifecycle implements AutoCloseable {
     this.event = event;
   }
 
-  void connect(long connection, AgentClient client, Session session, List<Path> excludedServers) {
+  /// @param instructions the first text block of the session's first prompt
+  void connect(
+      long connection,
+      AgentClient client,
+      Session session,
+      List<Path> excludedServers,
+      String instructions) {
     latestConnection = connection;
-    conversation = new Conversation(connection, client, session, excludedServers);
+    conversation = new Conversation(connection, client, session, excludedServers, instructions);
   }
 
   void knownServers(Supplier<List<Path>> source) {
@@ -385,19 +401,24 @@ final class AgentTurnLifecycle implements AutoCloseable {
   private void prompt(Turn turn) {
     var origin = turn.conversation();
     CompletableFuture<PromptResult> result;
+    var blocks = turn.outgoing.blocks(turn.subject);
+    // A prompt that never reached the client leaves the instructions owed to the next one.
+    boolean instructing = !origin.instructed;
+    if (instructing) blocks.addFirst(origin.instructions);
     try {
-      result = origin.client.prompt(origin.session, turn.outgoing.blocks(turn.subject));
+      result = origin.client.prompt(origin.session, blocks);
     } catch (RuntimeException problem) {
       finish(turn, failedToSend(turn, SendStep.PROMPT, problem));
       return;
     }
+    origin.instructed = true;
     turn.phase = Phase.PROMPT;
     // Once handed to the client, an interrupted prompt may have been seen. Keep the review head
     // through preparation and remove it here so a retry cannot deliver the same comments twice.
     if (turn.review != null) origin.reviews.sent(turn.review);
     result.whenComplete((reply, problem) -> later(() -> promptEnded(turn, reply, problem)));
     receiptTimer.start();
-    publish(new Sent(turn.outgoing, turn.review != null));
+    publish(new Sent(turn.outgoing, turn.review != null, instructing));
   }
 
   private void promptEnded(Turn turn, PromptResult result, Throwable problem) {
