@@ -552,11 +552,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private SelectionVisibility selectionVisibility;
 
-  /// Reports changes even when an unavailable reference becomes available again at the same Y.
-  public void onSelectionVisibilityChange(Runnable listener) {
-    addPropertyChangeListener("selectionVisibility", event -> listener.run());
-  }
-
   /// Tracks the selection reference and the settings a reveal can restore. The owner removes all
   /// three listeners together when its workspace closes.
   public Runnable observeSelectionView(Runnable visibilityChanged, Runnable viewChanged) {
@@ -2779,11 +2774,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// Installs the selected element's level zero handles on this pane.
   void handles(HandleLayer layer) {
     handles = layer;
-  }
-
-  /// Adds built-in authoring tool controls at the right of the single-row mode bar.
-  public void toolControls(JComponent controls) {
-    header.controls(controls);
   }
 
   void drawing(boolean active) {

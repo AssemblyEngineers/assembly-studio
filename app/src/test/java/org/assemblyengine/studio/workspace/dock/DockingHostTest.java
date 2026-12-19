@@ -461,7 +461,6 @@ class DockingHostTest {
       preview[0] =
           new org.assemblyengine.studio.view3d.View3dPane(
               new org.assemblyengine.studio.view3d.TestScene(), text -> {});
-      preview[0].toolControls(org.assemblyengine.studio.ui.Buttons.quiet("Tools…"));
       panes.register(
           new PaneSpec(
               old.id(),

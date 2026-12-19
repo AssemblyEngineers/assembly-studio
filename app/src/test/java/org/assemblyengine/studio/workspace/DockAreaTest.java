@@ -42,7 +42,6 @@ import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
-import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.view3d.ReviewMarks;
 import org.assemblyengine.studio.view3d.TestScene;
@@ -775,7 +774,6 @@ public class DockAreaTest {
       var old = registry.find("view3d");
       registry.remove("view3d");
       preview[0] = new View3dPane(new TestScene(), text -> {});
-      preview[0].toolControls(Buttons.quiet("Tools…"));
       registry.register(
           new PaneSpec(
               old.id(),

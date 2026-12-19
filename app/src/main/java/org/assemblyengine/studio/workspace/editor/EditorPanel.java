@@ -46,7 +46,6 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
-import javax.swing.JViewport;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
@@ -598,10 +597,6 @@ public final class EditorPanel extends ToolWindow
     disk.recheck();
   }
 
-  void recheckSiteFiles(List<Path> paths) {
-    disk.recheck(paths);
-  }
-
   public void diskOwnedElsewhere(BooleanSupplier owned) {
     disk.ownedElsewhere(owned);
   }
@@ -689,21 +684,6 @@ public final class EditorPanel extends ToolWindow
         && !gate.closed()
         && navigation.current(restoration.intent())
         && selection == navigation.selectionRevision()) restoration.done();
-  }
-
-  int usableHeight() {
-    int minimum = getMinimumSize().height + 4 * StudioTheme.px("row-height");
-    var tab = current();
-    if (tab == null) return minimum;
-    doLayout();
-    body().doLayout();
-    tabs.doLayout();
-    tab.doLayout();
-    var component = tab.editor.component();
-    if (component instanceof Container container) container.doLayout();
-    var viewport = SwingUtilities.getAncestorOfClass(JViewport.class, tab.editor.area());
-    if (viewport == null) return minimum;
-    return Math.max(minimum, getHeight() + 4 * StudioTheme.px("row-height") - viewport.getHeight());
   }
 
   public boolean softWrap() {

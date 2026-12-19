@@ -558,14 +558,16 @@ class SelectionRevealTest {
         assertSame(button, assertInlineAction(pane, RESTORE, "Restore view"));
 
         var calledDuringRestore = new AtomicBoolean();
-        pane.onSelectionVisibilityChange(() -> {
-          if (Integer.valueOf(-62).equals(pane.cutLevel())
-              && view.localScene().designShown()
-              && calledDuringRestore.compareAndSet(false, true)) {
-            assertSame(button, assertInlineAction(pane, RESTORE, "Restore view"));
-            view.run(SHOW);
-          }
-        });
+        pane.addPropertyChangeListener(
+            "selectionVisibility",
+            event -> {
+              if (Integer.valueOf(-62).equals(pane.cutLevel())
+                  && view.localScene().designShown()
+                  && calledDuringRestore.compareAndSet(false, true)) {
+                assertSame(button, assertInlineAction(pane, RESTORE, "Restore view"));
+                view.run(SHOW);
+              }
+            });
         pressSpace(button);
 
         assertTrue(calledDuringRestore.get(), "the cut publishes before the layer is hidden");
@@ -589,10 +591,12 @@ class SelectionRevealTest {
         view.localScene().showLayers(true, false);
         pane.cutAbove(-63);
         var button = assertInlineAction(pane, REVEAL, COMBINED);
-        pane.onSelectionVisibilityChange(() -> {
-          if (view.localScene().designShown() && BOX.equals(view.selectedElementForTest()))
-            view.selectElementForTest(FOUNDATION);
-        });
+        pane.addPropertyChangeListener(
+            "selectionVisibility",
+            event -> {
+              if (view.localScene().designShown() && BOX.equals(view.selectedElementForTest()))
+                view.selectElementForTest(FOUNDATION);
+            });
 
         pressSpace(button);
 

@@ -13,7 +13,6 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
-import java.awt.FlowLayout;
 import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
@@ -70,7 +69,6 @@ import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
-import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.Tabs;
 import org.junit.jupiter.api.Assertions;
@@ -1091,39 +1089,6 @@ public class View3dPaneTest {
     });
   }
 
-  @Test
-  void widerToolControlsOverflowWithoutMovingOrClippingModeTabs() throws Exception {
-    SwingUtilities.invokeAndWait(() -> {
-      StudioTheme.install(Theme.DARK);
-      var pane = new View3dPane(new EmptyScene(), ignored -> {});
-      try {
-        var tools = Buttons.quiet("Tools…");
-        pane.toolControls(tools);
-        pane.setSize(500, 480);
-        layoutAll(pane);
-        assertTrue(tools.isVisible());
-        var bar = ((BorderLayout) pane.getLayout()).getLayoutComponent(BorderLayout.NORTH);
-        var modes = pane.headerDragArea();
-        var original = modes.getComponent(0).getBounds();
-
-        tools.setText("Tool: " + "Grade adjacent terrain ".repeat(4));
-        bar.doLayout();
-        assertFalse(tools.isVisible());
-        for (var tab : modes.getComponents()) {
-          assertTrue(tab.isVisible());
-          assertTrue(new Rectangle(modes.getSize()).contains(tab.getBounds()));
-        }
-        assertEquals(original, modes.getComponent(0).getBounds());
-
-        tools.setText("Tools…");
-        bar.doLayout();
-        assertTrue(tools.isVisible());
-      } finally {
-        pane.close();
-      }
-    });
-  }
-
   @ParameterizedTest
   @EnumSource(Theme.class)
   void compactModeBarAndArchiveBannerStayInsideTheDefaultPreviewWidth(Theme theme)
@@ -1132,10 +1097,6 @@ public class View3dPaneTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
       pane[0] = new View3dPane(new EmptyScene(), text -> {});
-      var tools = Buttons.quiet("Tools…");
-      var controls = new JPanel(new FlowLayout(FlowLayout.LEFT, StudioTheme.px("space-4"), 0));
-      controls.add(tools);
-      pane[0].toolControls(controls);
       pane[0].showEmpty("Loading the world…", "Engine compiling. Waiting for world tiles.");
       pane[0].waitingForScene(true);
       pane[0].assetHint(true, () -> {}, () -> {});
@@ -1154,14 +1115,10 @@ public class View3dPaneTest {
           List.of("3D", "Top", "Side", "Render"),
           buttons.stream().map(JToggleButton::getText).toList());
       assertTrue(buttons.getFirst().isSelected());
-      var toolsBounds =
-          SwingUtilities.convertRectangle(tools.getParent(), tools.getBounds(), pane[0]);
-      assertTabsShareRowWithTools(pane[0], modes, buttons, toolsBounds);
+      assertTabsShareOneRow(modes, buttons);
       pane[0].setMode(ViewMode.PROFILE);
       assertTrue(buttons.stream().noneMatch(JToggleButton::isSelected));
       pane[0].setMode(ViewMode.SCENE);
-      assertTrue(toolsBounds.y >= 0 && toolsBounds.y + toolsBounds.height <= bar.getHeight());
-      assertTrue(toolsBounds.x + toolsBounds.width <= pane[0].getWidth());
       var archive = find(pane[0], JButton.class, "Choose asset archive…");
       var label = find(pane[0], JLabel.class, "Untextured preview");
       assertNotNull(archive);
@@ -1172,16 +1129,6 @@ public class View3dPaneTest {
       assertTrue(bounds.y + bounds.height <= pane[0].getHeight());
       assertTrue(bounds.x + bounds.width <= pane[0].getWidth());
       assertTrue(label.getWidth() >= label.getPreferredSize().width);
-      tools.setText("Tools for a component with a long name");
-      layoutAll(pane[0]);
-      assertFalse(controls.isVisible());
-      for (var tab : buttons) {
-        assertTrue(tab.isVisible());
-        assertTrue(tab.getX() + tab.getWidth() <= modes.getWidth());
-      }
-      tools.setText("Tools…");
-      layoutAll(pane[0]);
-      assertTrue(controls.isVisible());
     });
     try {
       write(paint(pane[0]), "view3d-compact-loading-" + theme.name().toLowerCase(Locale.ROOT));
@@ -1195,8 +1142,7 @@ public class View3dPaneTest {
     }
   }
 
-  private static void assertTabsShareRowWithTools(
-      View3dPane pane, Container modes, List<JToggleButton> buttons, Rectangle toolsBounds) {
+  private static void assertTabsShareOneRow(Container modes, List<JToggleButton> buttons) {
     int previousRight = 0;
     for (var button : buttons) {
       assertTrue(button.getWidth() >= button.getPreferredSize().width, button.getText());
@@ -1204,11 +1150,6 @@ public class View3dPaneTest {
       assertEquals(button.getText(), button.getAccessibleContext().getAccessibleName());
       assertTrue(button.getX() + button.getWidth() <= modes.getWidth());
       assertTrue(button.getY() >= 0 && button.getY() + button.getHeight() <= modes.getHeight());
-      var bounds = SwingUtilities.convertRectangle(button.getParent(), button.getBounds(), pane);
-      assertTrue(
-          bounds.y < toolsBounds.y + toolsBounds.height && toolsBounds.y < bounds.y + bounds.height,
-          button.getText() + " shares one row with Tools");
-      assertTrue(bounds.x + bounds.width <= toolsBounds.x, button.getText());
       previousRight = button.getX() + button.getWidth();
     }
   }
