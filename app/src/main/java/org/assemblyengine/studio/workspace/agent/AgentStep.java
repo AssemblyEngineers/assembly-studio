@@ -39,7 +39,6 @@ class AgentStep extends StudioPanel {
   private JComponent content;
   private JComponent firstLine;
   private JComponent trailing;
-  private JComponent foot;
 
   AgentStep() {
     super(null);
@@ -91,15 +90,6 @@ class AgentStep extends StudioPanel {
     if (trailing != null) remove(trailing);
     trailing = control;
     if (control != null) add(control);
-    revalidate();
-  }
-
-  /// Puts a part under the row as wide as the row itself, past the icon cell, for what needs the
-  /// whole width, such as a request that has choices to lay out.
-  final void foot(JComponent part) {
-    if (foot != null) remove(foot);
-    foot = part;
-    if (part != null) add(part);
     revalidate();
   }
 
@@ -284,21 +274,14 @@ class AgentStep extends StudioPanel {
     }
 
     /// Where the row puts things, for a row whose content is `contentWidth` wide.
-    private record Plan(int row, int shift, int height, int foot) {}
+    private record Plan(int row, int shift, int height) {}
 
-    private int footHeight(int width) {
-      if (!shows(foot)) return 0;
-      if (width > 0) foot.setSize(width, foot.getHeight());
-      return foot.getPreferredSize().height;
-    }
-
-    private Plan plan(int contentWidth, int inner) {
+    private Plan plan(int contentWidth) {
       int marked = shows(marker) ? marker.getPreferredSize().height : 0;
       int controlled = shows(trailing) ? trailing.getPreferredSize().height : 0;
-      int footed = footHeight(inner);
       if (!shows(content)) {
         int row = Math.max(marked, controlled);
-        return new Plan(row, 0, row, footed);
+        return new Plan(row, 0, row);
       }
       // A text is told its width first: wrapped text knows its lines only at its width.
       if (contentWidth > 0 && content instanceof Prose prose) prose.setWidthHint(contentWidth);
@@ -309,7 +292,7 @@ class AgentStep extends StudioPanel {
       int row = Math.max(Math.max(marked, controlled), lineTop * 2 + box.height);
       // The content starts where the middle of its first line is the middle of the row.
       int shift = row / 2 - (lineTop + box.height / 2);
-      return new Plan(row, shift, Math.max(row, shift + content.getPreferredSize().height), footed);
+      return new Plan(row, shift, Math.max(row, shift + content.getPreferredSize().height));
     }
 
     private int contentWidth(int inner) {
@@ -320,11 +303,11 @@ class AgentStep extends StudioPanel {
     public Dimension preferredLayoutSize(Container parent) {
       var insets = parent.getInsets();
       int inner = width(parent) - insets.left - insets.right;
-      var plan = plan(contentWidth(inner), inner);
+      var plan = plan(contentWidth(inner));
       int wanted = shows(content) ? content.getPreferredSize().width : 0;
       return new Dimension(
           insets.left + insets.right + gutter() + gap() + controlWidth() + wanted,
-          insets.top + insets.bottom + 2 * pad() + plan.height() + plan.foot());
+          insets.top + insets.bottom + 2 * pad() + plan.height());
     }
 
     @Override
@@ -340,11 +323,7 @@ class AgentStep extends StudioPanel {
       int contentWidth = contentWidth(inner);
       int left = insets.left;
       int top = insets.top + pad();
-      var plan = plan(contentWidth, inner);
-      if (shows(foot)) {
-        // Under the content, in the full width of the row.
-        foot.setBounds(left, top + plan.height(), inner, plan.foot());
-      }
+      var plan = plan(contentWidth);
       if (shows(content)) {
         content.setBounds(
             left + gutter() + gap(),
@@ -364,7 +343,7 @@ class AgentStep extends StudioPanel {
             size.width,
             size.height);
       }
-      int height = insets.top + insets.bottom + 2 * pad() + plan.height() + plan.foot();
+      int height = insets.top + insets.bottom + 2 * pad() + plan.height();
       // The column asked for this height before it knew the width the row would get.
       if (height != lastHeight && parent instanceof JComponent row) {
         lastHeight = height;

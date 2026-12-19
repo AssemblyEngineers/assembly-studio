@@ -221,7 +221,8 @@ class AgentStudioAnswersTest {
     assertEquals(PermissionDecision.select("once"), answerOf(answer));
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(0, panel.waitingPermissions());
-      assertNull(find(panel, "agentPermissionCard"), "no request is shown");
+      var card = find(panel, "agentPermissionCard");
+      assertTrue(card == null || !card.isVisible(), "no request is shown");
       assertTrue(text(panel, "agentTranscript").contains("Allowed by Studio"));
       var row = (AgentThread.CallRow) find(panel, "agentCall:call-1");
       assertNotNull(row);

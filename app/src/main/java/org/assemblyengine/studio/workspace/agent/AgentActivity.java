@@ -23,7 +23,8 @@ import org.assemblyengine.studio.workspace.agent.AgentThread.CallRow;
 /// The calls stay rows of the thread, so each keeps its id and its permission request. Collapsing
 /// only hides the rows that need nothing from the reader. A call that waits for an answer, that
 /// failed, or that the builder decided on stays visible whether the run is open or not, so nothing
-/// that needs the reader is ever behind a toggle.
+/// that needs the reader is ever behind a toggle. The run's icon warns while a call waits, and the
+/// turn's last step is the one place that says so in words.
 final class AgentActivity extends AgentStep {
   private final List<CallRow> calls = new ArrayList<>();
   // The chevron is the control. The summary beside it is a paragraph that wraps, since its words
@@ -122,7 +123,6 @@ final class AgentActivity extends AgentStep {
     var counts = new LinkedHashMap<String, Integer>();
     var edited = new LinkedHashSet<String>();
     int failed = 0;
-    int waiting = 0;
     for (var row : calls) {
       var fields = row.latest();
       var kind = AgentToolText.kind(fields);
@@ -134,7 +134,6 @@ final class AgentActivity extends AgentStep {
         counts.merge(verb(kind), 1, Integer::sum);
       }
       if ("failed".equals(AgentToolText.status(fields))) failed++;
-      if (row.waits()) waiting++;
     }
     var parts = new ArrayList<String>();
     for (var entry : counts.entrySet())
@@ -142,7 +141,6 @@ final class AgentActivity extends AgentStep {
     int edits = edited.size() + counts.getOrDefault("edits", 0);
     if (edits > 0) parts.add("Edited " + edits + (edits == 1 ? " file" : " files"));
     if (failed > 0) parts.add(failed + " failed");
-    if (waiting > 0) parts.add("waiting for you");
     return parts.isEmpty() ? "Tool activity" : String.join(" · ", parts);
   }
 

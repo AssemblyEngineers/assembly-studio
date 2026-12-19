@@ -24,7 +24,8 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 
 /// One chip for each option the agent advertises, in the agent's order, each saying what is chosen
-/// and opening its menu. A line under them says why a change was refused.
+/// and opening its menu. The line that says why a change was refused is the dock's to place, since
+/// the chips sit in its footer row, which has no room under them.
 ///
 /// When the pane is narrower than `agent-narrow-width` only the first model option keeps its chip,
 /// and the rest sit behind one button, "Thinking and mode", that opens a menu of submenus. An agent
@@ -42,7 +43,7 @@ final class AgentOptionChips extends StudioPanel {
   private List<String> shown = List.of();
 
   AgentOptionChips(AgentOptions options) {
-    super(new BorderLayout(0, StudioTheme.px("space-4")));
+    super(new BorderLayout());
     this.options = options;
     setOpaque(false);
     setName("agentOptions.chips");
@@ -53,7 +54,6 @@ final class AgentOptionChips extends StudioPanel {
     problem.setName("agentOptionProblem");
     problem.setVisible(false);
     add(strip, BorderLayout.CENTER);
-    add(problem, BorderLayout.SOUTH);
     refresh();
   }
 
@@ -70,8 +70,8 @@ final class AgentOptionChips extends StudioPanel {
     problem.setText(line);
     problem.getAccessibleContext().setAccessibleName(line);
     problem.setVisible(!line.isBlank());
-    revalidate();
-    repaint();
+    problem.revalidate();
+    problem.repaint();
   }
 
   /// Shows what the options say now.

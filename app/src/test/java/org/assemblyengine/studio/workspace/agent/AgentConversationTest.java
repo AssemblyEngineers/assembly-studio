@@ -8,6 +8,7 @@ import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.BorderLayout;
@@ -42,6 +43,7 @@ import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.ReviewScreenshotTest;
 import org.assemblyengine.studio.workspace.ScriptedAgent;
 import org.junit.jupiter.api.BeforeEach;
@@ -197,7 +199,14 @@ class AgentConversationTest {
         assertEquals(1, panel.waitingPermissions(), "typing and sending are not consent");
         // The turn's last step says it waits and is the way to the request.
         assertEquals("Waiting for you", ((JLabel) component(panel, "agentTurnState")).getText());
-        assertTrue(component(panel, "agentTurnRequest").isVisible());
+        assertNull(
+            component(panel, "agentTurnRequest"),
+            "no button leads to the request: it is in the dock");
+        var request = component(panel, "agentPermissionCard");
+        assertTrue(request.isVisible());
+        assertTrue(
+            SwingUtilities.isDescendingFrom(request, component(panel, "agentDock")),
+            "the request waits in the dock, not in the thread");
         var stop = (JButton) component(panel, "agentCancel");
         assertTrue(stop.isVisible() && Buttons.acts(stop));
         assertEquals("Wait for this turn to finish.", panel.unavailableReason("agent.send"));
@@ -306,7 +315,7 @@ class AgentConversationTest {
           ((JTextArea) component(panel, "agentComposer"))
               .setText("Then widen the steps by one block"));
       await(panel, () -> panel.waitingPermissions() == 1, "the request");
-      for (var width : new int[] {280, 420})
+      for (var width : new int[] {420, 280})
         ReviewScreenshotTest.shoot(
             "agent-running" + (width == 280 ? "-narrow" : ""),
             theme,
@@ -361,8 +370,17 @@ class AgentConversationTest {
         frame.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
         StudioTheme.bg(frame, "surface-panel");
         frame.setOpaque(true);
-        frame.add(holder.get().view(), BorderLayout.NORTH);
-        frame.add(holder.get().box(), BorderLayout.CENTER);
+        // The draft is drawn in the dock, as the pane shows it: its box has no edge of its own.
+        var draft = holder.get();
+        var empty = new JPanel();
+        empty.setOpaque(false);
+        empty.setVisible(false);
+        frame.add(
+            new AgentDock(
+                empty,
+                Ui.stack(StudioTheme.px("space-6"), draft.view(), draft.box()),
+                draft.field()),
+            BorderLayout.CENTER);
       });
       ReviewScreenshotTest.shoot("agent-draft" + name, theme, frame, new Dimension(width, 330));
       ReviewScreenshotTest.shoot(

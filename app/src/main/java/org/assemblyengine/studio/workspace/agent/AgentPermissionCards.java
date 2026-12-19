@@ -4,11 +4,10 @@ import static org.assemblyengine.studio.workspace.agent.AgentPanel.note;
 
 import java.awt.BorderLayout;
 import java.awt.Component;
+import java.awt.Dimension;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
-import java.awt.event.ComponentAdapter;
-import java.awt.event.ComponentEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
@@ -20,12 +19,16 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import javax.swing.AbstractAction;
 import javax.swing.ActionMap;
+import javax.swing.BorderFactory;
 import javax.swing.InputMap;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JPanel;
-import javax.swing.JViewport;
+import javax.swing.JScrollPane;
 import javax.swing.KeyStroke;
+import javax.swing.Scrollable;
+import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
@@ -43,15 +46,18 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Disclosure;
 import org.assemblyengine.studio.ui.FocusReturn;
+import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
 import org.assemblyengine.studio.workspace.agent.AgentPermissions.Pending;
 import org.assemblyengine.studio.workspace.agent.AgentThread.CallRow;
-import org.assemblyengine.studio.workspace.dock.PinnedFoot;
 
 /// Owns the permission interaction on the event dispatch thread. The panel supplies turn admission
 /// and lifecycle events. Only the installed card may answer the head of the queue.
+///
+/// The request is shown in the dock above the composer, never in the thread: the call's row stays
+/// in the thread, marked as waiting, and the turn's last step says that the builder is asked.
 final class AgentPermissionCards {
   enum Choice {
     ALLOW("agent.allow", "agentAllow"),
@@ -76,6 +82,24 @@ final class AgentPermissionCards {
   private record HeldCall(Pending pending, CallRow row) {}
 
   private record PermissionChoices(WrapRow row, String labels) {}
+
+  /// What the heading of a request asks, by the kind of call. The words are Studio's: the agent's
+  /// own account of the call is the command or file under it.
+  static String heading(AgentToolText.Kind kind, int files) {
+    return switch (kind) {
+      case TERMINAL -> "Run this command?";
+      case WRITE -> files > 1 ? "Edit these files?" : "Edit this file?";
+      case READ -> files > 1 ? "Read these files?" : "Read this file?";
+      case DELETE -> files > 1 ? "Delete these files?" : "Delete this file?";
+      case MOVE -> files > 1 ? "Move these files?" : "Move this file?";
+      case SEARCH -> "Search these files?";
+      case FETCH -> "Fetch this page?";
+      case WEB_SEARCH -> "Search the web?";
+      case NETWORK -> "Connect to this host?";
+      case HELPER -> "Start a helper agent?";
+      case OTHER -> "Use this tool?";
+    };
+  }
 
   /// Said under the choices when Always allow is one of them.
   static final String ALWAYS_SCOPE = "Always allow lasts until this agent is disconnected.";
@@ -109,7 +133,9 @@ final class AgentPermissionCards {
   private final Path site;
   private final AgentPermissions queue;
   private final AgentGrants grants;
+  // The card, which takes the keys when a request arrives, and the place it has in the dock.
   private final JPanel view = new StudioPanel(new BorderLayout());
+  private final JPanel host = new StudioPanel(new BorderLayout());
   private HeldCall held;
   private Card installed;
   // The policy of the open session, which the gate and the Always allow offer judge by.
@@ -126,16 +152,9 @@ final class AgentPermissionCards {
     configurePermissionFocus();
   }
 
-  void trackViewport(JViewport viewport) {
-    // Scrolling can copy pixels already drawn. Repaint when the choices move over the card.
-    viewport.addChangeListener(event -> {
-      if (installed != null && installed.foot.place()) viewport.repaint();
-    });
-  }
-
-  /// The card of the request waiting for an answer, or null when none is.
-  JComponent request() {
-    return queue.first() != null && view.isVisible() ? view : null;
+  /// The place in the dock the card shows in. It takes no room while no request waits.
+  JComponent dockRequest() {
+    return host;
   }
 
   int size() {
@@ -162,7 +181,11 @@ final class AgentPermissionCards {
     switch (queue.offer(accepting, request, answer)) {
       case FIRST -> showFirst();
       case REFUSED -> panel.presentationChanged();
-      case IGNORED, QUEUED -> {}
+      case QUEUED -> {
+        // The card says how many wait, so a request that arrives behind it changes its count.
+        if (installed != null) installed.count();
+      }
+      case IGNORED -> {}
     }
   }
 
@@ -181,20 +204,21 @@ final class AgentPermissionCards {
   /// Whether a request that has just arrived takes the keys from `focus`. A builder typing a
   /// message keeps them: a Return meant for the message cannot reach a choice. An empty draft has
   /// nothing to lose, but a key the builder is about to type must not land on a choice either, so
-  /// the keys go to the card, which no key acts on. Tab then reaches the choices. The pane offers
-  /// "Show request" when the request left the keys where they were.
+  /// the keys go to the card, which no key acts on. Tab then reaches the choices. A request that
+  /// left the keys where they were is reached from the "Agent needs permission" item in the status
+  /// bar, or by opening the pane again.
   private boolean takesKeys(Component focus) {
     if (focus != null && panel.drafting(focus)) return panel.draftEmpty();
     return focus == null || SwingUtilities.isDescendingFrom(focus, panel);
   }
 
-  /// Brings the request into view with the keys on its card, which no key acts on, so a key the
-  /// builder was already pressing cannot answer it.
+  /// Gives the keys to the request's card, which no key acts on, so a key the builder was already
+  /// pressing cannot answer it.
   private void focusCard() {
     focus(false);
   }
 
-  /// Brings the request into view with the keys on Allow once.
+  /// Gives the keys to Allow once.
   void focus() {
     focus(true);
   }
@@ -202,10 +226,9 @@ final class AgentPermissionCards {
   private void focus(boolean onChoice) {
     var pending = queue.first();
     if (pending == null) return;
-    panel.setTranscriptMode(false);
+    // The dock stays in view whichever view of the conversation is shown, so nothing is scrolled.
     SwingUtilities.invokeLater(() -> {
       if (!panel.isShowing() || !queue.isFirst(pending)) return;
-      view.scrollRectToVisible(new Rectangle(view.getSize()));
       keysTarget(onChoice).requestFocusInWindow();
     });
   }
@@ -263,18 +286,18 @@ final class AgentPermissionCards {
     view.removeAll();
     releaseAnsweredCall();
     var pending = queue.first();
-    if (pending == null) view.setVisible(false);
-    else install(pending);
-    view.revalidate();
-    view.repaint();
+    view.setVisible(pending != null);
+    host.setVisible(pending != null);
+    if (pending != null) install(pending);
+    host.revalidate();
+    host.repaint();
   }
 
   private void releaseAnsweredCall() {
-    if (held == null) return;
-    var row = held.row();
-    row.decision.removeAll();
-    if (queue.isFirst(held.pending())) return;
+    if (held == null || queue.isFirst(held.pending())) return;
     // Once answered, the row catches up with what the agent sent while it was held.
+    var row = held.row();
+    row.asking(false);
     row.release();
     row.status();
     row.refreshDetails();
@@ -290,51 +313,47 @@ final class AgentPermissionCards {
       held = new HeldCall(pending, row);
     }
     var card = new Card(held);
-    var row = held.row();
-    view.add(card.foot, BorderLayout.CENTER);
-    view.setVisible(true);
-    row.decision.add(view);
-    row.status();
-    row.revalidate();
+    view.add(card.content, BorderLayout.CENTER);
+    // The row stays in the thread, marked as waiting. The request itself is answered in the dock.
+    held.row().asking(true);
     var root = SwingUtilities.getRootPane(panel);
     if (root != null) root.setDefaultButton(null);
-    row.refreshDetails();
     installed = card;
   }
 
   private void configurePermissionFocus() {
-    view.setOpaque(false);
+    // The card is the request's band across the top of the dock, so it fills to the dock's edge.
+    StudioTheme.bg(view, "warning-bg");
+    view.setOpaque(true);
     view.setVisible(false);
     view.setFocusable(true);
     view.setName("agentPermissionCard");
     view.getAccessibleContext().setAccessibleName("Permission requested");
     int permissionFocus = StudioTheme.px("stroke-focus");
-    var hiddenRing = Ui.pad(permissionFocus, permissionFocus, permissionFocus, permissionFocus);
-    view.setBorder(hiddenRing);
-    // A request is brought into view when it gets its size, wherever the keyboard focus is: one
-    // left under the bar at the foot of the pane is a request with choices nobody can see. Only
-    // a change of its size does this, so reading back up the conversation is not undone by rows
-    // that move it.
-    view.addComponentListener(
-        new ComponentAdapter() {
-          @Override
-          public void componentResized(ComponentEvent event) {
-            if (queue.first() != null && view.isVisible())
-              view.scrollRectToVisible(new Rectangle(view.getSize()));
-          }
-        });
+    int inset = StudioTheme.px("space-8");
+    var padding = Ui.pad(inset, inset, inset, inset);
+    var hidden =
+        BorderFactory.createCompoundBorder(
+            Ui.pad(permissionFocus, permissionFocus, permissionFocus, permissionFocus), padding);
+    view.setBorder(hidden);
     view.addFocusListener(
         new FocusAdapter() {
           @Override
           public void focusGained(FocusEvent event) {
-            view.setBorder(Ui.outline("focus-ring", permissionFocus, false));
+            view.setBorder(
+                BorderFactory.createCompoundBorder(
+                    Ui.outline("focus-ring", permissionFocus, false), padding));
           }
 
           @Override
           public void focusLost(FocusEvent event) {
-            view.setBorder(hiddenRing);
+            view.setBorder(hidden);
           }
         });
+    host.setName("agentDockRequest");
+    host.setOpaque(false);
+    host.setVisible(false);
+    host.add(view, BorderLayout.CENTER);
   }
 
   private void recorded(AgentPermissions.Resolution resolution) {
@@ -457,9 +476,10 @@ final class AgentPermissionCards {
 
   private final class Card {
     private final HeldCall call;
-    private final PinnedFoot foot;
+    private final JComponent content;
     // The rule Always allow would add, judged by the request as the builder is shown it.
     private final Optional<AgentGrant> always;
+    private final JLabel count = Ui.small("", "text-secondary");
     private JButton allowButton;
     private JButton rejectButton;
     private JButton denyButton;
@@ -470,35 +490,62 @@ final class AgentPermissionCards {
           policy == null
               ? Optional.empty()
               : AgentGate.offer(call.pending().request(), call.row().fields, policy);
-      foot = build();
+      content = build();
     }
 
-    private PinnedFoot build() {
+    /// Says how many requests wait, this one and those behind it, when more than this one does.
+    private void count() {
+      int waiting = queue.size();
+      count.setText(waiting > 1 ? "1 of " + waiting : "");
+      count.setVisible(waiting > 1);
+      count.getAccessibleContext().setAccessibleName(waiting > 1 ? "Request 1 of " + waiting : "");
+      count.revalidate();
+    }
+
+    private JComponent build() {
       var request = call.pending().request();
       // The card describes the agent's account of the call. It cannot verify what the agent runs.
       var asked = AgentToolText.asked(call.row().fields, site, request.network());
       int gap = StudioTheme.px("space-6");
-      int inset = StudioTheme.px("space-8");
-      var parts = new ArrayList<Component>();
-      var heading = Ui.title("Permission requested · " + asked.kind().card());
-      heading.setName("agentPermissionTitle");
-      parts.add(heading);
       boolean runs = asked.kind() == AgentToolText.Kind.TERMINAL;
       var exact = exactText(asked);
-      addPermissionSubject(parts, asked, runs, exact);
-      addPermissionWrites(parts, asked, runs);
-      addPermissionContext(parts, request, asked);
+      var body = new ArrayList<Component>();
+      addPermissionSubject(body, asked, runs, exact);
+      addPermissionWrites(body, asked, runs);
+      addConsequence(body, request, asked);
       var choices = permissionChoices();
-      var after = permissionChoiceDetails(request, choices.labels());
+      var parts = new ArrayList<Component>();
+      parts.add(header(asked));
+      parts.add(new RequestBody(Ui.stack(gap, body.toArray(Component[]::new))));
+      parts.add(choices.row());
+      if (always.isPresent()) {
+        // Said under the choices, where the rule is offered, and not folded away: how long it
+        // lasts is part of what is being agreed to.
+        var scope = note(ALWAYS_SCOPE, "text-primary");
+        scope.setName("agentPermissionAlwaysScope");
+        parts.add(scope);
+      }
+      var after = permissionChoiceDetails(request, asked, choices.labels());
+      if (after != null) parts.add(after);
       view.getAccessibleContext()
           .setAccessibleDescription(exact.isEmpty() ? asked.unsaid() : asked.says() + " " + exact);
-      return new PinnedFoot(
-          Ui.column(gap, parts.toArray(Component[]::new)),
-          choices.row(),
-          after.isEmpty() ? null : Ui.column(gap, after.toArray(Component[]::new)),
-          gap,
-          inset,
-          "warning-bg");
+      return Ui.stack(gap, parts.toArray(Component[]::new));
+    }
+
+    /// The warning icon and what is asked, with how many requests wait at the right.
+    private JComponent header(AgentToolText.Asked asked) {
+      var heading = Ui.title(heading(asked.kind(), asked.files().size()));
+      heading.setName("agentPermissionTitle");
+      heading.setIcon(Icons.get("warning", StudioTheme.px("icon-md"), "warning-text"));
+      heading.setIconTextGap(StudioTheme.px("space-6"));
+      count.setName("agentPermissionCount");
+      count.setHorizontalAlignment(SwingConstants.TRAILING);
+      var row = new StudioPanel(new BorderLayout(StudioTheme.px("space-6"), 0));
+      row.setOpaque(false);
+      row.add(heading, BorderLayout.CENTER);
+      row.add(count, BorderLayout.EAST);
+      count();
+      return row;
     }
 
     private boolean isCurrent() {
@@ -543,14 +590,13 @@ final class AgentPermissionCards {
     private static void addPermissionSubject(
         List<Component> parts, AgentToolText.Asked asked, boolean runs, String exact) {
       if (!exact.isEmpty()) {
-        var says = note(asked.says(), "text-primary");
-        says.setName("agentPermissionSays");
-        parts.add(says);
+        // What the agent says it will do is the heading's question and the text under it, so the
+        // sentence that used to introduce the text is only the accessible description now.
         var command =
             new CodeScroll(
                 "agentPermissionCommand",
                 runs ? "Command to allow" : "What to allow",
-                runs ? 8 : Math.max(8, asked.files().size() + 1));
+                runs ? 8 : Math.min(8, asked.files().size() + 1));
         command.setText(exact);
         parts.add(command);
       } else {
@@ -602,30 +648,15 @@ final class AgentPermissionCards {
               "text-primary");
       also.setName("agentPermissionAlso");
       parts.add(also);
-      var files = new CodeScroll("agentPermissionFiles", "Files the agent says it will write", 21);
+      var files = new CodeScroll("agentPermissionFiles", "Files the agent says it will write", 8);
       files.setText(fileLines(written));
       parts.add(files);
     }
 
-    private static void addPermissionContext(
+    /// The one line of what allowing does that Studio knows, and the notes on choices that are
+    /// missing. Everything else the agent sent with the request is under Details.
+    private static void addConsequence(
         List<Component> parts, PermissionRequest request, AgentToolText.Asked asked) {
-      if (asked.moreContent() > 0) {
-        var more =
-            note(
-                String.format(
-                    "The agent sent %,d more parts of content with this request. Studio does not"
-                        + " show them.",
-                    asked.moreContent()),
-                "text-primary");
-        more.setName("agentPermissionMoreContent");
-        parts.add(more);
-      }
-      if (!asked.described().isBlank()) {
-        parts.add(note("The agent describes this as:", "text-primary"));
-        var described = new CodeScroll("agentPermissionDescribed", "The agent’s description", 3);
-        described.setText(asked.described().codeLine(200));
-        parts.add(AgentThread.agents(described));
-      }
       if (request.network()) {
         // Claude Code asks this of a command in its sandbox that tries to reach a host. The host
         // in the request is the agent's word, so the card says what kind of request it is.
@@ -637,6 +668,20 @@ final class AgentPermissionCards {
         var caution = note(asked.caution(), "text-primary");
         caution.setName("agentPermissionCaution");
         parts.add(caution);
+      }
+      if (request.onlyPermanent()) {
+        var permanent = note(ONLY_PERMANENT, "text-primary");
+        permanent.setName("agentPermissionPermanentOnly");
+        parts.add(permanent);
+      }
+      if (request.moreOptions() > 0) {
+        var more =
+            note(
+                String.format(
+                    "The agent sent %,d more choices than Studio offers.", request.moreOptions()),
+                "text-primary");
+        more.setName("agentPermissionMoreChoices");
+        parts.add(more);
       }
     }
 
@@ -690,7 +735,7 @@ final class AgentPermissionCards {
       button.setDefaultCapable(false);
       // A file name in the label is the agent's, so no markup in it is read as markup.
       button.putClientProperty("html.disable", Boolean.TRUE);
-      button.setToolTipText(HINTS.get(Choice.ALWAYS));
+      button.setToolTipText(HINTS.get(Choice.ALWAYS) + ". " + ALWAYS_SCOPE);
       button.addActionListener(event -> {
         if (isCurrent()) actions.run(Choice.ALWAYS.id);
       });
@@ -768,7 +813,9 @@ final class AgentPermissionCards {
                         ? Choice.REJECT
                         : null;
         if (choice == null) continue;
-        button.setToolTipText(plain ? PLAIN_KEYS.get(choice) : HINTS.get(choice));
+        var hint = plain ? PLAIN_KEYS.get(choice) : HINTS.get(choice);
+        // The scope is said where the rule is offered, since the details are folded away.
+        button.setToolTipText(choice == Choice.ALWAYS ? hint + ". " + ALWAYS_SCOPE : hint);
       }
     }
 
@@ -789,6 +836,9 @@ final class AgentPermissionCards {
 
     private JButton registeredButton(Choice action, PermissionOption offered) {
       var button = Buttons.secondary(choiceName(offered.kind()), Buttons.Height.COMPACT);
+      // Allow once is the main answer of the band. Return still does not press it: the keys are
+      // taken off every choice below, and only the group's own keys reach one.
+      Buttons.main(button, action == Choice.ALLOW);
       button.setName(action.componentName);
       button.setActionCommand(action.id);
       button.setDefaultCapable(false);
@@ -812,45 +862,107 @@ final class AgentPermissionCards {
       showAndKeepFocus(focused);
     }
 
-    private List<Component> permissionChoiceDetails(PermissionRequest request, String labels) {
+    /// What the agent sent beside the request and how far each choice reaches, behind one
+    /// disclosure so the request itself stays short.
+    private JComponent permissionChoiceDetails(
+        PermissionRequest request, AgentToolText.Asked asked, String labels) {
       var after = new ArrayList<Component>();
       var reach = note(reach(request.options()), "text-primary");
       reach.setName("agentPermissionReach");
       after.add(reach);
-      if (always.isPresent()) {
-        var scope = note(ALWAYS_SCOPE, "text-primary");
-        scope.setName("agentPermissionAlwaysScope");
-        after.add(scope);
-      }
-      if (request.onlyPermanent()) {
-        var permanent = note(ONLY_PERMANENT, "text-primary");
-        permanent.setName("agentPermissionPermanentOnly");
-        after.add(permanent);
-      }
-      if (request.moreOptions() > 0) {
+      if (asked.moreContent() > 0) {
         var more =
             note(
                 String.format(
-                    "The agent sent %,d more choices than Studio offers.", request.moreOptions()),
+                    "The agent sent %,d more parts of content with this request. Studio does not"
+                        + " show them.",
+                    asked.moreContent()),
                 "text-primary");
-        more.setName("agentPermissionMoreChoices");
+        more.setName("agentPermissionMoreContent");
         after.add(more);
+      }
+      if (!asked.described().isBlank()) {
+        after.add(note("The agent describes this as:", "text-primary"));
+        var described = new CodeScroll("agentPermissionDescribed", "The agent’s description", 3);
+        described.setText(asked.described().codeLine(200));
+        after.add(AgentThread.agents(described));
       }
       if (!labels.isEmpty()) {
         var said = new CodeScroll("agentChoiceLabels", "The agent’s labels for the choices", 6);
         said.setText(labels);
-        var disclosure =
-            new Disclosure(
-                "The agent’s labels",
-                "agentChoiceLabelsToggle",
-                AgentThread.agents(said),
-                shown -> {
-                  view.revalidate();
-                  call.row().revalidate();
-                });
-        after.add(disclosure);
+        after.add(note("The agent’s labels for the choices:", "text-primary"));
+        after.add(AgentThread.agents(said));
       }
-      return after;
+      int gap = StudioTheme.px("space-6");
+      return new Disclosure(
+          "Details",
+          "agentChoiceLabelsToggle",
+          Ui.stack(gap, after.toArray(Component[]::new)),
+          shown -> content.revalidate());
+    }
+  }
+
+  /// The part of a request that can be long: the command or file, the lines to write and the notes.
+  /// It takes its own height up to half of the pane's and scrolls past that, so the choices under
+  /// it are never pushed out of the pane and the conversation keeps some room.
+  private final class RequestBody extends JScrollPane {
+    RequestBody(JComponent content) {
+      super(
+          new Tracking(content),
+          JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+          JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+      setName("agentPermissionBody");
+      setBorder(null);
+      setOpaque(false);
+      getViewport().setOpaque(false);
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      var size = super.getPreferredSize();
+      int most = panel.getHeight() / 2;
+      if (most > 0 && size.height > most) size.height = most;
+      return size;
+    }
+
+    @Override
+    public Dimension getMinimumSize() {
+      return new Dimension(0, Math.min(getPreferredSize().height, StudioTheme.px("row-height")));
+    }
+  }
+
+  /// The view of a [RequestBody]: as wide as the viewport, and as tall as its content at that
+  /// width.
+  private static final class Tracking extends StudioPanel implements Scrollable {
+    Tracking(JComponent content) {
+      super(new BorderLayout());
+      setOpaque(false);
+      add(content, BorderLayout.CENTER);
+    }
+
+    @Override
+    public Dimension getPreferredScrollableViewportSize() {
+      return getPreferredSize();
+    }
+
+    @Override
+    public int getScrollableUnitIncrement(Rectangle visible, int orientation, int direction) {
+      return StudioTheme.px("row-height-compact");
+    }
+
+    @Override
+    public int getScrollableBlockIncrement(Rectangle visible, int orientation, int direction) {
+      return visible.height;
+    }
+
+    @Override
+    public boolean getScrollableTracksViewportWidth() {
+      return true;
+    }
+
+    @Override
+    public boolean getScrollableTracksViewportHeight() {
+      return false;
     }
   }
 }

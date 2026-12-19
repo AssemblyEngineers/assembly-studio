@@ -13,7 +13,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -176,7 +175,8 @@ class AgentPanelHeldSendTest {
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(before, transcript());
       assertEquals(0, AgentTestHooks.waitingPermissions(agent));
-      assertNull(named(agent, "agentPermissionCard"));
+      var card = named(agent, "agentPermissionCard");
+      assertTrue(card == null || !card.isVisible(), "no request shows in the dock");
       assertFalse(view.proposals().agentOwnsDisk());
       assertTrue(proposals(view.proposals()).proposal().checkpoint().isEmpty());
       assertFalse(view.proposals().isOpen());

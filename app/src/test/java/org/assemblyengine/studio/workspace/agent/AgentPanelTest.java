@@ -21,7 +21,6 @@ import java.awt.Container;
 import java.awt.DefaultKeyboardFocusManager;
 import java.awt.Dimension;
 import java.awt.KeyboardFocusManager;
-import java.awt.Point;
 import java.awt.Rectangle;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
@@ -54,7 +53,6 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
-import javax.swing.JViewport;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
@@ -87,7 +85,6 @@ import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.workspace.ReviewScreenshotTest;
 import org.assemblyengine.studio.workspace.ScriptedAgent;
 import org.assemblyengine.studio.workspace.SwingTestSignals;
-import org.assemblyengine.studio.workspace.dock.PinnedFoot;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -535,7 +532,10 @@ class AgentPanelTest {
     assertTrue(card.isFocusable());
     panel.focusPermission();
     assertTrue(panel.needsPermission());
-    assertTrue(SwingUtilities.isDescendingFrom(allow, call));
+    // The request is answered in the dock. The row it is about stays in the thread, marked.
+    assertTrue(SwingUtilities.isDescendingFrom(allow, component(panel, "agentDock")));
+    assertFalse(SwingUtilities.isDescendingFrom(allow, call));
+    assertNotNull(card);
   }
 
   private static void assertCompactPermissionChoices(AgentPanel panel) throws Exception {
@@ -771,16 +771,18 @@ class AgentPanelTest {
     assertEquals("Needs your permission", status.getAccessibleContext().getAccessibleName());
     assertWhole(panel, status, status.getText(), width);
     // The grouped line wraps, so it is whole at any width, and the chevron says the same words.
+    // It does not say that the builder is asked: the turn's last step does, once.
     var summary = (JTextComponent) component(panel, "agentActivitySummary");
-    assertTrue(summary.getText().contains("waiting for you"), summary.getText());
+    assertFalse(summary.getText().toLowerCase().contains("waiting for you"), summary.getText());
     assertWhole(panel, summary, summary.getText(), width);
     var toggle = (JToggleButton) component(panel, "agentActivityToggle");
     assertEquals(summary.getText(), toggle.getAccessibleContext().getAccessibleName());
-    // The command is the way to the request, and its words are whole or cut with the full words
-    // on hover and to a screen reader.
-    var show = (JButton) component(panel, "agentTurnRequest");
-    assertTrue(show.isShowing() || show.isVisible());
-    assertWhole(panel, show, show.getText(), width);
+    // No button leads to the request from here: the request is in the dock, and the pane's own
+    // action reaches it. The command is whole, or cut with the full words on hover and to a
+    // screen reader.
+    assertNull(component(panel, "agentTurnRequest"));
+    var command = (JLabel) component(panel, "agentTurnCommand");
+    assertWhole(panel, command, command.getText(), width);
   }
 
   private static void assertWhole(AgentPanel panel, JComponent part, String words, int width) {
@@ -826,17 +828,15 @@ class AgentPanelTest {
         "every line is in the scrolled text at " + width);
   }
 
-  private static void assertPermissionChoicesInView(AgentPanel panel, boolean requireWholeCard) {
+  /// The choices are whole inside the pane, and the dock leaves the conversation some room above.
+  private static void assertPermissionChoicesInView(AgentPanel panel, boolean requireRoom) {
     var card = (JComponent) component(panel, "agentPermissionCard");
-    var viewport = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, card);
-    var seen =
-        new Rectangle(
-            SwingUtilities.convertPoint(viewport.getParent(), viewport.getLocation(), panel),
-            viewport.getSize());
-    if (requireWholeCard) {
+    var seen = new Rectangle(panel.getSize());
+    if (requireRoom) {
+      var dock = component(panel, "agentDock");
       assertTrue(
-          card.getHeight() <= seen.height,
-          "the request fits the view: " + card.getHeight() + " in " + seen.height);
+          dock.getHeight() <= panel.getHeight() * 3 / 4,
+          "the dock leaves room for the conversation: " + dock.getHeight() + " in " + seen.height);
     }
     for (var button : buttonsIn(card)) {
       var box = SwingUtilities.convertRectangle(button.getParent(), button.getBounds(), panel);
@@ -853,7 +853,7 @@ class AgentPanelTest {
                 // The lines are compared off the event thread and come a moment later.
                 && !writes(panel).text().contains("Comparing"));
     SwingUtilities.invokeAndWait(() -> {
-      assertTrue(anyText(panel, "Permission requested · Write file"));
+      assertTrue(anyText(panel, "Edit this file?"));
       assertEquals(
           "File: platform.txt\n  cells platform {\n    block = \"minecraft:stone\"\n  }\n+ \n"
               + "+ cells platform_east {\n+   block = \"minecraft:stone\"\n+ }",
@@ -1047,9 +1047,7 @@ class AgentPanelTest {
         ((AgentStep) SwingUtilities.getAncestorOfClass(AgentStep.class, claimed)).agents(),
         "the words are the agent's, whatever they claim to be");
 
-    assertEquals(
-        "Permission requested · Agent tool",
-        ((JLabel) component(panel, "agentPermissionTitle")).getText());
+    assertEquals("Use this tool?", ((JLabel) component(panel, "agentPermissionTitle")).getText());
     assertNull(
         component(panel, "agentPermissionCommand"),
         "nothing stands in for a command the agent did not give");
@@ -1090,7 +1088,7 @@ class AgentPanelTest {
           "[\"rm\",\"-rf\",\"/\"]",
           label(panel, "agentPermissionCommand").getText(),
           "a command that is not text is shown as what was sent");
-      assertEquals("The agent says it will run:", label(panel, "agentPermissionSays").getText());
+      assertTrue(says(panel).startsWith("The agent says it will run:"), says(panel));
       assertNull(component(panel, "agentPermissionDescribed"));
       ((JButton) component(panel, "agentReject")).doClick();
     });
@@ -1170,8 +1168,7 @@ class AgentPanelTest {
 
   private static void assertMixedRequestAndDeny(AgentPanel panel) {
     assertEquals(
-        "Permission requested · Terminal",
-        ((JLabel) component(panel, "agentPermissionTitle")).getText());
+        "Run this command?", ((JLabel) component(panel, "agentPermissionTitle")).getText());
     var row = assertInstanceOf(AgentThread.CallRow.class, component(panel, "agentCall:mixed-1"));
     assertEquals("Run", row.title.getText(), "the row and the request agree on what it is");
     var content = writes(panel).text();
@@ -1307,16 +1304,15 @@ class AgentPanelTest {
     for (var c : texts(panel))
       if (c instanceof JTextArea area && area.getText().equals("Run tools"))
         assertNull(SwingUtilities.getAncestorOfClass(AgentStep.class, area));
+    // The request is in the dock, so it is in no step of the thread at all.
     var card = component(panel, "agentPermissionCard");
-    assertFalse(((AgentStep) SwingUtilities.getAncestorOfClass(AgentStep.class, card)).agents());
+    assertNull(SwingUtilities.getAncestorOfClass(AgentStep.class, card));
+    assertNull(SwingUtilities.getAncestorOfClass(AgentThread.class, card));
     for (var button : buttonsIn((Container) card))
-      assertFalse(
-          ((AgentStep) SwingUtilities.getAncestorOfClass(AgentStep.class, button)).agents());
-    assertFalse(
-        ((AgentStep)
-                SwingUtilities.getAncestorOfClass(
-                    AgentStep.class, component(panel, "agentPermissionTitle")))
-            .agents());
+      assertNull(SwingUtilities.getAncestorOfClass(AgentStep.class, button));
+    assertNull(
+        SwingUtilities.getAncestorOfClass(
+            AgentStep.class, component(panel, "agentPermissionTitle")));
   }
 
   /// A failure to show something can quote what the agent sent, so its text is shown in code mode.
@@ -1383,12 +1379,13 @@ class AgentPanelTest {
     return tail;
   }
 
-  /// A request taller than the conversation's view keeps its choices at the end of what shows of
-  /// it, over its text, which scrolls under them. Deny is whole, in view and under the pointer
-  /// wherever the request is scrolled to, and is back in its place under the request at its end.
+  /// A request taller than half the pane scrolls its text inside the dock. Its choices stay whole,
+  /// in view and under the pointer at every scroll position, and the conversation keeps the room
+  /// above the dock.
   @ParameterizedTest
   @EnumSource(Theme.class)
-  void theChoicesOfARequestTallerThanTheViewStayInViewOverIt(Theme theme) throws Exception {
+  void aRequestTallerThanHalfThePaneScrollsItsTextAndKeepsItsChoicesInView(Theme theme)
+      throws Exception {
     var connected = new AtomicReference<AgentClient>();
     var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
     var panel =
@@ -1404,35 +1401,25 @@ class AgentPanelTest {
           () ->
               component(panel, "agentReject") != null
                   && !writes(panel).text().contains("Comparing"));
-      SwingUtilities.invokeAndWait(() -> {
-        panel.setSize(260, 520);
-        for (int pass = 0; pass < 6; pass++) relayout(panel);
-      });
-      // The pane brings the request into view itself, once the events of its new size are read.
-      SwingUtilities.invokeAndWait(() -> {});
+      SwingUtilities.invokeAndWait(() -> layoutPanelAt(panel, 260, 520));
       ReviewScreenshotTest.shoot(
           "agent-permission-two-files-narrow", theme, panel, new Dimension(260, 520));
       SwingUtilities.invokeAndWait(() -> {
-        var card = (JComponent) component(panel, "agentPermissionCard");
-        var view = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, card);
-        var seen =
-            new java.awt.Rectangle(
-                SwingUtilities.convertPoint(view.getParent(), view.getLocation(), panel),
-                view.getSize());
-        assertTrue(
-            card.getHeight() > seen.height,
-            "the request is taller than the view: " + card.getHeight() + " in " + seen.height);
+        var body = (JScrollPane) component(panel, "agentPermissionBody");
         var deny = (JButton) component(panel, "agentReject");
         assertEquals("Deny once", deny.getText());
-        var foot = component(panel, "agentPermissionFoot");
-        var pinned = (PinnedFoot) SwingUtilities.getAncestorOfClass(PinnedFoot.class, foot);
-        int top = SwingUtilities.convertPoint(card, 0, 0, view.getView()).y;
-        int end = top + card.getHeight() - seen.height;
-        assertTrue(view.getViewPosition().y <= top, "the request is shown from its start");
-        for (int y = top; ; y = Math.min(end, y + 37)) {
-          view.setViewPosition(new Point(0, y));
+        assertTrue(
+            body.getHeight() <= panel.getHeight() / 2,
+            "the text of the request takes at most half the pane: " + body.getHeight());
+        var bar = body.getVerticalScrollBar();
+        assertTrue(bar.isVisible(), "a request this long scrolls");
+        var dock = component(panel, "agentDock");
+        for (int y = 0; ; y = Math.min(bar.getMaximum(), y + 37)) {
+          bar.setValue(y);
           var box = SwingUtilities.convertRectangle(deny.getParent(), deny.getBounds(), panel);
-          assertTrue(seen.contains(box), "Deny is in view at " + y + ": " + box + " in " + seen);
+          assertTrue(
+              new java.awt.Rectangle(panel.getSize()).contains(box),
+              "Deny is in the pane at " + y + ": " + box);
           assertEquals(
               new java.awt.Rectangle(deny.getSize()),
               deny.getVisibleRect(),
@@ -1442,18 +1429,9 @@ class AgentPanelTest {
               SwingUtilities.getDeepestComponentAt(
                   panel, box.x + box.width / 2, box.y + box.height / 2),
               "a press on Deny reaches it at " + y);
-          // The request's text is under the choices, not pushed aside by them.
-          // While they are held, the choices end where the view does, over the request's text.
-          if (y == top) assertTrue(pinned.pinned(), "held over the text at the start");
-          if (pinned.pinned())
-            assertEquals(
-                seen.y + seen.height,
-                SwingUtilities.convertPoint(foot, 0, foot.getHeight(), panel).y,
-                "the choices end where the view ends at " + y);
-          if (y == end) break;
+          assertTrue(SwingUtilities.isDescendingFrom(deny, dock), "the choices are in the dock");
+          if (y == bar.getMaximum()) break;
         }
-        assertFalse(pinned.pinned(), "at its end the request has its choices in their place");
-        view.setViewPosition(new Point(0, top));
         deny.doClick();
       });
       await(panel, () -> !panel.turnRunning());
@@ -1488,8 +1466,7 @@ class AgentPanelTest {
       ReviewScreenshotTest.shoot(
           "agent-permission-two-files", theme, panel, new Dimension(360, 900));
       SwingUtilities.invokeAndWait(() -> {
-        assertEquals(
-            "The agent says it will write 2 files:", label(panel, "agentPermissionSays").getText());
+        assertTrue(says(panel).startsWith("The agent says it will write 2 files:"), says(panel));
         assertEquals("notes.ae\n/home/u/.zshrc", label(panel, "agentPermissionCommand").getText());
         var row = assertInstanceOf(AgentThread.CallRow.class, component(panel, "agentCall:two-1"));
         assertEquals("Edit 2 files", row.title.getText());
@@ -1507,9 +1484,13 @@ class AgentPanelTest {
           if (!"agentPermissionContentHeading".equals(c.getName())) continue;
           headings++;
           assertNull(SwingUtilities.getAncestorNamed("agentWords", c));
+          // The request's whole text scrolls in the dock, so the heading may scroll with it. It
+          // never sits inside a block of the agent's lines that scrolls on its own.
           var scrolls = SwingUtilities.getAncestorOfClass(JScrollPane.class, c);
           assertFalse(
-              scrolls != null && SwingUtilities.isDescendingFrom(scrolls, card),
+              scrolls != null
+                  && !"agentPermissionBody".equals(scrolls.getName())
+                  && SwingUtilities.isDescendingFrom(scrolls, card),
               "a heading never scrolls out of the request");
           var word = (JLabel) ((Container) c).getComponent(0);
           assertEquals("File", word.getText());
@@ -1734,10 +1715,8 @@ class AgentPanelTest {
       ReviewScreenshotTest.shoot("agent-web-fetch-request", theme, panel, new Dimension(360, 640));
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(
-            "Permission requested · Fetch a web page",
-            ((JLabel) component(panel, "agentPermissionTitle")).getText());
-        assertEquals(
-            "The agent says it will fetch:", label(panel, "agentPermissionSays").getText());
+            "Fetch this page?", ((JLabel) component(panel, "agentPermissionTitle")).getText());
+        assertTrue(says(panel).startsWith("The agent says it will fetch:"), says(panel));
         assertEquals(
             "https://minecraft.wiki/w/Stone", label(panel, "agentPermissionCommand").getText());
         assertNull(component(panel, "agentPermissionUnsaid"));
@@ -1745,7 +1724,7 @@ class AgentPanelTest {
             label(panel, "agentPermissionCaution").getText().startsWith("This is a network"));
       });
       SwingUtilities.invokeAndWait(() -> ((JButton) component(panel, "agentReject")).doClick());
-      await(panel, () -> component(panel, "agentPermissionCard") == null);
+      await(panel, () -> noRequest(panel));
     } finally {
       SwingUtilities.invokeAndWait(panel::close);
       children.stopAll();
@@ -1904,11 +1883,9 @@ class AgentPanelTest {
         assertEquals(
             AgentPermissionCards.NETWORK, label(panel, "agentPermissionNetwork").getText());
         assertEquals(
-            "Permission requested · Connect to a network host",
-            ((JLabel) component(panel, "agentPermissionTitle")).getText());
-        assertEquals(
-            "The agent says a command will connect to:",
-            label(panel, "agentPermissionSays").getText());
+            "Connect to this host?", ((JLabel) component(panel, "agentPermissionTitle")).getText());
+        assertTrue(
+            says(panel).startsWith("The agent says a command will connect to:"), says(panel));
         assertTrue(
             label(panel, "agentPermissionCommand").getText().contains("registry.example.test"));
         // The network sentence is the card's caution; no second one is added.
@@ -1919,7 +1896,7 @@ class AgentPanelTest {
         assertEquals("registry.example.test", row.subject.getText());
       });
       SwingUtilities.invokeAndWait(() -> ((JButton) component(panel, "agentReject")).doClick());
-      await(panel, () -> component(panel, "agentPermissionCard") == null);
+      await(panel, () -> noRequest(panel));
     } finally {
       SwingUtilities.invokeAndWait(panel::close);
       children.stopAll();
@@ -2537,7 +2514,7 @@ class AgentPanelTest {
       send(panel);
       SwingUtilities.invokeAndWait(() -> {
         var sendButton = (JButton) component(panel, "agentSend");
-        assertEquals("Preparing…", sendButton.getText());
+        assertEquals("Preparing…", sendButton.getAccessibleContext().getAccessibleName());
         BlockedButtons.assertInert(sendButton);
         assertEquals("Run tools", label(panel, "agentComposer").getText());
         refuseSave.get().accept("Studio couldn’t save grade.ae.");
@@ -2745,7 +2722,7 @@ class AgentPanelTest {
       var review = saves.next();
       SwingUtilities.invokeAndWait(() -> {
         assertFalse(panel.needsPermission());
-        assertNull(component(panel, "agentPermissionCard"));
+        assertTrue(noRequest(panel));
       });
       review.ready().run();
       await(panel, panel::needsPermission);
@@ -3038,8 +3015,25 @@ class AgentPanelTest {
         () -> assertInstanceOf(JButton.class, component(panel, name)).doClick());
   }
 
+  /// What the card says to a screen reader about what the agent will do, in Studio's words.
+  private static String says(AgentPanel panel) {
+    return ((JComponent) component(panel, "agentPermissionCard"))
+        .getAccessibleContext()
+        .getAccessibleDescription();
+  }
+
+  /// Whether no request shows in the dock. The card stays in the tree, hidden, between requests.
+  private static boolean noRequest(AgentPanel panel) {
+    var card = component(panel, "agentPermissionCard");
+    return card == null || !card.isVisible();
+  }
+
   private static void layoutPanelAt(AgentPanel panel, int width) {
-    panel.setSize(width, 760);
+    layoutPanelAt(panel, width, 760);
+  }
+
+  private static void layoutPanelAt(AgentPanel panel, int width, int height) {
+    panel.setSize(width, height);
     // Wrapped rows need several layouts to propagate their new preferred sizes.
     for (int pass = 0; pass < 6; pass++) relayout(panel);
   }

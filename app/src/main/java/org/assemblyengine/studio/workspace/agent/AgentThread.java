@@ -77,7 +77,6 @@ final class AgentThread extends StudioPanel {
   private final AgentTurnState state = new AgentTurnState();
   private AgentTurnState.Phase phase;
   private String says = "";
-  private Runnable showRequest = () -> {};
   // Files this turn's calls edited, as the agent named them, and the summary the turn ended with.
   private final LinkedHashSet<String> edited = new LinkedHashSet<>();
   private AgentTurnSummary summary;
@@ -579,16 +578,14 @@ final class AgentThread extends StudioPanel {
   /// Shows what the running turn is doing as the last step, or takes the step away when none is.
   ///
   /// The step says what the turn waits for and, where the agent named one, the command: while the
-  /// builder is asked, the command is the way to the request. `says` is what a screen reader is
-  /// told, in the words it has always been told in.
+  /// builder is asked, the command is the one the request in the dock is about. `says` is what a
+  /// screen reader is told, in the words it has always been told in.
   ///
   /// @param phase what the turn is doing, or null when it is not running
   /// @param says the words for assistive technology
-  /// @param showRequest brings the request that waits into view
-  void turnState(AgentTurnState.Phase phase, String says, Runnable showRequest) {
+  void turnState(AgentTurnState.Phase phase, String says) {
     this.phase = phase;
     this.says = says;
-    this.showRequest = showRequest;
     refreshState();
   }
 
@@ -602,7 +599,7 @@ final class AgentThread extends StudioPanel {
       }
       return;
     }
-    state.show(phase, says, commandOfState(), showRequest);
+    state.show(phase, says, commandOfState());
     if (state.getParent() != rows) addRow(state);
   }
 
@@ -625,7 +622,7 @@ final class AgentThread extends StudioPanel {
         && at < rows.getComponentCount() - 1) {
       var oldest = rows.getComponent(at);
       if (oldest instanceof CallRow call) {
-        if (call.decision.getComponentCount() > 0) {
+        if (call.asking) {
           at++;
           continue;
         }
@@ -717,7 +714,9 @@ final class AgentThread extends StudioPanel {
     final JTextArea raw = area("", "code-small");
     private final Disclosure rawDetails =
         new Disclosure("Details", "agentToolRawDetails", rawContent());
-    final JPanel decision = new StudioPanel(new BorderLayout());
+    // Whether the request for this call waits in the dock. The row stays here, marked, and the
+    // request is answered there.
+    private boolean asking;
     // What Studio did with a request it would not show, said under the row for as long as it is.
     final Prose refusal = Prose.small("", "danger-text");
     String outcome;
@@ -770,7 +769,6 @@ final class AgentThread extends StudioPanel {
       added.setVisible(false);
       removed.setVisible(false);
       rawDetails.toggle().addActionListener(e -> refreshDetails());
-      decision.setOpaque(false);
       content(
           Ui.stack(
               StudioTheme.px("space-2"),
@@ -785,8 +783,6 @@ final class AgentThread extends StudioPanel {
               rawDetails),
           header);
       trailing(toggle);
-      // A request has choices to lay out, so it takes the whole width of the row.
-      foot(decision);
     }
 
     private JPanel rawContent() {
@@ -809,7 +805,7 @@ final class AgentThread extends StudioPanel {
 
     /// Whether the call waits for the builder's answer, and so keeps all of its text.
     boolean waits() {
-      return held != null || decision.getComponentCount() > 0;
+      return held != null || asking;
     }
 
     /// Gives up the call's long texts. Never asked of a call that waits for an answer.
@@ -822,6 +818,15 @@ final class AgentThread extends StudioPanel {
     /// Keeps the row as it is from now on, for a request that is shown from it.
     void hold() {
       if (held == null) held = fields;
+    }
+
+    /// Marks the row as the call a request in the dock is about, or clears the mark.
+    void asking(boolean on) {
+      if (asking == on) return;
+      asking = on;
+      toggle.getAccessibleContext().setAccessibleDescription(on ? "Waiting for your answer" : null);
+      refreshDetails();
+      status();
     }
 
     /// Whether the agent has changed what the call asks for since the row was held.
@@ -972,7 +977,7 @@ final class AgentThread extends StudioPanel {
     }
 
     void refreshDetails() {
-      boolean pending = decision.getComponentCount() > 0;
+      boolean pending = asking;
       // The row says what ran: Studio's word for the call, and beside it, as the agent's, the
       // command of a shell call or the file of a read or a write. A long one is cut here and
       // whole in the text under the row.
@@ -1045,10 +1050,11 @@ final class AgentThread extends StudioPanel {
 
     void status() {
       if (group != null) group.refresh();
-      boolean asking = decision.getComponentCount() > 0;
+      // The turn's last step says that the builder is asked. The row only carries the mark, so the
+      // words are not said twice.
       var words =
           asking
-              ? "Waiting for you"
+              ? ""
               : outcome != null
                   ? outcome
                   : switch (AgentToolText.status(fields)) {
@@ -1059,7 +1065,7 @@ final class AgentThread extends StudioPanel {
                   };
       state.setText(words);
       // A finished call needs no word: the check of its run says it. The others say where they are.
-      state.setVisible(!words.equals("Completed"));
+      state.setVisible(!words.isEmpty() && !words.equals("Completed"));
       boolean bad = !asking && (turnedDown || "failed".equals(AgentToolText.status(fields)));
       StudioTheme.fg(state, asking ? "warning-text" : bad ? "danger-text" : "text-secondary");
       showMark(asking, bad);
