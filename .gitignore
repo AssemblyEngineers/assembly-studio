@@ -12,3 +12,4 @@ demo/serve/scene/assets.zip
 .settings/
 bin/
 CLAUDE.local.md
+.claude/worktrees
