@@ -357,11 +357,13 @@ final class AgentPermissionCards {
         };
     var outcome = resolution.outcome();
     // A call Studio allowed is an ordinary step in its run: it stays folded away like one that
-    // needed no permission. Anything Studio refused or the builder decided stays in view.
+    // needed no permission, and says why Studio let it run when the run is opened. Anything Studio
+    // refused or the builder decided stays in view.
     boolean quiet =
         outcome == AgentPermissions.Outcome.ALLOWED_BY_STUDIO
             || outcome == AgentPermissions.Outcome.ALLOWED_BY_GRANT;
-    if (!quiet) row.outcome = label;
+    if (quiet) row.allowed(label, resolution.reason());
+    else row.decided(label, turnedDown(outcome));
     boolean refused = outcome == AgentPermissions.Outcome.AMBIGUOUS;
     boolean denied = outcome == AgentPermissions.Outcome.DENIED_BY_STUDIO;
     if (refused || denied) {
@@ -375,6 +377,14 @@ final class AgentPermissionCards {
             ? SAME_IDS
             : resolution.reason().isEmpty() ? said : said + ": " + resolution.reason();
     panel.permissionRecorded(tool, detail);
+  }
+
+  /// Whether an outcome is the request being turned down, rather than allowed or answered.
+  private static boolean turnedDown(AgentPermissions.Outcome outcome) {
+    return switch (outcome) {
+      case AMBIGUOUS, CANCELLED, DENIED, REJECTED_ONCE, ALWAYS_DENIED, DENIED_BY_STUDIO -> true;
+      default -> false;
+    };
   }
 
   /// Studio's name for a choice, by the kind the protocol gives it. A kind Studio does not know is
@@ -520,7 +530,7 @@ final class AgentPermissionCards {
       showAndRefresh();
       if (!focused) return;
       if (queue.first() != null) focusCard();
-      else if (shown(call.row().title)) FocusReturn.request(call.row().title);
+      else if (shown(call.row().toggle)) FocusReturn.request(call.row().toggle);
       else panel.focusDraft();
     }
 

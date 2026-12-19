@@ -189,9 +189,9 @@ class AgentThreadTest {
       assertEquals("Run", row.title.getText());
       assertEquals("ls \\u202Etxt.exe\\u0007", row.subject.getText());
       assertEquals(
-          "Run: ls \\u202Etxt.exe\\u0007", row.title.getAccessibleContext().getAccessibleName());
+          "Run: ls \\u202Etxt.exe\\u0007", row.toggle.getAccessibleContext().getAccessibleName());
       assertEquals(Boolean.TRUE, row.subject.getClientProperty("html.disable"));
-      row.title.doClick();
+      row.toggle.doClick();
       ((AbstractButton) named(row, "agentToolRawDetails").getFirst()).doClick();
       var raw = row.raw;
       // Copy selects all of this area and copies it, so this is what reaches the clipboard.
@@ -266,13 +266,13 @@ class AgentThreadTest {
       assertFalse(waits[0].shedNote.isVisible());
       var second = (AgentThread.CallRow) named(thread, "agentCall:c1").getFirst();
       assertTrue(second.characters() < 20_000, second.characters() + "");
-      second.title.doClick();
+      second.toggle.doClick();
       assertTrue(second.shedNote.isVisible(), "the row says its texts were dropped");
       assertEquals(20, second.changes.files().size(), "and still names every file");
       var last = (AgentThread.CallRow) named(thread, "agentCall:c59").getFirst();
       assertTrue(last.characters() > 900_000, "the newest calls are whole");
       assertTrue(last.changes.isEmpty(), "a row that is not open compares none of its writes");
-      last.title.doClick();
+      last.toggle.doClick();
       assertFalse(last.shedNote.isVisible());
       assertEquals(20, last.changes.files().size());
       thread.close();

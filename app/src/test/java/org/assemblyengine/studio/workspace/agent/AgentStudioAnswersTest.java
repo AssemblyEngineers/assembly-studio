@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
@@ -225,7 +226,44 @@ class AgentStudioAnswersTest {
       var row = (AgentThread.CallRow) find(panel, "agentCall:call-1");
       assertNotNull(row);
       assertFalse(row.needsAttention(), "an allowed call folds into its run");
+      // Nobody was asked, so the run says so on hover, and shows why when it is opened.
+      var run = (AgentActivity) find(panel, "agentActivity");
+      var toggle = (JToggleButton) find(panel, "agentActivityToggle");
+      assertTrue(toggle.getToolTipText().endsWith(", allowed by Studio"), toggle.getToolTipText());
+      assertFalse(row.isVisible());
+      run.setExpanded(true);
+      assertTrue(row.isVisible());
+      assertTrue(row.allowance.isVisible());
+      assertTrue(
+          row.allowance.getText().startsWith("Allowed by Studio: "), row.allowance.getText());
+      assertTrue(row.allowance.getText().length() > "Allowed by Studio: ".length());
+      run.setExpanded(false);
     });
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void aRunOpenedShowsWhyStudioAllowedEachCall(Theme theme) throws Exception {
+    SwingUtilities.invokeAndWait(panel::close);
+    openPanel(theme);
+    var handler = connect();
+    answerOf(handler.request(read("notes.txt")).toCompletableFuture());
+    answerOf(handler.request(command(ENGINE + " check pavilion.ae")).toCompletableFuture());
+    SwingUtilities.invokeAndWait(() -> {
+      ((AgentActivity) find(panel, "agentActivity")).setExpanded(true);
+      for (int width : List.of(280, 420)) {
+        panel.setSize(width, 420);
+        for (int pass = 0; pass < 6; pass++) relayout(panel);
+        for (var id : List.of("call-1", "call-2")) {
+          var row = (AgentThread.CallRow) find(panel, "agentCall:" + id);
+          assertTrue(row.allowance.isVisible() && row.allowance.getHeight() > 0, id);
+          assertTrue(row.allowance.getHeight() >= row.allowance.getPreferredSize().height, id);
+        }
+      }
+    });
+    ReviewScreenshotTest.shoot("agent-allowed-by-studio", theme, panel, new Dimension(420, 420));
+    ReviewScreenshotTest.shoot(
+        "agent-allowed-by-studio-narrow", theme, panel, new Dimension(280, 420));
   }
 
   @Test

@@ -63,7 +63,6 @@ import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.ProblemDetails;
-import org.assemblyengine.studio.ui.Progress;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
@@ -106,14 +105,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   private final JTextArea transcript = style(new Log(), "text-primary");
   private final AgentThread thread =
       new AgentThread(this::displayFailure, this::site, () -> this.changed.run());
-  private final JLabel activity = Ui.small("", "text-secondary");
-  private final JButton showRequest = Buttons.secondary("Show request", Buttons.Height.COMPACT);
-
-  private JPanel busyLine() {
-    activity.setName("agentActivityStatus");
-    return new AgentBusyLine(activity, showRequest);
-  }
-
+  // What a screen reader is told a running turn is doing, between the turn's other events.
   private String turnActivity = "Waiting for the agent";
 
   /// What heads words the agent sent marked as the builder's.
@@ -140,12 +132,6 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   /// The line between an earlier session's rows and a new session's.
   static final String NEW_CONVERSATION = "New conversation. The agent has not seen anything above.";
 
-  /// What a running turn does to the site. An agent writes its files as it goes, before anything is
-  /// reviewed, so the pane says so for as long as the turn runs.
-  static final String TURN_NOTE =
-      "The agent changes files in this site as it works. Stop keeps the edits already made."
-          + " Review follows when the turn ends.";
-
   /// Says a sample's steps are scripted.
   static final String RECORDED_STEPS = "Simulated: nothing in this sample was edited.";
 
@@ -153,10 +139,6 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   /// open window, and the agent's session ends with its process.
   static final String NOT_KEPT = AgentHeader.NOT_KEPT;
 
-  private final JTextArea turnNote = note(TURN_NOTE, "text-secondary");
-  // One strip for a running turn: what it waits for, the way to the request, and what Stop leaves.
-  private final JPanel busyBar =
-      Ui.column(StudioTheme.px("space-4"), busyLine(), Progress.bar("Agent working"), turnNote);
   private AnnotationsPanel annotations;
   private final CardLayout transcriptCards = new CardLayout();
   private final JPanel transcriptContent = new StudioPanel(transcriptCards);
@@ -355,8 +337,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     });
     buttons.put("agent.attach-annotation", attach);
     var cancel = button("agent.cancel", "Stop turn", "agentCancel");
-    showRequest.setName("agentShowRequest");
-    showRequest.addActionListener(event -> permissionCards.focus());
+    buttons.put("agent.new-conversation", header.newConversation());
     connectionDetails = createConnectionDetails(gap);
     configureConnectionNotices();
     sendProblem = createSendProblem(gap);
@@ -381,18 +362,10 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
             optionChips.paneWidth(UIScale.unscale(getWidth()));
           }
         });
-    turnNote.setName("agentTurnNote");
     // The composer is anchored to the foot of the pane. What appears above it takes room from the
     // conversation, so the controls the builder is about to press do not move.
     composeContent =
-        Ui.stack(
-            gap,
-            busyBar,
-            sendProblem,
-            reviewSendProblem,
-            draft.view(),
-            draft.box(),
-            messageActions);
+        Ui.stack(gap, sendProblem, reviewSendProblem, draft.view(), draft.box(), messageActions);
     composeContent.setName("agentCompose");
     mountAgentContent(gap);
     startPresentation(discover);
@@ -432,7 +405,9 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     showLog.setName("agentShowTranscript");
     showLog.addActionListener(e -> setTranscriptMode(true));
     displayRecovery.add(showLog);
-    return Ui.column(gap, header, location, state, displayRecovery, receiptNotice);
+    // What is hidden takes no gap, so a connected pane has the header's row and nothing above the
+    // conversation.
+    return Ui.stack(gap, header, location, state, displayRecovery, receiptNotice);
   }
 
   private void configureConnectionNotices() {
@@ -792,6 +767,10 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
                   ? "Stop the current agent first."
                   : id.equals("agent.start") && found == null ? "Set up an agent first." : null;
       case "agent.stop" -> starting || client != null ? null : "No session is open.";
+      case "agent.new-conversation" ->
+          turns.session() == null
+              ? "Connect an agent first."
+              : turns.busy() ? "Wait for this turn to finish, or stop it first." : null;
       case "agent.attach-annotation", "agent.remove-annotation" ->
           turns.session() == null
               ? "Connect an agent first."
@@ -851,6 +830,11 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       case "agent.start" -> open();
       case "agent.configure" -> setUp();
       case "agent.stop" -> stop();
+      case "agent.new-conversation" -> {
+        // A new conversation is a new session, so the agent starts over and sees nothing above.
+        stop();
+        open();
+      }
       case "agent.send" -> send();
       case "agent.retry-review-send" -> turns.retryReviewSend();
       case "agent.dismiss-review-send" -> {
@@ -1384,7 +1368,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   private void updateTool(ToolUpdate tool) {
     var updated = thread.call(tool.tool());
     turnActivity = "Using a tool";
-    if (turns.running() && !needsPermission() && !turns.cancelling()) say(turnActivity);
+    if (turns.running() && !needsPermission() && !turns.cancelling()) showTurnState();
     var merged = updated != null ? updated.latest() : tool.tool().fields();
     var title = AgentToolText.title(merged);
     var command =
@@ -1567,24 +1551,25 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     changed.run();
   }
 
-  /// Sets the status words. They also name the label and show as its tooltip, so they stay whole
-  /// for a screen reader and for a pointer if a line is ever cut.
-  private void say(String words) {
-    if (words.equals(activity.getText())) return;
-    activity.setText(words);
-    activity.setToolTipText(words);
-    activity.getAccessibleContext().setAccessibleName(words);
+  /// Tells the turn's last step what the turn is doing, in the words a screen reader has always
+  /// been told, which the step carries as its accessible name.
+  private void showTurnState() {
+    var working = turns.running();
+    var phase =
+        !working
+            ? null
+            : needsPermission()
+                ? AgentTurnState.Phase.WAITING
+                : turns.cancelling() ? AgentTurnState.Phase.STOPPING : AgentTurnState.Phase.RUNNING;
+    var says =
+        phase == AgentTurnState.Phase.WAITING
+            ? "Needs your permission"
+            : phase == AgentTurnState.Phase.STOPPING ? "Stopping the turn…" : turnActivity;
+    thread.turnState(phase, says, permissionCards::focus);
   }
 
   private void refreshComposerControls() {
-    var working = turns.running();
-    busyBar.setVisible(working);
-    say(
-        needsPermission()
-            // Short enough to sit beside Show request at 260 px, so the strip keeps one line.
-            ? "Needs your permission"
-            : turns.cancelling() ? "Stopping the turn…" : turnActivity);
-    showRequest.setVisible(working && needsPermission());
+    showTurnState();
     messageActions.setVisible(!demo);
     buttons.get("agent.send").setText(turns.saving() ? "Preparing…" : "Send");
     draft.lock(turns.saving());

@@ -464,6 +464,8 @@ public final class Actions {
     addLocal("agent.start", "Connect agent");
     addLocal("agent.configure", "Set up agent…");
     addLocal("agent.stop", "Disconnect agent");
+    // A new conversation only starts the agent over, which changes no file and no world.
+    addKeyedLocal("agent.new-conversation", "New agent conversation", "alt meta N", "ctrl alt N");
     // Moving between messages only moves focus. Reject has a chord because it keeps files as they
     // are. Allow has none, so nothing the agent may do to the files is one stroke away.
     addKeyedLocal("agent.previous-message", "Previous message", "alt meta UP", "alt shift PAGE_UP");

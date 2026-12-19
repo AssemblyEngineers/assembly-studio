@@ -117,6 +117,30 @@ class AgentOptionsPanelTest {
   }
 
   @Test
+  void theHeaderIsOneRowThatDropsTheAgentsNameBeforeItCutsTheSitesAndStartsANewConversation()
+      throws Exception {
+    connected(Map.of("sessionId", "s", "configOptions", ompOptions()));
+    SwingUtilities.invokeAndWait(() -> {
+      var name = (javax.swing.JLabel) find(panel, "agentName");
+      var site = find(panel, "agentSite");
+      assertNotNull(site);
+      for (int width : List.of(420, 340, 320, 280)) {
+        panel.setSize(width, 640);
+        for (int pass = 0; pass < 6; pass++) relayout(panel);
+        boolean named = name.isVisible() && name.getWidth() > 0;
+        if (named)
+          assertTrue(site.getWidth() >= site.getPreferredSize().width, "the site is whole");
+        if (width < 340) assertFalse(named, "the agent's name is left out under 340 at " + width);
+      }
+      var button = (AbstractButton) find(panel, "agentNewConversationButton");
+      assertEquals("New conversation", button.getAccessibleContext().getAccessibleName());
+      assertNull(panel.unavailableReason("agent.new-conversation"));
+      var options = (AbstractButton) find(panel, "agentOptions");
+      assertEquals("Agent options", options.getAccessibleContext().getAccessibleName());
+    });
+  }
+
+  @Test
   void anAgentThatAdvertisesNothingShowsNoChipsAndTheActionsSayWhy() throws Exception {
     var script = Files.createTempFile(temporary, "agent-", ".jsonl");
     ScriptedAgent.writeScript(script, AgentPolicy.of(temporary, null, List.of()), List.of());

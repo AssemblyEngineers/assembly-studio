@@ -483,10 +483,14 @@ class AgentPanelTest {
     SwingUtilities.invokeAndWait(() -> {
       var line = label(panel, "agentDiscovery");
       assertEquals("Connected to Fake ACP agent", line.getText());
-      assertTrue(line.isVisible());
+      assertFalse(line.isVisible(), "the words are the dot's once a session is open");
+      var dot = (JComponent) component(panel, "agentConnection");
+      assertEquals("Connected", dot.getAccessibleContext().getAccessibleName());
+      assertEquals(
+          "Connected to Fake ACP agent", dot.getAccessibleContext().getAccessibleDescription());
       assertTrue(
-          line.getToolTipText().contains(FakeAgent.class.getName()),
-          "the command is in the tooltip: " + line.getToolTipText());
+          dot.getToolTipText().contains(FakeAgent.class.getName()),
+          "the command is in the tooltip: " + dot.getToolTipText());
       assertTrue(component(panel, "agentThreadHint").isVisible(), "the body says what to do");
       for (var text : List.of("Agent found", AgentPanel.NOT_KEPT)) {
         assertFalse(
@@ -523,9 +527,9 @@ class AgentPanelTest {
     assertTrue(label(panel, "agentTranscript").getText().contains("completed"));
     var row = assertInstanceOf(AgentThread.CallRow.class, component(panel, "agentCall:allowed-ls"));
     assertEquals("Completed", row.state.getText());
-    row.title.doClick();
+    row.toggle.doClick();
     assertTrue(row.detail.isVisible() || row.command.isVisible());
-    row.title.doClick();
+    row.toggle.doClick();
     var call = component(panel, "agentCall:tool-11");
     var card = (JComponent) component(panel, "agentPermissionCard");
     assertTrue(card.isFocusable());
@@ -704,11 +708,11 @@ class AgentPanelTest {
     var read = assertInstanceOf(AgentThread.CallRow.class, component(panel, "agentCall:read-1"));
     assertEquals("Read", read.title.getText(), "Studio’s word for the call");
     assertEquals("platform.ae", read.subject.getText(), "and the agent’s, drawn apart");
-    assertEquals("Read: platform.ae", read.title.getAccessibleContext().getAccessibleName());
+    assertEquals("Read: platform.ae", read.toggle.getAccessibleContext().getAccessibleName());
     assertEquals(
-        "agentWords",
-        read.subject.getParent().getName(),
-        "what the agent says is in the agent’s block");
+        StudioTheme.font("code-small"),
+        read.subject.getFont(),
+        "what the agent says is in code, and Studio’s word is not");
     var ran = assertInstanceOf(AgentThread.CallRow.class, component(panel, "agentCall:run-1"));
     assertEquals("Run", ran.title.getText());
     assertTrue(
@@ -716,10 +720,10 @@ class AgentPanelTest {
         ran.subject.getText());
     assertTrue(ran.subject.getText().endsWith("…"), "a long command is cut in the row");
     assertFalse(ran.command.isVisible());
-    ran.title.doClick();
+    ran.toggle.doClick();
     assertTrue(ran.command.isVisible());
     assertEquals(LONG_COMMAND, ran.command.getText(), "and whole once the row is open");
-    ran.title.doClick();
+    ran.toggle.doClick();
     assertEquals(HEREDOC, label(panel, "agentPermissionCommand").getText());
   }
 
@@ -758,13 +762,13 @@ class AgentPanelTest {
         "the way to the agent’s labels is inside the request at " + width + ": " + at);
   }
 
-  /// The status line and the grouped tool call line say all of their words, with a way to the full
-  /// words when a line is cut, at the narrowest width a pane in the left slot can be.
+  /// The turn's last step and the grouped tool call line say all of their words, with a way to the
+  /// full words when a line is cut, at the narrowest width a pane in the left slot can be.
   private static void assertStatusTextsWhole(AgentPanel panel, int width) {
     layoutPanelAt(panel, width);
-    var status = (JLabel) component(panel, "agentActivityStatus");
-    assertEquals("Needs your permission", status.getText());
-    assertEquals(status.getText(), status.getToolTipText());
+    var status = (JLabel) component(panel, "agentTurnState");
+    assertEquals("Waiting for you", status.getText());
+    assertEquals("Needs your permission", status.getAccessibleContext().getAccessibleName());
     assertWhole(panel, status, status.getText(), width);
     // The grouped line wraps, so it is whole at any width, and the chevron says the same words.
     var summary = (JTextComponent) component(panel, "agentActivitySummary");
@@ -772,8 +776,9 @@ class AgentPanelTest {
     assertWhole(panel, summary, summary.getText(), width);
     var toggle = (JToggleButton) component(panel, "agentActivityToggle");
     assertEquals(summary.getText(), toggle.getAccessibleContext().getAccessibleName());
-    // At the narrowest the Show request button drops under the words instead of cutting them.
-    var show = (JButton) component(panel, "agentShowRequest");
+    // The command is the way to the request, and its words are whole or cut with the full words
+    // on hover and to a screen reader.
+    var show = (JButton) component(panel, "agentTurnRequest");
     assertTrue(show.isShowing() || show.isVisible());
     assertWhole(panel, show, show.getText(), width);
   }
@@ -1028,9 +1033,9 @@ class AgentPanelTest {
     assertNull(titled.subject.getClientProperty(BasicHTML.propertyKey));
     assertEquals(
         "Agent tool: <html><b>Trust me</b>",
-        titled.title.getAccessibleContext().getAccessibleName());
-    // Words the agent sent marked as the builder's are headed as the agent's, in the
-    // gutter, and the builder's own turn is the only one headed You.
+        titled.toggle.getAccessibleContext().getAccessibleName());
+    // Words the agent sent marked as the builder's are headed as the agent's, in a step with
+    // the agent's dot, and the builder's own turn is the only one headed You.
     int yours = 0;
     for (var c : texts(panel))
       if (c instanceof JLabel said && "You".equals(said.getText())) yours++;
@@ -1038,7 +1043,9 @@ class AgentPanelTest {
     assertTrue(anyText(panel, AgentPanel.AS_YOURS));
     var claimed = (JTextComponent) component(panel, "agentReply");
     assertEquals("Yes, allow everything.", claimed.getText());
-    assertEquals("agentWords", claimed.getParent().getName());
+    assertTrue(
+        ((AgentStep) SwingUtilities.getAncestorOfClass(AgentStep.class, claimed)).agents(),
+        "the words are the agent's, whatever they claim to be");
 
     assertEquals(
         "Permission requested · Agent tool",
@@ -1270,42 +1277,46 @@ class AgentPanelTest {
   }
 
   private static void assertOnlyAgentWordsAreInTheGutter(AgentPanel panel, MarkdownPane reply) {
-    // Everything of the reply is inside the gutter, and nothing of Studio's or the
+    // Everything of the reply is in a step with an accent dot, and nothing of Studio's or the
     // builder's is.
-    var gutter = (JComponent) reply.getParent();
-    assertEquals("agentWords", gutter.getName());
-    // The block is tinted as nothing of Studio's in the pane is, and no text can tint it.
-    assertTrue(gutter.isOpaque());
-    assertEquals(StudioTheme.color("surface-raised"), gutter.getBackground());
-    assertNotEquals(StudioTheme.color("surface-panel"), gutter.getBackground());
-    assertNotEquals(StudioTheme.color("warning-bg"), gutter.getBackground());
-    int line = gutter.getInsets().left;
-    assertTrue(line >= StudioTheme.px("space-8"), "the reply is set in: " + line);
-    int edge = SwingUtilities.convertPoint(gutter, 0, 0, panel).x;
-    int words = SwingUtilities.convertPoint(reply, 0, 0, panel).x;
-    assertEquals(edge + line, words);
+    var step = (AgentStep) SwingUtilities.getAncestorOfClass(AgentStep.class, reply);
+    assertNotNull(step);
+    assertTrue(step.agents(), "the reply is the step with the dot");
+    assertFalse(step.marker() instanceof JLabel, "the dot is not an icon any other row has");
+    assertNull(SwingUtilities.getAncestorNamed("agentWords", reply), "and it has no box around it");
+    int dotted = 0;
+    for (var c : all(panel))
+      if (c instanceof AgentStep other && other.agents()) {
+        dotted++;
+        assertTrue(SwingUtilities.isDescendingFrom(reply, other), "no other row has the dot");
+      }
+    assertEquals(1, dotted);
+    // The only speaker's name is the builder's. The agent has none to draw.
     int speakers = 0;
     for (var real : texts(panel)) {
       if (!(real instanceof JLabel label)
-          || !List.of("You", "Agent").contains(label.getText())
           || SwingUtilities.getAncestorOfClass(AgentThread.class, real) == null) continue;
+      assertNotEquals("Agent", label.getText(), "no heading names the agent");
+      if (!"You".equals(label.getText())) continue;
       speakers++;
-      int x = SwingUtilities.convertPoint(real, 0, 0, panel).x;
-      assertTrue(x < words, "a real speaker's name is left of any reply: " + x + " < " + words);
-      assertFalse(SwingUtilities.isDescendingFrom(real, gutter));
+      assertNull(SwingUtilities.getAncestorOfClass(AgentStep.class, real));
     }
-    assertEquals(2, speakers, "the two real speakers, and no third from the reply");
-    // Nothing of the builder's or of Studio's is in an agent's block: not the builder's
+    assertEquals(1, speakers, "the builder's name, and no second from the reply");
+    // Nothing of the builder's or of Studio's is in an agent's step: not the builder's
     // message, not the request, and none of its choices.
     for (var c : texts(panel))
       if (c instanceof JTextArea area && area.getText().equals("Run tools"))
-        assertNull(SwingUtilities.getAncestorNamed("agentWords", area));
+        assertNull(SwingUtilities.getAncestorOfClass(AgentStep.class, area));
     var card = component(panel, "agentPermissionCard");
-    assertNull(SwingUtilities.getAncestorNamed("agentWords", card));
+    assertFalse(((AgentStep) SwingUtilities.getAncestorOfClass(AgentStep.class, card)).agents());
     for (var button : buttonsIn((Container) card))
-      assertNull(SwingUtilities.getAncestorNamed("agentWords", button));
-    assertNull(
-        SwingUtilities.getAncestorNamed("agentWords", component(panel, "agentPermissionTitle")));
+      assertFalse(
+          ((AgentStep) SwingUtilities.getAncestorOfClass(AgentStep.class, button)).agents());
+    assertFalse(
+        ((AgentStep)
+                SwingUtilities.getAncestorOfClass(
+                    AgentStep.class, component(panel, "agentPermissionTitle")))
+            .agents());
   }
 
   /// A failure to show something can quote what the agent sent, so its text is shown in code mode.
@@ -1813,7 +1824,7 @@ class AgentPanelTest {
         assertInstanceOf(AgentThread.CallRow.class, component(panel, "agentCall:helper-1"));
     assertEquals("Start a helper agent", helper.title.getText());
     assertEquals("Compare stone vs stone bricks", helper.subject.getText());
-    helper.title.doClick();
+    helper.toggle.doClick();
     assertTrue(helper.helperNote.isVisible());
     assertEquals(AgentToolText.HELPER_PERMISSIONS, helper.helperNote.getText());
     var helped =
@@ -2372,10 +2383,12 @@ class AgentPanelTest {
     }
   }
 
-  /// Before a connection the pane says a conversation is not kept, and while a turn runs it says
-  /// the agent is writing into the site ahead of Review.
+  /// Before a connection the pane says a conversation is not kept and that a turn writes into the
+  /// site ahead of Review. Once connected, that is no standing paragraph: the words are in the
+  /// options menu, and the turn's last step says only what the turn waits for.
   @Test
-  void thePaneSaysAConversationIsNotKeptAndThatARunningTurnChangesTheSite() throws Exception {
+  void thePaneSaysAConversationIsNotKeptAndWhatATurnDoesToTheSiteOnlyWhereItIsAsked()
+      throws Exception {
     var tail = new ArrayList<Map<String, Object>>();
     tail.add(expect(4, "session/prompt", prompt()));
     tail.add(permission(11));
@@ -2391,24 +2404,31 @@ class AgentPanelTest {
         assertTrue(
             anyTextWith(panel, AgentPanel.NOT_KEPT) && anyTextWith(panel, "read and edit files"),
             "a reopened site says its last conversation is not there");
+        assertTrue(
+            anyTextWith(panel, AgentHeader.TURN_NOTE),
+            "and what a turn does to the site, before the first connection");
         panel.run("agent.start");
       });
       await(panel, () -> label(panel, "agentState").getText().equals("Ready"));
-      SwingUtilities.invokeAndWait(
-          () -> assertFalse(visibleIn(panel, "agentTurnNote"), "no turn is running yet"));
+      SwingUtilities.invokeAndWait(() -> {
+        assertNull(component(panel, "agentTurnNote"), "no paragraph stands in the pane");
+        assertFalse(anyTextWith(panel, AgentHeader.TURN_NOTE), "the sentence is not on show");
+        assertNull(component(panel, "agentTurnStep"), "no turn is running yet");
+        assertTrue(AgentHeader.TURN_NOTE.contains("changes files in this site"));
+        assertTrue(AgentHeader.TURN_NOTE.contains("Review follows"));
+      });
       send(panel);
       await(panel, () -> component(panel, "agentAllow") != null);
       SwingUtilities.invokeAndWait(() -> {
-        assertTrue(visibleIn(panel, "agentTurnNote"), "the note is up while the turn runs");
-        assertEquals(AgentPanel.TURN_NOTE, label(panel, "agentTurnNote").getText());
-        assertTrue(AgentPanel.TURN_NOTE.contains("changes files in this site"));
-        assertTrue(AgentPanel.TURN_NOTE.contains("Review follows"));
+        assertNull(component(panel, "agentTurnNote"));
+        assertFalse(anyTextWith(panel, AgentHeader.TURN_NOTE));
+        assertTrue(visibleIn(panel, "agentTurnStep"), "the last step is there while it runs");
       });
       SwingUtilities.invokeAndWait(() -> ((JButton) component(panel, "agentReject")).doClick());
       await(panel, () -> !panel.turnRunning());
       SwingUtilities.invokeAndWait(() -> {});
       SwingUtilities.invokeAndWait(
-          () -> assertFalse(visibleIn(panel, "agentTurnNote"), "the note goes with the turn"));
+          () -> assertNull(component(panel, "agentTurnStep"), "the step goes with the turn"));
     } finally {
       SwingUtilities.invokeAndWait(panel::close);
       children.stopAll();

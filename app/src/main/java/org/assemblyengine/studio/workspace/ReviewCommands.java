@@ -17,6 +17,7 @@ final class ReviewCommands {
         "agent.start",
         "agent.configure",
         "agent.stop",
+        "agent.new-conversation",
         "agent.choose-model",
         "agent.choose-thinking",
         "agent.choose-mode",

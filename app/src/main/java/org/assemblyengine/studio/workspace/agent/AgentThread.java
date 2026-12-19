@@ -4,13 +4,17 @@ import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.ComponentOrientation;
+import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Insets;
 import java.awt.Rectangle;
+import java.awt.RenderingHints;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -18,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.swing.BorderFactory;
@@ -26,7 +31,6 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextArea;
 import javax.swing.JToggleButton;
-import javax.swing.SwingConstants;
 import javax.swing.border.Border;
 import javax.swing.text.View;
 import org.assemblyengine.studio.agent.AgentFields;
@@ -51,9 +55,9 @@ import org.assemblyengine.studio.ui.Ui;
 /// limit are counted in one row, and the oldest rows of a long conversation fold into one row that
 /// counts them. Nothing is left out without a row saying so.
 ///
-/// An agent's words are always drawn the same way, in a tinted block behind a line down its left
-/// edge ([#agents]), and Studio's own words never are. So whatever an agent writes, where it sits
-/// says whose words they are.
+/// Each turn is the builder's message with the agent's work under it as steps on a rail
+/// ([AgentStep]). An agent's words are always a step with an accent dot, and Studio's own words are
+/// never drawn with one, so whatever an agent writes, where it sits says whose words they are.
 final class AgentThread extends StudioPanel {
   static final String RUN_ON =
       "This turn has many parts. The rest of what the agent says in it is together here.";
@@ -66,6 +70,14 @@ final class AgentThread extends StudioPanel {
   private final AgentDiffs diffs = new AgentDiffs();
   // The run of calls the next call joins, until the agent or the builder says something.
   private AgentActivity activity;
+  // The call heard from last, whose command the turn's last step shows while it runs.
+  private CallRow lastCall;
+  // The last step of a running turn, and what it was last told, so a call that changes can say it
+  // again.
+  private final AgentTurnState state = new AgentTurnState();
+  private AgentTurnState.Phase phase;
+  private String says = "";
+  private Runnable showRequest = () -> {};
   // Files this turn's calls edited, as the agent named them, and the summary the turn ended with.
   private final LinkedHashSet<String> edited = new LinkedHashSet<>();
   private AgentTurnSummary summary;
@@ -112,6 +124,7 @@ final class AgentThread extends StudioPanel {
   void nextTurn() {
     calls.clear();
     activity = null;
+    lastCall = null;
     endMessage();
     turnMessages = 0;
     runOn = false;
@@ -159,21 +172,23 @@ final class AgentThread extends StudioPanel {
     summary = null;
     speaker = role;
     var plain = area("", "ui-body", false);
+    plain.setName("builderWords");
+    // The plain smoothing the rest of Studio's painted text uses, so the builder's words are not
+    // drawn heavier than the replies under them.
+    plain.putClientProperty(
+        RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
     message = new AgentText(plain, failure, changed);
-    // The builder's own words sit in a tinted block of their own, apart from the agent's.
-    var block = new StudioPanel(new BorderLayout());
-    block.setName("builderWords");
-    StudioTheme.bg(block, "surface-selected");
-    int pad = StudioTheme.px("space-6");
-    block.setBorder(Ui.pad(pad, pad, pad, pad));
-    block.add(plain);
-    var turn = Ui.column(gap, Ui.title(role), block);
-    turn.setBorder(Ui.pad(0, 0, StudioTheme.px("space-12"), 0));
+    // The builder's words stand under a small label, with no box and no rail: the rail is the
+    // agent's.
+    var label = Ui.small(role, "text-muted");
+    label.setName("builderSpeaker");
+    var turn = Ui.column(StudioTheme.px("space-2"), label, plain);
+    turn.setBorder(Ui.pad(StudioTheme.px("space-12"), 0, StudioTheme.px("space-4"), 0));
     addRow(new MessageRow(role, turn));
     message.append(words);
   }
 
-  /// Adds to what the agent is saying as `role`, or starts a row for it.
+  /// Adds to what the agent is saying as `role`, or starts a step for it.
   ///
   /// @param role Studio's name for the speaker
   void text(String role, AgentSaid chunk) {
@@ -189,14 +204,16 @@ final class AgentThread extends StudioPanel {
       pane.setName("agentReply");
       pane.setSlantStrong(true);
       reply = new AgentMarkdown(pane, failure, changed);
-      var title = Ui.title(runOn ? "Agent" : role);
-      title.setName("agentSpeaker");
-      var turn =
-          runOn
-              ? Ui.column(gap, title, runOnNote(), agents(pane))
-              : Ui.column(gap, title, agents(pane));
-      turn.setBorder(Ui.pad(0, 0, StudioTheme.px("space-12"), 0));
-      addRow(new MessageRow(runOn ? "Agent" : role, turn));
+      var step = new Reply(runOn ? "Agent" : role);
+      step.dot();
+      // Words that are not the agent's plain reply say so above them: its thinking, and what it
+      // sent as if the builder had written it.
+      var heading = runOn || role.equals("Agent") ? null : Ui.small(role, "text-muted");
+      if (heading != null) heading.setName("agentSpeaker");
+      var note = runOn ? runOnNote() : null;
+      var first = heading != null ? heading : note != null ? note : pane;
+      step.content(first == pane ? pane : Ui.stack(gap, nonNull(heading, note, pane)), first);
+      addRow(step);
     }
     reply.append(chunk);
   }
@@ -219,14 +236,14 @@ final class AgentThread extends StudioPanel {
     return true;
   }
 
-  private List<MessageRow> messageRows() {
-    var messages = new ArrayList<MessageRow>();
+  private List<JComponent> messageRows() {
+    var messages = new ArrayList<JComponent>();
     for (var row : rows.getComponents())
-      if (row instanceof MessageRow message) messages.add(message);
+      if (row instanceof MessageRow || row instanceof Reply) messages.add((JComponent) row);
     return messages;
   }
 
-  private static int focusedMessage(List<MessageRow> messages) {
+  private static int focusedMessage(List<JComponent> messages) {
     for (int i = 0; i < messages.size(); i++) if (messages.get(i).isFocusOwner()) return i;
     return -1;
   }
@@ -278,6 +295,18 @@ final class AgentThread extends StudioPanel {
         ring.dispose();
       }
     }
+  }
+
+  /// One thing the agent said, a step with an accent dot that the keyboard can reach and that shows
+  /// a ring while it has focus.
+  private static final class Reply extends AgentStep {
+    Reply(String role) {
+      focusable("Message from " + role);
+    }
+  }
+
+  private static Component[] nonNull(Component... parts) {
+    return Arrays.stream(parts).filter(Objects::nonNull).toArray(Component[]::new);
   }
 
   private static JComponent runOnNote() {
@@ -415,13 +444,18 @@ final class AgentThread extends StudioPanel {
       turnCalls++;
       row = new CallRow(tool.id());
       calls.put(tool.id(), row);
-      if (activity == null || activity.getParent() != rows) {
-        activity = new AgentActivity(site);
-        addRow(activity);
-      }
-      row.group = activity;
-      activity.add(row);
       var helper = helperOf(tool);
+      if (AgentToolText.kind(tool.fields()) == AgentToolText.Kind.WRITE) {
+        // An edit is a step of its own, and the next call starts a new run under it.
+        activity = null;
+      } else {
+        if (activity == null || activity.getParent() != rows) {
+          activity = new AgentActivity(site);
+          addRow(activity);
+        }
+        row.group = activity;
+        activity.add(row);
+      }
       if (helper == null) addRow(row);
       else {
         row.under = helper.id;
@@ -429,6 +463,7 @@ final class AgentThread extends StudioPanel {
       }
     }
     row.update(tool);
+    lastCall = row;
     noteEdits(row);
     shed(row);
     return row;
@@ -530,11 +565,55 @@ final class AgentThread extends StudioPanel {
 
   private void addRow(JComponent row, int at) {
     row.setAlignmentX(LEFT_ALIGNMENT);
-    rows.add(row, at);
+    // The turn's last step stays last: what the agent does next goes above it.
+    int place = at;
+    if (place < 0 && row != state && state.getParent() == rows)
+      place = Arrays.asList(rows.getComponents()).indexOf(state);
+    rows.add(row, place);
     hint.setVisible(false);
     fold();
     rows.revalidate();
     rows.repaint();
+  }
+
+  /// Shows what the running turn is doing as the last step, or takes the step away when none is.
+  ///
+  /// The step says what the turn waits for and, where the agent named one, the command: while the
+  /// builder is asked, the command is the way to the request. `says` is what a screen reader is
+  /// told, in the words it has always been told in.
+  ///
+  /// @param phase what the turn is doing, or null when it is not running
+  /// @param says the words for assistive technology
+  /// @param showRequest brings the request that waits into view
+  void turnState(AgentTurnState.Phase phase, String says, Runnable showRequest) {
+    this.phase = phase;
+    this.says = says;
+    this.showRequest = showRequest;
+    refreshState();
+  }
+
+  /// The step as the turn and its calls stand now. Only a change is applied.
+  private void refreshState() {
+    if (phase == null) {
+      if (state.getParent() == rows) {
+        rows.remove(state);
+        rows.revalidate();
+        rows.repaint();
+      }
+      return;
+    }
+    state.show(phase, says, commandOfState(), showRequest);
+    if (state.getParent() != rows) addRow(state);
+  }
+
+  /// The command the step shows: the call that waits for the builder, or the one the agent is
+  /// running now.
+  private String commandOfState() {
+    if (phase == AgentTurnState.Phase.WAITING)
+      for (var call : calls.values()) if (call.waits()) return call.acts();
+    return phase == AgentTurnState.Phase.RUNNING && lastCall != null && lastCall.running()
+        ? lastCall.acts()
+        : "";
   }
 
   /// Folds the oldest rows into the row that counts them, until the conversation is within
@@ -590,7 +669,11 @@ final class AgentThread extends StudioPanel {
     return body;
   }
 
-  final class CallRow extends StudioPanel {
+  /// One tool call of the agent, a step of the rail. A call that ran quietly is a plain row of its
+  /// run, with a blank icon cell. A call that waits for the builder or was turned down has an icon
+  /// that says so, and an edit has its own icon and the lines it added and removed, so none of them
+  /// hides in a collapsed run.
+  final class CallRow extends AgentStep {
     final String id;
     // What the row shows of the call. While a request for the call waits for an answer this
     // stays as it was asked, and what the agent sends after is kept in `held`.
@@ -598,12 +681,20 @@ final class AgentThread extends StudioPanel {
     private AgentFields held;
     // Whether the call is a sandboxed command's request to reach a host, which once named stays.
     private boolean network;
-    // Studio's word for the call, on the control that opens the row.
-    final JToggleButton title = Buttons.quietToggle("", Buttons.Height.COMPACT);
-    // What the agent says the call acts on, drawn as the agent's.
+    // Studio's word for the call.
+    final JLabel title = Ui.small("", "text-primary");
+    // What the agent says the call acts on, drawn as the agent's: in code mode, never as markup.
     final JLabel subject = agentLine("");
-    private final JComponent subjectBlock = agents(subject);
     final JLabel state = Ui.small("", "text-secondary");
+    // The lines an edit added and removed, once they are compared.
+    final JLabel added = Ui.small("", "success-text");
+    final JLabel removed = Ui.small("", "danger-text");
+    // The chevron at the right end opens the details of the call.
+    final JToggleButton toggle =
+        Buttons.quietToggle(Icons.get("chevron-right"), "Tool details", Buttons.Height.COMPACT);
+    // Why Studio let the call run without asking, shown under the row.
+    final Prose allowance = Prose.small("", "text-secondary");
+    private boolean allowedByStudio;
     final JTextArea command = area("", "code-small");
     final JTextArea detail = area("", "code-small");
     // The lines a write changes. A whole new file scrolls here and does not bury the transcript.
@@ -630,50 +721,72 @@ final class AgentThread extends StudioPanel {
     // What Studio did with a request it would not show, said under the row for as long as it is.
     final Prose refusal = Prose.small("", "danger-text");
     String outcome;
+    // Whether the builder or Studio turned the request down, which the icon says.
+    private boolean turnedDown;
+    // The icon the cell shows now, so it is replaced only when the state it stands for changes.
+    private String shownIcon = "";
+    // The fields the counts of lines were asked for, so a late answer does not settle another call.
+    private AgentFields countedOf;
     // The run of calls the row is summarized in.
     AgentActivity group;
 
     CallRow(String id) {
-      super(new BorderLayout());
       this.id = id;
-      setOpaque(false);
       setName("agentCall:" + id);
       var header = new StudioPanel(new BorderLayout(gap, 0));
       header.setOpaque(false);
       header.add(title, BorderLayout.WEST);
-      header.add(subjectBlock, BorderLayout.CENTER);
-      header.add(state, BorderLayout.EAST);
+      header.add(subject, BorderLayout.CENTER);
+      header.add(Ui.row(gap, added, removed, state), BorderLayout.EAST);
       subject.setName("agentCallSubject");
-      title.setHorizontalAlignment(SwingConstants.LEADING);
-      title.setIcon(Icons.get("chevron-right"));
-      title.setSelectedIcon(Icons.get("chevron-down"));
-      title.addActionListener(e -> refreshDetails());
-      title.setToolTipText("Show or hide tool details");
+      added.setFont(StudioTheme.font("numeric"));
+      removed.setFont(StudioTheme.font("numeric"));
+      // The chevron is the control. The words beside it do what pressing it does.
+      toggle.setName("agentCallToggle");
+      toggle.setFocusable(true);
+      toggle.setSelectedIcon(Icons.get("chevron-down"));
+      toggle.addActionListener(e -> refreshDetails());
+      toggle.setToolTipText("Show or hide tool details");
+      header.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+      header.addMouseListener(
+          new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent event) {
+              toggle.doClick();
+            }
+          });
       command.setVisible(false);
       detail.setVisible(false);
       changes.setVisible(false);
       rawDetails.setVisible(false);
+      allowance.setName("agentCallAllowance");
+      allowance.setVisible(false);
       refusal.setName("agentCallRefused");
       refusal.setVisible(false);
       shedNote.setName("agentCallShed");
       shedNote.setVisible(false);
       helperNote.setName("agentHelperNote");
       helperNote.setVisible(false);
+      added.setVisible(false);
+      removed.setVisible(false);
       rawDetails.toggle().addActionListener(e -> refreshDetails());
       decision.setOpaque(false);
-      setBorder(Ui.pad(gap, 0, gap, 0));
-      add(
-          Ui.column(
-              0,
+      content(
+          Ui.stack(
+              StudioTheme.px("space-2"),
               header,
+              allowance,
               refusal,
               helperNote,
               shedNote,
               command,
               changes,
               detail,
-              rawDetails,
-              decision));
+              rawDetails),
+          header);
+      trailing(toggle);
+      // A request has choices to lay out, so it takes the whole width of the row.
+      foot(decision);
     }
 
     private JPanel rawContent() {
@@ -733,13 +846,49 @@ final class AgentThread extends StudioPanel {
       network |= AgentToolText.network(tool);
       var next = (held != null ? held : fields).merged(tool.fields()).titled(tool.title());
       var status = AgentToolText.status(next);
-      if (status.equals("completed") || status.equals("failed")) outcome = null;
+      if (status.equals("completed") || status.equals("failed")) {
+        outcome = null;
+        turnedDown = false;
+      }
       if (held != null) {
         held = next;
         return;
       }
       fields = next;
       render();
+    }
+
+    /// Records what the builder or Studio decided about the request for this call.
+    ///
+    /// @param label Studio's word for it
+    /// @param down whether the request was turned down
+    void decided(String label, boolean down) {
+      outcome = label;
+      turnedDown = down;
+    }
+
+    boolean turnedDown() {
+      return turnedDown;
+    }
+
+    /// Records that Studio let the call run without asking, and why, to be shown under the row.
+    ///
+    /// @param label Studio's word for who allowed it
+    /// @param reason Studio's reason, or an empty text
+    void allowed(String label, String reason) {
+      allowedByStudio = true;
+      allowance.setText(reason.isEmpty() ? label : label + ": " + reason);
+      allowance.setVisible(true);
+      revalidate();
+    }
+
+    boolean allowedByStudio() {
+      return allowedByStudio;
+    }
+
+    /// Whether the call is an edit, which is a step of its own and never folded into a run.
+    boolean edits() {
+      return AgentToolText.kind(latest()) == AgentToolText.Kind.WRITE;
     }
 
     private void render() {
@@ -751,10 +900,10 @@ final class AgentThread extends StudioPanel {
         setBorder(
             nested
                 ? BorderFactory.createCompoundBorder(
-                    Ui.pad(gap, StudioTheme.px("space-16"), gap, 0),
+                    Ui.pad(0, StudioTheme.px("space-16"), 0, 0),
                     BorderFactory.createCompoundBorder(
                         new GutterLine(), Ui.pad(0, StudioTheme.px("space-8"), 0, 0)))
-                : Ui.pad(gap, 0, gap, 0));
+                : null);
       }
       // A call that names several files shows them all, each on its line.
       var files = AgentToolText.files(fields, site.get());
@@ -789,17 +938,53 @@ final class AgentThread extends StudioPanel {
           });
     }
 
+    /// Shows how many lines a finished edit added and removed, once they are compared. An edit that
+    /// is still being made is not compared: its lines change with every update.
+    private void showCounts() {
+      var shown = latest();
+      boolean done = edits() && "completed".equals(AgentToolText.status(shown));
+      int more = 0;
+      int fewer = 0;
+      boolean known = done;
+      if (done) {
+        countedOf = shown;
+        for (var change : AgentToolText.changes(shown)) {
+          var counted = diffs.counts(change, () -> countsArrived(shown));
+          if (counted.isEmpty()) {
+            known = false;
+            break;
+          }
+          more += counted.get().added();
+          fewer += counted.get().removed();
+        }
+      }
+      added.setText("+" + more);
+      removed.setText("-" + fewer);
+      added.setVisible(known && more > 0);
+      removed.setVisible(known && fewer > 0);
+    }
+
+    private void countsArrived(AgentFields asked) {
+      if (countedOf != asked || latest() != asked) return;
+      showCounts();
+      revalidate();
+      changed.run();
+    }
+
     void refreshDetails() {
       boolean pending = decision.getComponentCount() > 0;
       // The row says what ran: Studio's word for the call, and beside it, as the agent's, the
       // command of a shell call or the file of a read or a write. A long one is cut here and
       // whole in the text under the row.
       var row = AgentToolText.row(fields, site.get(), network);
-      title.setText(row.studio());
-      title.getAccessibleContext().setAccessibleName(row.spoken());
+      title.setText(
+          edits() && "completed".equals(AgentToolText.status(fields))
+              ? row.studio().replaceFirst("^Edit", "Edited")
+              : row.studio());
+      toggle.getAccessibleContext().setAccessibleName(row.spoken());
       subject.setText(row.agents());
-      subjectBlock.setVisible(!row.agents().isEmpty());
-      boolean expanded = title.isSelected();
+      subject.setVisible(!row.agents().isEmpty());
+      boolean expanded = toggle.isSelected();
       boolean showCall = expanded && !pending;
       command.setVisible(showCall && !command.getText().isBlank());
       if (showCall && changesOf != fields) showChanges();
@@ -810,6 +995,7 @@ final class AgentThread extends StudioPanel {
       detail.setVisible(expanded && !detail.getText().isBlank());
       rawDetails.setVisible(showCall);
       if (showCall && rawDetails.toggle().isSelected()) raw.setText(fields.json().code());
+      showCounts();
       revalidate();
     }
 
@@ -841,10 +1027,27 @@ final class AgentThread extends StudioPanel {
       return waits() || outcome != null || "failed".equals(AgentToolText.status(latest()));
     }
 
+    /// Whether the row shows with its run folded: what needs the builder, and every edit.
+    boolean alwaysShown() {
+      return needsAttention() || edits();
+    }
+
+    /// The command or file the call acts on, as the row says it, or an empty text.
+    String acts() {
+      return AgentToolText.row(latest(), site.get(), network).agents();
+    }
+
+    /// Whether the call has not finished, so the turn is running it.
+    boolean running() {
+      var status = AgentToolText.status(latest());
+      return !status.equals("completed") && !status.equals("failed");
+    }
+
     void status() {
       if (group != null) group.refresh();
-      state.setText(
-          decision.getComponentCount() > 0
+      boolean asking = decision.getComponentCount() > 0;
+      var words =
+          asking
               ? "Waiting for you"
               : outcome != null
                   ? outcome
@@ -853,7 +1056,25 @@ final class AgentThread extends StudioPanel {
                     case "in_progress" -> "Working";
                     case "failed" -> "Failed";
                     default -> "Waiting";
-                  });
+                  };
+      state.setText(words);
+      // A finished call needs no word: the check of its run says it. The others say where they are.
+      state.setVisible(!words.equals("Completed"));
+      boolean bad = !asking && (turnedDown || "failed".equals(AgentToolText.status(fields)));
+      StudioTheme.fg(state, asking ? "warning-text" : bad ? "danger-text" : "text-secondary");
+      showMark(asking, bad);
+      refreshState();
+    }
+
+    private void showMark(boolean asking, boolean bad) {
+      var icon = asking ? "warning" : bad && !edits() ? "error" : edits() ? "pencil" : "";
+      if (icon.equals(shownIcon)) return;
+      shownIcon = icon;
+      if (icon.isEmpty()) marker(null);
+      else
+        icon(
+            icon,
+            asking ? "warning-text" : icon.equals("error") ? "danger-text" : "text-secondary");
     }
   }
 }

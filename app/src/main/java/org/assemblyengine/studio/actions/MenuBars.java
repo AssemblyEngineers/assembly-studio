@@ -253,6 +253,7 @@ public final class MenuBars {
             "agent.start",
             "agent.configure",
             "agent.stop",
+            "agent.new-conversation",
             SEPARATOR,
             "agent.choose-model",
             "agent.choose-thinking",
