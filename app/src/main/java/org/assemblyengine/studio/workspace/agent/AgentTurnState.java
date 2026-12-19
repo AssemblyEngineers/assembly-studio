@@ -60,7 +60,7 @@ final class AgentTurnState extends AgentStep {
     if (!acts.equals(command.getText())) {
       command.setText(acts);
       // A long command is cut to the width, so its words are whole on hover.
-      command.setToolTipText(acts.isEmpty() ? null : acts);
+      command.setToolTipText(acts.isEmpty() ? null : AgentText.tip(acts));
     }
     command.setVisible(!acts.isEmpty());
   }
