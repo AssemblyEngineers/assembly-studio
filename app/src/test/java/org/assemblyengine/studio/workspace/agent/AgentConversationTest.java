@@ -474,7 +474,6 @@ class AgentConversationTest {
                         client.set(opened);
                         return opened;
                       })));
-      holder.get().laterWith((millis, task) -> SwingUtilities.invokeLater(task));
     });
     return new Live(holder.get(), client, children);
   }

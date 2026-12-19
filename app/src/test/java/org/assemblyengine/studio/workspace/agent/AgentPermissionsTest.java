@@ -10,6 +10,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import org.assemblyengine.studio.agent.AgentGate;
+import org.assemblyengine.studio.agent.AgentGate.Rule;
+import org.assemblyengine.studio.agent.AgentGate.Verdict;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionDecision;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionOption;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionRequest;
@@ -18,10 +21,7 @@ import org.assemblyengine.studio.agent.AgentProtocol.ToolCall;
 import org.assemblyengine.studio.agent.AgentSaid;
 import org.assemblyengine.studio.workspace.agent.AgentPermissions.Admission;
 import org.assemblyengine.studio.workspace.agent.AgentPermissions.Outcome;
-import org.assemblyengine.studio.workspace.agent.AgentPermissions.Pending;
-import org.assemblyengine.studio.workspace.agent.AgentPermissions.Reading;
 import org.assemblyengine.studio.workspace.agent.AgentPermissions.Resolution;
-import org.assemblyengine.studio.workspace.agent.AgentPermissions.Review;
 import org.junit.jupiter.api.Test;
 
 class AgentPermissionsTest {
@@ -55,28 +55,22 @@ class AgentPermissionsTest {
   }
 
   @Test
-  void advancingTheQueueRequiresItsOwnReadingAndLeavesOldControlsInert() {
+  void advancingTheQueueLeavesOldControlsInert() {
     var firstRequest = request("one", ALLOW, REJECT);
     var nextRequest = request("two", ALLOW, REJECT);
     var firstAnswer = new CompletableFuture<PermissionDecision>();
     var nextAnswer = new CompletableFuture<PermissionDecision>();
     assertEquals(Admission.FIRST, permissions.offer(SESSION, firstRequest, firstAnswer));
     var first = permissions.first();
-    var firstRead = show(first);
     assertEquals(Admission.QUEUED, permissions.offer(SESSION, nextRequest, nextAnswer));
     assertSame(first, permissions.first());
-    assertFalse(permissions.answer(first, ALLOW));
-    assertTrue(permissions.read(firstRead));
     assertTrue(permissions.answer(first, ALLOW));
     assertEquals(PermissionDecision.select(ALLOW.id()), firstAnswer.join());
 
     var next = permissions.first();
     assertSame(nextRequest, next.request());
-    assertEquals(Review.READING, permissions.review());
     assertFalse(permissions.answer(first, REJECT));
     assertFalse(permissions.deny(first));
-    assertFalse(permissions.read(firstRead));
-    assertFalse(permissions.answer(next, ALLOW));
     assertFalse(nextAnswer.isDone());
     assertTrue(permissions.answer(next, REJECT));
     assertEquals(PermissionDecision.select(REJECT.id()), nextAnswer.join());
@@ -88,54 +82,31 @@ class AgentPermissionsTest {
   }
 
   @Test
-  void approvalRequiresReadingTheLatestShownChange() {
-    var answer = new CompletableFuture<PermissionDecision>();
-    permissions.offer(SESSION, request("one", ALLOW, UNKNOWN, ALWAYS_DENY), answer);
-    var pending = permissions.first();
-    var original = show(pending);
-    assertTrue(permissions.startReading(pending).isEmpty());
-    assertTrue(permissions.changed(pending));
-    assertEquals(Review.CHANGED, permissions.review());
-    assertFalse(permissions.read(original));
-    assertTrue(permissions.startReading(pending).isEmpty());
-    assertFalse(permissions.answer(pending, UNKNOWN));
-
-    assertTrue(permissions.showChange(pending));
-    var firstChange = show(pending);
-    assertTrue(permissions.changed(pending));
-    assertTrue(permissions.showChange(pending));
-    assertEquals(Review.READING_CHANGE, permissions.review());
-    assertFalse(permissions.read(firstChange));
-    assertFalse(permissions.answer(pending, ALLOW));
-    assertFalse(answer.isDone());
-
-    var drawFailed = permissions.startReading(pending).orElseThrow();
-    assertFalse(permissions.read(drawFailed));
-    assertFalse(permissions.answer(pending, ALLOW));
-    assertTrue(permissions.read(show(pending)));
-    assertTrue(permissions.answer(pending, ALLOW));
-    assertEquals(PermissionDecision.select(ALLOW.id()), answer.join());
+  void aReasonGivenWithAnAnswerIsKeptInTheRecord() {
+    var request = request("one", ALLOW);
+    permissions.offer(SESSION, request, new CompletableFuture<>());
+    assertTrue(permissions.answer(permissions.first(), ALLOW, "Always allow ae plan"));
+    assertEquals(
+        List.of(new Resolution(request, Outcome.ALLOWED_ONCE, "Always allow ae plan")), recorded);
   }
 
   @Test
-  void optionsKeepTheirProtocolIdentityAndDenialDoesNotWaitForReading() {
+  void optionsKeepTheirProtocolIdentityAndTheAgentsPermanentChoiceIsNeverAnswered() {
     var permanent = choice("forever", "allow_always");
     var request = request("one", UNKNOWN, ALLOW, permanent, ALWAYS_DENY, REJECT);
     var answer = new CompletableFuture<PermissionDecision>();
     permissions.offer(SESSION, request, answer);
     var pending = permissions.first();
     assertEquals(List.of(REJECT, ALLOW, UNKNOWN, ALWAYS_DENY), pending.choices());
-    assertTrue(permissions.read(show(pending)));
     assertFalse(permissions.answer(pending, permanent));
     assertFalse(permissions.answer(pending, choice("missing", "reject_once")));
-    assertTrue(permissions.changed(pending));
     assertTrue(permissions.answer(pending, ALWAYS_DENY));
     assertEquals(PermissionDecision.select(ALWAYS_DENY.id()), answer.join());
     assertEquals(List.of(new Resolution(request, Outcome.ALWAYS_DENIED)), recorded);
   }
 
   @Test
-  void cancellingRecordsEachRequestBeforeItsReplyAndInvalidatesTheReadingTimer() {
+  void cancellingRecordsEachRequestBeforeItsReply() {
     var firstRequest = request("one", ALLOW);
     var secondRequest = request("two", ALLOW);
     var first = new CompletableFuture<PermissionDecision>();
@@ -143,7 +114,6 @@ class AgentPermissionsTest {
     var auditAtFirstReply = first.thenApply(ignored -> List.copyOf(recorded));
     var auditAtSecondReply = second.thenApply(ignored -> List.copyOf(recorded));
     permissions.offer(SESSION, firstRequest, first);
-    var oldRead = show(permissions.first());
     permissions.offer(SESSION, secondRequest, second);
     permissions.cancelAll();
 
@@ -159,10 +129,75 @@ class AgentPermissionsTest {
     var nextRequest = request("three", ALLOW);
     var next = new CompletableFuture<PermissionDecision>();
     permissions.offer(SESSION, nextRequest, next);
-    assertFalse(permissions.read(oldRead));
     assertTrue(permissions.deny(permissions.first()));
     assertEquals(PermissionDecision.cancel(), next.join());
     assertEquals(new Resolution(nextRequest, Outcome.DENIED), recorded.getLast());
+  }
+
+  @Test
+  void studioAnswersAllowWithAllowOnceAndNeverQueuesTheRequest() {
+    var request = request("one", REJECT, choice("forever", "allow_always"), ALLOW);
+    var answer = new CompletableFuture<PermissionDecision>();
+    assertTrue(
+        permissions.answerForStudio(
+            SESSION, request, answer, ruling(Verdict.ALLOW, Rule.SITE_READ)));
+    assertEquals(PermissionDecision.select(ALLOW.id()), answer.join());
+    assertNull(permissions.first());
+    var granted = new CompletableFuture<PermissionDecision>();
+    assertTrue(
+        permissions.answerForStudio(SESSION, request, granted, ruling(Verdict.ALLOW, Rule.GRANT)));
+    assertEquals(
+        List.of(
+            new Resolution(request, Outcome.ALLOWED_BY_STUDIO, "why"),
+            new Resolution(request, Outcome.ALLOWED_BY_GRANT, "why")),
+        recorded);
+  }
+
+  @Test
+  void studioDeniesWithTheAgentsRejectOnceOrCancelsWhenThereIsNone() {
+    var request = request("one", ALLOW, REJECT);
+    var answer = new CompletableFuture<PermissionDecision>();
+    assertTrue(
+        permissions.answerForStudio(
+            SESSION, request, answer, ruling(Verdict.DENY, Rule.REFUSED_COMMAND)));
+    assertEquals(PermissionDecision.select(REJECT.id()), answer.join());
+    var bare = request("two", ALLOW, ALWAYS_DENY);
+    var cancelled = new CompletableFuture<PermissionDecision>();
+    assertTrue(
+        permissions.answerForStudio(
+            SESSION, bare, cancelled, ruling(Verdict.DENY, Rule.REFUSED_PATH)));
+    assertEquals(PermissionDecision.cancel(), cancelled.join());
+    assertEquals(
+        List.of(
+            new Resolution(request, Outcome.DENIED_BY_STUDIO, "why"),
+            new Resolution(bare, Outcome.DENIED_BY_STUDIO, "why")),
+        recorded);
+  }
+
+  @Test
+  void studioLeavesARequestToTheBuilderWhenItCannotAllowIt() {
+    var allowed = ruling(Verdict.ALLOW, Rule.SITE_READ);
+    var noAllowOnce = request("one", REJECT, choice("forever", "allow_always"));
+    var answer = new CompletableFuture<PermissionDecision>();
+    assertFalse(permissions.answerForStudio(SESSION, noAllowOnce, answer, allowed));
+    assertFalse(
+        permissions.answerForStudio(
+            SESSION, request("two", ALLOW), answer, ruling(Verdict.ASK, Rule.ASKED)));
+    assertFalse(permissions.answerForStudio(null, request("three", ALLOW), answer, allowed));
+    assertFalse(
+        permissions.answerForStudio(
+            new Session("old", 1), request("four", ALLOW), answer, allowed));
+    var ambiguous =
+        new PermissionRequest(SESSION.id(), request("five", ALLOW).tool(), List.of(), 0, true, 0);
+    assertFalse(
+        permissions.answerForStudio(
+            SESSION, ambiguous, answer, ruling(Verdict.DENY, Rule.AMBIGUOUS)));
+    assertFalse(answer.isDone());
+    assertTrue(recorded.isEmpty());
+  }
+
+  private static AgentGate.Ruling ruling(Verdict verdict, Rule rule) {
+    return new AgentGate.Ruling(verdict, rule, "why");
   }
 
   @Test
@@ -180,12 +215,6 @@ class AgentPermissionsTest {
 
   private static PermissionOption choice(String id, String kind) {
     return new PermissionOption(id, AgentSaid.nothing(), kind);
-  }
-
-  private Reading show(Pending pending) {
-    var reading = permissions.startReading(pending).orElseThrow();
-    permissions.displayed(pending);
-    return reading;
   }
 
   private static PermissionRequest request(String id, PermissionOption... options) {

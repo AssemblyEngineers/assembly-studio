@@ -6,13 +6,14 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import org.assemblyengine.studio.agent.AgentGate;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionDecision;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionOption;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionRequest;
 import org.assemblyengine.studio.agent.AgentProtocol.Session;
 
 /// Permission decisions for one workspace, serialized by its host. An approval belongs to the first
-/// request and to the version of it that has been shown long enough to read.
+/// request, and Studio's own answers to the ones it settles without asking the builder.
 final class AgentPermissions {
   enum Admission {
     IGNORED,
@@ -21,30 +22,25 @@ final class AgentPermissions {
     FIRST
   }
 
-  enum Review {
-    READING,
-    CHANGED,
-    READING_CHANGE,
-    READY
-  }
-
   enum Outcome {
     AMBIGUOUS,
     CANCELLED,
     DENIED,
     ALLOWED_ONCE,
+    ALLOWED_BY_STUDIO,
+    ALLOWED_BY_GRANT,
+    DENIED_BY_STUDIO,
     ALWAYS_ALLOWED,
     REJECTED_ONCE,
     ALWAYS_DENIED,
     ANSWERED
   }
 
-  record Resolution(PermissionRequest request, Outcome outcome) {}
-
-  static final class Reading {
-    private boolean displayed;
-
-    private Reading() {}
+  /// @param reason Studio's own words for why it answered, or an empty string when the builder did
+  record Resolution(PermissionRequest request, Outcome outcome, String reason) {
+    Resolution(PermissionRequest request, Outcome outcome) {
+      this(request, outcome, "");
+    }
   }
 
   static final class Pending {
@@ -86,8 +82,6 @@ final class AgentPermissions {
 
   private final ArrayDeque<Pending> waiting = new ArrayDeque<>();
   private final Consumer<Resolution> record;
-  private Review review = Review.READING;
-  private Reading reading;
 
   AgentPermissions(Consumer<Resolution> record) {
     this.record = record;
@@ -102,7 +96,7 @@ final class AgentPermissions {
     }
     var pending = new Pending(request, answer);
     if (request.sameIds()) {
-      resolve(pending, PermissionDecision.cancel(), Outcome.AMBIGUOUS);
+      resolve(pending, PermissionDecision.cancel(), Outcome.AMBIGUOUS, "");
       return Admission.REFUSED;
     }
     waiting.addLast(pending);
@@ -121,45 +115,6 @@ final class AgentPermissions {
     return pending != null && pending == first();
   }
 
-  Review review() {
-    return review;
-  }
-
-  /// The host queues the timer while building the card and confirms installation separately.
-  Optional<Reading> startReading(Pending pending) {
-    if (!isFirst(pending) || reading != null || review == Review.CHANGED || review == Review.READY)
-      return Optional.empty();
-    reading = new Reading();
-    return Optional.of(reading);
-  }
-
-  void displayed(Pending pending) {
-    if (isFirst(pending) && reading != null) reading.displayed = true;
-  }
-
-  /// A timer can outlive a request or the version it was drawn from. It can finish reading only for
-  /// its own card and only if that card was installed successfully.
-  boolean read(Reading ticket) {
-    if (ticket == null || ticket != reading) return false;
-    reading = null;
-    if (!ticket.displayed) return false;
-    review = Review.READY;
-    return true;
-  }
-
-  boolean changed(Pending pending) {
-    if (!isFirst(pending) || review == Review.CHANGED) return false;
-    review = Review.CHANGED;
-    reading = null;
-    return true;
-  }
-
-  boolean showChange(Pending pending) {
-    if (!isFirst(pending) || review != Review.CHANGED) return false;
-    review = Review.READING_CHANGE;
-    return true;
-  }
-
   static boolean rejects(PermissionOption option) {
     return option.kind().startsWith("reject");
   }
@@ -169,24 +124,69 @@ final class AgentPermissions {
   }
 
   boolean answer(Pending pending, PermissionOption option) {
+    return answer(pending, option, "");
+  }
+
+  /// Answers the first request with one of its choices. `reason` is kept in the record, such as the
+  /// rule an Always allow made.
+  boolean answer(Pending pending, PermissionOption option, String reason) {
     if (!isFirst(pending) || !pending.request.options().contains(option)) return false;
-    if (permanentApproval(option) || (review != Review.READY && !rejects(option))) return false;
+    if (permanentApproval(option)) return false;
     advance();
-    resolve(pending, PermissionDecision.select(option.id()), outcomeOf(option));
+    resolve(pending, PermissionDecision.select(option.id()), outcomeOf(option), reason);
     return true;
+  }
+
+  /// Answers a request for Studio, without asking the builder, as the gate ruled. Answers false
+  /// when the builder is to be asked: the gate said so, the request came from no open session, or
+  /// it offered no way to allow once and the gate would have allowed. A request Studio denies is
+  /// turned down with the agent's own reject once choice, or cancelled when it offered none.
+  boolean answerForStudio(
+      Session accepting,
+      PermissionRequest request,
+      CompletableFuture<PermissionDecision> answer,
+      AgentGate.Ruling ruling) {
+    if (accepting == null || !accepting.id().equals(request.sessionId()) || request.sameIds())
+      return false;
+    var pending = new Pending(request, answer);
+    switch (ruling.verdict()) {
+      case ALLOW -> {
+        var once = pending.allowOnce();
+        if (once.isEmpty()) return false;
+        var outcome =
+            ruling.rule() == AgentGate.Rule.GRANT
+                ? Outcome.ALLOWED_BY_GRANT
+                : Outcome.ALLOWED_BY_STUDIO;
+        resolve(pending, PermissionDecision.select(once.get().id()), outcome, ruling.reason());
+        return true;
+      }
+      case DENY -> {
+        var decision =
+            pending
+                .rejectOnce()
+                .map(option -> PermissionDecision.select(option.id()))
+                .orElseGet(PermissionDecision::cancel);
+        resolve(pending, decision, Outcome.DENIED_BY_STUDIO, ruling.reason());
+        return true;
+      }
+      case ASK -> {
+        return false;
+      }
+    }
+    return false;
   }
 
   boolean deny(Pending pending) {
     if (!isFirst(pending)) return false;
     advance();
-    resolve(pending, PermissionDecision.cancel(), Outcome.DENIED);
+    resolve(pending, PermissionDecision.cancel(), Outcome.DENIED, "");
     return true;
   }
 
   void cancelAll() {
-    for (var pending : waiting) resolve(pending, PermissionDecision.cancel(), Outcome.CANCELLED);
+    for (var pending : waiting)
+      resolve(pending, PermissionDecision.cancel(), Outcome.CANCELLED, "");
     waiting.clear();
-    resetReview();
   }
 
   /// Replay describes a past decision without offering any of its choices in the current turn.
@@ -213,17 +213,12 @@ final class AgentPermissions {
 
   private void advance() {
     waiting.removeFirst();
-    resetReview();
   }
 
-  private void resetReview() {
-    review = Review.READING;
-    reading = null;
-  }
-
-  private void resolve(Pending pending, PermissionDecision decision, Outcome outcome) {
+  private void resolve(
+      Pending pending, PermissionDecision decision, Outcome outcome, String reason) {
     // Completing the future can send the decision to the agent immediately.
-    record.accept(new Resolution(pending.request, outcome));
+    record.accept(new Resolution(pending.request, outcome, reason));
     pending.answer.complete(decision);
   }
 }
