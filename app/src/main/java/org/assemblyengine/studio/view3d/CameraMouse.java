@@ -33,6 +33,12 @@ final class CameraMouse extends MouseAdapter {
     /// Slides the world across the view by these pixels, as the schematic's pan does.
     void pan(double dx, double dy);
 
+    /// Moves the view by a Shift or Option scroll, in pixels. A view that walks looks around with
+    /// it, so the two are named apart from a drag's pan even where both do the same today.
+    default void scrollPan(double dx, double dy) {
+      pan(dx, dy);
+    }
+
     /// Turns the camera around its target.
     void orbit(double yaw, double pitch);
 
@@ -131,9 +137,9 @@ final class CameraMouse extends MouseAdapter {
     int held = e.getModifiersEx();
     boolean zoomKey = held != 0 && (held & shortcutMask.getAsInt()) != 0;
     if (!zoomKey && e.isShiftDown()) {
-      target.pan(-rotation * SCROLL_PAN_PIXELS, 0);
+      target.scrollPan(-rotation * SCROLL_PAN_PIXELS, 0);
     } else if (!zoomKey && e.isAltDown()) {
-      target.pan(0, -rotation * SCROLL_PAN_PIXELS);
+      target.scrollPan(0, -rotation * SCROLL_PAN_PIXELS);
     } else {
       target.zoomAt(Math.pow(SCROLL_ZOOM_BASE, -rotation), e.getX(), e.getY());
     }

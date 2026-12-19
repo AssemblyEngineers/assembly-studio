@@ -85,6 +85,36 @@ final class CameraMouseTest {
     }
   }
 
+  /// While walking, the hint names the same controls Help does, and Shift-scroll and Option-scroll
+  /// are looks there. `WalkNavigationTest` holds what the pane does with them.
+  @Test
+  void theWalkHintNamesTheSameControlsAsTheWalkingRows() {
+    for (boolean mac : new boolean[] {true, false}) {
+      var rows =
+          ViewControls.all(mac).stream()
+              .filter(row -> row.views().equals(ViewControls.WALKING))
+              .toList();
+      int checked = 0;
+      for (String sentence : ViewControls.walkHint(mac).split("\\. ?")) {
+        if (sentence.startsWith("Escape")) continue;
+        String[] parts = sentence.split(" to ");
+        assertEquals(2, parts.length, sentence);
+        var row = rows.stream().filter(r -> r.control().equals(parts[0])).findFirst().orElseThrow();
+        String verb = parts[1].split(" ")[0];
+        assertTrue(
+            row.result()
+                .toLowerCase(java.util.Locale.ROOT)
+                .startsWith(verb.equals("move") ? "moves" : "looks"),
+            sentence + " against " + row);
+        moves.clear();
+        perform(parts[0]);
+        assertEquals(List.of(word(row.effect())), distinct(moves), sentence);
+        checked++;
+      }
+      assertEquals(4, checked, "drag, scroll, shift-scroll and option-scroll");
+    }
+  }
+
   @Test
   void theMiddleButtonOrbitsThoughHelpDoesNotListIt() {
     dragWith(MouseEvent.BUTTON2, 0);

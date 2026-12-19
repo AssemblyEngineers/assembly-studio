@@ -165,6 +165,14 @@ final class ViewNavigation {
     builderMove(pose.pannedByPixels(dx, dy, viewport.height()), null);
   }
 
+  /// Moves the view by a scroll in pixels, sideways for Shift and up or down for Option. Orbiting
+  /// it pans, and walking it looks about the eye, horizontally and vertically: the same turn as a
+  /// drag, chosen here and not left to the pan path.
+  void scrollByPixels(double dx, double dy) {
+    if (pose.walking()) builderMove(pose.lookedByPixels(dx, dy), null);
+    else panByPixels(dx, dy);
+  }
+
   /// Turns around the target by a pointer drag, in radians.
   void orbit(double yaw, double pitch) {
     builderMove(pose.turned(yaw, pitch), null);

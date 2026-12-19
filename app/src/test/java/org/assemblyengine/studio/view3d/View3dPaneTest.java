@@ -1781,6 +1781,39 @@ public class View3dPaneTest {
     }
   }
 
+  /// The one-time orbit hint is gone for good once dismissed, but the walk hint shows on every
+  /// entry to walking, since walking is a different set of controls.
+  @Test
+  void theWalkHintShowsOnEachEntryToWalkingAfterTheOrbitHintWasDismissed() throws Exception {
+    var pane = new View3dPane[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      pane[0] = sized(new TestScene());
+      pane[0].cameraHint(() -> false, () -> {});
+    });
+    try {
+      awaitFrame(pane[0]);
+      paint(pane[0]);
+      SwingUtilities.invokeAndWait(() -> {
+        layoutAll(pane[0]);
+        assertFalse(hint(pane[0]).isVisible(), "the dismissed orbit hint stays away");
+        for (int visit = 0; visit < 2; visit++) {
+          pane[0].walkFromHere();
+          assertTrue(pane[0].isWalking());
+          assertTrue(shows(hint(pane[0]), pane[0]), "walk visit " + visit);
+          assertEquals(ViewControls.walkHint(), hint(pane[0]).getText());
+          pane[0].orbit(0.1, 0);
+          assertTrue(shows(hint(pane[0]), pane[0]), "a look does not dismiss the walk hint");
+          pane[0].leaveWalk();
+          assertFalse(hint(pane[0]).isVisible(), "the orbit hint does not come back");
+          assertEquals(ViewControls.sceneHint(), hint(pane[0]).getText());
+        }
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane[0]::close);
+    }
+  }
+
   private static void checkCameraHintAtShortAndNarrowSizes(View3dPane pane) {
     var hint = hint(pane);
     var narrow = new Dimension(250, 440);

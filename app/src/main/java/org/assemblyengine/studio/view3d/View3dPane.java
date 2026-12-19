@@ -3310,6 +3310,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   @Override
+  public void scrollPan(double dx, double dy) {
+    navigation.scrollByPixels(dx, dy);
+  }
+
+  @Override
   public void orbit(double yaw, double pitch) {
     navigation.orbit(yaw, pitch);
     cameraControlUsed();

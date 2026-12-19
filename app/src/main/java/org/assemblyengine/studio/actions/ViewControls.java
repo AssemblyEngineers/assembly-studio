@@ -72,6 +72,8 @@ public final class ViewControls {
             Effect.ORBIT,
             "Looks around from the eye"));
     rows.add(new Control(WALKING, "Scroll", Effect.ZOOM, "Moves forward or back"));
+    rows.add(new Control(WALKING, "Shift-scroll", Effect.PAN_SIDEWAYS, "Looks left or right"));
+    rows.add(new Control(WALKING, option + "-scroll", Effect.PAN, "Looks up or down"));
     rows.add(new Control(WALKING, "Click", Effect.SELECT, "Selects the element of a cell"));
     rows.add(new Control(SLICE, "Drag", Effect.PAN, "Pans the drawing"));
     rows.add(new Control(SLICE, "Scroll", Effect.PAN, "Pans up or down"));
@@ -91,7 +93,16 @@ public final class ViewControls {
 
   /// The line the 3D view shows while the camera walks.
   public static String walkHint() {
-    return "Drag to look. Scroll to move. Escape to stop walking.";
+    return walkHint(StudioAction.MAC);
+  }
+
+  /// The walking hint with a Mac's or another system's key names. Each sentence but the last is a
+  /// control and what it does, in the shape of [#sceneHint(boolean)].
+  public static String walkHint(boolean mac) {
+    String option = mac ? "Option" : "Alt";
+    return "Drag to look. Scroll to move. Shift-scroll to look sideways. "
+        + option
+        + "-scroll to look up or down. Escape to stop walking.";
   }
 
   /// The hint with a Mac's or another system's key names.

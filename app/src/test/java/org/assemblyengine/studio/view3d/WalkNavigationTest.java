@@ -63,6 +63,45 @@ class WalkNavigationTest {
   }
 
   @Test
+  void shiftScrollAndOptionScrollLookAboutTheEyeWhileWalking() throws Exception {
+    inPane(pane -> {
+      pane.moveTo(new Camera(0.5, 70, 0.5, 0, 0, 30));
+      pane.walkFromHere();
+      var start = pane.walkingEye();
+      var mouse = new CameraMouse(pane, () -> java.awt.event.InputEvent.META_DOWN_MASK);
+      var before = pane.camera();
+      scroll(mouse, pane, java.awt.event.InputEvent.SHIFT_DOWN_MASK);
+      var sideways = pane.camera();
+      assertTrue(sideways.yaw() != before.yaw(), "Shift-scroll turns the view sideways");
+      assertEquals(before.pitch(), sideways.pitch(), EPSILON);
+      scroll(mouse, pane, java.awt.event.InputEvent.ALT_DOWN_MASK);
+      var vertical = pane.camera();
+      assertTrue(vertical.pitch() != sideways.pitch(), "Option-scroll looks up or down");
+      assertEquals(sideways.yaw(), vertical.yaw(), EPSILON);
+      assertEye(start, pane.walkingEye());
+    });
+  }
+
+  private static void scroll(CameraMouse mouse, View3dPane pane, int modifiers) {
+    mouse.mouseWheelMoved(
+        new java.awt.event.MouseWheelEvent(
+            pane,
+            java.awt.event.MouseEvent.MOUSE_WHEEL,
+            0,
+            modifiers,
+            50,
+            50,
+            50,
+            50,
+            0,
+            false,
+            java.awt.event.MouseWheelEvent.WHEEL_UNIT_SCROLL,
+            1,
+            1,
+            1.0));
+  }
+
+  @Test
   void flyingAndScrollingMoveTheEyeAlongTheView() throws Exception {
     inPane(pane -> {
       pane.moveTo(new Camera(0.5, 70, 0.5, 0, 0, 30));
