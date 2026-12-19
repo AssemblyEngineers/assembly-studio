@@ -15,7 +15,7 @@
       ],
       "message": "The file cannot be read as the .ae language: {cause}.",
       "remedy": "Correct the file at the place given. ae fmt shows the canonical layout once the file parses.",
-      "explanation": "Every .ae file must be UTF-8 and use valid .ae syntax, and every integer must fit in 64 bits. The finding is placed at the first character at which the file stops being the start of any valid file, so the mistake is at or just before that place. A file gets one grammar finding, and the compile reports every file's findings before it stops.",
+      "explanation": "Every .ae file must be UTF-8 and match the .ae grammar, and every integer must fit in 64 bits (a decimal or a fraction has the finding AE1004 instead). The finding is placed at the first character at which the file stops being the start of any valid file, so the mistake is at or just before that place. A file gets one grammar finding, and the compile reports every file's findings before it stops.",
       "example": "cells floor {\n  block = \"minecraft:stone\"\n  box = { min = [0, 64, 0] max = [15, 64, 15]\n}\n"
     },
     "AE2003": {
@@ -30,7 +30,7 @@
         "unknown"
       ],
       "message": "The member {member} is {cause}.",
-      "remedy": "Give each block and box every member its type requires, once each.",
+      "remedy": "Give each block and box exactly the members its type lists in the language reference, each once.",
       "explanation": "Each block type and each box has a fixed set of members, and every one of them is required. An unknown member is refused because a misspelled name would otherwise be ignored, and a repeated member is refused because the design would not say which value it means.",
       "example": "cells floor {\n  box = {\n    min = [0, 64, 0]\n    max = [15, 64, 15]\n  }\n  blok = \"minecraft:stone\"\n}\n"
     },
@@ -46,9 +46,9 @@
         "structure"
       ],
       "message": "The element {name} and another element set one cell, and they conflict: {cause}.",
-      "remedy": "Move or shrink one of the elements so they set no cell in common, or change what one of them sets there. For structure, two elements set a structure part (a body, surface, overlay, edge or fixture, or the block of a cells element) in one cell, and only an overlay that is not air on another element's surface shares a cell. For envelope or earth, give the two envelopes, or the two firm earths, one content in the cells they share, or make one of the earths yielding.",
-      "explanation": "When several elements set one cell, the cell goes to the elements of the highest standing there: structure parts, then envelope parts, then firm earth, then air, then yielding earth. The others lose the cell without a finding. Two or more elements of the highest standing take the cell by the first name when they are air or yielding earth, or envelopes or firm earths of one content, and a non-air overlay on another element's surface takes the cell with the surface's element as its co-owner. Any other cell they share is a conflict: the plan writes nothing there and has a conflict cell that names them, each of them gets this finding with the standing as its cause, none of the cells it gives content gets a write cell, and the plan blocks. No block pack gives a merge yet, so the overlays of two elements in one cell conflict too. The finding is placed at the element's name.",
-      "example": "cells floor {\n  box = {\n    min = [0, 64, 0]\n    max = [15, 64, 15]\n  }\n  block = \"minecraft:stone\"\n}\n\ncells path {\n  box = {\n    min = [0, 64, 4]\n    max = [15, 64, 4]\n  }\n  block = \"minecraft:gravel\"\n}\n"
+      "remedy": "Move or shrink one of the elements so they set no cell in common, change what one of them sets there, or put them in one design file, where the element written later takes the cells they share. For structure, two elements set a structure part (a body, surface, overlay, edge or fixture, or the block of a cells element) in one cell, and only an overlay that is not air on another element's surface shares a cell. For envelope or earth, give the two envelopes, or the two firm earths, one content in the cells they share, or make one of the earths yielding.",
+      "explanation": "When several elements set one cell, the cell goes to the elements of the highest standing there: structure parts, then envelope parts, then firm earth, then air, then yielding earth. The others lose the cell without a finding. Two or more elements of the highest standing take the cell by the first name when they are air or yielding earth, or envelopes or firm earths of one content, and a non-air overlay on another element's surface takes the cell with the surface's element as its co-owner, unless both are under scoped roles, which would leave the surface's scoped role with no record of its own in the index. Otherwise, when all of them are in one design file, the one whose name comes last in the file takes the cell alone and the others lose it without a finding, so an element can cut an opening into, or set a door in, an element written above it. Any other cell they share, among elements of more than one file, is a conflict: the plan writes nothing there and has a conflict cell that names them, each of them gets this finding with the standing as its cause, none of the cells it gives content gets a written cell, and the plan blocks. No block pack gives a merge yet, so the overlays of two elements in one cell conflict too, and an overlay under a scoped role never merges. The finding is placed at the element's name.",
+      "example": "# floor.ae\ncells floor {\n  box = {\n    min = [0, 64, 0]\n    max = [15, 64, 15]\n  }\n  block = \"minecraft:stone\"\n}\n\n# path.ae\ncells path {\n  box = {\n    min = [0, 64, 4]\n    max = [15, 64, 4]\n  }\n  block = \"minecraft:gravel\"\n}\n"
     },
     "AE4090": {
       "name": "physical.unsupported_component",
@@ -74,8 +74,8 @@
       ],
       "message": "The view {name} cannot be rendered: {cause}.",
       "remedy": "Fix the findings ae plan reported so that the plan has cells, plan again and render the new plan.",
-      "explanation": "The views top and iso frame the cells of the plan, so a plan without cells, such as one whose every element got no cells, gives a view nothing to frame. The view fails, its entry in renders/renders.json keeps this finding, and no image is written. A failed view changes no byte of the plan and never blocks it.",
-      "example": "ae render p-0200e4707cac0996 --assets assets.zip --view top --image change\n"
+      "explanation": "The views top and iso frame the cells of the plan, so a plan without cells, such as one whose every element got no cells, gives them nothing to frame, while a view a view block declares frames its box and never fails. The view fails, its entry in renders/renders.json keeps this finding, and no image is written. A failed view changes no byte of the plan and never blocks it.",
+      "example": "ae render p-134c9191082767f0 --assets assets.zip --view top --image change\n"
     }
   }
 }
