@@ -56,11 +56,12 @@ final class FetchStep implements WizardStep {
   private final Journey journey;
   private final JPanel panel;
   private final CommandBlock commands = new CommandBlock("startFetch").whole();
+  // Says which server, dimension and region, since the folded command is where they would
+  // otherwise be read.
+  private final Prose effect = Prose.small("", "text-secondary");
   private final JPanel commandReview =
       WizardStep.page(
-          Prose.small(
-              "Studio will read the region from the server, then the server’s block list.",
-              "text-secondary"),
+          effect,
           commands,
           Prose.small(
               "They read from the server and write only into this site’s .ae folder. They change"
@@ -161,6 +162,24 @@ final class FetchStep implements WizardStep {
   private void showCommands() {
     shown = review();
     commandReview.setVisible(journey.destination != null);
+    effect.setName("startFetchEffect");
+    var region = journey.region;
+    effect.setText(
+        journey.destination == null || region == null
+            ? ""
+            : "Studio will read "
+                + region.countX()
+                + " by "
+                + region.countZ()
+                + " chunks of "
+                + region.dimension()
+                + " from "
+                + journey.destination.name()
+                + ", starting at chunk "
+                + region.chunkX()
+                + ", "
+                + region.chunkZ()
+                + ", then the server’s block list.");
     if (journey.destination == null) {
       commands.show("", "");
     } else if (shown == null) {

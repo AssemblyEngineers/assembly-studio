@@ -277,6 +277,11 @@ class StartFromServerTest {
                 + " --server main --dimension minecraft:overworld --region 5,-3,20,10"),
         shown);
     assertTrue(shown.contains("fetch registry --servers " + h.servers + " --server main"), shown);
+    assertEquals(
+        "Studio will read 20 by 10 chunks of minecraft:overworld from main, starting at chunk 5,"
+            + " -3, then the server’s block list.",
+        h.text("startFetchEffect"),
+        "the sentence names what the folded command holds");
     assertEquals(2, h.calls().size(), "the fetches have not run");
     assertEquals("Fetch world", h.wizardNextLabel());
     h.click("startNext");
