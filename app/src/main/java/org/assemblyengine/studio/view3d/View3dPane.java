@@ -965,14 +965,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     mountPreviewCards();
     header =
         new ModeBar(
-            this::chooseMode,
-            this::setSeeThrough,
-            on -> renders.showDetails(on),
-            on -> {
-              if (on) walkFromHere();
-              else leaveWalk();
-              syncNavigationStyle();
-            });
+            this::chooseMode, this::setSeeThrough, on -> renders.showDetails(on), this::chooseWalk);
     syncProfileTab();
     add(header, BorderLayout.NORTH);
     bindSliceInteractions();
@@ -2002,6 +1995,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private void announceWalk() {
     status.accept("Walking. Drag to look, scroll to move, Escape to stop.");
+  }
+
+  // The mode bar's Walk item: it shows the item as the move left it, which is unchanged when
+  // walking could not start.
+  private void chooseWalk(boolean on) {
+    if (on) walkFromHere();
+    else leaveWalk();
+    syncNavigationStyle();
   }
 
   // The mode bar and the hint follow the navigation style, whichever move changed it.
