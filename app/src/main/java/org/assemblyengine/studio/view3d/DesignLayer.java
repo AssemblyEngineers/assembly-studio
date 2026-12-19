@@ -364,13 +364,13 @@ public final class DesignLayer implements SliceSource, AutoCloseable {
     cellListeners.add(listener);
   }
 
-  /// The first cell of the design the ray enters, among cells no higher than `cutLevel`, or empty
-  /// for none. Cells not read yet cannot be found.
-  public Optional<Picked> pick(Ray ray, Integer cutLevel) {
+  /// The first cell of the design the ray enters, outside the cut region, or empty for none. Cells
+  /// not read yet cannot be found.
+  public Optional<Picked> pick(Ray ray, CutRegion cut) {
     synchronized (lock) {
       if (holding) return Optional.empty();
       return index
-          .pick(ray, cutLevel == null ? Integer.MAX_VALUE : cutLevel)
+          .pick(ray, cut)
           .map(hit -> {
             var run = hit.run();
             return new Picked(
@@ -379,10 +379,10 @@ public final class DesignLayer implements SliceSource, AutoCloseable {
     }
   }
 
-  Surface pickLevel(Ray ray, Integer cutLevel) {
+  Surface pickLevel(Ray ray, CutRegion cut) {
     synchronized (lock) {
       if (holding) return null;
-      var hit = index.pick(ray, cutLevel == null ? Integer.MAX_VALUE : cutLevel).orElse(null);
+      var hit = index.pick(ray, cut).orElse(null);
       return hit == null
           ? null
           : new Surface(

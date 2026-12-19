@@ -135,12 +135,16 @@ final class DesignIndex {
     for (var far : order.subList(keep, order.size())) columns.remove(key(far.tx(), far.tz()));
   }
 
-  /// The first cell of the design that the ray enters, among cells no higher than `maxY`, or empty
+  /// The first cell of the design that the ray enters, among cells outside the cut region, or empty
   /// when it enters none. Of two cells at the same distance the one earlier in the file wins.
-  Optional<Hit> pick(Ray ray, int maxY) {
+  Optional<Hit> pick(Ray ray, CutRegion cut) {
     Hit best = null;
     double[] low = new double[3];
     double[] high = new double[3];
+    // The old cutaway left everything under a height, so a column wholly above it is passed over
+    // and the column's box is cut down to it.
+    int maxY =
+        cut == null || cut.aboveLevel().isEmpty() ? Integer.MAX_VALUE : cut.aboveLevel().getAsInt();
     for (Column column : columns.values()) {
       if (column.runs().isEmpty() || column.minY() > maxY) continue;
       low[0] = column.tx() * TILE;
@@ -152,23 +156,49 @@ final class DesignIndex {
       if (ray.crossing(low, high) == null) continue;
       for (Run run : column.runs()) {
         if (run.y() > maxY) continue;
-        low[0] = run.x();
-        high[0] = run.x() + run.length();
-        low[1] = run.y();
-        high[1] = run.y() + 1;
-        low[2] = run.z();
-        high[2] = run.z() + 1;
-        var crossing = ray.crossing(low, high);
-        if (crossing == null || (best != null && crossing[0] >= best.distance())) continue;
-        // A step inside from the entry point, so a ray that enters through the end of a run is in
-        // the end cell and not on the edge between it and its neighbour.
-        double inside = Math.min(crossing[0] + ENTRY_STEP, (crossing[0] + crossing[1]) / 2);
-        int cell = (int) Math.floor(ray.origin()[0] + ray.direction()[0] * inside);
-        cell = Math.max(run.x(), Math.min(run.lastX(), cell));
-        best = new Hit(cell, run.y(), run.z(), run, crossing[0]);
+        // A region can take the middle of a run, which leaves the cells at either end.
+        for (int[] piece : visiblePieces(run, cut)) {
+          best = nearer(ray, run, piece[0], piece[1], best, low, high);
+        }
       }
     }
     return Optional.ofNullable(best);
+  }
+
+  // The x ranges of a run that are outside the region: the run itself when its row is clear of it,
+  // otherwise what is left of either end.
+  private static List<int[]> visiblePieces(Run run, CutRegion cut) {
+    int first = run.x();
+    int last = run.lastX();
+    if (cut == null
+        || run.y() < cut.minY()
+        || run.y() > cut.maxY()
+        || run.z() < cut.minZ()
+        || run.z() > cut.maxZ()
+        || last < cut.minX()
+        || first > cut.maxX()) return List.of(new int[] {first, last});
+    var pieces = new ArrayList<int[]>(2);
+    if (first < cut.minX()) pieces.add(new int[] {first, cut.minX() - 1});
+    if (last > cut.maxX()) pieces.add(new int[] {cut.maxX() + 1, last});
+    return pieces;
+  }
+
+  private static Hit nearer(
+      Ray ray, Run run, int first, int last, Hit best, double[] low, double[] high) {
+    low[0] = first;
+    high[0] = last + 1.0;
+    low[1] = run.y();
+    high[1] = run.y() + 1;
+    low[2] = run.z();
+    high[2] = run.z() + 1;
+    var crossing = ray.crossing(low, high);
+    if (crossing == null || (best != null && crossing[0] >= best.distance())) return best;
+    // A step inside from the entry point, so a ray that enters through the end of a run is in
+    // the end cell and not on the edge between it and its neighbour.
+    double inside = Math.min(crossing[0] + ENTRY_STEP, (crossing[0] + crossing[1]) / 2);
+    int cell = (int) Math.floor(ray.origin()[0] + ray.direction()[0] * inside);
+    cell = Math.max(first, Math.min(last, cell));
+    return new Hit(cell, run.y(), run.z(), run, crossing[0]);
   }
 
   /// The runs of one layer or section, at most `limit` of them, in tile order and then file order.

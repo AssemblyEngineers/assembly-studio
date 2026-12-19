@@ -151,8 +151,7 @@ class ReviewComparisonTest {
     // paint cannot start a second producer.
     side.lastBackground = side.getBackground();
     side.lastParams =
-        new RenderThread.Params(
-            camera, RenderThread.NO_CUT, SIDE_WIDTH, SIDE_HEIGHT, 1, 0, 0, 0, 0, List.of());
+        new RenderThread.Params(camera, null, SIDE_WIDTH, SIDE_HEIGHT, 1, 0, 0, 0, 0, List.of());
     var image = paintSide(side);
     var caption = caption(side);
     var bounds = caption.getBounds();

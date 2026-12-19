@@ -60,9 +60,7 @@ class SkinArenaTest {
     var failures = new CopyOnWriteArrayList<Throwable>();
     var latest = new AtomicReference<BufferedImage>();
     var camera = new Camera(14, 3, 6, Math.toRadians(145), Math.toRadians(30), 40);
-    var params =
-        new RenderThread.Params(
-            camera, RenderThread.NO_CUT, SIZE, SIZE, 1f, 0.1f, 0.2f, 0.3f, 0f, marks);
+    var params = new RenderThread.Params(camera, null, SIZE, SIZE, 1f, 0.1f, 0.2f, 0.3f, 0f, marks);
     var holder = new RenderThread[1];
     sentBytes.set(0);
     try (var thread =

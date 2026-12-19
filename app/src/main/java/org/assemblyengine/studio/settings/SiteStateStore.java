@@ -374,7 +374,37 @@ public final class SiteStateStore {
         cut,
         slice(map.get("top")),
         slice(map.get("side")),
-        selection(map.get("selection")));
+        selection(map.get("selection")),
+        cutBox(map.get("cutRegion")));
+  }
+
+  private static SiteState.CutBox cutBox(Object value) {
+    if (!(value instanceof Map<?, ?> map) || !(map.get("active") instanceof String active))
+      return null;
+    return new SiteState.CutBox(
+        integer(map.get("minX")),
+        integer(map.get("maxX")),
+        integer(map.get("minY")),
+        integer(map.get("maxY")),
+        integer(map.get("minZ")),
+        integer(map.get("maxZ")),
+        active);
+  }
+
+  private static Map<String, Object> cutBox(SiteState.CutBox box) {
+    var map = new LinkedHashMap<String, Object>();
+    putBound(map, "minX", box.minX());
+    putBound(map, "maxX", box.maxX());
+    putBound(map, "minY", box.minY());
+    putBound(map, "maxY", box.maxY());
+    putBound(map, "minZ", box.minZ());
+    putBound(map, "maxZ", box.maxZ());
+    map.put("active", box.active());
+    return map;
+  }
+
+  private static void putBound(Map<String, Object> map, String key, Integer bound) {
+    if (bound != null) map.put(key, (long) bound);
   }
 
   private static SiteState.Slice slice(Object value) {
@@ -531,6 +561,7 @@ public final class SiteStateStore {
       map.put("mode", view.mode());
       map.put("seeThrough", view.seeThrough());
       if (view.cutHeight() != null) map.put("cutHeight", (long) view.cutHeight());
+      if (view.cutRegion() != null) map.put("cutRegion", cutBox(view.cutRegion()));
       if (view.top() != null) map.put("top", slice(view.top()));
       if (view.side() != null) map.put("side", slice(view.side()));
       if (includeSelection && view.selection() != null) {

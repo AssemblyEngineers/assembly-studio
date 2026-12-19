@@ -52,11 +52,11 @@ class View3dPaneOwnershipTest {
       mouse(pane, MouseEvent.MOUSE_DRAGGED, X + 20, ALT_LEFT);
       var before = pane.camera();
       pane.cutAbove(7);
-      assertEquals(Integer.valueOf(7), pane.cutLevel());
+      assertEquals(CutRegion.above(7), pane.cutRegion());
       assertFalse(pane.canPickSceneCells(), "the frame was drawn with another cut");
       mouse(pane, MouseEvent.MOUSE_DRAGGED, X + 60, ALT_LEFT);
       assertNotEquals(before, pane.camera(), "the drag goes on");
-      assertEquals(Integer.valueOf(7), pane.cutLevel(), "the drag leaves the cut alone");
+      assertEquals(CutRegion.above(7), pane.cutRegion(), "the drag leaves the cut alone");
       mouse(pane, MouseEvent.MOUSE_RELEASED, X + 60, InputEvent.ALT_DOWN_MASK);
     });
   }

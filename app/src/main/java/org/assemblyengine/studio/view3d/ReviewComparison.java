@@ -712,7 +712,7 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
         lastParams =
             new RenderThread.Params(
                 camera,
-                RenderThread.NO_CUT,
+                null,
                 getWidth(),
                 getHeight(),
                 1f,

@@ -110,7 +110,9 @@ class ReviewLayerTest {
       built(layer, true);
 
       assertEquals(Optional.of(1), layer.pick(down(0.5, 0.5), null).map(ReviewLayer.Box::index));
-      assertEquals(Optional.of(0), layer.pick(down(0.5, 0.5), 6).map(ReviewLayer.Box::index));
+      assertEquals(
+          Optional.of(0),
+          layer.pick(down(0.5, 0.5), CutRegion.above(6)).map(ReviewLayer.Box::index));
       assertEquals(
           Optional.of("rail"), layer.pick(down(10.5, 5.5), null).map(ReviewLayer.Box::element));
       assertEquals(Optional.empty(), layer.pick(down(6.5, 6.5), null));

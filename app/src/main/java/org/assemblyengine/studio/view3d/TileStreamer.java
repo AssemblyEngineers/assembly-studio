@@ -332,7 +332,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   }
 
   /// As [#view(double, double, double, double)], also saying what the view asks to see inside: the
-  /// walking eye and the cut level. World tiles the eye is in or near, and those a cut opens up,
+  /// walking eye and the cut region. World tiles the eye is in or near, and those a cut opens up,
   /// are built with every quad ([TilePlan#FULL]) and the rest stay shells.
   public void view(
       double x,
@@ -340,8 +340,8 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
       double distance,
       double blockPixels,
       Optional<WalkingEye> eye,
-      OptionalInt cutLevel) {
-    view(x, z, distance, blockPixels, new TilePlan.Reveal(eye, cutLevel));
+      Optional<CutRegion> cut) {
+    view(x, z, distance, blockPixels, new TilePlan.Reveal(eye, cut));
   }
 
   /// The walking eye the streamer was last told of, or empty while the view orbits. Tests read it

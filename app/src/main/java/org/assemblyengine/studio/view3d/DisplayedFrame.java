@@ -68,13 +68,13 @@ final class DisplayedFrame {
       int pixelsWide,
       int pixelsHigh,
       float pixelScale,
-      int cutLevel) {
+      CutRegion cut) {
     var frame = shown;
     if (frame == null || frame.isEmpty()) return false;
     var drawn = frame.params();
     return drawn.camera().equals(camera)
         && (drawn.seeThrough() > 0) == seeThrough
-        && drawn.matchesViewport(pixelsWide, pixelsHigh, pixelScale, cutLevel)
+        && drawn.matchesViewport(pixelsWide, pixelsHigh, pixelScale, cut)
         && drawn.sceneRevision() == sceneRevision.get();
   }
 }

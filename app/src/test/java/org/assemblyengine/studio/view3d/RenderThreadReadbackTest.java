@@ -31,7 +31,7 @@ class RenderThreadReadbackTest {
   private static RenderThread.Params params(int width, int height, float red, float blue) {
     return new RenderThread.Params(
         new Camera(0, 70, 0, 0, Math.toRadians(45), 100),
-        RenderThread.NO_CUT,
+        null,
         width,
         height,
         1f,

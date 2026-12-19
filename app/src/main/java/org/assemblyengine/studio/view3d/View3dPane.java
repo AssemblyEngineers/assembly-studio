@@ -625,12 +625,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private ViewSelection.Situation selectionSituation() {
     return new ViewSelection.Situation(
-        mode,
-        closed,
-        comparison != null,
-        hasToolSession(),
-        slices.isPlanShowing(),
-        pose.cutLevel());
+        mode, closed, comparison != null, hasToolSession(), slices.isPlanShowing(), pose.cut());
   }
 
   private Sight sceneSight(SliceSource.Extent box) {
@@ -750,18 +745,56 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     refreshOutOfView();
   }
 
-  /// The height and layer of the 3D selection, for the Show in view and Reveal commands.
-  public record Shown(String name, int bottom, int top, boolean horizontalPath) {
+  /// Where the 3D selection is, for the Show in view and Reveal commands: its name, its levels, its
+  /// footprint on x and z, and whether it is a horizontal path.
+  public record Shown(
+      String name,
+      int bottom,
+      int top,
+      boolean horizontalPath,
+      int minX,
+      int maxX,
+      int minZ,
+      int maxZ) {
+    public Shown(String name, int bottom, int top, boolean horizontalPath) {
+      this(
+          name,
+          bottom,
+          top,
+          horizontalPath,
+          CutRegion.OPEN_LOW,
+          CutRegion.OPEN_HIGH,
+          CutRegion.OPEN_LOW,
+          CutRegion.OPEN_HIGH);
+    }
+
     public Shown(String name, int bottom, int top) {
       this(name, bottom, top, false);
     }
 
-    public boolean hiddenByCut(Integer cut) {
-      return cut != null && (horizontalPath ? OutlinePath.hiddenByCut(bottom, cut) : cut < bottom);
+    /// Whether the cut leaves out the whole selection. A selection that is only partly inside the
+    /// region still shows, and a footprint that is not known counts as reaching everywhere.
+    public boolean hiddenByCut(CutRegion cut) {
+      if (cut == null) return false;
+      if (horizontalPath) return cut.hidesFace(bottom, minX, minZ, maxX, maxZ, true);
+      return cut.hidesBox(minX, bottom, minZ, maxX, top, maxZ);
     }
 
-    public int revealCut() {
-      return horizontalPath && top > Integer.MIN_VALUE ? top - 1 : top;
+    /// The cut with its active face moved just clear of the selection, which shows it whole and
+    /// changes nothing else about the cut. Null when that leaves no cut at all.
+    public CutRegion revealedFrom(CutRegion cut) {
+      int level = horizontalPath && top > Integer.MIN_VALUE ? top - 1 : top;
+      long clear =
+          switch (cut.active()) {
+            case MIN_X -> (long) maxX + 1;
+            case MAX_X -> (long) minX - 1;
+            case MIN_Y -> (long) level + 1;
+            case MAX_Y -> (long) bottom - 1;
+            case MIN_Z -> (long) maxZ + 1;
+            case MAX_Z -> (long) minZ - 1;
+          };
+      return cut.withActiveAt(
+          (int) Math.clamp(clear, CutRegion.OPEN_LOW + 1L, CutRegion.OPEN_HIGH - 1L));
     }
   }
 
@@ -831,7 +864,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (!situation.showsScene()) return null;
     if (pose.seeThrough()) return TerrainNotice.SEE_THROUGH;
     if (siteOutOfView || openingShown()) return null;
-    return groundPaths.selectionBelowTerrain(cutLevel()) ? TerrainNotice.BELOW_TERRAIN : null;
+    return groundPaths.selectionBelowTerrain(cutRegion()) ? TerrainNotice.BELOW_TERRAIN : null;
   }
 
   private void toggleBuriedCells(TerrainNotice expected) {
@@ -1491,9 +1524,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return pose.framingCamera();
   }
 
-  /// The highest block level drawn, or null when nothing is cut.
-  public Integer cutLevel() {
-    return pose.isCut() ? pose.cutLevel() : null;
+  /// The cells the view leaves out, or null when nothing is cut.
+  public CutRegion cutRegion() {
+    return pose.cut();
   }
 
   /// Whether the user has moved the camera since the pane was made. Framing the scene with
@@ -2048,15 +2081,20 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     navigation.resetCamera();
   }
 
-  /// Hides everything above a block level, or shows everything again for null.
+  /// Hides everything above a block level, or shows everything again for null. This is the old
+  /// single cutaway: the region open on x and z, from just above `level` upward.
   public void cutAbove(Integer level) {
-    int next = level == null ? RenderThread.NO_CUT : level;
-    if (next != pose.cutLevel()) {
+    cutRegion(level == null ? null : CutRegion.above(level));
+  }
+
+  /// Leaves out the cells of a region, or shows everything again for null.
+  public void cutRegion(CutRegion region) {
+    if (!Objects.equals(region, pose.cut())) {
       if (mode == ViewMode.SCENE) elementPicker.clearTarget();
       pointer.sceneInputsChanged();
     }
-    pose.cutAbove(next);
-    outlines.cutAbove(next);
+    pose.cutRegion(region);
+    outlines.cutRegion(region);
     framing.groundedExtentChanged(outlines::groundedFramingExtent);
     refreshEmptyState();
     refreshOutOfView();
@@ -2070,9 +2108,45 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     optionListeners.add(listener);
   }
 
-  /// Moves the cut up or down by blocks. With no cut yet it starts from the camera's height.
+  /// Moves the active face of the cut by blocks, up or toward higher coordinates for a positive
+  /// step. With no cut yet it starts a cutaway from the camera's height. A step that would leave no
+  /// cells clears the cut.
   public void stepCut(int blocks) {
-    cutAbove(pose.cutSteppedBy(blocks));
+    cutRegion(pose.cutSteppedBy(blocks));
+  }
+
+  /// Cuts over the selected element's footprint, from its top layer up, so a builder can open one
+  /// structure without cutting its neighbours. Does nothing with no selection to cut to.
+  public void cutToSelection() {
+    var bounds = selection.bounds();
+    if (bounds == null || mode != ViewMode.SCENE) return;
+    cutRegion(
+        CutRegion.over(bounds.minX(), bounds.maxX(), bounds.maxY(), bounds.minZ(), bounds.maxZ()));
+  }
+
+  /// Cuts away the side of the site nearest the camera, from the plane through the point it looks
+  /// at, which gives a section seen from there.
+  public void cutSection() {
+    var eye = pose.framingCamera();
+    var from = eye.eye();
+    double dx = from[0] - eye.x();
+    double dz = from[2] - eye.z();
+    int plane;
+    CutRegion region;
+    if (Math.abs(dx) >= Math.abs(dz)) {
+      plane = (int) Math.floor(eye.x());
+      region =
+          dx >= 0
+              ? CutRegion.section(CutRegion.Face.MIN_X, plane + 1)
+              : CutRegion.section(CutRegion.Face.MAX_X, plane - 1);
+    } else {
+      plane = (int) Math.floor(eye.z());
+      region =
+          dz >= 0
+              ? CutRegion.section(CutRegion.Face.MIN_Z, plane + 1)
+              : CutRegion.section(CutRegion.Face.MAX_Z, plane - 1);
+    }
+    cutRegion(region);
   }
 
   /// Asks for a place to look at and lets the builder correct invalid input in the field.
@@ -2099,7 +2173,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Asks for a block level, with a separate action to remove the cut.
   public void promptCut() {
-    var active = cutLevel();
+    var active = cutRegion();
     var reset = Buttons.secondary(Actions.get("camera.cut-clear").name());
     reset.putClientProperty("studio.actionId", "camera.cut-clear");
     reset.setVisible(active != null);
@@ -2118,8 +2192,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           } catch (NumberFormatException e) {
             return "Enter a whole number of blocks.";
           }
-          if (level == RenderThread.NO_CUT) return "Enter a lower block height.";
-          cutAbove(level);
+          var region = CutRegion.above(level);
+          if (region == null) return "Enter a lower block height.";
+          cutRegion(region);
           return null;
         },
         reset);
@@ -3330,7 +3405,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     Color background = StudioTheme.color("surface-canvas");
     return new RenderThread.Params(
         pose.camera(),
-        pose.cutLevel(),
+        pose.cut(),
         (int) Math.round(getWidth() * scale),
         (int) Math.round(getHeight() * scale),
         (float) scale,
@@ -3532,7 +3607,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           notes.scene(
               guidance,
               pointed,
-              pose.isCut() ? "3D cutaway: Y " + pose.cutLevel() : "",
+              pose.isCut() ? "3D cutaway: " + pose.cut().describe() : "",
               pose.seeThrough()
                   ? "Terrain within " + (int) SEE_THROUGH_RADIUS + " blocks is partly transparent."
                   : "");

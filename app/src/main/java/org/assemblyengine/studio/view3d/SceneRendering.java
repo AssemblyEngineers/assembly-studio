@@ -90,8 +90,8 @@ final class SceneRendering {
       int pixelsWide,
       int pixelsHigh,
       float pixelScale,
-      int cutLevel) {
-    return displayed.answersInput(camera, seeThrough, pixelsWide, pixelsHigh, pixelScale, cutLevel);
+      CutRegion cut) {
+    return displayed.answersInput(camera, seeThrough, pixelsWide, pixelsHigh, pixelScale, cut);
   }
 
   /// Records that graphics failed. The mailbox is sealed with the frame on screen taken off before

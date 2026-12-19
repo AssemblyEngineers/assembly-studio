@@ -10,7 +10,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
@@ -40,6 +39,7 @@ import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.view3d.AnnotationCanvas;
 import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.view3d.CutRegion;
 import org.assemblyengine.studio.view3d.DesignLayer;
 import org.assemblyengine.studio.view3d.Ray;
 import org.assemblyengine.studio.view3d.SceneSource.DesignCells;
@@ -677,14 +677,14 @@ public final class LocalScene implements AutoCloseable {
     // the scene holds is read here, on the event thread, and only the faces are read on the
     // worker.
     return pointerPick(
-        ray, pane.cutLevel(), current.streamer.meshes(), current.design.pickCell(ray));
+        ray, pane.cutRegion(), current.streamer.meshes(), current.design.pickCell(ray));
   }
 
   /// The search for the cell a ray reaches first among `meshes` and the design's cell on it. Every
   /// scene's pointer is answered here, so what is and is not a cell is decided once.
   static View3dPane.PointerPick pointerPick(
       Ray ray,
-      Integer cut,
+      CutRegion cut,
       List<org.assemblyengine.studio.view3d.TileMesh> meshes,
       Optional<DesignLayer.Picked> design) {
     return cancelled -> nearest(ray, WorldCellPick.pick(ray, cut, meshes, cancelled), design);
@@ -1091,7 +1091,7 @@ public final class LocalScene implements AutoCloseable {
           viewBlocks(distance),
           blockPixels(distance),
           walkingEye(),
-          cutLevel());
+          cutRegion());
       return;
     }
     var camera = pane.camera();
@@ -1101,7 +1101,7 @@ public final class LocalScene implements AutoCloseable {
         viewBlocks(camera.distance()),
         blockPixels(camera.distance()),
         walkingEye(),
-        cutLevel());
+        cutRegion());
   }
 
   /// The walking eye's x and z in blocks while the camera walks, and empty while it orbits. World
@@ -1112,10 +1112,9 @@ public final class LocalScene implements AutoCloseable {
     return eye == null ? Optional.empty() : Optional.of(new WalkingEye(eye[0], eye[2]));
   }
 
-  /// The block level of the active 3D cut, or none. A cut makes the world tiles it opens up full.
-  private OptionalInt cutLevel() {
-    var level = pane.cutLevel();
-    return level == null ? OptionalInt.empty() : OptionalInt.of(level);
+  /// The active 3D cut region, or none. A cut makes the world tiles it opens up full.
+  private Optional<CutRegion> cutRegion() {
+    return Optional.ofNullable(pane.cutRegion());
   }
 
   /// How many of the screen's pixels a block is across at the point a camera `distance` blocks off

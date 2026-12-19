@@ -272,7 +272,9 @@ final class GlScene {
       flat in uint vFlags;
       in vec4 vTint;
       uniform sampler2D uAtlas;
-      uniform float uCutY;
+      // The box that is not drawn, from its low corner to its high one, in blocks.
+      uniform vec3 uCutLow;
+      uniform vec3 uCutHigh;
       // The color of each mark, by mark. Mark 0 is not used.
       uniform vec3 uMark[13];
       // Scales a layer quad's opacity, to draw a finding marker faintly where it is hidden.
@@ -296,7 +298,17 @@ final class GlScene {
       const float FLAT_TRANSLUCENT_ALPHA = 0.63;
 
       void main() {
-        if (vWorld.y > uCutY) discard;
+        // A face belongs to the cell behind it, so the walls on the edge of a region go with the
+        // cells inside it and the neighbour's faces on that same edge stay. The underside of the
+        // lowest layer is the one exception: the old cutaway kept it, as a ceiling seen from below.
+        // Quads wind counterclockwise from outside, so the side the fragment is seen from says which
+        // way the face points: toward the eye for a front face and away from it for a back face.
+        vec3 facing = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+        if (!gl_FrontFacing) facing = -facing;
+        vec3 owner = vWorld - 0.01 * facing;
+        bool underside = facing.y < -0.5 && abs(vWorld.y - uCutLow.y) < 0.001;
+        if (all(greaterThanEqual(owner, uCutLow)) && all(lessThan(owner, uCutHigh)) && !underside)
+          discard;
         float see = 1.0;
         if (uSeePass != 0) {
           float d = distance(vWorld, uSee.xyz);
@@ -357,7 +369,11 @@ final class GlScene {
   private final int viewProjection;
   private final int origin;
   private final int atlasSampler;
-  private final int cut;
+  private final int cutLowUniform;
+  private final int cutHighUniform;
+  // The corners of the region left out of the frame being drawn, which the tile skips read.
+  private float[] cutLow = CutRegion.noLowCorner();
+  private float[] cutHigh = CutRegion.noHighCorner();
   private final int markColors;
   private final int ghost;
   private final int seeSphere;
@@ -431,7 +447,8 @@ final class GlScene {
     viewProjection = glGetUniformLocation(program, "uViewProjection");
     origin = glGetUniformLocation(program, "uOrigin");
     atlasSampler = glGetUniformLocation(program, "uAtlas");
-    cut = glGetUniformLocation(program, "uCutY");
+    cutLowUniform = glGetUniformLocation(program, "uCutLow");
+    cutHighUniform = glGetUniformLocation(program, "uCutHigh");
     markColors = glGetUniformLocation(program, "uMark");
     ghost = glGetUniformLocation(program, "uGhost");
     seeSphere = glGetUniformLocation(program, "uSee");
@@ -888,11 +905,11 @@ final class GlScene {
           List.of(marks),
           List.of(marks),
           true)) break;
-    draw(camera.viewProjection(1.6), camera.eye(), 1e9f, white, SeeThrough.OFF, 2f / 800, 2f / 500);
+    draw(camera.viewProjection(1.6), camera.eye(), null, white, SeeThrough.OFF, 2f / 800, 2f / 500);
     draw(
         camera.viewProjection(1.6),
         camera.eye(),
-        1e9f,
+        null,
         white,
         new SeeThrough(14, 3, 6, 10),
         2f / 800,
@@ -928,7 +945,7 @@ final class GlScene {
   /// Draws the visible scene into the bound framebuffer.
   ///
   /// @param matrix the camera's column-major view and projection
-  /// @param cutLevel everything above this height is left out, in blocks
+  /// @param cutRegion the cells left out, or null for none
   /// @param markRgb [#MARKS] RGB triplets, with each channel from 0 to 1
   /// @param see where the world is drawn translucent
   /// @param eye the camera's position in blocks, which orders the translucent quads
@@ -937,7 +954,7 @@ final class GlScene {
   void draw(
       float[] matrix,
       double[] eye,
-      float cutLevel,
+      CutRegion cutRegion,
       float[] markRgb,
       SeeThrough see,
       float pixelX,
@@ -956,7 +973,10 @@ final class GlScene {
     glUseProgram(program);
     glUniformMatrix4fv(viewProjection, false, matrix);
     glUniform1i(atlasSampler, 0);
-    glUniform1f(cut, cutLevel);
+    cutLow = cutRegion == null ? CutRegion.noLowCorner() : cutRegion.lowCorner();
+    cutHigh = cutRegion == null ? CutRegion.noHighCorner() : cutRegion.highCorner();
+    glUniform3f(cutLowUniform, cutLow[0], cutLow[1], cutLow[2]);
+    glUniform3f(cutHighUniform, cutHigh[0], cutHigh[1], cutHigh[2]);
     glUniform3fv(markColors, markRgb);
     glUniform1f(ghost, 1f);
     glUniform1i(annotation, 0);
@@ -964,16 +984,16 @@ final class GlScene {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, atlasTexture);
     glBeginQuery(TIME_ELAPSED, timers[2 * timerSet]);
-    drawWorld(cutLevel, see);
+    drawWorld(see);
 
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(-1f, -1f);
-    drawPass(Pass.DESIGN, cutLevel);
+    drawPass(Pass.DESIGN);
     glDisable(GL_POLYGON_OFFSET_FILL);
     glEndQuery(TIME_ELAPSED);
 
     glBeginQuery(TIME_ELAPSED, timers[2 * timerSet + 1]);
-    drawTranslucent(eye, cutLevel, see);
+    drawTranslucent(eye, see);
     glEndQuery(TIME_ELAPSED);
     timed[timerSet] = true;
 
@@ -983,19 +1003,19 @@ final class GlScene {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(false);
     glDepthFunc(GL_LEQUAL);
-    drawPass(Pass.PLAN, cutLevel);
-    drawPass(Pass.HIGHLIGHT, cutLevel);
+    drawPass(Pass.PLAN);
+    drawPass(Pass.HIGHLIGHT);
 
     glPolygonOffset(-3f, -3f);
     glDepthFunc(GL_GREATER);
     glUniform1f(ghost, HIDDEN_OPACITY);
-    drawPass(Pass.FINDING, cutLevel);
+    drawPass(Pass.FINDING);
     glDepthFunc(GL_LEQUAL);
     glUniform1f(ghost, 1f);
-    drawPass(Pass.FINDING, cutLevel);
+    drawPass(Pass.FINDING);
     if (annotationsThroughTerrain) glDisable(GL_DEPTH_TEST);
     glUniform1i(annotation, 1);
-    drawPass(Pass.ANNOTATION, cutLevel);
+    drawPass(Pass.ANNOTATION);
     glUniform1i(annotation, 0);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
@@ -1007,20 +1027,20 @@ final class GlScene {
   // Draw opaque terrain outside the sphere first so it can still occlude terrain inside. Blend
   // the inside faces in opaque-pass order with depth writes off, so later design cells can show
   // through them. The separate water pass handles the scene's translucent geometry.
-  private void drawWorld(float cutLevel, SeeThrough see) {
+  private void drawWorld(SeeThrough see) {
     if (see.radius() <= 0) {
       glUniform1i(seePass, 0);
-      drawPass(Pass.WORLD, cutLevel);
+      drawPass(Pass.WORLD);
       return;
     }
     glUniform4f(seeSphere, see.x(), see.y(), see.z(), see.radius());
     glUniform1i(seePass, 1);
-    drawPass(Pass.WORLD, cutLevel);
+    drawPass(Pass.WORLD);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(false);
     glUniform1i(seePass, 2);
-    drawPass(Pass.WORLD, cutLevel);
+    drawPass(Pass.WORLD);
     glDepthMask(true);
     glDisable(GL_BLEND);
     glUniform1i(seePass, 0);
@@ -1034,13 +1054,23 @@ final class GlScene {
         && !frustum.sees(tile.bounds());
   }
 
+  // Whether a tile lies wholly inside the region left out, so nothing of it is left to show. The
+  // edges compare strictly, so a face on the region's edge never decides it.
+  private boolean inCut(Bounds bounds) {
+    return bounds.minX() > cutLow[0]
+        && bounds.maxX() < cutHigh[0]
+        && bounds.minY() > cutLow[1]
+        && bounds.maxY() + 1L < cutHigh[1]
+        && bounds.minZ() > cutLow[2]
+        && bounds.maxZ() < cutHigh[2];
+  }
+
   // The opaque quads of the pass's tiles, which are the first of each mesh.
-  private void drawPass(Pass pass, float cutLevel) {
+  private void drawPass(Pass pass) {
     for (GpuTile tile : nearToFar) {
       if (tile.pass() != pass || tile.inArena()) continue;
       Bounds bounds = tile.bounds();
-      // A tile that starts above the cut has nothing left to show.
-      if (bounds.minY() > cutLevel) continue;
+      if (inCut(bounds)) continue;
       if (culled(tile, pass)) continue;
       int quads = tile.quadCount() - tile.translucentQuads();
       if (quads == 0) continue;
@@ -1062,23 +1092,23 @@ final class GlScene {
   // they hide nothing. The design's are pulled toward the camera as its opaque quads are. The depth
   // mask, the blend and the offset are put back as they were found, since the passes after this one
   // set their own and a draw after those must not inherit these.
-  private void drawTranslucent(double[] eye, float cutLevel, SeeThrough see) {
+  private void drawTranslucent(double[] eye, SeeThrough see) {
     // Pass 3 fades what lies inside the sphere and draws what lies outside it whole.
     glUniform1i(seePass, see.radius() > 0 ? 3 : 0);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(false);
-    drawTranslucentPass(Pass.WORLD, eye, cutLevel);
+    drawTranslucentPass(Pass.WORLD, eye);
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(-1f, -1f);
-    drawTranslucentPass(Pass.DESIGN, eye, cutLevel);
+    drawTranslucentPass(Pass.DESIGN, eye);
     glDisable(GL_POLYGON_OFFSET_FILL);
     glDepthMask(true);
     glDisable(GL_BLEND);
     glUniform1i(seePass, 0);
   }
 
-  private void drawTranslucentPass(Pass pass, double[] eye, float cutLevel) {
+  private void drawTranslucentPass(Pass pass, double[] eye) {
     // The skins are far, so their water is drawn first, the farthest block of it first.
     if (pass == Pass.WORLD) stats.translucentQuads += skins.draw(true, frustum, eye);
     var farToNear = new ArrayList<GpuTile>();
@@ -1086,7 +1116,7 @@ final class GlScene {
       if (tile.pass() == pass
           && !tile.inArena()
           && tile.translucent() != null
-          && tile.bounds().minY() <= cutLevel
+          && !inCut(tile.bounds())
           && !culled(tile, pass)) farToNear.add(tile);
     }
     farToNear.sort(Comparator.comparingDouble((GpuTile tile) -> distance(tile, eye)).reversed());

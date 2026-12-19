@@ -409,7 +409,9 @@ public record SiteState(
   ///   unversioned camera
   /// @param mode the view's mode by name, such as `SCENE` or `PLAN`
   /// @param seeThrough whether terrain near the target is drawn translucent
-  /// @param cutHeight the highest block level drawn, or null when nothing is cut
+  /// @param cutHeight the highest block level drawn by the old single-height cutaway, or null. A
+  ///   cut that is only a height is saved this way, so earlier versions read it too.
+  /// @param cutRegion the cut when it is more than a height, or null
   /// @param top the Top layer and its frame
   /// @param side the Side section and its frame
   /// @param selection the current element and address, independent of the source caret
@@ -421,9 +423,22 @@ public record SiteState(
       Integer cutHeight,
       Slice top,
       Slice side,
-      Selection selection) {
+      Selection selection,
+      CutBox cutRegion) {
     /// Design-first, surface-height framing. Earlier automatic poses must not pin a new window.
     public static final int FRAMING_GENERATION = 2;
+
+    public View(
+        Camera camera,
+        Integer framingGeneration,
+        String mode,
+        boolean seeThrough,
+        Integer cutHeight,
+        Slice top,
+        Slice side,
+        Selection selection) {
+      this(camera, framingGeneration, mode, seeThrough, cutHeight, top, side, selection, null);
+    }
 
     public View {
       if (camera == null) framingGeneration = null;
@@ -432,6 +447,17 @@ public record SiteState(
       }
     }
   }
+
+  /// A cut region as saved. A bound that is null is open, and `active` names the face that Raise
+  /// and Lower move.
+  public record CutBox(
+      Integer minX,
+      Integer maxX,
+      Integer minY,
+      Integer maxY,
+      Integer minZ,
+      Integer maxZ,
+      String active) {}
 
   /// A remembered layer or section and the last frame the builder looked through.
   public record Slice(int at, SliceFrame frame) {}

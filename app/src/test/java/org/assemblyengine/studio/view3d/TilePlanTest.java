@@ -265,11 +265,11 @@ class TilePlanTest {
   }
 
   private static TilePlan.Reveal eyeAt(double x, double z) {
-    return new TilePlan.Reveal(Optional.of(new WalkingEye(x, z)), OptionalInt.empty());
+    return new TilePlan.Reveal(Optional.of(new WalkingEye(x, z)), Optional.empty());
   }
 
   private static TilePlan.Reveal cutAt(int level) {
-    return new TilePlan.Reveal(Optional.empty(), OptionalInt.of(level));
+    return new TilePlan.Reveal(Optional.empty(), Optional.of(CutRegion.above(level)));
   }
 
   @Test

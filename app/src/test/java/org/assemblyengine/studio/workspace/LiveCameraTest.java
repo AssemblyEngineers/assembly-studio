@@ -67,6 +67,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.view3d.CutRegion;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
@@ -928,9 +929,9 @@ class LiveCameraTest {
                 + selected.bottom()),
         said);
     SwingUtilities.invokeAndWait(() -> view.run("view.reveal-selection"));
-    assertEquals(selected.top(), edt(pane::cutLevel));
+    assertEquals(CutRegion.above(selected.top()), edt(pane::cutRegion));
     SwingUtilities.invokeAndWait(() -> view.run("view.restore-reveal"));
-    assertEquals(below, edt(pane::cutLevel));
+    assertEquals(CutRegion.above(below), edt(pane::cutRegion));
     assertEquals(before[0], edt(pane::camera));
     SwingUtilities.invokeAndWait(() -> pane.cutAbove(null));
   }

@@ -169,9 +169,7 @@ class View3dFrameDeliveryTest {
     var params = Frame.class.getDeclaredField("params");
     params.setAccessible(true);
     params.set(
-        frame,
-        new RenderThread.Params(
-            pane.camera(), RenderThread.NO_CUT, 420, 280, 1, 0, 0, 0, 0, List.of()));
+        frame, new RenderThread.Params(pane.camera(), null, 420, 280, 1, 0, 0, 0, 0, List.of()));
     var isEmpty = Frame.class.getDeclaredField("empty");
     isEmpty.setAccessible(true);
     isEmpty.setBoolean(frame, empty);

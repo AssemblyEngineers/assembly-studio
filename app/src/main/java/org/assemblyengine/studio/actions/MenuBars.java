@@ -558,7 +558,9 @@ public final class MenuBars {
         "camera.cut-above",
         "camera.cut-raise",
         "camera.cut-lower",
-        "camera.cut-clear");
+        "camera.cut-clear",
+        "camera.cut-selection",
+        "camera.cut-section");
   }
 
   private static int paneOrder(String id) {

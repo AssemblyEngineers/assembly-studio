@@ -42,6 +42,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.view3d.CutRegion;
 import org.assemblyengine.studio.view3d.DesignLayer;
 import org.assemblyengine.studio.view3d.SliceSource;
 import org.assemblyengine.studio.view3d.View3dPane;
@@ -489,7 +490,7 @@ class RealDeclarationPickTest {
     assertEquals(0, meshClaims.get(), "a visible declaration does not need a mesh claim");
     assertSelected(view, "se", 21);
     assertEquals(camera, pane.camera());
-    assertEquals(69, pane.cutLevel());
+    assertEquals(CutRegion.above(69), pane.cutRegion());
   }
 
   private static void verifyPointerPriority(WorkspaceView view, View3dPane pane, Point point) {

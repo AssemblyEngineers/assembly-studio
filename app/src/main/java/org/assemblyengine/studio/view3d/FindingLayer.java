@@ -112,9 +112,8 @@ public final class FindingLayer implements AutoCloseable {
     return Optional.empty();
   }
 
-  /// The marker the ray enters first among cells no higher than `cutLevel`, or empty for none.
-  public Optional<Integer> pick(Ray ray, Integer cutLevel) {
-    int top = cutLevel == null ? Integer.MAX_VALUE : cutLevel;
+  /// The marker the ray enters first outside the cut region, or empty for none.
+  public Optional<Integer> pick(Ray ray, CutRegion cut) {
     double reach = MARGIN / (double) VertexLayout.UNITS;
     double[] low = new double[3];
     double[] high = new double[3];
@@ -124,7 +123,7 @@ public final class FindingLayer implements AutoCloseable {
     for (Marker marker : pickableMarkers()) {
       for (Cell cell : marker.cells()) {
         if (seen++ >= MAX_CELLS) return Optional.ofNullable(found);
-        if (cell.y() > top) continue;
+        if (cut != null && cut.hidesCell(cell.x(), cell.y(), cell.z())) continue;
         low[0] = cell.x() - reach;
         low[1] = cell.y() - reach;
         low[2] = cell.z() - reach;

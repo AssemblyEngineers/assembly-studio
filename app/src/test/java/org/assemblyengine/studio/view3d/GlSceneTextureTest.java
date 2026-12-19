@@ -94,8 +94,15 @@ class GlSceneTextureTest {
     scene.sync(atlas, List.of(mesh), NO_MESHES, NO_MESHES, NO_MESHES, NO_MESHES, NO_MESHES, true);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_CULL_FACE);
+    // The old call passed the height 1 itself, which is the low edge of the region above level 0.
     scene.draw(
-        IDENTITY, new double[3], 1, new float[3 * GlScene.MARKS], GlScene.SeeThrough.OFF, 0, 0);
+        IDENTITY,
+        new double[3],
+        CutRegion.above(0),
+        new float[3 * GlScene.MARKS],
+        GlScene.SeeThrough.OFF,
+        0,
+        0);
     surface.issue(false, System.nanoTime());
     glFinish();
     var ready = surface.newest();

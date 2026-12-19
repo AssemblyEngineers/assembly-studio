@@ -141,9 +141,8 @@ public final class ReviewLayer implements AutoCloseable {
     return Math.max(0, boxes().size() - MAX_RUNS);
   }
 
-  /// The box the ray enters first among cells no higher than `cutLevel`, or empty for none.
-  public Optional<Box> pick(Ray ray, Integer cutLevel) {
-    int top = cutLevel == null ? Integer.MAX_VALUE : cutLevel;
+  /// The box the ray enters first outside the cut region, or empty for none.
+  public Optional<Box> pick(Ray ray, CutRegion cut) {
     double[] low = new double[3];
     double[] high = new double[3];
     double best = Double.POSITIVE_INFINITY;
@@ -151,7 +150,14 @@ public final class ReviewLayer implements AutoCloseable {
     int seen = 0;
     for (Box box : pickableBoxes()) {
       if (seen++ >= MAX_RUNS) break;
-      if (box.y() > top) continue;
+      if (cut != null
+          && cut.hidesBox(
+              box.x(),
+              box.y(),
+              box.z(),
+              box.x() + box.length() - 1L,
+              box.y(),
+              box.z() + box.depth() - 1L)) continue;
       low[0] = box.x();
       low[1] = box.y();
       low[2] = box.z();

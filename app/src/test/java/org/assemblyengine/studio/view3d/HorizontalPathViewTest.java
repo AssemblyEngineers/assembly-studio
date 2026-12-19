@@ -101,10 +101,10 @@ class HorizontalPathViewTest {
         closed.identity(), layer.pickSlice(122, 99, side, Plane.SECTION, 7, canvas, id -> true));
     assertNull(layer.pickSlice(122, 92, side, Plane.SECTION, 7, canvas, id -> true));
     assertEquals(closed.identity(), pickScene(layer));
-    layer.cutAbove(-62);
+    layer.cutRegion(CutRegion.above(-62));
     assertNull(pickScene(layer));
     assertTopClosure(layer, closed);
-    layer.cutAbove(-61);
+    layer.cutRegion(CutRegion.above(-61));
     assertEquals(closed.identity(), pickScene(layer));
     layer.toggle();
     assertNull(pickScene(layer));
@@ -293,10 +293,10 @@ class HorizontalPathViewTest {
       pane.zoomFit();
       assertTrue(Math.abs(pane.camera().y() + 60) <= 1);
       pane.cutAbove(-62);
-      assertTrue(pane.selectionShown().hiddenByCut(pane.cutLevel()));
-      assertEquals(-61, pane.selectionShown().revealCut());
+      assertTrue(pane.selectionShown().hiddenByCut(pane.cutRegion()));
+      assertEquals(CutRegion.above(-61), pane.selectionShown().revealedFrom(pane.cutRegion()));
       pane.cutAbove(-61);
-      assertFalse(pane.selectionShown().hiddenByCut(pane.cutLevel()));
+      assertFalse(pane.selectionShown().hiddenByCut(pane.cutRegion()));
     }
 
     void assertTopAndSideNavigation() {

@@ -111,7 +111,7 @@ class FindingLayerTest {
       layer.show(List.of(marker(1, "error", cell(0, 2, 0)), marker(2, "error", cell(0, 8, 0))));
       built(layer, 12);
 
-      assertEquals(Optional.of(1), layer.pick(down(0.5, 0.5), 5));
+      assertEquals(Optional.of(1), layer.pick(down(0.5, 0.5), CutRegion.above(5)));
     }
   }
 

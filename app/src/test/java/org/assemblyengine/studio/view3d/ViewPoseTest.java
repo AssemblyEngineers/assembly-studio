@@ -13,12 +13,12 @@ class ViewPoseTest {
   void aCutStartsFromTheCameraHeightAndReportsChanges() {
     var pose = new ViewPose(HOME);
     assertFalse(pose.isCut());
-    assertEquals(72, pose.cutSteppedBy(2));
-    assertTrue(pose.cutAbove(72));
-    assertFalse(pose.cutAbove(72));
+    assertEquals(CutRegion.above(72), pose.cutSteppedBy(2));
+    assertTrue(pose.cutRegion(CutRegion.above(72)));
+    assertFalse(pose.cutRegion(CutRegion.above(72)));
     assertEquals("72", pose.lastCutHeight());
-    assertEquals(70, pose.cutSteppedBy(-2));
-    assertTrue(pose.cutAbove(RenderThread.NO_CUT));
+    assertEquals(CutRegion.above(70), pose.cutSteppedBy(-2));
+    assertTrue(pose.cutRegion(null));
     assertEquals("72", pose.lastCutHeight(), "the prompt offers the last height again");
   }
 

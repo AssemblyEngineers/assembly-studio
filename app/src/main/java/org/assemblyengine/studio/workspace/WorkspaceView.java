@@ -1439,7 +1439,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private View3dPane.PointerPick recordedPointer(Ray ray, DemoSlices cells) {
     var world = layers.meshes();
     var design = layers.designMeshes();
-    var cut = view3d.cutLevel();
+    var cut = view3d.cutRegion();
     return cancelled -> {
       var ground = WorldCellPick.pick(ray, cut, world, cancelled);
       var building = WorldCellPick.pick(ray, cut, design, cancelled);

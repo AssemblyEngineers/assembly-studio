@@ -4,8 +4,10 @@ import org.assemblyengine.studio.view3d.View3dPane.Shown;
 
 /// The 3D settings that hide the selected representation. A horizontal path is an outline, so the
 /// visibility of the design cells cannot obstruct it.
-public record SelectionObstruction(Shown selection, Integer cut, boolean designHidden) {
-  static SelectionObstruction at(Shown selection, Integer cut, boolean designHidden) {
+///
+/// @param cut the cut region that leaves the selection out, or null when the cut does not hide it
+public record SelectionObstruction(Shown selection, CutRegion cut, boolean designHidden) {
+  static SelectionObstruction at(Shown selection, CutRegion cut, boolean designHidden) {
     return hidden(
         selection,
         selection.hiddenByCut(cut) ? cut : null,
@@ -18,7 +20,7 @@ public record SelectionObstruction(Shown selection, Integer cut, boolean designH
         selection, original.cut() == null ? null : cut, original.designHidden() && designHidden);
   }
 
-  private static SelectionObstruction hidden(Shown selection, Integer cut, boolean designHidden) {
+  private static SelectionObstruction hidden(Shown selection, CutRegion cut, boolean designHidden) {
     return cut == null && !designHidden
         ? null
         : new SelectionObstruction(selection, cut, designHidden);
@@ -26,24 +28,37 @@ public record SelectionObstruction(Shown selection, Integer cut, boolean designH
 
   public String revealLabel() {
     if (cut == null) return "Show design layer";
-    return designHidden ? "Show design and raise cutaway" : "Reveal above cutaway";
+    boolean above = cut.aboveLevel().isPresent();
+    if (designHidden)
+      return above ? "Show design and raise cutaway" : "Show design and move cutaway";
+    return above ? "Reveal above cutaway" : "Move cutaway off selection";
   }
 
   public String message() {
     if (cut == null)
       return "The design layer is hidden, including the cells for " + selection.name() + ".";
+    var level = cut.aboveLevel();
+    // The old cutaway keeps its wording, since it is the same cutaway as before.
+    if (level.isEmpty()) return regionMessage();
     if (designHidden)
       return "The design layer is hidden and the 3D cutaway at Y "
-          + cut
+          + level.getAsInt()
           + " is below "
           + selection.name()
           + ".";
     return "The 3D cutaway at Y "
-        + cut
+        + level.getAsInt()
         + " hides "
         + selection.name()
         + (selection.horizontalPath() ? " at Y " : ", which starts at Y ")
         + selection.bottom()
         + ".";
+  }
+
+  private String regionMessage() {
+    var where = "the 3D cutaway (" + cut.describe() + ")";
+    if (designHidden)
+      return "The design layer is hidden and " + where + " covers " + selection.name() + ".";
+    return "The 3D cutaway (" + cut.describe() + ") hides " + selection.name() + ".";
   }
 }

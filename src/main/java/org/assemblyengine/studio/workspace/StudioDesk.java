@@ -700,9 +700,12 @@ public final class StudioDesk extends StudioPanel
 
   private void updateCut() {
     var scene = owner.view3dPane();
-    var level = scene.cutLevel();
-    warning.setVisible(level != null && scene.mode() == ViewMode.SCENE);
-    if (level != null) cut.setText("Hidden above Y " + level);
+    var region = scene.cutRegion();
+    warning.setVisible(region != null && scene.mode() == ViewMode.SCENE);
+    if (region == null) return;
+    var level = region.aboveLevel();
+    cut.setText(
+        level.isPresent() ? "Hidden above Y " + level.getAsInt() : "Cutaway: " + region.describe());
   }
 
   private boolean refreshQueued;

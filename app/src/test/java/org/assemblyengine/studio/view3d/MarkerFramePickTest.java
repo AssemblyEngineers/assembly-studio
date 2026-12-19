@@ -44,7 +44,7 @@ class MarkerFramePickTest {
       SwingUtilities.invokeAndWait(() -> {
         assertFalse(view.hasFrame());
         view.onPickClaim(
-            ray -> scene.findings().pick(ray, view.cutLevel()).map(picked::add).orElse(false));
+            ray -> scene.findings().pick(ray, view.cutRegion()).map(picked::add).orElse(false));
         view.onAnnotationLocationClick(annotating::get, annotationRays::add);
         annotating.set(true);
         clickCenter(view);
@@ -262,7 +262,7 @@ class MarkerFramePickTest {
       view.onPickClaim(
           ray ->
               review
-                  .pick(ray, view.cutLevel())
+                  .pick(ray, view.cutRegion())
                   .map(box -> events.add("review at " + box.x()))
                   .orElse(false),
           review::isBuilding);

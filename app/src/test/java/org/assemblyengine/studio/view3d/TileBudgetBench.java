@@ -385,7 +385,7 @@ class TileBudgetBench {
 
   private static RenderThread.Params params(Camera camera) {
     return new RenderThread.Params(
-        camera, RenderThread.NO_CUT, WIDTH, HEIGHT, 1f, 0.1f, 0.1f, 0.12f, 0f, List.of());
+        camera, null, WIDTH, HEIGHT, 1f, 0.1f, 0.1f, 0.12f, 0f, List.of());
   }
 
   /// The camera's script. Distances are from the camera to what it looks at, in blocks, and the

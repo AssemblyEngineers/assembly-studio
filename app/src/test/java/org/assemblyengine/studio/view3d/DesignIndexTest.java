@@ -42,7 +42,7 @@ class DesignIndexTest {
     var index = new DesignIndex();
     index.add(file(owned("floor", 2, 1, 3, 5), owned("roof", 4, 5, 3, 1)));
 
-    var hit = index.pick(down(5.5, 20, 3.5), Integer.MAX_VALUE).orElseThrow();
+    var hit = index.pick(down(5.5, 20, 3.5), null).orElseThrow();
     assertEquals("floor", hit.run().owner());
     assertEquals(5, hit.x());
     assertEquals(1, hit.y());
@@ -50,7 +50,7 @@ class DesignIndexTest {
     assertEquals(20 - 2, hit.distance(), 1e-9, "the top of a cell at row 1 is 2 blocks up");
 
     // The roof is nearer to a ray that comes down over it, and hides what is under it.
-    var over = index.pick(down(4.5, 20, 3.5), Integer.MAX_VALUE).orElseThrow();
+    var over = index.pick(down(4.5, 20, 3.5), null).orElseThrow();
     assertEquals("roof", over.run().owner());
     assertEquals(4, over.x());
   }
@@ -59,10 +59,13 @@ class DesignIndexTest {
   void aRayThatMissesEveryCellFindsNothing() {
     var index = new DesignIndex();
     index.add(file(owned("floor", 2, 1, 3, 5)));
-    assertTrue(index.pick(down(9.5, 20, 3.5), Integer.MAX_VALUE).isEmpty(), "beside the run");
-    assertTrue(index.pick(down(3.5, 20, 10.5), Integer.MAX_VALUE).isEmpty(), "beside it on z");
+    assertTrue(index.pick(down(9.5, 20, 3.5), null).isEmpty(), "beside the run");
+    assertTrue(index.pick(down(3.5, 20, 10.5), null).isEmpty(), "beside it on z");
     assertTrue(
-        index.pick(new Ray(new double[] {3.5, 10, 3.5}, new double[] {0, 1, 0}), 100).isEmpty(),
+        index
+            .pick(
+                new Ray(new double[] {3.5, 10, 3.5}, new double[] {0, 1, 0}), CutRegion.above(100))
+            .isEmpty(),
         "a cell behind the ray is not hit");
   }
 
@@ -72,18 +75,18 @@ class DesignIndexTest {
     index.add(file(owned("wall", 10, 0, 0, 20)));
     // From the west and a little above, along +x and down: it enters the run's west end.
     var ray = new Ray(new double[] {0, 3, 0.5}, new double[] {1, -0.2, 0});
-    var hit = index.pick(ray, Integer.MAX_VALUE).orElseThrow();
+    var hit = index.pick(ray, null).orElseThrow();
     assertEquals(10, hit.x(), "the first cell of the run");
 
     var fromEast = new Ray(new double[] {40, 3, 0.5}, new double[] {-1, -0.2, 0});
-    assertEquals(29, index.pick(fromEast, Integer.MAX_VALUE).orElseThrow().x());
+    assertEquals(29, index.pick(fromEast, null).orElseThrow().x());
   }
 
   @Test
   void aConflictCellNamesItsContendersAndTheFirstIsTheOneSelected() {
     var index = new DesignIndex();
     index.add(file(conflict(8, 2, 8, 2, "floor", "wall", "yard")));
-    var hit = index.pick(down(9.5, 10, 8.5), Integer.MAX_VALUE).orElseThrow();
+    var hit = index.pick(down(9.5, 10, 8.5), null).orElseThrow();
     assertEquals(Role.CONFLICT, hit.run().role());
     assertEquals(List.of("floor", "wall", "yard"), hit.run().elements());
     assertEquals("floor", hit.run().owner());
@@ -94,7 +97,7 @@ class DesignIndexTest {
   void aCellHeldOutIsStillPickedAndTheOwnerIsNamed() {
     var index = new DesignIndex();
     index.add(file(held("annex", 20, 0, 20, 3)));
-    var hit = index.pick(down(21.5, 10, 20.5), Integer.MAX_VALUE).orElseThrow();
+    var hit = index.pick(down(21.5, 10, 20.5), null).orElseThrow();
     assertEquals("annex", hit.run().owner());
     assertTrue(hit.run().held());
     assertEquals(3, hit.run().mark());
@@ -104,17 +107,20 @@ class DesignIndexTest {
   void aCutHidesTheCellsAboveItFromPicking() {
     var index = new DesignIndex();
     index.add(file(owned("floor", 2, 1, 3, 5), owned("roof", 2, 5, 3, 5)));
-    assertEquals("roof", index.pick(down(3.5, 20, 3.5), 5).orElseThrow().run().owner());
-    assertEquals("floor", index.pick(down(3.5, 20, 3.5), 4).orElseThrow().run().owner());
-    assertTrue(index.pick(down(3.5, 20, 3.5), 0).isEmpty());
+    assertEquals(
+        "roof", index.pick(down(3.5, 20, 3.5), CutRegion.above(5)).orElseThrow().run().owner());
+    assertEquals(
+        "floor", index.pick(down(3.5, 20, 3.5), CutRegion.above(4)).orElseThrow().run().owner());
+    assertTrue(index.pick(down(3.5, 20, 3.5), CutRegion.above(0)).isEmpty());
   }
 
   @Test
   void aRunAcrossTheEdgeOfATileIsCutThereAndStillPicksOnBothSides() {
     var index = new DesignIndex();
     index.add(file(owned("road", 60, 0, 5, 10)));
-    assertEquals(63, index.pick(down(63.5, 5, 5.5), 10).orElseThrow().x());
-    assertEquals(64, index.pick(down(64.5, 5, 5.5), 10).orElseThrow().x());
+    var cut = CutRegion.above(10);
+    assertEquals(63, index.pick(down(63.5, 5, 5.5), cut).orElseThrow().x());
+    assertEquals(64, index.pick(down(64.5, 5, 5.5), cut).orElseThrow().x());
     assertEquals(2, index.runsOf("road").size(), "one piece in each tile");
   }
 

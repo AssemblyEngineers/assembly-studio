@@ -196,6 +196,8 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
     commands.bind("camera.cut-above", moving(view::promptCut));
     commands.bind("camera.cut-raise", moving(() -> view.stepCut(1)));
     commands.bind("camera.cut-lower", moving(() -> view.stepCut(-1)));
-    commands.bind("camera.cut-clear", moving(() -> view.cutAbove(null)));
+    commands.bind("camera.cut-clear", moving(() -> view.cutRegion(null)));
+    commands.bind("camera.cut-selection", moving(view::cutToSelection));
+    commands.bind("camera.cut-section", moving(view::cutSection));
   }
 }

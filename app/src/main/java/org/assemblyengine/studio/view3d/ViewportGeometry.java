@@ -98,7 +98,7 @@ final class ViewportGeometry {
         (int) Math.round(width * scale),
         (int) Math.round(height * scale),
         (float) scale,
-        pose.cutLevel());
+        pose.cut());
   }
 
   /// Whether the frame `rendering` shows was drawn with the camera, size, scale and options that
@@ -113,6 +113,6 @@ final class ViewportGeometry {
             (int) Math.round(width() * scale),
             (int) Math.round(height() * scale),
             (float) scale,
-            pose.cutLevel());
+            pose.cut());
   }
 }

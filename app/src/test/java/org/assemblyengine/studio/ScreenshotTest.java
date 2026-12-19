@@ -944,6 +944,45 @@ class ScreenshotTest {
         });
   }
 
+  /// The yard seen from the south-east with nothing cut, to compare with the cut one below.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void sceneWithoutCut(Theme theme) throws Exception {
+    shoot(
+        "scene-cut-none",
+        theme,
+        screens -> screens.workspaceView(DEMO_SITE),
+        1,
+        screen -> {
+          var view = (WorkspaceView) screen;
+          view.reveal("old_shed");
+          lookAtYard((View3dPane) named(screen, "view3d"));
+        });
+  }
+
+  /// The 3D view with the shed opened by Cut to selection while the fence beside it stays whole.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void sceneCutRegion(Theme theme) throws Exception {
+    shoot(
+        "scene-cut-region",
+        theme,
+        screens -> screens.workspaceView(DEMO_SITE),
+        1,
+        screen -> {
+          var view = (WorkspaceView) screen;
+          view.reveal("old_shed");
+          var pane = (View3dPane) named(screen, "view3d");
+          view.run("camera.cut-selection");
+          lookAtYard(pane);
+          assertNotNull(pane.cutRegion(), "Cut to selection made a region");
+        });
+  }
+
+  private static void lookAtYard(View3dPane pane) {
+    pane.moveTo(new org.assemblyengine.studio.view3d.Camera(122, 65, -34, 2.6, 0.7, 22));
+  }
+
   /// The Run pane with the demo's recorded fetch below a fetch that is still running.
   @ParameterizedTest
   @EnumSource(Theme.class)

@@ -274,6 +274,18 @@ public final class Actions {
     addKeyedLocal("camera.cut-raise", "Raise 3D cutaway", "alt PAGE_UP", "alt PAGE_UP");
     addKeyedLocal("camera.cut-lower", "Lower 3D cutaway", "alt PAGE_DOWN", "alt PAGE_DOWN");
     addKeyedLocal("camera.cut-clear", "Clear 3D cutaway", "alt END", "alt END");
+    addKeyedLocal(
+        "camera.cut-selection",
+        "Cut 3D cutaway to selection",
+        "alt meta U",
+        "ctrl alt U",
+        "cutaway region open section selection footprint");
+    addKeyedLocal(
+        "camera.cut-section",
+        "Cut 3D cutaway from this side",
+        "alt meta B",
+        "ctrl alt B",
+        "cutaway region section side wall slice");
     // Reads and writes only Studio's own per-site setting, so it has no `ae` command and no key of
     // its own; the command palette reaches it from the keyboard.
     addLocal("scene.choose-assets", "Choose asset archive…");
@@ -487,8 +499,8 @@ public final class Actions {
     addKeyedLocal("agent.new-conversation", "New agent conversation", "alt meta N", "ctrl alt N");
     // Moving between messages only moves focus. Reject has a chord because it keeps files as they
     // are. Allow has none, so nothing the agent may do to the files is one stroke away.
-    addKeyedLocal("agent.previous-message", "Previous message", "alt meta UP", "alt shift PAGE_UP");
-    addKeyedLocal("agent.next-message", "Next message", "alt meta DOWN", "alt shift PAGE_DOWN");
+    addKeyedLocal("agent.previous-message", "Previous message", "alt meta UP", "alt shift HOME");
+    addKeyedLocal("agent.next-message", "Next message", "alt meta DOWN", "alt shift END");
     // Choosing a model, thinking level or mode only changes how the agent answers the next
     // message. It changes no file and no world, so each may have a chord.
     addKeyedLocal("agent.choose-model", "Choose agent model…", "alt meta P", "ctrl alt P");

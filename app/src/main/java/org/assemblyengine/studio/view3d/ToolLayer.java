@@ -938,7 +938,7 @@ public final class ToolLayer {
   private Point levelCell(int x, int y, boolean slice) {
     if (slice) return pane.sliceView().levelCell(x, y, this::solidColumn);
     var ray = pane.rayAt(x, y);
-    var cell = pane.slicePane().pickLevel(ray, pane.cutLevel());
+    var cell = pane.slicePane().pickLevel(ray, pane.cutRegion());
     var ground = ground(ray);
     if (cell == null) return topSolid(ground);
     if (ground == null) return cell.cell();
@@ -990,7 +990,7 @@ public final class ToolLayer {
     if (draftColumn != null) return null;
     return ground(
         pane.rayAt(x, y),
-        pane.cutLevel(),
+        pane.cutRegion(),
         terrain.get().stream().filter(mesh -> mesh.detail() == TilePlan.WHOLE).toList());
   }
 
@@ -1006,10 +1006,10 @@ public final class ToolLayer {
   // Snap the first click to the nearest visible upward terrain face. Use only resident world
   // meshes and reject entire tiles before reading vertices; never fetch terrain on pointer move.
   private Point ground(Ray ray) {
-    return ground(ray, pane.cutLevel(), terrain.get());
+    return ground(ray, pane.cutRegion(), terrain.get());
   }
 
-  static Point ground(Ray ray, Integer cut, List<TileMesh> meshes) {
+  static Point ground(Ray ray, CutRegion cut, List<TileMesh> meshes) {
     return GroundFaces.pick(ray, cut, meshes);
   }
 

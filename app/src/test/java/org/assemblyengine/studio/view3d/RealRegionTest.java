@@ -222,7 +222,7 @@ class RealRegionTest {
 
   private static RenderThread.Params params(Camera camera) {
     return new RenderThread.Params(
-        camera, RenderThread.NO_CUT, 1280, PANE_HEIGHT, 1f, 0.1f, 0.1f, 0.12f, 0f, List.of());
+        camera, null, 1280, PANE_HEIGHT, 1f, 0.1f, 0.1f, 0.12f, 0f, List.of());
   }
 
   /// What one stretch of looking at the region came to.

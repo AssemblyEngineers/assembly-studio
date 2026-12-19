@@ -497,7 +497,7 @@ class ToolLayerTest {
     assertEquals(new Point(4, 5, 4), ToolLayer.ground(down, null, List.of(ground)));
     assertNull(ToolLayer.ground(down, null, List.of(floor)), "a ray that meets only the floor");
     // With the ground cut away, the floor under it is still not what the ray lands on.
-    assertNull(ToolLayer.ground(down, 3, List.of(ground, floor)));
+    assertNull(ToolLayer.ground(down, CutRegion.above(3), List.of(ground, floor)));
   }
 
   /// A tile at the origin whose geometry is at `level`, with one face that looks up, eight blocks

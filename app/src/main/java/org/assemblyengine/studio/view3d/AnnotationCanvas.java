@@ -661,14 +661,14 @@ public final class AnnotationCanvas implements AutoCloseable {
     }
     var design = pane.canPickSceneCells() ? host.pickDesignCell(ray) : Optional.<DesignPick>empty();
     var terrain = pane.visibleWorldMeshes();
-    var groundPoint = GroundFaces.pick(ray, pane.cutLevel(), terrain);
+    var groundPoint = GroundFaces.pick(ray, pane.cutRegion(), terrain);
     Annotation.Position ground =
         groundPoint == null
             ? null
             : new Annotation.Position(
                 clampInt(groundPoint.x()), clampInt(groundPoint.y()), clampInt(groundPoint.z()));
     if (ground == null && allowFullWorld && !terrain.isEmpty()) {
-      var worldHit = WorldCellPick.pick(ray, pane.cutLevel(), terrain);
+      var worldHit = WorldCellPick.pick(ray, pane.cutRegion(), terrain);
       if (worldHit != null && worldHit.cell() != null) {
         var c = worldHit.cell();
         ground = new Annotation.Position(clampInt(c.x()), clampInt(c.y()), clampInt(c.z()));

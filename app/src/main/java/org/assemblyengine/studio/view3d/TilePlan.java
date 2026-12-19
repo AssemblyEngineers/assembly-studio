@@ -110,9 +110,9 @@ final class TilePlan {
   }
 
   /// What the view asks to see inside: where the walking eye is, if one is walking, and the block
-  /// level of the cut, if one is active.
-  record Reveal(Optional<WalkingEye> eye, OptionalInt cutLevel) {
-    static final Reveal NONE = new Reveal(Optional.empty(), OptionalInt.empty());
+  /// region of the cut, if one is active.
+  record Reveal(Optional<WalkingEye> eye, Optional<CutRegion> cut) {
+    static final Reveal NONE = new Reveal(Optional.empty(), Optional.empty());
   }
 
   /// Whether a detail is drawn where a tile is near the camera, as a shell or a full tile, and so
@@ -128,18 +128,22 @@ final class TilePlan {
   /// Whether a world tile is built with every quad, for a [Reveal] and the highest block of the
   /// tile's geometry (empty while no mesh of it has been made).
   ///
-  /// The eye makes a tile full when it is within [#EYE_REACH] of the tile. A cut makes a tile full
-  /// when something of the tile stands above the cut, since the shell has dropped the interior
-  /// below that top. A tile whose top is not known yet is full, so a tile under a cut loads once in
-  /// the form it needs. If its top then proves to be at or below the cut, the shell is wanted
-  /// instead and the full mesh stands in until the shell arrives, so that tile is made twice. With
-  /// neither, a tile is never full, so a view with no cut and no walking eye costs what it did
-  /// before.
+  /// The eye makes a tile full when it is within [#EYE_REACH] of the tile. A cut region makes a
+  /// tile full when the region covers some of its columns and something of the tile stands at or
+  /// above the region's low edge, since the shell has dropped the interior below that top. A tile
+  /// whose top is not known yet is full, so a tile under a cut loads once in the form it needs. If
+  /// its top then proves to be at or below the cut, the shell is wanted instead and the full mesh
+  /// stands in until the shell arrives, so that tile is made twice. With neither, a tile is never
+  /// full, so a view with no cut and no walking eye costs what it did before.
   static boolean full(long tx, long tz, Reveal reveal, OptionalInt top) {
     var eye = reveal.eye();
     if (eye.isPresent() && distance(eye.get().x(), eye.get().z(), tx, tz) <= EYE_REACH) return true;
-    return reveal.cutLevel().isPresent()
-        && top.orElse(Integer.MAX_VALUE) > reveal.cutLevel().getAsInt();
+    if (reveal.cut().isEmpty()) return false;
+    var cut = reveal.cut().get();
+    long x0 = TILE_BLOCKS * tx;
+    long z0 = TILE_BLOCKS * tz;
+    return cut.overlapsColumns(x0, z0, x0 + TILE_BLOCKS - 1, z0 + TILE_BLOCKS - 1)
+        && top.orElse(Integer.MAX_VALUE) >= cut.minY();
   }
 
   /// A block narrower than this many pixels of the picture, at the point the camera looks at, is

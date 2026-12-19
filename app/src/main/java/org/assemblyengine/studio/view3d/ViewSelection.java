@@ -16,7 +16,12 @@ import org.assemblyengine.studio.view3d.SliceSource.Extent;
 /// response to its existing commands and keeps ownership of every camera move.
 final class ViewSelection {
   record Situation(
-      ViewMode mode, boolean closed, boolean comparing, boolean editing, boolean plan, int cut) {
+      ViewMode mode,
+      boolean closed,
+      boolean comparing,
+      boolean editing,
+      boolean plan,
+      CutRegion cut) {
     private boolean selectionSuppressed() {
       return closed || comparing || editing || plan;
     }
@@ -263,17 +268,20 @@ final class ViewSelection {
         name == null ? "the selection" : name,
         bounds.minY(),
         bounds.maxY(),
-        outlines.selection().horizontal());
+        outlines.selection().horizontal(),
+        bounds.minX(),
+        bounds.maxX(),
+        bounds.minZ(),
+        bounds.maxZ());
   }
 
   SelectionObstruction obstruction(Situation situation) {
     if (situation.selectionSuppressed() || framingUnavailable(situation) != null) return null;
     var selection = shown(situation.mode(), situation.comparing());
     if (selection == null || name() == null) return null;
-    Integer cut = situation.cut() == RenderThread.NO_CUT ? null : situation.cut();
     // Ordinary outlines are drawn over the cutaway. Their lowered cells, if any, are cut.
     if (elementBounds == null && !selection.horizontalPath()) return null;
-    return SelectionObstruction.at(selection, cut, !designLayerShown);
+    return SelectionObstruction.at(selection, situation.cut(), !designLayerShown);
   }
 
   /// Why a selected element has no place to show, or null when it has one or nothing is selected.

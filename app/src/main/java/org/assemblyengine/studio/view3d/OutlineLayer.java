@@ -62,7 +62,7 @@ final class OutlineLayer {
   private Span siteBounds;
   private GroundPaths groundPaths;
   private final Map<Shape, OutlinePath> paths = new IdentityHashMap<>();
-  private int cut = RenderThread.NO_CUT;
+  private CutRegion cut;
 
   void siteBounds(Span bounds) {
     siteBounds = bounds;
@@ -199,9 +199,9 @@ final class OutlineLayer {
     clearWireHover();
   }
 
-  void cutAbove(int level) {
-    if (cut == level) return;
-    cut = level;
+  void cutRegion(CutRegion region) {
+    if (Objects.equals(cut, region)) return;
+    cut = region;
     clearHits();
     clearWireHover();
   }
@@ -1154,7 +1154,7 @@ final class OutlineLayer {
 
     abstract void footprint(Span span, double height, boolean level, Span siteBounds);
 
-    abstract void path(OutlinePath path, int cut);
+    abstract void path(OutlinePath path, CutRegion cut);
 
     abstract double interior(Span box, Shape shape, Ray ray);
 
@@ -1305,7 +1305,7 @@ final class OutlineLayer {
     }
 
     @Override
-    void path(OutlinePath path, int cut) {
+    void path(OutlinePath path, CutRegion cut) {
       path.scene(cut, this);
     }
 
@@ -1451,7 +1451,7 @@ final class OutlineLayer {
     }
 
     @Override
-    void path(OutlinePath path, int cut) {
+    void path(OutlinePath path, CutRegion cut) {
       path.slice(plane, at, this);
     }
 

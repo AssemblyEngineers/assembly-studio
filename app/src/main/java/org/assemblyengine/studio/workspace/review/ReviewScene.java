@@ -275,7 +275,7 @@ public final class ReviewScene {
   /// below.
   private boolean claim(Ray ray) {
     if (closed) return false;
-    var hit = layer.pick(ray, pane.cutLevel());
+    var hit = layer.pick(ray, pane.cutRegion());
     if (hit.isEmpty()) return false;
     var box = hit.get();
     ChangeTree.Target target = new ChangeTree.Target.OfElement(box.element());

@@ -644,8 +644,8 @@ final class SlicePane extends StudioPanel {
     if (nearest != null && nearest != currentCut()) showCut(nearest);
   }
 
-  DesignLayer.Surface pickLevel(Ray ray, Integer cutLevel) {
-    return source instanceof DesignLayer design ? design.pickLevel(ray, cutLevel) : null;
+  DesignLayer.Surface pickLevel(Ray ray, CutRegion cut) {
+    return source instanceof DesignLayer design ? design.pickLevel(ray, cut) : null;
   }
 
   void showNearestLayer() {

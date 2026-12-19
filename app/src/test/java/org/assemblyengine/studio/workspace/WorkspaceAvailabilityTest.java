@@ -174,7 +174,7 @@ class WorkspaceAvailabilityTest {
           camera.orbit-left camera.orbit-right camera.orbit-up camera.orbit-down camera.pan-left camera.pan-right camera.pan-up camera.pan-down
           camera.zoom-in camera.zoom-out camera.fly-forward camera.fly-back camera.fly-left camera.fly-right camera.fly-up camera.fly-down
           camera.toggle-walk camera.walk-from-here
-          camera.go-to camera.reset camera.cut-above camera.cut-raise camera.cut-lower camera.cut-clear
+          camera.go-to camera.reset camera.cut-above camera.cut-raise camera.cut-lower camera.cut-clear camera.cut-selection camera.cut-section
           scene.retry-preview scene.choose-assets scene.clear-assets scene.toggle-outlines scene.toggle-plan scene.toggle-findings scene.show-finding
           slice.toggle-world slice.toggle-write slice.toggle-clear slice.toggle-adopt slice.toggle-held slice.toggle-conflict slice.toggle-below slice.reset-filters
           view.annotations scene.toggle-annotations annotations.toggle-through-terrain annotations.add-at annotations.add-by-click annotations.add-box annotations.refresh
@@ -267,7 +267,7 @@ class WorkspaceAvailabilityTest {
           camera.orbit-left camera.orbit-right camera.orbit-up camera.orbit-down camera.pan-left camera.pan-right camera.pan-up camera.pan-down
           camera.zoom-in camera.zoom-out camera.fly-forward camera.fly-back camera.fly-left camera.fly-right camera.fly-up camera.fly-down
           camera.toggle-walk camera.walk-from-here camera.walk-inside-selection
-          camera.go-to camera.reset camera.cut-above camera.cut-raise camera.cut-lower camera.cut-clear
+          camera.go-to camera.reset camera.cut-above camera.cut-raise camera.cut-lower camera.cut-clear camera.cut-selection camera.cut-section
           scene.toggle-outlines scene.toggle-plan scene.toggle-findings scene.show-finding
           slice.toggle-world slice.toggle-write slice.toggle-clear slice.toggle-adopt slice.toggle-held slice.toggle-conflict slice.toggle-below slice.reset-filters
           tools.scratch

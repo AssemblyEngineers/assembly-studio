@@ -190,7 +190,7 @@ class HorizontalPathAnnotationsTest {
     SwingUtilities.invokeAndWait(() -> {
       fixture.panel.designPicker(ray ->
           Optional.ofNullable(
-                  WorldCellPick.pick(ray, fixture.scene.cutLevel(), fixture.world.designMeshes()))
+                  WorldCellPick.pick(ray, fixture.scene.cutRegion(), fixture.world.designMeshes()))
               .map(WorldCellPick.Hit::cell)
               .map(cell ->
                   new AnnotationCanvas.DesignPick(

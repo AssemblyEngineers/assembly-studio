@@ -72,13 +72,10 @@ final class OutlinePath {
         OutlineBounds.clamp(max.z()));
   }
 
-  boolean visibleAtCut(int cut) {
-    return scene != null && (!horizontal || !hiddenByCut(ground.getAsLong(), cut));
-  }
-
-  static boolean hiddenByCut(long face, int cut) {
-    // The cut names the last solid cell retained. Its upper face still belongs to the view.
-    return cut != RenderThread.NO_CUT && face > (long) cut + 1;
+  boolean visibleAtCut(CutRegion cut) {
+    if (scene == null) return false;
+    if (!horizontal || cut == null) return true;
+    return !cut.hidesFace(ground.getAsLong(), min.x(), min.z(), max.x(), max.z(), hasFootprint());
   }
 
   Integer nearest(Plane plane, int at) {
@@ -87,7 +84,7 @@ final class OutlinePath {
     return OutlineBounds.clamp(Math.clamp((long) at, axis(min, plane), axis(max, plane)));
   }
 
-  void scene(int cut, Wire wire) {
+  void scene(CutRegion cut, Wire wire) {
     if (visibleAtCut(cut)) emit(null, 0, wire);
   }
 

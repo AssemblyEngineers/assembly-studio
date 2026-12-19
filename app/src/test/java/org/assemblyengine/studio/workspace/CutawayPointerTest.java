@@ -27,6 +27,7 @@ import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.view3d.CutRegion;
 import org.assemblyengine.studio.view3d.Ray;
 import org.assemblyengine.studio.view3d.TileMesh;
 import org.assemblyengine.studio.view3d.View3dPane;
@@ -51,7 +52,7 @@ class CutawayPointerTest {
       SwingUtilities.invokeAndWait(() -> aimAndHoldPick(view, picks, copied, visibleCellRead));
 
       var old = picks.next();
-      assertEquals(1, old.cut());
+      assertEquals(CutRegion.above(1), old.cut());
       SwingUtilities.invokeAndWait(() -> {
         MenuBars.dispatch(view, "camera.cut-lower");
         assertTrue(old.cancelled().getAsBoolean(), "lowering the cut retires the running pick");
@@ -68,7 +69,7 @@ class CutawayPointerTest {
         assertTrue(pane.pointedCell().isEmpty());
         assertNotNull(view.unavailableReason("view.copy-position"));
       });
-      assertEquals(0, picks.next().cut());
+      assertEquals(CutRegion.above(0), picks.next().cut());
 
       picks.release.release();
       assertTrue(visibleCellRead.await(5, TimeUnit.SECONDS), "the fresh pick reached the readout");
@@ -77,7 +78,7 @@ class CutawayPointerTest {
         MenuBars.dispatch(view, "view.copy-position");
         assertEquals(List.of("[8, 0, 13]"), copied);
         MenuBars.dispatch(view, "camera.cut-raise");
-        assertEquals(1, pane.cutLevel());
+        assertEquals(CutRegion.above(1), pane.cutRegion());
         assertTrue(pane.pointedCell().isEmpty(), "the cell from the lower cut is retired");
         assertNotNull(view.unavailableReason("view.copy-position"));
       });
@@ -107,7 +108,7 @@ class CutawayPointerTest {
     view.clipboard(copied::add);
     var pane = view.view3dPane();
     pane.pointerCells(
-        ray -> picks.capture(ray, pane.cutLevel(), view.sceneLayers().designMeshes()));
+        ray -> picks.capture(ray, pane.cutRegion(), view.sceneLayers().designMeshes()));
     movePointer(pane, 400);
     pane.restPointerForTest();
     assertEquals(Optional.of(UPPER_STEP), pane.pointedCell());
@@ -152,14 +153,14 @@ class CutawayPointerTest {
     return null;
   }
 
-  private record Request(int cut, BooleanSupplier cancelled) {}
+  private record Request(CutRegion cut, BooleanSupplier cancelled) {}
 
   private static final class HeldPicks {
     private final LinkedBlockingQueue<Request> started = new LinkedBlockingQueue<>();
     private final CountDownLatch oldAnswerDecided = new CountDownLatch(1);
     private final Semaphore release = new Semaphore(0);
 
-    View3dPane.PointerPick capture(Ray ray, int cut, List<TileMesh> meshes) {
+    View3dPane.PointerPick capture(Ray ray, CutRegion cut, List<TileMesh> meshes) {
       return cancelled -> {
         var answer =
             Optional.ofNullable(WorldCellPick.pick(ray, cut, meshes))
@@ -167,7 +168,7 @@ class CutawayPointerTest {
                 .map(hit -> new View3dPane.Pointed(hit.cell(), null, hit.exact()));
         if (SwingUtilities.isEventDispatchThread()) return answer;
         started.add(new Request(cut, cancelled));
-        if (cut == 0) oldAnswerDecided.countDown();
+        if (CutRegion.above(0).equals(cut)) oldAnswerDecided.countDown();
         release.acquireUninterruptibly();
         // A worker can finish a tile after cancellation. Return its captured answer anyway.
         return answer;

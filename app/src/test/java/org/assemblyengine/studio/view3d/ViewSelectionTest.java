@@ -179,7 +179,7 @@ class ViewSelectionTest {
   @Test
   void aSelectionWithNoPlaceSaysWhatStudioKnowsAboutWhy() {
     var selection = new ViewSelection(new OutlineLayer());
-    var scene = situation(ViewMode.SCENE, false, false, RenderThread.NO_CUT);
+    var scene = situation(ViewMode.SCENE, false, false, null);
     assertNull(selection.absence(scene, DesignState.Engine.READY), "nothing is selected");
 
     selection.select("post", null, null);
@@ -201,7 +201,8 @@ class ViewSelectionTest {
   }
 
   private static ViewSelection.Situation situation(
-      ViewMode mode, boolean comparing, boolean plan, int cut) {
-    return new ViewSelection.Situation(mode, false, comparing, false, plan, cut);
+      ViewMode mode, boolean comparing, boolean plan, Integer cut) {
+    var region = cut == null ? null : CutRegion.above(cut);
+    return new ViewSelection.Situation(mode, false, comparing, false, plan, region);
   }
 }

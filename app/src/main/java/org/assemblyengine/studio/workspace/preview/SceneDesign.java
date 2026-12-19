@@ -137,7 +137,7 @@ final class SceneDesign {
   Optional<DesignLayer.Picked> pickCell(Ray ray) {
     // Cells that are not drawn are not picked.
     if (!streamer.isVisible(Layer.DESIGN)) return Optional.empty();
-    return streamer.design().pick(ray, pane.cutLevel());
+    return streamer.design().pick(ray, pane.cutRegion());
   }
 
   private void chosen(DesignLayer.Picked cell) {

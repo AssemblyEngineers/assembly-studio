@@ -1243,7 +1243,7 @@ class ProposalWorkspaceTest {
     View3dPaneTest.awaitFrame(preview);
     SwingUtilities.invokeAndWait(() -> {
       var camera = preview.camera();
-      var hit = review.pick(camera.targetRay(), preview.cutLevel()).orElseThrow();
+      var hit = review.pick(camera.targetRay(), preview.cutRegion()).orElseThrow();
       assertNotEquals("platform_deck", hit.element());
       assertFalse(preview.canPickSceneCells(), "review overlays alone do not present a 3D scene");
       preview.click(400, 260);

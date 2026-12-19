@@ -23,11 +23,12 @@ class WorldCellPickTest {
           PickMeshes.tile("b", -128, -64, List.of(Box.block(58, 10, 61, GRAY))));
 
   private static Point pick(double[] from, double[] toward, Integer cut, List<TileMesh> meshes) {
+    var region = cut == null ? null : CutRegion.above(cut);
     var hit =
         WorldCellPick.pick(
             new Ray(
                 from, new double[] {toward[0] - from[0], toward[1] - from[1], toward[2] - from[2]}),
-            cut,
+            region,
             meshes);
     return hit == null ? null : hit.cell();
   }
@@ -256,7 +257,9 @@ class WorldCellPickTest {
     // level 3, toward its east wall at x = 2.
     var out =
         WorldCellPick.pick(
-            new Ray(new double[] {1, 3.5, 1.5}, new double[] {1, -0.5, 0}), 3, List.of(skin));
+            new Ray(new double[] {1, 3.5, 1.5}, new double[] {1, -0.5, 0}),
+            CutRegion.above(3),
+            List.of(skin));
     assertFalse(out.exact());
     assertEquals(2, out.cell().x(), "the column past the wall, where the wall's own ends at 1");
     assertEquals(1, out.cell().z());

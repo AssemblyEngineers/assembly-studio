@@ -12,6 +12,7 @@ import org.assemblyengine.studio.shapes.ElementShapes.Shape;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.view3d.CutRegion;
 import org.assemblyengine.studio.view3d.SelectionObstruction;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPane.SelectionNotice;
@@ -74,7 +75,7 @@ final class SelectionReveal implements AutoCloseable {
       String element, Path file, ShapeId address, Shape shape, String snapshot, Shown shown) {}
 
   private record View(
-      Camera camera, Integer cut, boolean designShown, View3dPane.SliceSetting slice) {}
+      Camera camera, CutRegion cut, boolean designShown, View3dPane.SliceSetting slice) {}
 
   private record Offer(Target target, SelectionObstruction obstruction) implements InlineAction {
     @Override
@@ -343,7 +344,8 @@ final class SelectionReveal implements AutoCloseable {
     if (hidden == null) return new Outcome(previous);
     var before = currentView();
     if (hidden.designHidden()) showDesignLayer(true);
-    if (hidden.cut() != null && isCurrent(change)) view.cutAbove(hidden.selection().revealCut());
+    if (hidden.cut() != null && isCurrent(change))
+      view.cutRegion(hidden.selection().revealedFrom(hidden.cut()));
     return new Outcome(request.revealed(before, currentView()));
   }
 
@@ -365,7 +367,7 @@ final class SelectionReveal implements AutoCloseable {
     var current = currentView();
     var prior = restore.restore(current);
     if (prior.equals(current)) return new Outcome(null);
-    if (!Objects.equals(current.cut(), prior.cut())) view.cutAbove(prior.cut());
+    if (!Objects.equals(current.cut(), prior.cut())) view.cutRegion(prior.cut());
     if (current.designShown() != prior.designShown() && isCurrent(change))
       showDesignLayer(prior.designShown());
     if (!current.camera().equals(prior.camera()) && isCurrent(change)) view.moveTo(prior.camera());
@@ -377,7 +379,7 @@ final class SelectionReveal implements AutoCloseable {
   private View currentView() {
     return new View(
         view.framingCamera(),
-        view.cutLevel(),
+        view.cutRegion(),
         scene == null || scene.designShown(),
         view.sliceSetting());
   }
@@ -469,9 +471,9 @@ final class SelectionReveal implements AutoCloseable {
     boolean raised = !Objects.equals(before.cut(), after.cut());
     if (before.designShown() != after.designShown())
       return raised
-          ? "Design layer shown and cutaway raised to Y " + after.cut() + "."
+          ? "Design layer shown and cutaway " + moved(after.cut()) + "."
           : "Design layer shown.";
-    return raised ? "Cutaway raised to Y " + after.cut() + "." : NO_LONGER_HIDDEN;
+    return raised ? "Cutaway " + moved(after.cut()) + "." : NO_LONGER_HIDDEN;
   }
 
   private static String restoredMessage(View before, View after) {
@@ -484,8 +486,22 @@ final class SelectionReveal implements AutoCloseable {
     boolean cut = !Objects.equals(before.cut(), after.cut());
     if (before.designShown() != after.designShown())
       return cut
-          ? "Design layer hidden again and cutaway back at Y " + after.cut() + "."
+          ? "Design layer hidden again and cutaway " + back(after.cut()) + "."
           : "Design layer hidden again.";
-    return cut ? "Cutaway back at Y " + after.cut() + "." : "Previous camera restored.";
+    return cut ? "Cutaway " + back(after.cut()) + "." : "Previous camera restored.";
+  }
+
+  private static String moved(CutRegion cut) {
+    if (cut == null) return "cleared";
+    return cut.aboveLevel().isPresent()
+        ? "raised to Y " + cut.aboveLevel().getAsInt()
+        : "moved to " + cut.describe();
+  }
+
+  private static String back(CutRegion cut) {
+    if (cut == null) return "cleared again";
+    return cut.aboveLevel().isPresent()
+        ? "back at Y " + cut.aboveLevel().getAsInt()
+        : "back at " + cut.describe();
   }
 }

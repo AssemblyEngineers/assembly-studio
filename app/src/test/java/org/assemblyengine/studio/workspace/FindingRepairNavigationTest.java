@@ -182,7 +182,7 @@ class FindingRepairNavigationTest {
     SwingUtilities.invokeAndWait(() -> {
       var hit =
           WorldCellPick.pick(
-              pane.camera().targetRay(), pane.cutLevel(), view.sceneLayers().meshes());
+              pane.camera().targetRay(), pane.cutRegion(), view.sceneLayers().meshes());
       assertNotNull(hit);
       assertEquals(new Point(2, -1, 2), hit.cell());
     });

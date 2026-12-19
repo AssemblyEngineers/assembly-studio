@@ -51,9 +51,7 @@ class PreviewHeartbeatTest {
             startupFailure.set(cause);
           }
         };
-    var params =
-        new RenderThread.Params(
-            Camera.initial(), RenderThread.NO_CUT, 32, 32, 1, 0, 0, 0, 0, List.of());
+    var params = new RenderThread.Params(Camera.initial(), null, 32, 32, 1, 0, 0, 0, 0, List.of());
     var before = new RenderThread(source, params, sink);
     var after = new RenderThread(source, params, sink);
     try {

@@ -141,19 +141,20 @@ final class GroundPaths implements AutoCloseable {
 
   /// Every column must have a surface above the selection and still included by the cutaway.
   /// Equality would count a selected block's own top as terrain over it.
-  boolean selectionBelowTerrain(Integer cut) {
+  boolean selectionBelowTerrain(CutRegion cut) {
     if (selectionColumns.isEmpty()) return false;
     // The scene can republish the same tiles before its notification reaches the event thread.
     // Reconcile the sample owners before using them, retaining unchanged mesh instances.
     var meshes = residentMeshes();
     if (world != meshes) updateDemand(meshes, false);
     long top = (long) selection.maxY() + 1;
-    long ceiling = cut == null ? Long.MAX_VALUE : (long) cut + 1;
     for (var column : selectionColumns) {
       var heights = columns.get(column).heights();
       if (heights == null || heights.terrain().isEmpty()) return false;
       long surface = heights.terrain().getAsLong();
-      if (surface <= top || surface > ceiling) return false;
+      if (surface <= top
+          || (cut != null && cut.hidesPoint(column.x() + 0.5, surface, column.z() + 0.5)))
+        return false;
     }
     return true;
   }

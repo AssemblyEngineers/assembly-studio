@@ -1933,9 +1933,10 @@ public class View3dPaneTest {
 
       SwingUtilities.invokeAndWait(() -> pane[0].stepCut(2));
       awaitFrames(pane[0], afterMove + 1);
-      assertEquals(Integer.valueOf((int) Math.floor(pane[0].camera().y()) + 2), pane[0].cutLevel());
+      assertEquals(
+          CutRegion.above((int) Math.floor(pane[0].camera().y()) + 2), pane[0].cutRegion());
       SwingUtilities.invokeAndWait(() -> pane[0].cutAbove(null));
-      assertNull(pane[0].cutLevel());
+      assertNull(pane[0].cutRegion());
     } finally {
       SwingUtilities.invokeAndWait(pane[0]::close);
     }

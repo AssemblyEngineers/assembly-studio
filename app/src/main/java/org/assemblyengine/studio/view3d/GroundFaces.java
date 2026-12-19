@@ -9,7 +9,7 @@ import org.assemblyengine.studio.serve.Point;
 final class GroundFaces {
   private GroundFaces() {}
 
-  static Point pick(Ray ray, Integer cut, List<TileMesh> meshes) {
+  static Point pick(Ray ray, CutRegion cut, List<TileMesh> meshes) {
     var origin = ray.origin();
     var direction = ray.direction();
     if (direction[1] >= 0) return null;
@@ -24,9 +24,11 @@ final class GroundFaces {
         if (!couldBeGround(vertices, at, stride)) continue;
         int depth = vertices.getShort(at + 2);
         double y = (double) depth / VertexLayout.UNITS;
-        if (cut != null && y > (long) cut + 1) continue;
         double t = (y - origin[1]) / direction[1];
         if (t < 0 || t >= best) continue;
+        if (cut != null
+            && cut.hidesSurface(
+                origin[0] + t * direction[0], y, origin[2] + t * direction[2], 0, 1, 0)) continue;
         double x = (origin[0] + t * direction[0] - bounds.ox()) * VertexLayout.UNITS;
         double z = (origin[2] + t * direction[2] - bounds.oz()) * VertexLayout.UNITS;
         if (insideUpwardFace(vertices, at, stride, x, z)) best = t;

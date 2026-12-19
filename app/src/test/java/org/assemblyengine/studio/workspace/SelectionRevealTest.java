@@ -54,6 +54,7 @@ import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.view3d.CutRegion;
 import org.assemblyengine.studio.view3d.VertexLayout;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
@@ -108,17 +109,17 @@ class SelectionRevealTest {
         var framed = pane.camera();
         assertNotEquals(AWAY, framed);
         assertTrue(Math.abs(framed.y() + 60) <= 1);
-        assertEquals(-62, pane.cutLevel());
+        assertEquals(CutRegion.above(-62), pane.cutRegion());
         assertEquals(shared, label(view.statusBar(), "statusMessage"));
         assertTrue(viewMenuItem(view, REVEAL).isEnabled());
         view.statusBar().runAction(REVEAL);
-        assertEquals(-61, pane.cutLevel());
+        assertEquals(CutRegion.above(-61), pane.cutRegion());
         assertEquals(framed, pane.camera());
         assertFalse(view.localScene().designShown());
         assertEquals("The selection is already in view.", view.unavailableReason(SHOW));
         assertTrue(viewMenuItem(view, RESTORE).isEnabled());
         viewMenuItem(view, RESTORE).doClick(0);
-        assertEquals(-62, pane.cutLevel());
+        assertEquals(CutRegion.above(-62), pane.cutRegion());
         assertEquals(AWAY, pane.camera());
         assertFalse(view.localScene().designShown());
         assertEquals(POINTS, view.shapesForTest().currentShape().orElseThrow().value());
@@ -176,12 +177,12 @@ class SelectionRevealTest {
                 ((DefaultMutableTreeNode) tree.getSelectionPath().getLastPathComponent())
                     .getUserObject();
         assertEquals(BOX, row.text());
-        var cut = pane.cutLevel();
+        var cut = pane.cutRegion();
 
         var shapes = view.shapesForTest();
         shapes.select(shapes.shapes().getFirst().id(), this);
         assertEquals(AWAY, pane.camera(), "an Inspector pick does not move the camera");
-        assertEquals(cut, pane.cutLevel());
+        assertEquals(cut, pane.cutRegion());
         assertEquals(BOX, view.selectedElementForTest());
         assertEquals(
             row,
@@ -283,7 +284,7 @@ class SelectionRevealTest {
       SwingUtilities.invokeAndWait(() -> {
         assertNotNull(fixture.view().unavailableReason(RESTORE));
         fixture.view().run(RESTORE);
-        assertEquals(-61, fixture.pane().cutLevel());
+        assertEquals(CutRegion.above(-61), fixture.pane().cutRegion());
         assertEquals(framed, fixture.pane().camera());
       });
     }
@@ -304,7 +305,7 @@ class SelectionRevealTest {
       SwingUtilities.invokeAndWait(() -> {
         view.run("scene.toggle-design");
         assertFalse(view.localScene().designShown());
-        assertNull(pane.cutLevel());
+        assertNull(pane.cutRegion());
         layout(view);
         View3dPaneTest.startHeadless(pane);
       });
@@ -326,7 +327,7 @@ class SelectionRevealTest {
         pressSpace(assertInlineAction(pane, REVEAL, "Show design layer"));
         assertTrue(view.localScene().designShown());
         assertEquals(framed, pane.camera());
-        assertNull(pane.cutLevel());
+        assertNull(pane.cutRegion());
         layout(view);
       });
       View3dPaneTest.awaitCurrentSceneFrame(pane);
@@ -340,7 +341,7 @@ class SelectionRevealTest {
       SwingUtilities.invokeAndWait(() -> {
         pressSpace(assertInlineAction(pane, RESTORE, "Restore view"));
         assertEquals(AWAY, pane.camera());
-        assertNull(pane.cutLevel());
+        assertNull(pane.cutRegion());
         assertFalse(view.localScene().designShown());
         assertTrue(view.sceneLayers().designMeshes().isEmpty());
         assertEquals(BOX, view.selectedElementForTest());
@@ -561,7 +562,7 @@ class SelectionRevealTest {
         pane.addPropertyChangeListener(
             "selectionVisibility",
             event -> {
-              if (Integer.valueOf(-62).equals(pane.cutLevel())
+              if (CutRegion.above(-62).equals(pane.cutRegion())
                   && view.localScene().designShown()
                   && calledDuringRestore.compareAndSet(false, true)) {
                 assertSame(button, assertInlineAction(pane, RESTORE, "Restore view"));
@@ -602,7 +603,8 @@ class SelectionRevealTest {
 
         assertEquals(FOUNDATION, view.selectedElementForTest());
         assertTrue(view.localScene().designShown());
-        assertEquals(-63, pane.cutLevel(), "the old selection's cut must not be applied");
+        assertEquals(
+            CutRegion.above(-63), pane.cutRegion(), "the old selection's cut must not be applied");
         assertFalse(view.statusBar().hasAction(RESTORE));
         assertNotNull(view.unavailableReason(RESTORE));
       });
@@ -738,7 +740,7 @@ class SelectionRevealTest {
 
   private static void assertView(Fixture fixture, Camera camera, int cut, boolean design) {
     assertEquals(camera, fixture.pane().camera());
-    assertEquals(cut, fixture.pane().cutLevel());
+    assertEquals(CutRegion.above(cut), fixture.pane().cutRegion());
     assertEquals(design, fixture.view().localScene().designShown());
   }
 

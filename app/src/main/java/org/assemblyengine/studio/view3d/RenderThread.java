@@ -28,7 +28,7 @@ final class RenderThread implements AutoCloseable {
   /// Everything a frame depends on besides the scene. Pixel sizes, not component sizes.
   ///
   /// @param camera where the frame is seen from
-  /// @param cutLevel the highest block level drawn, or [#NO_CUT]
+  /// @param cut the cells left out of the frame, or null for none
   /// @param width the frame width in pixels
   /// @param height the frame height in pixels
   /// @param scale physical framebuffer pixels per logical screen pixel
@@ -43,7 +43,7 @@ final class RenderThread implements AutoCloseable {
   /// @param sceneRevision the scene change this draw includes, or [#INCOMPLETE_SCENE] during upload
   record Params(
       Camera camera,
-      int cutLevel,
+      CutRegion cut,
       int width,
       int height,
       float scale,
@@ -56,7 +56,7 @@ final class RenderThread implements AutoCloseable {
       long sceneRevision) {
     Params(
         Camera camera,
-        int cutLevel,
+        CutRegion cut,
         int width,
         int height,
         float scale,
@@ -65,7 +65,7 @@ final class RenderThread implements AutoCloseable {
         float blue,
         float seeThrough,
         List<Integer> marks) {
-      this(camera, cutLevel, width, height, scale, red, green, blue, seeThrough, marks, 0, 0);
+      this(camera, cut, width, height, scale, red, green, blue, seeThrough, marks, 0, 0);
     }
 
     Params {
@@ -78,7 +78,7 @@ final class RenderThread implements AutoCloseable {
     Params withSceneRevision(long revision) {
       return new Params(
           camera,
-          cutLevel,
+          cut,
           width,
           height,
           scale,
@@ -91,11 +91,11 @@ final class RenderThread implements AutoCloseable {
           revision);
     }
 
-    boolean matchesViewport(int pixelsWide, int pixelsHigh, float pixelScale, int cut) {
+    boolean matchesViewport(int pixelsWide, int pixelsHigh, float pixelScale, CutRegion cutRegion) {
       return width == Math.max(MIN_SIZE, pixelsWide)
           && height == Math.max(MIN_SIZE, pixelsHigh)
           && scale == pixelScale
-          && cutLevel == cut;
+          && Objects.equals(cut, cutRegion);
     }
   }
 
@@ -185,14 +185,9 @@ final class RenderThread implements AutoCloseable {
     }
   }
 
-  /// A cut level meaning nothing is cut.
-  static final int NO_CUT = Integer.MAX_VALUE;
-
   private static final long INCOMPLETE_SCENE = -1;
 
   private static final int MIN_SIZE = 16;
-
-  private static final float NOT_CUT = 1e9f;
 
   private final SceneSource source;
   private volatile Sink sink;
@@ -469,8 +464,6 @@ final class RenderThread implements AutoCloseable {
     frameBuffer.bind();
     glClearColor(p.red(), p.green(), p.blue(), 1f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    // The block at the cut level is kept whole, and it reaches one unit above its level.
-    float level = p.cutLevel() == NO_CUT ? NOT_CUT : p.cutLevel() + 1f;
     var camera = p.camera();
     var see =
         p.seeThrough() > 0
@@ -481,7 +474,7 @@ final class RenderThread implements AutoCloseable {
     scene.draw(
         camera.viewProjection((double) p.width() / p.height()),
         camera.eye(),
-        level,
+        p.cut(),
         markRgb(p),
         see,
         2f * p.scale() / p.width(),

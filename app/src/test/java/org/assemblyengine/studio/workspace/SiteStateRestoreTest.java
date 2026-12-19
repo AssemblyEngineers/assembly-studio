@@ -21,6 +21,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.view3d.CutRegion;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -221,7 +222,7 @@ class SiteStateRestoreTest {
         assertEquals(camera, pane.camera());
         assertTrue(pane.cameraMoved());
         assertTrue(pane.isSeeThrough());
-        assertEquals(12, pane.cutLevel());
+        assertEquals(CutRegion.above(12), pane.cutRegion());
         assertEquals(ViewMode.PLAN, pane.mode());
         assertFalse(second.sceneLayers().plan().isVisible());
         assertFalse(second.sceneLayers().findings().isVisible());
@@ -295,7 +296,7 @@ class SiteStateRestoreTest {
         pane.setMode(ViewMode.PLAN);
         assertEquals(ViewMode.PLAN, pane.mode());
         assertTrue(pane.isSeeThrough());
-        assertEquals(72, pane.cutLevel());
+        assertEquals(CutRegion.above(72), pane.cutRegion());
         assertFalse(first.localScene().worldShown());
       });
       until(() ->

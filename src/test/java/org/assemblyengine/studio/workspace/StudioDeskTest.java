@@ -93,6 +93,7 @@ import org.assemblyengine.studio.ui.EmptyState;
 import org.assemblyengine.studio.ui.MarkdownPane;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.ui.kit.SegmentedChoice;
+import org.assemblyengine.studio.view3d.CutRegion;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
 import org.assemblyengine.studio.workspace.annotations.AnnotationsTestHooks;
@@ -463,7 +464,7 @@ class StudioDeskTest {
     } catch (IOException e) {
       throw new AssertionError(e);
     }
-    assertEquals(70, preview.cutLevel());
+    assertEquals(CutRegion.above(70), preview.cutRegion());
     assertSame(preview, owner.view3dPane());
     assertThrows(
         IOException.class,

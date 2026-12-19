@@ -610,7 +610,8 @@ class GroundPathsTest {
     }
 
     boolean buried(Integer cut) throws Exception {
-      return onEdt(() -> ground.selectionBelowTerrain(cut));
+      var region = cut == null ? null : CutRegion.above(cut);
+      return onEdt(() -> ground.selectionBelowTerrain(region));
     }
 
     void show(TileMesh... meshes) throws Exception {

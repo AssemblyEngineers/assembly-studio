@@ -18,7 +18,6 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -211,7 +210,7 @@ class TileStreamerTest {
     assertEquals(5, streamer.meshes().size());
   }
 
-  private static final OptionalInt UNDER_A_CUT = OptionalInt.of(-1000);
+  private static final Optional<CutRegion> UNDER_A_CUT = Optional.of(CutRegion.above(-1000));
 
   private static void viewUnderCut(TileStreamer streamer, double x, double z, double distance) {
     streamer.view(x, z, distance, Double.POSITIVE_INFINITY, Optional.empty(), UNDER_A_CUT);
@@ -278,7 +277,7 @@ class TileStreamerTest {
     var shell = meshOf(streamer, 0, 0).orElseThrow();
     assertFalse(shell.key().endsWith("#full"));
 
-    var eye = new TilePlan.Reveal(Optional.of(new WalkingEye(32, 32)), OptionalInt.empty());
+    var eye = new TilePlan.Reveal(Optional.of(new WalkingEye(32, 32)), Optional.empty());
     streamer.view(32, 32, 0, Double.POSITIVE_INFINITY, eye);
     await(() -> engine.requests().size() == 2);
 
@@ -292,7 +291,7 @@ class TileStreamerTest {
   void aFullTileStandsInForItsShellWhenTheEyeLeavesBeforeAnyShellWasMade() throws Exception {
     var engine = new FakeEngine(site, true);
     var streamer = streamer(engine, config(10, 100, 1 << 26, 1, 1));
-    var eye = new TilePlan.Reveal(Optional.of(new WalkingEye(32, 32)), OptionalInt.empty());
+    var eye = new TilePlan.Reveal(Optional.of(new WalkingEye(32, 32)), Optional.empty());
     streamer.view(32, 32, 0, Double.POSITIVE_INFINITY, eye);
     await(() -> engine.requests().size() == 1);
     engine.answer(0);
@@ -319,11 +318,11 @@ class TileStreamerTest {
     await(() -> streamer.idle() && streamer.meshes().size() == 1);
     int top = meshOf(streamer, 0, 0).orElseThrow().bounds().maxY();
 
-    var above = new TilePlan.Reveal(Optional.empty(), OptionalInt.of(top + 1));
+    var above = new TilePlan.Reveal(Optional.empty(), Optional.of(CutRegion.above(top + 1)));
     streamer.view(32, 32, 0, Double.POSITIVE_INFINITY, above);
     assertTrue(engine.requests().size() == 1, "a cut above the top asks for nothing");
 
-    var below = new TilePlan.Reveal(Optional.empty(), OptionalInt.of(top - 1));
+    var below = new TilePlan.Reveal(Optional.empty(), Optional.of(CutRegion.above(top - 1)));
     streamer.view(32, 32, 0, Double.POSITIVE_INFINITY, below);
     await(() -> engine.requests().size() == 2);
     engine.answer(1);

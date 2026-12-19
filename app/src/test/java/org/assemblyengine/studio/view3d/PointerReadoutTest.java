@@ -120,7 +120,7 @@ class PointerReadoutTest {
       view.startForTest();
       view.pointerCells(ray -> {
         picks.add(ray);
-        Integer cut = view.cutLevel();
+        var cut = view.cutRegion();
         return cancelled ->
             Optional.ofNullable(WorldCellPick.pick(ray, cut, meshes, cancelled))
                 .map(hit -> new View3dPane.Pointed(hit.cell(), null));

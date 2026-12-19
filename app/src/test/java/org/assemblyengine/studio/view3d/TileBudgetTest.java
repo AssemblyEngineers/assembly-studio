@@ -286,8 +286,7 @@ class TileBudgetTest {
     var biggest = new java.util.concurrent.atomic.AtomicLong();
     var failures = new CopyOnWriteArrayList<Throwable>();
     var params =
-        new RenderThread.Params(
-            Camera.initial(), RenderThread.NO_CUT, 64, 64, 1f, 0, 0, 0, 0f, List.of());
+        new RenderThread.Params(Camera.initial(), null, 64, 64, 1f, 0, 0, 0, 0f, List.of());
     try (var thread =
         new RenderThread(
             source,
@@ -369,8 +368,7 @@ class TileBudgetTest {
     var turns = new CopyOnWriteArrayList<long[]>();
     var failures = new CopyOnWriteArrayList<Throwable>();
     var params =
-        new RenderThread.Params(
-            Camera.initial(), RenderThread.NO_CUT, 64, 64, 1f, 0, 0, 0, 0f, List.of());
+        new RenderThread.Params(Camera.initial(), null, 64, 64, 1f, 0, 0, 0, 0f, List.of());
     try (var thread =
         new RenderThread(
             source,

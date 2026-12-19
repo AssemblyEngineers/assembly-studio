@@ -30,7 +30,7 @@ final class ViewPose {
   private NavigationStyle style = NavigationStyle.ORBIT;
   // The orbit camera from before walking began, which leaving walk restores.
   private Camera orbitBeforeWalk;
-  private int cutLevel = RenderThread.NO_CUT;
+  private CutRegion cut;
   private boolean seeThrough;
   private String lastGoToCoordinates = "";
   private String lastCutHeight = "";
@@ -88,28 +88,28 @@ final class ViewPose {
     return back;
   }
 
-  /// The highest block level drawn, or [RenderThread#NO_CUT].
-  int cutLevel() {
-    return cutLevel;
+  /// The region that is not drawn, or null for none.
+  CutRegion cut() {
+    return cut;
   }
 
   boolean isCut() {
-    return cutLevel != RenderThread.NO_CUT;
+    return cut != null;
   }
 
   /// Sets the cut, and returns whether it differs from the one in force.
-  boolean cutAbove(int next) {
-    boolean changed = next != cutLevel;
-    cutLevel = next;
-    if (next != RenderThread.NO_CUT) lastCutHeight = Integer.toString(next);
+  boolean cutRegion(CutRegion next) {
+    boolean changed = !java.util.Objects.equals(next, cut);
+    cut = next;
+    if (next != null) lastCutHeight = Integer.toString(next.aboveLevel().orElse(next.activeAt()));
     return changed;
   }
 
-  /// The level a cut of `blocks` more would make. With no cut yet it starts from the camera's
-  /// height.
-  int cutSteppedBy(int blocks) {
-    int base = isCut() ? cutLevel : (int) Math.floor(camera.y());
-    return base + blocks;
+  /// The region a step of `blocks` makes. With no cut yet it starts from the camera's height as the
+  /// old cutaway did, or is null when the step leaves no cells.
+  CutRegion cutSteppedBy(int blocks) {
+    if (cut != null) return cut.stepped(blocks);
+    return CutRegion.above((int) Math.floor(camera.y()) + blocks);
   }
 
   boolean seeThrough() {

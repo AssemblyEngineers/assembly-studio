@@ -43,15 +43,15 @@ public final class WorldCellPick {
 
   /// The nearest cell whose face the ray crosses, or null when it crosses none.
   ///
-  /// @param cut the cutaway level, above which the view draws nothing, or null for no cutaway
-  public static Hit pick(Ray ray, Integer cut, List<TileMesh> meshes) {
+  /// @param cut the cells the view leaves out, or null for no cutaway
+  public static Hit pick(Ray ray, CutRegion cut, List<TileMesh> meshes) {
     return pick(ray, cut, meshes, () -> false);
   }
 
-  /// As [#pick(Ray, Integer, List)], for a worker: `cancelled` is asked before each tile, and a
+  /// As [#pick(Ray, CutRegion, List)], for a worker: `cancelled` is asked before each tile, and a
   /// cancelled pick answers null. A ray that grazes the ground reads every face of every tile it
   /// passes over, which is too long for the thread that paints.
-  public static Hit pick(Ray ray, Integer cut, List<TileMesh> meshes, BooleanSupplier cancelled) {
+  public static Hit pick(Ray ray, CutRegion cut, List<TileMesh> meshes, BooleanSupplier cancelled) {
     var pick = new RayPick(ray, cut);
     for (var mesh : meshes) {
       if (cancelled.getAsBoolean()) return null;
@@ -66,18 +66,24 @@ public final class WorldCellPick {
     private final Ray ray;
     private final double[] origin, direction;
     private final double ceiling;
+    private final CutRegion cut;
     private final double[][] corners = new double[4][3];
     private double best = Double.POSITIVE_INFINITY;
     private double normalX, normalY, normalZ;
     private boolean exact, floor;
 
-    RayPick(Ray ray, Integer cut) {
+    RayPick(Ray ray, CutRegion cut) {
       this.ray = ray;
+      this.cut = cut;
       origin = ray.origin();
       direction = ray.direction();
-      // GlScene discards points above the cut block's top, so the underside of the block above
-      // the cut stays visible if reached.
-      ceiling = cut == null ? Double.POSITIVE_INFINITY : (double) cut + 1;
+      // GlScene discards the points inside the region and keeps those on its edge, so the underside
+      // of the block above an old cutaway stays visible if reached. A region open above and on x
+      // and z has a floor, and nothing of a tile above it can be reached.
+      ceiling =
+          cut != null && cut.aboveLevel().isPresent()
+              ? (double) cut.aboveLevel().getAsInt() + 1
+              : Double.POSITIVE_INFINITY;
     }
 
     void scan(TileMesh mesh) {
@@ -133,7 +139,11 @@ public final class WorldCellPick {
       double px = origin[0] + t * direction[0];
       double py = origin[1] + t * direction[1];
       double pz = origin[2] + t * direction[2];
-      if (py > ceiling || !contains(px, py, pz, nx, ny, nz)) return;
+      // The face the ray meets looks back at it, which is the outward side the renderer owns it by.
+      double toward = facing > 0 ? -1 : 1;
+      if (py > ceiling
+          || (cut != null && cut.hidesSurface(px, py, pz, toward * nx, toward * ny, toward * nz))
+          || !contains(px, py, pz, nx, ny, nz)) return;
 
       best = t;
       exact = exactFace;

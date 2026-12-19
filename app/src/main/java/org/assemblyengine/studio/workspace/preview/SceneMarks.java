@@ -246,7 +246,7 @@ public final class SceneMarks {
   /// left to the design layer.
   private boolean claim(Ray ray) {
     if (closed) return false;
-    var id = markers.pick(ray, pane.cutLevel());
+    var id = markers.pick(ray, pane.cutRegion());
     if (id.isEmpty() || id.get() >= shown.size()) return false;
     clearFindingProblem();
     var finding = shown.get(id.get());

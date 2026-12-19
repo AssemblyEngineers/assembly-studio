@@ -230,14 +230,14 @@ class FirstScenePresentationTest {
         view.setMode(ViewMode.ELEVATION);
         view.pointerCells(ray -> {
           var meshes = scene.meshes();
-          var cut = view.cutLevel();
+          var cut = view.cutRegion();
           return cancelled ->
               Optional.ofNullable(WorldCellPick.pick(ray, cut, meshes, cancelled))
                   .flatMap(WorldCellPick.Hit::named)
                   .map(hit -> new View3dPane.Pointed(hit.cell(), "tower", hit.exact()));
         });
         view.onScenePick((ray, keepSelection) ->
-            clicked.set(WorldCellPick.pick(ray, view.cutLevel(), scene.meshes()).cell()));
+            clicked.set(WorldCellPick.pick(ray, view.cutRegion(), scene.meshes()).cell()));
       });
       whileNextRenderWaits(
           view,

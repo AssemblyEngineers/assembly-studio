@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.preview;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.view3d.CutRegion;
 import org.assemblyengine.studio.view3d.LayeredScene;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
@@ -33,10 +34,11 @@ public record PreviewPresentation(
             eye == null ? null : SiteState.View.FRAMING_GENERATION,
             pane.mode().name(),
             pane.isSeeThrough(),
-            pane.cutLevel(),
+            savedHeight(pane.cutRegion()),
             pane.rememberSlice(SchematicView.Mode.PLAN),
             pane.rememberSlice(SchematicView.Mode.ELEVATION),
-            selection);
+            selection,
+            savedBox(pane.cutRegion()));
     var shown =
         new SiteState.Layers(
             localScene == null || localScene.worldShown(),
@@ -56,6 +58,57 @@ public record PreviewPresentation(
     layers.review().setVisible(shown.review());
   }
 
+  // A cut that is only a height is saved as the height it always was, so a site opened in an
+  // earlier version keeps it and one saved there opens here with the same picture.
+  static Integer savedHeight(CutRegion cut) {
+    if (cut == null || cut.aboveLevel().isEmpty()) return null;
+    return cut.aboveLevel().getAsInt();
+  }
+
+  static SiteState.CutBox savedBox(CutRegion cut) {
+    if (cut == null || cut.aboveLevel().isPresent()) return null;
+    return new SiteState.CutBox(
+        bound(cut.minX(), CutRegion.OPEN_LOW),
+        bound(cut.maxX(), CutRegion.OPEN_HIGH),
+        bound(cut.minY(), CutRegion.OPEN_LOW),
+        bound(cut.maxY(), CutRegion.OPEN_HIGH),
+        bound(cut.minZ(), CutRegion.OPEN_LOW),
+        bound(cut.maxZ(), CutRegion.OPEN_HIGH),
+        cut.active().name());
+  }
+
+  private static Integer bound(int value, int open) {
+    return value == open ? null : value;
+  }
+
+  /// The cut a saved view holds: its region if it has one that still makes sense, otherwise the old
+  /// height, otherwise none.
+  static CutRegion savedCut(SiteState.View view) {
+    var box = view.cutRegion();
+    if (box != null) {
+      var face = CutRegion.Face.named(box.active());
+      try {
+        if (face != null)
+          return new CutRegion(
+              open(box.minX(), CutRegion.OPEN_LOW),
+              open(box.maxX(), CutRegion.OPEN_HIGH),
+              open(box.minY(), CutRegion.OPEN_LOW),
+              open(box.maxY(), CutRegion.OPEN_HIGH),
+              open(box.minZ(), CutRegion.OPEN_LOW),
+              open(box.maxZ(), CutRegion.OPEN_HIGH),
+              face);
+      } catch (IllegalArgumentException unusable) {
+        // A region that no longer holds together leaves the view uncut, as no saved cut does.
+      }
+      return null;
+    }
+    return view.cutHeight() == null ? null : CutRegion.above(view.cutHeight());
+  }
+
+  private static int open(Integer bound, int open) {
+    return bound == null ? open : bound;
+  }
+
   private void restoreView(SiteState.View view) {
     pane.restoreSlices(view.top(), view.side());
     var eye = view.camera();
@@ -65,7 +118,7 @@ public record PreviewPresentation(
     }
     // See-through returns to 3D. Profile data is supplied anew each session.
     pane.setSeeThrough(view.seeThrough());
-    pane.cutAbove(view.cutHeight());
+    pane.cutRegion(savedCut(view));
     try {
       var mode = ViewMode.valueOf(view.mode());
       if (mode != ViewMode.PROFILE) pane.setMode(mode);

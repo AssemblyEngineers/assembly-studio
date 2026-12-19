@@ -607,7 +607,7 @@ class ModesTest {
             "The design layer is hidden and the 3D cutaway at Y 70 is below canopy.",
             notice.getText());
         assertEquals(camera, pane.camera());
-        assertEquals(70, pane.cutLevel());
+        assertEquals(CutRegion.above(70), pane.cutRegion());
       });
     } finally {
       onEdt(pane::close);
