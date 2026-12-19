@@ -3686,9 +3686,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (site.isDemo()) return "Creating a plan requires a local site.";
     var source = PlanSource.read(lsp).createRefusal();
     if (source != null) return source;
+    return authoringRefusal("creating a plan");
+  }
+
+  /// Why the builder cannot author now, or null: an agent turn is writing the site, or the open
+  /// review holds the design until its changes are decided. `action` names what waits, such as
+  /// "creating a plan".
+  private String authoringRefusal(String action) {
     if (agent != null && agent.turnRunning()) return "Wait for the agent turn to finish.";
     if (proposals != null && proposals.isOpen())
-      return "Finish the open review before creating a plan.";
+      return "Finish the open review before " + action + ".";
     return null;
   }
 
@@ -4123,10 +4130,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private String shapeEditRefusal() {
-    if (agent != null && agent.turnRunning()) return "Wait for the agent turn to finish.";
-    return proposals != null && proposals.isOpen()
-        ? "Finish the open review before editing shapes."
-        : inspector.shapePrintUnavailable();
+    var authoring = authoringRefusal("editing shapes");
+    return authoring != null ? authoring : inspector.shapePrintUnavailable();
   }
 
   private String previewGripUnavailable() {
