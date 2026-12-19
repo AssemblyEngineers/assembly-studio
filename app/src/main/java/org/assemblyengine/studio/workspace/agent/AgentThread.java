@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -340,6 +341,15 @@ final class AgentThread extends StudioPanel {
     StudioTheme.fg(line, "text-primary");
     line.setComponentOrientation(ComponentOrientation.LEFT_TO_RIGHT);
     return line;
+  }
+
+  /// Gives a button or menu item an agent's words, which are never read as markup, whatever they
+  /// start with. The property is set before the text, since text set earlier has had its markup
+  /// view made already and a button does not remake it when the property changes.
+  static <T extends AbstractButton> T agentButton(T button, String shown) {
+    button.putClientProperty("html.disable", Boolean.TRUE);
+    button.setText(shown);
+    return button;
   }
 
   /// The line down the left of an agent's words, in the color of a control's border so it shows on

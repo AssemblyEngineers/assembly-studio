@@ -6,6 +6,7 @@ import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.PlainDocument;
+import org.assemblyengine.studio.ui.Html;
 
 /// Keeps streamed text independent of Swing's document and view lifecycle. Owned by the EDT.
 final class AgentText implements AutoCloseable {
@@ -32,6 +33,14 @@ final class AgentText implements AutoCloseable {
     this.changed = Objects.requireNonNull(changed);
     text = new StringBuilder(area.getText());
     renderedLength = text.length();
+  }
+
+  /// An agent's words, in code mode, for a tooltip. A tooltip is a component Swing makes of its
+  /// own, so the `html.disable` of the label it is for does not reach it, and a tip that starts
+  /// with the HTML marker would be read as markup. Such a tip is escaped, so it shows as it was
+  /// written.
+  static String tip(String shown) {
+    return Html.literal(shown);
   }
 
   void setText(String value) {

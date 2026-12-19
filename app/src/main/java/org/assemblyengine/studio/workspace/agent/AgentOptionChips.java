@@ -98,7 +98,8 @@ final class AgentOptionChips extends StudioPanel {
     strip.removeAll();
     chips.clear();
     for (var option : kept) {
-      var chip = Buttons.secondary(option.id(), Buttons.Height.COMPACT);
+      // The words are the agent's, so they are set once the chip is made, never as its first text.
+      var chip = AgentThread.agentButton(Buttons.secondary("", Buttons.Height.COMPACT), "");
       chip.setName("agentOptionChip:" + option.id());
       chip.setIcon(Icons.get("chevron-down", StudioTheme.px("icon-sm"), "text-secondary"));
       chip.setHorizontalTextPosition(SwingConstants.LEADING);
@@ -115,7 +116,7 @@ final class AgentOptionChips extends StudioPanel {
     var label = AgentOptionRows.chipLabel(option);
     var name = AgentOptionRows.optionName(option);
     chip.setText(label);
-    chip.setToolTipText(name + ": " + label);
+    chip.setToolTipText(AgentText.tip(name + ": " + label));
     chip.getAccessibleContext().setAccessibleName(name + ": " + label);
     chip.getAccessibleContext().setAccessibleDescription("Choose " + name);
   }
@@ -131,9 +132,14 @@ final class AgentOptionChips extends StudioPanel {
         .showAt(anchor);
   }
 
+  private void showFolded() {
+    foldedMenu().show(fold, 0, fold.getHeight());
+  }
+
   /// The menu behind the folded button: one submenu for each option that has no chip. An option
   /// with a long list opens its own menu, which can filter, in place of a submenu that could not.
-  private void showFolded() {
+  /// It is made apart from showing it so a test can read it.
+  JPopupMenu foldedMenu() {
     var menu = new JPopupMenu();
     menu.getAccessibleContext().setAccessibleName(FOLD);
     for (var option : options.all()) {
@@ -141,23 +147,25 @@ final class AgentOptionChips extends StudioPanel {
       var choices = AgentOptionRows.choices(option);
       var name = AgentOptionRows.optionName(option);
       if (choices.size() > AgentOptionRows.FILTER_AFTER) {
-        var item = new JMenuItem(name + "…");
+        var item = AgentThread.agentButton(new JMenuItem(), name + "…");
         item.addActionListener(event -> open(option.id()));
         menu.add(item);
         continue;
       }
-      var submenu = new JMenu(name + ": " + AgentOptionRows.chipLabel(option));
+      var submenu =
+          AgentThread.agentButton(new JMenu(), name + ": " + AgentOptionRows.chipLabel(option));
       for (var choice : choices) {
         var row =
             new AgentOptionRows.Choice(
                 choice, choice.value().equals(option.currentValue()), "", false);
-        var item = new JCheckBoxMenuItem(row.label(), row.current());
+        var item = AgentThread.agentButton(new JCheckBoxMenuItem(), row.label());
+        item.setSelected(row.current());
         item.addActionListener(event -> options.choose(option.id(), choice.value()));
         submenu.add(item);
       }
       menu.add(submenu);
     }
-    menu.show(fold, 0, fold.getHeight());
+    return menu;
   }
 
   /// The chip of an option, or null when it has none.
