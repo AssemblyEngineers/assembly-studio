@@ -562,6 +562,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       plans = createPlans();
       annotations = createAnnotations();
       marks = new SceneMarks(view3d, layers);
+      // Review is built once its scene parts exist and before the preview's design state is first
+      // synced, which reads whether a review is open. Its pick claim follows the finding marks'.
+      proposals = createReview();
       conflicts = connectPreviewAndFindings();
       localScene = createLocalScene(worldScene);
       inspector = createInspector();
@@ -573,7 +576,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       messages = createDesignMessages();
       inline = new InlineFindings(editor, lsp, findings, messages, this::run, this::openFinding);
       selectionReveal = connectInspectorMessagesAndSelection();
-      proposals = createReview();
       agent = createAgent(mode());
       designFileWorkflow = createDesignFiles(prompts);
       dock = createDock();
@@ -1330,9 +1332,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         inputs,
         pendingSolves,
         () -> plans.standing(),
-        new NextStep.Busy(
-            () -> agent != null && agent.turnRunning(),
-            () -> proposals != null && proposals.isOpen()));
+        new NextStep.Busy(() -> agent != null && agent.turnRunning(), () -> proposals.isOpen()));
   }
 
   private ReceiptSummary createReceiptSummary() {
@@ -2107,7 +2107,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// Whether an agent may be writing the site's files: from the checkpoint its turn reserves, which
   /// is taken before the Agent pane reports a running turn, until its files reach Review.
   private boolean agentWriting() {
-    return proposals != null && proposals.agentOwnsDisk() || agent != null && agent.turnRunning();
+    return proposals.agentOwnsDisk() || agent != null && agent.turnRunning();
   }
 
   /// The file and 1-based line of the editor's caret, such as `plots/yard.ae:2`.
@@ -2529,7 +2529,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     view3d.designFacts(
         DesignState.site(lsp, PreviewData.updating(lsp))
             .withStop(extensions.anyStop())
-            .withReview(proposals != null && proposals.isOpen())
+            .withReview(proposals.isOpen())
             .withDrawingTools(toolbar != null && toolbar.hasDrawingTools()));
   }
 
@@ -3256,20 +3256,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   public String paletteActionName(StudioAction action) {
     if (action.id().equals("view.show-selection"))
       return action.name() + (selections.preview().planSelected() ? ": plan" : ": selection");
-    if (proposals != null
-        && (action.id().equals(ProposalController.UNDO_KEEP)
-            || action.id().equals(ProposalController.REDO_KEEP)))
+    if (action.id().equals(ProposalController.UNDO_KEEP)
+        || action.id().equals(ProposalController.REDO_KEEP))
       return proposals.keepActionName(action.id(), action.name());
-    if (proposals != null) {
-      var caption = proposals.actionCaption(action.id());
-      if (!caption.isEmpty()) return caption;
-    }
+    var caption = proposals.actionCaption(action.id());
+    if (!caption.isEmpty()) return caption;
     return actionName(action);
   }
 
   @Override
   public CommandTargets captureCommandTargets() {
-    var review = proposals == null ? CommandTargets.LIVE : proposals.captureReviewFileTarget();
+    var review = proposals.captureReviewFileTarget();
     var selected = runLog.selected();
     Integer runId = selected == null ? null : selected.id();
     var changed = "The selected run changed.";
@@ -3374,9 +3371,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void explainRefusal(String id, String reason) {
-    if (id.equals(ProposalController.ACCEPT)
-        && proposals != null
-        && proposals.deferSolveAcceptance(reason)) return;
+    if (id.equals(ProposalController.ACCEPT) && proposals.deferSolveAcceptance(reason)) return;
     status.message(reason);
   }
 
@@ -3694,8 +3689,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// "creating a plan".
   private String authoringRefusal(String action) {
     if (agent != null && agent.turnRunning()) return "Wait for the agent turn to finish.";
-    if (proposals != null && proposals.isOpen())
-      return "Finish the open review before " + action + ".";
+    if (proposals.isOpen()) return "Finish the open review before " + action + ".";
     return null;
   }
 
