@@ -509,13 +509,18 @@ final class AgentPermissionCards {
       int gap = StudioTheme.px("space-6");
       boolean runs = asked.kind() == AgentToolText.Kind.TERMINAL;
       var exact = exactText(asked);
+      var engine =
+          runs && !exact.isEmpty()
+              ? AgentToolText.engineEffect(call.row().fields, request.network(), policy)
+              : Optional.<AgentToolText.EngineEffect>empty();
       var body = new ArrayList<Component>();
-      addPermissionSubject(body, asked, runs, exact);
+      addPermissionSubject(body, asked, runs, exact, engine);
       addPermissionWrites(body, asked, runs);
-      addConsequence(body, request, asked);
+      // Studio knows what its own engine does, so the caution that it can't check does not apply.
+      addConsequence(body, request, engine.isPresent() ? withoutCaution(asked) : asked);
       var choices = permissionChoices();
       var parts = new ArrayList<Component>();
-      parts.add(header(asked));
+      parts.add(header(asked, engine));
       parts.add(new RequestBody(Ui.stack(gap, body.toArray(Component[]::new))));
       parts.add(choices.row());
       if (always.isPresent()) {
@@ -528,13 +533,23 @@ final class AgentPermissionCards {
       var after = permissionChoiceDetails(request, asked, choices.labels());
       if (after != null) parts.add(after);
       view.getAccessibleContext()
-          .setAccessibleDescription(exact.isEmpty() ? asked.unsaid() : asked.says() + " " + exact);
+          .setAccessibleDescription(
+              exact.isEmpty()
+                  ? asked.unsaid()
+                  : engine.isPresent()
+                      ? engine.get().heading() + " " + engine.get().line() + " " + exact
+                      : asked.says() + " " + exact);
       return Ui.stack(gap, parts.toArray(Component[]::new));
     }
 
     /// The warning icon and what is asked, with how many requests wait at the right.
-    private JComponent header(AgentToolText.Asked asked) {
-      var heading = Ui.title(heading(asked.kind(), asked.files().size()));
+    private JComponent header(
+        AgentToolText.Asked asked, Optional<AgentToolText.EngineEffect> engine) {
+      var heading =
+          Ui.title(
+              engine.isPresent()
+                  ? engine.get().heading()
+                  : heading(asked.kind(), asked.files().size()));
       heading.setName("agentPermissionTitle");
       heading.setIcon(Icons.get("warning", StudioTheme.px("icon-md"), "warning-text"));
       heading.setIconTextGap(StudioTheme.px("space-6"));
@@ -587,8 +602,26 @@ final class AgentPermissionCards {
       return SwingUtilities.isDescendingFrom(component, panel);
     }
 
+    private static AgentToolText.Asked withoutCaution(AgentToolText.Asked asked) {
+      return new AgentToolText.Asked(
+          asked.kind(),
+          asked.says(),
+          asked.exact(),
+          asked.unsaid(),
+          asked.described(),
+          asked.files(),
+          asked.changes(),
+          asked.places(),
+          asked.moreContent(),
+          "");
+    }
+
     private static void addPermissionSubject(
-        List<Component> parts, AgentToolText.Asked asked, boolean runs, String exact) {
+        List<Component> parts,
+        AgentToolText.Asked asked,
+        boolean runs,
+        String exact,
+        Optional<AgentToolText.EngineEffect> engine) {
       if (!exact.isEmpty()) {
         // What the agent says it will do is the heading's question and the text under it, so the
         // sentence that used to introduce the text is only the accessible description now.
@@ -598,7 +631,15 @@ final class AgentPermissionCards {
                 runs ? "Command to allow" : "What to allow",
                 runs ? 8 : Math.min(8, asked.files().size() + 1));
         command.setText(exact);
-        parts.add(command);
+        if (engine.isPresent()) {
+          // Studio's own engine: the sentence leads and the exact command is one click away.
+          var effect = note(engine.get().line(), "text-primary");
+          effect.setName("agentPermissionEffect");
+          parts.add(effect);
+          parts.add(new Disclosure("Show command", "agentPermissionCommandDisclosure", command));
+        } else {
+          parts.add(command);
+        }
       } else {
         // Nothing stands in for a command the agent did not give: not its title, which is free
         // text, and not a guess.

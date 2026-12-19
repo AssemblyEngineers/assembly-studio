@@ -529,4 +529,26 @@ class AgentToolTextTest {
         List.of("https://example.com"),
         AgentToolText.files(page, SITE).stream().map(AgentSaid::raw).toList());
   }
+
+  private static Optional<AgentToolText.EngineEffect> engineEffect(String command) {
+    var fields = AgentFields.of(Map.of("kind", "execute", "rawInput", Map.of("command", command)));
+    return AgentToolText.engineEffect(fields, false, AgentPolicy.of(SITE, Path.of("/opt/e/ae")));
+  }
+
+  @Test
+  void onlyStudiosOwnChangingEngineFormsGetPlainWords() {
+    assertEquals(
+        "Create a plan?",
+        engineEffect("ae plan --snapshot x --registry y").orElseThrow().heading());
+    assertEquals(
+        "Render plan images?", engineEffect("/opt/e/ae --json render p-1").orElseThrow().heading());
+    assertEquals("Format design files?", engineEffect("ae fmt").orElseThrow().heading());
+    assertTrue(engineEffect("ae fmt --check").isEmpty(), "a check is asked about as it was");
+    assertTrue(engineEffect("echo hi").isEmpty(), "Studio cannot say what a shell command does");
+    assertTrue(engineEffect("ae plan; rm -rf x").isEmpty(), "a chain is not simple");
+    assertTrue(engineEffect("/tmp/other/ae plan").isEmpty(), "another program named ae");
+    var fields =
+        AgentFields.of(Map.of("kind", "execute", "rawInput", Map.of("command", "ae plan")));
+    assertTrue(AgentToolText.engineEffect(fields, false, null).isEmpty(), "no policy, no words");
+  }
 }

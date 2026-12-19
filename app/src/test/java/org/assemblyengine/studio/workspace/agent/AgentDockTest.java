@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
@@ -40,6 +41,7 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Disclosure;
 import org.assemblyengine.studio.workspace.ReviewScreenshotTest;
 import org.assemblyengine.studio.workspace.ScriptedAgent;
 import org.junit.jupiter.api.Test;
@@ -79,6 +81,11 @@ class AgentDockTest {
   }
 
   private Live open(Theme theme, List<Map<String, Object>> tail) throws Exception {
+    return open(theme, tail, Optional.empty());
+  }
+
+  private Live open(Theme theme, List<Map<String, Object>> tail, Optional<Path> engine)
+      throws Exception {
     var script = Files.createTempFile(temporary.toRealPath(), "agent-", ".jsonl");
     var site = temporary.toRealPath();
     Object options;
@@ -89,7 +96,7 @@ class AgentDockTest {
     }
     ScriptedAgent.writeScript(
         script,
-        AgentPolicy.of(site, null, List.of()),
+        AgentPolicy.of(site, engine.orElse(null), List.of()),
         Map.of("sessionId", "s", "configOptions", options),
         tail);
     var command = ScriptedAgent.command(script);
@@ -119,6 +126,7 @@ class AgentDockTest {
                   AgentClient.start(
                       agent.command(), policy, AgentClient.SYSTEM, children, permissions)));
     });
+    SwingUtilities.invokeAndWait(() -> holder.get().engine(() -> engine));
     return new Live(holder.get(), children);
   }
 
@@ -306,6 +314,46 @@ class AgentDockTest {
         var card = component(panel, "agentPermissionCard");
         assertFalse(card.isVisible(), "the dock holds no request once it is answered");
         assertTrue(component(panel, "agentContextChips").isVisible(), "the chips come back");
+      });
+    }
+  }
+
+  /// Studio's own engine changing a site is said in words, with the exact command one click away.
+  /// Any other command keeps the plain card, which shows the command and cautions about it.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void anEngineRequestSaysWhatItDoesAndKeepsTheCommandClosed(Theme theme) throws Exception {
+    var engine = Files.createFile(temporary.toRealPath().resolve("ae"));
+    try (var live = open(theme, oneRequest(), Optional.of(engine))) {
+      var panel = live.panel();
+      connect(panel);
+      send(panel, "Add a bench");
+      awaitState(() -> panel.waitingPermissions() == 1, "the request");
+      SwingUtilities.invokeAndWait(() -> {
+        layout(panel, 420, 620);
+        assertEquals(
+            "Create a plan?", ((JLabel) component(panel, "agentPermissionTitle")).getText());
+        assertTrue(
+            ((JTextComponent) component(panel, "agentPermissionEffect"))
+                .getText()
+                .contains("reaches no server"));
+        var disclosure =
+            (Disclosure) component(panel, "agentPermissionCommandDisclosure").getParent();
+        assertFalse(disclosure.content().isVisible(), "the command starts closed");
+        assertNull(component(panel, "agentPermissionCaution"), "Studio knows what this does");
+      });
+      ReviewScreenshotTest.shoot(
+          "agent-dock-request-engine", theme, panel, new Dimension(420, 620));
+      SwingUtilities.invokeAndWait(() -> {
+        var disclosure =
+            (Disclosure) component(panel, "agentPermissionCommandDisclosure").getParent();
+        disclosure.toggle().doClick();
+        layout(panel, 420, 620);
+        assertEquals(
+            "ae plan --snapshot a --registry b",
+            ((JTextComponent) component(panel, "agentPermissionCommand")).getText());
+        assertNotNull(component(panel, "agentAlwaysAllow"), "Always allow is unchanged");
+        ((JButton) component(panel, "agentReject")).doClick();
       });
     }
   }

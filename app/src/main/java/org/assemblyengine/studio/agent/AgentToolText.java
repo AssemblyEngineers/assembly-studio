@@ -257,6 +257,52 @@ public final class AgentToolText {
       int moreContent,
       String caution) {}
 
+  /// What Studio can say in plain words about a request to run its own engine.
+  ///
+  /// @param heading the question the card asks
+  /// @param line what the engine does and where, in one sentence
+  public record EngineEffect(String heading, String line) {}
+
+  /// The plain words for a command that is one of Studio's own engine's changing subcommands: a
+  /// simple command whose program is Studio's engine and whose first word after `--json` is `plan`,
+  /// `render` or `fmt` without `--check`. Studio writes nothing about any other command, since it
+  /// cannot know what a shell command it did not write will do.
+  ///
+  /// @param network whether the request asks for a sandboxed command to reach a host
+  /// @param policy the rules in force, or null before there are any
+  public static Optional<EngineEffect> engineEffect(
+      AgentFields fields, boolean network, AgentPolicy policy) {
+    if (policy == null || network) return Optional.empty();
+    var command = AgentCall.of(false, fields, policy).command();
+    if (command == null || !command.simple() || command.tokens().isEmpty()) return Optional.empty();
+    if (!AgentCommand.studioEngine(command.tokens().getFirst(), policy)) return Optional.empty();
+    var rest = command.afterJson();
+    if (rest.isEmpty()) return Optional.empty();
+    return switch (rest.getFirst()) {
+      case "plan" ->
+          Optional.of(
+              new EngineEffect(
+                  "Create a plan?",
+                  "The agent wants to create a plan of this site’s design. The engine saves the"
+                      + " plan in this site and reaches no server."));
+      case "render" ->
+          Optional.of(
+              new EngineEffect(
+                  "Render plan images?",
+                  "The agent wants to render images of a plan. The engine saves them in this site"
+                      + " and reaches no server."));
+      case "fmt" ->
+          rest.contains("--check")
+              ? Optional.empty()
+              : Optional.of(
+                  new EngineEffect(
+                      "Format design files?",
+                      "The agent wants to rewrite the formatting of design files in this site."
+                          + " Review shows the changes when the turn ends."));
+      default -> Optional.empty();
+    };
+  }
+
   /// Formats a permission request without a sandbox network override.
   public static Asked asked(AgentFields fields, Path site) {
     return asked(fields, site, false);
