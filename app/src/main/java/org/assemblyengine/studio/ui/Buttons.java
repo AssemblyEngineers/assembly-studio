@@ -7,7 +7,6 @@ import com.formdev.flatlaf.util.UIScale;
 import java.awt.AlphaComposite;
 import java.awt.BasicStroke;
 import java.awt.Dimension;
-import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Insets;
@@ -149,6 +148,18 @@ public final class Buttons {
     return button;
   }
 
+  /// An icon-only primary button, square at the size of the given height. It keeps the keyboard,
+  /// unlike the quiet icon buttons: it is the main action of its place, so Tab reaches it.
+  public static JButton primary(Icon icon, String accessibleName, Height height) {
+    var button = new ControlButton(null, height);
+    button.setIcon(icon);
+    button.putClientProperty(FlatClientProperties.STYLE_CLASS, "primary");
+    button.putClientProperty(ROLE, Role.PRIMARY);
+    iconOnly(button, accessibleName, height);
+    button.setFocusable(true);
+    return button;
+  }
+
   /// Makes a button the main action of its place, or one of the actions beside it. For an action
   /// that stays where it is but stops being what the place recommends, such as keeping changes that
   /// have a finding which stops a plan. Only for a button made by [#primary] or [#secondary]: a
@@ -185,14 +196,6 @@ public final class Buttons {
   /// An unbordered accent action that underlines its label on hover or keyboard focus.
   public static JButton link(String text, Height height) {
     var button = quiet(text, height);
-    linkStyle(button);
-    return button;
-  }
-
-  /// A link whose label is set in `face`, such as the exact words of a command.
-  public static JButton link(String text, Height height, Font face) {
-    var button = quiet(text, height);
-    button.setFont(face);
     linkStyle(button);
     return button;
   }

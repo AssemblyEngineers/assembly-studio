@@ -34,7 +34,7 @@ public final class WrapRow extends StudioPanel {
     int widest = 0;
     for (var line : lines) {
       int used = 0;
-      for (var child : line) used += child.getPreferredSize().width + (used > 0 ? gap : 0);
+      for (var child : line) used += fit(child, width) + (used > 0 ? gap : 0);
       widest = Math.max(widest, used);
     }
     lastHeight = heightOf(lines);
@@ -47,7 +47,7 @@ public final class WrapRow extends StudioPanel {
     int used = 0;
     for (var child : getComponents()) {
       if (!child.isVisible()) continue;
-      int width = child.getPreferredSize().width;
+      int width = fit(child, available);
       if (!line.isEmpty() && used + gap + width > available) {
         lines.add(line);
         line = new ArrayList<>();
@@ -58,6 +58,11 @@ public final class WrapRow extends StudioPanel {
     }
     if (!line.isEmpty()) lines.add(line);
     return lines;
+  }
+
+  private static int fit(Component child, int available) {
+    int wanted = child.getPreferredSize().width;
+    return available > 0 ? Math.max(1, Math.min(wanted, available)) : wanted;
   }
 
   private int heightOf(List<List<Component>> lines) {
@@ -113,8 +118,9 @@ public final class WrapRow extends StudioPanel {
         int x = 0;
         for (var child : line) {
           var size = child.getPreferredSize();
-          child.setBounds(x, y + (tallest - size.height) / 2, size.width, size.height);
-          x += size.width + gap;
+          int width = fit(child, parent.getWidth());
+          child.setBounds(x, y + (tallest - size.height) / 2, width, size.height);
+          x += width + gap;
         }
         y += tallest + gap;
       }
