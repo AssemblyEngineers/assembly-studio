@@ -221,6 +221,62 @@ class CameraTest {
   }
 
   @Test
+  void lookingTurnsAboutTheEyeThroughAFullCircle() {
+    var start = Camera.walking(10.5, 65.62, -3.5, Math.toRadians(20), 0);
+    var camera = start;
+    for (int step = 0; step < 36; step++) {
+      camera = camera.look(Math.toRadians(10), step % 2 == 0 ? 0.05 : -0.05);
+      assertEye(start, camera);
+      assertEquals(Camera.MIN_DISTANCE, camera.distance(), EPSILON);
+    }
+    assertEquals(start.yaw() + 2 * Math.PI, camera.yaw(), 1e-9);
+  }
+
+  @Test
+  void lookingKeepsTheEyeWhenThePitchHitsItsClamp() {
+    var start = Camera.walking(0, 70, 0, 1, 0);
+    var up = start.look(0, -10);
+    var down = start.look(0, 10);
+    assertEye(start, up);
+    assertEye(start, down);
+    assertEquals(-Math.toRadians(88), up.pitch(), EPSILON);
+    assertEquals(Math.toRadians(88), down.pitch(), EPSILON);
+  }
+
+  @Test
+  void aNegativePitchLooksUpAndTheTargetIsAheadOfTheEye() {
+    var camera = Camera.walking(0, 70, 0, 0, -Math.toRadians(30));
+    assertTrue(camera.y() > 70, "the target is above the eye");
+    assertEquals(0, camera.x(), EPSILON);
+    assertTrue(camera.z() > 0, "yaw zero looks along positive z");
+    var turned = camera.look(Math.toRadians(90), 0);
+    assertTrue(turned.x() < 0, "positive yaw looks to the right, which is negative x here");
+  }
+
+  @Test
+  void aWalkingCameraDrawsNearerAndNotAsFarAsAnOrbitOne() {
+    var walking = Camera.walking(0, 70, 0, 0, 0);
+    var orbit = Camera.initial();
+    assertEquals(0.1, walking.near(), EPSILON);
+    assertEquals(0.5, orbit.near(), EPSILON);
+    assertTrue(walking.far() < orbit.far());
+    assertEquals(8000, orbit.far(), EPSILON);
+    // A wall half a block ahead, in a corridor one block wide, is in front of the near plane.
+    float[] m = walking.viewProjection(1.6);
+    double depth = 0.3;
+    double w = m[3] * 0 + m[7] * 70 + m[11] * depth + m[15];
+    assertTrue(w > walking.near() - 1e-6, "clip w is the distance ahead of the eye");
+    double z = m[2] * 0 + m[6] * 70 + m[10] * depth + m[14];
+    assertTrue(z / w > -1, "a surface 0.3 ahead is inside the clip volume");
+  }
+
+  private static void assertEye(Camera expected, Camera actual) {
+    var a = expected.eye();
+    var b = actual.eye();
+    for (int i = 0; i < 3; i++) assertEquals(a[i], b[i], 1e-9);
+  }
+
+  @Test
   void coordinatesAcceptTwoOrThreeNumbers() {
     assertEquals(new Coordinates(12, null, -4), Coordinates.parse(" 12, -4 "));
     assertEquals(new Coordinates(1.5, 64.0, 2), Coordinates.parse("1.5 64 2"));

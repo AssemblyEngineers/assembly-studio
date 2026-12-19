@@ -29,6 +29,22 @@ public record Camera(double x, double y, double z, double yaw, double pitch, dou
   private static final double NEAR = 0.5;
   private static final double FAR = 8000;
 
+  // The nearest near plane, which a camera at the minimum distance gets. A walking camera sits at
+  // that distance, and a corridor one block wide shows its walls from half a block away, so the
+  // usual 0.5 would clip them.
+  private static final double MIN_NEAR = 0.1;
+
+  // The near plane is this fraction of the distance to the target, between MIN_NEAR and NEAR, so
+  // an orbit view keeps the usual planes from ten blocks out and only a close one draws nearer.
+  private static final double NEAR_PER_DISTANCE = 0.05;
+
+  // The far plane over the near one. It reaches FAR at the usual near plane. A closer near plane
+  // pulls the far one in with it, which keeps the depth buffer's precision where it is needed.
+  private static final double FAR_PER_NEAR = FAR / NEAR;
+
+  /// How far the eye of a walking camera is above the cell it stands on.
+  public static final double EYE_HEIGHT = 1.62;
+
   public Camera {
     pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, pitch));
     distance = Math.max(MIN_DISTANCE, Math.min(MAX_DISTANCE, distance));
@@ -103,6 +119,41 @@ public record Camera(double x, double y, double z, double yaw, double pitch, dou
   /// raises it.
   public Camera orbit(double yawChange, double pitchChange) {
     return new Camera(x, y, z, yaw + yawChange, pitch + pitchChange, distance);
+  }
+
+  /// Turns about the eye, which stays where it is: a walking camera looks around the way a person
+  /// turns on the spot. The target moves to [#MIN_DISTANCE] ahead of the eye, so framing, picking
+  /// and an extension's camera read this as the same record. Positive yaw looks toward the right of
+  /// the view and positive pitch looks down, which is the sign [#orbit] uses, so one drag turns
+  /// either.
+  public Camera look(double yawChange, double pitchChange) {
+    double[] e = eye();
+    return walking(e[0], e[1], e[2], yaw + yawChange, pitch + pitchChange);
+  }
+
+  /// A camera with its eye at a point, looking along a heading, at [#MIN_DISTANCE] from its target.
+  /// Looking up is a negative pitch, and the pitch clamp applies.
+  public static Camera walking(double eyeX, double eyeY, double eyeZ, double yaw, double pitch) {
+    double clamped = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, pitch));
+    double cp = Math.cos(clamped);
+    return new Camera(
+        eyeX - MIN_DISTANCE * cp * Math.sin(yaw),
+        eyeY - MIN_DISTANCE * Math.sin(clamped),
+        eyeZ + MIN_DISTANCE * cp * Math.cos(yaw),
+        yaw,
+        clamped,
+        MIN_DISTANCE);
+  }
+
+  /// The distance of the near plane. A camera that is close to its target, as a walking one always
+  /// is, draws nearer than a far one.
+  double near() {
+    return Math.max(MIN_NEAR, Math.min(NEAR, distance * NEAR_PER_DISTANCE));
+  }
+
+  /// The distance of the far plane.
+  double far() {
+    return Math.min(FAR, near() * FAR_PER_NEAR);
   }
 
   /// Slides the target across the view. Dragging the world with the pointer is a slide the other
@@ -256,9 +307,11 @@ public record Camera(double x, double y, double z, double yaw, double pitch, dou
     double[] projection = new double[16];
     projection[0] = t / aspect;
     projection[5] = t;
-    projection[10] = (FAR + NEAR) / (NEAR - FAR);
+    double near = near();
+    double far = far();
+    projection[10] = (far + near) / (near - far);
     projection[11] = -1;
-    projection[14] = 2 * FAR * NEAR / (NEAR - FAR);
+    projection[14] = 2 * far * near / (near - far);
 
     float[] product = new float[16];
     for (int column = 0; column < 4; column++) {
