@@ -350,7 +350,8 @@ public final class Actions {
     addLocal("scene.toggle-annotations", "Show or hide annotation pins");
     addLocal("annotations.toggle-through-terrain", "Show or hide pins behind terrain");
     addLocal("annotations.add-at", "Add annotation at coordinates…");
-    addLocal("annotations.add-by-click", "Add annotation by click");
+    addLocal("annotations.add-by-click", "Annotate on canvas");
+    addLocal("annotations.add-box", "Annotate box on canvas");
     addLocal("annotations.copy", "Copy annotation with coordinates");
     addKeyedLocal(
         "annotations.frame",
@@ -702,6 +703,7 @@ public final class Actions {
           "extensions.manage",
           "annotations.add-at",
           "annotations.add-by-click",
+          "annotations.add-box",
           "annotations.copy",
           "annotations.edit",
           "annotations.relink",

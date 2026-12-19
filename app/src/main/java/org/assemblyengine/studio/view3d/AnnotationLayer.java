@@ -56,8 +56,12 @@ public final class AnnotationLayer implements AutoCloseable {
     return visible ? build.meshes() : List.of();
   }
 
+  public List<Annotation> notes() {
+    return notes;
+  }
+
   public int count() {
-    return (int) notes.stream().filter(note -> note.at().isPresent()).count();
+    return (int) notes.stream().filter(Annotation::isSpatial).count();
   }
 
   private record Tile(int x, int y, int z) {}
@@ -65,8 +69,9 @@ public final class AnnotationLayer implements AutoCloseable {
   private List<TileMesh> meshes(List<Annotation> held) {
     var tiles = new LinkedHashMap<Tile, List<Annotation>>();
     for (var note : held) {
-      if (note.at().isEmpty()) continue;
-      var at = note.at().get();
+      var anchor = note.anchor();
+      if (anchor.isEmpty()) continue;
+      var at = anchor.get();
       var tile =
           new Tile(
               Math.floorDiv(at.x(), TilePlan.TILE_BLOCKS),
@@ -87,8 +92,9 @@ public final class AnnotationLayer implements AutoCloseable {
               .order(ByteOrder.LITTLE_ENDIAN);
       int maxY = oy;
       for (var note : entry.getValue()) {
-        var at = note.at().orElseThrow();
-        int y = (at.y() - oy) * VertexLayout.UNITS + VertexLayout.UNITS / 2;
+        var at = note.anchor().orElseThrow();
+        int yOffset = note.box().isPresent() ? VertexLayout.UNITS : VertexLayout.UNITS / 2;
+        int y = (at.y() - oy) * VertexLayout.UNITS + yOffset;
         int x = (at.x() - ox) * VertexLayout.UNITS + VertexLayout.UNITS / 2;
         int z = (at.z() - oz) * VertexLayout.UNITS + VertexLayout.UNITS / 2;
         int swatch =

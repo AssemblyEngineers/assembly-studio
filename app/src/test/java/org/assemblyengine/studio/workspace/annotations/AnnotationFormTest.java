@@ -315,4 +315,52 @@ class AnnotationFormTest {
       }
     });
   }
+
+  @Test
+  void boxFormValidatesMinDoesNotExceedMaxAndSubmitsBoxDraft() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var fields =
+          List.of(
+              new JTextField("10"),
+              new JTextField("64"),
+              new JTextField("-20"),
+              new JTextField("5"),
+              new JTextField("70"),
+              new JTextField("-10"));
+      var note = new JTextArea("Build the depot here.");
+      var drafts = new ArrayList<AnnotationForm.Draft>();
+      var dialog =
+          new AnnotationForm(
+                  fields,
+                  note,
+                  true,
+                  "",
+                  false,
+                  () -> true,
+                  draft -> {
+                    drafts.add(draft);
+                    return CompletableFuture.completedFuture(null);
+                  })
+              .scaffold();
+      dialog.primaryButton().doClick(0);
+      assertFalse(dialog.dismissed(), "min X > max X must be refused");
+      assertTrue(drafts.isEmpty());
+      assertEquals("error", fields.get(3).getClientProperty("JComponent.outline"));
+
+      fields.get(3).setText("24");
+      dialog.primaryButton().doClick(0);
+      assertTrue(dialog.dismissed());
+      assertEquals(
+          List.of(
+              new AnnotationForm.Draft(
+                  Optional.empty(),
+                  Optional.of(
+                      new Annotation.Box(
+                          new Annotation.Position(10, 64, -20),
+                          new Annotation.Position(24, 70, -10))),
+                  "Build the depot here.")),
+          drafts);
+    });
+  }
 }

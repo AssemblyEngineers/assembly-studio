@@ -7,13 +7,10 @@ import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.HeadlessException;
 import java.awt.Insets;
-import java.awt.KeyEventDispatcher;
-import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.ActionEvent;
-import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
@@ -64,19 +61,17 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.EmptyState;
-import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.ProblemDetails;
-import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.view3d.AnnotationCanvas;
 import org.assemblyengine.studio.view3d.AnnotationLayer;
 import org.assemblyengine.studio.view3d.Coordinates;
 import org.assemblyengine.studio.view3d.Ray;
 import org.assemblyengine.studio.view3d.View3dPane;
-import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.editor.DesignHistory;
 
 /// The working notes beside the Inspector, with one serial background owner for file reads and
@@ -113,20 +108,20 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
       };
   private final JLabel notice = Ui.small("Loading annotations", "text-secondary");
   private final JPanel readDetails = new StudioPanel(new BorderLayout());
-  private final JPanel pickNotice = new StudioPanel(new BorderLayout());
   private final CardLayout cards = new CardLayout();
   private final JPanel content = new StudioPanel(cards);
   private final JLabel empty = Ui.small(EMPTY_TEXT, "text-secondary");
   private final JLabel emptyTitle = Ui.heading("No annotations yet");
-  private final JButton emptyFix = Buttons.secondary("Add annotation…", Buttons.Height.COMPACT);
-  private String emptyAction = "annotations.add-at";
+  private final JButton emptyFix = Buttons.secondary("Annotate on canvas", Buttons.Height.COMPACT);
+  private String emptyAction = "annotations.add-by-click";
   private final Map<String, JButton> buttons = new LinkedHashMap<>();
   private final JButton noteActions = iconButton("more", "Annotation actions");
   private final Component addGap = Box.createHorizontalStrut(StudioTheme.px("space-4"));
   private final ScheduledExecutorService worker =
       Executors.newSingleThreadScheduledExecutor(
           Thread.ofVirtual().name("studio-annotations").factory());
-  private Function<Ray, Optional<Annotation.Position>> picker = ray -> Optional.empty();
+  private Function<Ray, Optional<AnnotationCanvas.DesignPick>> designPicker =
+      ray -> Optional.empty();
   private Consumer<DialogScaffold> addPrompt = form -> form.showModal(this, "Add annotation");
   private Supplier<Optional<Annotations.Target>> selection = Optional::empty;
   private Supplier<Optional<List<LanguageServer.Element>>> settledDesign = Optional::empty;
@@ -148,10 +143,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
   private final List<Runnable> notesChanged = new CopyOnWriteArrayList<>();
   private boolean writing;
   private boolean refreshingList;
-  private boolean addingByClick;
-  private Optional<Annotations.Target> pinTarget = Optional.empty();
   private String menuTargetId;
-  private final KeyEventDispatcher cancelPickOnEscape = this::cancelPickOnEscape;
   private volatile boolean closed;
 
   public AnnotationsPanel(
@@ -170,32 +162,30 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     list.addListSelectionListener(event -> {
       if (event.getValueIsAdjusting() || refreshingList) return;
       refreshButtons();
+      scene.annotationCanvas().notesChanged();
       var selected = list.getSelectedValue();
       if (selected != null) frame(selected);
     });
     installContextMenu();
-    var add = Buttons.secondary("Add annotation…", Buttons.Height.COMPACT);
-    int padding = StudioTheme.px("space-4");
-    add.setMargin(new Insets(0, padding, 0, padding));
-    var byClick = iconButton("select", "Pick location for annotation…");
+    var annotate = Buttons.secondary("Annotate", Buttons.Height.COMPACT);
+    int padding = StudioTheme.px("space-6");
+    annotate.setMargin(new Insets(0, padding, 0, padding));
+    var addBox = iconButton("area", "Annotate box on canvas");
+    var addAt = iconButton("go-to", "Add annotation at coordinates…");
     var copy = iconButton("copy", "Copy");
     noteActions.setName("annotations.note-actions");
     noteActions.addActionListener(event -> {
       var target = selectedNote();
       if (target != null) noteMenu(target, false).show(noteActions, 0, noteActions.getHeight());
     });
-    bindButton("annotations.add-at", add);
-    bindButton("annotations.add-by-click", byClick);
+    bindButton("annotations.add-by-click", annotate);
+    bindButton("annotations.add-box", addBox);
+    bindButton("annotations.add-at", addAt);
     bindButton("annotations.copy", copy);
     int gap = StudioTheme.px("space-6");
     var body = new StudioPanel(new BorderLayout(0, gap));
     body.setOpaque(false);
-    pickNotice.setOpaque(false);
-    pickNotice.setVisible(false);
-    FocusReturn.install(pickNotice);
-    body.add(
-        Ui.column(gap, Ui.row(0, add, addGap, byClick, copy, noteActions), pickNotice),
-        BorderLayout.NORTH);
+    body.add(Ui.row(0, annotate, addGap, addBox, addAt, copy, noteActions), BorderLayout.NORTH);
     empty.setName("annotations-empty");
     emptyFix.setName("annotationsEmptyAction");
     emptyFix.addActionListener(event -> actions.run(emptyAction));
@@ -217,8 +207,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     readDetails.setVisible(false);
     body.add(Ui.column(gap, readDetails, footer), BorderLayout.SOUTH);
     add(PaneContent.fill(body), BorderLayout.CENTER);
-    scene.onAnnotationLocationClick(() -> !closed && addingByClick, this::pickLocation);
-    scene.onModeChange(this::cancelPickingOutsideScene);
+    scene.annotationCanvas().bind(new CanvasHost());
     showListActions(false);
     refreshButtons();
     refresh();
@@ -344,7 +333,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
   }
 
   private void showListActions(boolean visible) {
-    buttons.get("annotations.add-at").setVisible(visible);
+    buttons.get("annotations.add-by-click").setVisible(visible);
     addGap.setVisible(visible);
     buttons.get("annotations.copy").setVisible(visible);
     noteActions.setVisible(visible);
@@ -357,7 +346,13 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
   }
 
   public void picker(Function<Ray, Optional<Annotation.Position>> picker) {
-    this.picker = picker;
+    designPicker =
+        ray ->
+            picker.apply(ray).map(cell -> new AnnotationCanvas.DesignPick(cell, Optional.empty()));
+  }
+
+  public void designPicker(Function<Ray, Optional<AnnotationCanvas.DesignPick>> picker) {
+    designPicker = picker;
   }
 
   public void onChanged(Runnable listener) {
@@ -529,7 +524,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     if (closed) return "This site is closed.";
     return switch (id) {
       case "annotations.refresh" -> null;
-      case "annotations.add-at", "annotations.add-by-click" ->
+      case "annotations.add-at", "annotations.add-by-click", "annotations.add-box" ->
           site.isDemo()
               ? "Recorded annotations are read-only. Open a local site to add a note."
               : writing ? "Wait for the annotation to be saved." : null;
@@ -550,7 +545,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
       case "annotations.frame" -> {
         var target = actionTarget();
         if (target == null) yield "Select an annotation first.";
-        yield target.at().isEmpty() ? "This annotation has no coordinates to frame." : null;
+        yield !target.isSpatial() ? "This annotation has no coordinates to frame." : null;
       }
       case "annotations.relink" -> {
         if (site.isDemo()) yield "Recorded annotations are read-only.";
@@ -582,20 +577,32 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
   public void run(String id) {
     switch (id) {
       case "annotations.refresh" -> refresh();
-      case "scene.toggle-annotations" -> layer.setVisible(!layer.isVisible());
+      case "scene.toggle-annotations" -> {
+        layer.setVisible(!layer.isVisible());
+        scene.annotationCanvas().notesChanged();
+      }
       case "annotations.toggle-through-terrain" ->
           layer.setThroughTerrain(!layer.isThroughTerrain());
       case "annotations.add-at" -> {
-        cancelPicking();
+        scene.annotationCanvas().cancel();
         addPrompt.accept(addForm(new JTextArea(4, 24)));
       }
       case "annotations.add-by-click" -> {
-        if (addingByClick) cancelPicking();
-        else startPicking();
+        var canvas = scene.annotationCanvas();
+        if (canvas.isActive() && !canvas.isBoxMode()) canvas.cancel();
+        else canvas.start(false);
+      }
+      case "annotations.add-box" -> {
+        var canvas = scene.annotationCanvas();
+        if (canvas.isActive() && canvas.isBoxMode()) canvas.cancel();
+        else canvas.start(true);
       }
       case "annotations.copy" -> copy(actionTarget());
       case "annotations.frame" -> frame(actionTarget());
-      case "annotations.edit" -> promptEdit(actionTarget());
+      case "annotations.edit" -> {
+        scene.annotationCanvas().cancel();
+        promptEdit(actionTarget());
+      }
       case "annotations.relink" -> {
         var target = actionTarget();
         var place = selection.get().orElseThrow();
@@ -626,7 +633,12 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
 
   private void frame(Annotation annotation) {
     if (closed || annotation == null) return;
-    annotation.at().ifPresent(at -> scene.goTo(new Coordinates(at.x(), (double) at.y(), at.z())));
+    if (annotation.at().isPresent()) {
+      var at = annotation.at().get();
+      scene.goTo(new Coordinates(at.x(), (double) at.y(), at.z()));
+    } else if (annotation.box().isPresent()) {
+      scene.frameAnnotationBox(annotation.box().get());
+    }
   }
 
   private void copy(Annotation annotation) {
@@ -648,74 +660,135 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     }
   }
 
-  private boolean cancelPickOnEscape(KeyEvent event) {
-    if (!addingByClick
-        || event.getID() != KeyEvent.KEY_PRESSED
-        || event.getKeyCode() != KeyEvent.VK_ESCAPE) return false;
-    // The command can be armed from a menu while Annotations is closed or floating elsewhere.
-    var window = KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow();
-    if (window == null
-        || (window != SwingUtilities.getWindowAncestor(scene)
-            && window != SwingUtilities.getWindowAncestor(this))) return false;
-    cancelPicking();
-    refreshButtons();
-    return true;
+  private Optional<Annotations.Target> targetForCanvas(Optional<String> pickedElement) {
+    if (pickedElement.isEmpty()) return Optional.empty();
+    var name = pickedElement.get();
+    var current = selection.get();
+    if (current.isPresent() && current.get().element().equals(name)) return current;
+    var match =
+        settledDesign
+            .get()
+            .flatMap(elements ->
+                elements.stream().filter(element -> element.name().equals(name)).findFirst());
+    return Optional.of(
+        new Annotations.Target(
+            name,
+            match.map(LanguageServer.Element::path),
+            Optional.empty(),
+            match.map(LanguageServer.Element::kind)));
   }
 
-  private void startPicking() {
-    // Selecting a location supplies coordinates for this note. It cannot change its address.
-    pinTarget = selection.get();
-    addingByClick = true;
-    scene.setMode(ViewMode.SCENE);
-    scene.notice("Click a cell to add an annotation, or press Escape to cancel.");
-    KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(cancelPickOnEscape);
-  }
-
-  private void cancelPickingOutsideScene() {
-    if (!addingByClick || scene.mode() == ViewMode.SCENE) return;
-    cancelPicking();
-    refreshButtons();
-  }
-
-  private void cancelPicking() {
-    if (!addingByClick) return;
-    addingByClick = false;
-    pinTarget = Optional.empty();
-    pickNotice.setVisible(false);
-    pickNotice.removeAll();
-    KeyboardFocusManager.getCurrentKeyboardFocusManager()
-        .removeKeyEventDispatcher(cancelPickOnEscape);
-    scene.notice(null);
-  }
-
-  private void pickLocation(Optional<Ray> ray) {
-    var picked = ray.flatMap(picker);
-    if (picked.isEmpty()) {
-      showPickFallback();
-      return;
+  private final class CanvasHost implements AnnotationCanvas.Host {
+    @Override
+    public List<Annotation> notes() {
+      return notes;
     }
-    var place = pinTarget;
-    cancelPicking();
-    refreshButtons();
-    var note = new JTextArea(4, 24);
-    addPrompt.accept(
-        annotationForm(coordinateFields(picked.get()), note, place, null, place.isEmpty())
-            .initialFocus(note));
-  }
 
-  private void showPickFallback() {
-    scene.leadingNotice("No cell picked. Try again or use Add annotation at coordinates.");
-    if (pickNotice.isVisible()) return;
-    var coordinates = Buttons.secondary("Add annotation at coordinates…", Buttons.Height.COMPACT);
-    coordinates.setActionCommand("annotations.add-at");
-    coordinates.addActionListener(event -> actions.run("annotations.add-at"));
-    pickNotice.add(
-        Ui.column(
-            StudioTheme.px("space-4"),
-            Prose.small("No cell picked.", "text-secondary"),
-            Ui.row(0, coordinates)));
-    pickNotice.setVisible(true);
-    revalidate();
+    @Override
+    public boolean visible() {
+      return layer.isVisible();
+    }
+
+    @Override
+    public String selectedId() {
+      var selected = selectedNote();
+      return selected == null ? null : selected.id();
+    }
+
+    @Override
+    public boolean canEdit() {
+      return !closed && !site.isDemo() && !writing;
+    }
+
+    @Override
+    public Optional<AnnotationCanvas.DesignPick> pickDesignCell(Ray ray) {
+      return designPicker.apply(ray);
+    }
+
+    @Override
+    public String targetLabel(Optional<String> pickedElement) {
+      return targetForCanvas(pickedElement).map(Annotations.Target::label).orElse("");
+    }
+
+    @Override
+    public String linkText(Annotation note) {
+      return AnnotationsPanel.this.linkText(note);
+    }
+
+    @Override
+    public void select(String id) {
+      refreshingList = true;
+      try {
+        AnnotationsPanel.this.select(id);
+      } finally {
+        refreshingList = false;
+      }
+      refreshButtons();
+      scene.annotationCanvas().notesChanged();
+    }
+
+    @Override
+    public void openCoordinatesForm() {
+      actions.run("annotations.add-at");
+    }
+
+    @Override
+    public CompletableFuture<?> saveNewPoint(
+        Annotation.Position at, String note, boolean keepTarget, Optional<String> pickedElement) {
+      var place =
+          keepTarget ? targetForCanvas(pickedElement) : Optional.<Annotations.Target>empty();
+      return addAt(at, note, place)
+          .thenAccept(saved -> SwingUtilities.invokeLater(() -> select(saved.id())));
+    }
+
+    @Override
+    public CompletableFuture<?> saveNewBox(
+        Annotation.Box box, String note, boolean keepTarget, Optional<String> pickedElement) {
+      var place =
+          keepTarget ? targetForCanvas(pickedElement) : Optional.<Annotations.Target>empty();
+      return addBox(box, note, place)
+          .thenAccept(saved -> SwingUtilities.invokeLater(() -> select(saved.id())));
+    }
+
+    @Override
+    public CompletableFuture<?> saveEdit(
+        Annotation original,
+        Optional<Annotation.Position> at,
+        Optional<Annotation.Box> box,
+        String note) {
+      return change(
+          "Edit annotation",
+          "Annotation updated.",
+          () -> Annotations.edit(site.root(), original, at, box, note));
+    }
+
+    @Override
+    public void toggleDone(Annotation note) {
+      boolean done = note.status() != Annotation.Status.DONE;
+      String id = done ? "annotations.mark-done" : "annotations.reopen";
+      perform(
+          id,
+          done ? "Annotation marked done." : "Annotation reopened.",
+          () ->
+              Annotations.setStatus(
+                  site.root(), note, done ? Annotation.Status.DONE : Annotation.Status.OPEN));
+    }
+
+    @Override
+    public void copy(Annotation note) {
+      AnnotationsPanel.this.copy(note);
+    }
+
+    @Override
+    public void remove(Annotation note) {
+      perform(
+          "annotations.remove", "Annotation removed.", () -> Annotations.remove(site.root(), note));
+    }
+
+    @Override
+    public void stateChanged() {
+      refreshButtons();
+    }
   }
 
   DialogScaffold addForm(JTextArea note) {
@@ -805,12 +878,11 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
   }
 
   DialogScaffold editForm(Annotation original, JTextArea note) {
-    return annotationForm(
-        original.at().map(AnnotationsPanel::coordinateFields).orElseGet(List::of),
-        note,
-        Optional.empty(),
-        original,
-        false);
+    List<JTextField> fields;
+    if (original.box().isPresent()) fields = boxFields(original.box().get());
+    else if (original.at().isPresent()) fields = coordinateFields(original.at().get());
+    else fields = List.of();
+    return annotationForm(fields, note, Optional.empty(), original, false);
   }
 
   private static List<JTextField> coordinateFields(Annotation.Position at) {
@@ -818,6 +890,16 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
         new JTextField(Integer.toString(at.x())),
         new JTextField(Integer.toString(at.y())),
         new JTextField(Integer.toString(at.z())));
+  }
+
+  private static List<JTextField> boxFields(Annotation.Box box) {
+    return List.of(
+        new JTextField(Integer.toString(box.min().x())),
+        new JTextField(Integer.toString(box.min().y())),
+        new JTextField(Integer.toString(box.min().z())),
+        new JTextField(Integer.toString(box.max().x())),
+        new JTextField(Integer.toString(box.max().y())),
+        new JTextField(Integer.toString(box.max().z())));
   }
 
   DialogScaffold annotationForm(
@@ -843,22 +925,35 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
 
   private CompletableFuture<?> saveAnnotation(
       AnnotationForm.Draft draft, Annotation original, Optional<Annotations.Target> place) {
-    if (original == null) return addAt(draft.position().orElseThrow(), draft.text().strip(), place);
+    if (original == null) {
+      if (draft.box().isPresent()) return addBox(draft.box().get(), draft.text().strip(), place);
+      return addAt(draft.position().orElseThrow(), draft.text().strip(), place);
+    }
     // Saving unchanged text must preserve whitespace from the existing annotation.
     var text = draft.text().equals(original.note()) ? original.note() : draft.text().strip();
     return change(
         "Edit annotation",
         "Annotation updated.",
-        () -> Annotations.edit(site.root(), original, draft.position(), text));
+        () -> Annotations.edit(site.root(), original, draft.position(), draft.box(), text));
   }
 
   public static String copyText(Annotation note) {
-    return note.at().map(at -> at.x() + " " + at.y() + " " + at.z() + ": ").orElse("")
-        + note.note();
+    if (note.at().isPresent()) {
+      var at = note.at().get();
+      return at.x() + " " + at.y() + " " + at.z() + ": " + note.note();
+    }
+    if (note.box().isPresent()) {
+      return note.box().get().copyRange() + ": " + note.note();
+    }
+    return note.note();
   }
 
   CompletableFuture<Annotation> addAt(Annotation.Position at, String note) {
     return addAt(at, note, selection.get());
+  }
+
+  CompletableFuture<Annotation> addBox(Annotation.Box box, String note) {
+    return addBox(box, note, selection.get());
   }
 
   private CompletableFuture<Annotation> addAt(
@@ -867,6 +962,15 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
             "Add annotation",
             "Annotation added.",
             () -> Annotations.appendAt(site.root(), at, note, place))
+        .thenApply(Annotations.NoteChange::note);
+  }
+
+  private CompletableFuture<Annotation> addBox(
+      Annotation.Box box, String note, Optional<Annotations.Target> place) {
+    return change(
+            "Add annotation",
+            "Annotation added.",
+            () -> Annotations.appendBox(site.root(), box, note, place))
         .thenApply(Annotations.NoteChange::note);
   }
 
@@ -972,6 +1076,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
       refreshingList = false;
     }
     layer.show(next);
+    scene.annotationCanvas().notesChanged();
     for (var listener : notesChanged) listener.run();
   }
 
@@ -999,8 +1104,8 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
           showListActions(!next.isEmpty());
           empty.setText(EMPTY_TEXT);
           emptyTitle.setText("No annotations yet");
-          emptyAction = "annotations.add-at";
-          emptyFix.setText("Add annotation…");
+          emptyAction = "annotations.add-by-click";
+          emptyFix.setText("Annotate on canvas");
           var count = next.size();
           String text = count == 0 ? "" : count + (count == 1 ? " annotation" : " annotations");
           notice.setText(site.isDemo() && count > 0 ? text + " (recorded)" : text);
@@ -1042,10 +1147,17 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     emptyFix.setEnabled(!closed && emptyReason == null);
     emptyFix.setToolTipText(emptyReason);
     emptyFix.getAccessibleContext().setAccessibleDescription(emptyReason);
-    var byClick = buttons.get("annotations.add-by-click");
-    var pickLabel = addingByClick ? "Cancel picking a location" : "Pick location for annotation…";
-    byClick.getAccessibleContext().setAccessibleName(pickLabel);
-    byClick.setSelected(addingByClick);
+    var canvas = scene.annotationCanvas();
+    boolean pointActive = canvas.isActive() && !canvas.isBoxMode();
+    boolean boxActive = canvas.isActive() && canvas.isBoxMode();
+    var annotate = buttons.get("annotations.add-by-click");
+    var pointLabel = pointActive ? "Cancel annotating" : "Annotate on canvas";
+    annotate.getAccessibleContext().setAccessibleName(pointLabel);
+    annotate.setSelected(pointActive);
+    var box = buttons.get("annotations.add-box");
+    var boxLabel = boxActive ? "Cancel box annotation" : "Annotate box on canvas";
+    box.getAccessibleContext().setAccessibleName(boxLabel);
+    box.setSelected(boxActive);
     var noteReason = selectedNote() == null ? "Select an annotation first." : null;
     noteActions.setEnabled(!closed && noteReason == null);
     noteActions.setToolTipText(
@@ -1065,7 +1177,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
   public void close() {
     closed = true;
     notesChanged.clear();
-    cancelPicking();
+    scene.annotationCanvas().cancel();
     // Finish queued annotation saves, including a recorded missing association, before stopping.
     worker.shutdown();
   }
@@ -1142,11 +1254,11 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
       this.selected = selected;
       focused = focus || owner.hasFocus();
       contentWidth = Math.max(1, owner.getWidth() - getInsets().left - getInsets().right);
-      coordinates.setText(
-          note.at().map(at -> "X " + at.x() + "  Y " + at.y() + "  Z " + at.z()).orElse(""));
-      coordinates.setVisible(note.at().isPresent());
+      coordinates.setText(note.locationLabel());
+      coordinates.setVisible(note.isSpatial());
       context.setText(
           (note.status() == Annotation.Status.DONE ? "Done" : "Open")
+              + note.box().map(box -> " · Box " + box.sizeLabel()).orElse("")
               + (note.proposal().isPresent() ? " · Review comment" : ""));
       address.setText(linkText.apply(note));
       address.setVisible(!address.getText().isEmpty());

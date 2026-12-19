@@ -139,49 +139,29 @@ public final class Annotations {
             case "done" -> Annotation.Status.DONE;
             default -> throw new IllegalArgumentException("Unknown annotation status");
           };
-      Optional<Annotation.Position> at = Optional.empty();
-      if (entry.containsKey("at")) {
-        var xyz = Json.array(entry.get("at"));
-        require(xyz.size() == 3);
-        at =
-            Optional.of(
-                new Annotation.Position(
-                    integer(xyz.get(0)), integer(xyz.get(1)), integer(xyz.get(2))));
-      }
+      var at =
+          entry.containsKey("at")
+              ? Optional.of(parsePosition(entry.get("at")))
+              : Optional.<Annotation.Position>empty();
+      var box =
+          entry.containsKey("box")
+              ? Optional.of(parseBox(entry.get("box")))
+              : Optional.<Annotation.Box>empty();
+      require(!(at.isPresent() && box.isPresent()));
       var snapshot = optionalString(entry, "snapshot");
       require(snapshot.isEmpty() || SNAPSHOT.matcher(snapshot.get()).matches());
       var created = optionalString(entry, "created").map(Instant::parse);
-      Optional<Long> proposal = Optional.empty();
-      if (entry.containsKey("proposal")) {
-        long idValue = longInteger(entry.get("proposal"));
-        require(idValue > 0);
-        proposal = Optional.of(idValue);
-      }
+      var proposal = optionalPositiveLong(entry, "proposal");
       var element = optionalString(entry, "element");
       var file = optionalString(entry, "file");
-      Optional<Integer> line = Optional.empty();
-      if (entry.containsKey("line")) {
-        int number = integer(entry.get("line"));
-        require(number > 0 && file.isPresent());
-        line = Optional.of(number);
-      }
-      Optional<Annotation.MemberAddress> memberAddress = Optional.empty();
-      if (entry.containsKey("address")) {
-        var address = Json.object(entry.get("address"));
-        var member = string(address.get("member"));
-        var row = address.containsKey("row") ? integer(address.get("row")) : -1;
-        var field = optionalString(address, "field");
-        require(element.isPresent() && (!address.containsKey("row") || row >= 0));
-        memberAddress =
-            Optional.of(
-                new Annotation.MemberAddress(
-                    new ShapeId(member, row, field.orElse(null)), string(address.get("label"))));
-      }
+      var line = optionalLine(entry, file);
+      var memberAddress = optionalMemberAddress(entry, element);
       return new Annotation(
           id,
           created,
           proposal,
           at,
+          box,
           snapshot,
           status,
           element,
@@ -193,6 +173,45 @@ public final class Annotations {
     } catch (RuntimeException malformed) {
       throw new IOException("Invalid annotation", malformed);
     }
+  }
+
+  private static Annotation.Position parsePosition(Object value) {
+    var xyz = Json.array(value);
+    require(xyz.size() == 3);
+    return new Annotation.Position(integer(xyz.get(0)), integer(xyz.get(1)), integer(xyz.get(2)));
+  }
+
+  private static Annotation.Box parseBox(Object value) {
+    var object = Json.object(value);
+    require(object.containsKey("min") && object.containsKey("max"));
+    return new Annotation.Box(parsePosition(object.get("min")), parsePosition(object.get("max")));
+  }
+
+  private static Optional<Long> optionalPositiveLong(Map<String, Object> entry, String key) {
+    if (!entry.containsKey(key)) return Optional.empty();
+    long value = longInteger(entry.get(key));
+    require(value > 0);
+    return Optional.of(value);
+  }
+
+  private static Optional<Integer> optionalLine(Map<String, Object> entry, Optional<String> file) {
+    if (!entry.containsKey("line")) return Optional.empty();
+    int number = integer(entry.get("line"));
+    require(number > 0 && file.isPresent());
+    return Optional.of(number);
+  }
+
+  private static Optional<Annotation.MemberAddress> optionalMemberAddress(
+      Map<String, Object> entry, Optional<String> element) {
+    if (!entry.containsKey("address")) return Optional.empty();
+    var address = Json.object(entry.get("address"));
+    var member = string(address.get("member"));
+    var row = address.containsKey("row") ? integer(address.get("row")) : -1;
+    var field = optionalString(address, "field");
+    require(element.isPresent() && (!address.containsKey("row") || row >= 0));
+    return Optional.of(
+        new Annotation.MemberAddress(
+            new ShapeId(member, row, field.orElse(null)), string(address.get("label"))));
   }
 
   private static String string(Object value) {
@@ -278,7 +297,7 @@ public final class Annotations {
     return address;
   }
 
-  /// Appends an open spatial note and returns its undo step.
+  /// Appends an open spatial point note and returns its undo step.
   public static NoteChange appendAt(
       Path site, Annotation.Position at, String note, Optional<Target> target) throws IOException {
     return appendAt(site, at, note, target, NO_INTERLEAVING);
@@ -293,17 +312,43 @@ public final class Annotations {
       throws IOException {
     var context = new LinkedHashMap<String, Object>();
     context.put("at", coordinates(at));
+    putTarget(context, target);
+    return append(site, note, context, beforeMove);
+  }
+
+  /// Appends an open spatial box note and returns its undo step.
+  public static NoteChange appendBox(
+      Path site, Annotation.Box box, String note, Optional<Target> target) throws IOException {
+    return appendBox(site, box, note, target, NO_INTERLEAVING);
+  }
+
+  static NoteChange appendBox(
+      Path site, Annotation.Box box, String note, Optional<Target> target, BeforeMove beforeMove)
+      throws IOException {
+    var context = new LinkedHashMap<String, Object>();
+    context.put("box", boxMap(box));
+    putTarget(context, target);
+    return append(site, note, context, beforeMove);
+  }
+
+  private static void putTarget(Map<String, Object> context, Optional<Target> target) {
     target.ifPresent(place -> {
       context.put("element", place.element());
       place.file().ifPresent(file -> context.put("file", file));
       place.part().ifPresent(part -> context.put("address", address(part)));
       place.kind().ifPresent(kind -> context.put(KIND, kind));
     });
-    return append(site, note, context, beforeMove);
   }
 
   private static List<Long> coordinates(Annotation.Position at) {
     return List.of((long) at.x(), (long) at.y(), (long) at.z());
+  }
+
+  private static Map<String, Object> boxMap(Annotation.Box box) {
+    var map = new LinkedHashMap<String, Object>();
+    map.put("min", coordinates(box.min()));
+    map.put("max", coordinates(box.max()));
+    return map;
   }
 
   private static NoteChange append(
@@ -333,6 +378,20 @@ public final class Annotations {
   public static NoteChange edit(
       Path site, Annotation original, Optional<Annotation.Position> at, String text)
       throws IOException {
+    return edit(site, original, at, original.box(), text);
+  }
+
+  /// Updates only the note, point and box fields the builder edited, keeping other fields intact.
+  public static NoteChange edit(
+      Path site,
+      Annotation original,
+      Optional<Annotation.Position> at,
+      Optional<Annotation.Box> box,
+      String text)
+      throws IOException {
+    if (at.isPresent() && box.isPresent()) {
+      throw new IllegalArgumentException("Annotation cannot have both point and box");
+    }
     return update(
         site,
         current -> {
@@ -341,20 +400,50 @@ public final class Annotations {
           checkIdentity(original, latest);
           var fields = new ArrayList<String>();
           var next = new LinkedHashMap<>(entry);
-          if (!text.equals(original.note())) {
-            if (!original.note().equals(latest.note())) throw changedNote(original.id());
-            next.put("note", text);
-            fields.add("note");
-          }
-          if (!at.equals(original.at())) {
-            if (!original.at().equals(latest.at())) throw changedNote(original.id());
-            if (at.isPresent()) next.put("at", coordinates(at.get()));
-            else next.remove("at");
-            fields.add("at");
-          }
+          applyEditField(
+              original.id(), original.note(), latest.note(), text, "note", text, next, fields);
+          applyEditSpatial(original, latest, at, box, next, fields);
           return changeEntry(current, entry, next, fields);
         },
         NO_INTERLEAVING);
+  }
+
+  private static void applyEditSpatial(
+      Annotation original,
+      Annotation latest,
+      Optional<Annotation.Position> at,
+      Optional<Annotation.Box> box,
+      Map<String, Object> next,
+      List<String> fields)
+      throws IOException {
+    if (!at.equals(original.at())) {
+      if (!original.at().equals(latest.at())) throw changedNote(original.id());
+      if (at.isPresent()) next.put("at", coordinates(at.get()));
+      else next.remove("at");
+      fields.add("at");
+    }
+    if (!box.equals(original.box())) {
+      if (!original.box().equals(latest.box())) throw changedNote(original.id());
+      if (box.isPresent()) next.put("box", boxMap(box.get()));
+      else next.remove("box");
+      fields.add("box");
+    }
+  }
+
+  private static <T> void applyEditField(
+      String id,
+      T original,
+      T latest,
+      T updated,
+      String key,
+      Object encoded,
+      Map<String, Object> next,
+      List<String> fields)
+      throws IOException {
+    if (Objects.equals(updated, original)) return;
+    if (!Objects.equals(original, latest)) throw changedNote(id);
+    next.put(key, encoded);
+    fields.add(key);
   }
 
   /// Updates the latest status without replacing the text, coordinates or agent fields.

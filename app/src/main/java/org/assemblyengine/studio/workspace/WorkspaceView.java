@@ -1472,7 +1472,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void connectLocalScene(LocalScene scene) {
-    annotations.picker(scene::annotationAt);
+    annotations.designPicker(scene::annotationDesignPick);
     scene.attachActions(this);
     scene.onOpening(status::siteOpening);
     status.onCancelLoading("scene.cancel-loading", () -> run("scene.cancel-loading"));

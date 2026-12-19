@@ -176,7 +176,7 @@ class WorkspaceAvailabilityTest {
           camera.go-to camera.reset camera.cut-above camera.cut-raise camera.cut-lower camera.cut-clear
           scene.retry-preview scene.choose-assets scene.clear-assets scene.toggle-outlines scene.toggle-plan scene.toggle-findings scene.show-finding
           slice.toggle-world slice.toggle-write slice.toggle-clear slice.toggle-adopt slice.toggle-held slice.toggle-conflict slice.toggle-below slice.reset-filters
-          view.annotations scene.toggle-annotations annotations.toggle-through-terrain annotations.add-at annotations.add-by-click annotations.refresh
+          view.annotations scene.toggle-annotations annotations.toggle-through-terrain annotations.add-at annotations.add-by-click annotations.add-box annotations.refresh
           scene.mode-3d scene.mode-plan scene.mode-elevation scene.mode-render scene.toggle-see-through
           view.theme-dark view.theme-light view.theme-hc
           plan.again
@@ -314,7 +314,7 @@ class WorkspaceAvailabilityTest {
           tools.pick tools.pick-selected tools.pick-remove tools.range
           tools.draw tools.draw-add tools.draw-height tools.draw-remove
           tools.raise-box-top tools.lower-box-top tools.raise-box-bottom tools.lower-box-bottom
-          annotations.add-at annotations.add-by-click annotations.copy annotations.edit annotations.relink annotations.remove annotations.mark-done annotations.reopen
+          annotations.add-at annotations.add-by-click annotations.add-box annotations.copy annotations.edit annotations.relink annotations.remove annotations.mark-done annotations.reopen
           plan.again plan.staging plan.render plan.note
           server.fetch-world server.apply-dry-run server.apply server.rollback server.check operation.verify view.reveal-selection view.restore-reveal server.recovery
           servers.add-server servers.edit-server servers.add-site

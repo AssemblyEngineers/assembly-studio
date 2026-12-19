@@ -140,6 +140,12 @@ class AnnotationTest {
       assertEquals(Optional.of(new Annotation.Position(72, 68, 33)), actual.getFirst().at());
       assertEquals(Optional.of("sha256:7d10e4"), actual.getFirst().snapshot());
       assertEquals(Annotation.Status.DONE, actual.get(1).status());
+      assertEquals(
+          Optional.of(
+              new Annotation.Box(
+                  new Annotation.Position(120, 64, -40), new Annotation.Position(134, 70, -28))),
+          actual.get(2).box());
+      assertEquals(Optional.empty(), actual.get(2).at());
       var root = Json.object(Json.read(Annotations.file(site)));
       var review = Json.object(Json.array(root.get("annotations")).get(1));
       assertEquals(42L, Json.object(review.get("agent")).get("ticket"));
@@ -167,6 +173,12 @@ class AnnotationTest {
             valid.replace("}", ",\"at\":[1,2,3,4]}"),
             valid.replace("}", ",\"at\":[1,2,2147483648]}"),
             valid.replace("}", ",\"at\":[1,2,3.5]}"),
+            valid.replace("}", ",\"box\":{}}"),
+            valid.replace("}", ",\"box\":{\"min\":[1,2,3]}}"),
+            valid.replace("}", ",\"box\":{\"min\":[10,2,3],\"max\":[5,2,3]}}"),
+            valid.replace("}", ",\"box\":{\"min\":[1,20,3],\"max\":[1,10,3]}}"),
+            valid.replace("}", ",\"box\":{\"min\":[1,2,30],\"max\":[1,2,10]}}"),
+            valid.replace("}", ",\"at\":[1,2,3],\"box\":{\"min\":[1,2,3],\"max\":[4,5,6]}}"),
             valid.replace("}", ",\"snapshot\":\"not-a-digest\"}"),
             valid.replace("}", ",\"proposal\":0}"),
             valid.replace("}", ",\"proposal\":\"3\"}"),
@@ -527,5 +539,40 @@ class AnnotationTest {
     assertEquals(3, steps.size());
     assertTrue(steps.get(0).startsWith("forced ") && steps.get(0).contains("Studio comment"));
     assertEquals(List.of("moved", "synced"), steps.subList(1, 3));
+  }
+
+  @Test
+  void boxAnnotationsPersistEditAndUndoCleanly() throws Exception {
+    var box =
+        new Annotation.Box(
+            new Annotation.Position(10, 64, -30), new Annotation.Position(24, 70, -18));
+    var added = Annotations.appendBox(site, box, "Build the station here.", Optional.empty());
+    var saved = Annotations.read(site).getFirst();
+    assertEquals("a1", saved.id());
+    assertEquals(Optional.empty(), saved.at());
+    assertEquals(Optional.of(box), saved.box());
+    assertEquals(Optional.of(new Annotation.Position(17, 70, -24)), saved.anchor());
+    assertTrue(saved.isSpatial());
+
+    var resized =
+        new Annotation.Box(
+            new Annotation.Position(10, 64, -30), new Annotation.Position(28, 74, -18));
+    var edit =
+        Annotations.edit(site, saved, Optional.empty(), Optional.of(resized), "Expanded shed.");
+    var updated = Annotations.read(site).getFirst();
+    assertEquals(Optional.of(resized), updated.box());
+    assertEquals("Expanded shed.", updated.note());
+
+    edit.replay(site, false);
+    assertEquals(saved, Annotations.read(site).getFirst());
+    edit.replay(site, true);
+    assertEquals(updated, Annotations.read(site).getFirst());
+    edit.replay(site, false);
+    assertEquals(saved, Annotations.read(site).getFirst());
+
+    added.replay(site, false);
+    assertTrue(Annotations.read(site).isEmpty());
+    added.replay(site, true);
+    assertEquals(saved, Annotations.read(site).getFirst());
   }
 }

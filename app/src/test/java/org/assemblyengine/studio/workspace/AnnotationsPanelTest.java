@@ -504,19 +504,24 @@ class AnnotationsPanelTest {
     ReviewScreenshotTest.shoot("annotations-empty", theme, panel, new Dimension(240, 340));
     var prompted = new AtomicInteger();
     SwingUtilities.invokeAndWait(() -> {
-      assertFalse(findNamed(panel, "annotations.add-at").isVisible());
-      assertTrue(findNamed(panel, "annotations.add-by-click").isVisible());
+      assertFalse(findNamed(panel, "annotations.add-by-click").isVisible());
+      assertTrue(findNamed(panel, "annotations.add-box").isVisible());
+      assertTrue(findNamed(panel, "annotations.add-at").isVisible());
       var message = emptyMessage(panel);
       assertTrue(message.getText().contains("Add a note"));
       assertTrue(
           message.getFontMetrics(message.getFont()).stringWidth(message.getText())
               <= message.getWidth(),
           "the empty hint fits at a narrow dock size");
-      AnnotationsTestHooks.addPromptForTest(panel, form -> prompted.incrementAndGet());
       var add = findNamed(panel, "annotationsEmptyAction");
-      assertEquals("Add annotation…", add.getText());
+      assertEquals("Annotate on canvas", add.getText());
       assertTrue(add.isEnabled());
       add.doClick();
+      assertTrue(view.view3dPane().annotationCanvas().isActive());
+      assertFalse(view.view3dPane().annotationCanvas().isBoxMode());
+      view.view3dPane().annotationCanvas().cancel();
+      AnnotationsTestHooks.addPromptForTest(panel, form -> prompted.incrementAndGet());
+      findNamed(panel, "annotations.add-at").doClick();
       assertEquals(1, prompted.get());
     });
   }
@@ -713,6 +718,7 @@ class AnnotationsPanelTest {
             "annotations.toggle-through-terrain",
             "annotations.add-at",
             "annotations.add-by-click",
+            "annotations.add-box",
             "annotations.copy",
             "annotations.edit",
             "annotations.remove",
@@ -734,29 +740,29 @@ class AnnotationsPanelTest {
         """);
     open(theme);
     SwingUtilities.invokeAndWait(() -> {
-      var add = findNamed(panel, "annotations.add-at");
-      var pick = findNamed(panel, "annotations.add-by-click");
+      var annotate = findNamed(panel, "annotations.add-by-click");
+      var box = findNamed(panel, "annotations.add-box");
+      var coords = findNamed(panel, "annotations.add-at");
       var copy = findNamed(panel, "annotations.copy");
       var noteActions = findNamed(panel, "annotations.note-actions");
-      var row = add.getParent();
+      var row = annotate.getParent();
       panel.setSize(StudioTheme.px("dock-navigation-min-width"), 320);
-      var toolbar = row.getParent();
-      var body = toolbar.getParent();
+      var body = row.getParent();
       panel.doLayout();
       body.getParent().doLayout();
       body.doLayout();
-      toolbar.doLayout();
       row.doLayout();
       var start = SwingUtilities.convertPoint(row, 0, 0, panel);
       assertEquals(PaneContent.inset(), start.x);
       assertEquals(PaneContent.inset(), start.y);
-      assertEquals("Add annotation…", add.getText());
-      assertEquals(Buttons.Role.SECONDARY, Buttons.role(add));
-      assertEquals(add.getPreferredSize(), add.getSize());
-      int right = add.getX() + add.getWidth();
-      for (var button : List.of(pick, copy, noteActions)) {
+      assertEquals("Annotate", annotate.getText());
+      assertEquals(Buttons.Role.SECONDARY, Buttons.role(annotate));
+      assertEquals(annotate.getPreferredSize(), annotate.getSize());
+      int right = annotate.getX() + annotate.getWidth();
+      for (var button : List.of(box, coords, copy, noteActions)) {
         assertSame(row, button.getParent());
-        assertEquals(add.getY() + add.getHeight() / 2, button.getY() + button.getHeight() / 2);
+        assertEquals(
+            annotate.getY() + annotate.getHeight() / 2, button.getY() + button.getHeight() / 2);
         assertTrue(button.getX() >= right);
         assertEquals(Buttons.Role.QUIET, Buttons.role(button));
         assertTrue(button.isFocusable());
@@ -767,15 +773,18 @@ class AnnotationsPanelTest {
             button.getToolTipText().startsWith(button.getAccessibleContext().getAccessibleName()));
         right = button.getX() + button.getWidth();
       }
-      assertTrue(right <= row.getWidth(), "all four controls fit without clipping");
+      assertTrue(right <= row.getWidth(), "all five controls fit without clipping");
       assertEquals("Copy", copy.getAccessibleContext().getAccessibleName());
       assertEquals("Annotation actions", noteActions.getAccessibleContext().getAccessibleName());
-      assertEquals("Pick location for annotation…", pick.getToolTipText());
-      pick.doClick();
-      assertTrue(pick.isSelected());
-      assertEquals("Cancel picking a location", pick.getToolTipText());
-      pick.doClick();
-      assertFalse(pick.isSelected());
+      assertEquals("Annotate box on canvas", box.getToolTipText());
+      annotate.doClick();
+      assertTrue(annotate.isSelected());
+      assertFalse(box.isSelected());
+      box.doClick();
+      assertTrue(box.isSelected());
+      assertFalse(annotate.isSelected());
+      box.doClick();
+      assertFalse(box.isSelected());
     });
   }
 

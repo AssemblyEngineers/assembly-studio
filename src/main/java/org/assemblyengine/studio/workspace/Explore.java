@@ -120,9 +120,15 @@ final class Explore extends StudioPanel {
           new Entry(
               "Feedback",
               "annotations.add-by-click",
-              "Pin a note",
+              "Annotate on canvas",
               "annotation",
-              "Pick a place in the preview to leave feedback."),
+              "Click anywhere in 3D, Top or Side to drop a note."),
+          new Entry(
+              "Feedback",
+              "annotations.add-box",
+              "Annotate box on canvas",
+              "area",
+              "Mark a 3D range or build area directly on the canvas."),
           new Entry(
               "Feedback",
               "annotations.add-at",

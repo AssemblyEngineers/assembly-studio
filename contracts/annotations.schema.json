@@ -17,6 +17,22 @@
   "$defs": {
     "nonempty": {"type": "string", "minLength": 1},
     "cell": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647},
+    "point": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {"$ref": "#/$defs/cell"}
+    },
+    "box": {
+      "description": "An axis-aligned box with inclusive minimum and maximum cell corners.",
+      "type": "object",
+      "required": ["min", "max"],
+      "properties": {
+        "min": {"$ref": "#/$defs/point"},
+        "max": {"$ref": "#/$defs/point"}
+      },
+      "additionalProperties": true
+    },
     "memberAddress": {
       "type": "object",
       "required": ["member", "label"],
@@ -31,16 +47,13 @@
     "annotation": {
       "type": "object",
       "required": ["id", "note", "status"],
+      "not": {"required": ["at", "box"]},
       "properties": {
         "id": {"$ref": "#/$defs/nonempty"},
         "note": {"$ref": "#/$defs/nonempty"},
         "status": {"enum": ["open", "done"]},
-        "at": {
-          "type": "array",
-          "minItems": 3,
-          "maxItems": 3,
-          "items": {"$ref": "#/$defs/cell"}
-        },
+        "at": {"$ref": "#/$defs/point"},
+        "box": {"$ref": "#/$defs/box"},
         "snapshot": {"type": "string", "pattern": "^sha256:[0-9a-f]{6,64}$"},
         "proposal": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807},
         "created": {"type": "string", "format": "date-time"},
@@ -58,7 +71,8 @@
       "version": 1,
       "annotations": [
         {"id": "a1", "at": [72, 68, 33], "file": "ramp.ae", "element": "ramp", "address": {"member": "areas", "row": 0, "field": "box", "label": "Area 1"}, "note": "This ramp stops in midair.", "snapshot": "sha256:7d10e4", "status": "open"},
-        {"id": "agent-review", "proposal": 3, "file": "gate.ae", "line": 12, "element": "deck", "note": "Keep the rail lower.", "status": "done", "created": "2026-11-14T10:15:30Z", "agent": {"ticket": 42}}
+        {"id": "agent-review", "proposal": 3, "file": "gate.ae", "line": 12, "element": "deck", "note": "Keep the rail lower.", "status": "done", "created": "2026-11-14T10:15:30Z", "agent": {"ticket": 42}},
+        {"id": "depot-area", "box": {"min": [120, 64, -40], "max": [134, 70, -28]}, "note": "Reserve this yard area for the new depot.", "status": "open"}
       ]
     }
   ]
