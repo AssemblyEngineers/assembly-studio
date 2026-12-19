@@ -69,6 +69,7 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.kit.FormRow;
 import org.assemblyengine.studio.ui.kit.ValueSource;
+import org.assemblyengine.studio.view3d.CutRegion;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
 import org.assemblyengine.studio.view3d.ViewMode;
@@ -944,23 +945,8 @@ class ScreenshotTest {
         });
   }
 
-  /// The yard seen from the south-east with nothing cut, to compare with the cut one below.
-  @ParameterizedTest
-  @EnumSource(Theme.class)
-  void sceneWithoutCut(Theme theme) throws Exception {
-    shoot(
-        "scene-cut-none",
-        theme,
-        screens -> screens.workspaceView(DEMO_SITE),
-        1,
-        screen -> {
-          var view = (WorkspaceView) screen;
-          view.reveal("old_shed");
-          lookAtYard((View3dPane) named(screen, "view3d"));
-        });
-  }
-
-  /// The 3D view with the shed opened by Cut to selection while the fence beside it stays whole.
+  /// Cut to selection on the demo's shed makes the region over its footprint from its top layer up,
+  /// and leaves the fence beside it outside the region.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void sceneCutRegion(Theme theme) throws Exception {
@@ -974,13 +960,11 @@ class ScreenshotTest {
           view.reveal("old_shed");
           var pane = (View3dPane) named(screen, "view3d");
           view.run("camera.cut-selection");
-          lookAtYard(pane);
-          assertNotNull(pane.cutRegion(), "Cut to selection made a region");
+          // The shed is the box [120, 64, -30] to [125, 67, -28].
+          var expected = CutRegion.over(120, 125, 67, -30, -28);
+          assertEquals(expected, pane.cutRegion());
+          assertFalse(expected.hidesCell(100, 65, -42), "the fence along the road stays whole");
         });
-  }
-
-  private static void lookAtYard(View3dPane pane) {
-    pane.moveTo(new org.assemblyengine.studio.view3d.Camera(122, 65, -34, 2.6, 0.7, 22));
   }
 
   /// The Run pane with the demo's recorded fetch below a fetch that is still running.

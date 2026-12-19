@@ -2,11 +2,14 @@ package org.assemblyengine.studio.view3d;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import javax.imageio.ImageIO;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -14,55 +17,101 @@ import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-/// The built-in scene with a cut region over one tower and a section from one side, in every theme.
-/// The screenshots are for looking at: the tower under the region is shorter, the one beside it is
-/// whole. The assertions say the pictures differ and that the picks follow the region.
+/// The built-in scene under a cut region, a plain cutaway height and a section, in every theme. The
+/// assertions read the scene's own pixels and picks at fixed places, never the status line that
+/// names the cut: the brick tower under the region is shorter and the tower beside it is whole, and
+/// the cell a ray finds follows what is drawn.
 class CutRegionScreenshotTest {
   private static final Path OUT =
       Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
 
+  // Where the scene shows, in the pane's pixels, from the camera set below. The nearer tower is
+  // seven blocks tall and the farther one five.
+  private static final int[] NEAR_TOWER_TOP = {325, 240};
+  private static final int[] FAR_TOWER_TOP = {458, 178};
+  private static final int[] RED_CUBE = {293, 348};
+  private static final int[] SKY = {700, 100};
+  private static final Rectangle FAR_TOWER = new Rectangle(430, 165, 60, 75);
+
   @ParameterizedTest
   @EnumSource(Theme.class)
-  void aRegionOpensOneTowerAndASectionOpensASide(Theme theme) throws Exception {
+  void aRegionOpensOneTowerAHeightOpensBothAndASectionOpensASide(Theme theme) throws Exception {
     var pane = new View3dPane[1];
+    var scene = new TestScene();
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
-      pane[0] = View3dPaneTest.sized(new TestScene());
+      pane[0] = View3dPaneTest.sized(scene);
       pane[0].moveTo(new Camera(14, 3, 8, Math.toRadians(215), Math.toRadians(35), 26));
     });
     try {
       View3dPaneTest.awaitFrame(pane[0]);
-      var whole = shoot(pane[0], "cut-region-none-" + theme.id());
+      var none = shoot(pane[0], "cut-region-none-" + theme.id());
+      assertNotEquals(sky(none), at(none, NEAR_TOWER_TOP), "the nearer tower reaches its top");
+      assertNotEquals(sky(none), at(none, FAR_TOWER_TOP), "the farther tower reaches its top");
+      assertNotEquals(sky(none), at(none, RED_CUBE), "the red cube shows");
+      assertTower(pane[0], scene, NEAR_TOWER_TOP, true);
+      assertTower(pane[0], scene, FAR_TOWER_TOP, true);
 
-      // The brick tower stands at x 8 to 9 and z 8 to 9, seven blocks tall. Cut it from level 4.
-      var region = CutRegion.over(8, 9, 4, 8, 9);
-      long frames = pane[0].framesDrawn();
-      SwingUtilities.invokeAndWait(() -> pane[0].cutRegion(region));
-      View3dPaneTest.awaitFrames(pane[0], frames + 1);
-      var opened = shoot(pane[0], "cut-region-tower-" + theme.id());
-      assertNotEquals(pixels(whole), pixels(opened), "the tower changed");
+      // The nearer tower stands at x 8 to 9 and z 8 to 9. Cut it from level 4.
+      cut(pane[0], CutRegion.over(8, 9, 4, 8, 9));
+      var region = shoot(pane[0], "cut-region-tower-" + theme.id());
+      assertEquals(sky(region), at(region, NEAR_TOWER_TOP), "the cut tower lost its upper part");
+      assertEquals(
+          crop(none, FAR_TOWER), crop(region, FAR_TOWER), "the tower beside it is untouched");
+      assertEquals(at(none, RED_CUBE), at(region, RED_CUBE), "so is the red cube");
+      assertTower(pane[0], scene, NEAR_TOWER_TOP, false);
+      assertTower(pane[0], scene, FAR_TOWER_TOP, true);
 
-      // The old cutaway height and a region that is bounded far beyond the scene draw alike.
-      frames = pane[0].framesDrawn();
-      SwingUtilities.invokeAndWait(() -> pane[0].cutAbove(3));
-      View3dPaneTest.awaitFrames(pane[0], frames + 1);
+      // The old cutaway height cuts both towers, and so does a region as wide as the scene.
+      cut(pane[0], CutRegion.above(3));
       var height = shoot(pane[0], "cut-region-height-" + theme.id());
-      frames = pane[0].framesDrawn();
-      SwingUtilities.invokeAndWait(
-          () -> pane[0].cutRegion(CutRegion.over(-1000, 1000, 4, -1000, 1000)));
-      View3dPaneTest.awaitFrames(pane[0], frames + 1);
+      assertEquals(sky(height), at(height, NEAR_TOWER_TOP));
+      assertEquals(sky(height), at(height, FAR_TOWER_TOP), "the farther tower is cut too");
+      assertNotEquals(crop(none, FAR_TOWER), crop(height, FAR_TOWER));
+      assertEquals(at(none, RED_CUBE), at(height, RED_CUBE), "the cube is below the height");
+      assertTower(pane[0], scene, FAR_TOWER_TOP, false);
+      cut(pane[0], CutRegion.over(-1000, 1000, 4, -1000, 1000));
       var wide = shoot(pane[0], "cut-region-wide-" + theme.id());
-      assertEquals(sceneOf(height), sceneOf(wide), "a height is the region open on x and z");
+      assertEquals(sky(wide), at(wide, FAR_TOWER_TOP));
+      assertEquals(
+          crop(height, FAR_TOWER), crop(wide, FAR_TOWER), "a height is a region open on x and z");
 
-      frames = pane[0].framesDrawn();
+      // The section takes the side of the scene nearest the camera, from z 9 on.
+      SwingUtilities.invokeAndWait(() -> pane[0].cutRegion(null));
+      long frames = pane[0].framesDrawn();
       SwingUtilities.invokeAndWait(() -> pane[0].cutSection());
       View3dPaneTest.awaitFrames(pane[0], frames + 1);
       var section = shoot(pane[0], "cut-region-section-" + theme.id());
-      assertNotEquals(pixels(opened), pixels(section), "the section changed the picture");
       assertTrue(pane[0].cutRegion().aboveLevel().isEmpty(), "a section is no cutaway height");
+      assertNotEquals(at(none, RED_CUBE), at(section, RED_CUBE), "the red cube was on that side");
+      assertEquals(
+          crop(none, FAR_TOWER), crop(section, FAR_TOWER), "the other tile is on the far side");
     } finally {
       SwingUtilities.invokeAndWait(pane[0]::close);
     }
+  }
+
+  // What a ray through a pixel of the nearer tower finds: a cell of its upper part while it stands,
+  // and nothing of it once the region takes that part.
+  private static void assertTower(View3dPane pane, TestScene scene, int[] pixel, boolean standing)
+      throws Exception {
+    var ray = new Ray[1];
+    SwingUtilities.invokeAndWait(() -> ray[0] = pane.rayAt(pixel[0], pixel[1]));
+    var hit = WorldCellPick.pick(ray[0], pane.cutRegion(), scene.meshes());
+    if (standing) {
+      assertNotNull(hit, "a ray at " + Arrays.toString(pixel) + " finds the tower");
+      assertTrue(hit.cell().y() >= 4, "it finds the upper part: " + hit.cell());
+    } else {
+      assertTrue(
+          hit == null || hit.cell() == null || hit.cell().y() < 4,
+          "it finds nothing of the upper part: " + (hit == null ? null : hit.cell()));
+    }
+  }
+
+  private static void cut(View3dPane pane, CutRegion region) throws Exception {
+    long frames = pane.framesDrawn();
+    SwingUtilities.invokeAndWait(() -> pane.cutRegion(region));
+    View3dPaneTest.awaitFrames(pane, frames + 1);
   }
 
   private static BufferedImage shoot(View3dPane pane, String name) throws Exception {
@@ -72,16 +121,16 @@ class CutRegionScreenshotTest {
     return image;
   }
 
-  // The scene without the header and the status line, whose text names the cut.
-  private static int sceneOf(BufferedImage image) {
-    int top = 40;
-    int rows = image.getHeight() - top - 40;
-    return java.util.Arrays.hashCode(
-        image.getRGB(0, top, image.getWidth(), rows, null, 0, image.getWidth()));
+  private static int at(BufferedImage image, int[] pixel) {
+    return image.getRGB(pixel[0], pixel[1]);
   }
 
-  private static int pixels(BufferedImage image) {
-    return java.util.Arrays.hashCode(
-        image.getRGB(0, 0, image.getWidth(), image.getHeight(), null, 0, image.getWidth()));
+  private static int sky(BufferedImage image) {
+    return at(image, SKY);
+  }
+
+  private static int crop(BufferedImage image, Rectangle area) {
+    return Arrays.hashCode(
+        image.getRGB(area.x, area.y, area.width, area.height, null, 0, area.width));
   }
 }
