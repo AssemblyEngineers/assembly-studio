@@ -481,6 +481,16 @@ public final class Actions {
             null,
             null,
             StudioAction.WorldEffect.MUTATES_WORLD));
+    // Always allow adds a rule that lets later requests like this one run unasked, so it has no
+    // chord for the same reason, and it counts as a world change for the same one.
+    register(
+        new StudioAction(
+            "agent.allow-always",
+            "Always allow agent request for this session",
+            null,
+            null,
+            null,
+            StudioAction.WorldEffect.MUTATES_WORLD));
     addKeyedLocal("agent.reject", "Reject agent command once", "alt meta X", "ctrl alt X");
 
     addLocal("demo.ready", "Engine ready");
