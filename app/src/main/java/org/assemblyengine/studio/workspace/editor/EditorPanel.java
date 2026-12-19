@@ -4,10 +4,8 @@ import com.formdev.flatlaf.FlatClientProperties;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Component;
-import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.KeyboardFocusManager;
-import java.awt.LayoutManager;
 import java.awt.Point;
 import java.awt.Window;
 import java.awt.event.MouseAdapter;
@@ -75,7 +73,6 @@ import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.theme.StudioTheme;
-import org.assemblyengine.studio.ui.Banner;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.EmptyState;
@@ -2974,94 +2971,6 @@ public final class EditorPanel extends ToolWindow
       add(crumbRow);
       add(bannerSlot);
       add(changes);
-    }
-  }
-
-  /// Sizes the banner from the tab's current width before allocating the editor's remaining space.
-  private static final class TabLayout implements LayoutManager {
-    private Component crumb;
-    private Container bannerSlot;
-    private Component editor;
-
-    void setComponents(Component crumb, Container bannerSlot, Component editor) {
-      this.crumb = crumb;
-      this.bannerSlot = bannerSlot;
-      this.editor = editor;
-    }
-
-    @Override
-    public void addLayoutComponent(String name, Component component) {}
-
-    @Override
-    public void removeLayoutComponent(Component component) {}
-
-    @Override
-    public Dimension preferredLayoutSize(Container parent) {
-      synchronized (parent.getTreeLock()) {
-        var crumbSize = crumb.getPreferredSize();
-        var editorSize = editor.getPreferredSize();
-        int width = Math.max(Math.max(crumbSize.width, editorSize.width), naturalBannerWidth());
-        var bannerSize = preferredBannerSize(width);
-        var insets = parent.getInsets();
-        return new Dimension(
-            width + insets.left + insets.right,
-            crumbSize.height + bannerSize.height + editorSize.height + insets.top + insets.bottom);
-      }
-    }
-
-    @Override
-    public Dimension minimumLayoutSize(Container parent) {
-      synchronized (parent.getTreeLock()) {
-        var crumbSize = crumb.getMinimumSize();
-        var editorSize = editor.getMinimumSize();
-        int minimumWidth = Math.max(crumbSize.width, editorSize.width);
-        int availableWidth = parent.getWidth() - parent.getInsets().left - parent.getInsets().right;
-        int measureWidth = Math.max(minimumWidth, availableWidth);
-        if (measureWidth <= 0) measureWidth = naturalBannerWidth();
-        var bannerSize = preferredBannerSize(measureWidth);
-        var insets = parent.getInsets();
-        return new Dimension(
-            minimumWidth + insets.left + insets.right,
-            crumbSize.height + bannerSize.height + editorSize.height + insets.top + insets.bottom);
-      }
-    }
-
-    @Override
-    public void layoutContainer(Container parent) {
-      synchronized (parent.getTreeLock()) {
-        var insets = parent.getInsets();
-        int x = insets.left;
-        int y = insets.top;
-        int width = Math.max(0, parent.getWidth() - insets.left - insets.right);
-        int availableHeight = Math.max(0, parent.getHeight() - insets.top - insets.bottom);
-        int crumbHeight = Math.min(crumb.getPreferredSize().height, availableHeight);
-        crumb.setBounds(x, y, width, crumbHeight);
-        y += crumbHeight;
-        availableHeight -= crumbHeight;
-
-        int bannerHeight = Math.min(preferredBannerSize(width).height, availableHeight);
-        bannerSlot.setBounds(x, y, width, bannerHeight);
-        y += bannerHeight;
-        availableHeight -= bannerHeight;
-        editor.setBounds(x, y, width, availableHeight);
-      }
-    }
-
-    private int naturalBannerWidth() {
-      if (bannerSlot.getComponentCount() == 0) {
-        return 0;
-      }
-      var banner = bannerSlot.getComponent(0);
-      return banner instanceof Banner responsive ? responsive.getPreferredSize().width : 0;
-    }
-
-    private Dimension preferredBannerSize(int width) {
-      if (bannerSlot.getComponentCount() == 0) {
-        return new Dimension(width, 0);
-      }
-      var banner = bannerSlot.getComponent(0);
-      if (banner instanceof Banner responsive) return responsive.preferredSizeForWidth(width);
-      return banner.getPreferredSize();
     }
   }
 
