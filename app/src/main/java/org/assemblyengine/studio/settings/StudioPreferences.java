@@ -269,7 +269,9 @@ public final class StudioPreferences {
   }
 
   /// What the builder last chose for one option of an agent, such as its model, newest first and at
-  /// most [#MAX_AGENT_CHOICES] values. The agent is named as Studio names it.
+  /// most [#MAX_AGENT_CHOICES] values. The agent is the key Studio keeps its choices under, which
+  /// is its resolved command. A key an earlier version wrote, the agent's display name, matches no
+  /// command, so those choices are no longer offered.
   public List<String> agentChoices(String agent, String option) {
     return state.agentChoices().getOrDefault(new AgentOption(agent, option), List.of());
   }

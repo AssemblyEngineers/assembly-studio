@@ -31,6 +31,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 @Timeout(30)
 class AgentOptionsTest {
+  // What choices are remembered under: the command of the agent, not its name.
+  private static final String KEY = "/usr/local/bin/omp acp";
   @TempDir Path temporary;
   private final ChildProcesses children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
   private final List<String> problems = new ArrayList<>();
@@ -109,6 +111,11 @@ class AgentOptionsTest {
 
   /// Opens a session whose agent offers a mode and a thinking level, then answers `tail`.
   private void open(Map<String, Object> opened, List<Map<String, Object>> tail) throws Exception {
+    open(opened, tail, KEY);
+  }
+
+  private void open(Map<String, Object> opened, List<Map<String, Object>> tail, String key)
+      throws Exception {
     var script = temporary.resolve("agent.jsonl");
     var policy = AgentPolicy.of(temporary, null, List.of());
     ScriptedAgent.writeScript(script, policy, opened, tail);
@@ -123,7 +130,7 @@ class AgentOptionsTest {
     client.initialize().get(5, TimeUnit.SECONDS);
     session = client.newSession().get(5, TimeUnit.SECONDS);
     client.setMode(session, "default").get(5, TimeUnit.SECONDS);
-    SwingUtilities.invokeAndWait(() -> options.open(client, session, "omp"));
+    SwingUtilities.invokeAndWait(() -> options.open(client, session, "omp", key));
   }
 
   private void await(BooleanSupplier condition) throws Exception {
@@ -162,8 +169,8 @@ class AgentOptionsTest {
         List.of(set(4, "thinking", "high"), reply(4, all("high", "default"))));
     SwingUtilities.invokeAndWait(() -> options.choose("thinking", "high"));
     assertEquals("high", options.find("thinking").orElseThrow().currentValue(), "shown at once");
-    await(() -> !preferences.agentChoices("omp", "thinking").isEmpty());
-    assertEquals(List.of("high"), preferences.agentChoices("omp", "thinking"));
+    await(() -> !preferences.agentChoices(KEY, "thinking").isEmpty());
+    assertEquals(List.of("high"), preferences.agentChoices(KEY, "thinking"));
     assertEquals("high", options.find("thinking").orElseThrow().currentValue());
     assertEquals(List.of(""), problems.stream().distinct().toList(), "no problem was said");
   }
@@ -192,7 +199,7 @@ class AgentOptionsTest {
           problems.getLast());
       assertFalse(problems.getLast().contains("\n"));
     });
-    assertEquals(List.of(), preferences.agentChoices("omp", "thinking"), "a refusal is not kept");
+    assertEquals(List.of(), preferences.agentChoices(KEY, "thinking"), "a refusal is not kept");
   }
 
   @Test
@@ -233,9 +240,9 @@ class AgentOptionsTest {
 
   @Test
   void theLastChoiceIsMadeAgainWhenANewSessionStartsWithAnotherValue() throws Exception {
-    preferences.rememberAgentChoice("omp", "thinking", "high");
-    preferences.rememberAgentChoice("omp", "mode", "default");
-    preferences.rememberAgentChoice("omp", "other", "x");
+    preferences.rememberAgentChoice(KEY, "thinking", "high");
+    preferences.rememberAgentChoice(KEY, "mode", "default");
+    preferences.rememberAgentChoice(KEY, "other", "x");
     StudioPreferences.flushPendingWrites().get(5, TimeUnit.SECONDS);
     open(
         Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
@@ -243,15 +250,15 @@ class AgentOptionsTest {
     // Mode is already what was chosen last, and "other" is not offered, so only thinking is sent.
     await(() -> options.find("thinking").orElseThrow().currentValue().equals("high"));
     assertEquals("mode=default thinking=high", shown());
-    assertEquals(List.of("high"), preferences.agentChoices("omp", "thinking"));
+    assertEquals(List.of("high"), preferences.agentChoices(KEY, "thinking"));
   }
 
   /// The scripted agent fails on a request it was not told to expect, so a mode that was sent would
   /// take the place of the thinking request below and the thinking would never settle.
   @Test
   void aRememberedModeIsNeverChosenAgainButTheOtherChoicesAre() throws Exception {
-    preferences.rememberAgentChoice("omp", "mode", "plan");
-    preferences.rememberAgentChoice("omp", "thinking", "high");
+    preferences.rememberAgentChoice(KEY, "mode", "plan");
+    preferences.rememberAgentChoice(KEY, "thinking", "high");
     StudioPreferences.flushPendingWrites().get(5, TimeUnit.SECONDS);
     open(
         Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
@@ -273,9 +280,9 @@ class AgentOptionsTest {
     SwingUtilities.invokeAndWait(() -> options.choose("mode", "plan"));
     await(() -> options.find("mode").orElseThrow().currentValue().equals("plan"));
     SwingUtilities.invokeAndWait(() -> options.choose("thinking", "high"));
-    await(() -> !preferences.agentChoices("omp", "thinking").isEmpty());
+    await(() -> !preferences.agentChoices(KEY, "thinking").isEmpty());
     StudioPreferences.flushPendingWrites().get(5, TimeUnit.SECONDS);
-    assertEquals(List.of(), preferences.agentChoices("omp", "mode"));
+    assertEquals(List.of(), preferences.agentChoices(KEY, "mode"));
   }
 
   /// The reply and the update reach the event thread by different paths. Both are taken in one
@@ -290,7 +297,24 @@ class AgentOptionsTest {
       options.replace(AgentProtocol.configOptions(all("off", "plan").get("configOptions")));
     });
     // The choice is still settled, which remembers it, so waiting for that waits for the reply.
-    await(() -> !preferences.agentChoices("omp", "thinking").isEmpty());
+    await(() -> !preferences.agentChoices(KEY, "thinking").isEmpty());
     assertEquals("mode=plan thinking=off", shown(), "the update is the newer word");
+  }
+
+  /// Every custom command is named "Agent", so the name cannot tell two of them apart. A choice
+  /// that an earlier version kept under the name is ignored, since it may belong to either.
+  @Test
+  void twoAgentsWithTheSameNameDoNotShareTheirChoices() throws Exception {
+    preferences.rememberAgentChoice("/opt/first/agent --acp", "thinking", "high");
+    // What earlier versions kept, under the name, which is the same for both agents.
+    preferences.rememberAgentChoice("omp", "thinking", "high");
+    StudioPreferences.flushPendingWrites().get(5, TimeUnit.SECONDS);
+    open(
+        Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
+        List.of(),
+        "/opt/second/agent --acp");
+    // A choice that was sent would show at once, so this is what the second agent started with.
+    assertEquals("mode=default thinking=medium", shown());
+    assertEquals(List.of(), options.recent("thinking"));
   }
 }
