@@ -144,6 +144,7 @@ import org.assemblyengine.studio.workspace.engine.ServerStatus;
 import org.assemblyengine.studio.workspace.engine.SiteInputs;
 import org.assemblyengine.studio.workspace.engine.WorkspaceEngineIssues;
 import org.assemblyengine.studio.workspace.extension.ElementSolveWorkflow;
+import org.assemblyengine.studio.workspace.extension.ExtensionCamera;
 import org.assemblyengine.studio.workspace.extension.ExtensionJobs;
 import org.assemblyengine.studio.workspace.extension.ExtensionManagement;
 import org.assemblyengine.studio.workspace.extension.ExtensionReceipts;
@@ -1285,7 +1286,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             display,
             planPane,
             preview,
-            view3d,
+            view3d::showPlanState,
+            view3d.renders(),
             this::configuredServer,
             answers);
     var comparison =
@@ -1382,7 +1384,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // The dock is built later; a conflict is only shown once the window is running.
     var conflicts =
         new ConflictPreview(
-            status, preview, view3d, selection, () -> dock.revealPreview(), this::run);
+            status,
+            preview,
+            view3d::showConflict,
+            view3d::clearConflict,
+            selection,
+            () -> dock.revealPreview(),
+            this::run);
     marks.onFindingActions(() -> run("view.findings"), this::goToFindingSource);
     marks.onShowPlan(() -> run("view.plan"));
 
@@ -1822,7 +1830,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             preferences.directory(),
             selection,
             lsp,
-            view3d,
+            new ExtensionCamera(view3d),
+            view3d::pickElement,
             () -> startup != null && startup.initialTrustGranted(),
             this::refreshExtensionAvailability)
         : new NoExtensions();

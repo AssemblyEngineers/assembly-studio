@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.plan;
 
 import java.util.function.Supplier;
+import org.assemblyengine.studio.ui.RenderPanel;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
@@ -33,14 +34,22 @@ public final class PlanNotices {
   private final SavedPlanDisplay display;
   private final PlanPane pane;
   private final PreviewData preview;
-  private final View3dPane view;
+  private final SliceState sliceState;
+  private final RenderPanel renders;
   private final Supplier<String> server;
   private final Commands commands;
+
+  /// Shows on the preview's slice what the plan it draws says, and the step it offers.
+  @FunctionalInterface
+  public interface SliceState {
+    void show(String summary, String detail, View3dPane.SliceNotice remedy);
+  }
 
   /// @param demo whether the site is the demo, which makes no plans and so offers no step
   /// @param display the plan whose inspection the summary describes
   /// @param preview the plan whose cells the slice shows, which can differ from the one on display
-  /// @param view the preview, with its slice and saved renders
+  /// @param sliceState shows the plan's state on the preview's slice
+  /// @param renders the preview's saved renders
   /// @param server the server the site remembers, which the lead names as Apply's destination
   public PlanNotices(
       boolean demo,
@@ -48,7 +57,8 @@ public final class PlanNotices {
       SavedPlanDisplay display,
       PlanPane pane,
       PreviewData preview,
-      View3dPane view,
+      SliceState sliceState,
+      RenderPanel renders,
       Supplier<String> server,
       Commands commands) {
     this.demo = demo;
@@ -56,7 +66,8 @@ public final class PlanNotices {
     this.display = display;
     this.pane = pane;
     this.preview = preview;
-    this.view = view;
+    this.sliceState = sliceState;
+    this.renders = renders;
     this.server = server;
     this.commands = commands;
   }
@@ -92,7 +103,7 @@ public final class PlanNotices {
   public void slice() {
     var displayed = preview.displayedPlan();
     if (displayed == null) {
-      view.showPlanState("", "", View3dPane.SliceNotice.DETAILS);
+      sliceState.show("", "", View3dPane.SliceNotice.DETAILS);
       return;
     }
     var outOfDate = standing.freshness().compareDisplayedPlan(displayed, standing.designEdited());
@@ -105,7 +116,7 @@ public final class PlanNotices {
       detail += "\n" + outOfDate.sentence();
     }
     boolean offerPlan = changedPlan && !demo && commands.primaryCommand("plan.again");
-    view.showPlanState(
+    sliceState.show(
         summary,
         detail,
         offerPlan ? View3dPane.SliceNotice.PLAN_AGAIN : View3dPane.SliceNotice.DETAILS);
@@ -114,7 +125,6 @@ public final class PlanNotices {
   /// Says beside the saved renders when their plan is out of date, and what stands in the way of
   /// making it again.
   public void render() {
-    var renders = view.renders();
     var id = renders.selectedPlanId();
     String changed = null;
     if (id != null && !demo) {

@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace.drawing;
 
+import java.awt.Component;
 import java.util.List;
 import javax.swing.JComboBox;
 import javax.swing.JDialog;
@@ -14,7 +15,6 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.view3d.ToolLayer;
-import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.inspector.ExactCoordinates;
 
 /// The dialogs and the in-view pick for the active tool's gestures: elements to pick, ranges, exact
@@ -44,7 +44,8 @@ final class GestureEditors {
   private final ToolSession session;
   private final ToolLayer layer;
   private final ActionContext context;
-  private final View3dPane view;
+  private final Component view;
+  private final Runnable focusView;
   private final DrawingSelection selection;
   private final ToolPanel.Presenter presenter;
   private final Updates updates;
@@ -53,12 +54,14 @@ final class GestureEditors {
   private JDialog rangeDialog;
   private ToolRangeEditor rangeEditor;
 
-  /// @param view the parent of the range dialog, and the canvas the corner form focuses
+  /// @param view the preview, which the range dialog sits over
+  /// @param focusView gives the preview keyboard focus once the corner form closes
   GestureEditors(
       ToolSession session,
       ToolLayer layer,
       ActionContext context,
-      View3dPane view,
+      Component view,
+      Runnable focusView,
       DrawingSelection selection,
       ToolPanel.Presenter presenter,
       Updates updates) {
@@ -66,6 +69,7 @@ final class GestureEditors {
     this.layer = layer;
     this.context = context;
     this.view = view;
+    this.focusView = focusView;
     this.selection = selection;
     this.presenter = presenter;
     this.updates = updates;
@@ -333,7 +337,7 @@ final class GestureEditors {
           session.move(points.get(0).handle(), points.get(0).index(), first);
           session.move(points.get(1).handle(), points.get(1).index(), second);
           scaffold.dismiss();
-          view.focus();
+          focusView.run();
         });
     presenter.show(scaffold, "Set tool corners", true);
   }

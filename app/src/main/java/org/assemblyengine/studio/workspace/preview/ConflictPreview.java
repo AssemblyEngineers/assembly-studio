@@ -1,9 +1,11 @@
 package org.assemblyengine.studio.workspace.preview;
 
+import java.util.List;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.ui.StatusBar;
-import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// The conflict the preview draws, and what the status bar says when one cannot be drawn.
@@ -13,24 +15,29 @@ import org.assemblyengine.studio.workspace.site.ElementSelection;
 public final class ConflictPreview {
   private final StatusBar status;
   private final PreviewData preview;
-  private final View3dPane view3d;
+  private final BiConsumer<String, List<LanguageServer.Run>> draw;
+  private final Runnable erase;
   private final ElementSelection selection;
   private final Runnable revealPreview;
   private final Consumer<String> run;
   private String shown;
 
+  /// @param draw draws an element's conflicting runs in the preview's plan view
+  /// @param erase removes the drawn conflict without moving the view
   /// @param revealPreview brings the preview forward to show a drawn conflict
   /// @param run runs a window action offered from the status bar
   public ConflictPreview(
       StatusBar status,
       PreviewData preview,
-      View3dPane view3d,
+      BiConsumer<String, List<LanguageServer.Run>> draw,
+      Runnable erase,
       ElementSelection selection,
       Runnable revealPreview,
       Consumer<String> run) {
     this.status = status;
     this.preview = preview;
-    this.view3d = view3d;
+    this.draw = draw;
+    this.erase = erase;
     this.selection = selection;
     this.revealPreview = revealPreview;
     this.run = run;
@@ -44,7 +51,7 @@ public final class ConflictPreview {
       case SHOWN -> {
         shown = element;
         status.message(null);
-        view3d.showConflict(element, preview.conflictRuns(element));
+        draw.accept(element, preview.conflictRuns(element));
         selection.select(element, null, ElementSelection.Origin.PICKED);
         revealPreview.run();
       }
@@ -71,7 +78,7 @@ public final class ConflictPreview {
     if (!preview.conflictReadFailed()) status.clearProblem("conflict-preview");
     if (shown != null && preview.conflictResult(shown) != PreviewData.ConflictResult.SHOWN) {
       shown = null;
-      view3d.clearConflict();
+      erase.run();
     }
   }
 

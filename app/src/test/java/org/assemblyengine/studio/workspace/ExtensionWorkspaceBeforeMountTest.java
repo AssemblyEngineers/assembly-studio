@@ -21,6 +21,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.workspace.extension.ExtensionCamera;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.junit.jupiter.api.Test;
@@ -64,7 +65,8 @@ class ExtensionWorkspaceBeforeMountTest {
               temporary.resolve("state"),
               new ElementSelection(),
               recorded.lsp(),
-              view,
+              new ExtensionCamera(view),
+              view::pickElement,
               () -> true,
               () -> {});
       try {

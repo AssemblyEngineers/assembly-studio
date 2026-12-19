@@ -10,7 +10,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import javax.swing.Box;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
@@ -41,7 +43,6 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
-import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.extension.ElementSolveWorkflow;
 import org.assemblyengine.studio.workspace.extension.ElementSolveWorkflow.Report;
@@ -59,8 +60,15 @@ import org.assemblyengine.studio.workspace.site.ElementSelection;
 final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkflow.Solver {
   private static final String WORKSPACE_UNDO = "edit.undo-workspace-edit";
 
+  /// Starts a temporary pick of an element in the preview, which ends with `picked` or `cancelled`.
+  @FunctionalInterface
+  interface ElementPick {
+    Registration start(
+        String prompt, Predicate<String> accepts, Consumer<String> picked, Runnable cancelled);
+  }
+
   private final ExtensionCamera camera;
-  private final View3dPane view;
+  private final ElementPick pick;
   private final ExtensionSession session;
   private final ModuleHost moduleHost;
   private final Map<String, ExtensionJobs> jobs = new LinkedHashMap<>();
@@ -112,6 +120,8 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   /// Built before the parts that ask it about loaded modules, which it answers with none until a
   /// module loads. No module loads before `mount` gives it the places modules mount into.
   ///
+  /// @param camera the preview's camera as modules see it, which this closes with the site
+  /// @param pick starts a module's pick of an element in the preview
   /// @param trusted whether the builder's first answer about trusting the site granted it
   /// @param refreshAvailability asks every surface that offers an extension's commands to say again
   ///   whether they can run
@@ -120,17 +130,18 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
       Path preferencesDirectory,
       ElementSelection selection,
       LanguageServer lsp,
-      View3dPane view,
+      ExtensionCamera camera,
+      ElementPick pick,
       BooleanSupplier trusted,
       Runnable refreshAvailability) {
     this.trusted = trusted;
     this.language = lsp;
     this.selection = selection;
-    this.view = view;
+    this.camera = camera;
+    this.pick = pick;
     this.refreshAvailability = refreshAvailability;
     solvers = new WorkspaceSolverCatalog(lsp, refreshAvailability);
     var selected = selection.forExtension(lsp);
-    camera = new ExtensionCamera(view);
     moduleHost = new ModuleHost(site, selected);
     session =
         new ExtensionSession(
@@ -237,7 +248,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   }
 
   private Registration pickElement(Controls.PickRequest request) {
-    return view.pickElement(
+    return pick.start(
         pickPromptLead(request.prompt()),
         name -> referenceByName(name, language).map(request.accepts()::test).orElse(false),
         name ->

@@ -147,6 +147,7 @@ public final class ToolPanel {
             layer,
             context,
             view,
+            view::focus,
             selection,
             (dialog, title, modal) -> presenter.show(dialog, title, modal),
             new GestureEditors.Updates() {
