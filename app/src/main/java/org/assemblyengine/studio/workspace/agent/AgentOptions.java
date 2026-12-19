@@ -33,6 +33,8 @@ final class AgentOptions {
   private List<ConfigOption> options = List.of();
   private long sent;
   private long applied;
+  // How many updates the agent has sent, so a reply can tell whether one came after it was asked.
+  private long updates;
 
   /// @param preferences where the builder's choices are remembered, which may answer null when
   ///   there are none to keep, and is asked when a choice is made or a session starts
@@ -121,6 +123,7 @@ final class AgentOptions {
 
   /// The agent changed its options. They replace what is shown.
   void replace(List<ConfigOption> updated) {
+    updates++;
     options = List.copyOf(updated);
     changed.run();
   }
@@ -151,47 +154,55 @@ final class AgentOptions {
         .anyMatch(choice -> choice.value().equals(value));
   }
 
-  private void send(ConfigOption option, String value, boolean remember) {
-    var target = session;
-    long number = ++sent;
-    latest.put(option.id(), number);
-    show(option.id(), value);
-    problem.accept("");
-    try {
-      client
-          .setConfigOption(target, option.id(), value)
-          .whenComplete((all, failure) ->
-              SwingUtilities.invokeLater(
-                  () -> settle(target, option, value, number, remember, all, failure)));
-    } catch (RuntimeException superseded) {
-      settle(target, option, value, number, remember, null, superseded);
-    }
-  }
-
-  private void settle(
+  /// A change that was sent, as it stood when it was sent.
+  ///
+  /// @param updates how many updates from the agent had been taken by then
+  private record Change(
       Session target,
       ConfigOption option,
       String value,
       long number,
       boolean remember,
-      List<ConfigOption> all,
-      Throwable failure) {
+      long updates) {}
+
+  private void send(ConfigOption option, String value, boolean remember) {
+    var change = new Change(session, option, value, ++sent, remember, updates);
+    latest.put(option.id(), change.number());
+    show(option.id(), value);
+    problem.accept("");
+    try {
+      client
+          .setConfigOption(change.target(), option.id(), value)
+          .whenComplete(
+              (all, failure) -> SwingUtilities.invokeLater(() -> settle(change, all, failure)));
+    } catch (RuntimeException superseded) {
+      settle(change, null, superseded);
+    }
+  }
+
+  private void settle(Change change, List<ConfigOption> all, Throwable failure) {
     // The session may have ended, or been replaced, while the agent thought about it.
-    if (session != target) return;
+    if (session != change.target()) return;
+    var option = change.option();
     if (failure == null) {
-      // Answers can come back in another order than they were asked. Only the newest holds.
-      if (number > applied) {
-        applied = number;
-        options = List.copyOf(all);
-        changed.run();
+      // Answers can come back in another order than they were asked. Only the newest holds. The
+      // reply and an update from the agent reach the event thread by different paths, so a reply
+      // that was sent before an update that has been taken since is older than that update and
+      // must not put its list back. It still ends the choice, which the agent did take.
+      if (change.number() > applied) {
+        applied = change.number();
+        if (change.updates() == updates) {
+          options = List.copyOf(all);
+          changed.run();
+        }
       }
       var saved = preferences.get();
-      if (remember && saved != null && keptForLater(option))
-        saved.rememberAgentChoice(agent, option.id(), value);
+      if (change.remember() && saved != null && keptForLater(option))
+        saved.rememberAgentChoice(agent, option.id(), change.value());
       return;
     }
     // A newer choice for the same option is the one to show, whatever became of this one.
-    if (latest.get(option.id()) != number) return;
+    if (latest.get(option.id()) != change.number()) return;
     show(option.id(), option.currentValue());
     problem.accept(
         "Studio couldn’t change "
