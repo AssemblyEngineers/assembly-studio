@@ -101,7 +101,9 @@ final class ViewPose {
   boolean cutRegion(CutRegion next) {
     boolean changed = !java.util.Objects.equals(next, cut);
     cut = next;
-    if (next != null) lastCutHeight = Integer.toString(next.aboveLevel().orElse(next.activeAt()));
+    // The height prompt offers a height, so only a cut that has a low edge in y gives it one.
+    if (next != null && next.active() == CutRegion.Face.MIN_Y)
+      lastCutHeight = Integer.toString(next.minY() - 1);
     return changed;
   }
 
@@ -110,6 +112,28 @@ final class ViewPose {
   CutRegion cutSteppedBy(int blocks) {
     if (cut != null) return cut.stepped(blocks);
     return CutRegion.above((int) Math.floor(camera.y()) + blocks);
+  }
+
+  /// The section that cuts away the side of the site nearest the view, from a vertical plane
+  /// through the point looked at. It reads the live camera, so a walker gets the side they look
+  /// from and not the orbit view they left. A walker's plane runs through the eye, since the point
+  /// looked at is a distance ahead and cutting up to it would empty the view.
+  CutRegion sectionSeenFromHere() {
+    double[] eye = camera.eye();
+    double dx = eye[0] - camera.x();
+    double dz = eye[2] - camera.z();
+    double atX = walking() ? eye[0] : camera.x();
+    double atZ = walking() ? eye[2] : camera.z();
+    if (Math.abs(dx) >= Math.abs(dz)) {
+      int plane = (int) Math.floor(atX);
+      return dx >= 0
+          ? CutRegion.section(CutRegion.Face.MIN_X, plane + 1)
+          : CutRegion.section(CutRegion.Face.MAX_X, plane - 1);
+    }
+    int plane = (int) Math.floor(atZ);
+    return dz >= 0
+        ? CutRegion.section(CutRegion.Face.MIN_Z, plane + 1)
+        : CutRegion.section(CutRegion.Face.MAX_Z, plane - 1);
   }
 
   boolean seeThrough() {

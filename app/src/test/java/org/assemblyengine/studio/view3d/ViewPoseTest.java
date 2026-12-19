@@ -57,6 +57,30 @@ class ViewPoseTest {
   }
 
   @Test
+  void aSectionWhileWalkingIsCutFromTheWalkersSideAndNotTheOrbitCameras() {
+    var pose = new ViewPose(HOME);
+    var orbitSection = pose.sectionSeenFromHere();
+    assertTrue(orbitSection.activeAt() > 0, "the orbit camera looks at x 5, z 3");
+
+    pose.beginWalk();
+    pose.place(Camera.walking(-30, 70, -20, 0, 0));
+    var section = pose.sectionSeenFromHere();
+
+    assertTrue(section.activeAt() < -10, "the plane runs through the walker, not the orbit view");
+    // The walker looks along +z, so the eye is on the -z side of the point looked at.
+    assertEquals(CutRegion.Face.MAX_Z, section.active());
+    assertEquals(-21, section.activeAt());
+  }
+
+  @Test
+  void aSectionNeverGivesTheHeightPromptACoordinate() {
+    var pose = new ViewPose(HOME);
+    pose.cutRegion(CutRegion.above(72));
+    pose.cutRegion(pose.sectionSeenFromHere());
+    assertEquals("72", pose.lastCutHeight(), "an x or z plane is no height");
+  }
+
+  @Test
   void seeThroughReportsChanges() {
     var pose = new ViewPose(HOME);
     assertTrue(pose.seeThrough(true));

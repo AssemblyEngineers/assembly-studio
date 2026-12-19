@@ -142,7 +142,7 @@ final class TilePlan {
     var cut = reveal.cut().get();
     long x0 = TILE_BLOCKS * tx;
     long z0 = TILE_BLOCKS * tz;
-    return cut.overlapsColumns(x0, z0, x0 + TILE_BLOCKS - 1, z0 + TILE_BLOCKS - 1)
+    return cut.reachesColumns(x0, z0, x0 + TILE_BLOCKS - 1, z0 + TILE_BLOCKS - 1)
         && top.orElse(Integer.MAX_VALUE) >= cut.minY();
   }
 

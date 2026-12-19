@@ -499,8 +499,8 @@ public final class Actions {
     addKeyedLocal("agent.new-conversation", "New agent conversation", "alt meta N", "ctrl alt N");
     // Moving between messages only moves focus. Reject has a chord because it keeps files as they
     // are. Allow has none, so nothing the agent may do to the files is one stroke away.
-    addKeyedLocal("agent.previous-message", "Previous message", "alt meta UP", "alt shift HOME");
-    addKeyedLocal("agent.next-message", "Next message", "alt meta DOWN", "alt shift END");
+    addKeyedLocal("agent.previous-message", "Previous message", "alt meta UP", "alt shift PAGE_UP");
+    addKeyedLocal("agent.next-message", "Next message", "alt meta DOWN", "alt shift PAGE_DOWN");
     // Choosing a model, thinking level or mode only changes how the agent answers the next
     // message. It changes no file and no world, so each may have a chord.
     addKeyedLocal("agent.choose-model", "Choose agent model…", "alt meta P", "ctrl alt P");

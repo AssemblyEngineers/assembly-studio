@@ -2127,26 +2127,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// Cuts away the side of the site nearest the camera, from the plane through the point it looks
   /// at, which gives a section seen from there.
   public void cutSection() {
-    var eye = pose.framingCamera();
-    var from = eye.eye();
-    double dx = from[0] - eye.x();
-    double dz = from[2] - eye.z();
-    int plane;
-    CutRegion region;
-    if (Math.abs(dx) >= Math.abs(dz)) {
-      plane = (int) Math.floor(eye.x());
-      region =
-          dx >= 0
-              ? CutRegion.section(CutRegion.Face.MIN_X, plane + 1)
-              : CutRegion.section(CutRegion.Face.MAX_X, plane - 1);
-    } else {
-      plane = (int) Math.floor(eye.z());
-      region =
-          dz >= 0
-              ? CutRegion.section(CutRegion.Face.MIN_Z, plane + 1)
-              : CutRegion.section(CutRegion.Face.MAX_Z, plane - 1);
-    }
-    cutRegion(region);
+    cutRegion(pose.sectionSeenFromHere());
   }
 
   /// Asks for a place to look at and lets the builder correct invalid input in the field.

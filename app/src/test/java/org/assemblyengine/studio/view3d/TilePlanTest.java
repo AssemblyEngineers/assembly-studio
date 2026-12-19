@@ -301,6 +301,21 @@ class TilePlanTest {
   }
 
   @Test
+  void aTileAgainstAnAlignedRegionSideIsFullSinceTheCutExposesItsWall() {
+    // The region ends at the edge of tile 0, so the tile beside it is outside the region but its
+    // wall facing the region is what the cut shows. A shell has dropped the rows of that wall
+    // that lie far below the tile's top.
+    var reveal =
+        new TilePlan.Reveal(Optional.empty(), Optional.of(CutRegion.over(0, 63, 60, 0, 63)));
+
+    assertTrue(TilePlan.full(0, 0, reveal, OptionalInt.of(80)));
+    assertTrue(TilePlan.full(1, 0, reveal, OptionalInt.of(80)), "against the east side");
+    assertTrue(TilePlan.full(0, 1, reveal, OptionalInt.of(80)), "against the south side");
+    assertFalse(TilePlan.full(2, 0, reveal, OptionalInt.of(80)), "a tile apart");
+    assertFalse(TilePlan.full(-2, 0, reveal, OptionalInt.of(80)), "a tile apart on the west");
+  }
+
+  @Test
   void onlyWholeWorldTilesAreWantedFullAndTheDesignNever() {
     var wanted =
         TilePlan.wanted(
