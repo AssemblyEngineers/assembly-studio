@@ -82,6 +82,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class PlanPaneTest {
   private static final String PLAN = RealRenderFixture.PLAN;
@@ -538,18 +539,104 @@ class PlanPaneTest {
         });
     try {
       var chosen = new ArrayList<String>();
+      var listed =
+          new SiteArtifacts.Snapshot(
+              List.of(new SiteArtifacts.Plan(PLAN, Instant.EPOCH, false, true)), List.of());
       edt(() -> {
         pane.onSelection(chosen::add, chosen::add);
+        pane.records.showRecords(listed, Map.of(), null);
         tabs(pane).setSelectedIndex(2);
         return null;
       });
       edt(() -> {
+        assertEquals("History", tabs(pane).getTitleAt(tabs(pane).getSelectedIndex()));
+        ((JList<?>) find(pane, "planRecords")).setSelectedIndex(0);
+        assertEquals(List.of(PLAN), chosen, "the row reached the caller");
+        assertEquals("Summary", tabs(pane).getTitleAt(tabs(pane).getSelectedIndex()));
+        pane.showHistory();
         assertEquals("History", tabs(pane).getTitleAt(tabs(pane).getSelectedIndex()));
         pane.showSummary();
         assertEquals("Summary", tabs(pane).getTitleAt(tabs(pane).getSelectedIndex()));
         pane.showHistory();
         assertEquals("History", tabs(pane).getTitleAt(tabs(pane).getSelectedIndex()));
         assertNotNull(find(pane, "planHistoryCompare"));
+        return null;
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane::close);
+    }
+  }
+
+  @Test
+  void theStateChipLeavesWithThePlanItDescribes() throws Exception {
+    var pane =
+        edt(() -> {
+          StudioTheme.install(Theme.LIGHT);
+          return new PlanPane(site, id -> {});
+        });
+    try {
+      var metadata =
+          new PlanPane.Metadata(
+              "Confirmed 17 Nov 2026, 12:00", PlanPane.ApplyReceipt.NOT_FOUND, "");
+      edt(() -> pane.showPlan(PLAN, inspectedClear(), metadata)).get(5, TimeUnit.SECONDS);
+      edt(() -> {
+        assertNotNull(find(pane, "selectedPlanState"));
+        var summary = new ReceiptSummary(id -> {}, id -> {}, id -> {});
+        summary.loading(
+            new SiteArtifacts.Receipt(
+                "r-00000000000000a1", PLAN, "apply", "done", "local", Instant.EPOCH));
+        pane.showReceipt(summary);
+        assertNull(find(pane, "selectedPlanState"), "a receipt has no plan chip");
+        pane.clearPlan();
+        assertNull(find(pane, "selectedPlanState"), "no plan has no chip");
+        return null;
+      });
+      edt(() -> pane.showPlan(PLAN, inspectedClear(), metadata)).get(5, TimeUnit.SECONDS);
+      edt(() -> {
+        assertNotNull(find(pane, "selectedPlanState"), "choosing a plan again brings it back");
+        pane.clearPlan();
+        assertNull(find(pane, "selectedPlanState"));
+        return null;
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane::close);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "The design has unsaved changes.",
+        "Checking the design against this plan.",
+        "The design has newer files.",
+        "Waiting for the design to be solved."
+      })
+  void anEarlierPlanIsNamedAsSuchWhileNoPlanMatchesTheDesign(String sentence) throws Exception {
+    var pane =
+        edt(() -> {
+          StudioTheme.install(Theme.LIGHT);
+          return new PlanPane(site, id -> {});
+        });
+    try {
+      var metadata =
+          new PlanPane.Metadata(
+              "Confirmed 17 Nov 2026, 12:00", PlanPane.ApplyReceipt.NOT_FOUND, "");
+      // No plan matches the design, so the standing has no current id, and the newest plan stands
+      // in for it.
+      var state =
+          PlanNotices.leadState(
+              new PlanFreshness.CurrentDesignPlan(null, sentence, "plan.again"),
+              "sandbox",
+              "plan.again",
+              CURRENT);
+      assertEquals(CURRENT, state.currentId());
+      edt(() -> {
+        pane.lead(state);
+        return null;
+      });
+      edt(() -> pane.showPlan(PLAN, inspectedClear(), metadata)).get(5, TimeUnit.SECONDS);
+      edt(() -> {
+        assertTrue(find(pane, "planLeadEarlier").isVisible(), sentence);
         return null;
       });
     } finally {

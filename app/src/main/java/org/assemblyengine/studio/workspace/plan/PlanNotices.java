@@ -147,7 +147,16 @@ public final class PlanNotices {
     }
     var current = standing.currentDesignPlan();
     var step = current.nextAction() != null ? current.nextAction() : commands.toolbarStep();
-    pane.lead(new PlanLead.State(current.text(), server.get(), step, current.id()));
+    pane.lead(leadState(current, server.get(), step, standing.newestPlanId()));
+  }
+
+  /// The header state. With no plan matching the design yet (it is edited, being checked, has newer
+  /// files or awaits a solve), the newest plan stands as the current one, so an older plan chosen
+  /// in History still reads as earlier.
+  static PlanLead.State leadState(
+      PlanFreshness.CurrentDesignPlan current, String server, String step, String newestPlan) {
+    var currentId = current.id() != null ? current.id() : newestPlan;
+    return new PlanLead.State(current.text(), server, step, currentId);
   }
 
   private void publishSnapshot(PlanFreshness.SnapshotSummary summary) {

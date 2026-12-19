@@ -112,6 +112,12 @@ public final class PlanStanding {
     return outOfDate == null ? "" : outOfDate.sentence();
   }
 
+  /// The newest saved plan, or null. It is the plan the header treats as current while the design
+  /// is being checked, edited or planned, when no plan matches yet.
+  String newestPlanId() {
+    return freshness().facts().newestPlan();
+  }
+
   /// The plan the current design would apply, or the next step towards one.
   public PlanFreshness.CurrentDesignPlan currentDesignPlan() {
     var freshness = freshness();

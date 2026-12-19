@@ -192,6 +192,10 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   private boolean closed;
   private boolean plansListed;
 
+  /// The applied-state label of the selected plan. Only the header reads it, in [#refreshHeader],
+  /// so the chip follows what is on show.
+  private String stateLabel;
+
   public PlanPane(Path site, Consumer<String> renderRequested) {
     this.renderRequested = Objects.requireNonNull(renderRequested);
     renderReason = site == null ? "Open a local site to render this plan." : null;
@@ -303,7 +307,24 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
         leadState,
         new PlanLead.Shown(name, said, earlier, receiptShowing, full == null && !receiptShowing));
     exactText(title, name, full == null ? name : full);
+    showChip(receiptShowing || selectedPlan == null ? null : stateLabel);
     planTabs.setEnabledAt(MATERIAL_TAB, !receiptShowing);
+  }
+
+  /// Shows the applied-state chip for `label`, or none when null. A receipt or no plan has none.
+  private void showChip(String label) {
+    boolean shown = badge.getComponentCount() > 0;
+    if (label == null ? !shown : shown && label.equals(((JLabel) badge.getComponent(0)).getText()))
+      return;
+    badge.removeAll();
+    if (label != null) {
+      var chip = new Chip(label, Chip.Kind.PLAIN);
+      chip.setName("selectedPlanState");
+      badge.add(chip);
+    }
+    badge.setMaximumSize(badge.getPreferredSize());
+    badge.revalidate();
+    badge.repaint();
   }
 
   /// The full ID of the plan or receipt on show, or null when there is none.
@@ -643,17 +664,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     if (selectedPlan == null) return;
     date.setText(metadata.dateLabel());
     date.setToolTipText(date.getText());
-    var state = metadata.appliedState().label;
-    if (badge.getComponentCount() == 0
-        || !state.equals(((JLabel) badge.getComponent(0)).getText())) {
-      badge.removeAll();
-      var chip = new Chip(state, Chip.Kind.PLAIN);
-      chip.setName("selectedPlanState");
-      badge.add(chip);
-      badge.setMaximumSize(badge.getPreferredSize());
-      badge.revalidate();
-      badge.repaint();
-    }
+    stateLabel = metadata.appliedState().label;
     design.setText(metadata.currentDesignStatus());
     refreshHeader();
     // What the world holds can change with no new plan: an Apply, a Roll back or a fetch.
