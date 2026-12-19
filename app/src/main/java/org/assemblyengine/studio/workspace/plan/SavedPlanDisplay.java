@@ -199,9 +199,20 @@ public final class SavedPlanDisplay {
           // A completed plan can reuse an older publication, which the catalog lists after newer
           // files, so the facts' newest plan comes before the first listed.
           var preferred = saved.facts().newestPlan();
+          pane.showSummary();
           open(preferred == null ? saved.artifacts().plans().getFirst().id() : preferred);
         },
         () -> saved.artifacts().plans().isEmpty() ? "No saved plans in this site." : null);
+    commands.bind(
+        "plan.show-history",
+        () -> {
+          updates.reveal();
+          pane.showHistory();
+        },
+        () ->
+            saved.artifacts().plans().isEmpty() && saved.artifacts().receipts().isEmpty()
+                ? "No saved plans or receipts in this site."
+                : null);
     commands.bind(
         "go.newest-receipt",
         () -> openReceipt(saved.artifacts().receipts().getFirst().id()),

@@ -62,7 +62,6 @@ import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.Disclosure;
-import org.assemblyengine.studio.ui.EmptyState;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.view3d.TestScene;
 import org.assemblyengine.studio.view3d.View3dPane;
@@ -199,7 +198,15 @@ class PlanPaneTest {
         assertEquals(PlanPane.CHOOSE_PLAN, hint.getText());
         return null;
       });
-      capture(pane, 320, 380, "plan-listed-none-chosen-" + theme.id());
+      edt(() -> {
+        pane.showHistory();
+        return null;
+      });
+      capture(pane, 320, 380, "plan-history-" + theme.id());
+      edt(() -> {
+        pane.showSummary();
+        return null;
+      });
       edt(() -> {
         pane.records.showRecords(new SiteArtifacts.Snapshot(List.of(), List.of()), Map.of(), null);
         assertEquals(PlanPane.NO_PLANS, ((JLabel) find(pane, "selectedPlanEmptyHint")).getText());
@@ -225,10 +232,12 @@ class PlanPaneTest {
         pane.lead(new PlanLead.State("The design has changes to plan.", null, null));
         return null;
       });
-      capture(pane, 320, 380, "plan-lead-inset-" + theme.id());
       edt(() -> {
-        var heading = labelled(pane.planLead(), "Current design");
-        assertNotNull(heading);
+        pane.setSize(320, 380);
+        layout(pane);
+        assertNull(labelled(pane.planLead(), "Current design"));
+        var heading = (JLabel) find(pane, "selectedPlanTitle");
+        assertEquals("No plan yet", heading.getText());
         var at = SwingUtilities.convertPoint(heading.getParent(), heading.getLocation(), pane);
         assertEquals(PaneContent.inset(), at.x, "leading inset");
         assertEquals(PaneContent.inset(), at.y, "top inset");
@@ -267,11 +276,14 @@ class PlanPaneTest {
                 return id.equals("plan.again");
               }
             });
+        pane.lead(new PlanLead.State("Create a plan for the current design.", null, "plan.again"));
         var create = (JButton) find(pane, "selectedPlanCreate");
         assertNull(find(pane, "selectedPlanSelect"));
-        assertTrue(create.isVisible() && Buttons.acts(create));
-        assertNotNull(SwingUtilities.getAncestorOfClass(EmptyState.class, create));
-        create.doClick();
+        assertFalse(create.isVisible(), "the header has the step");
+        var step = (JButton) find(pane, "planLeadStep");
+        assertTrue(step.isVisible() && Buttons.acts(step));
+        assertNotNull(SwingUtilities.getAncestorOfClass(PlanLead.class, step));
+        step.doClick();
         pane.showMaterial();
         assertNull(find(pane, "materialEmptyAction"));
         assertEquals(List.of("plan.again"), requested);
@@ -361,6 +373,190 @@ class PlanPaneTest {
     }
   }
 
+  private static final String CURRENT = "p-0000000000000002";
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void withNoPlanTheHeaderStillHoldsApplyAndRenderBlockedWithTheReason(Theme theme)
+      throws Exception {
+    var pane =
+        edt(() -> {
+          StudioTheme.install(theme);
+          return new PlanPane(site, id -> {});
+        });
+    try {
+      edt(() -> {
+        pane.lead(
+            new PlanLead.State("Create a plan for the current design.", "sandbox", "plan.again"));
+        return null;
+      });
+      capture(pane, 320, 380, "plan-header-no-plan-" + theme.id());
+      edt(() -> {
+        assertEquals("No plan yet", ((JLabel) find(pane, "selectedPlanTitle")).getText());
+        for (var name : List.of("applyPlan", "renderPlan")) {
+          var button = (JButton) find(pane, name);
+          assertTrue(button.isVisible());
+          assertFalse(Buttons.acts(button));
+          assertEquals("Create a plan first.", button.getToolTipText());
+          assertNotNull(SwingUtilities.getAncestorOfClass(PlanLead.class, button));
+        }
+        assertEquals("Apply sends this plan to sandbox.", pane.planLead().destination());
+        return null;
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane::close);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void theCurrentPlanHasItsActionsInTheHeaderWithinTheVisiblePane(Theme theme) throws Exception {
+    var pane =
+        edt(() -> {
+          StudioTheme.install(theme);
+          var view = new PlanPane(site, id -> {});
+          view.onApply(id -> {});
+          return view;
+        });
+    try {
+      var metadata =
+          new PlanPane.Metadata(
+              "Confirmed 17 Nov 2026, 12:00",
+              PlanPane.ApplyReceipt.NOT_FOUND,
+              "Matches current design");
+      edt(() -> pane.showPlan(PLAN, inspectedClear(), metadata)).get(5, TimeUnit.SECONDS);
+      edt(() -> {
+        pane.lead(new PlanLead.State("The design matches this plan.", "sandbox", null, PLAN));
+        return null;
+      });
+      capture(pane, 320, 380, "plan-header-ready-" + theme.id());
+      edt(() -> {
+        var apply = (JButton) find(pane, "applyPlan");
+        assertNotNull(SwingUtilities.getAncestorOfClass(PlanLead.class, apply));
+        var bounds = SwingUtilities.convertRectangle(apply.getParent(), apply.getBounds(), pane);
+        assertTrue(new java.awt.Rectangle(0, 0, 320, 380).contains(bounds), "visible unscrolled");
+        assertTrue(apply.isVisible() && Buttons.acts(apply));
+        assertFalse(pane.planLead().showCurrent().getParent().getParent().isVisible());
+        return null;
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane::close);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void anEarlierPlanSaysSoAndOffersTheCurrentOne(Theme theme) throws Exception {
+    var dispatched = new ArrayList<String>();
+    var pane =
+        edt(() -> {
+          StudioTheme.install(theme);
+          var view = new PlanPane(site, id -> {});
+          view.attachActions(
+              new ActionContext() {
+                public void run(String id) {
+                  dispatched.add(id);
+                }
+
+                public String commandLine(String id) {
+                  return null;
+                }
+
+                public void status(String text) {}
+              });
+          return view;
+        });
+    try {
+      var metadata =
+          new PlanPane.Metadata(
+              "Confirmed 17 Nov 2026, 12:00",
+              PlanPane.ApplyReceipt.NOT_FOUND,
+              "The design changed after this plan.");
+      edt(() -> {
+        pane.lead(new PlanLead.State("The design matches a newer plan.", null, null, CURRENT));
+        return null;
+      });
+      edt(() -> pane.showPlan(PLAN, inspectedClear(), metadata)).get(5, TimeUnit.SECONDS);
+      capture(pane, 320, 380, "plan-header-earlier-" + theme.id());
+      edt(() -> {
+        assertTrue(find(pane, "planLeadEarlier").isVisible());
+        assertEquals("The design changed after this plan.", pane.planLead().sentence());
+        var link = (JButton) find(pane, "planLeadShowCurrent");
+        link.doClick();
+        assertEquals(List.of("go.newest-plan"), dispatched);
+        return null;
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane::close);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void aReceiptHidesApplyAndRenderAndTurnsOffMaterial(Theme theme) throws Exception {
+    var pane =
+        edt(() -> {
+          StudioTheme.install(theme);
+          return new PlanPane(site, id -> {});
+        });
+    try {
+      edt(() -> {
+        pane.lead(new PlanLead.State("The design matches a newer plan.", "sandbox", null, CURRENT));
+        var summary = new ReceiptSummary(id -> {}, id -> {}, id -> {});
+        summary.loading(
+            new SiteArtifacts.Receipt(
+                "r-00000000000000a1", PLAN, "apply", "done", "local", Instant.EPOCH));
+        pane.showReceipt(summary);
+        return null;
+      });
+      capture(pane, 320, 380, "plan-header-receipt-" + theme.id());
+      edt(() -> {
+        // The header's title is what names a receipt as a receipt, now that the summary has no
+        // line of its own saying so.
+        assertEquals("Receipt r-a1", ((JLabel) find(pane, "selectedPlanTitle")).getText());
+        assertEquals(
+            "r-00000000000000a1",
+            ((JLabel) find(pane, "selectedPlanTitle")).getToolTipText(),
+            "the full ID is the tooltip");
+        assertFalse(find(pane, "planLeadEarlier").isVisible(), "a receipt is not an earlier plan");
+        assertFalse(find(pane, "applyPlan").isVisible());
+        assertFalse(find(pane, "renderPlan").isVisible());
+        assertFalse(tabs(pane).isEnabledAt(1));
+        return null;
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane::close);
+    }
+  }
+
+  @Test
+  void choosingInHistoryShowsTheSummaryTab() throws Exception {
+    var pane =
+        edt(() -> {
+          StudioTheme.install(Theme.LIGHT);
+          return new PlanPane(site, id -> {});
+        });
+    try {
+      var chosen = new ArrayList<String>();
+      edt(() -> {
+        pane.onSelection(chosen::add, chosen::add);
+        tabs(pane).setSelectedIndex(2);
+        return null;
+      });
+      edt(() -> {
+        assertEquals("History", tabs(pane).getTitleAt(tabs(pane).getSelectedIndex()));
+        pane.showSummary();
+        assertEquals("Summary", tabs(pane).getTitleAt(tabs(pane).getSelectedIndex()));
+        pane.showHistory();
+        assertEquals("History", tabs(pane).getTitleAt(tabs(pane).getSelectedIndex()));
+        assertNotNull(find(pane, "planHistoryCompare"));
+        return null;
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane::close);
+    }
+  }
+
   private static void assertReadableHeaderAndDetails(PlanPane pane) {
     var summary = (JTextArea) find(pane, "selectedPlanSummary");
     var date = (JLabel) find(pane, "selectedPlanDate");
@@ -374,7 +570,7 @@ class PlanPaneTest {
     assertEquals("Summary", tabs(pane).getTitleAt(tabs(pane).getSelectedIndex()));
     assertFalse(summary.getText().contains("World snapshot"));
     assertEquals(PLAN, ((JLabel) find(pane, "selectedPlanTitle")).getToolTipText());
-    assertEquals("p-1ff8f4e3", ((JLabel) find(pane, "selectedPlanTitle")).getText());
+    assertEquals("Plan p-1ff8f4e3", ((JLabel) find(pane, "selectedPlanTitle")).getText());
     var disclosure = (JToggleButton) find(pane, "planDetailsDisclosure");
     var details = (JTextArea) find(pane, "selectedPlanDetails");
     assertFalse(details.getParent().isVisible());
@@ -954,7 +1150,7 @@ class PlanPaneTest {
           assertEquals("Create plan…", again.getText());
           assertTrue(row.getY() >= line.getY() + line.getHeight());
           assertTrue(again.getWidth() >= again.getPreferredSize().width, "the label is whole");
-          var actions = find(pane, "selectedPlanActions");
+          var actions = find(pane, "selectedPlanPreviewActions");
           assertTrue(actions.getY() >= row.getY() + row.getHeight(), "the buttons are below it");
           return null;
         });
@@ -965,7 +1161,7 @@ class PlanPaneTest {
         assertEquals(List.of("plan.again"), ran);
         pane.snapshot("Review plan p-12345678.", "go.newest-plan");
         assertTrue(again.getParent().isVisible());
-        assertEquals("Open preferred plan", again.getText());
+        assertEquals("Show current plan", again.getText());
         again.doClick(0);
         assertEquals(List.of("plan.again", "go.newest-plan"), ran);
         // With nothing that would work, there is no button to sit disabled under the text.
@@ -1032,7 +1228,7 @@ class PlanPaneTest {
           assertEquals("language.restart", restart.getClientProperty("studio.actionId"));
           assertTrue(row.getY() >= line.getY() + line.getHeight());
           assertTrue(restart.getWidth() >= restart.getPreferredSize().width, "the label is whole");
-          var actions = find(pane, "selectedPlanActions");
+          var actions = find(pane, "selectedPlanPreviewActions");
           assertTrue(actions.getY() >= row.getY() + row.getHeight(), "the buttons are below it");
           return null;
         });
@@ -1093,7 +1289,7 @@ class PlanPaneTest {
           assertEquals(line.getPreferredSize().height, line.getHeight(), "the line is whole");
           assertTrue(line.getX() >= 0 && line.getX() + line.getWidth() <= pane.getWidth());
           assertFalse(find(pane, "selectedPlanAgain").getParent().isVisible());
-          var actions = find(pane, "selectedPlanActions");
+          var actions = find(pane, "selectedPlanPreviewActions");
           assertTrue(actions.getY() >= line.getY() + line.getHeight(), "the buttons are below it");
           return null;
         });

@@ -196,7 +196,7 @@ class PlanStagingWorkspaceTest {
 
       var inspect = (JButton) named(pane, "runNext");
       assertTrue(inspect.isVisible() && Buttons.acts(inspect) && inspect.isFocusable());
-      assertEquals("Open preferred plan", inspect.getText());
+      assertEquals("Show current plan", inspect.getText());
       assertEquals(inspect.getText(), inspect.getAccessibleContext().getAccessibleName());
       assertEquals(Buttons.Role.SECONDARY, Buttons.role(inspect));
       assertEquals(Buttons.Height.COMPACT.pixels(), inspect.getHeight());

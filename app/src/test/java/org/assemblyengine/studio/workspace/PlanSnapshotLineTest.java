@@ -760,7 +760,7 @@ class PlanSnapshotLineTest {
       SwingUtilities.invokeAndWait(() -> {
         var button = (JButton) find(view, "selectedPlanAgain");
         assertTrue(button.getParent().isVisible() && Buttons.acts(button));
-        assertEquals("Open preferred plan", button.getText());
+        assertEquals("Show current plan", button.getText());
         button.doClick(0);
       });
       // The offered plan's summary has no reason to recommend another plan.

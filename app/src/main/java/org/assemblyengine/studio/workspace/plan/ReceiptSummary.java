@@ -355,6 +355,11 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
     Buttons.block(button, reason);
   }
 
+  /// The full ID of the receipt on show, or null before one was chosen.
+  String selectedId() {
+    return selectedReceiptId;
+  }
+
   private static String shortReceiptId(String id) {
     if (!id.startsWith("r-")) return id;
     int first = 2;

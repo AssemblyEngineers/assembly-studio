@@ -1213,7 +1213,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         (id, version) -> savedArtifacts.findings(id, version, localCommandRuns, site.root()));
     pane.world((id, version) -> savedArtifacts.planWorld(id, version, inputs.used()));
     pane.records.applicable(id -> plans.standing().applicable(id));
-    pane.records.onSelection(id -> plans.display().openInPlace(id), this::openReceipt);
+    pane.onSelection(id -> plans.display().openInPlace(id), this::openReceipt);
     pane.renders()
         .onOpen((view, image) ->
             previewCommands.move(() -> {

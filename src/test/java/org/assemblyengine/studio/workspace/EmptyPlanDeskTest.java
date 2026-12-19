@@ -258,6 +258,7 @@ class EmptyPlanDeskTest {
 
   private static void selectPlan(WorkspaceView view, String id) throws Exception {
     edt(() -> view.run("studio.plan-history"));
+    edt(() -> view.run("plan.show-history"));
     await(() -> rows(view).getModel().getSize() == 2, "the plan history");
     edt(() -> {
       var records = rows(view);
@@ -294,6 +295,7 @@ class EmptyPlanDeskTest {
       button.doClick(0);
       assertEquals(0, pressed.get(), name);
     }
+    view.run("plan.show-history");
     assertTrue(selectedRowDescription(rows(view)).contains(PlanTestHooks.IN_WORLD));
     assertNoToolbarCellActions(view);
   }

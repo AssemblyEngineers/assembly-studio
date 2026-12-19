@@ -622,6 +622,7 @@ public final class MenuBars {
         "plan.note",
         SEPARATOR,
         "plan.compare",
+        "plan.show-history",
         "plan.show-in-preview");
   }
 

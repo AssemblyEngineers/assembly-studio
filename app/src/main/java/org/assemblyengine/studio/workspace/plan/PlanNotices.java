@@ -147,7 +147,7 @@ public final class PlanNotices {
     }
     var current = standing.currentDesignPlan();
     var step = current.nextAction() != null ? current.nextAction() : commands.toolbarStep();
-    pane.lead(new PlanLead.State(current.text(), server.get(), step));
+    pane.lead(new PlanLead.State(current.text(), server.get(), step, current.id()));
   }
 
   private void publishSnapshot(PlanFreshness.SnapshotSummary summary) {

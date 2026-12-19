@@ -194,7 +194,7 @@ class WorkspaceAvailabilityTest {
           file.open-recent-site file.retry-recent-site file.remove-missing-sites
           file.toggle-missing-sites file.remove-missing-site
           app.reopen-sites go.source-change
-          site.snapshots site.snapshot-details plan.compare plan.staging plan.render plan.note
+          site.snapshots site.snapshot-details plan.compare plan.show-history plan.staging plan.render plan.note
           extensions.disable extensions.manage
           language.use-default-engine language.restart language.disconnect engine.keep-waiting language.trust language.forget-trust edit.format-document go.hover
           engine.change-snapshot engine.change-block-list engine.output view.tasks
@@ -275,6 +275,7 @@ class WorkspaceAvailabilityTest {
           scene.mode-3d scene.mode-plan scene.mode-elevation scene.mode-profile scene.mode-render scene.toggle-see-through
           view.theme-dark view.theme-light view.theme-hc
           plan.compare
+          plan.show-history
           server.servers
           run.clear-finished
           demo.ready demo.paused demo.reloading demo.stopped

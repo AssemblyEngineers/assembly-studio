@@ -176,7 +176,7 @@ public final class Actions {
     addKeyedLocal("go.forward", "Forward", "ctrl shift MINUS", "alt RIGHT");
 
     addKeyedLocal("view.site", "Site", "meta 1", "alt 1");
-    addLocal("go.newest-plan", "Open preferred plan");
+    addLocal("go.newest-plan", "Show current plan");
     addLocal("go.newest-receipt", "Open newest receipt");
     addKeyedLocal("view.plan", "Plan", "meta 4", "alt 4");
     addLocal("view.material", "Material");
@@ -409,6 +409,7 @@ public final class Actions {
         "Record inspected renders…",
         "ae --json receipt note {plan} --by {who} --render {file}");
     addLocal("plan.compare", "Compare with another plan…", "compare plans");
+    addLocal("plan.show-history", "Plan history", "earlier plans receipts history compare");
     addLocal("plan.show-in-preview", "Show plan in preview", "plan mode top view cells");
     addLocal("plan.retry-renders", "Retry saved renders");
     addLocal("plan.stop-render", "Stop render");
@@ -714,6 +715,7 @@ public final class Actions {
           "plan.render",
           "plan.note",
           "plan.compare",
+          "plan.show-history",
           "plan.retry-renders",
           "plan.stop-render",
           "plan.retry-read",

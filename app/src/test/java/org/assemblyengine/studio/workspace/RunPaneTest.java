@@ -688,10 +688,10 @@ class RunPaneTest {
         actions.show(CommandFlow.PLAN);
         assertFalse(next.isVisible(), "Create plan is waiting");
         actions.show(CommandFlow.RENDER);
-        assertEquals("Open preferred plan", next.getText());
+        assertEquals("Show current plan", next.getText());
         actions.blocked = CommandFlow.APPLY;
         actions.show(CommandFlow.APPLY);
-        assertEquals("Open preferred plan", next.getText());
+        assertEquals("Show current plan", next.getText());
         assertTrue(next.isVisible());
         assertTrue(actions.requested.isEmpty());
       } finally {
