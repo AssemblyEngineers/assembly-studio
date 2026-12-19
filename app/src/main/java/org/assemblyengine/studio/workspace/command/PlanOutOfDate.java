@@ -7,6 +7,7 @@ public record PlanOutOfDate(
     String row, String brief, String sentence, boolean design, boolean inputs) {
   public static final String OUT_OF_DATE = "Out of date";
   public static final String DESIGN_UNCHECKED = "Design match not checked";
+  public static final String DESIGN_MAY_DIFFER = "Design may have changed";
   public static final String CHECKING_DESIGN = "Checking design";
 
   public static final PlanOutOfDate DESIGN =

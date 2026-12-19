@@ -5,11 +5,13 @@ public enum PlanDesignMatch {
   CONFIRMED(true, "The saved design inputs match the ones confirmed for this plan."),
   LEGACY_SOURCE(
       true,
-      "The design files match the ones confirmed for this plan. Studio checked the site lock by file date."),
+      "The design files match the ones confirmed for this plan. Studio compared the site lock by file date only."),
   SAME_MODEL(true, "This plan and the confirmed plan record the same engine model ID."),
-  DATES(true, "No saved design inputs are newer than this plan. Checked by file date."),
+  DATES(
+      true, "No design file was saved after this plan was made. Studio compared file dates only."),
   NEWER_FILES(
-      false, "A design input file has a newer date than this plan. Its contents may have changed."),
+      false,
+      "A design file was saved after this plan was made, so the plan may not match the design. Studio compared file dates only."),
   CHANGED(false, "Saved design inputs differ from those used by this plan."),
   UNCONFIRMED(false, "Create plan finished, but Studio couldn’t confirm its saved design inputs."),
   UNREADABLE(false, "Studio couldn’t read all the saved inputs used by this plan."),
@@ -40,7 +42,7 @@ public enum PlanDesignMatch {
     if (current) return null;
     return switch (this) {
       case CHANGED -> PlanOutOfDate.DESIGN;
-      case NEWER_FILES -> PlanOutOfDate.design("Newer files", note);
+      case NEWER_FILES -> PlanOutOfDate.design(PlanOutOfDate.DESIGN_MAY_DIFFER, note);
       case CHECKING -> PlanOutOfDate.design(PlanOutOfDate.CHECKING_DESIGN, note);
       default -> PlanOutOfDate.design(PlanOutOfDate.DESIGN_UNCHECKED, note);
     };

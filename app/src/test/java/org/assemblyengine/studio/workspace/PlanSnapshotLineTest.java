@@ -51,6 +51,7 @@ import org.assemblyengine.studio.workspace.command.CommandFlow.Design;
 import org.assemblyengine.studio.workspace.command.CommandFlowFacts;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
+import org.assemblyengine.studio.workspace.command.PlanOutOfDate;
 import org.assemblyengine.studio.workspace.command.SnapshotAge;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
@@ -797,7 +798,7 @@ class PlanSnapshotLineTest {
       awaitRow(view, ". " + PlanDesignMatch.NEWER_FILES.note());
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(PlanDesignMatch.NEWER_FILES, view.planFreshness().facts().design(PLAN));
-        assertEquals("Newer files", rowChip(view));
+        assertEquals(PlanOutOfDate.DESIGN_MAY_DIFFER, rowChip(view));
       });
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);

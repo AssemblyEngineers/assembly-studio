@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.plan;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
@@ -47,7 +48,8 @@ class PlanOutOfDateTest {
       assertEquals(issue.row(), combined.row());
       assertEquals(match.note() + " " + OLDER, combined.sentence());
     }
-    assertEquals("Newer files", PlanDesignMatch.NEWER_FILES.issue().row());
+    assertEquals(PlanOutOfDate.DESIGN_MAY_DIFFER, PlanDesignMatch.NEWER_FILES.issue().row());
+    assertFalse(PlanDesignMatch.NEWER_FILES.issue().row().contains("Newer"));
     assertEquals("Checking design", PlanDesignMatch.CHECKING.issue().row());
     assertEquals("Design match not checked", PlanDesignMatch.UNKNOWN.issue().row());
   }
