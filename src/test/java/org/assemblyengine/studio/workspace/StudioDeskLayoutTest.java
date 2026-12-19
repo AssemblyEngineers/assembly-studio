@@ -24,6 +24,7 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.FutureTask;
@@ -206,6 +207,42 @@ class StudioDeskLayoutTest {
       pressEnter(pinButton("Unpin", "Unpin Inspector"));
       assertFalse(owner.inspectorPinned());
     });
+  }
+
+  /// The rail switches the task slot, while the Inspector is a pane that shows or hides beside the
+  /// work, so its only button is in the toolbar and a press on it toggles the pane.
+  @Test
+  void theInspectorIsToggledFromTheToolbarAndNotTheRail() throws Exception {
+    SwingUtilities.invokeAndWait(() -> owner = open(Theme.DARK));
+    SwingUtilities.invokeAndWait(() -> {
+      resize(owner, 1440, 900);
+      notifyDeskResized();
+      var buttons = new ArrayList<AbstractButton>();
+      collect(owner, "view.inspector", buttons);
+      assertEquals(1, buttons.size(), "one Inspector button");
+      var toggle = buttons.getFirst();
+      assertTrue(SwingUtilities.isDescendingFrom(toggle, owner.workspaceToolbar()));
+      assertEquals("", toggle.getText());
+      assertEquals("Inspector", toggle.getAccessibleContext().getAccessibleName());
+
+      owner.run("view.inspector");
+      assertTrue(owner.dockHost().isOpen("inspector"));
+      assertTrue(toggle.isSelected());
+
+      toggle.doClick(0);
+      assertFalse(owner.dockHost().isOpen("inspector"));
+      assertFalse(toggle.isSelected());
+
+      toggle.doClick(0);
+      assertTrue(owner.dockHost().isOpen("inspector"));
+      assertTrue(toggle.isSelected());
+    });
+  }
+
+  private static void collect(Container root, String name, List<AbstractButton> found) {
+    if (root instanceof AbstractButton button && name.equals(button.getName())) found.add(button);
+    for (var child : root.getComponents())
+      if (child instanceof Container nested) collect(nested, name, found);
   }
 
   /// A narrow window keeps the Inspector in the task slot. The button must still show the choice

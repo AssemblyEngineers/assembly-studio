@@ -129,6 +129,7 @@ public final class StudioDesk extends StudioPanel
   private final WorkspaceTextures textures;
   private final Command restore;
   private final Command layoutButton;
+  private final Command inspectorButton;
   private final JPanel restoreBar;
   private final JPanel surfaces;
   private final Command editHere, previewHere;
@@ -172,6 +173,7 @@ public final class StudioDesk extends StudioPanel
         SiteAction.of("studio.source", "Focus on source", this::maximizeSource).inMenu("View"));
     layoutButton = command(owner, "studio.layouts", "Layout", "chevron-down");
     layoutButton.setHorizontalTextPosition(SwingConstants.LEFT);
+    inspectorButton = inspectorToggle(registry.find("inspector"));
     registerArrangementActions(actions, prefs != null);
     restore = command(owner, "studio.restore-work", "Restore work", "go-to");
     restoreBar = bar(restore);
@@ -620,8 +622,7 @@ public final class StudioDesk extends StudioPanel
   private void rebuildRail() {
     rail.removeAll();
     nav.clear();
-    for (var id :
-        List.of("site", "inspector", "agent", "annotations", "review", "plan", "explore")) {
+    for (var id : List.of("site", "agent", "annotations", "review", "plan", "explore")) {
       var pane = registry.find(id);
       if (pane != null) navItem(pane);
     }
@@ -629,6 +630,7 @@ public final class StudioDesk extends StudioPanel
       if (pane.region() != PaneRegion.BOTTOM
           && pane.viewAction() != null
           && !nav.containsKey(pane.id())
+          && !pane.id().equals("inspector")
           && !pane.id().equals("editor")
           && !pane.id().equals("view3d")) navItem(pane);
     }
@@ -822,6 +824,23 @@ public final class StudioDesk extends StudioPanel
 
   private void updateRailSelection() {
     for (var entry : nav.entrySet()) entry.getValue().setSelected(isOpen(entry.getKey()));
+    inspectorButton.setSelected(isOpen("inspector"));
+  }
+
+  /// The Inspector's button sits at the toolbar's right end rather than in the rail. The rail
+  /// switches the task slot between panes, while this shows or hides one pane that usually has the
+  /// right column to itself. A press on an open Inspector hides it wherever it is docked.
+  private Command inspectorToggle(PaneSpec pane) {
+    var button = command(owner, "view.inspector", "", pane.tabIcon());
+    button.getAccessibleContext().setAccessibleName(pane.title());
+    button.describe(pane.tabTooltip());
+    button.beforeDispatch(() -> {
+      if (isFloating(pane.id()) || !isOpen(pane.id())) return false;
+      closePane(pane.id());
+      focusPane("editor");
+      return true;
+    });
+    return button;
   }
 
   private void rememberWorkFocus(PropertyChangeEvent event) {
@@ -1341,6 +1360,7 @@ public final class StudioDesk extends StudioPanel
   @Override
   public void configureToolbar(WorkspaceToolbar toolbar) {
     toolbar.add(layoutButton, toolbar.getComponentCount() - 2);
+    toolbar.add(inspectorButton, toolbar.getComponentCount() - 2);
     toolbar.previewLabels(labels.preview());
     toolbar.focusCurrentDesign(id ->
         !id.equals(CommandFlow.APPLY) && !id.equals(CommandFlow.RENDER) || owner.hasPlanInputs());
