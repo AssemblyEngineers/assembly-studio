@@ -129,6 +129,7 @@ import org.assemblyengine.studio.workspace.drawing.ExtensionCommand;
 import org.assemblyengine.studio.workspace.drawing.HostShapeDrawing;
 import org.assemblyengine.studio.workspace.drawing.ToolPanel;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.ExtensionEditing;
 import org.assemblyengine.studio.workspace.editor.FileNavigator;
 import org.assemblyengine.studio.workspace.editor.FormatSession;
 import org.assemblyengine.studio.workspace.editor.RetainedDeclaration;
@@ -4184,7 +4185,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public EditorPanel editor() {
+    public ExtensionEditing editor() {
       return editor;
     }
 

@@ -12,7 +12,7 @@ import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
-import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.ExtensionEditing;
 import org.assemblyengine.studio.workspace.extension.ExtensionJobs;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.review.ReviewIntake;
@@ -32,7 +32,7 @@ interface ExtensionHost {
   ElementInspector inspector();
 
   /// The design an extension's edits and solves change.
-  EditorPanel editor();
+  ExtensionEditing editor();
 
   /// The review an extension's solves and checkpoints go through.
   ReviewIntake review();

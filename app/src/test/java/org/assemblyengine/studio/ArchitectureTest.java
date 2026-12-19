@@ -150,7 +150,7 @@ class ArchitectureTest {
     Path desktop = Path.of(System.getProperty("studio.desktop.compileJava"));
     Map<String, Integer> budget =
         Map.of(
-            STUDIO + ".workspace.editor.EditorPanel", 18,
+            STUDIO + ".workspace.editor.EditorPanel", 17,
             STUDIO + ".view3d.View3dPane", 14,
             STUDIO + ".workspace.review.ProposalController", 0);
     List<String> problems = new ArrayList<>();

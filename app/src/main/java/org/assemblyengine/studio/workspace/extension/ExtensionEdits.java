@@ -24,6 +24,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Proposal.NamedSource;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.ExtensionEditing;
 import org.assemblyengine.studio.workspace.review.JobPreviews;
 import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.assemblyengine.studio.workspace.review.ReviewIntake;
@@ -34,7 +35,7 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
   private final String componentId;
   private final Path siteRoot;
   private final LanguageServer lsp;
-  private final EditorPanel editor;
+  private final ExtensionEditing editor;
   private final ReviewIntake proposals;
   private final BiConsumer<WorkspaceEdit, Consumer<WorkspaceEditApplier.Outcome>> applyDesignEdit;
   private final Function<String, OptionalLong> activeToolOwnership;
@@ -52,7 +53,7 @@ public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
       String componentId,
       Path siteRoot,
       LanguageServer lsp,
-      EditorPanel editor,
+      ExtensionEditing editor,
       ReviewIntake proposals,
       BiConsumer<WorkspaceEdit, Consumer<WorkspaceEditApplier.Outcome>> applyDesignEdit,
       Function<String, OptionalLong> activeToolOwnership,

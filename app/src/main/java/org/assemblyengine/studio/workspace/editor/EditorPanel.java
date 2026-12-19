@@ -107,7 +107,7 @@ import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 /// elements, and a slot for the banner the server's state calls for. A file opens at most once:
 /// opening it again selects its tab.
 public final class EditorPanel extends ToolWindow
-    implements DesignDocuments, DesignFileEditing, PaneChrome, SolveEditing {
+    implements ExtensionEditing, DesignFileEditing, PaneChrome, SolveEditing {
   private static final List<EditorPanel> OPEN_EDITORS = new CopyOnWriteArrayList<>();
 
   public static List<ExtensionRecovery.Copy> allRecoverySnapshots() {
@@ -1011,6 +1011,7 @@ public final class EditorPanel extends ToolWindow
     }
   }
 
+  @Override
   public DrawingEdit joinDrawing() {
     var joined = workspaceEditing.join();
     return joined == null ? null : new DrawingEdit(joined);
