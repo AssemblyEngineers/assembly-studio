@@ -22,6 +22,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 /// back with a line that says so. What the agent answers for a session that has since ended is
 /// ignored. Owned by the event thread.
 final class AgentOptions {
+  private static final String MODE = "mode";
   private final Supplier<StudioPreferences> preferences;
   private final Runnable changed;
   private final Consumer<String> problem;
@@ -49,6 +50,10 @@ final class AgentOptions {
   /// when the agent still offers it and has another one in force, so a new session does not start
   /// over with the agent's default model.
   ///
+  /// The mode is the exception: it is never remembered and never chosen again. A mode such as
+  /// accepting edits lets the agent change files without asking Studio, so it must not come back in
+  /// a later session or on another site that the builder did not choose it for.
+  ///
   /// @param agentName the agent as Studio names it, which remembered choices are kept under
   void open(AgentClient opened, Session created, String agentName) {
     client = opened;
@@ -61,6 +66,7 @@ final class AgentOptions {
     var saved = preferences.get();
     if (saved == null) return;
     for (var option : List.copyOf(options)) {
+      if (!keptForLater(option)) continue;
       var remembered = saved.agentChoices(agent, option.id()).stream().findFirst();
       if (remembered.isPresent()
           && !remembered.get().equals(option.currentValue())
@@ -100,10 +106,17 @@ final class AgentOptions {
     return options.stream().filter(option -> option.category().equals(category)).findFirst();
   }
 
-  /// The values the builder chose lately for an option, newest first.
+  /// The values the builder chose lately for an option, newest first. A mode has none.
   List<String> recent(String id) {
     var saved = preferences.get();
-    return saved == null ? List.of() : saved.agentChoices(agent, id);
+    if (saved == null || find(id).filter(AgentOptions::keptForLater).isEmpty()) return List.of();
+    return saved.agentChoices(agent, id);
+  }
+
+  /// Whether a choice for the option is kept for later sessions. Every session starts in the manual
+  /// mode Studio sets, and the builder may change it there.
+  private static boolean keptForLater(ConfigOption option) {
+    return !option.category().equals(MODE);
   }
 
   /// The agent changed its options. They replace what is shown.
@@ -173,7 +186,8 @@ final class AgentOptions {
         changed.run();
       }
       var saved = preferences.get();
-      if (remember && saved != null) saved.rememberAgentChoice(agent, option.id(), value);
+      if (remember && saved != null && keptForLater(option))
+        saved.rememberAgentChoice(agent, option.id(), value);
       return;
     }
     // A newer choice for the same option is the one to show, whatever became of this one.
