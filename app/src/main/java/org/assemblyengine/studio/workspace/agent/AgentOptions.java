@@ -1,0 +1,205 @@
+package org.assemblyengine.studio.workspace.agent;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.agent.AgentClient;
+import org.assemblyengine.studio.agent.AgentProtocol.ConfigOption;
+import org.assemblyengine.studio.agent.AgentProtocol.Refusal;
+import org.assemblyengine.studio.agent.AgentProtocol.Session;
+import org.assemblyengine.studio.agent.AgentSaid;
+import org.assemblyengine.studio.settings.StudioPreferences;
+
+/// The options the agent advertises for the open session, as the pane shows them: its model, its
+/// thinking level and its mode.
+///
+/// A change is shown at once and sent to the agent. If the agent refuses it, the old value comes
+/// back with a line that says so. What the agent answers for a session that has since ended is
+/// ignored. Owned by the event thread.
+final class AgentOptions {
+  private final Supplier<StudioPreferences> preferences;
+  private final Runnable changed;
+  private final Consumer<String> problem;
+  private final Map<String, Long> latest = new HashMap<>();
+  private AgentClient client;
+  private Session session;
+  private String agent = "";
+  private List<ConfigOption> options = List.of();
+  private long sent;
+  private long applied;
+
+  /// @param preferences where the builder's choices are remembered, which may answer null when
+  ///   there are none to keep, and is asked when a choice is made or a session starts
+  /// @param changed runs after the options or a value of one of them changes
+  /// @param problem takes the one line to show when a change was refused, or an empty line to clear
+  ///   it
+  AgentOptions(
+      Supplier<StudioPreferences> preferences, Runnable changed, Consumer<String> problem) {
+    this.preferences = preferences;
+    this.changed = changed;
+    this.problem = problem;
+  }
+
+  /// Starts on a session's options. The last value the builder chose for an option is chosen again
+  /// when the agent still offers it and has another one in force, so a new session does not start
+  /// over with the agent's default model.
+  ///
+  /// @param agentName the agent as Studio names it, which remembered choices are kept under
+  void open(AgentClient opened, Session created, String agentName) {
+    client = opened;
+    session = created;
+    agent = agentName;
+    options = created.options();
+    latest.clear();
+    problem.accept("");
+    changed.run();
+    var saved = preferences.get();
+    if (saved == null) return;
+    for (var option : List.copyOf(options)) {
+      var remembered = saved.agentChoices(agent, option.id()).stream().findFirst();
+      if (remembered.isPresent()
+          && !remembered.get().equals(option.currentValue())
+          && offered(option, remembered.get())) send(option, remembered.get(), false);
+    }
+  }
+
+  /// Forgets the session, so nothing the agent still says about it is taken.
+  void close() {
+    client = null;
+    session = null;
+    options = List.of();
+    latest.clear();
+    problem.accept("");
+    changed.run();
+  }
+
+  boolean isOpen() {
+    return session != null;
+  }
+
+  /// The agent's name, as Studio names it.
+  String agent() {
+    return agent;
+  }
+
+  List<ConfigOption> all() {
+    return options;
+  }
+
+  Optional<ConfigOption> find(String id) {
+    return options.stream().filter(option -> option.id().equals(id)).findFirst();
+  }
+
+  /// The first option of a category, in the agent's order.
+  Optional<ConfigOption> first(String category) {
+    return options.stream().filter(option -> option.category().equals(category)).findFirst();
+  }
+
+  /// The values the builder chose lately for an option, newest first.
+  List<String> recent(String id) {
+    var saved = preferences.get();
+    return saved == null ? List.of() : saved.agentChoices(agent, id);
+  }
+
+  /// The agent changed its options. They replace what is shown.
+  void replace(List<ConfigOption> updated) {
+    options = List.copyOf(updated);
+    changed.run();
+  }
+
+  /// Why the first option of a category cannot be chosen now, or null.
+  String unavailableReason(String category) {
+    if (session == null) return "Connect an agent first.";
+    if (first(category).isPresent()) return null;
+    return "This agent offers no " + noun(category) + " choice.";
+  }
+
+  private static String noun(String category) {
+    return switch (category) {
+      case "thought_level" -> "thinking";
+      default -> category.replace('_', ' ');
+    };
+  }
+
+  /// Chooses a value for an option. The builder's choice is remembered once the agent has taken it.
+  void choose(String id, String value) {
+    var option = find(id);
+    if (session != null && option.isPresent() && !option.get().currentValue().equals(value))
+      send(option.get(), value, true);
+  }
+
+  private static boolean offered(ConfigOption option, String value) {
+    return AgentOptionRows.choices(option).stream()
+        .anyMatch(choice -> choice.value().equals(value));
+  }
+
+  private void send(ConfigOption option, String value, boolean remember) {
+    var target = session;
+    long number = ++sent;
+    latest.put(option.id(), number);
+    show(option.id(), value);
+    problem.accept("");
+    try {
+      client
+          .setConfigOption(target, option.id(), value)
+          .whenComplete((all, failure) ->
+              SwingUtilities.invokeLater(
+                  () -> settle(target, option, value, number, remember, all, failure)));
+    } catch (RuntimeException superseded) {
+      settle(target, option, value, number, remember, null, superseded);
+    }
+  }
+
+  private void settle(
+      Session target,
+      ConfigOption option,
+      String value,
+      long number,
+      boolean remember,
+      List<ConfigOption> all,
+      Throwable failure) {
+    // The session may have ended, or been replaced, while the agent thought about it.
+    if (session != target) return;
+    if (failure == null) {
+      // Answers can come back in another order than they were asked. Only the newest holds.
+      if (number > applied) {
+        applied = number;
+        options = List.copyOf(all);
+        changed.run();
+      }
+      var saved = preferences.get();
+      if (remember && saved != null) saved.rememberAgentChoice(agent, option.id(), value);
+      return;
+    }
+    // A newer choice for the same option is the one to show, whatever became of this one.
+    if (latest.get(option.id()) != number) return;
+    show(option.id(), option.currentValue());
+    problem.accept(
+        "Studio couldn’t change "
+            + (option.name().isBlank() ? AgentSaid.code(option.id()) : option.name().code())
+            + ": "
+            + why(failure));
+  }
+
+  private static String why(Throwable failure) {
+    var cause =
+        failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null
+            ? failure.getCause()
+            : failure;
+    if (cause instanceof Refusal refusal && refusal.getMessage() != null)
+      return AgentSaid.of(refusal.getMessage()).codeLine(120);
+    return "the agent did not accept it.";
+  }
+
+  private void show(String id, String value) {
+    var shown = new ArrayList<ConfigOption>();
+    for (var option : options) shown.add(option.id().equals(id) ? option.with(value) : option);
+    options = shown;
+    changed.run();
+  }
+}

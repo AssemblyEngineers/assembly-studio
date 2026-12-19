@@ -38,6 +38,13 @@ public final class ScriptedAgent {
 
   public static void writeScript(Path script, AgentPolicy policy, List<Map<String, Object>> turns)
       throws IOException {
+    writeScript(script, policy, Map.of("sessionId", "s"), turns);
+  }
+
+  /// @param opened what the agent answers to session/new
+  public static void writeScript(
+      Path script, AgentPolicy policy, Map<String, Object> opened, List<Map<String, Object>> turns)
+      throws IOException {
     var entries = new ArrayList<Map<String, Object>>();
     entries.add(
         expect(
@@ -58,7 +65,7 @@ public final class ScriptedAgent {
             "session/new",
             Map.of(
                 "cwd", policy.site().toString(), "mcpServers", List.of(), "_meta", policy.meta())));
-    entries.add(reply(2, Map.of("sessionId", "s")));
+    entries.add(reply(2, opened));
     entries.add(expect(3, "session/set_mode", Map.of("sessionId", "s", "modeId", "default")));
     entries.add(reply(3, Map.of()));
     entries.add(instructions(policy));

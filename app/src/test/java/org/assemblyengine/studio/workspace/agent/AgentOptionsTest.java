@@ -1,0 +1,248 @@
+package org.assemblyengine.studio.workspace.agent;
+
+import static org.assemblyengine.studio.workspace.ScriptedAgent.expect;
+import static org.assemblyengine.studio.workspace.ScriptedAgent.reply;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.agent.AgentClient;
+import org.assemblyengine.studio.agent.AgentPolicy;
+import org.assemblyengine.studio.agent.AgentProtocol;
+import org.assemblyengine.studio.agent.AgentProtocol.PermissionDecision;
+import org.assemblyengine.studio.agent.AgentProtocol.Session;
+import org.assemblyengine.studio.lifecycle.ChildProcesses;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.workspace.ScriptedAgent;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+
+@Timeout(30)
+class AgentOptionsTest {
+  @TempDir Path temporary;
+  private final ChildProcesses children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+  private final List<String> problems = new ArrayList<>();
+  private final List<String> changes = new ArrayList<>();
+  private StudioPreferences preferences;
+  private AgentOptions options;
+  private AgentClient client;
+  private Session session;
+
+  private static Map<String, Object> thinking(String current) {
+    return Map.of(
+        "id",
+        "thinking",
+        "name",
+        "Thinking",
+        "category",
+        "thought_level",
+        "type",
+        "select",
+        "currentValue",
+        current,
+        "options",
+        List.of(
+            Map.of("value", "off", "name", "Off"),
+            Map.of("value", "medium", "name", "Medium"),
+            Map.of("value", "high", "name", "High")));
+  }
+
+  private static Map<String, Object> mode(String current) {
+    return Map.of(
+        "id",
+        "mode",
+        "name",
+        "Mode",
+        "category",
+        "mode",
+        "type",
+        "select",
+        "currentValue",
+        current,
+        "options",
+        List.of(
+            Map.of("value", "default", "name", "Default"),
+            Map.of("value", "plan", "name", "Plan")));
+  }
+
+  private static Map<String, Object> all(String thinking, String mode) {
+    return Map.of("configOptions", List.of(mode(mode), thinking(thinking)));
+  }
+
+  private static Map<String, Object> set(int id, String option, String value) {
+    return expect(
+        id,
+        "session/set_config_option",
+        Map.of("sessionId", "s", "configId", option, "value", value));
+  }
+
+  @BeforeEach
+  void preferences() {
+    preferences = new StudioPreferences(temporary.resolve("config/preferences.properties"));
+    options =
+        new AgentOptions(() -> preferences, () -> changes.add(shown()), line -> problems.add(line));
+  }
+
+  @AfterEach
+  void stop() {
+    children.stopAll();
+  }
+
+  private String shown() {
+    return options.all().stream()
+        .map(option -> option.id() + "=" + option.currentValue())
+        .reduce((a, b) -> a + " " + b)
+        .orElse("");
+  }
+
+  /// Opens a session whose agent offers a mode and a thinking level, then answers `tail`.
+  private void open(Map<String, Object> opened, List<Map<String, Object>> tail) throws Exception {
+    var script = temporary.resolve("agent.jsonl");
+    var policy = AgentPolicy.of(temporary, null, List.of());
+    ScriptedAgent.writeScript(script, policy, opened, tail);
+    client =
+        AgentClient.start(
+                ScriptedAgent.command(script),
+                policy,
+                AgentClient.SYSTEM,
+                children,
+                request -> CompletableFuture.completedFuture(PermissionDecision.cancel()))
+            .get(5, TimeUnit.SECONDS);
+    client.initialize().get(5, TimeUnit.SECONDS);
+    session = client.newSession().get(5, TimeUnit.SECONDS);
+    client.setMode(session, "default").get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> options.open(client, session, "omp"));
+  }
+
+  private void await(BooleanSupplier condition) throws Exception {
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (System.nanoTime() < end) {
+      var done = new boolean[1];
+      SwingUtilities.invokeAndWait(() -> done[0] = condition.getAsBoolean());
+      if (done[0]) return;
+      Thread.sleep(10);
+    }
+    throw new AssertionError("Timed out. Shown: " + shown() + " problems: " + problems);
+  }
+
+  @Test
+  void showsTheOptionsAndSaysWhyOneCannotBeChosen() throws Exception {
+    assertEquals("Connect an agent first.", options.unavailableReason("model"));
+    open(
+        Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
+        List.of());
+    assertEquals("thinking", options.first("thought_level").orElseThrow().id());
+    assertEquals("mode", options.first("mode").orElseThrow().id());
+    assertNull(options.unavailableReason("mode"));
+    assertEquals("This agent offers no model choice.", options.unavailableReason("model"));
+    assertEquals("This agent offers no thinking choice.", withoutThinking());
+  }
+
+  private String withoutThinking() {
+    options.replace(options.all().stream().filter(o -> o.category().equals("mode")).toList());
+    return options.unavailableReason("thought_level");
+  }
+
+  @Test
+  void aChoiceShowsAtOnceAndIsRememberedOnceTheAgentHasTakenIt() throws Exception {
+    open(
+        Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
+        List.of(set(4, "thinking", "high"), reply(4, all("high", "default"))));
+    SwingUtilities.invokeAndWait(() -> options.choose("thinking", "high"));
+    assertEquals("high", options.find("thinking").orElseThrow().currentValue(), "shown at once");
+    await(() -> !preferences.agentChoices("omp", "thinking").isEmpty());
+    assertEquals(List.of("high"), preferences.agentChoices("omp", "thinking"));
+    assertEquals("high", options.find("thinking").orElseThrow().currentValue());
+    assertEquals(List.of(""), problems.stream().distinct().toList(), "no problem was said");
+  }
+
+  @Test
+  void aRefusalBringsTheOldValueBackWithOneLine() throws Exception {
+    open(
+        Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
+        List.of(
+            set(4, "thinking", "high"),
+            Map.of(
+                "send",
+                Map.of(
+                    "jsonrpc",
+                    "2.0",
+                    "id",
+                    4,
+                    "error",
+                    Map.of("code", -32602, "message", "High is not available for this model")))));
+    SwingUtilities.invokeAndWait(() -> options.choose("thinking", "high"));
+    await(() -> problems.stream().anyMatch(line -> !line.isEmpty()));
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("medium", options.find("thinking").orElseThrow().currentValue());
+      assertEquals(
+          "Studio couldn’t change Thinking: High is not available for this model",
+          problems.getLast());
+      assertFalse(problems.getLast().contains("\n"));
+    });
+    assertEquals(List.of(), preferences.agentChoices("omp", "thinking"), "a refusal is not kept");
+  }
+
+  @Test
+  void anUpdateFromTheAgentReplacesWhatIsShown() throws Exception {
+    open(
+        Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
+        List.of());
+    SwingUtilities.invokeAndWait(() ->
+        options.replace(AgentProtocol.configOptions(all("off", "plan").get("configOptions"))));
+    assertEquals("mode=plan thinking=off", shown());
+  }
+
+  @Test
+  void aReplyForASessionThatEndedIsIgnored() throws Exception {
+    open(
+        Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
+        List.of(
+            set(4, "thinking", "high"),
+            Map.of(
+                "send",
+                Map.of(
+                    "jsonrpc",
+                    "2.0",
+                    "id",
+                    4,
+                    "error",
+                    Map.of("code", -32602, "message", "Too late")))));
+    SwingUtilities.invokeAndWait(() -> {
+      options.choose("thinking", "high");
+      options.close();
+    });
+    Thread.sleep(500);
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(List.of(), options.all());
+      assertTrue(problems.stream().allMatch(String::isEmpty), "no late refusal was said");
+    });
+  }
+
+  @Test
+  void theLastChoiceIsMadeAgainWhenANewSessionStartsWithAnotherValue() throws Exception {
+    preferences.rememberAgentChoice("omp", "thinking", "high");
+    preferences.rememberAgentChoice("omp", "mode", "default");
+    preferences.rememberAgentChoice("omp", "other", "x");
+    StudioPreferences.flushPendingWrites().get(5, TimeUnit.SECONDS);
+    open(
+        Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
+        List.of(set(4, "thinking", "high"), reply(4, all("high", "default"))));
+    // Mode is already what was chosen last, and "other" is not offered, so only thinking is sent.
+    await(() -> options.find("thinking").orElseThrow().currentValue().equals("high"));
+    assertEquals("mode=default thinking=high", shown());
+    assertEquals(List.of("high"), preferences.agentChoices("omp", "thinking"));
+  }
+}
