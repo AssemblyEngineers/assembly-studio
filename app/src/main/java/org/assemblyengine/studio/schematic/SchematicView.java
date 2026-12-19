@@ -51,6 +51,8 @@ public final class SchematicView extends JComponent {
   private ActionContext actionContext;
   private java.util.function.Predicate<java.awt.event.MouseEvent> placementMouse = e -> false;
   private Consumer<Graphics2D> placementPaint = g -> {};
+  private java.util.function.Predicate<java.awt.event.MouseEvent> annotationMouse = e -> false;
+  private Consumer<Graphics2D> annotationPaint = g -> {};
   private BiConsumer<Graphics2D, AffineTransform> outlinePainter;
   private List<WorldPatch> worldPatches = List.of();
   private boolean worldShown = true;
@@ -85,6 +87,13 @@ public final class SchematicView extends JComponent {
       java.util.function.Predicate<java.awt.event.MouseEvent> mouse, Consumer<Graphics2D> paint) {
     placementMouse = mouse;
     placementPaint = paint;
+  }
+
+  /// Hooks canvas annotation pointer input and overlay painting over the slice grid.
+  public void annotationOverlay(
+      java.util.function.Predicate<java.awt.event.MouseEvent> mouse, Consumer<Graphics2D> paint) {
+    annotationMouse = mouse;
+    annotationPaint = paint;
   }
 
   public Point placementCell(int px, int py) {
@@ -160,14 +169,16 @@ public final class SchematicView extends JComponent {
 
   @Override
   protected void processMouseEvent(java.awt.event.MouseEvent event) {
-    if (!placementMouse.test(event) && (planMarks != null || !shapeMouse.test(event)))
-      super.processMouseEvent(event);
+    if (!placementMouse.test(event)
+        && !annotationMouse.test(event)
+        && (planMarks != null || !shapeMouse.test(event))) super.processMouseEvent(event);
   }
 
   @Override
   protected void processMouseMotionEvent(java.awt.event.MouseEvent event) {
-    if (!placementMouse.test(event) && (planMarks != null || !shapeMouse.test(event)))
-      super.processMouseMotionEvent(event);
+    if (!placementMouse.test(event)
+        && !annotationMouse.test(event)
+        && (planMarks != null || !shapeMouse.test(event))) super.processMouseMotionEvent(event);
   }
 
   /// Routes zoom commands through the window's action availability.
@@ -1191,6 +1202,7 @@ public final class SchematicView extends JComponent {
     paintedRoles = painter.paint(g, scene);
     g.clip(drawingBounds());
     if (outlinePainter != null && planMarks == null) paintOutlines(g);
+    annotationPaint.accept(g);
     placementPaint.accept(g);
     g.dispose();
   }

@@ -22,6 +22,14 @@ public final class AgentReviewMessage {
               entry.put("file", comment.file().orElse(null));
               entry.put("line", comment.line().orElse(null));
               entry.put("at", comment.at().map(at -> List.of(at.x(), at.y(), at.z())).orElse(null));
+              comment
+                  .box()
+                  .ifPresent(box -> {
+                    var bounds = new LinkedHashMap<String, Object>();
+                    bounds.put("min", List.of(box.min().x(), box.min().y(), box.min().z()));
+                    bounds.put("max", List.of(box.max().x(), box.max().y(), box.max().z()));
+                    entry.put("box", bounds);
+                  });
               return entry;
             })
             .toList());

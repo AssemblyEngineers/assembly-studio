@@ -37,6 +37,7 @@ import org.assemblyengine.studio.serve.SceneTile;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.ui.FilePickers;
+import org.assemblyengine.studio.view3d.AnnotationCanvas;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.DesignLayer;
 import org.assemblyengine.studio.view3d.Ray;
@@ -724,12 +725,19 @@ public final class LocalScene implements AutoCloseable {
   }
 
   public Optional<Annotation.Position> annotationAt(Ray ray) {
+    return annotationDesignPick(ray).map(AnnotationCanvas.DesignPick::cell);
+  }
+
+  public Optional<AnnotationCanvas.DesignPick> annotationDesignPick(Ray ray) {
     if (closed || active == null || designPickPending(active) || !pane.canPickSceneCells())
       return Optional.empty();
     return active
         .design
         .pickCell(ray)
-        .map(cell -> new Annotation.Position(cell.x(), cell.y(), cell.z()));
+        .map(cell ->
+            new AnnotationCanvas.DesignPick(
+                new Annotation.Position(cell.x(), cell.y(), cell.z()),
+                Optional.ofNullable(cell.owner())));
   }
 
   private static boolean designPickPending(Active current) {

@@ -25,10 +25,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.IntStream;
 import javax.swing.JLabel;
-import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
-import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -39,8 +37,6 @@ import org.assemblyengine.studio.serve.SceneTile.Layer;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
-import org.assemblyengine.studio.ui.DialogScaffold;
-import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.SceneSource.DesignCells;
 import org.assemblyengine.studio.view3d.SwitchingScene;
@@ -50,7 +46,6 @@ import org.assemblyengine.studio.view3d.VertexLayout;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
 import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
-import org.assemblyengine.studio.workspace.annotations.AnnotationsTestHooks;
 import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
 import org.assemblyengine.studio.workspace.preview.LocalScene;
 import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
@@ -134,7 +129,6 @@ class SceneDesignTest {
     start();
     lookForPick(10303.0, 70.5, 5180.5);
     Files.writeString(channel.site.resolve("site.ae"), "site = {}\n");
-    var draft = new AtomicReference<DialogScaffold>();
     var annotations = new AnnotationsPanel[1];
     try (var pins = new org.assemblyengine.studio.view3d.AnnotationLayer(() -> {})) {
       SwingUtilities.invokeAndWait(() -> {
@@ -156,30 +150,44 @@ class SceneDesignTest {
                 pins,
                 pane,
                 actions);
-        annotations[0].picker(scene::annotationAt);
-        AnnotationsTestHooks.addPromptForTest(annotations[0], draft::set);
+        annotations[0].designPicker(scene::annotationDesignPick);
         annotations[0].run("annotations.add-by-click");
       });
       try {
         click();
-        assertNotNull(draft.get());
         SwingUtilities.invokeAndWait(() -> {
-          var form = WorkspaceTestSupport.component(draft.get(), FormLayout.Form.class);
-          var note = (JScrollPane) form.fieldAt(3, 0);
-          ((JTextArea) note.getViewport().getView()).setText("Check this floor.");
-          draft.get().primaryButton().doClick(0);
+          assertTrue(pane.annotationCanvas().isPopoverOpen());
+          var note = namedIn(pane, "annotationPopoverNote", JTextArea.class);
+          assertNotNull(note);
+          note.setText("Check this floor.");
+          namedIn(pane, "annotationPopoverSave", javax.swing.JButton.class).doClick(0);
         });
-        SwingTestSignals.awaitState(() -> draft.get().dismissed(), "saved annotation", 5);
+        SwingTestSignals.awaitState(
+            () -> !pane.annotationCanvas().isPopoverOpen(), "saved annotation", 5);
         var notes = Annotations.read(channel.site);
         assertEquals(1, notes.size());
         assertEquals(new Annotation.Position(10303, 70, 5180), notes.getFirst().at().orElseThrow());
+        assertEquals(Optional.of("floor"), notes.getFirst().element());
         assertTrue(revealed.isEmpty(), "the add mode consumes the pick before element selection");
+        // Hide the saved pin so clicking the same cell reaches normal element selection.
+        SwingUtilities.invokeAndWait(() -> pins.setVisible(false));
         click();
         await(() -> "floor".equals(selection.current()));
       } finally {
         SwingUtilities.invokeAndWait(annotations[0]::close);
       }
     }
+  }
+
+  private static <T> T namedIn(java.awt.Component root, String name, Class<T> type) {
+    if (type.isInstance(root) && name.equals(root.getName())) return type.cast(root);
+    if (root instanceof java.awt.Container container) {
+      for (var child : container.getComponents()) {
+        var found = namedIn(child, name, type);
+        if (found != null) return found;
+      }
+    }
+    return null;
   }
 
   @Test

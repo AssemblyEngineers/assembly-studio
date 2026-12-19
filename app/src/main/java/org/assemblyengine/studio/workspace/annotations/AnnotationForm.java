@@ -25,18 +25,32 @@ import org.assemblyengine.studio.ui.Ui;
 /// The add and edit dialog. It submits a snapshot and handles its own validation and retry. The
 /// caller owns the save, including its completion on the Swing event thread.
 final class AnnotationForm {
-  private static final List<String> AXES = List.of("X", "Y", "Z");
+  private static final List<String> POINT_AXES = List.of("X", "Y", "Z");
+  private static final List<String> BOX_AXES =
+      List.of("Min X", "Min Y", "Min Z", "Max X", "Max Y", "Max Z");
   private static final String COORDINATE_HINT = "Whole number, for example 64.";
   private static final String NOTE_HINT = "Describe what needs attention here.";
 
-  record Draft(Optional<Annotation.Position> position, String text) {}
+  record Draft(Optional<Annotation.Position> position, Optional<Annotation.Box> box, String text) {
+    Draft(Optional<Annotation.Position> position, String text) {
+      this(position, Optional.empty(), text);
+    }
+  }
 
   private record CoordinateInput(int[] values, JTextField firstInvalid) {
     Optional<Annotation.Position> position() {
-      // An existing nonspatial note has no coordinate fields.
-      return values.length == 0
-          ? Optional.empty()
-          : Optional.of(new Annotation.Position(values[0], values[1], values[2]));
+      return values.length == 3
+          ? Optional.of(new Annotation.Position(values[0], values[1], values[2]))
+          : Optional.empty();
+    }
+
+    Optional<Annotation.Box> box() {
+      return values.length == 6
+          ? Optional.of(
+              new Annotation.Box(
+                  new Annotation.Position(values[0], values[1], values[2]),
+                  new Annotation.Position(values[3], values[4], values[5])))
+          : Optional.empty();
     }
   }
 
@@ -85,8 +99,9 @@ final class AnnotationForm {
       scaffold.intro(
           address.isEmpty() ? "Free location." : address + ". Choose a location for this address.");
     } else if (!address.isEmpty()) scaffold.intro(address);
+    var axes = axesFor(coordinates.size());
     for (int i = 0; i < coordinates.size(); i++)
-      form.field(AXES.get(i), coordinates.get(i), COORDINATE_HINT);
+      form.field(axes.get(i), coordinates.get(i), COORDINATE_HINT);
     form.field("Note", noteScroll, NOTE_HINT);
     form.labelAt(coordinates.size(), 0).setLabelFor(note);
     scaffold.body(form);
@@ -140,11 +155,16 @@ final class AnnotationForm {
     enableInput(false);
     failureDetails.setVisible(false);
     saving = true;
-    save.apply(new Draft(input.position(), note.getText()))
+    save.apply(new Draft(input.position(), input.box(), note.getText()))
         .whenComplete((saved, failure) -> saveFinished(failure));
   }
 
+  private static List<String> axesFor(int count) {
+    return count == 6 ? BOX_AXES : POINT_AXES;
+  }
+
   private CoordinateInput validateCoordinates() {
+    var axes = axesFor(coordinates.size());
     var values = new int[coordinates.size()];
     JTextField firstInvalid = null;
     for (int i = 0; i < values.length; i++) {
@@ -154,12 +174,27 @@ final class AnnotationForm {
       try {
         values[i] = Integer.parseInt(text);
       } catch (NumberFormatException invalid) {
-        error = invalidCoordinateMessage(AXES.get(i), text);
+        error = invalidCoordinateMessage(axes.get(i), text);
         if (firstInvalid == null) firstInvalid = field;
       }
       fieldFeedback(field, form.hintAt(i, 0), COORDINATE_HINT, error);
     }
+    if (firstInvalid == null && values.length == 6) {
+      firstInvalid = validateBoxOrder(values);
+    }
     return new CoordinateInput(values, firstInvalid);
+  }
+
+  private JTextField validateBoxOrder(int[] values) {
+    JTextField firstInvalid = null;
+    for (int axis = 0; axis < 3; axis++) {
+      if (values[axis] <= values[axis + 3]) continue;
+      String name = POINT_AXES.get(axis);
+      String error = "Max " + name + " must be at least Min " + name + ".";
+      fieldFeedback(coordinates.get(axis + 3), form.hintAt(axis + 3, 0), COORDINATE_HINT, error);
+      if (firstInvalid == null) firstInvalid = coordinates.get(axis + 3);
+    }
+    return firstInvalid;
   }
 
   private static String invalidCoordinateMessage(String axis, String text) {

@@ -73,4 +73,21 @@ class AnnotationLayerTest {
       assertEquals(2, changes.get());
     }
   }
+
+  @Test
+  void buildsAPinAtTheTopCenterOfABoxAnnotation() throws Exception {
+    var built = new CountDownLatch(2);
+    try (var layer = new AnnotationLayer(built::countDown)) {
+      layer.show(
+          Annotations.parse(
+              """
+              {"version":1,"annotations":[
+                {"id":"b1","note":"Depot area","status":"open","box":{"min":[10,64,-30],"max":[20,70,-20]}}
+              ]}
+              """));
+      assertTrue(built.await(5, TimeUnit.SECONDS));
+      assertEquals(1, layer.count());
+      assertEquals(2, layer.meshes().stream().mapToInt(TileMesh::quadCount).sum());
+    }
+  }
 }

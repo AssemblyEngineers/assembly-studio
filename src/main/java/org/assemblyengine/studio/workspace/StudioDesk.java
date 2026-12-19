@@ -386,7 +386,7 @@ public final class StudioDesk extends StudioPanel
             command(owner, "view.show-selection", "Frame", "go-to"),
             command(owner, "view.zoom-reset", "Fit", "axes"),
             Box.createHorizontalGlue(),
-            command(owner, "annotations.add-by-click", "Pin note", "annotation")),
+            command(owner, "annotations.add-by-click", "Annotate", "annotation")),
         BorderLayout.SOUTH);
     owner.view3dPane().onOptionChange(this::updateCut);
     owner.view3dPane().onModeChange(this::updateCut);
@@ -493,7 +493,7 @@ public final class StudioDesk extends StudioPanel
           addDockedControl(actions, dockedControls, inspectorPinButton());
         }
         case "annotations" ->
-            actions.add(command(owner, "annotations.add-by-click", "Pin note", "annotation"));
+            actions.add(command(owner, "annotations.add-by-click", "Annotate", "annotation"));
         case "agent" -> actions.add(command(owner, "view.review", "Review", "proposal"));
         case "review" -> actions.add(command(owner, "view.agent", "Agent", "agent"));
         default -> {}

@@ -109,7 +109,8 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
         annotations::unavailableReason,
         "scene.toggle-annotations",
         "annotations.toggle-through-terrain",
-        "annotations.add-by-click");
+        "annotations.add-by-click",
+        "annotations.add-box");
     commands.delegate(
         annotations::run,
         annotations::unavailableReason,

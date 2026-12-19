@@ -512,6 +512,7 @@ final class AgentDraft {
   static String label(Annotation note) {
     return note.at()
         .map(at -> "Note at " + at.x() + ", " + at.y() + ", " + at.z())
+        .or(() -> note.box().map(box -> "Note in " + box.copyRange()))
         .or(() -> note.element().map(name -> "Note on " + name))
         .orElse("Note " + note.id());
   }

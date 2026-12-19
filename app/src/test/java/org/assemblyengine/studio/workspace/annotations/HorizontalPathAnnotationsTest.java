@@ -4,7 +4,6 @@ import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -19,8 +18,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
-import javax.swing.JScrollPane;
+import javax.swing.JButton;
+import javax.swing.JLabel;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -44,6 +43,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
+import org.assemblyengine.studio.view3d.AnnotationCanvas;
 import org.assemblyengine.studio.view3d.Bounds;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.HandleLayer;
@@ -177,6 +177,7 @@ class HorizontalPathAnnotationsTest {
       placePin(fixture, picked);
       var saved = Annotations.read(root).getLast();
       assertEquals(Optional.of(picked), saved.at());
+      assertEquals(Optional.of("south"), saved.element());
       assertEquals(POINT, saved.memberAddress().orElseThrow().part());
     } finally {
       SwingUtilities.invokeAndWait(fixture::close);
@@ -184,43 +185,52 @@ class HorizontalPathAnnotationsTest {
   }
 
   private static void placePin(PathNotes fixture, Annotation.Position picked) throws Exception {
-    var pin = new AtomicReference<DialogScaffold>();
     int surface = picked.y() + 1;
     var design = List.of(topFace("pin", picked.x(), surface, picked.z()));
     SwingUtilities.invokeAndWait(() -> {
-      fixture.panel.picker(ray ->
+      fixture.panel.designPicker(ray ->
           Optional.ofNullable(
                   WorldCellPick.pick(ray, fixture.scene.cutLevel(), fixture.world.designMeshes()))
               .map(WorldCellPick.Hit::cell)
               .map(cell ->
-                  new Annotation.Position(
-                      Math.toIntExact(cell.x()),
-                      Math.toIntExact(cell.y()),
-                      Math.toIntExact(cell.z()))));
-      fixture.panel.addPromptForTest(pin::set);
-      fixture.panel.run("annotations.add-by-click");
-      fixture.shapes.select(PATH, fixture);
+                  new AnnotationCanvas.DesignPick(
+                      new Annotation.Position(
+                          Math.toIntExact(cell.x()),
+                          Math.toIntExact(cell.y()),
+                          Math.toIntExact(cell.z())),
+                      Optional.of("south"))));
       fixture.world.use(new GroundScene(List.of(), design));
       fixture.scene.moveTo(new Camera(picked.x() + 0.5, surface, picked.z() + 0.5, 0, 0.8, 12));
       View3dPaneTest.layoutAfresh(fixture.scene);
-      fixture.scene.click(300, 200);
-      assertNull(pin.get(), "the ray's design cell has yet to appear in a frame");
-      assertTrue(fixture.scene.readoutText().contains("Add annotation at coordinates"));
     });
     View3dPaneTest.awaitCurrentSceneFrame(fixture.scene);
     SwingUtilities.invokeAndWait(() -> {
+      fixture.panel.run("annotations.add-by-click");
+      assertTrue(fixture.scene.annotationCanvas().isActive());
       assertTrue(fixture.scene.editBounds().contains(300, 200));
       fixture.scene.click(300, 200);
-      var form = pin.get();
-      assertNotNull(form, "clicking the presented design cell opens the annotation form");
-      assertEquals(List.of("9", "-42", "11"), coordinates(form));
-      assertEquals("south › Waypoint 2", form.introText().getText());
-      var fields = WorkspaceTestSupport.component(form, FormLayout.Form.class);
-      var note = (JScrollPane) fields.fieldAt(3, 0);
-      ((JTextArea) note.getViewport().getView()).setText("Check here.");
-      form.primaryButton().doClick(0);
+      assertTrue(fixture.scene.annotationCanvas().isPopoverOpen());
+      var coords = named(fixture.scene, "annotationPopoverCoords", JLabel.class);
+      assertEquals("X 9  Y -42  Z 11", coords.getText());
+      var target = named(fixture.scene, "annotationPopoverTarget", JLabel.class);
+      assertEquals("On south › Waypoint 2", target.getText());
+      var note = named(fixture.scene, "annotationPopoverNote", JTextArea.class);
+      note.setText("Check here.");
+      named(fixture.scene, "annotationPopoverSave", JButton.class).doClick(0);
     });
-    awaitState(() -> pin.get().dismissed(), "saved picked annotation", 5);
+    awaitState(
+        () -> !fixture.scene.annotationCanvas().isPopoverOpen(), "saved picked annotation", 5);
+  }
+
+  private static <T> T named(java.awt.Component root, String name, Class<T> type) {
+    if (type.isInstance(root) && name.equals(root.getName())) return type.cast(root);
+    if (root instanceof java.awt.Container container) {
+      for (var child : container.getComponents()) {
+        var found = named(child, name, type);
+        if (found != null) return found;
+      }
+    }
+    return null;
   }
 
   private PathNotes open(boolean withGround) throws Exception {

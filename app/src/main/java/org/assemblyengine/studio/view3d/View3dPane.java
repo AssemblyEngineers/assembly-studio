@@ -61,6 +61,7 @@ import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.schematic.MacGestures;
 import org.assemblyengine.studio.schematic.SchematicView;
@@ -190,10 +191,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private boolean shapeMouse(MouseEvent event) {
-    if (elementPicker.isActive()) return false;
-    if (mode != ViewMode.SCENE && event.getComponent() != sliceView()) return false;
-    if (comparison != null) return false;
-    if (mode == ViewMode.SCENE && !openingPreview.drawsLayers(drawingActive)) return false;
+    if (shapeInputBlocked(event)) return false;
     if (handles != null && handles.mouse(event)) return true;
     // Grips keep their gesture priority. A new press on a member outline goes to the armed pick.
     if (mode == ViewMode.SCENE
@@ -202,6 +200,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     boolean showsOutline =
         mode == ViewMode.SCENE ? outlines.hasSceneGeometry() : sliceView().hasOutlineInSlice();
     return showsOutline && outlines.mouse(event);
+  }
+
+  private boolean shapeInputBlocked(MouseEvent event) {
+    return elementPicker.isActive()
+        || (annotationCanvas != null && annotationCanvas.isActive())
+        || (mode != ViewMode.SCENE && event.getComponent() != sliceView())
+        || comparison != null
+        || (mode == ViewMode.SCENE && !openingPreview.drawsLayers(drawingActive));
   }
 
   void selectElementName(String name) {
@@ -375,6 +381,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private Span shownStop;
   private HandleLayer handles;
   private ToolLayer toolLayer;
+  private final AnnotationCanvas annotationCanvas;
   private final ExtensionOverlayLayer extensionOverlays =
       new ExtensionOverlayLayer(
           this::overlaysChanged,
@@ -990,7 +997,49 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     getAccessibleContext().setAccessibleName("3D view");
     outlines.groundPaths(groundPaths);
     groundPaths.connect(source, this::groundPathsChanged, this::refreshNoticeSlot);
+    annotationCanvas = connectAnnotationCanvas();
     source.onChange(sourceChanged);
+  }
+
+  private AnnotationCanvas connectAnnotationCanvas() {
+    var canvasOverlay = new AnnotationCanvas(this, layers);
+    sliceView()
+        .annotationOverlay(
+            event ->
+                !hasToolSession()
+                    && !isPickingElement()
+                    && comparison == null
+                    && canvasOverlay.handleSliceMouse(event),
+            g -> {
+              if (comparison == null) canvasOverlay.paintSlice(g, sliceView());
+            });
+    sliceView().onViewChange(canvasOverlay::cameraOrLayoutChanged);
+    return canvasOverlay;
+  }
+
+  public AnnotationCanvas annotationCanvas() {
+    return annotationCanvas;
+  }
+
+  /// Frames an annotation box in the active 3D or slice view.
+  public void frameAnnotationBox(Annotation.Box box) {
+    var extent =
+        new SliceSource.Extent(
+            box.min().x(),
+            box.min().y(),
+            box.min().z(),
+            box.max().x(),
+            box.max().y(),
+            box.max().z());
+    frameFinding(extent);
+  }
+
+  List<TileMesh> visibleWorldMeshes() {
+    return source.meshes();
+  }
+
+  void layoutAnnotationOverlays() {
+    layers.layoutAnnotations();
   }
 
   // Needs the pose, the framing, the viewport, the slices, the element picker and the opening.
@@ -1322,6 +1371,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     profileFeeds.close();
     profile.setSeries(List.of());
     if (handles != null) handles.close();
+    annotationCanvas.close();
     unsubscribeTheme.run();
     terrain.close();
     slices.close();
@@ -1527,6 +1577,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void cameraPlaced() {
     refreshOutOfView();
     extensionOverlays.invalidate();
+    annotationCanvas.cameraOrLayoutChanged();
     showReadout();
     push();
     if (openingPreview.guarded()) refreshEmptyState();
@@ -2018,6 +2069,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     syncBadge();
     refreshPlanStateBar();
     showReadout();
+    annotationCanvas.viewChanged();
     revalidate();
     repaint();
     for (var listener : modeListeners) listener.run();
@@ -2913,6 +2965,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         if (!toolLayer.mouse(event)) super.processMouseEvent(event);
       }
       case SHAPES -> {
+        if (mode == ViewMode.SCENE
+            && comparison == null
+            && annotationCanvas.handleSceneMouse(event)) return;
         if (!shapeMouse(event)) super.processMouseEvent(event);
       }
     }
@@ -2934,6 +2989,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         if (!toolLayer.mouse(event)) super.processMouseMotionEvent(event);
       }
       case SHAPES -> {
+        if (mode == ViewMode.SCENE
+            && comparison == null
+            && annotationCanvas.handleSceneMouse(event)) return;
         if (!shapeMouse(event)) super.processMouseMotionEvent(event);
       }
     }
@@ -2968,6 +3026,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       var scene = editBounds();
       g.clip(scene);
       clipAwayFrom(g, layers.inset());
+      clipAwayFrom(g, layers.annotationBar());
+      clipAwayFrom(g, layers.annotationPopover());
       // The hint floats over the scene, so the outline and grips must not cross its text.
       var hint = hints.boundsIn(canvas, this);
       if (hint != null) {
@@ -2980,6 +3040,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         outlines.paintScene(g, pose.camera(), getWidth(), getHeight(), scene);
       if (hasToolSession()) toolLayer.paint(g);
       else if (handles != null) handles.paint(g);
+      annotationCanvas.paintScene(g, pose.camera(), getWidth(), getHeight());
       paintSceneMarkers(g);
     } finally {
       g.dispose();
@@ -3073,6 +3134,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// calling this method. A direct caller must supply a point on the canvas.
   @Override
   public void click(int x, int y) {
+    if (!isPickingElement()
+        && !hasToolSession()
+        && comparison == null
+        && !picks.annotationArmed()
+        && annotationCanvas.handleSceneClick(x, y)) return;
     picks.click(x, y, pickContext());
   }
 

@@ -26,6 +26,11 @@ public final class AnnotationsTestHooks {
     return panel.addAt(at, note);
   }
 
+  public static CompletableFuture<Annotation> addBox(
+      AnnotationsPanel panel, Annotation.Box box, String note) {
+    return panel.addBox(box, note);
+  }
+
   public static DialogScaffold addForm(AnnotationsPanel panel, JTextArea note) {
     return panel.addForm(note);
   }

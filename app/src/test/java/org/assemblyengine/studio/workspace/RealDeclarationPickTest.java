@@ -246,31 +246,33 @@ class RealDeclarationPickTest {
     click(pane, otherLeg);
     assertSelected(view, "nw", 6);
     assertEquals(member, view.elementInspector().currentAddress());
-    assertNull(draft.get(), "an outline has no annotation position");
-    assertTrue(pane.readoutText().contains("Add annotation at coordinates"));
+    assertTrue(
+        pane.annotationCanvas().isPopoverOpen(),
+        "clicking in empty space opens the inline canvas composer without changing selection");
+    assertNull(draft.get(), "canvas annotation uses the inline popover instead of a modal dialog");
   }
 
   private static void checkCoordinateFallbackAndReturnToScene(
       WorkspaceView view, View3dPane pane, AtomicReference<DialogScaffold> draft) {
     var panel = WorkspaceTestSupport.component(view, AnnotationsPanel.class);
-    var pick = (JButton) visible(panel, c -> "annotations.add-by-click".equals(c.getName()));
-    var coordinates =
-        (JButton)
-            visible(
-                panel,
-                c ->
-                    c instanceof JButton b && "Add annotation at coordinates…".equals(b.getText()));
-    assertNotNull(coordinates);
-    assertNotNull(pick);
-    assertTrue(pick.isSelected());
-    coordinates.doClick(0);
-    assertNotNull(draft.get(), "the coordinate action opens the existing form");
-    assertFalse(pick.isSelected());
+    var coords = (JButton) visible(panel, c -> "annotations.add-at".equals(c.getName()));
+    assertNotNull(coords);
+    pane.annotationCanvas().cancel();
+    assertFalse(pane.annotationCanvas().isPopoverOpen());
 
     view.run("annotations.add-by-click");
-    assertTrue(pick.isSelected());
+    assertTrue(pane.annotationCanvas().isActive());
+    coords.doClick();
+    assertNotNull(draft.get(), "the coordinate action opens the form");
+    assertFalse(pane.annotationCanvas().isActive());
+
+    view.run("annotations.add-by-click");
+    assertTrue(pane.annotationCanvas().isActive());
     view.run("scene.mode-plan");
-    assertFalse(pick.isSelected());
+    assertTrue(
+        pane.annotationCanvas().isActive(), "switching to Top keeps canvas annotate mode active");
+    view.run("annotations.add-by-click");
+    assertFalse(pane.annotationCanvas().isActive());
     view.run("scene.mode-3d");
     layout(view);
     click(pane, project(pane, 42.5, 65.5, 107.5));
