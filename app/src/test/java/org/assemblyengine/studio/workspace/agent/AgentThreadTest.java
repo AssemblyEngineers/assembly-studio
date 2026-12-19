@@ -146,7 +146,7 @@ class AgentThreadTest {
     var thread = thread();
     SwingUtilities.invokeAndWait(() -> {
       var waits = thread.callFor(ToolCall.of(Map.of("toolCallId", "waits", "kind", "execute")));
-      waits.decision.add(new JLabel("a request"));
+      waits.asking(true);
       for (int turn = 0; turn < 1_000; turn++) {
         thread.nextTurn();
         thread.said("You", "Turn " + turn);
@@ -254,7 +254,7 @@ class AgentThreadTest {
         if (at == 0) {
           waits[0] = thread.callFor(call);
           waits[0].hold();
-          waits[0].decision.add(new JLabel("a request"));
+          waits[0].asking(true);
         } else thread.call(call);
         assertTrue(
             thread.callCharacters() <= AgentLimits.CALLS + 2L * AgentLimits.CALL_MOST,

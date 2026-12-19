@@ -61,6 +61,7 @@ import org.assemblyengine.studio.ui.EmptyState;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.FormLayout;
+import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
@@ -147,7 +148,9 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   private final JButton emptyAgent = Buttons.secondary("Set up agent", Buttons.Height.COMPACT);
   private final JButton emptySetup = Buttons.quiet("Set up agent…", Buttons.Height.COMPACT);
   private final JPanel connectionDetails;
-  private final JPanel composeContent;
+  // What is said above the dock when a message could not be sent, and the dock itself.
+  private final JPanel composeProblems;
+  private final AgentDock dock;
   private final JPanel messageActions;
   private final CardLayout sendOrStop = new CardLayout();
   private final JPanel sendOrStopCards = new StudioPanel(sendOrStop);
@@ -314,7 +317,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
             this::presentationChanged,
             id -> availability(id).reason(),
             this::run,
-            this::setTranscriptMode);
+            this::setTranscriptMode,
+            this::sentWithMessages);
     draft =
         new AgentDraft(
             site,
@@ -327,8 +331,10 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     configureComposerAndReceiptNotice();
     permissionCards = new AgentPermissionCards(this, thread, actions, site, grants);
     var send = button("agent.send", "Send", "agentSend");
-    send.getAccessibleContext().setAccessibleName("Send message");
-    var attach = Buttons.secondary("Attach", Buttons.Height.COMPACT);
+    // Attach is an icon like Send, and keeps the keyboard: its action has a keyboard path of its
+    // own, but a button that Tab skips would be one more thing to learn.
+    var attach = Buttons.quiet(Icons.get("attach"), "Attach annotation", Buttons.Height.COMPACT);
+    attach.setFocusable(true);
     attach.setName("agentAttach");
     attach.setActionCommand("agent.attach-annotation");
     attach.addActionListener(event -> {
@@ -347,13 +353,15 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     sendOrStopCards.setOpaque(false);
     sendOrStopCards.add(send, "send");
     sendOrStopCards.add(cancel, "stop");
-    var sendRow = new StudioPanel(new BorderLayout(gap, 0));
-    sendRow.setOpaque(false);
-    sendRow.add(attach, BorderLayout.WEST);
-    sendRow.add(sendOrStopCards, BorderLayout.EAST);
-    // The model controls sit above Attach and Send: beside them, a pane of the usual width would
-    // cut every chip short. The fold below keeps the row to one line in a narrow pane.
-    messageActions = Ui.stack(StudioTheme.px("space-4"), optionChips, sendRow);
+    // The dock's footer: Attach, the model controls, and Send or Stop at the far end. The chips
+    // give way first when the pane is narrow: they cut their words short, then fold, as the
+    // fold below describes.
+    messageActions = new StudioPanel(new BorderLayout(gap, 0));
+    messageActions.setOpaque(false);
+    messageActions.setName("agentDockFooter");
+    messageActions.add(attach, BorderLayout.WEST);
+    messageActions.add(optionChips, BorderLayout.CENTER);
+    messageActions.add(sendOrStopCards, BorderLayout.EAST);
     // The chips fold to one button in a narrow pane, which only the pane's own width says.
     addComponentListener(
         new ComponentAdapter() {
@@ -362,11 +370,12 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
             optionChips.paneWidth(UIScale.unscale(getWidth()));
           }
         });
-    // The composer is anchored to the foot of the pane. What appears above it takes room from the
+    // The dock is anchored to the foot of the pane. What appears above it takes room from the
     // conversation, so the controls the builder is about to press do not move.
-    composeContent =
-        Ui.stack(gap, sendProblem, reviewSendProblem, draft.view(), draft.box(), messageActions);
-    composeContent.setName("agentCompose");
+    var composerStack =
+        Ui.stack(gap, draft.view(), draft.box(), optionChips.problemLine(), messageActions);
+    dock = new AgentDock(permissionCards.dockRequest(), composerStack, composer);
+    composeProblems = Ui.stack(gap, sendProblem, reviewSendProblem);
     mountAgentContent(gap);
     startPresentation(discover);
     refresh();
@@ -460,8 +469,6 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     threadView.add(thread, "thread");
     threadView.add(transcript, "log");
     scroll = new ThreadScroll(threadView);
-    permissionCards.trackViewport(scroll.viewport());
-    scroll.pin(permissionCards::request);
     transcriptContent.add(scroll, "messages");
   }
 
@@ -470,8 +477,10 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     content.setOpaque(false);
     content.add(connectionDetails, BorderLayout.NORTH);
     content.add(transcriptContent, BorderLayout.CENTER);
-    content.add(composeContent, BorderLayout.SOUTH);
+    content.add(composeProblems, BorderLayout.SOUTH);
     body().add(PaneContent.fill(content), BorderLayout.CENTER);
+    // The dock keeps its own inset from the pane's edges, so it sits outside the pane's padding.
+    body().add(dock, BorderLayout.SOUTH);
   }
 
   private void startPresentation(Supplier<AgentDiscovery.Result> discover) {
@@ -698,7 +707,11 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   private JButton button(String id, String label, String name) {
     var button =
         switch (id) {
-          case "agent.send" -> Buttons.primary(label, Buttons.Height.COMPACT);
+          case "agent.send" ->
+              Buttons.primary(
+                  Icons.get("send", StudioTheme.px("icon-md"), "on-accent"),
+                  label,
+                  Buttons.Height.COMPACT);
           case "agent.stop", "agent.configure" -> Buttons.quiet(label, Buttons.Height.COMPACT);
           default -> Buttons.secondary(label, Buttons.Height.COMPACT);
         };
@@ -1551,6 +1564,24 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     changed.run();
   }
 
+  /// Shows the dock for what the pane waits for: a request takes the place of the chips of what
+  /// Studio sends, and the field says what a message written now is for.
+  private void refreshDock() {
+    boolean asked = needsPermission();
+    draft.showSent(!asked);
+    draft.placeholder(
+        asked
+            ? "Tell the agent what to do instead…"
+            : turns.running()
+                ? "Write the next message. Send waits for this turn to finish."
+                : "Ask about this site…");
+  }
+
+  /// The whole text of the site details a message carries, for the agent options menu.
+  private String sentWithMessages() {
+    return draft.sentWithMessages();
+  }
+
   /// Tells the turn's last step what the turn is doing, in the words a screen reader has always
   /// been told, which the step carries as its accessible name.
   private void showTurnState() {
@@ -1565,13 +1596,18 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
         phase == AgentTurnState.Phase.WAITING
             ? "Needs your permission"
             : phase == AgentTurnState.Phase.STOPPING ? "Stopping the turn…" : turnActivity;
-    thread.turnState(phase, says, permissionCards::focus);
+    thread.turnState(phase, says);
   }
 
   private void refreshComposerControls() {
     showTurnState();
+    refreshDock();
     messageActions.setVisible(!demo);
-    buttons.get("agent.send").setText(turns.saving() ? "Preparing…" : "Send");
+    // Send is an icon, so what it is doing is its accessible name.
+    buttons
+        .get("agent.send")
+        .getAccessibleContext()
+        .setAccessibleName(turns.saving() ? "Preparing…" : "Send");
     draft.lock(turns.saving());
   }
 
@@ -1639,7 +1675,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     transcriptCards.show(transcriptContent, empty ? "empty" : "messages");
     state.setVisible(starting || turns.saving());
     location.setVisible(demo);
-    composeContent.setVisible(connected);
+    composeProblems.setVisible(connected);
+    dock.setVisible(connected);
     header.show(connection(), found == null ? null : String.join(" ", found.command()));
     refreshEmptyState(empty);
   }

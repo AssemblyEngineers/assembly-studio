@@ -5,8 +5,6 @@ import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Insets;
 import java.awt.event.ActionEvent;
-import java.awt.event.FocusAdapter;
-import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -23,7 +21,6 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.swing.AbstractAction;
-import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -36,11 +33,9 @@ import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
-import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
-import org.assemblyengine.studio.ui.Disclosure;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
@@ -56,7 +51,8 @@ import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
 ///   note, or the note or file changing, never alters it. [#stale] says when what it holds no
 ///   longer matches the site, as the draft last read it, and only [#refresh] or [#remove] resolves
 ///   that.
-/// - What the pane shows is what [#outgoing] returns, plus the site details every message carries.
+/// - What the pane shows is what [#outgoing] returns, plus the site details every message carries,
+///   which show as chips and in full from the agent options menu.
 ///
 /// Notes are the one thing a builder attaches by hand. What is selected, the open file and the
 /// findings already travel with every message as site details.
@@ -103,7 +99,6 @@ final class AgentDraft {
 
   private final Path site;
   private final Supplier<List<Annotation>> notes;
-  private final Supplier<String> context;
   private final Runnable changed;
   private final Function<Path, FileStamp> stamps;
   private final DraftField field = new DraftField();
@@ -111,9 +106,7 @@ final class AgentDraft {
   private final JPanel box = new StudioPanel(new BorderLayout());
   private final Map<String, Chip> chips = new LinkedHashMap<>();
   private final JPanel attachments = Ui.stack(StudioTheme.px("space-4"));
-  private final Prose siteDetails = Prose.small("", "text-secondary");
-  private final JTextArea siteDetailsFull = AgentPanel.note("", "text-primary");
-  private final Disclosure siteDetailsDisclosure;
+  private final AgentContextChips sent;
   private final JPanel view;
   private boolean locked;
   // A note's file changes outside Studio and nothing reports it, so an attachment that names a
@@ -150,7 +143,6 @@ final class AgentDraft {
     this.stamps = stamps;
     this.site = site;
     this.notes = notes;
-    this.context = context;
     this.changed = changed;
     field.setName("agentComposer");
     field.getAccessibleContext().setAccessibleName("Message to agent");
@@ -178,49 +170,46 @@ final class AgentDraft {
                 edited();
               }
             });
-    siteDetails.setName("agentSiteDetails");
-    siteDetailsFull.setName("agentSiteDetailsFull");
-    siteDetailsFull.setFont(StudioTheme.font("code-small"));
-    siteDetailsDisclosure =
-        new Disclosure("What Studio sends", "agentSiteDetailsToggle", siteDetailsFull);
     attachments.setName("agentAttachments");
-    view = Ui.stack(StudioTheme.px("space-4"), attachments, siteDetails, siteDetailsDisclosure);
+    sent = new AgentContextChips(context);
+    view = Ui.stack(StudioTheme.px("space-4"), attachments, sent);
     view.setName("agentDraftContext");
   }
 
+  /// The box the message is typed in. It has no edge of its own: the dock it sits in draws one
+  /// around the whole composer, and its focus ring when the field has the keys.
   private void buildBox() {
-    int inset = StudioTheme.px("space-6");
-    int ring = StudioTheme.px("stroke-focus");
-    var bezel = Ui.outline("border-control", StudioTheme.px("stroke-hairline"), true);
-    var base = BorderFactory.createCompoundBorder(bezel, Ui.pad(inset, inset, inset, inset));
-    var normal = BorderFactory.createCompoundBorder(Ui.pad(ring, ring, ring, ring), base);
-    var focused = BorderFactory.createCompoundBorder(Ui.outline("focus-ring", ring, true), base);
-    box.setBorder(normal);
-    StudioTheme.bg(box, "surface-editor");
-    box.setOpaque(true);
+    box.setOpaque(false);
+    box.setBorder(null);
     box.add(scroll);
-    field.addFocusListener(
-        new FocusAdapter() {
-          @Override
-          public void focusGained(FocusEvent event) {
-            box.setBorder(focused);
-          }
-
-          @Override
-          public void focusLost(FocusEvent event) {
-            box.setBorder(normal);
-          }
-        });
   }
 
-  /// The bordered box the message is typed in.
+  /// The box the message is typed in.
   JComponent box() {
     return box;
   }
 
-  /// The attachments and the site details line, which sit above the box.
+  /// The attachments, and what Studio sends with every message as chips, which sit above the box.
   JComponent view() {
     return view;
+  }
+
+  /// What Studio sends with every message, in full.
+  String sentWithMessages() {
+    return sent.full();
+  }
+
+  /// Shows or hides the chips of what Studio sends. A waiting request takes their place in the
+  /// dock.
+  void showSent(boolean shown) {
+    sent.allowed(shown);
+  }
+
+  /// What the empty field says, which follows what the pane is waiting for.
+  void placeholder(String words) {
+    if (field.placeholder.equals(words)) return;
+    field.placeholder = words;
+    field.repaint();
   }
 
   JTextArea field() {
@@ -465,32 +454,7 @@ final class AgentDraft {
   /// setting the same words again would announce them again.
   void refresh() {
     for (var entry : chips.entrySet()) entry.getValue().show(freshness(entry.getKey()));
-    var line = summary();
-    if (!line.equals(siteDetails.getText())) siteDetails.setText(line);
-    if (siteDetailsFull.isShowing() || siteDetailsDisclosure.toggle().isSelected()) {
-      var full = context.get();
-      if (!full.equals(siteDetailsFull.getText())) siteDetailsFull.setText(full);
-    }
-  }
-
-  /// One line saying what of the site every message carries, read as it would be sent now.
-  private String summary() {
-    try {
-      var text = context.get();
-      int start = text.indexOf('\n');
-      var tree = Json.object(Json.parse(start < 0 ? text : text.substring(start + 1)));
-      var parts = new ArrayList<String>();
-      if (tree.get("selection") instanceof String selected && !selected.isBlank())
-        parts.add("selected " + selected);
-      if (tree.get("openFile") instanceof String open && !open.isBlank())
-        parts.add("open file " + open);
-      if (tree.get("findings") instanceof List<?> findings && !findings.isEmpty())
-        parts.add(findings.size() == 1 ? "1 finding" : findings.size() + " findings");
-      return "Sent with every message: site details"
-          + (parts.isEmpty() ? "" : " (" + String.join(", ", parts) + ")");
-    } catch (RuntimeException unreadable) {
-      return "Sent with every message: site details";
-    }
+    sent.refresh();
   }
 
   /// Offers the notes to attach.
@@ -595,18 +559,26 @@ final class AgentDraft {
   }
 
   /// The multi-line field. It grows with its text from two lines to eight, then scrolls.
-  private static final class DraftField extends JTextArea {
+  static final class DraftField extends JTextArea {
     private static final int MIN_ROWS = 2;
     private static final int MAX_ROWS = 8;
 
+    // What the empty field says. The pane words it by what it waits for.
+    private String placeholder = "Ask about this site…";
+
+    /// What the empty field says now.
+    String placeholder() {
+      return placeholder;
+    }
+
     DraftField() {
       super(MIN_ROWS, 0);
+      setOpaque(false);
       setBorder(null);
       setMargin(new Insets(0, 0, 0, 0));
       setLineWrap(true);
       setWrapStyleWord(true);
       setFont(StudioTheme.font("ui-body"));
-      StudioTheme.bg(this, "surface-editor");
     }
 
     @Override
@@ -629,7 +601,19 @@ final class AgentDraft {
       if (getDocument().getLength() != 0) return;
       graphics.setColor(StudioTheme.color("text-muted"));
       graphics.setFont(getFont());
-      graphics.drawString("Ask about this site…", 0, graphics.getFontMetrics().getAscent());
+      var metrics = graphics.getFontMetrics();
+      int y = metrics.getAscent();
+      // The words wrap to the field, so a narrow pane does not cut them off.
+      var line = new StringBuilder();
+      for (var word : placeholder.split(" ")) {
+        if (!line.isEmpty() && metrics.stringWidth(line + " " + word) > getWidth()) {
+          graphics.drawString(line.toString(), 0, y);
+          y += metrics.getHeight();
+          line.setLength(0);
+        }
+        line.append(line.isEmpty() ? "" : " ").append(word);
+      }
+      graphics.drawString(line.toString(), 0, y);
     }
   }
 

@@ -2,13 +2,11 @@ package org.assemblyengine.studio.workspace.agent;
 
 import java.awt.BorderLayout;
 import java.awt.Dimension;
-import java.util.function.Supplier;
 import javax.swing.BoundedRangeModel;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JScrollPane;
 import javax.swing.JViewport;
-import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.StudioPanel;
@@ -27,8 +25,7 @@ final class ThreadScroll extends StudioPanel {
   private final JScrollPane pane;
   private final JButton latest = Buttons.secondary("New messages", Buttons.Height.COMPACT);
   // The place the button shows in, held for as long as the reader is away from the bottom. Words
-  // that arrive then show the button without moving the foot of the view, where a request's
-  // choices are held.
+  // that arrive then show the button without moving the foot of the view.
   private final JComponent slot =
       new StudioPanel(new BorderLayout()) {
         @Override
@@ -43,8 +40,6 @@ final class ThreadScroll extends StudioPanel {
   private int lastMaximum;
   private int lastRange;
   private int lastValue;
-  // The request waiting for an answer, if any. Following the bottom never scrolls its start away.
-  private Supplier<JComponent> pinned = () -> null;
 
   ThreadScroll(JComponent content) {
     super(new BorderLayout());
@@ -70,11 +65,6 @@ final class ThreadScroll extends StudioPanel {
 
   JScrollPane pane() {
     return pane;
-  }
-
-  /// Keeps the start of a request that is taller than the view in view while following.
-  void pin(Supplier<JComponent> request) {
-    pinned = request;
   }
 
   JViewport viewport() {
@@ -137,11 +127,6 @@ final class ThreadScroll extends StudioPanel {
     scrolling = true;
     try {
       model.setValue(model.getMaximum() - model.getExtent());
-      var request = pinned.get();
-      if (request != null && request.isVisible()) {
-        int top = SwingUtilities.convertPoint(request, 0, 0, pane.getViewport().getView()).y;
-        if (request.getHeight() > model.getExtent()) model.setValue(top);
-      }
     } finally {
       scrolling = false;
     }
