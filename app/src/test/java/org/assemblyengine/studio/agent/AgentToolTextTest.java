@@ -488,4 +488,45 @@ class AgentToolTextTest {
     assertEquals(Optional.empty(), AgentToolText.parent(AgentFields.of(Map.of())));
     assertFalse(AgentToolText.helper(helped));
   }
+
+  /// What `omp acp` sends, from a capture: a permission request whose toolCall has no name, an edit
+  /// whose path is inside an opaque input text, and a page fetch sent as a read of a URL.
+  @Test
+  void theShapesOmpSendsAreReadForWhatTheyReport() {
+    var command =
+        AgentFields.of(
+            Map.of(
+                "title", "echo hi",
+                "kind", "execute",
+                "status", "pending",
+                "rawInput", Map.of("command", "echo hi"),
+                "locations", List.of()));
+    assertEquals(AgentToolText.Kind.TERMINAL, AgentToolText.kind(command));
+    assertEquals("echo hi", AgentToolText.commandOf(command).orElseThrow().raw());
+    var edit =
+        AgentFields.of(
+            Map.of(
+                "title", "edit",
+                "kind", "edit",
+                "rawInput", Map.of("input", "[notes.txt#702E]\nPUT >1:\n+bye")));
+    assertEquals(AgentToolText.Kind.WRITE, AgentToolText.kind(edit));
+    assertEquals(List.of(), AgentToolText.files(edit, SITE), "no path is guessed from the text");
+    var read =
+        AgentFields.of(
+            Map.of(
+                "kind", "read",
+                "rawInput", Map.of("path", "notes.txt"),
+                "locations", List.of(Map.of("path", "/sites/gate/notes.txt"))));
+    assertEquals(AgentToolText.Kind.READ, AgentToolText.kind(read));
+    assertEquals(
+        List.of("notes.txt"),
+        AgentToolText.files(read, SITE).stream().map(AgentSaid::raw).toList(),
+        "the location and the input name one file");
+    var page =
+        AgentFields.of(Map.of("kind", "read", "rawInput", Map.of("path", "https://example.com")));
+    assertEquals(AgentToolText.Kind.READ, AgentToolText.kind(page));
+    assertEquals(
+        List.of("https://example.com"),
+        AgentToolText.files(page, SITE).stream().map(AgentSaid::raw).toList());
+  }
 }

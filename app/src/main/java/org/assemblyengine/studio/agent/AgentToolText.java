@@ -153,13 +153,13 @@ public final class AgentToolText {
   }
 
   /// A text the call's input gives under `key`, or nothing.
-  private static Optional<AgentSaid> given(AgentFields fields, String key) {
+  static Optional<AgentSaid> given(AgentFields fields, String key) {
     return input(fields).get(key) instanceof AgentSaid said && !said.isBlank()
         ? Optional.of(said)
         : Optional.empty();
   }
 
-  private static Map<?, ?> input(AgentFields fields) {
+  static Map<?, ?> input(AgentFields fields) {
     return fields.tree().get("rawInput") instanceof Map<?, ?> raw ? raw : Map.of();
   }
 
