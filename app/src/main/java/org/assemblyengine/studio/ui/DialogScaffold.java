@@ -637,6 +637,9 @@ public class DialogScaffold extends StudioPanel {
     StudioTheme.refreshTree(content);
     var window = new PopupWindow(owner, title, configuration);
     window.setUndecorated(true);
+    // The content paints its own shadow inside a see-through window. The macOS window shadow
+    // would outline those transparent bounds as a second frame around the surface.
+    window.getRootPane().putClientProperty("Window.shadow", Boolean.FALSE);
     window.setContentPane(content);
     return window;
   }

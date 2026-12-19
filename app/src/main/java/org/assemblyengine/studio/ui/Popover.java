@@ -1,15 +1,14 @@
 package org.assemblyengine.studio.ui;
 
-import com.formdev.flatlaf.ui.FlatDropShadowBorder;
 import com.formdev.flatlaf.util.ColorFunctions;
 import com.formdev.flatlaf.util.UIScale;
 import java.awt.AWTEvent;
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
-import java.awt.Insets;
 import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
 import java.awt.MouseInfo;
@@ -30,6 +29,7 @@ import javax.swing.JDialog;
 import javax.swing.LookAndFeel;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
+import javax.swing.border.EmptyBorder;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Tokens;
 
@@ -264,19 +264,17 @@ public final class Popover extends StudioPanel {
     super.updateUI();
     lookAndFeel = UIManager.getLookAndFeel();
     elevation = Tokens.get().shadow("shadow-popup", StudioTheme.current());
-    var color = elevation.color();
     int reach = elevation.blur() + elevation.spread();
+    // The border only reserves room: paintComponent draws the shadow, rounded like the surface.
+    // A drop shadow border is rectangular, so its corners stood out past the rounded surface.
     setBorder(
         elevation.blur() == 0
             ? null
-            : new FlatDropShadowBorder(
-                color,
-                new Insets(
-                    reach - elevation.y(),
-                    reach - elevation.x(),
-                    reach + elevation.y(),
-                    reach + elevation.x()),
-                color.getAlpha() / 255f));
+            : new EmptyBorder(
+                UIScale.scale(reach - elevation.y()),
+                UIScale.scale(reach - elevation.x()),
+                UIScale.scale(reach + elevation.y()),
+                UIScale.scale(reach + elevation.x())));
   }
 
   @Override
@@ -290,6 +288,7 @@ public final class Popover extends StudioPanel {
     var g = (Graphics2D) graphics.create();
     try {
       g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+      if (!outlined) paintShadow(g, shadow.left, shadow.top, width, height, arc);
       g.setColor(outlined ? elevation.color() : StudioTheme.color("border-subtle"));
       g.fillRoundRect(shadow.left, shadow.top, width, height, arc, arc);
       g.setColor(StudioTheme.color("surface-raised"));
@@ -325,6 +324,26 @@ public final class Popover extends StudioPanel {
     } finally {
       g.dispose();
     }
+  }
+
+  /// Approximates a blurred shadow with rings that grow one pixel at a time. Each ring adds a
+  /// little opacity, so the stack is darkest at the surface's edge and fades to nothing at the
+  /// blur's reach, and every ring keeps the surface's corner radius.
+  private void paintShadow(Graphics2D g, int x, int y, int width, int height, int arc) {
+    int reach = UIScale.scale(elevation.blur() + elevation.spread());
+    if (reach <= 0) return;
+    var color = elevation.color();
+    int ring = Math.max(1, Math.round(color.getAlpha() * 0.6f / reach));
+    g.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), Math.min(255, ring)));
+    int left = x + UIScale.scale(elevation.x()), top = y + UIScale.scale(elevation.y());
+    for (int grow = reach; grow > 0; grow--)
+      g.fillRoundRect(
+          left - grow,
+          top - grow,
+          width + 2 * grow,
+          height + 2 * grow,
+          arc + 2 * grow,
+          arc + 2 * grow);
   }
 
   private int outlineWidth() {
