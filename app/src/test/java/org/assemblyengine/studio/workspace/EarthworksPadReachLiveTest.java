@@ -480,7 +480,15 @@ class EarthworksPadReachLiveTest {
             refusal.scrollRectToVisible(bounds);
             assertTrue(
                 !bounds.isEmpty() && refusal.getVisibleRect().contains(bounds),
-                "The visible Inspector must include the complete reason");
+                () ->
+                    "The visible Inspector must include the complete reason: size "
+                        + bounds
+                        + ", visible "
+                        + refusal.getVisibleRect()
+                        + ", laid out "
+                        + inspector.isValid()
+                        + ", showing "
+                        + refusal.isShowing());
             var middle =
                 SwingUtilities.convertPoint(
                     refusal, bounds.width / 2, bounds.height / 2, live.view());
