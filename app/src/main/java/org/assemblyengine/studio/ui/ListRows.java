@@ -113,7 +113,10 @@ public final class ListRows {
     install(list, cells, () -> false);
   }
 
-  static <T> void install(JList<T> list, Function<T, Cell> cells, BooleanSupplier proxyFocus) {
+  /// Gives a list the row look when the keys are in another control, such as a filter field above
+  /// it: `proxyFocus` says whether that control has them, so the selection shows as focused.
+  public static <T> void install(
+      JList<T> list, Function<T, Cell> cells, BooleanSupplier proxyFocus) {
     list.setCellRenderer(new Renderer<>(cells, proxyFocus));
     list.setFixedCellHeight(height());
     list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
