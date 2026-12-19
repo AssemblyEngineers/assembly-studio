@@ -1274,6 +1274,32 @@ class LocalSceneTest {
   }
 
   @Test
+  void theStreamerIsGivenTheWalkingEyeWhileWalkingAndNoneWhileOrbiting() throws Exception {
+    context.set(selected(SNAPSHOT));
+    start(Optional.of(ARCHIVE), CommandTestHooks.NO_ARCHIVE_STORE, view -> view.setSize(800, 600));
+    await(() -> camera().x() == CENTER_X);
+    var streamer = made.getFirst();
+    await(() -> !scene.drivePending());
+    assertTrue(streamer.walkingEye().isEmpty(), "orbiting");
+
+    SwingUtilities.invokeAndWait(pane::walkFromHere);
+    var eye = new double[1][];
+    SwingUtilities.invokeAndWait(() -> eye[0] = pane.walkingEye());
+    await(() -> !scene.drivePending() && streamer.walkingEye().isPresent());
+    assertEquals(eye[0][0], streamer.walkingEye().get().x(), 1e-9);
+    assertEquals(eye[0][2], streamer.walkingEye().get().z(), 1e-9);
+
+    // Flying moves the eye, and the streamer is told of the new place.
+    SwingUtilities.invokeAndWait(() -> pane.flySteps(5, 0, 0));
+    SwingUtilities.invokeAndWait(() -> eye[0] = pane.walkingEye());
+    await(() -> !scene.drivePending() && streamer.walkingEye().get().z() == eye[0][2]);
+    assertEquals(eye[0][0], streamer.walkingEye().get().x(), 1e-9);
+
+    SwingUtilities.invokeAndWait(pane::leaveWalk);
+    await(() -> !scene.drivePending() && streamer.walkingEye().isEmpty());
+  }
+
+  @Test
   void aPaneMovedToADisplayOfAnotherScaleHasItsViewAskedAboutAgain() throws Exception {
     context.set(selected(SNAPSHOT));
     start(Optional.of(ARCHIVE), CommandTestHooks.NO_ARCHIVE_STORE, view -> view.setSize(800, 600));

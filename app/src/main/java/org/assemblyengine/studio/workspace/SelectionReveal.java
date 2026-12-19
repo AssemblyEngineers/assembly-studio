@@ -280,13 +280,13 @@ final class SelectionReveal implements AutoCloseable {
   }
 
   private Request frame(Changing change, SelectionObstruction offered) {
-    var before = view.camera();
+    var before = view.framingCamera();
     view.showSelectionInView();
     var hidden = view.selectionObstruction();
     if (hidden != null && offered != null) hidden = hidden.remainingFrom(offered);
     return hidden == null || !isCurrent(change)
         ? null
-        : new Request(change.target(), hidden, before, view.camera());
+        : new Request(change.target(), hidden, before, view.framingCamera());
   }
 
   private String revealUnavailable() {
@@ -376,7 +376,10 @@ final class SelectionReveal implements AutoCloseable {
 
   private View currentView() {
     return new View(
-        view.camera(), view.cutLevel(), scene == null || scene.designShown(), view.sliceSetting());
+        view.framingCamera(),
+        view.cutLevel(),
+        scene == null || scene.designShown(),
+        view.sliceSetting());
   }
 
   private void showDesignLayer(boolean shown) {

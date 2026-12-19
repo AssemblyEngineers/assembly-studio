@@ -21,7 +21,7 @@ public record PreviewPresentation(
 
   public SiteState snapshot(SiteState base, SiteState.Selection selection) {
     // A default camera while terrain is loading does not establish the new framing generation.
-    var now = pane.camera();
+    var now = pane.framingCamera();
     var eye =
         pane.rememberCamera()
             ? new SiteState.Camera(

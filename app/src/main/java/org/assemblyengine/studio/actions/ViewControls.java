@@ -63,7 +63,7 @@ public final class ViewControls {
     // Review compares two drawings and selects nothing, so a click is the 3D view's alone.
     rows.add(new Control("3D", "Click", Effect.SELECT, "Selects the element of a cell"));
     // The same handler runs while walking. Navigation reads its pan and orbit as looks and its
-    // zoom as a step along the view, which `ViewNavigationTest` holds.
+    // zoom as a step along the view, which `WalkNavigationTest` holds.
     rows.add(new Control(WALKING, "Drag", Effect.PAN, "Looks around from the eye"));
     rows.add(
         new Control(

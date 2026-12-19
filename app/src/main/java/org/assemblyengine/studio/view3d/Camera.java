@@ -29,18 +29,12 @@ public record Camera(double x, double y, double z, double yaw, double pitch, dou
   private static final double NEAR = 0.5;
   private static final double FAR = 8000;
 
-  // The nearest near plane, which a camera at the minimum distance gets. A walking camera sits at
-  // that distance, and a corridor one block wide shows its walls from half a block away, so the
-  // usual 0.5 would clip them.
-  private static final double MIN_NEAR = 0.1;
-
-  // The near plane is this fraction of the distance to the target, between MIN_NEAR and NEAR, so
-  // an orbit view keeps the usual planes from ten blocks out and only a close one draws nearer.
-  private static final double NEAR_PER_DISTANCE = 0.05;
-
-  // The far plane over the near one. It reaches FAR at the usual near plane. A closer near plane
-  // pulls the far one in with it, which keeps the depth buffer's precision where it is needed.
-  private static final double FAR_PER_NEAR = FAR / NEAR;
+  // The near plane of a camera at the minimum distance, which is where a walking camera sits. A
+  // corridor one block wide shows its walls from half a block away, so the usual 0.5 would clip
+  // them. Every other camera keeps the planes it always had: depth resolution falls with the
+  // square of the distance over the near plane, so a nearer plane for an ordinary view would only
+  // make it coarser. The far plane stays too, since pulling it in buys no resolution.
+  private static final double WALK_NEAR = 0.1;
 
   /// How far the eye of a walking camera is above the cell it stands on.
   public static final double EYE_HEIGHT = 1.62;
@@ -145,15 +139,15 @@ public record Camera(double x, double y, double z, double yaw, double pitch, dou
         MIN_DISTANCE);
   }
 
-  /// The distance of the near plane. A camera that is close to its target, as a walking one always
-  /// is, draws nearer than a far one.
+  /// The distance of the near plane: nearer for a camera at [#MIN_DISTANCE] from its target, which
+  /// is a walking camera (or an orbit one zoomed fully in), and the usual one for every other.
   double near() {
-    return Math.max(MIN_NEAR, Math.min(NEAR, distance * NEAR_PER_DISTANCE));
+    return distance <= MIN_DISTANCE ? WALK_NEAR : NEAR;
   }
 
   /// The distance of the far plane.
   double far() {
-    return Math.min(FAR, near() * FAR_PER_NEAR);
+    return FAR;
   }
 
   /// Slides the target across the view. Dragging the world with the pointer is a slide the other

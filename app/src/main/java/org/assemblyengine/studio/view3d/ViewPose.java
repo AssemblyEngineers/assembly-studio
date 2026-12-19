@@ -57,6 +57,13 @@ final class ViewPose {
     return style == NavigationStyle.WALK;
   }
 
+  /// The camera that framing, saved state and restore points should read: the orbit camera that
+  /// leaving walk would give back while walking, and the camera itself otherwise. A framing move
+  /// leaves walk first, so one built from the walking pose would fit from the wrong view.
+  Camera framingCamera() {
+    return walking() ? orbitBeforeWalk : camera;
+  }
+
   /// The walking camera's eye, or null while the camera orbits. A reader that streams terrain near
   /// the eye asks this and [#walking] together.
   double[] walkingEye() {

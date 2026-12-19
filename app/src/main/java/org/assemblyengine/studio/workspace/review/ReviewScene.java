@@ -250,7 +250,7 @@ public final class ReviewScene {
       maxZ = Math.max(maxZ, box.z() + box.depth());
     }
     if (!any) return false;
-    var base = pane.camera();
+    var base = pane.framingCamera();
     pane.goToPlace(
         new Camera(
             (minX + maxX) / 2.0,

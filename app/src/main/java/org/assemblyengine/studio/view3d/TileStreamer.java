@@ -344,6 +344,14 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     view(x, z, distance, blockPixels, new TilePlan.Reveal(eye, cutLevel));
   }
 
+  /// The walking eye the streamer was last told of, or empty while the view orbits. Tests read it
+  /// to see that the scene passes the eye on.
+  public Optional<WalkingEye> walkingEye() {
+    synchronized (lock) {
+      return reveal.eye();
+    }
+  }
+
   void view(double x, double z, double distance, double blockPixels, TilePlan.Reveal reveal) {
     boolean changed;
     List<TilePlan.Wanted> next;

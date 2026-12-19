@@ -254,13 +254,18 @@ class CameraTest {
   }
 
   @Test
-  void aWalkingCameraDrawsNearerAndNotAsFarAsAnOrbitOne() {
+  void aWalkingCameraDrawsNearerAndEveryOtherCameraKeepsItsPlanes() {
     var walking = Camera.walking(0, 70, 0, 0, 0);
     var orbit = Camera.initial();
     assertEquals(0.1, walking.near(), EPSILON);
     assertEquals(0.5, orbit.near(), EPSILON);
-    assertTrue(walking.far() < orbit.far());
+    assertEquals(8000, walking.far(), EPSILON);
     assertEquals(8000, orbit.far(), EPSILON);
+    for (double distance : new double[] {2.01, 3, 5, 9.9}) {
+      var close = new Camera(0, 70, 0, 0.4, 0.3, distance);
+      assertEquals(0.5, close.near(), EPSILON, "an orbit view at " + distance);
+      assertEquals(8000, close.far(), EPSILON);
+    }
     // A wall half a block ahead, in a corridor one block wide, is in front of the near plane.
     float[] m = walking.viewProjection(1.6);
     double depth = 0.3;

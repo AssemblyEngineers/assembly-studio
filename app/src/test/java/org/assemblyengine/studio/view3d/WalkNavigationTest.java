@@ -103,28 +103,103 @@ class WalkNavigationTest {
   }
 
   @Test
-  void framingLeavesWalkingFirstAndFramesFromTheOrbitView() throws Exception {
+  void framingFromWalkingGivesTheCameraAnOrbitViewWouldHaveGiven() throws Exception {
+    var orbit = new Camera(0.5, 70, 0.5, 0.7, Math.toRadians(30), 40);
+    var box = new SliceSource.Extent(100, 60, 100, 110, 70, 110);
+    var low = new double[] {100, 60, 100};
+    var high = new double[] {110, 70, 110};
+    var expected = new Camera[4];
     inPane(pane -> {
-      var orbit = new Camera(0.5, 70, 0.5, 0, Math.toRadians(30), 40);
       pane.moveTo(orbit);
-      var box = new SliceSource.Extent(100, 60, 100, 110, 70, 110);
-
+      pane.frameFinding(box);
+      expected[0] = pane.camera();
+      pane.moveTo(orbit);
+      pane.frameReview(low, high);
+      expected[1] = pane.camera();
+      pane.moveTo(orbit);
+      pane.resetCamera();
+      expected[2] = pane.camera();
+      pane.moveTo(orbit);
+      pane.goTo(Coordinates.parse("5, 5"));
+      expected[3] = pane.camera();
+    });
+    inPane(pane -> {
+      pane.moveTo(orbit);
       pane.walkFromHere();
       pane.frameFinding(box);
       assertFalse(pane.isWalking());
+      assertEquals(expected[0], pane.camera(), "a finding");
+
+      pane.moveTo(orbit);
+      pane.walkFromHere();
+      pane.frameReview(low, high);
+      assertFalse(pane.isWalking());
+      assertEquals(expected[1], pane.camera(), "a review frame");
       assertTrue(pane.camera().distance() > Camera.MIN_DISTANCE);
 
       pane.moveTo(orbit);
       pane.walkFromHere();
       pane.resetCamera();
-      assertFalse(pane.isWalking());
+      assertEquals(expected[2], pane.camera(), "Fit to site");
 
       pane.moveTo(orbit);
       pane.walkFromHere();
       pane.goTo(Coordinates.parse("5, 5"));
-      assertFalse(pane.isWalking());
-      assertEquals(5, pane.camera().x(), EPSILON);
+      assertEquals(expected[3], pane.camera(), "go to");
     });
+  }
+
+  @Test
+  void whileWalkingTheFramingCameraIsTheOrbitCameraWalkingWouldRestore() throws Exception {
+    inPane(pane -> {
+      var orbit = new Camera(10.4, 64.2, -3.7, 1, Math.toRadians(30), 20);
+      pane.moveTo(orbit);
+      assertEquals(orbit, pane.framingCamera());
+      pane.walkFromHere();
+      assertEquals(orbit, pane.framingCamera(), "what a saved view or a restore point records");
+      assertFalse(orbit.equals(pane.camera()));
+      pane.orbit(0.5, 0.1);
+      assertEquals(orbit, pane.framingCamera(), "a look does not change it");
+      pane.leaveWalk();
+      assertEquals(orbit, pane.framingCamera());
+    });
+  }
+
+  @Test
+  void theHintAndModeBarAreTouchedWhenTheStyleChangesAndNotOnEveryLook() throws Exception {
+    inPane(pane -> {
+      pane.walkFromHere();
+      var hint = find(pane, "previewCameraHint");
+      var text = ((javax.swing.JTextArea) hint).getText();
+      assertEquals(org.assemblyengine.studio.actions.ViewControls.walkHint(), text);
+      ((javax.swing.JTextArea) hint).setText("marker");
+      for (int i = 0; i < 5; i++) pane.orbit(0.01, 0);
+      assertEquals(
+          "marker", ((javax.swing.JTextArea) hint).getText(), "a look leaves the hint alone");
+      pane.leaveWalk();
+      assertEquals(
+          org.assemblyengine.studio.actions.ViewControls.sceneHint(),
+          ((javax.swing.JTextArea) hint).getText());
+    });
+  }
+
+  @Test
+  void theWalkHintNamesWhatTheMouseDoesWhileWalking() {
+    var hint = org.assemblyengine.studio.actions.ViewControls.walkHint();
+    assertTrue(hint.contains("Drag to look"), hint);
+    assertTrue(hint.contains("Scroll to move"), hint);
+    assertTrue(hint.contains("Escape to stop"), hint);
+    var rows =
+        org.assemblyengine.studio.actions.ViewControls.all().stream()
+            .filter(
+                row -> row.views().equals(org.assemblyengine.studio.actions.ViewControls.WALKING))
+            .toList();
+    assertTrue(
+        rows.stream()
+            .anyMatch(row -> row.control().equals("Drag") && row.result().startsWith("Looks")));
+    assertTrue(
+        rows.stream()
+            .anyMatch(row -> row.control().equals("Scroll") && row.result().startsWith("Moves")));
   }
 
   @Test

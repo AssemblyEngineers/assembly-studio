@@ -357,6 +357,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private org.assemblyengine.studio.serve.Point drawingPointer;
   private boolean drawingActive;
   private final ModeBar header;
+  // Whether the mode bar and the hint now show walking.
+  private boolean walkStyleShown;
   private final JPanel footer = new StudioPanel(new BorderLayout());
   private volatile ReviewComparison comparison;
   private final SlicePane slices;
@@ -1304,7 +1306,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       return;
     }
     if (comparison == null) {
-      comparison = new ReviewComparison(source, pose.camera());
+      comparison = new ReviewComparison(source, pose.framingCamera());
       elementPicker.clearTarget();
       pointer.comparisonChanged(true);
       showReadout();
@@ -1326,7 +1328,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   public void frameReview(double[] low, double[] high) {
     var pair = comparison;
     if (pair != null) pair.frame(low, high);
-    else goToPlace(Camera.framing(low, high, pose.camera().yaw(), pose.camera().pitch()));
+    else
+      goToPlace(
+          Camera.framing(low, high, pose.framingCamera().yaw(), pose.framingCamera().pitch()));
   }
 
   public boolean comparisonDrawn() {
@@ -1475,9 +1479,16 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   // ---- camera, as the actions use it ----
 
-  /// The camera now.
+  /// The camera now, which is the walking camera while walking. A caller that builds a framing move
+  /// or records a view to return to reads [#framingCamera] instead.
   public Camera camera() {
     return pose.camera();
+  }
+
+  /// The orbit camera that leaving walk gives back while walking, and [#camera] otherwise. Framing
+  /// moves and saved or restorable views read this, because they leave walk before they place.
+  public Camera framingCamera() {
+    return pose.framingCamera();
   }
 
   /// The highest block level drawn, or null when nothing is cut.
@@ -2002,12 +2013,18 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void chooseWalk(boolean on) {
     if (on) walkFromHere();
     else leaveWalk();
-    syncNavigationStyle();
+    syncNavigationStyle(true);
   }
 
-  // The mode bar and the hint follow the navigation style, whichever move changed it.
+  // The mode bar and the hint follow the navigation style, whichever move changed it. A camera
+  // move that keeps the style leaves them alone, since this runs for every drag event.
   private void syncNavigationStyle() {
-    if (header == null) return;
+    syncNavigationStyle(false);
+  }
+
+  private void syncNavigationStyle(boolean force) {
+    if (header == null || !force && walkStyleShown == pose.walking()) return;
+    walkStyleShown = pose.walking();
     header.walking(pose.walking());
     hints.walking(pose.walking());
     syncCameraHint();

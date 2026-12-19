@@ -1104,13 +1104,12 @@ public final class LocalScene implements AutoCloseable {
         cutLevel());
   }
 
-  /// The seam for walk navigation (ASS-115). World tiles within reach of the returned eye are built
-  /// with every quad, so a building's lower interiors are drawn. Walk navigation returns the eye's
-  /// x and z in blocks while it is on, and empty while the camera orbits. Nothing walks yet, so
-  /// this is always empty. The camera driving [#driveView] must also call [#driveSoon] when the eye
-  /// moves, as it does for any camera change.
+  /// The walking eye's x and z in blocks while the camera walks, and empty while it orbits. World
+  /// tiles within reach of it are built with every quad, so a building's lower interiors are drawn.
+  /// Walking moves the eye through camera changes, which already call [#driveSoon].
   private Optional<WalkingEye> walkingEye() {
-    return Optional.empty();
+    var eye = pane.walkingEye();
+    return eye == null ? Optional.empty() : Optional.of(new WalkingEye(eye[0], eye[2]));
   }
 
   /// The block level of the active 3D cut, or none. A cut makes the world tiles it opens up full.

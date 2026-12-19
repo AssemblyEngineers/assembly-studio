@@ -75,7 +75,7 @@ final class ViewportGeometry {
 
   /// The projection over the scene below the header, which framing fits into.
   SceneProjection framingProjection() {
-    return new SceneProjection(pose.camera(), width(), height(), sceneBounds());
+    return new SceneProjection(pose.framingCamera(), width(), height(), sceneBounds());
   }
 
   Ray rayAt(int x, int y) {

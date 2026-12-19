@@ -325,7 +325,7 @@ public final class SceneMarks {
   private void lookAt(Finding finding) {
     var cell = finding.cells().cells().getFirst();
     // The cell's middle, from near enough that a single cell is not a speck.
-    var base = pane.camera();
+    var base = pane.framingCamera();
     pane.goToPlace(
         new Camera(
             cell.x() + 0.5,
@@ -416,7 +416,7 @@ public final class SceneMarks {
   private void frame(PlanLayer.Extent extent) {
     double spanX = extent.maxX() - extent.minX() + 1;
     double spanZ = extent.maxZ() - extent.minZ() + 1;
-    var base = pane.camera();
+    var base = pane.framingCamera();
     pane.frameCamera(
         new Camera(
             (extent.minX() + extent.maxX() + 1) / 2.0,
