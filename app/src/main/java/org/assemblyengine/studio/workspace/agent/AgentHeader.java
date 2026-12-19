@@ -268,11 +268,14 @@ final class AgentHeader extends StudioPanel {
     }
   }
 
-  /// What file access means, said before connecting and again in the sample.
+  /// What file access means, said before connecting and again in the sample. Studio judges only the
+  /// requests an agent sends. omp, for one, reads and edits files with no request at all, so this
+  /// must not promise that every read or edit is checked.
   static final String ACCESS =
-      "Once connected, the agent can read and edit files in this site. Studio allows what only"
-          + " reads or checks, and asks you about the rest. Studio takes a checkpoint before each"
-          + " turn.";
+      "Once connected, the agent can read and edit files in this site. When the agent asks"
+          + " permission, Studio allows what only reads or checks, and asks you about the rest."
+          + " Some agents read and edit files without asking. Studio takes a checkpoint before"
+          + " each turn.";
 
   /// What a running turn does to the site. An agent writes its files as it goes, before anything is
   /// reviewed, so this is said before the first connection and kept under "About agent turns" in
