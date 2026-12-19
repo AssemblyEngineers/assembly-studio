@@ -1103,7 +1103,7 @@ class LocalSceneTest {
       int margin = StudioTheme.px("space-8");
       shown.grow(-margin, -margin);
       var camera = pane.camera();
-      var m = camera.viewProjection((double) w / h);
+      var m = camera.viewProjection((double) w / h, false);
       // The snapshot's blocks, at the ground the frame looks at.
       double y = Math.floor(camera.y());
       for (int corner = 0; corner < 4; corner++) {

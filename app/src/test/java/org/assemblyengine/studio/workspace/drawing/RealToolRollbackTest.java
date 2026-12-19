@@ -240,7 +240,7 @@ class RealToolRollbackTest {
   }
 
   private static java.awt.Point pixel(View3dPane pane, double x, double y, double z) {
-    var m = pane.camera().viewProjection((double) pane.getWidth() / pane.getHeight());
+    var m = pane.viewProjection();
     double w = m[3] * x + m[7] * y + m[11] * z + m[15];
     var screenX = (m[0] * x + m[4] * y + m[8] * z + m[12]) / w;
     var screenY = (m[1] * x + m[5] * y + m[9] * z + m[13]) / w;

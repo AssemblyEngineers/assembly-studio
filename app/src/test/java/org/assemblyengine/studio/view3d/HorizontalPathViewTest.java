@@ -113,7 +113,7 @@ class HorizontalPathViewTest {
 
   private static OutlineLayer.Identity pickScene(OutlineLayer layer) {
     int size = 480;
-    var matrix = GROUND.viewProjection(1);
+    var matrix = GROUND.viewProjection(1, false);
     double w = matrix[3] * 7 + matrix[7] * -60 + matrix[11] * 7 + matrix[15];
     double x = (matrix[0] * 7 + matrix[4] * -60 + matrix[8] * 7 + matrix[12]) / w;
     double y = (matrix[1] * 7 + matrix[5] * -60 + matrix[9] * 7 + matrix[13]) / w;
@@ -121,7 +121,7 @@ class HorizontalPathViewTest {
         (1 + x) * size / 2,
         (1 - y) * size / 2,
         GROUND.rayThrough(x, y, 1),
-        GROUND,
+        GROUND.viewProjection(1, false),
         size,
         size,
         new Rectangle(0, 0, size, size),

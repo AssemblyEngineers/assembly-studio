@@ -410,7 +410,7 @@ class TypedHandlesIntegrationTest {
     }
 
     int[] pixel(double x, double y, double z) {
-      var m = pane.camera().viewProjection((double) pane.getWidth() / pane.getHeight());
+      var m = pane.viewProjection();
       double w = m[3] * x + m[7] * y + m[11] * z + m[15];
       return new int[] {
         (int) Math.round(((m[0] * x + m[4] * y + m[8] * z + m[12]) / w + 1) * pane.getWidth() / 2),

@@ -114,7 +114,7 @@ public class View3dPaneTest {
         pane.frameCamera(fitted, -90, true);
         fitted = pane.camera();
         assertEquals(-74.5, fitted.y(), 1e-9);
-        var m = fitted.viewProjection(800.0 / 600);
+        var m = fitted.viewProjection(800.0 / 600, false);
         double depth = m[3] * 5 + m[7] * -90 + m[11] * 5 + m[15];
         double projectedY = (m[1] * 5 + m[5] * -90 + m[9] * 5 + m[13]) / depth;
         assertTrue(depth > 0 && Math.abs(projectedY) < 1);

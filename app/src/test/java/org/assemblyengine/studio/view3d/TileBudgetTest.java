@@ -180,7 +180,7 @@ class TileBudgetTest {
   void aTileBehindTheCameraOrOffToTheSideIsCulledAndOneInFrontIsNot() {
     // Looking north-east, down, at the middle of a tile at 320, 320.
     var camera = new Camera(320, 64, 320, Math.toRadians(180), Math.toRadians(35), 150);
-    var frustum = new Frustum(camera.viewProjection(1.6));
+    var frustum = new Frustum(camera.viewProjection(1.6, false));
 
     assertTrue(frustum.sees(new Bounds(320, 320, 50, 80)), "the target");
     assertTrue(frustum.sees(new Bounds(256, 256, 50, 80)), "near the target");
@@ -195,7 +195,7 @@ class TileBudgetTest {
       for (int pitch : new int[] {-60, 0, 20, 45, 85}) {
         var camera =
             new Camera(330, 64, 340, Math.toRadians(yaw), Math.toRadians(pitch), 60 + yaw / 3.0);
-        var frustum = new Frustum(camera.viewProjection(1.6));
+        var frustum = new Frustum(camera.viewProjection(1.6, false));
         assertTrue(frustum.sees(new Bounds(320, 320, 50, 80)), "yaw " + yaw + " pitch " + pitch);
       }
     }

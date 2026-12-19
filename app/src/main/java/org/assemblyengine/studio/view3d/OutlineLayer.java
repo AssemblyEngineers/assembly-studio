@@ -580,15 +580,14 @@ final class OutlineLayer {
       double x,
       double y,
       Ray ray,
-      Camera camera,
+      float[] matrix,
       int width,
       int height,
       Rectangle clip,
       Predicate<Identity> addressable) {
     if (!hasSceneGeometry() || !clip.contains(x, y)) return null;
     var probe = new WireProbe(x, y, clip);
-    var projection =
-        new SceneProjection(camera.viewProjection((double) width / height), width, height, probe);
+    var projection = new SceneProjection(matrix, width, height, probe);
     return pick(projection, probe, ray, addressable);
   }
 
@@ -716,24 +715,18 @@ final class OutlineLayer {
   }
 
   void paintScene(
-      Graphics2D graphics, Camera camera, int width, int height, java.awt.Rectangle canvas) {
+      Graphics2D graphics, float[] matrix, int width, int height, java.awt.Rectangle canvas) {
     if (!hasSceneGeometry() || width < 1 || height < 1) return;
-    paint(
-        graphics,
-        new SceneProjection(
-            graphics, camera.viewProjection((double) width / height), width, height),
-        canvas);
+    paint(graphics, new SceneProjection(graphics, matrix, width, height), canvas);
   }
 
   /// Marks the accepted design cell under the pointer without changing the selected element.
   void paintHoverCell(
-      Graphics2D graphics, DesignLayer.Picked cell, Camera camera, int width, int height) {
+      Graphics2D graphics, DesignLayer.Picked cell, float[] matrix, int width, int height) {
     if (cell == null || width < 1 || height < 1) return;
     graphics.setColor(StudioTheme.color("cad-hover"));
     graphics.setStroke(new BasicStroke(StudioTheme.px("stroke-selection")));
-    var projection =
-        new SceneProjection(
-            graphics, camera.viewProjection((double) width / height), width, height);
+    var projection = new SceneProjection(graphics, matrix, width, height);
     var point = new Point(cell.x(), cell.y(), cell.z());
     projection.box(new Span(point, point));
   }
@@ -748,10 +741,9 @@ final class OutlineLayer {
     paint(g, new SliceProjection(g, affine, plane, at), canvas);
   }
 
-  void paintStop(Graphics2D g, Span stop, Camera camera, int width, int height) {
+  void paintStop(Graphics2D g, Span stop, float[] matrix, int width, int height) {
     if (width < 1 || height < 1) return;
-    var projection =
-        new SceneProjection(g, camera.viewProjection((double) width / height), width, height);
+    var projection = new SceneProjection(g, matrix, width, height);
     drawStop(g, stop, projection);
   }
 
@@ -769,8 +761,10 @@ final class OutlineLayer {
       int width,
       int height,
       java.awt.Rectangle clip) {
+    // A review comparison never walks, so its planes are the orbit ones.
     var projection =
-        new SceneProjection(g, camera.viewProjection((double) width / height), width, height);
+        new SceneProjection(
+            g, camera.viewProjection((double) width / height, false), width, height);
     var edges = new Trace();
     for (var span : spans) {
       projection.trace = span.equals(selected) && edges.isEmpty() ? edges : null;

@@ -125,10 +125,11 @@ final class ExtensionOverlayLayer {
 
   private final Entry studioKey = new Entry("studio.cells", null);
 
-  void paint(Graphics2D graphics, Camera camera, int width, int height, Rectangle scene) {
+  void paint(
+      Graphics2D graphics, Camera camera, boolean walking, int width, int height, Rectangle scene) {
     requireEdt();
     if (width <= 0 || height <= 0) return;
-    painter.prepare(camera, width, height);
+    painter.prepare(camera, walking, width, height);
     paintEntries(graphics, scene, null);
   }
 
@@ -731,6 +732,7 @@ final class ExtensionOverlayLayer {
       {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 5, 7, 3}
     };
     private Camera camera;
+    private boolean walking;
     private float[] matrix;
     private int width;
     private int height;
@@ -740,12 +742,13 @@ final class ExtensionOverlayLayer {
     private double[] a = new double[128];
     private double[] b = new double[128];
 
-    void prepare(Camera next, int nextWidth, int nextHeight) {
-      if (camera != next || width != nextWidth || height != nextHeight) {
+    void prepare(Camera next, boolean nextWalking, int nextWidth, int nextHeight) {
+      if (camera != next || walking != nextWalking || width != nextWidth || height != nextHeight) {
         camera = next;
+        walking = nextWalking;
         width = nextWidth;
         height = nextHeight;
-        matrix = next.viewProjection((double) width / height);
+        matrix = next.viewProjection((double) width / height, walking);
       }
     }
 

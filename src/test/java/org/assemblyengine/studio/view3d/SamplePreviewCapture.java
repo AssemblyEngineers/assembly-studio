@@ -169,7 +169,7 @@ public final class SamplePreviewCapture {
 
   private static void pickRoofInFrame(View3dPane view) {
     int width = view.getWidth(), height = view.getHeight();
-    var matrix = view.camera().viewProjection((double) width / height);
+    var matrix = view.viewProjection();
     double x = RIDGE_CELL.x() + 0.5, y = RIDGE_CELL.y() + 1, z = RIDGE_CELL.z() + 0.5;
     double depth = matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15];
     double px = (matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12]) / depth;

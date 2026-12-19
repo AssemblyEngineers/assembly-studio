@@ -1326,7 +1326,7 @@ class HostShapeDrawingTest {
 
   private static double[] scenePixel(View3dPane preview, int x, int y, int z) {
     int width = preview.getWidth(), height = preview.getHeight();
-    var matrix = preview.camera().viewProjection((double) width / height);
+    var matrix = preview.camera().viewProjection((double) width / height, preview.isWalking());
     double w = matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15];
     return new double[] {
       ((matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12]) / w + 1) * width / 2,

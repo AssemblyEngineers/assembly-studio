@@ -277,14 +277,6 @@ public record Camera(double x, double y, double z, double yaw, double pitch, dou
     return new Ray(eye(), forwardVector());
   }
 
-  /// The matrix of an orbit view, for projecting points to pixels. The near plane moves only the
-  /// depth of a point, never where it lands on screen, so overlays that place marks use this. A
-  /// reader that clips or draws by the planes (the renderer, a frustum test) takes
-  /// [#viewProjection(double, boolean)] with the pose's own answer.
-  public float[] viewProjection(double aspect) {
-    return viewProjection(aspect, false);
-  }
-
   /// The projection times the view, as a column-major matrix for a viewport of this aspect ratio.
   /// Every reader of the planes (the draw, the frustum, picking) takes the same `walking` from the
   /// pose, so they agree on what the near plane cuts.

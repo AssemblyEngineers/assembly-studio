@@ -59,7 +59,7 @@ class OutlineFramingTest {
   /// Where the blocks of `box` land on a pane of this size, as left, right, top and bottom pixels,
   /// or null when any corner is behind the camera.
   static double[] projected(Camera camera, int width, int height, SliceSource.Extent box) {
-    var m = camera.viewProjection((double) width / height);
+    var m = camera.viewProjection((double) width / height, false);
     double left = Double.MAX_VALUE, right = -Double.MAX_VALUE;
     double top = Double.MAX_VALUE, bottom = -Double.MAX_VALUE;
     for (int corner = 0; corner < 8; corner++) {

@@ -113,6 +113,43 @@ class WalkNavigationTest {
     });
   }
 
+  /// Handles, tools, annotations, outlines and picks all project through the pane's own matrix. A
+  /// surface 0.3 blocks ahead of a walker must be inside it, as the draw has it, or its marks
+  /// vanish and cannot be clicked while the blocks are still drawn.
+  @Test
+  void everyOverlayProjectsAPointCloseAheadOfAWalkerInsideTheClipVolume() throws Exception {
+    inPane(pane -> {
+      pane.moveTo(new Camera(0.5, 70, 0.5, 0.3, -0.2, 30));
+      pane.walkFromHere();
+      assertTrue(pane.isWalking());
+      for (double ahead : new double[] {0.2, 0.3, 0.45}) {
+        assertTrue(clips(pane.viewProjection(), pane.camera(), ahead), "pane matrix at " + ahead);
+        assertTrue(
+            clips(
+                pane.params().camera().viewProjection(800.0 / 600, pane.params().walking()),
+                pane.camera(),
+                ahead),
+            "draw matrix at " + ahead);
+      }
+      pane.leaveWalk();
+      assertFalse(clips(pane.viewProjection(), pane.camera(), 0.3), "an orbit view keeps 0.5");
+    });
+  }
+
+  // Whether the point `ahead` blocks in front of the camera's eye is inside the clip volume.
+  private static boolean clips(float[] m, Camera camera, double ahead) {
+    double[] eye = camera.eye();
+    double[] f = camera.forwardVector();
+    double[] clip = new double[4];
+    for (int row = 0; row < 4; row++)
+      clip[row] =
+          m[row] * (eye[0] + ahead * f[0])
+              + m[4 + row] * (eye[1] + ahead * f[1])
+              + m[8 + row] * (eye[2] + ahead * f[2])
+              + m[12 + row];
+    return clip[3] > 0 && clip[2] / clip[3] > -1;
+  }
+
   @Test
   void flyingAndScrollingMoveTheEyeAlongTheView() throws Exception {
     inPane(pane -> {

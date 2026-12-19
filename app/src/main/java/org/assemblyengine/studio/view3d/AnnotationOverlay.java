@@ -59,7 +59,7 @@ final class AnnotationOverlay {
 
   void paintScene(
       Graphics2D graphics,
-      Camera camera,
+      float[] matrix,
       int width,
       int height,
       List<Annotation> notes,
@@ -71,7 +71,6 @@ final class AnnotationOverlay {
     var g = (Graphics2D) graphics.create();
     try {
       g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-      var matrix = camera.viewProjection((double) width / Math.max(1, height));
       Projection projection = (x, y, z) -> project(matrix, width, height, x, y, z);
       if (visible) paintSavedScene(g, projection, notes, selectedId, hoveredId);
       if (draft != null) paintDraft(g, projection, draft, false, 0);
@@ -345,9 +344,8 @@ final class AnnotationOverlay {
   /// Returns the closest annotation hit in 3D screen coordinates, or null when none is under the
   /// pointer.
   Annotation hitScene(
-      int px, int py, Camera camera, int width, int height, List<Annotation> notes) {
+      int px, int py, float[] matrix, int width, int height, List<Annotation> notes) {
     if (notes.isEmpty() || width < 1 || height < 1) return null;
-    var matrix = camera.viewProjection((double) width / Math.max(1, height));
     Projection projection = (x, y, z) -> project(matrix, width, height, x, y, z);
     Annotation best = null;
     double bestDistance = Double.POSITIVE_INFINITY;
@@ -428,9 +426,8 @@ final class AnnotationOverlay {
 
   /// Projects a point or box annotation into 3D pane screen bounds for floating popovers.
   Rectangle anchorBoundsInScene(
-      Camera camera, int width, int height, Annotation.Position at, Annotation.Box box) {
+      float[] matrix, int width, int height, Annotation.Position at, Annotation.Box box) {
     if (width < 1 || height < 1) return null;
-    var matrix = camera.viewProjection((double) width / Math.max(1, height));
     if (box != null) {
       Projection projection = (x, y, z) -> project(matrix, width, height, x, y, z);
       var corners =

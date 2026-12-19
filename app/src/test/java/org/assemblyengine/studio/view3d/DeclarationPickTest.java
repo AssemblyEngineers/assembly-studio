@@ -123,7 +123,7 @@ class DeclarationPickTest {
   private record Pixel(double x, double y) {}
 
   private static Pixel project(Camera camera, double x, double y, double z) {
-    var matrix = camera.viewProjection((double) WIDTH / HEIGHT);
+    var matrix = camera.viewProjection((double) WIDTH / HEIGHT, false);
     double w = matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15];
     double cx = matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12];
     double cy = matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13];
@@ -136,6 +136,14 @@ class DeclarationPickTest {
     var ray =
         CAMERA.rayThrough(
             2 * pixel.x() / WIDTH - 1, 1 - 2 * pixel.y() / HEIGHT, (double) WIDTH / HEIGHT);
-    return layer.pickScene(pixel.x(), pixel.y(), ray, CAMERA, WIDTH, HEIGHT, clip, addressable);
+    return layer.pickScene(
+        pixel.x(),
+        pixel.y(),
+        ray,
+        CAMERA.viewProjection((double) WIDTH / HEIGHT, false),
+        WIDTH,
+        HEIGHT,
+        clip,
+        addressable);
   }
 }

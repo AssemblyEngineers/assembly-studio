@@ -1536,11 +1536,7 @@ public final class ToolLayer {
   }
 
   private double[] screen(double x, double y, double z) {
-    return screen(
-        pane.camera().viewProjection((double) pane.getWidth() / Math.max(1, pane.getHeight())),
-        x,
-        y,
-        z);
+    return screen(pane.viewProjection(), x, y, z);
   }
 
   private double[] screen(float[] m, double x, double y, double z) {
@@ -1558,8 +1554,7 @@ public final class ToolLayer {
     if (!active() || pane.mode() != ViewMode.SCENE) return;
     var g = (Graphics2D) graphics.create();
     g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-    var matrix =
-        pane.camera().viewProjection((double) pane.getWidth() / Math.max(1, pane.getHeight()));
+    var matrix = pane.viewProjection();
     paintOverlay(g, matrix);
     paintDrawing(g, (x, y, z) -> screen(matrix, x, y, z));
     paintToolHandles(g, matrix);

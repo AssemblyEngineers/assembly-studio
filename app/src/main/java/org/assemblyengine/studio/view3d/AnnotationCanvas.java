@@ -221,11 +221,11 @@ public final class AnnotationCanvas implements AutoCloseable {
     if (popover.isVisible()) repositionOverlays();
   }
 
-  void paintScene(Graphics2D g, Camera camera, int width, int height) {
+  void paintScene(Graphics2D g, float[] matrix, int width, int height) {
     if (host == null) return;
     overlay.paintScene(
         g,
-        camera,
+        matrix,
         width,
         height,
         host.notes(),
@@ -272,7 +272,8 @@ public final class AnnotationCanvas implements AutoCloseable {
     if (phase == Phase.COMPOSING) return true;
     if (host.visible()) {
       var hit =
-          overlay.hitScene(x, y, pane.camera(), pane.getWidth(), pane.getHeight(), host.notes());
+          overlay.hitScene(
+              x, y, pane.viewProjection(), pane.getWidth(), pane.getHeight(), host.notes());
       if (hit != null) {
         host.select(hit.id());
         inspect(hit);
@@ -500,8 +501,7 @@ public final class AnnotationCanvas implements AutoCloseable {
   }
 
   private double scenePixelsPerBlock(int x, int y, int z) {
-    var matrix =
-        pane.camera().viewProjection((double) pane.getWidth() / Math.max(1, pane.getHeight()));
+    var matrix = pane.viewProjection();
     var low = project(matrix, x + 0.5, y, z + 0.5);
     var high = project(matrix, x + 0.5, y + 1.0, z + 0.5);
     if (low != null && high != null) {
@@ -645,7 +645,8 @@ public final class AnnotationCanvas implements AutoCloseable {
     }
     if (at == null && box == null) return null;
     if (pane.mode() == ViewMode.SCENE) {
-      return overlay.anchorBoundsInScene(pane.camera(), pane.getWidth(), pane.getHeight(), at, box);
+      return overlay.anchorBoundsInScene(
+          pane.viewProjection(), pane.getWidth(), pane.getHeight(), at, box);
     }
     if (pane.mode() == ViewMode.PLAN || pane.mode() == ViewMode.ELEVATION) {
       var rect = overlay.anchorBoundsInSlice(pane.sliceView(), at, box);
@@ -723,7 +724,8 @@ public final class AnnotationCanvas implements AutoCloseable {
       return;
     }
     var hit =
-        overlay.hitScene(x, y, pane.camera(), pane.getWidth(), pane.getHeight(), host.notes());
+        overlay.hitScene(
+            x, y, pane.viewProjection(), pane.getWidth(), pane.getHeight(), host.notes());
     setHovered(hit == null ? null : hit.id());
   }
 

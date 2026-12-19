@@ -355,8 +355,7 @@ class LiveCameraTest {
       var mode = pane.mode();
       var pixels = new ArrayList<double[]>();
       if (mode == ViewMode.SCENE) {
-        var matrix =
-            pane.camera().viewProjection((double) pane.getWidth() / Math.max(1, pane.getHeight()));
+        var matrix = pane.viewProjection();
         for (var mark : MARKS) {
           double w = matrix[3] * mark[0] + matrix[7] * mark[1] + matrix[11] * mark[2] + matrix[15];
           pixels.add(
@@ -1518,7 +1517,7 @@ class LiveCameraTest {
     SwingUtilities.invokeAndWait(() -> {
       var pane = view.view3dPane();
       int w = pane.getWidth(), h = pane.getHeight();
-      var m = pane.camera().viewProjection((double) w / h);
+      var m = pane.camera().viewProjection((double) w / h, pane.isWalking());
       double left = w, right = 0, top = h, bottom = 0;
       for (int corner = 0; corner < 8; corner++) {
         int x = (corner & 1) == 0 ? minX : maxX + 1;
@@ -2002,7 +2001,7 @@ class LiveCameraTest {
       var pane = view.view3dPane();
       int w = pane.getWidth(), h = pane.getHeight();
       var shown = camera == null ? pane.camera() : camera;
-      var m = shown.viewProjection((double) w / h);
+      var m = shown.viewProjection((double) w / h, false);
       double left = w, right = 0, top = h, bottom = 0;
       for (int corner = 0; corner < 8; corner++) {
         int x = (corner & 1) == 0 ? 4 : 11;
@@ -2286,7 +2285,7 @@ class LiveCameraTest {
       var shown = pane.editBounds();
       int margin = StudioTheme.px("space-8");
       shown.grow(-margin, -margin);
-      var m = pane.camera().viewProjection((double) w / h);
+      var m = pane.camera().viewProjection((double) w / h, pane.isWalking());
       for (var box : boxes) {
         for (int corner = 0; corner < 8; corner++) {
           boolean upper = (corner & 2) != 0;
@@ -2336,7 +2335,7 @@ class LiveCameraTest {
     SwingUtilities.invokeAndWait(() -> {
       var pane = view.view3dPane();
       int w = pane.getWidth(), h = pane.getHeight();
-      var m = pane.camera().viewProjection((double) w / h);
+      var m = pane.camera().viewProjection((double) w / h, pane.isWalking());
       double left = w, right = 0;
       for (var box : new int[][] {{4, -64, 4, 11, -55, 11}, {12, -64, 5, 16, -53, 10}})
         for (int corner = 0; corner < 8; corner++) {

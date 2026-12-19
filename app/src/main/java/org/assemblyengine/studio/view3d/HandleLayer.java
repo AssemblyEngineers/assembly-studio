@@ -1284,11 +1284,7 @@ public final class HandleLayer {
   }
 
   private double[] project(double x, double y, double z) {
-    return project(
-        pane.camera().viewProjection((double) pane.getWidth() / Math.max(1, pane.getHeight())),
-        x,
-        y,
-        z);
+    return project(pane.viewProjection(), x, y, z);
   }
 
   private double[] project(float[] matrix, double x, double y, double z) {
@@ -1322,9 +1318,7 @@ public final class HandleLayer {
   }
 
   private float[] projectionMatrix() {
-    return slice()
-        ? null
-        : pane.camera().viewProjection((double) pane.getWidth() / Math.max(1, pane.getHeight()));
+    return slice() ? null : pane.viewProjection();
   }
 
   private List<Rectangle> gripBounds(float[] matrix) {

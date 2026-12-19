@@ -930,9 +930,16 @@ final class GlScene {
           List.of(marks),
           List.of(marks),
           true)) break;
-    draw(camera.viewProjection(1.6), camera.eye(), null, white, SeeThrough.OFF, 2f / 800, 2f / 500);
     draw(
-        camera.viewProjection(1.6),
+        camera.viewProjection(1.6, false),
+        camera.eye(),
+        null,
+        white,
+        SeeThrough.OFF,
+        2f / 800,
+        2f / 500);
+    draw(
+        camera.viewProjection(1.6, false),
         camera.eye(),
         null,
         white,

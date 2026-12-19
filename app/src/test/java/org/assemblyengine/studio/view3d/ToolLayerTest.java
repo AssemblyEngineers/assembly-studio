@@ -443,7 +443,7 @@ class ToolLayerTest {
     var graphics = image.createGraphics();
     graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
     graphics.setStroke(new BasicStroke(StudioTheme.px("stroke-selection")));
-    var matrix = pane.camera().viewProjection((double) pane.getWidth() / pane.getHeight());
+    var matrix = pane.viewProjection();
     for (var value : fixture.overlay()) {
       var mark = Json.object(value);
       graphics.setColor(

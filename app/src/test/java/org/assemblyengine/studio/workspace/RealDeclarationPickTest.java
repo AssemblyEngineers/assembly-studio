@@ -645,7 +645,7 @@ class RealDeclarationPickTest {
 
   private static Point project(View3dPane pane, double x, double y, double z) {
     int width = pane.getWidth(), height = pane.getHeight();
-    var matrix = pane.camera().viewProjection((double) width / height);
+    var matrix = pane.camera().viewProjection((double) width / height, pane.isWalking());
     double w = matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15];
     double clipX = matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12];
     double clipY = matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13];

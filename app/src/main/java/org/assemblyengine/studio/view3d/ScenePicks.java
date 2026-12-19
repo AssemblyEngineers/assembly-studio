@@ -206,7 +206,14 @@ final class ScenePicks {
     var lines = declarationLines();
     var identity =
         outlines.pickScene(
-            x, y, ray, viewport.camera(), width, height, viewport.editBounds(), lines::containsKey);
+            x,
+            y,
+            ray,
+            viewport.viewProjection(),
+            width,
+            height,
+            viewport.editBounds(),
+            lines::containsKey);
     // The existing scene picker owns real cells, including their ordering and conflict readout.
     return identity != null
         && pickDrawnElement(ray, context).isEmpty()

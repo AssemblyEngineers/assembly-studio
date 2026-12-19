@@ -1519,6 +1519,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return pose.camera();
   }
 
+  /// The view and projection of the pane as drawn now, with the near plane the pose gives it. The
+  /// overlays and picks that project through the pane take it here, so a walker's close surfaces
+  /// are in front of their clip volume as in the draw.
+  public float[] viewProjection() {
+    return pose.camera()
+        .viewProjection((double) getWidth() / Math.max(1, getHeight()), pose.walking());
+  }
+
   /// The orbit camera that leaving walk gives back while walking, and [#camera] otherwise. Framing
   /// moves and saved or restorable views read this, because they leave walk before they place.
   public Camera framingCamera() {
@@ -3226,12 +3234,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         clip.subtract(new Area(hint));
         g.setClip(clip);
       }
-      extensionOverlays.paint(g, pose.camera(), getWidth(), getHeight(), scene);
+      extensionOverlays.paint(g, pose.camera(), pose.walking(), getWidth(), getHeight(), scene);
       if (!rendering.failed() && outlines.hasSceneGeometry())
-        outlines.paintScene(g, pose.camera(), getWidth(), getHeight(), scene);
+        outlines.paintScene(g, viewProjection(), getWidth(), getHeight(), scene);
       if (hasToolSession()) toolLayer.paint(g);
       else if (handles != null) handles.paint(g);
-      annotationCanvas.paintScene(g, pose.camera(), getWidth(), getHeight());
+      annotationCanvas.paintScene(g, viewProjection(), getWidth(), getHeight());
       paintSceneMarkers(g);
     } finally {
       g.dispose();
@@ -3239,11 +3247,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void paintSceneMarkers(Graphics2D g) {
-    if (shownStop != null) outlines.paintStop(g, shownStop, pose.camera(), getWidth(), getHeight());
+    if (shownStop != null)
+      outlines.paintStop(g, shownStop, viewProjection(), getWidth(), getHeight());
     var target = elementPicker.target();
     if (target != null && target.cell() != null) {
       clipAwayFrom(g, pickBanner.bar());
-      outlines.paintHoverCell(g, target.cell(), pose.camera(), getWidth(), getHeight());
+      outlines.paintHoverCell(g, target.cell(), viewProjection(), getWidth(), getHeight());
     }
   }
 

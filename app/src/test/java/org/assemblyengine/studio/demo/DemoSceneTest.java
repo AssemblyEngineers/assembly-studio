@@ -299,7 +299,7 @@ class DemoSceneTest {
   }
 
   private static double[] project(Camera camera, double aspect, double[] p) {
-    float[] m = camera.viewProjection(aspect);
+    float[] m = camera.viewProjection(aspect, false);
     double x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12];
     double y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13];
     double z = m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14];

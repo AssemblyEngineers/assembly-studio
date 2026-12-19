@@ -26,7 +26,7 @@ class CameraTest {
     // A camera that looks level at its target from 250 blocks, in a pane 800 pixels high. The
     // target and the point a block above it are drawn this many pixels apart.
     var camera = new Camera(10, 70, -4, Math.toRadians(40), 0, 250);
-    float[] m = camera.viewProjection(1.6);
+    float[] m = camera.viewProjection(1.6, false);
     double[] at = new double[2];
     for (int point = 0; point < 2; point++) {
       double[] world = {camera.x(), camera.y() + point, camera.z(), 1};
@@ -174,7 +174,7 @@ class CameraTest {
   @Test
   void theTargetProjectsToTheCenterOfTheScreen() {
     var camera = Camera.initial().orbit(0.7, 0.2);
-    var m = camera.viewProjection(1.5);
+    var m = camera.viewProjection(1.5, false);
     double x = m[0] * camera.x() + m[4] * camera.y() + m[8] * camera.z() + m[12];
     double y = m[1] * camera.x() + m[5] * camera.y() + m[9] * camera.z() + m[13];
     double w = m[3] * camera.x() + m[7] * camera.y() + m[11] * camera.z() + m[15];
@@ -187,7 +187,7 @@ class CameraTest {
   void aPointToTheRightOfTheViewLandsOnTheRightOfTheScreen() {
     var camera = Camera.initial();
     var right = camera.rightVector();
-    var m = camera.viewProjection(1);
+    var m = camera.viewProjection(1, false);
     double px = camera.x() + right[0] * 3;
     double py = camera.y();
     double pz = camera.z() + right[2] * 3;
@@ -203,7 +203,7 @@ class CameraTest {
       double width = aspect * 0.85;
       double height = 0.8;
       var camera = Camera.initial().frame(box, width, height);
-      var m = camera.viewProjection(aspect);
+      var m = camera.viewProjection(aspect, false);
       double fill = 0;
       for (int corner = 0; corner < 8; corner++) {
         double x = (corner & 1) == 0 ? box.minX() : box.maxX() + 1.0;
@@ -275,10 +275,6 @@ class CameraTest {
     for (double distance : new double[] {Camera.MIN_DISTANCE, 2.01, 3, 5, 9.9}) {
       var close = new Camera(0, 70, 0, 0.4, 0.3, distance);
       assertFalse(insideClipVolume(close, false), "an orbit view at " + distance);
-      assertEquals(
-          java.util.Arrays.toString(close.viewProjection(1.6, false)),
-          java.util.Arrays.toString(close.viewProjection(1.6)),
-          "the orbit matrix is the default");
     }
     var atMinimum = new Camera(0, 70, 0, 0.4, 0.3, Camera.MIN_DISTANCE);
     assertTrue(insideClipVolume(atMinimum, true), "the same camera walking gets the near plane");

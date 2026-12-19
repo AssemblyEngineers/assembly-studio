@@ -36,6 +36,11 @@ final class ViewportGeometry {
     return pose.camera();
   }
 
+  /// The view and projection as drawn now, with the near plane the pose gives it.
+  float[] viewProjection() {
+    return pose.camera().viewProjection((double) width() / Math.max(1, height()), pose.walking());
+  }
+
   int width() {
     return surface.getWidth();
   }
