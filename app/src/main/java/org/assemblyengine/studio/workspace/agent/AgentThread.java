@@ -374,6 +374,15 @@ final class AgentThread extends StudioPanel {
     addRow(context);
   }
 
+  /// A mark that Studio sent `label`'s text with the message above, so the builder can see what the
+  /// agent was told besides their words.
+  void sent(String label) {
+    var context = Ui.small(label, "text-secondary");
+    context.setName("agentSentInstructions");
+    context.setIcon(Icons.get("info"));
+    addRow(context);
+  }
+
   /// The row of `tool`, with what this message says of the call merged into it. A turn's calls past
   /// [AgentLimits#TURN_CALLS] get no row and are counted in one: this then answers null.
   CallRow call(ToolCall tool) {

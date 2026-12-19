@@ -8,12 +8,19 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.json.Json;
 
 /// Replays a scrubbed, reduced agent transcript through real process pipes, never running tools.
 public final class FakeAgent {
+  /// The site instructions the next prompt must open with, from an `instructions` entry. A
+  /// session's first prompt carries them ahead of what the test expects, so the expected prompts
+  /// stay as they read without them.
+  private static String instructions;
+
   private FakeAgent() {}
 
   public static void main(String[] arguments) throws Exception {
@@ -46,6 +53,8 @@ public final class FakeAgent {
       writeFiles(files);
     } else if (entry.get("checkpoint") instanceof Map<?, ?> expected) {
       expectCheckpoint(expected);
+    } else if (entry.get("instructions") instanceof String text) {
+      instructions = text;
     } else if (entry.get("expectPrompt") instanceof Map<?, ?> expected) {
       expectReviewPrompt(expected, input);
     } else if (entry.get("stdout") instanceof String fragment) {
@@ -121,7 +130,7 @@ public final class FakeAgent {
       throws IOException {
     var line = input.readLine();
     if (line == null) throw new AssertionError("No review prompt arrived");
-    var request = Json.object(Json.parse(line));
+    var request = withoutInstructions(Json.object(Json.parse(line)));
     if (!"session/prompt".equals(request.get("method"))
         || !expected.get("id").equals(request.get("id")))
       throw new AssertionError("Expected a review prompt but received " + line);
@@ -139,9 +148,27 @@ public final class FakeAgent {
   private static boolean expectMessage(Object expected, BufferedReader input) throws IOException {
     var received = input.readLine();
     if (received == null) return false;
-    if (!Json.parse(received).equals(expected))
+    var message = Json.parse(received);
+    if (message instanceof Map<?, ?> request) message = withoutInstructions(Json.object(request));
+    if (!message.equals(expected))
       throw new AssertionError("Expected " + Json.encode(expected) + " but received " + received);
     return true;
+  }
+
+  /// `request` with the owed site instructions taken from the front of its prompt, after checking
+  /// they are there word for word. Any other message is returned as it is.
+  private static Map<String, Object> withoutInstructions(Map<String, Object> request) {
+    if (instructions == null || !"session/prompt".equals(request.get("method"))) return request;
+    var params = new LinkedHashMap<>(Json.object(request.get("params")));
+    var blocks = new ArrayList<>((List<?>) params.get("prompt"));
+    if (blocks.isEmpty() || !instructions.equals(Json.object(blocks.getFirst()).get("text")))
+      throw new AssertionError("First prompt did not open with the site instructions: " + request);
+    instructions = null;
+    blocks.removeFirst();
+    params.put("prompt", blocks);
+    var stripped = new LinkedHashMap<>(request);
+    stripped.put("params", params);
+    return stripped;
   }
 
   private static void holdPrompts(BufferedReader input, boolean crash) throws IOException {

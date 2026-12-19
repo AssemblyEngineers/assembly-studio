@@ -957,7 +957,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       // Insert the divider before publishing the session so its first message appears below it.
       if (thread.divide(NEW_CONVERSATION)) append("\n" + NEW_CONVERSATION + "\n");
       var sessionPolicy = policy.join();
-      turns.connect(epoch, opened, created, sessionPolicy.secrets());
+      turns.connect(
+          epoch, opened, created, sessionPolicy.secrets(), sessionPolicy.instructionsBlock());
       sessionEngine = sessionPolicy.engine();
       engineNoted = false;
       if (sessionPolicy.engineShut()) {
@@ -1138,6 +1139,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     var outgoing = sent.outgoing();
     turnActivity = "Waiting for the agent";
     user(outgoing.text());
+    if (sent.instructed()) thread.sent(AgentPolicy.INSTRUCTIONS_HEADING);
     for (var attachment : outgoing.attachments())
       attachment(
           AgentDraft.label(attachment.annotation()) + " · " + attachment.annotation().note());

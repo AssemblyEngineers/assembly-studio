@@ -61,8 +61,15 @@ public final class ScriptedAgent {
     entries.add(reply(2, Map.of("sessionId", "s")));
     entries.add(expect(3, "session/set_mode", Map.of("sessionId", "s", "modeId", "default")));
     entries.add(reply(3, Map.of()));
+    entries.add(instructions(policy));
     entries.addAll(turns);
     Files.write(script, entries.stream().map(Json::encode).toList());
+  }
+
+  /// The site instructions the session's first prompt opens with, checked by [FakeAgent] before the
+  /// prompt is compared with what a test expects.
+  public static Map<String, Object> instructions(AgentPolicy policy) {
+    return Map.of("instructions", policy.instructionsBlock());
   }
 
   public static Map<String, Object> expect(int id, String method, Map<String, Object> params) {

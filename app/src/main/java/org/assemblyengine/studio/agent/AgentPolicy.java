@@ -373,6 +373,16 @@ public final class AgentPolicy {
     return sandbox;
   }
 
+  /// The heading of [#instructionsBlock()], which the thread also uses to mark that it was sent.
+  public static final String INSTRUCTIONS_HEADING = "Site instructions from Assembly Studio";
+
+  /// [#instructions()] as the first text block of a session's first prompt. Only the Claude adapter
+  /// reads the system prompt in [#meta()]; other agents ignore `_meta`, so every agent is told the
+  /// same thing this way too, and the Claude adapter reads it twice.
+  public String instructionsBlock() {
+    return INSTRUCTIONS_HEADING + "\n" + instructions();
+  }
+
   /// What the agent is told about this site, added to its system prompt. It is the one place the
   /// agent learns which engine to run and what not to run.
   public String instructions() {
