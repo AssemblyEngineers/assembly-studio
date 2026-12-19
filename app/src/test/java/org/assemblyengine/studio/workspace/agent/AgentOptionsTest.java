@@ -277,4 +277,20 @@ class AgentOptionsTest {
     StudioPreferences.flushPendingWrites().get(5, TimeUnit.SECONDS);
     assertEquals(List.of(), preferences.agentChoices("omp", "mode"));
   }
+
+  /// The reply and the update reach the event thread by different paths. Both are taken in one
+  /// event here, so the reply is surely handled after the update that came later than its request.
+  @Test
+  void aReplyAskedBeforeAnUpdateDoesNotPutItsListOverTheUpdates() throws Exception {
+    open(
+        Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
+        List.of(set(4, "thinking", "high"), reply(4, all("high", "default"))));
+    SwingUtilities.invokeAndWait(() -> {
+      options.choose("thinking", "high");
+      options.replace(AgentProtocol.configOptions(all("off", "plan").get("configOptions")));
+    });
+    // The choice is still settled, which remembers it, so waiting for that waits for the reply.
+    await(() -> !preferences.agentChoices("omp", "thinking").isEmpty());
+    assertEquals("mode=plan thinking=off", shown(), "the update is the newer word");
+  }
 }
