@@ -35,15 +35,30 @@ class GlSceneCutTest {
     {0, 0, -1, 0, 1, 0, 1, 0, 0}
   };
 
-  private static List<CutRegion> regions() {
+  /// Where the cell under test sits and how big a block is on screen, in clip units. Large
+  /// coordinates are where a float world position stops resolving a pixel: at 20000 a float step is
+  /// 1/512 of a block, so a walking pixel (1/1024 block, scale 32) is finer than it, and at 600000
+  /// the step is 1/16 of a block, finer than an orbit pixel (scale 0.25 is 1/8 block).
+  private record Placement(int x, int z, double scale) {}
+
+  private static final List<Placement> PLACEMENTS =
+      List.of(
+          new Placement(0, 0, 1.5),
+          new Placement(20000, 20000, 1.5),
+          new Placement(20000, 20000, 32),
+          new Placement(-20000, -20000, 32),
+          new Placement(600000, 600000, 0.25),
+          new Placement(600000, 600000, 1.5));
+
+  private static List<CutRegion> regions(int x, int z) {
     return List.of(
         CutRegion.above(-1),
         CutRegion.above(0),
-        CutRegion.over(0, 0, 0, 0, 0),
-        CutRegion.over(1, 3, 0, 1, 3),
-        CutRegion.section(CutRegion.Face.MIN_Z, 0),
-        CutRegion.section(CutRegion.Face.MAX_X, 0),
-        CutRegion.section(CutRegion.Face.MIN_X, 1),
+        CutRegion.over(x, x, 0, z, z),
+        CutRegion.over(x + 1, x + 3, 0, z + 1, z + 3),
+        CutRegion.section(CutRegion.Face.MIN_Z, z),
+        CutRegion.section(CutRegion.Face.MAX_X, x),
+        CutRegion.section(CutRegion.Face.MIN_X, x + 1),
         new CutRegion(
             CutRegion.OPEN_LOW,
             CutRegion.OPEN_HIGH,
@@ -100,38 +115,47 @@ class GlSceneCutTest {
         surface.bind();
         scene.warmUp();
         var disagreements = new ArrayList<String>();
-        for (var region : regions())
-          for (var face : FACES)
-            for (int side : new int[] {-1, 1}) {
-              var mesh = face(face);
-              double[] normal = {face[0], face[1], face[2]};
-              // Looking along the inward normal sees the face from outside, the other way from
-              // behind.
-              double[] look = {-side * normal[0], -side * normal[1], -side * normal[2]};
-              int pixels = drawn(scene, surface, List.of(mesh), NONE, region, view(look));
-              var ray =
-                  new Ray(
-                      new double[] {0.5 - 5 * look[0], 0.5 - 5 * look[1], 0.5 - 5 * look[2]}, look);
-              boolean picked = WorldCellPick.pick(ray, region, List.of(mesh)) != null;
-              boolean hidden =
-                  region.hidesSurface(
-                      centre(face)[0],
-                      centre(face)[1],
-                      centre(face)[2],
-                      normal[0],
-                      normal[1],
-                      normal[2]);
-              String where =
-                  region.describe()
-                      + " face "
-                      + java.util.Arrays.toString(normal)
-                      + " side "
-                      + side;
-              if ((pixels > 0) == hidden)
-                disagreements.add("drawn " + pixels + " but hidden=" + hidden + ": " + where);
-              if (picked == hidden)
-                disagreements.add("picked=" + picked + " but hidden=" + hidden + ": " + where);
-            }
+        for (var at : PLACEMENTS)
+          for (var region : regions(at.x(), at.z()))
+            for (var face : FACES)
+              for (int side : new int[] {-1, 1}) {
+                var mesh = face(face, at.x(), at.z());
+                double[] normal = {face[0], face[1], face[2]};
+                // Looking along the inward normal sees the face from outside, the other way from
+                // behind.
+                double[] look = {-side * normal[0], -side * normal[1], -side * normal[2]};
+                double[] middle = {at.x() + 0.5, 0.5, at.z() + 0.5};
+                int pixels =
+                    drawn(
+                        scene,
+                        surface,
+                        List.of(mesh),
+                        NONE,
+                        region,
+                        view(look, middle, at.scale()));
+                var ray =
+                    new Ray(
+                        new double[] {
+                          middle[0] - 5 * look[0], middle[1] - 5 * look[1], middle[2] - 5 * look[2]
+                        },
+                        look);
+                boolean picked = WorldCellPick.pick(ray, region, List.of(mesh)) != null;
+                double[] on = centre(face, at.x(), at.z());
+                boolean hidden =
+                    region.hidesSurface(on[0], on[1], on[2], normal[0], normal[1], normal[2]);
+                String where =
+                    at
+                        + " "
+                        + region.describe()
+                        + " face "
+                        + java.util.Arrays.toString(normal)
+                        + " side "
+                        + side;
+                if ((pixels > 0) == hidden)
+                  disagreements.add("drawn " + pixels + " but hidden=" + hidden + ": " + where);
+                if (picked == hidden)
+                  disagreements.add("picked=" + picked + " but hidden=" + hidden + ": " + where);
+              }
         assertEquals(List.of(), disagreements);
       } finally {
         surface.release();
@@ -140,21 +164,23 @@ class GlSceneCutTest {
     }
   }
 
-  private static double[] centre(double[] face) {
-    // The face of cell (0, 0, 0) is on the plane 1 for a positive normal and 0 for a negative one.
-    double[] c = {0.5, 0.5, 0.5};
-    for (int axis = 0; axis < 3; axis++) if (face[axis] != 0) c[axis] = face[axis] > 0 ? 1 : 0;
+  private static double[] centre(double[] face, int x, int z) {
+    // The face of the cell at (x, 0, z) is on its far plane for a positive normal and its near one
+    // for a negative one.
+    double[] cell = {x, 0, z};
+    double[] c = {x + 0.5, 0.5, z + 0.5};
+    for (int axis = 0; axis < 3; axis++)
+      if (face[axis] != 0) c[axis] = cell[axis] + (face[axis] > 0 ? 1 : 0);
     return c;
   }
 
-  /// An orthographic view along `d`, through the middle of the cell, wound as a real projection is:
-  /// the right, up and view directions give a right-handed frame toward the eye.
-  private static float[] view(double[] d) {
+  /// An orthographic view along `d`, through `middle`, wound as a real projection is: the right, up
+  /// and view directions give a right-handed frame toward the eye. `scale` is clip units per block.
+  private static float[] view(double[] d, double[] middle, double scale) {
     double[] up = Math.abs(d[1]) > 0.5 ? new double[] {0, 0, 1} : new double[] {0, 1, 0};
     double[] right = {
       d[1] * up[2] - d[2] * up[1], d[2] * up[0] - d[0] * up[2], d[0] * up[1] - d[1] * up[0]
     };
-    double scale = 1.5;
     var m = new float[16];
     for (int axis = 0; axis < 3; axis++) {
       m[axis * 4] = (float) (right[axis] * scale);
@@ -164,13 +190,15 @@ class GlSceneCutTest {
     m[15] = 1;
     for (int row = 0; row < 3; row++) {
       double dot = 0;
-      for (int axis = 0; axis < 3; axis++) dot += m[axis * 4 + row] * 0.5;
+      for (int axis = 0; axis < 3; axis++) dot += m[axis * 4 + row] * middle[axis];
       m[12 + row] = (float) -dot;
     }
     return m;
   }
 
-  private static TileMesh face(double[] face) {
+  /// The face of the cell at world (x, 0, z), in a tile whose origin is that cell's corner, as the
+  /// mesher builds one: vertices are local to the tile.
+  private static TileMesh face(double[] face, int x, int z) {
     var vertices =
         ByteBuffer.allocateDirect(VertexLayout.BYTES_PER_QUAD).order(ByteOrder.LITTLE_ENDIAN);
     int flags = VertexLayout.flags(VertexLayout.FLAG_UNTEXTURED, 0, 255);
@@ -192,7 +220,9 @@ class GlSceneCutTest {
           .put((byte) 0)
           .put((byte) 255);
     }
-    return new TileMesh("world", 0, vertices.flip(), 1, new Bounds(0, 0, 0, 0, 0, 1, 0, 1));
+    // The frustum test reads maxY as the top of the geometry, so a face that reaches y 1 says so.
+    return new TileMesh(
+        "world", 0, vertices.flip(), 1, new Bounds(x, z, 0, 1, x, x + 1L, z, z + 1L));
   }
 
   /// An annotation pin as the annotation layer builds it: four corners on one anchor, offset in
@@ -241,7 +271,8 @@ class GlSceneCutTest {
     assertNotNull(ready);
     var image = ready.newImage();
     surface.copy(ready, image);
-    int background = image.getRGB(0, 0);
+    // The clear color itself: a corner pixel would be the face when a face fills the picture.
+    int background = 0xFF0000FF;
     int count = 0;
     for (int y = 0; y < SIZE; y++)
       for (int x = 0; x < SIZE; x++) if (image.getRGB(x, y) != background) count++;

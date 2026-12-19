@@ -247,12 +247,15 @@ final class GlScene {
       uniform bool uAnnotation;
       uniform vec2 uAnnotationPixels;
       out vec3 vWorld;
+      out vec3 vLocal;
       out vec2 vUv;
       flat out uint vFlags;
       out vec4 vTint;
       void main() {
-        vec3 world = aPosition / 64.0 + uOrigin;
+        vec3 local = aPosition / 64.0;
+        vec3 world = local + uOrigin;
         vWorld = world;
+        vLocal = local;
         vUv = aUv;
         vFlags = aFlags;
         vTint = aTint;
@@ -268,9 +271,13 @@ final class GlScene {
       """
       #version 410 core
       in vec3 vWorld;
+      // The position within the tile. It stays small whatever the tile's place in the world, so
+      // its screen derivatives keep their precision where those of vWorld, a large float, vanish.
+      in vec3 vLocal;
       in vec2 vUv;
       flat in uint vFlags;
       in vec4 vTint;
+      uniform vec3 uOrigin;
       uniform sampler2D uAtlas;
       // The box that is not drawn, from its low corner to its high one, in blocks.
       uniform vec3 uCutLow;
@@ -307,18 +314,24 @@ final class GlScene {
         // anchor on all four corners) or varies along one line has no face to take a side from.
         // It is cut by where it is, strictly inside the region, as the cutaway always cut it.
         // Keep this in step with CutRegion.hidesSurface, which picking uses.
-        vec3 across = dFdx(vWorld);
-        vec3 down = dFdy(vWorld);
+        // The tests run in tile-local space, with the region moved by the tile origin (whole
+        // numbers, so the subtraction is exact), because a world coordinate such as 600000 has a
+        // float step of 1/16 block: the owner cell 0.01 behind a face and the screen derivatives
+        // would both be lost in rounding.
+        vec3 cutLow = uCutLow - uOrigin;
+        vec3 cutHigh = uCutHigh - uOrigin;
+        vec3 across = dFdx(vLocal);
+        vec3 down = dFdy(vLocal);
         vec3 normal = cross(across, down);
         float area = length(across) * length(down);
         if (area < 1e-20 || length(normal) < 1e-3 * area) {
-          if (all(greaterThan(vWorld, uCutLow)) && all(lessThan(vWorld, uCutHigh))) discard;
+          if (all(greaterThan(vLocal, cutLow)) && all(lessThan(vLocal, cutHigh))) discard;
         } else {
           vec3 facing = normalize(normal);
           if (!gl_FrontFacing) facing = -facing;
-          vec3 owner = vWorld - 0.01 * facing;
-          bool underside = facing.y < -0.5 && abs(vWorld.y - uCutLow.y) < 0.001;
-          if (all(greaterThanEqual(owner, uCutLow)) && all(lessThan(owner, uCutHigh)) && !underside)
+          vec3 owner = vLocal - 0.01 * facing;
+          bool underside = facing.y < -0.5 && abs(vLocal.y - cutLow.y) < 0.001;
+          if (all(greaterThanEqual(owner, cutLow)) && all(lessThan(owner, cutHigh)) && !underside)
             discard;
         }
         float see = 1.0;
