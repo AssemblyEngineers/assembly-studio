@@ -793,7 +793,7 @@ class AgentCollaborationReviewTest {
       typeInOpenFile(file, edit);
       if (undoTyping)
         SwingUtilities.invokeAndWait(() -> {
-          assertTrue(view.editorPanel().undoCurrent());
+          assertTrue(view.editorPanel().textCommands().undo());
           assertFalse(view.editorPanel().dirty());
         });
     } finally {
@@ -902,7 +902,7 @@ class AgentCollaborationReviewTest {
       typeInOpenFile(PLATFORM, edit);
       if (undoTyping)
         SwingUtilities.invokeAndWait(() -> {
-          assertTrue(view.editorPanel().undoCurrent());
+          assertTrue(view.editorPanel().textCommands().undo());
           assertFalse(view.editorPanel().dirty());
           assertEquals(draft, view.editorPanel().currentText());
         });

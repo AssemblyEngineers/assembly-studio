@@ -368,18 +368,18 @@ class CheckpointReplayIoTest {
     assertEquals("Undo Keep agent changes", onEdt(() -> panel.historyName(false, false)));
     if (withUndoneTyping) {
       redoSecondDraftTyping();
-      assertTrue(onEdt(panel::undoCurrent));
+      assertTrue(onEdt(panel.textCommands()::undo));
       assertEquals("Redo Typing", onEdt(() -> panel.historyName(true, false)));
       SwingUtilities.invokeAndWait(() -> panel.selectedEditor().area().append("# A new branch\n"));
       assertTab(SECOND, SECOND_KEPT, SECOND_DRAFT + "# A new branch\n");
     }
-    assertFalse(onEdt(panel::canRedoCurrent));
+    assertFalse(onEdt(panel.textCommands()::canRedo));
   }
 
   private void leaveSecondDraftTypingOnRedo(String saved) throws Exception {
     typeAfterFailure(SECOND, saved, SECOND_DRAFT, SECOND_CONTINUED);
     var panel = view.editorPanel();
-    assertTrue(onEdt(panel::undoCurrent));
+    assertTrue(onEdt(panel.textCommands()::undo));
     assertTab(SECOND, saved, SECOND_DRAFT);
     assertEquals("Redo Typing", onEdt(() -> panel.historyName(true, false)));
   }
@@ -387,7 +387,7 @@ class CheckpointReplayIoTest {
   private void redoSecondDraftTyping() throws Exception {
     var panel = view.editorPanel();
     assertEquals("Redo Typing", onEdt(() -> panel.historyName(true, false)));
-    assertTrue(onEdt(panel::redoCurrent));
+    assertTrue(onEdt(panel.textCommands()::redo));
     assertTab(SECOND, SECOND_KEPT, SECOND_CONTINUED);
     assertArrayEquals(
         SECOND_KEPT.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(site.resolve(SECOND)));

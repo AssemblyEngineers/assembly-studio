@@ -91,10 +91,10 @@ class EditorProposalAdoptionTest {
     }
     assertUnsavedEditSurvives();
     // The tab now stands for a deleted file, so undoing the typing still leaves it to save.
-    assertTrue(edt(editor::undoCurrent));
+    assertTrue(edt(editor.textCommands()::undo));
     assertEquals(ORIGINAL, edt(editor::currentText));
     assertTrue(edt(editor::currentDirty));
-    assertTrue(edt(editor::redoCurrent));
+    assertTrue(edt(editor.textCommands()::redo));
     assertEquals(ORIGINAL + UNSAVED, edt(editor::currentText));
   }
 
@@ -104,7 +104,7 @@ class EditorProposalAdoptionTest {
     var adoption = stageDeletion();
     try {
       appendLocalEdit();
-      assertTrue(edt(editor::undoCurrent));
+      assertTrue(edt(editor.textCommands()::undo));
       assertFalse(edt(editor::currentDirty));
     } finally {
       adoption.publish();

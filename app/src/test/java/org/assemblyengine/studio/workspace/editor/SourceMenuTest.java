@@ -48,7 +48,7 @@ class SourceMenuTest {
           new ActionContext() {
             @Override
             public void run(String id) {
-              panel.clipboardAction(id);
+              panel.textCommands().clipboardAction(id);
             }
 
             @Override
@@ -77,7 +77,7 @@ class SourceMenuTest {
           menu.unavailableReason("edit.copy"),
           "the menu's file is no longer the selected one");
 
-      panel.clipboardAction("edit.select-all");
+      panel.textCommands().clipboardAction("edit.select-all");
       assertEquals("other\n", selected.getSelectedText(), "outside the menu, the selection rules");
     });
   }

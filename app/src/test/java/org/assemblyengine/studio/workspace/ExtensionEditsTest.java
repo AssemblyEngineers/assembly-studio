@@ -431,7 +431,7 @@ class ExtensionEditsTest {
       until(() -> ui(() -> "Undo Draw area".equals(panel.historyName(false, false))));
       assertTrue(notices.isEmpty(), notices.toString());
       assertEquals("drawn and linked\n", ui(panel::currentText));
-      assertTrue(ui(panel::undoCurrent));
+      assertTrue(ui(panel.textCommands()::undo));
       until(() -> "before\n".equals(ui(panel::currentText)));
       assertEquals("before\n", read("first.ae"));
     } finally {

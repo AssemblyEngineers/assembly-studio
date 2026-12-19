@@ -483,7 +483,7 @@ class ReviewDecisionSubjectTest {
       var editor = view.editorPanel();
       assertTrue(editor.selectPath(Path.of(file)));
       var before = editor.currentText();
-      assertTrue(editor.undoCurrent());
+      assertTrue(editor.textCommands().undo());
       assertEquals(before.substring(0, before.length() - typed.length()), editor.currentText());
     });
   }

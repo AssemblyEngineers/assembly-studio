@@ -544,7 +544,7 @@ class FileTabsTest {
     assertEquals(SOURCE, Files.readString(root.resolve(B)));
     onEdt(() -> {
       select(B);
-      assertTrue(panel.undoCurrent());
+      assertTrue(panel.textCommands().undo());
       assertEquals(SOURCE, tab(B).editor.area().getText());
       assertTrue(tab(C).editor.area().getText().contains("edit c.ae"));
       select(C);
@@ -598,9 +598,9 @@ class FileTabsTest {
     open(A, B, C);
     onEdt(() -> {
       select(A);
-      assertTrue(panel.previousTab());
+      assertTrue(panel.textCommands().previousTab());
       assertEquals(C, panel.currentFile());
-      assertTrue(panel.nextTab());
+      assertTrue(panel.textCommands().nextTab());
       assertEquals(A, panel.currentFile());
       return null;
     });

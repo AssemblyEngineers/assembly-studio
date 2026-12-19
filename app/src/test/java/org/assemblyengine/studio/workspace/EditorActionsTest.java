@@ -53,13 +53,13 @@ class EditorActionsTest {
 
       SwingUtilities.invokeAndWait(() -> {
         assertTrue(panel.selectPath(Path.of("site.ae")));
-        assertTrue(panel.undoCurrent());
+        assertTrue(panel.textCommands().undo());
         assertEquals("site\n", currentText(panel));
         assertTrue(panel.dirty());
-        assertTrue(panel.redoCurrent());
+        assertTrue(panel.textCommands().redo());
         assertEquals("site\n first", currentText(panel));
         assertTrue(panel.dirty());
-        assertTrue(panel.nextTab());
+        assertTrue(panel.textCommands().nextTab());
         assertEquals(Path.of("other.ae"), panel.currentFile());
         assertEquals("other\n second", currentText(panel));
       });
@@ -78,13 +78,13 @@ class EditorActionsTest {
         var area = currentArea(panel);
         area.setCaretPosition(0);
         area.select(0, 3);
-        assertTrue(panel.toggleCommentCurrent());
+        assertTrue(panel.textCommands().toggleComment());
         assertEquals("# site\n", area.getText());
         assertTrue(panel.dirty());
-        assertTrue(panel.undoCurrent());
+        assertTrue(panel.textCommands().undo());
         assertEquals("site\n", area.getText());
         area.setEditable(false);
-        assertFalse(panel.toggleCommentCurrent());
+        assertFalse(panel.textCommands().toggleComment());
         assertEquals("site\n", area.getText());
       });
     } finally {
@@ -98,23 +98,23 @@ class EditorActionsTest {
     var panel = createPanel(site);
     try {
       SwingUtilities.invokeAndWait(() -> {
-        assertFalse(panel.undoCurrent());
-        assertFalse(panel.redoCurrent());
-        assertFalse(panel.canUndoCurrent());
-        assertFalse(panel.canRedoCurrent());
-        assertFalse(panel.canToggleCommentCurrent());
-        assertFalse(panel.nextTab());
-        assertFalse(panel.canNextTab());
-        assertFalse(panel.toggleCommentCurrent());
+        assertFalse(panel.textCommands().undo());
+        assertFalse(panel.textCommands().redo());
+        assertFalse(panel.textCommands().canUndo());
+        assertFalse(panel.textCommands().canRedo());
+        assertFalse(panel.textCommands().canToggleComment());
+        assertFalse(panel.textCommands().nextTab());
+        assertFalse(panel.textCommands().canNextTab());
+        assertFalse(panel.textCommands().toggleComment());
       });
       openAndWait(panel, Path.of("site.ae"));
       SwingUtilities.invokeAndWait(() -> {
         var area = currentArea(panel);
-        assertFalse(panel.nextTab());
-        assertTrue(panel.canToggleCommentCurrent());
+        assertFalse(panel.textCommands().nextTab());
+        assertTrue(panel.textCommands().canToggleComment());
         panel.reloadCurrent(ignored -> {});
-        assertFalse(panel.canToggleCommentCurrent());
-        assertFalse(panel.toggleCommentCurrent());
+        assertFalse(panel.textCommands().canToggleComment());
+        assertFalse(panel.textCommands().toggleComment());
         assertEquals("site\n", area.getText());
       });
     } finally {
@@ -134,7 +134,7 @@ class EditorActionsTest {
               public void run(String id) {
                 switch (id) {
                   case "finding.open-line" -> panel.openFindingAtAction();
-                  case "edit.select-all" -> panel.clipboardAction(id);
+                  case "edit.select-all" -> panel.textCommands().clipboardAction(id);
                   default -> throw new AssertionError(id);
                 }
               }
@@ -288,7 +288,7 @@ class EditorActionsTest {
           new ActionContext() {
             public void run(String id) {
               ran.set(id);
-              if (id.equals("file.next-tab")) panel.nextTab();
+              if (id.equals("file.next-tab")) panel.textCommands().nextTab();
             }
 
             public String commandLine(String id) {

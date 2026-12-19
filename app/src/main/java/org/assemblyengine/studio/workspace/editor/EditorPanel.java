@@ -2649,14 +2649,6 @@ public final class EditorPanel extends ToolWindow
     focusText();
   }
 
-  public String clipboardUnavailableReason(String id) {
-    return textCommands.clipboardUnavailableReason(id);
-  }
-
-  public void clipboardAction(String id) {
-    textCommands.clipboardAction(id);
-  }
-
   public boolean hasFindingAtAction() {
     var editor = selectedEditor();
     return editor != null && editor.hasFindingAt(SourceMenu.line(editor, actionOffset(editor)));
@@ -2687,43 +2679,8 @@ public final class EditorPanel extends ToolWindow
     return tab != null && tab.editor.isDesignFile();
   }
 
-  public boolean undoCurrent() {
-    return textCommands.undo();
-  }
-
-  public boolean redoCurrent() {
-    return textCommands.redo();
-  }
-
-  public boolean canUndoCurrent() {
-    return textCommands.canUndo();
-  }
-
-  public boolean canRedoCurrent() {
-    return textCommands.canRedo();
-  }
-
-  public boolean nextTab() {
-    return textCommands.nextTab();
-  }
-
-  public boolean previousTab() {
-    return textCommands.previousTab();
-  }
-
-  public boolean canNextTab() {
-    return textCommands.canNextTab();
-  }
-
-  public boolean canToggleCommentCurrent() {
-    return textCommands.canToggleComment();
-  }
-
-  public boolean toggleCommentCurrent() {
-    return textCommands.toggleComment();
-  }
-
-  /// The text commands on the selected tab, for the window's command bindings.
+  /// The text commands on the selected tab: undo, redo, comments, the clipboard and moving between
+  /// tabs.
   public EditorTextCommands textCommands() {
     return textCommands;
   }

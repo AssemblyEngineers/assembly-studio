@@ -586,7 +586,7 @@ class ProposalWorkspaceTest {
     var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
     var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
     SwingUtilities.invokeAndWait(() -> {
-      assertTrue(view.editorPanel().toggleCommentCurrent());
+      assertTrue(view.editorPanel().textCommands().toggleComment());
       view.editorPanel().saveAll(saved::complete);
     });
     assertNull(saved.get(20, TimeUnit.SECONDS).error());
@@ -605,12 +605,12 @@ class ProposalWorkspaceTest {
   void dirtyBuffersRefusePreparationAndPreparationFailuresReleaseTheReservation() throws Exception {
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("gate.ae")));
     until(() -> ui(() -> view.editorPanel().selectPath(Path.of("gate.ae"))));
-    SwingUtilities.invokeAndWait(() -> view.editorPanel().toggleCommentCurrent());
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().textCommands().toggleComment());
     assertTrue(ui(() -> proposals(view.proposals()).agentTurnUnavailableReason()).contains("Save"));
     var refused = ui(() -> view.proposals().prepareAgentTurn());
     assertThrows(ExecutionException.class, () -> refused.get(20, TimeUnit.SECONDS));
     SwingUtilities.invokeAndWait(() -> {
-      view.editorPanel().undoCurrent();
+      view.editorPanel().textCommands().undo();
       proposals(view.proposals())
           .cellsForTest(() -> {
             throw new IllegalStateException("cells failed");
@@ -728,7 +728,7 @@ class ProposalWorkspaceTest {
     var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
     SwingUtilities.invokeAndWait(() -> {
       EditorTestHooks.saveDelivery(view.editorPanel(), delivery::complete);
-      view.editorPanel().toggleCommentCurrent();
+      view.editorPanel().textCommands().toggleComment();
       view.editorPanel().saveAll(saved::complete);
     });
     var publish = delivery.get(20, TimeUnit.SECONDS);
@@ -1426,7 +1426,7 @@ class ProposalWorkspaceTest {
       editor.selectedEditor().area().append("# conflict\n");
     });
     assertTrue(reason(command).contains("both your edits"), reason(command));
-    SwingUtilities.invokeAndWait(editor::undoCurrent);
+    SwingUtilities.invokeAndWait(editor.textCommands()::undo);
     assertNull(reason(command));
     assertNotNull(reason("proposal.open-conflicting-file"));
     assertNull(reason("proposal.accept-file"), "Keep file covers only the selected pending file");
@@ -1899,7 +1899,7 @@ class ProposalWorkspaceTest {
       assertEquals(StudioDocument.SaveResult.CONFLICT, saved.get(5, TimeUnit.SECONDS).result());
       assertEquals(external, read("gate.ae"));
     }
-    SwingUtilities.invokeAndWait(editor::undoCurrent);
+    SwingUtilities.invokeAndWait(editor.textCommands()::undo);
     assertEquals(before, ui(editor::currentText), "Undo still belongs to the newer typing");
   }
 
@@ -2021,7 +2021,7 @@ class ProposalWorkspaceTest {
     assertTrue(ui(() -> editor.selectPath(Path.of("west.ae"))));
     assertEquals("# proposed\n# keep this\n", ui(editor::currentText));
     assertTrue(ui(editor::currentDirty));
-    SwingUtilities.invokeAndWait(editor::undoCurrent);
+    SwingUtilities.invokeAndWait(editor.textCommands()::undo);
     assertTrue(ui(editor::currentDirty), "The file no longer exists on disk");
   }
 
@@ -3494,7 +3494,7 @@ class ProposalWorkspaceTest {
     assertTrue(ui(() -> editor.selectPath(Path.of(file))), "The edited tab must stay open");
     assertEquals(original + addition, ui(editor::currentText));
     assertTrue(ui(editor::currentDirty));
-    SwingUtilities.invokeAndWait(editor::undoCurrent);
+    SwingUtilities.invokeAndWait(editor.textCommands()::undo);
     assertEquals(original, ui(editor::currentText));
     assertEquals(file.equals("plots/west.ae"), ui(editor::currentDirty));
   }

@@ -327,17 +327,17 @@ class ElementRenameTest {
         var area = panel.selectedEditor().area();
         area.insert("# note\n", 0);
         assertNotNull(panel.elementRenameUnavailableReason());
-        assertTrue(panel.undoCurrent());
+        assertTrue(panel.textCommands().undo());
       });
       assertState(panel, "new_road", "old");
 
-      SwingUtilities.invokeAndWait(() -> assertTrue(panel.undoCurrent()));
+      SwingUtilities.invokeAndWait(() -> assertTrue(panel.textCommands().undo()));
       assertEquals("old", changedName.poll(5, TimeUnit.SECONDS));
       awaitIdle(operations);
       assertState(panel, "old", "new_road");
       assertEquals(Map.of(on, "old", stray, "new_road"), noteElements());
 
-      SwingUtilities.invokeAndWait(() -> assertTrue(panel.redoCurrent()));
+      SwingUtilities.invokeAndWait(() -> assertTrue(panel.textCommands().redo()));
       assertEquals("new_road", changedName.poll(5, TimeUnit.SECONDS));
       awaitIdle(operations);
       assertState(panel, "new_road", "old");

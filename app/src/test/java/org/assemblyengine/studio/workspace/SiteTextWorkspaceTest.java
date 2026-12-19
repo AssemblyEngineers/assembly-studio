@@ -117,7 +117,7 @@ class SiteTextWorkspaceTest {
     assertFalse(editor.currentIsDesignFile());
     assertEquals("Open a design file first.", view.unavailableReason("edit.complete"));
     assertTrue(editor.canSearch());
-    assertFalse(editor.canToggleCommentCurrent());
+    assertFalse(editor.textCommands().canToggleComment());
     assertFalse(model.lsp().fileVersions().containsKey(README.toString()));
     editor.selectedEditor().area().append("Check the gate.\n");
     assertFalse(editor.hasUnsavedDesignFiles());
@@ -170,8 +170,8 @@ class SiteTextWorkspaceTest {
         undoFromSourceShortcut(editor);
         assertEquals(original, editor.currentText());
         assertFalse(editor.currentDirty());
-        assertFalse(editor.canUndoCurrent());
-        assertTrue(editor.redoCurrent());
+        assertFalse(editor.textCommands().canUndo());
+        assertTrue(editor.textCommands().redo());
         assertEquals(original.replace("bounds", "@"), editor.currentText());
       });
     } finally {

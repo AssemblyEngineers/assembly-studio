@@ -121,11 +121,11 @@ class EditorCompositionTest {
       assertEquals(StudioDocument.SaveResult.SAVED, done.get(5, TimeUnit.SECONDS).result());
       edt(() -> {
         assertEquals(updated, panel.currentText());
-        assertTrue(panel.undoCurrent());
+        assertTrue(panel.textCommands().undo());
         assertEquals(original, panel.currentText());
         assertTrue(panel.currentDirty());
-        assertFalse(panel.canUndoCurrent());
-        assertTrue(panel.redoCurrent());
+        assertFalse(panel.textCommands().canUndo());
+        assertTrue(panel.textCommands().redo());
         assertEquals(updated, panel.currentText());
         assertFalse(panel.currentDirty());
         return null;
