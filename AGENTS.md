@@ -6,7 +6,8 @@ checked result. Use the normal app workflow when checking a change.
 ## Rules
 
 1. Studio never writes to a world. Server access and world changes run through `ae` after the
-   interface shows the effective command and you confirm it. Other Engine work goes through
+   interface says what the command will do and to which site, world and files, keeps the
+   effective command one step away, and you confirm it. Other Engine work goes through
    `ae serve`. Studio loads only the Studio module of an extension. An agent is a separate
    process that Studio supervises, with its own command permissions. Studio may save local
    documents and create a design file you name. It may also save its own preferences,
@@ -21,7 +22,7 @@ checked result. Use the normal app workflow when checking a change.
    extensions. Menus, the command palette and the keymap all read it. A command with no
    keyboard path is unfinished.
 5. A keyboard shortcut may open a command that changes a world. It never runs one before
-   the command has been shown and confirmed.
+   what it will do has been shown and confirmed.
 
 ## Working
 
