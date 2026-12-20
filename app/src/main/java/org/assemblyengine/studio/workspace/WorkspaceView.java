@@ -1359,6 +1359,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             () -> run("engine.settings"));
     view3d.renders().useSite(site.root());
     view3d.renders().onRender(this::renderPlan);
+    view3d
+        .renders()
+        .onCameraRun(
+            site.isDemo()
+                ? null
+                : new RenderCameraRuns(
+                    site.root(),
+                    engines::current,
+                    () -> localScene == null ? null : localScene.archiveChoices(),
+                    mutationRuns.ownership()));
     view3d.renders().onShowPlan(() -> run("view.plan"));
   }
 

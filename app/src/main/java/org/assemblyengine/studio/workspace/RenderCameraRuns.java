@@ -1,0 +1,96 @@
+package org.assemblyengine.studio.workspace;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Optional;
+import java.util.function.Supplier;
+import org.assemblyengine.studio.artifacts.RenderInspection.Camera;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.RenderGeneration;
+import org.assemblyengine.studio.cli.SiteCommandOwnership;
+import org.assemblyengine.studio.ui.CameraRunner;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection.Checked;
+import org.assemblyengine.studio.workspace.preview.SceneAssets;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+
+/// Runs the camera moves of the render panel through the window's engine.
+///
+/// A moved camera writes only `renders/renders.json` and the view's camera image inside the plan,
+/// contacts no server and changes no world, so it needs no confirmation (AGENTS rule 1 and 5 are
+/// about world and server commands). The engine refuses rather than touch a default image. A run
+/// still takes the site's command lease like any other command that writes under `.ae`, so it
+/// cannot overlap Render all.
+final class RenderCameraRuns implements CameraRunner {
+  private final Path site;
+  private final Supplier<Optional<Engine>> engine;
+  private final Supplier<SceneAssets> assets;
+  private final SiteCommandOwnership ownership;
+  // A process runner runs once, so each move gets its own and cancel reaches the current one.
+  private volatile RenderGeneration render = new RenderGeneration();
+
+  /// @param assets the site's archive choices, or null when the site has no local scene
+  RenderCameraRuns(
+      Path site,
+      Supplier<Optional<Engine>> engine,
+      Supplier<SceneAssets> assets,
+      SiteCommandOwnership ownership) {
+    this.site = site;
+    this.engine = engine;
+    this.assets = assets;
+    this.ownership = ownership;
+  }
+
+  @Override
+  public String unavailable() {
+    return engine.get().isEmpty() ? WorkspaceEngine.NO_ENGINE : null;
+  }
+
+  @Override
+  public Path archive() {
+    var choices = assets.get();
+    return choices == null ? null : choices.renderArchive().map(Checked::path).orElse(null);
+  }
+
+  @Override
+  public Result run(String plan, String view, String image, Path archive, Camera camera) {
+    var chosen = engine.get();
+    if (chosen.isEmpty()) return failure(WorkspaceEngine.NO_ENGINE, "");
+    if (archive == null) return failure("The site has no asset archive to render with.", "");
+    var invocation =
+        RenderGeneration.invocation(
+                chosen.get().executable(), site, plan, archive.toString(), view, image, camera)
+            .with(chosen.get());
+    try {
+      var canonical = ownership.resolve(site);
+      var lease = ownership.acquire(canonical);
+      if (lease == null)
+        return failure(
+            "Another command is using this site. Wait for it to finish.", invocation.preview());
+      var claim = ownership.claim(lease, canonical);
+      try {
+        var running = new RenderGeneration();
+        render = running;
+        var outcome = running.runOutcome(invocation);
+        var report = outcome.report();
+        return new Result(
+            outcome.rendered(),
+            report.summary(),
+            invocation.preview(),
+            report.stdout() + report.stderr());
+      } finally {
+        claim.release();
+      }
+    } catch (IOException e) {
+      return failure("Studio couldn’t reach the site folder: " + e.getMessage(), "");
+    }
+  }
+
+  private static Result failure(String summary, String command) {
+    return new Result(false, summary, command, "");
+  }
+
+  @Override
+  public void cancel() {
+    render.cancel();
+  }
+}
