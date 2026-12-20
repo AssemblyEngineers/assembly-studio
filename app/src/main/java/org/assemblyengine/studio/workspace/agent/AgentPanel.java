@@ -189,7 +189,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   // What the builder allowed for good in this session, which the gate honors.
   private final AgentGrants grants = new AgentGrants();
   private final AgentOptions agentOptions =
-      new AgentOptions(this::preferences, this::optionsChanged, this::optionProblem);
+      new AgentOptions(
+          this::preferences, this::optionsChanged, this::optionProblem, this::optionOverridden);
   private final AgentOptionChips optionChips = new AgentOptionChips(agentOptions);
   private final AgentPermissionCards permissionCards;
   private final Map<String, JButton> buttons = new LinkedHashMap<>();
@@ -892,6 +893,16 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
 
   private void optionProblem(String line) {
     optionChips.problem(line);
+  }
+
+  /// The agent answered a choice with another value, or moved off one on its own. The chip shows
+  /// what the agent says is in force, and this line, kept in the conversation, says that it is not
+  /// what the builder chose.
+  private void optionOverridden(String says) {
+    thread.note("agentOptionOverridden", says);
+    append("\n" + says + "\n");
+    textRole = "";
+    presentationChanged();
   }
 
   private void open() {

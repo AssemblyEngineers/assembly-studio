@@ -37,6 +37,7 @@ class AgentOptionsTest {
   private final ChildProcesses children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
   private final List<String> problems = new ArrayList<>();
   private final List<String> changes = new ArrayList<>();
+  private final List<String> overrides = new ArrayList<>();
   private StudioPreferences preferences;
   private AgentOptions options;
   private AgentClient client;
@@ -94,7 +95,8 @@ class AgentOptionsTest {
   void preferences() {
     preferences = new StudioPreferences(temporary.resolve("config/preferences.properties"));
     options =
-        new AgentOptions(() -> preferences, () -> changes.add(shown()), line -> problems.add(line));
+        new AgentOptions(
+            () -> preferences, () -> changes.add(shown()), problems::add, overrides::add);
   }
 
   @AfterEach
@@ -299,6 +301,54 @@ class AgentOptionsTest {
     // The choice is still settled, which remembers it, so waiting for that waits for the reply.
     await(() -> !preferences.agentChoices(KEY, "thinking").isEmpty());
     assertEquals("mode=plan thinking=off", shown(), "the update is the newer word");
+    // The agent took High and then moved to Off, which is said once the reply is in.
+    assertEquals(
+        List.of(
+            "omp changed Thinking from High to Off on its own. Studio didn’t ask for this change."),
+        overrides);
+  }
+
+  /// An agent may move off a model the builder chose in the middle of a turn, as omp does when a
+  /// quota runs out and its retry falls back to another model. The chip follows the agent, and the
+  /// conversation says once that the agent, not the builder, made the change.
+  @Test
+  void aValueTheAgentTookAndLaterReplacesOnItsOwnIsSaidOnce() throws Exception {
+    open(
+        Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
+        List.of(set(4, "thinking", "high"), reply(4, all("high", "default"))));
+    SwingUtilities.invokeAndWait(() -> options.choose("thinking", "high"));
+    await(() -> !preferences.agentChoices(KEY, "thinking").isEmpty());
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(List.of(), overrides, "the agent took the choice");
+      // An update that keeps the choice says nothing.
+      options.replace(AgentProtocol.configOptions(all("high", "plan").get("configOptions")));
+      assertEquals(List.of(), overrides);
+      options.replace(AgentProtocol.configOptions(all("off", "plan").get("configOptions")));
+      assertEquals("mode=plan thinking=off", shown(), "the chip shows what the agent says");
+      assertEquals(
+          List.of(
+              "omp changed Thinking from High to Off on its own. Studio didn’t ask for this"
+                  + " change."),
+          overrides);
+      // The builder hears it once, and the agent's own value from then on is not news.
+      options.replace(AgentProtocol.configOptions(all("medium", "plan").get("configOptions")));
+      assertEquals(1, overrides.size());
+    });
+  }
+
+  @Test
+  void aReplyWithAnotherValueThanTheOneAskedForIsSaidAndNotRemembered() throws Exception {
+    open(
+        Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
+        List.of(set(4, "thinking", "high"), reply(4, all("medium", "default"))));
+    SwingUtilities.invokeAndWait(() -> options.choose("thinking", "high"));
+    await(() -> !overrides.isEmpty());
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("medium", options.find("thinking").orElseThrow().currentValue());
+      assertEquals(List.of("omp kept Thinking at Medium when Studio asked for High."), overrides);
+    });
+    StudioPreferences.flushPendingWrites().get(5, TimeUnit.SECONDS);
+    assertEquals(List.of(), preferences.agentChoices(KEY, "thinking"), "a refusal is not kept");
   }
 
   /// Every custom command is named "Agent", so the name cannot tell two of them apart. A choice

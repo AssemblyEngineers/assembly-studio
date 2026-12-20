@@ -2,9 +2,11 @@ package org.assemblyengine.studio.workspace.agent;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
@@ -26,7 +28,14 @@ final class AgentOptions {
   private final Supplier<StudioPreferences> preferences;
   private final Runnable changed;
   private final Consumer<String> problem;
+  private final Consumer<String> overridden;
   private final Map<String, Long> latest = new HashMap<>();
+  // The values Studio chose this session that the agent took, by option, until the agent moves
+  // off one on its own. An agent may switch models mid-turn (a fallback when a quota runs out),
+  // and the chip must not change from the builder's choice to another without a word.
+  private final Map<String, String> taken = new HashMap<>();
+  // Options whose newest choice the agent has not answered yet.
+  private final Set<String> waiting = new HashSet<>();
   private AgentClient client;
   private Session session;
   private String agent = "";
@@ -44,9 +53,20 @@ final class AgentOptions {
   ///   it
   AgentOptions(
       Supplier<StudioPreferences> preferences, Runnable changed, Consumer<String> problem) {
+    this(preferences, changed, problem, says -> {});
+  }
+
+  /// @param overridden takes the line to keep in the conversation when the agent answers a choice
+  ///   with another value, or later replaces a value Studio chose with one of its own
+  AgentOptions(
+      Supplier<StudioPreferences> preferences,
+      Runnable changed,
+      Consumer<String> problem,
+      Consumer<String> overridden) {
     this.preferences = preferences;
     this.changed = changed;
     this.problem = problem;
+    this.overridden = overridden;
   }
 
   /// Starts on a session's options. The last value the builder chose for an option is chosen again
@@ -68,6 +88,8 @@ final class AgentOptions {
     memory = memoryKey;
     options = created.options();
     latest.clear();
+    taken.clear();
+    waiting.clear();
     problem.accept("");
     changed.run();
     var saved = preferences.get();
@@ -87,6 +109,8 @@ final class AgentOptions {
     session = null;
     options = List.of();
     latest.clear();
+    taken.clear();
+    waiting.clear();
     problem.accept("");
     changed.run();
   }
@@ -105,7 +129,7 @@ final class AgentOptions {
   }
 
   Optional<ConfigOption> find(String id) {
-    return options.stream().filter(option -> option.id().equals(id)).findFirst();
+    return find(options, id);
   }
 
   /// The first option of a category, in the agent's order.
@@ -126,11 +150,36 @@ final class AgentOptions {
     return !option.category().equals(MODE);
   }
 
-  /// The agent changed its options. They replace what is shown.
+  /// The agent changed its options. They replace what is shown, and a value Studio chose that the
+  /// agent has since replaced on its own is said once.
   void replace(List<ConfigOption> updated) {
     updates++;
     options = List.copyOf(updated);
     changed.run();
+    sayOverrides();
+  }
+
+  /// Says once each value Studio chose and the agent took that the agent has since replaced.
+  private void sayOverrides() {
+    for (var option : options) {
+      var chosen = taken.get(option.id());
+      // A choice still on its way to the agent settles on its own reply.
+      if (chosen == null || pending(option.id()) || chosen.equals(option.currentValue())) continue;
+      taken.remove(option.id());
+      overridden.accept(
+          agent
+              + " changed "
+              + AgentOptionRows.optionName(option)
+              + " from "
+              + AgentOptionRows.chipLabel(option.with(chosen))
+              + " to "
+              + AgentOptionRows.chipLabel(option)
+              + " on its own. Studio didn’t ask for this change.");
+    }
+  }
+
+  private boolean pending(String id) {
+    return waiting.contains(id);
   }
 
   /// Why the first option of a category cannot be chosen now, or null.
@@ -173,6 +222,7 @@ final class AgentOptions {
   private void send(ConfigOption option, String value, boolean remember) {
     var change = new Change(session, option, value, ++sent, remember, updates);
     latest.put(option.id(), change.number());
+    waiting.add(option.id());
     show(option.id(), value);
     problem.accept("");
     try {
@@ -189,7 +239,11 @@ final class AgentOptions {
     // The session may have ended, or been replaced, while the agent thought about it.
     if (session != change.target()) return;
     var option = change.option();
+    boolean newest = latest.get(option.id()) == change.number();
+    if (newest) waiting.remove(option.id());
     if (failure == null) {
+      // A value the agent answered with another one was refused, so it is not one to restore.
+      boolean refused = newest && !took(change, all);
       // Answers can come back in another order than they were asked. Only the newest holds. The
       // reply and an update from the agent reach the event thread by different paths, so a reply
       // that was sent before an update that has been taken since is older than that update and
@@ -202,18 +256,49 @@ final class AgentOptions {
         }
       }
       var saved = preferences.get();
-      if (change.remember() && saved != null && keptForLater(option))
+      if (change.remember() && !refused && saved != null && keptForLater(option))
         saved.rememberAgentChoice(memory, option.id(), change.value());
       return;
     }
     // A newer choice for the same option is the one to show, whatever became of this one.
-    if (latest.get(option.id()) != change.number()) return;
+    if (!newest) return;
     show(option.id(), option.currentValue());
     problem.accept(
         "Studio couldn’t change "
             + (option.name().isBlank() ? AgentSaid.code(option.id()) : option.name().code())
             + ": "
             + why(failure));
+  }
+
+  /// The agent answered a choice without an error. Its reply lists every option as it then stood,
+  /// and one that answers with another value than the one asked for refused it without saying so,
+  /// which is said here. An update taken since the choice was sent may already have moved off it,
+  /// which `replace` would have said had the reply been in by then.
+  ///
+  /// @return whether the agent took the value it was asked for
+  private boolean took(Change change, List<ConfigOption> all) {
+    var id = change.option().id();
+    var answered = all == null ? Optional.<ConfigOption>empty() : find(all, id);
+    if (answered.isPresent() && !answered.get().currentValue().equals(change.value())) {
+      taken.remove(id);
+      overridden.accept(
+          agent
+              + " kept "
+              + AgentOptionRows.optionName(answered.get())
+              + " at "
+              + AgentOptionRows.chipLabel(answered.get())
+              + " when Studio asked for "
+              + AgentOptionRows.chipLabel(answered.get().with(change.value()))
+              + ".");
+      return false;
+    }
+    taken.put(id, change.value());
+    if (change.updates() != updates) sayOverrides();
+    return true;
+  }
+
+  private static Optional<ConfigOption> find(List<ConfigOption> all, String id) {
+    return all.stream().filter(option -> option.id().equals(id)).findFirst();
   }
 
   private static String why(Throwable failure) {
