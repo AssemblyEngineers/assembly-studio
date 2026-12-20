@@ -259,6 +259,82 @@ class SettingChoiceTest {
     });
   }
 
+  // Plant: dropping the UNSUPPORTED guard in scalarReset leaves a Remove button that submits a
+  // removal of a value the Inspector cannot read.
+  @Test
+  void aWrittenMemberOfAnUnsupportedTypeHasNoRemoveButton() throws Exception {
+    onEdt(() -> {
+      var range =
+          new org.assemblyengine.studio.serve.WorkspaceEdit.Range(
+              new org.assemblyengine.studio.serve.WorkspaceEdit.Position(1, 2),
+              new org.assemblyengine.studio.serve.WorkspaceEdit.Position(1, 7));
+      var unsupported =
+          new Member(
+              "tint",
+              MemberType.UNSUPPORTED,
+              false,
+              List.of(),
+              List.of(),
+              Optional.of(new Member.Written(new MemberValue.UnsupportedValue("red"), range)));
+      var ordinary =
+          new Member(
+              "depth",
+              MemberType.INTEGER,
+              false,
+              List.of(),
+              List.of(),
+              Optional.of(new Member.Written(new MemberValue.IntegerValue(3), range)));
+      var withRemove = buttons(plainForm(ordinary));
+      assertTrue(
+          withRemove.stream().anyMatch(name -> name.contains("Remove")),
+          "an optional written member offers Remove: " + withRemove);
+      var without = buttons(plainForm(unsupported));
+      assertTrue(without.stream().noneMatch(name -> name.contains("Remove")), without.toString());
+      assertEquals(List.of(), edits);
+    });
+  }
+
+  // Plant: dropping the UNSUPPORTED check in canAddSetting lists the member in the picker.
+  @Test
+  void anUnsetMemberOfAnUnsupportedTypeIsNotListedToAdd() throws Exception {
+    onEdt(() -> {
+      var hidden = unset("tint", MemberType.UNSUPPORTED, List.of());
+      var created = plainForm(hidden);
+      ((AbstractButton) find(created, "addSetting")).doClick();
+      @SuppressWarnings("unchecked")
+      var list = (JList<Member>) find(created, "unsetSettings");
+      var listed = new ArrayList<Member>();
+      for (int i = 0; i < list.getModel().getSize(); i++)
+        listed.add(list.getModel().getElementAt(i));
+      assertEquals(List.of(OTHER), listed);
+    });
+  }
+
+  private MemberForm plainForm(Member member) {
+    var created =
+        new MemberForm(
+            List.of(member, OTHER),
+            List.of(),
+            null,
+            submit(),
+            id -> form.get().runAction(id),
+            MemberPresentation::fallback,
+            null,
+            null);
+    form.set(created);
+    return created;
+  }
+
+  private static List<String> buttons(Container root) {
+    var names = new ArrayList<String>();
+    for (var component : root.getComponents()) {
+      if (component instanceof AbstractButton button)
+        names.add(String.valueOf(button.getAccessibleContext().getAccessibleName()));
+      if (component instanceof Container child) names.addAll(buttons(child));
+    }
+    return names;
+  }
+
   @Test
   void addingWithAStartingValueWritesIt() throws Exception {
     onEdt(() -> {

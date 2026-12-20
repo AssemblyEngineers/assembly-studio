@@ -1034,6 +1034,7 @@ public final class MemberForm extends StudioPanel {
 
   private JButton scalarReset(Member member, MemberValue value) {
     return canEditValues()
+            && member.type() != MemberType.UNSUPPORTED
             && (values.isDraft(member)
                 || (value != null
                     && !member.required()
