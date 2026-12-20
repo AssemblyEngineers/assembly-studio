@@ -99,6 +99,32 @@ class OverlapsTest {
   }
 
   @Test
+  void anElementIsNotSharedWithItsOwnInFileTakerOnlyWithAnotherFilesElement() {
+    // window took x 13 to 14 from wall in the same file, and beam in another file also writes x 12
+    // to 13. Only the beam overlap is a conflict.
+    var lost = new Run(64, 0, 13, 2, "write", "minecraft:stone", "window");
+    var cells =
+        Map.of(
+            "wall", List.of(write(64, 0, 10, 3), lost),
+            "window", List.of(write(64, 0, 13, 2)),
+            "beam", List.of(write(64, 0, 12, 2)));
+
+    var overlaps = Overlaps.of(cells, List.of("wall")).overlaps();
+
+    assertEquals(1, overlaps.size());
+    assertEquals("beam", overlaps.getFirst().other());
+    assertEquals(12, overlaps.getFirst().run().x());
+    assertEquals(1, overlaps.getFirst().run().length());
+    // A taker that lost the same cells to a still later element does not write them either.
+    var lostByOther = new Run(64, 0, 12, 2, "write", "minecraft:stone", "roof");
+    var again =
+        Overlaps.of(
+            Map.of("wall", List.of(write(64, 0, 10, 3)), "beam", List.of(lostByOther)),
+            List.of("wall"));
+    assertTrue(again.overlaps().isEmpty());
+  }
+
+  @Test
   void describeIsEmptyWithoutOverlaps() {
     assertEquals("", Overlaps.describe(List.of()));
   }

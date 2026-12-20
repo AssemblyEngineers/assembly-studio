@@ -79,7 +79,8 @@ public final class Overlaps {
       if (++inputs > inputLimit) return limited();
       for (var run : cells.getOrDefault(name, List.of())) {
         if (++inputs > inputLimit) return limited();
-        if (!run.role().equals(WRITE)) continue;
+        // Cells an element lost to a later element in its own file are not written by it.
+        if (!run.role().equals(WRITE) || run.takenBy() != null) continue;
         for (var other : cells.entrySet()) {
           if (++work > workLimit) return limited();
           if (other.getKey().equals(name)) continue;
@@ -100,7 +101,7 @@ public final class Overlaps {
   // Two runs share cells when both write, lie on the same row of X, and their X spans meet.
   private static Optional<Overlap> overlap(String name, Run run, String other, Run otherRun) {
     boolean sameRow = otherRun.y() == run.y() && otherRun.z() == run.z();
-    if (!otherRun.role().equals(WRITE) || !sameRow) {
+    if (!otherRun.role().equals(WRITE) || otherRun.takenBy() != null || !sameRow) {
       return Optional.empty();
     }
 
