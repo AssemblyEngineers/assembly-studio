@@ -134,7 +134,7 @@ class RenderInspectionTest {
     }
     Files.writeString(index, original.replace("\"tilt\":15", "\"future\":1,\"tilt\":15"));
     assertEquals(
-        RenderInspection.Status.MALFORMED,
+        RenderInspection.Status.UNSUPPORTED,
         RenderInspection.inspect(site, PLAN).status(),
         "unknown camera member");
   }

@@ -95,8 +95,11 @@ final class RenderIndex {
   /// Decodes a moved camera with the engine's ranges. The engine never writes the default camera,
   /// so an entry that spells it is malformed.
   private static Camera camera(Object value) throws Failure {
-    if (!(value instanceof Map<?, ?> map) || !map.keySet().equals(CAMERA))
-      throw malformed("Invalid camera");
+    if (!(value instanceof Map<?, ?> map)) throw malformed("Invalid camera");
+    // A future engine member is a format Studio does not know, not a corrupt list.
+    if (!map.keySet().containsAll(CAMERA)) throw malformed("Invalid camera");
+    if (!CAMERA.containsAll(map.keySet()))
+      throw new Failure(Status.UNSUPPORTED, "Unknown camera member");
     if (!(map.get("orbit") instanceof Long orbit)
         || !(map.get("tilt") instanceof Long tilt)
         || !(map.get("distance") instanceof Long distance)
