@@ -197,8 +197,10 @@ public final class PlanRenders extends StudioPanel {
             var result = new ArrayList<Tile>();
             for (var entry : inspection.entries()) {
               if (entry instanceof RenderInspection.Rendered r) {
-                if (r.image().equals("change")) views.put(r.view(), r);
-                else views.putIfAbsent(r.view(), r);
+                // A moved camera is its own tile, never a replacement for the default one.
+                String key = r.view() + (r.camera() == null ? "" : ".camera");
+                if (r.image().equals("change")) views.put(key, r);
+                else views.putIfAbsent(key, r);
               } else if (entry instanceof RenderInspection.Failed failed) {
                 var finding = failed.finding();
                 result.add(
@@ -312,8 +314,9 @@ public final class PlanRenders extends StudioPanel {
     cache.put(entry, tile.icon());
     String view = viewName(entry.view());
     // The short view name fits below the picture. The tooltip and accessible name keep the action.
+    String label = Character.toUpperCase(view.charAt(0)) + view.substring(1);
     var button =
-        previewButton(Character.toUpperCase(view.charAt(0)) + view.substring(1), entry, false);
+        previewButton(entry.camera() == null ? label : label + ", moved camera", entry, false);
     button.setFont(StudioTheme.font("ui-small"));
     button.setIcon(tile.icon());
     button.setHorizontalTextPosition(SwingConstants.CENTER);

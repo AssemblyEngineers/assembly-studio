@@ -609,6 +609,8 @@ public final class RenderPanel extends StudioPanel {
     entries.stream()
         .filter(e -> e.view().equals(view))
         .map(RenderInspection.Entry::image)
+        // A moved-camera entry shares its view and image with the default entry.
+        .distinct()
         .forEach(images::addItem);
     var model = (DefaultComboBoxModel<String>) images.getModel();
     if (retained != null && model.getIndexOf(retained) >= 0) images.setSelectedItem(retained);

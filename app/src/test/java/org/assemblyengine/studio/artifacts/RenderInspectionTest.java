@@ -65,6 +65,100 @@ class RenderInspectionTest {
     assertTrue(result.entries().getFirst() instanceof RenderInspection.Rendered);
   }
 
+  private static final String CAMERA =
+      "\"camera\":{\"distance\":60,\"orbit\":90,\"shift\":[1,0,-2],\"tilt\":15}";
+
+  @Test
+  void readsMovedCameraEntryIntoItsOwnSlot() throws Exception {
+    Path dir = fixture(PLAN, "camera-view");
+    assertEquals(RenderInspection.Status.PARTIAL, RenderInspection.inspect(site, PLAN).status());
+    Files.createFile(dir.resolve("iso.after.png"));
+    Files.createFile(dir.resolve("iso.after.camera.png"));
+    var result = RenderInspection.inspect(site, PLAN);
+    assertEquals(RenderInspection.Status.UNVERIFIED, result.status(), result.reason());
+    assertEquals(2, result.entries().size());
+    assertEquals(null, result.entries().get(0).camera());
+    assertEquals("iso.after.png", result.entries().get(0).filename());
+    var moved = (RenderInspection.Rendered) result.entries().get(1);
+    assertEquals(
+        new RenderInspection.Camera(90, 15, 60, new RenderInspection.Position(1, 0, -2)),
+        moved.camera());
+    assertEquals("iso.after.camera.png", moved.filename());
+  }
+
+  @Test
+  void readsMovedCameraOnFailedEntry() throws Exception {
+    Path index = fixture(EMPTY_PLAN, "no-cells").resolve("renders.json");
+    String topFailure =
+        "{\"failed\":{\"cause\":\"no_cells\",\"code\":\"AE7001\",\"message\":\"The view top";
+    Files.writeString(
+        index,
+        Files.readString(index).replace(topFailure, "{" + CAMERA + "," + topFailure.substring(1)));
+    var result = RenderInspection.inspect(site, EMPTY_PLAN);
+    assertEquals(RenderInspection.Status.UNVERIFIED, result.status(), result.reason());
+    var failed = (RenderInspection.Failed) result.entries().get(1);
+    assertEquals(90, failed.camera().orbit());
+    assertEquals("top.change.camera.png", failed.filename());
+  }
+
+  @Test
+  void refusesMalformedCameraEntries() throws Exception {
+    Path dir = fixture(PLAN, "camera-view");
+    Files.createFile(dir.resolve("iso.after.png"));
+    Files.createFile(dir.resolve("iso.after.camera.png"));
+    Path index = dir.resolve("renders.json");
+    String original = Files.readString(index);
+    String[][] malformed = {
+      {
+        "default camera",
+        "\"distance\":60,\"orbit\":90,\"shift\":[1,0,-2],\"tilt\":15",
+        "\"distance\":100,\"orbit\":0,\"shift\":[0,0,0],\"tilt\":0"
+      },
+      {"orbit range", "\"orbit\":90", "\"orbit\":360"},
+      {"negative orbit", "\"orbit\":90", "\"orbit\":-1"},
+      {"tilt range", "\"tilt\":15", "\"tilt\":91"},
+      {"distance range", "\"distance\":60", "\"distance\":0"},
+      {"distance high", "\"distance\":60", "\"distance\":401"},
+      {"shift range", "[1,0,-2]", "[30000001,0,-2]"},
+      {"shift arity", "[1,0,-2]", "[1,0]"},
+      {"fractional orbit", "\"orbit\":90", "\"orbit\":90.5"},
+      {"string orbit", "\"orbit\":90", "\"orbit\":\"90\""},
+      {"missing tilt", ",\"tilt\":15", ""},
+      {"camera not object", CAMERA, "\"camera\":5"},
+      {"null camera", CAMERA, "\"camera\":null"}
+    };
+    for (String[] change : malformed) {
+      Files.writeString(index, original.replace(change[1], change[2]));
+      var result = RenderInspection.inspect(site, PLAN);
+      assertEquals(RenderInspection.Status.MALFORMED, result.status(), change[0]);
+    }
+    Files.writeString(index, original.replace("\"tilt\":15", "\"future\":1,\"tilt\":15"));
+    assertEquals(
+        RenderInspection.Status.MALFORMED,
+        RenderInspection.inspect(site, PLAN).status(),
+        "unknown camera member");
+  }
+
+  @Test
+  void ordersDefaultBeforeCameraAndRejectsDuplicates() throws Exception {
+    Path dir = fixture(PLAN, "camera-view");
+    Files.createFile(dir.resolve("iso.after.png"));
+    Files.createFile(dir.resolve("iso.after.camera.png"));
+    Path index = dir.resolve("renders.json");
+    String original = Files.readString(index);
+    int split = original.indexOf("},{\"assets\"") + 1;
+    String head = "{\"images\":[";
+    String tail = "],\"plan_id\":\"" + PLAN + "\"}";
+    String defaultEntry = original.substring(head.length(), split);
+    String cameraEntry = original.substring(split + 1, original.indexOf(tail));
+    Files.writeString(index, head + cameraEntry + "," + defaultEntry + tail);
+    assertEquals(RenderInspection.Status.MALFORMED, RenderInspection.inspect(site, PLAN).status());
+    Files.writeString(index, head + cameraEntry + "," + cameraEntry + tail);
+    assertEquals(RenderInspection.Status.MALFORMED, RenderInspection.inspect(site, PLAN).status());
+    Files.writeString(index, head + defaultEntry + "," + defaultEntry + tail);
+    assertEquals(RenderInspection.Status.MALFORMED, RenderInspection.inspect(site, PLAN).status());
+  }
+
   @Test
   void inspectsPinnedFailedEntriesWithoutImage() throws Exception {
     fixture(EMPTY_PLAN, "no-cells");

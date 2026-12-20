@@ -5,6 +5,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.assemblyengine.studio.artifacts.RenderInspection.Camera;
 import org.assemblyengine.studio.artifacts.RenderInspection.Counts;
 import org.assemblyengine.studio.artifacts.RenderInspection.Entry;
 import org.assemblyengine.studio.artifacts.RenderInspection.Failed;
@@ -23,6 +24,7 @@ final class RenderIndex {
   private static final Set<String> RENDERED =
       Set.of(
           "assets",
+          "camera",
           "dhash",
           "fallbacks",
           "frame",
@@ -32,10 +34,14 @@ final class RenderIndex {
           "unknown",
           "unknown_margin",
           "view");
-  private static final Set<String> FAILED = Set.of("failed", "image", "view");
+  private static final Set<String> FAILED = Set.of("camera", "failed", "image", "view");
+  private static final Set<String> CAMERA = Set.of("distance", "orbit", "shift", "tilt");
   private static final Set<String> IMAGE_KINDS = Set.of("after", "before", "change");
+  // The default slot sorts before the moved-camera slot of the same view and image.
   private static final Comparator<Entry> ORDER =
-      Comparator.comparing(Entry::view).thenComparing(Entry::image);
+      Comparator.comparing(Entry::view)
+          .thenComparing(Entry::image)
+          .thenComparing(entry -> entry.camera() != null);
 
   static List<Entry> decode(String text, String planId) throws Failure {
     try {
@@ -78,14 +84,40 @@ final class RenderIndex {
         || !view.matches("[a-z][a-z0-9_]*")
         || !(image.get("image") instanceof String kind)
         || !IMAGE_KINDS.contains(kind)) throw malformed("Invalid view or image");
+    Camera camera = image.containsKey("camera") ? camera(image.get("camera")) : null;
     if (failed) {
       if (!(image.get("failed") instanceof Map<?, ?>)) throw malformed("Invalid finding");
-      return new Failed(view, kind, EngineFinding.parse(Json.object(image.get("failed"))));
+      return new Failed(view, kind, EngineFinding.parse(Json.object(image.get("failed"))), camera);
     }
-    return decodeRendered(image, view, kind);
+    return decodeRendered(image, view, kind, camera);
   }
 
-  private static Rendered decodeRendered(Map<?, ?> image, String view, String kind) throws Failure {
+  /// Decodes a moved camera with the engine's ranges. The engine never writes the default camera,
+  /// so an entry that spells it is malformed.
+  private static Camera camera(Object value) throws Failure {
+    if (!(value instanceof Map<?, ?> map) || !map.keySet().equals(CAMERA))
+      throw malformed("Invalid camera");
+    if (!(map.get("orbit") instanceof Long orbit)
+        || !(map.get("tilt") instanceof Long tilt)
+        || !(map.get("distance") instanceof Long distance)
+        || orbit < 0
+        || orbit > 359
+        || tilt < -90
+        || tilt > 90
+        || distance < 1
+        || distance > 400) throw malformed("Invalid camera");
+    Position shift = position(map.get("shift"));
+    try {
+      var camera = new Camera(orbit.intValue(), tilt.intValue(), distance.intValue(), shift);
+      if (camera.isDefault()) throw malformed("Default camera is recorded");
+      return camera;
+    } catch (IllegalArgumentException e) {
+      throw malformed("Invalid camera");
+    }
+  }
+
+  private static Rendered decodeRendered(Map<?, ?> image, String view, String kind, Camera camera)
+      throws Failure {
     Provenance provenance = provenance(image);
     if (!(image.get("frame") instanceof Map<?, ?> frame)
         || !frame.keySet().equals(Set.of("min", "max"))) throw malformed("Invalid rendered fields");
@@ -95,7 +127,8 @@ final class RenderIndex {
         kind,
         provenance,
         new Frame(position(frame.get("min")), position(frame.get("max"))),
-        counts);
+        counts,
+        camera);
   }
 
   private static Provenance provenance(Map<?, ?> image) throws Failure {

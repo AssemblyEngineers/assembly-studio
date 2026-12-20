@@ -47,18 +47,43 @@ public final class RenderInspection {
 
   public record Counts(long fallbacks, long planFallbacks, long unknown, long unknownMargin) {}
 
+  /// A moved camera, relative to the view's own pose. The engine never records the default camera,
+  /// so a `Camera` on an entry always names a moved one.
+  public record Camera(int orbit, int tilt, int distance, Position shift) {
+    public static final long SHIFT_LIMIT = 30_000_000L;
+    public static final Camera DEFAULT = new Camera(0, 0, 100, new Position(0, 0, 0));
+
+    public Camera {
+      Objects.requireNonNull(shift);
+      if (orbit < 0 || orbit > 359) throw new IllegalArgumentException("orbit out of range");
+      if (tilt < -90 || tilt > 90) throw new IllegalArgumentException("tilt out of range");
+      if (distance < 1 || distance > 400)
+        throw new IllegalArgumentException("distance out of range");
+      for (long axis : new long[] {shift.x(), shift.y(), shift.z()})
+        if (axis < -SHIFT_LIMIT || axis > SHIFT_LIMIT)
+          throw new IllegalArgumentException("shift out of range");
+    }
+
+    public boolean isDefault() {
+      return equals(DEFAULT);
+    }
+  }
+
   public sealed interface Entry permits Rendered, Failed {
     String view();
 
     String image();
 
+    /// The moved camera of this entry, or null for the view's default slot.
+    Camera camera();
+
     default String filename() {
-      return view() + "." + image() + ".png";
+      return view() + "." + image() + (camera() == null ? "" : ".camera") + ".png";
     }
   }
 
   public record Rendered(
-      String view, String image, Provenance provenance, Frame frame, Counts counts)
+      String view, String image, Provenance provenance, Frame frame, Counts counts, Camera camera)
       implements Entry {
     public Rendered {
       Objects.requireNonNull(view);
@@ -67,13 +92,22 @@ public final class RenderInspection {
       Objects.requireNonNull(frame);
       Objects.requireNonNull(counts);
     }
+
+    public Rendered(String view, String image, Provenance provenance, Frame frame, Counts counts) {
+      this(view, image, provenance, frame, counts, null);
+    }
   }
 
-  public record Failed(String view, String image, EngineFinding finding) implements Entry {
+  public record Failed(String view, String image, EngineFinding finding, Camera camera)
+      implements Entry {
     public Failed {
       Objects.requireNonNull(view);
       Objects.requireNonNull(image);
       Objects.requireNonNull(finding);
+    }
+
+    public Failed(String view, String image, EngineFinding finding) {
+      this(view, image, finding, null);
     }
   }
 

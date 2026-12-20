@@ -37,7 +37,8 @@ record SavedRender(String plan, Rendered entry, FileStamp stamp) {
   static List<SavedRender> listed(Path site, String plan) {
     var result = new ArrayList<SavedRender>();
     for (var entry : RenderInspection.inspect(site, plan).entries()) {
-      if (entry instanceof Rendered image) {
+      // The engine refuses to note a moved-camera image, so it is not offered as a choice.
+      if (entry instanceof Rendered image && image.camera() == null) {
         FileStamp.read(site.resolve(path(plan, image)))
             .ifPresent(stamp -> result.add(new SavedRender(plan, image, stamp)));
       }
