@@ -94,19 +94,6 @@ def _unchanged(folder, record, names):
     return True
 
 
-def java_feature(java):
-    """The JDK's feature release, such as "25", or None if java is not a JDK."""
-    if not (java / "bin/java").is_file() or not (java / "bin/javac").is_file():
-        return None
-    try:
-        for line in (java / "release").read_text().splitlines():
-            if line.startswith("JAVA_VERSION="):
-                return line.split("=", 1)[1].strip('"').split(".")[0]
-    except OSError:
-        return None
-    return None
-
-
 def git(repo, *args, **kwargs):
     return subprocess.run(["git", "-C", str(repo), *args], **kwargs)
 
@@ -183,7 +170,7 @@ def install(runtimes, repo, java, work, revision, modules, build_engine=build_en
 
 
 def _install(runtimes, target, repo, java, work, revision, modules, build_engine, say):
-    if java is None or java_feature(Path(java)) != "25":
+    if java is None or build.jdk_feature(Path(java)) != "25":
         raise InstallError("No Java 25 JDK found. Install one, such as Temurin 25, and try again.")
     java = Path(java).resolve()
     top = (git(repo, "rev-parse", "--show-toplevel", capture_output=True, text=True)

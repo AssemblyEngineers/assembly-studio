@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Build a candidate external Engine runtime, not a compatibility attestation."""
+"""Build a candidate external Engine runtime, not a compatibility attestation.
+
+The profile pins the source archive, the Gradle wrapper and distribution, the dependency
+verification metadata and the hashes of the launcher and runtime JARs. The JDK only has to be
+of the profile's feature release; which one built the runtime is recorded in candidate.json.
+"""
 
 import argparse
 import hashlib
@@ -13,7 +18,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-# The strict builder verifies a specific platform, source archive and binary inventory.
+# The strict builder verifies a specific source archive, build inputs and runtime inventory.
 PINNED_PROFILE = (HERE / "pinned-profile").read_text().strip()
 # The first profile predates these keys, so its layout is the default for a profile without them.
 DEFAULT_MODULES = ["cli", "engine", "sync-protocol", "canonical-json", "extension-api"]
@@ -36,6 +41,33 @@ def inventory(root):
         for p in sorted(root.rglob("*"))
         if p.is_file() and not p.is_symlink()
     }
+
+
+def jdk_feature(java):
+    """The JDK's feature release, such as "25", or None if java is not a JDK."""
+    if not (java / "bin/java").is_file() or not (java / "bin/javac").is_file():
+        return None
+    try:
+        for line in (java / "release").read_text().splitlines():
+            if line.startswith("JAVA_VERSION="):
+                return line.split("=", 1)[1].strip('"').split(".")[0]
+    except OSError:
+        return None
+    return None
+
+
+def require_jdk(java, profile):
+    """Raise ValueError unless java is a JDK of the feature release the profile names.
+
+    A profile pins the JDK by feature release, not by its bytes. The runtime JARs are pinned by
+    hash, and builds of the same source with different JDK 25 updates or vendors give the same
+    JARs, so a byte pin of the JDK only tied verification to the machine that wrote the profile.
+    """
+    wanted = profile["jdk_feature"]
+    found = jdk_feature(java)
+    if found != wanted:
+        described = "no JDK" if found is None else f"JDK {found}"
+        raise ValueError(f"Found {described} at {java}; the Engine runtime needs JDK {wanted}")
 
 
 def _write_launcher(launcher, names):
@@ -171,20 +203,12 @@ def main():
         parser.error("output and work must be separate directories")
     if out.exists() or work.exists():
         parser.error("output and work must not already exist")
-    if not (java / "bin/java").is_file() or not (java / "bin/javac").is_file():
-        parser.error("java-home must be a JDK")
+    try:
+        require_jdk(java, profile)
+    except ValueError as failure:
+        parser.error(str(failure))
     if any(path.is_symlink() for path in java.rglob("*")):
         parser.error("JDK must not contain symbolic links")
-    if inventory(java) != profile["jdk_files_sha256"]:
-        parser.error("JDK files differ from the candidate profile")
-    if {
-        "system": platform.system(),
-        "release": platform.mac_ver()[0]
-        if platform.system() == "Darwin"
-        else platform.release(),
-        "machine": platform.machine(),
-    } != profile["platform"]:
-        parser.error("platform differs from the candidate profile")
     out.parent.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True)
     archive = work / "source.tar"

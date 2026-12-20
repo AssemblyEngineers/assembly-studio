@@ -1,5 +1,4 @@
 import json
-import platform
 import subprocess
 import tempfile
 import unittest
@@ -35,6 +34,7 @@ class PinUpdateTest(unittest.TestCase):
         self.write(self.runtime / "lib/dependency.jar", b"dependency")
         for name in ("jdk/bin/java", "jdk/bin/javac"):
             self.write(self.runtime / name, name.encode()).chmod(0o755)
+        self.write(self.runtime / "jdk/release", b'JAVA_VERSION="25.0.1"\n')
         launcher = self.runtime / "ae"
         build._write_launcher(launcher, ["cli.jar", "dependency.jar"])
 
@@ -43,7 +43,7 @@ class PinUpdateTest(unittest.TestCase):
         self.fixture = {
             "source_revision": previous,
             "launcher_sha256": build.digest(launcher),
-            "jdk_files_sha256": build.inventory(self.runtime / "jdk"),
+            "jdk_feature": "25",
             "runtime_sha256": {"cli.jar": "b" * 64},
         }
         self.profile = {
@@ -55,12 +55,6 @@ class PinUpdateTest(unittest.TestCase):
             "status": "review candidate, not promoted",
             "modules": ["cli"],
             "launch": {"module_path": ["lib/cli.jar", "lib/dependency.jar"]},
-            "platform": {
-                "system": platform.system(),
-                "machine": platform.machine(),
-                "release": platform.mac_ver()[0] if platform.system() == "Darwin"
-                else platform.release(),
-            },
         }
         for path in (update_pin.SOURCE_PIN, update_pin.SCHEMA_PIN):
             self.write(self.studio / path, (previous + "\n").encode())
@@ -145,12 +139,29 @@ class PinUpdateTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, r"cli\.jar, extra\.jar differ"):
                 self.prepare_candidate()
 
-    def test_an_unapproved_jdk_or_launcher_stops_before_the_rebuild(self):
-        for name, message in (("jdk/bin/javac", "JDK differs"), ("ae", "Launcher differs")):
+    def test_any_build_of_the_pinned_jdk_release_on_any_host_can_verify(self):
+        # Another update or vendor of JDK 25 has different bytes from the one that wrote the pin.
+        (self.runtime / "jdk/bin/javac").write_bytes(b"another JDK 25 build")
+        self.write(self.runtime / "jdk/release", b'JAVA_VERSION="25.0.9"\nIMPLEMENTOR="Other"\n')
+        with patch.object(update_pin, "rebuild", return_value=(self.archive, self.engine)):
+            diff = self.prepare_candidate()
+        self.assertIn(update_pin.FIXTURE_PIN.as_posix(), self.changed_paths(diff))
+
+    def test_profile_and_fixture_must_pin_one_jdk_release(self):
+        self.write_json(update_pin.FIXTURE_PIN, {**self.fixture, "jdk_feature": "26"})
+        with patch.object(update_pin, "rebuild") as rebuild:
+            with self.assertRaisesRegex(ValueError, "pin different JDK releases"):
+                self.prepare_candidate()
+            rebuild.assert_not_called()
+
+    def test_another_jdk_release_or_launcher_stops_before_the_rebuild(self):
+        for name, message in (("jdk/release", "Found JDK 21 .* needs JDK 25"),
+                              ("ae", "Launcher differs")):
             with self.subTest(name=name):
                 path = self.runtime / name
                 original = path.read_bytes()
-                path.write_bytes(b"unapproved")
+                path.write_bytes(b'JAVA_VERSION="21.0.2"\n' if name == "jdk/release"
+                                 else b"unapproved")
                 try:
                     with patch.object(update_pin, "rebuild") as rebuild:
                         with self.assertRaisesRegex(ValueError, message):

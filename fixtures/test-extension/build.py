@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Build the isolated component with the pinned JDK, then let ae write its lock."""
+"""Build the isolated component with the pinned runtime's JDK, then let ae write its lock."""
 
 import argparse
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -14,6 +15,18 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
+
+
+def _engine_runtime():
+    # Loaded by path: this script is also named build.py, so `import build` would find itself.
+    path = ROOT / "tools/engine-runtime/build.py"
+    spec = importlib.util.spec_from_file_location("engine_runtime_build", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+ENGINE_RUNTIME = _engine_runtime()
 RUNTIME_PROFILE = HERE / "runtime.json"
 DEFAULT_RUNTIME = Path.home() / ".config/assembly-studio/runtimes" / json.loads(
     RUNTIME_PROFILE.read_text()
@@ -61,8 +74,12 @@ def main():
     require_hash(runtime / "ae", profile["launcher_sha256"])
     for name, digest in profile["runtime_sha256"].items():
         require_hash(runtime / "lib" / name, digest)
-    for name in ("bin/javac", "lib/modules"):
-        require_hash(runtime / "jdk" / name, profile["jdk_files_sha256"][name])
+    # The JDK only compiles the fixture with --release, so any JDK of the pinned feature release
+    # gives the same classes. The Engine JARs it compiles against are pinned by hash above.
+    try:
+        ENGINE_RUNTIME.require_jdk(runtime / "jdk", profile)
+    except ValueError as failure:
+        parser.error(str(failure))
     with tempfile.TemporaryDirectory(prefix="studio-test-extension-") as temporary:
         work = Path(temporary)
         for part, dependencies in (

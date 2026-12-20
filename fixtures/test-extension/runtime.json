@@ -1,10 +1,7 @@
 {
   "source_revision": "c7f0495667399bebab31d615cd6ced94955feeff",
   "launcher_sha256": "b9e46e1b2aed754a2ece126a0913b681cddddd9ac22ba0c08f5e8b5134e23a38",
-  "jdk_files_sha256": {
-    "bin/javac": "03fd68d028ed83887d734e85e337c5d3e1c8165aa8e80c0a97fd5feca0b2c7bb",
-    "lib/modules": "c455ed7dc2ad2653d74aca8c535ba5bf57829f8b92a8adc346124e7739d2e5c5"
-  },
+  "jdk_feature": "25",
   "runtime_sha256": {
     "authoring-api.jar": "373b20027aedb2d89d7be982fd8da27abe797de9bd1169f7caceb165ce21b077",
     "authoring.jar": "802a780bb64ad26457c08e4ac198338e9fa32310fb5b10503337ab51ee2e3e3c",

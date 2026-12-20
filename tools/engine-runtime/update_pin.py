@@ -5,7 +5,6 @@ import argparse
 import difflib
 import json
 import os
-import platform
 import re
 import shutil
 import subprocess
@@ -42,14 +41,8 @@ def verify_schemas(studio, repo, revision):
 
 
 def verify_build_inputs(runtime, profile, fixture):
-    system = platform.system()
-    host = {
-        "system": system,
-        "release": platform.mac_ver()[0] if system == "Darwin" else platform.release(),
-        "machine": platform.machine(),
-    }
-    if host != profile["platform"]:
-        raise ValueError("Host does not match the approved candidate platform")
+    # Any host with a JDK of the pinned feature release can verify a pin: the rebuild below
+    # reproduces the runtime JARs from the exact source and compares them byte for byte.
     for path in (runtime / "ae", runtime / "jdk/bin/java", runtime / "jdk/bin/javac"):
         if not path.is_file() or not os.access(path, os.X_OK):
             raise ValueError(f"Runtime executable {path} is missing or cannot run")
@@ -59,11 +52,9 @@ def verify_build_inputs(runtime, profile, fixture):
     launcher = build.digest(runtime / "ae")
     if launcher != profile["launcher_sha256"] or launcher != fixture["launcher_sha256"]:
         raise ValueError("Launcher differs from the approved pins")
-    jdk = build.inventory(runtime / "jdk")
-    if jdk != profile["jdk_files_sha256"] or any(
-        jdk.get(name) != digest for name, digest in fixture["jdk_files_sha256"].items()
-    ):
-        raise ValueError("JDK differs from the approved pins")
+    if profile["jdk_feature"] != fixture["jdk_feature"]:
+        raise ValueError("The candidate profile and test extension pin different JDK releases")
+    build.require_jdk(runtime / "jdk", profile)
 
 
 def rebuild(studio, repo, revision, java, profile, work):
