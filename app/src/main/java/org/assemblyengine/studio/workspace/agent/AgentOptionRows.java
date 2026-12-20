@@ -114,6 +114,20 @@ final class AgentOptionRows {
                 : AgentSaid.code(option.currentValue()));
   }
 
+  /// What a line in the conversation calls the choice in force: the chip's label, with the value
+  /// after it when another choice the agent offers has the same name. A line that said a model
+  /// changed from one name to the same name would tell the builder nothing.
+  static String distinctLabel(ConfigOption option) {
+    var label = chipLabel(option);
+    if (option.isBoolean()) return label;
+    boolean shared =
+        choices(option).stream()
+            .anyMatch(choice ->
+                !choice.value().equals(option.currentValue())
+                    && new Choice(choice, false, "", false).label().equals(label));
+    return shared ? label + " (" + AgentSaid.code(option.currentValue()) + ")" : label;
+  }
+
   private static int prefixes(List<ConfigChoice> choices) {
     var distinct = new HashSet<String>();
     for (var choice : choices) {

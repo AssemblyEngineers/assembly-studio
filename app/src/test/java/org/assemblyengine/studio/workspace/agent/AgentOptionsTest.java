@@ -288,24 +288,113 @@ class AgentOptionsTest {
   }
 
   /// The reply and the update reach the event thread by different paths. Both are taken in one
-  /// event here, so the reply is surely handled after the update that came later than its request.
+  /// event here, so the reply is surely handled after the update. The update may have left the
+  /// agent before the choice reached it, so its old value for the option is no change of the
+  /// agent's: the chip keeps the choice, the reply settles it, and nothing is said. The update's
+  /// other options are newer than the reply's list and stay.
   @Test
-  void aReplyAskedBeforeAnUpdateDoesNotPutItsListOverTheUpdates() throws Exception {
+  void anUpdateWhileAChoiceIsOnItsWayLeavesThatOptionToTheReply() throws Exception {
     open(
         Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
         List.of(set(4, "thinking", "high"), reply(4, all("high", "default"))));
     SwingUtilities.invokeAndWait(() -> {
       options.choose("thinking", "high");
-      options.replace(AgentProtocol.configOptions(all("off", "plan").get("configOptions")));
+      options.replace(AgentProtocol.configOptions(all("medium", "plan").get("configOptions")));
+      assertEquals("mode=plan thinking=high", shown(), "the choice stays on show");
     });
     // The choice is still settled, which remembers it, so waiting for that waits for the reply.
     await(() -> !preferences.agentChoices(KEY, "thinking").isEmpty());
-    assertEquals("mode=plan thinking=off", shown(), "the update is the newer word");
-    // The agent took High and then moved to Off, which is said once the reply is in.
+    assertEquals("mode=plan thinking=high", shown());
+    assertEquals(List.of(), overrides, "the agent changed nothing on its own");
+    // Once the reply is in, an update that moves off the choice is the agent's own change.
+    SwingUtilities.invokeAndWait(() -> {
+      options.replace(AgentProtocol.configOptions(all("off", "plan").get("configOptions")));
+      assertEquals("mode=plan thinking=off", shown());
+    });
     assertEquals(
         List.of(
             "omp changed Thinking from High to Off on its own. Studio didn’t ask for this change."),
         overrides);
+  }
+
+  /// A reply that answers with another value than the update on show had is the agent's word on the
+  /// option, even though the update came in after the choice was sent.
+  @Test
+  void aReplyAfterAnUpdateStillShowsWhatTheAgentAnswered() throws Exception {
+    open(
+        Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
+        List.of(set(4, "thinking", "high"), reply(4, all("off", "default"))));
+    SwingUtilities.invokeAndWait(() -> {
+      options.choose("thinking", "high");
+      options.replace(AgentProtocol.configOptions(all("medium", "plan").get("configOptions")));
+    });
+    await(() -> !overrides.isEmpty());
+    assertEquals("mode=plan thinking=off", shown());
+    assertEquals(List.of("omp kept Thinking at Off when Studio asked for High."), overrides);
+  }
+
+  /// The Claude adapter leaves the plan mode when the builder approves the plan, and says so with
+  /// an update. The builder's answer moved it, so the line must not say the agent did it alone.
+  @Test
+  void aChangeAfterTheBuilderAnsweredARequestIsNotSaidToBeTheAgentsOwn() throws Exception {
+    open(
+        Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
+        List.of(set(4, "mode", "plan"), reply(4, all("medium", "plan"))));
+    SwingUtilities.invokeAndWait(() -> options.choose("mode", "plan"));
+    await(() -> options.find("mode").orElseThrow().currentValue().equals("plan") && idle());
+    SwingUtilities.invokeAndWait(() -> {
+      options.turnStarted();
+      options.requestAnswered();
+      options.replace(AgentProtocol.configOptions(all("medium", "default").get("configOptions")));
+      assertEquals(
+          List.of("omp changed Mode from Plan to Default after you answered its request."),
+          overrides);
+    });
+  }
+
+  /// Two choices may share a name, such as a model and a dated snapshot of it. A line that names
+  /// both by that name alone would say the model changed to itself.
+  @Test
+  void aChangeBetweenChoicesThatShareANameSaysTheirValues() throws Exception {
+    Map<String, Object> haiku = Map.of("configOptions", List.of(model("claude-haiku-4-5")));
+    open(
+        Map.of("sessionId", "s", "configOptions", List.of(model("claude-opus-5"))),
+        List.of(set(4, "model", "claude-haiku-4-5"), reply(4, haiku)));
+    SwingUtilities.invokeAndWait(() -> options.choose("model", "claude-haiku-4-5"));
+    await(() -> !preferences.agentChoices(KEY, "model").isEmpty());
+    SwingUtilities.invokeAndWait(() -> {
+      options.replace(AgentProtocol.configOptions(List.of(model("claude-haiku-4-5-20251001"))));
+      assertEquals(
+          List.of(
+              "omp changed Model from Claude Haiku 4.5 (claude-haiku-4-5) to Claude Haiku 4.5"
+                  + " (claude-haiku-4-5-20251001) on its own. Studio didn’t ask for this change."),
+          overrides);
+    });
+  }
+
+  private static Map<String, Object> model(String current) {
+    return Map.of(
+        "id",
+        "model",
+        "name",
+        "Model",
+        "category",
+        "model",
+        "type",
+        "select",
+        "currentValue",
+        current,
+        "options",
+        List.of(
+            Map.of("value", "claude-opus-5", "name", "Claude Opus 5"),
+            Map.of("value", "claude-haiku-4-5", "name", "Claude Haiku 4.5"),
+            Map.of("value", "claude-haiku-4-5-20251001", "name", "Claude Haiku 4.5")));
+  }
+
+  /// Whether every choice sent has been answered: the mode is not remembered, so nothing else says
+  /// when its reply is in.
+  private boolean idle() {
+    return !options.waiting();
   }
 
   /// An agent may move off a model the builder chose in the middle of a turn, as omp does when a

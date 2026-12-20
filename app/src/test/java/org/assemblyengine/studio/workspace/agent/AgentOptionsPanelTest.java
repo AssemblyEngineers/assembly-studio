@@ -26,6 +26,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.ScriptedAgent;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -36,6 +37,13 @@ class AgentOptionsPanelTest {
   @TempDir Path temporary;
   private final ChildProcesses children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
   private AgentPanel panel;
+
+  @BeforeEach
+  void canonicalSite() throws Exception {
+    // Studio refuses to send a message for a site reached through a link, as the temporary folder
+    // is on macOS.
+    temporary = temporary.toRealPath();
+  }
 
   @AfterEach
   void close() throws Exception {
@@ -52,9 +60,19 @@ class AgentOptionsPanelTest {
   }
 
   private AgentPanel connected(Map<String, Object> opened) throws Exception {
+    return connected(opened, List.of(), List.of());
+  }
+
+  /// @param settingMode what the agent sends while Studio sets the session's mode
+  /// @param turns what the agent expects and sends after the session is open
+  private AgentPanel connected(
+      Map<String, Object> opened,
+      List<Map<String, Object>> settingMode,
+      List<Map<String, Object>> turns)
+      throws Exception {
     var script = Files.createTempFile(temporary, "agent-", ".jsonl");
     ScriptedAgent.writeScript(
-        script, AgentPolicy.of(temporary, null, List.of()), opened, List.of());
+        script, AgentPolicy.of(temporary, null, List.of()), opened, settingMode, turns);
     var command = ScriptedAgent.command(script);
     var holder = new AtomicReference<AgentPanel>();
     SwingUtilities.invokeAndWait(() -> {
@@ -290,6 +308,203 @@ class AgentOptionsPanelTest {
         assertEquals(send.getPreferredSize().height, send.getHeight(), "Send keeps its height");
       });
     }
+  }
+
+  /// The omp options, with the mode the agent says is in force.
+  @SuppressWarnings("unchecked")
+  private static List<Map<String, Object>> withMode(String mode) throws Exception {
+    var all = new java.util.ArrayList<Map<String, Object>>();
+    for (var option : (List<Map<String, Object>>) ompOptions()) {
+      var copy = new java.util.HashMap<>(option);
+      if ("mode".equals(copy.get("id"))) copy.put("currentValue", mode);
+      all.add(copy);
+    }
+    return all;
+  }
+
+  private static Map<String, Object> optionsUpdate(List<Map<String, Object>> options) {
+    return ScriptedAgent.update(
+        Map.of("sessionUpdate", "config_option_update", "configOptions", options));
+  }
+
+  /// The Claude adapter answers session/new with the mode it would start in, then says the mode
+  /// Studio set while Studio is still opening the session. The chip shows the mode the agent says
+  /// last, which is the one it works in.
+  @Test
+  void theModeChipShowsTheModeTheAgentSaysWhileTheSessionOpens() throws Exception {
+    connected(
+        Map.of("sessionId", "s", "configOptions", withMode("plan")),
+        List.of(optionsUpdate(withMode("default"))),
+        List.of());
+    await(() -> "Default".equals(chip("mode").getText()));
+  }
+
+  /// A step the builder allows can move the agent's mode, as approving a plan takes the Claude
+  /// adapter out of the plan mode. The line about it says that it followed the answer, not that the
+  /// agent changed the mode on its own.
+  @Test
+  void aModeChangeAfterTheBuilderAllowsAStepSaysItFollowedTheAnswer() throws Exception {
+    var tool = Map.<String, Object>of("toolCallId", "plan-1", "title", "Exit plan mode");
+    var options =
+        List.of(
+            Map.of("optionId", "yes", "name", "Yes", "kind", "allow_once"),
+            Map.of("optionId", "no", "name", "No", "kind", "reject_once"));
+    connected(
+        Map.of("sessionId", "s", "configOptions", withMode("default")),
+        List.of(),
+        List.of(
+            ScriptedAgent.expect(
+                4,
+                "session/set_config_option",
+                Map.of("sessionId", "s", "configId", "mode", "value", "plan")),
+            ScriptedAgent.reply(4, Map.of("configOptions", withMode("plan"))),
+            ScriptedAgent.expect(
+                5, "session/prompt", ScriptedAgent.prompt("Site details\n{}", "Make a plan.")),
+            Map.of(
+                "send",
+                Map.of(
+                    "jsonrpc",
+                    "2.0",
+                    "id",
+                    11,
+                    "method",
+                    "session/request_permission",
+                    "params",
+                    Map.of("sessionId", "s", "toolCall", tool, "options", options))),
+            Map.of(
+                "expect",
+                Map.of(
+                    "jsonrpc",
+                    "2.0",
+                    "id",
+                    11,
+                    "result",
+                    Map.of("outcome", Map.of("outcome", "selected", "optionId", "yes")))),
+            optionsUpdate(withMode("default")),
+            ScriptedAgent.reply(5, Map.of("stopReason", "end_turn"))));
+    // The mode chip is folded at this width, so the choice is made from the folded menu.
+    var chips = (AgentOptionChips) onEdt(() -> find(panel, "agentOptions.chips"));
+    SwingUtilities.invokeAndWait(() -> {
+      chips.paneWidth(339);
+      choose(chips.foldedMenu(), "Mode: Default", "Plan");
+    });
+    await(() -> modeIs(chips, "plan"));
+    SwingUtilities.invokeAndWait(
+        () -> ((javax.swing.JTextArea) find(panel, "agentComposer")).setText("Make a plan."));
+    await(() -> panel.unavailableReason("agent.send") == null);
+    SwingUtilities.invokeAndWait(() -> panel.run("agent.send"));
+    await(panel::needsPermission);
+    SwingUtilities.invokeAndWait(() -> panel.run("agent.allow"));
+    await(() -> modeIs(chips, "default") && !panel.turnRunning());
+    SwingUtilities.invokeAndWait(() -> {
+      var said = ((javax.swing.text.JTextComponent) find(panel, "agentTranscript")).getText();
+      assertTrue(
+          said.contains("omp changed Mode from Plan to Default after you answered its request."),
+          said);
+      assertFalse(said.contains("on its own"), said);
+    });
+  }
+
+  private static boolean modeIs(AgentOptionChips chips, String value) {
+    for (var item : chips.foldedMenu().getSubElements())
+      if (item instanceof javax.swing.JMenu menu && menu.getText().startsWith("Mode: "))
+        return menu.getText().equals("Mode: " + ("plan".equals(value) ? "Plan" : "Default"));
+    return false;
+  }
+
+  /// Clicks a choice in a submenu of a menu, by the submenu's and the choice's text.
+  private static void choose(javax.swing.JPopupMenu menu, String submenu, String choice) {
+    for (var element : menu.getSubElements()) {
+      if (!(element instanceof javax.swing.JMenu sub) || !sub.getText().equals(submenu)) continue;
+      for (int at = 0; at < sub.getItemCount(); at++)
+        if (sub.getItem(at).getText().equals(choice)) {
+          sub.getItem(at).doClick();
+          return;
+        }
+    }
+    throw new AssertionError("No " + choice + " under " + submenu);
+  }
+
+  /// The chips share the footer's row with Attach and Send when they fit there, and take a line of
+  /// their own only when they don't. The footer finds out when the chips change, too.
+  @Test
+  void theChipsShareTheFootersRowWhenTheyFitAndMoveOffItWhenTheyDoNot() throws Exception {
+    var gate = temporary.resolve("long-model-name");
+    connected(
+        Map.of("sessionId", "s", "configOptions", ompOptions()),
+        List.of(),
+        List.of(Map.of("awaitFile", gate.toString()), optionsUpdate(withLongModelName())));
+    paint(WIDE, "agent-option-chips-one-row");
+    SwingUtilities.invokeAndWait(() -> assertEquals(Footer.ONE_ROW, footer()));
+    paint(StudioTheme.px("agent-narrow-width"), "agent-option-chips-own-line");
+    SwingUtilities.invokeAndWait(() -> assertEquals(Footer.OWN_LINE, footer()));
+    paint(WIDE, "agent-option-chips-one-row-again");
+    SwingUtilities.invokeAndWait(() -> assertEquals(Footer.ONE_ROW, footer()));
+
+    // Still wide, the agent names a model too long for the row. The chips move to a line of their
+    // own with no resize to tell the footer. AgentDockFooterTest checks the passes this takes.
+    Files.writeString(gate, "");
+    await(() -> chip("model").getText().startsWith("A model with"));
+    SwingUtilities.invokeAndWait(() -> {
+      for (int pass = 0; pass < 6; pass++) relayout(panel);
+      assertEquals(Footer.OWN_LINE, footer());
+      assertFooterHoldsItsParts();
+    });
+  }
+
+  /// Attach, the chips and Send are inside the footer, and none of them overlap.
+  private void assertFooterHoldsItsParts() {
+    var footer = bounds(find(panel, "agentDockFooter"));
+    var parts =
+        List.of(
+            bounds(find(panel, "agentAttach")),
+            bounds(find(panel, "agentOptions.chips")),
+            bounds(find(panel, "agentSend")));
+    for (var part : parts) assertTrue(footer.contains(part), part + " is outside " + footer);
+    for (int at = 0; at < parts.size(); at++)
+      for (int other = at + 1; other < parts.size(); other++)
+        assertFalse(parts.get(at).intersects(parts.get(other)), parts + " overlap");
+  }
+
+  /// A pane wide enough for Attach, the three omp chips and Send on one row.
+  private static final int WIDE = 560;
+
+  private enum Footer {
+    ONE_ROW,
+    OWN_LINE
+  }
+
+  /// Where the chips sit against Attach and Send, from their bounds in the pane.
+  private Footer footer() {
+    var chips = bounds(find(panel, "agentOptions.chips"));
+    var attach = bounds(find(panel, "agentAttach"));
+    var send = bounds(find(panel, "agentSend"));
+    assertTrue(chips.width > 0 && attach.x + attach.width <= send.x);
+    if (chips.y + chips.height <= Math.min(attach.y, send.y)) return Footer.OWN_LINE;
+    assertTrue(attach.x + attach.width <= chips.x && chips.x + chips.width <= send.x);
+    return Footer.ONE_ROW;
+  }
+
+  private java.awt.Rectangle bounds(Component part) {
+    return SwingUtilities.convertRectangle(part.getParent(), part.getBounds(), panel);
+  }
+
+  /// The omp options, with a model whose name is too long for the chips to share the row in a wide
+  /// pane.
+  @SuppressWarnings("unchecked")
+  private static List<Map<String, Object>> withLongModelName() throws Exception {
+    var all = new java.util.ArrayList<Map<String, Object>>();
+    for (var option : (List<Map<String, Object>>) ompOptions()) {
+      var copy = new java.util.HashMap<>(option);
+      if ("model".equals(copy.get("id"))) {
+        copy.put("currentValue", "long");
+        copy.put(
+            "options",
+            List.of(Map.of("value", "long", "name", "A model with a very long name indeed")));
+      }
+      all.add(copy);
+    }
+    return all;
   }
 
   @Test

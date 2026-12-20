@@ -45,6 +45,19 @@ public final class ScriptedAgent {
   public static void writeScript(
       Path script, AgentPolicy policy, Map<String, Object> opened, List<Map<String, Object>> turns)
       throws IOException {
+    writeScript(script, policy, opened, List.of(), turns);
+  }
+
+  /// @param opened what the agent answers to session/new
+  /// @param settingMode what the agent sends after Studio sets the session's mode and before it
+  ///   answers, as the Claude adapter sends the mode it changed to
+  public static void writeScript(
+      Path script,
+      AgentPolicy policy,
+      Map<String, Object> opened,
+      List<Map<String, Object>> settingMode,
+      List<Map<String, Object>> turns)
+      throws IOException {
     var entries = new ArrayList<Map<String, Object>>();
     entries.add(
         expect(
@@ -67,6 +80,7 @@ public final class ScriptedAgent {
                 "cwd", policy.site().toString(), "mcpServers", List.of(), "_meta", policy.meta())));
     entries.add(reply(2, opened));
     entries.add(expect(3, "session/set_mode", Map.of("sessionId", "s", "modeId", "default")));
+    entries.addAll(settingMode);
     entries.add(reply(3, Map.of()));
     entries.add(instructions(policy));
     entries.addAll(turns);

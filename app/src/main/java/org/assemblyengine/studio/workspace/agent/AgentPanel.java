@@ -203,6 +203,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   private Runnable changed = () -> {};
   private final AgentReview proposals;
   private boolean starting;
+  // The newest options the agent sent while its session was being opened, or null.
+  private ConfigUpdate opening;
   private boolean disposed;
   private boolean refreshQueued;
   private long generation;
@@ -967,6 +969,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       connectionFailed(failureToSubscribe);
       return;
     }
+    opening = null;
     opened
         .initialize()
         .thenCompose(ignored -> opened.newSession())
@@ -1027,6 +1030,9 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
           created,
           found == null ? "the agent" : found.name(),
           found == null ? "the agent" : String.join(" ", found.command()));
+      if (opening != null && opening.sessionId().equals(created.id()))
+        agentOptions.replace(opening.options());
+      opening = null;
       sessionEngine = sessionPolicy.engine();
       engineNoted = false;
       if (sessionPolicy.engineShut()) {
@@ -1351,6 +1357,11 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     threadView.scrollRectToVisible(new Rectangle(0, 0, 1, 1));
   }
 
+  /// The builder answered one of the agent's requests, which may move one of its options.
+  void requestAnswered() {
+    agentOptions.requestAnswered();
+  }
+
   void permissionRecorded(ToolCall tool, String detail) {
     append("\nPermission · " + toolName(tool) + "\n" + detail + "\n");
     textRole = "";
@@ -1362,6 +1373,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
 
   private void user(String message) {
     thread.nextTurn();
+    agentOptions.turnStarted();
     thread.said("You", message);
     append("\nYou\n" + message + "\n");
     textRole = "";
@@ -1370,6 +1382,13 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   void update(Update update) {
     // What a closed session, or one Studio never opened, still sends has no place here.
     var session = turns.session();
+    if (!demo && session == null && starting && update instanceof ConfigUpdate config) {
+      // The agent may say its options while Studio is still opening the session, as the Claude
+      // adapter does when Studio sets the manual mode. The session is not Studio's yet, but what
+      // it says is the mode in force, which the chip must show once the session is.
+      opening = config;
+      return;
+    }
     if (!demo && (session == null || !session.id().equals(update.sessionId()))) return;
     if (update instanceof ConfigUpdate config) {
       agentOptions.replace(config.options());

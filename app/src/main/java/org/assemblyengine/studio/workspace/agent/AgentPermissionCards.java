@@ -390,12 +390,21 @@ final class AgentPermissionCards {
       row.refusal.setVisible(true);
     }
     row.status();
+    if (byBuilder(outcome)) panel.requestAnswered();
     var said = tool.command().orElse(tool.title()).code() + "\n" + label;
     var detail =
         refused
             ? SAME_IDS
             : resolution.reason().isEmpty() ? said : said + ": " + resolution.reason();
     panel.permissionRecorded(tool, detail);
+  }
+
+  /// Whether the builder gave the answer, rather than Studio by its rules or by ending the turn.
+  private static boolean byBuilder(AgentPermissions.Outcome outcome) {
+    return switch (outcome) {
+      case DENIED, ALLOWED_ONCE, ALWAYS_ALLOWED, REJECTED_ONCE, ALWAYS_DENIED, ANSWERED -> true;
+      default -> false;
+    };
   }
 
   /// Whether an outcome is the request being turned down, rather than allowed or answered.

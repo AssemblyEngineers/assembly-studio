@@ -45,6 +45,8 @@ final class AgentOptions {
   private long applied;
   // How many updates the agent has sent, so a reply can tell whether one came after it was asked.
   private long updates;
+  // Whether the builder answered a request of the agent's in the current turn.
+  private boolean answered;
 
   /// @param preferences where the builder's choices are remembered, which may answer null when
   ///   there are none to keep, and is asked when a choice is made or a session starts
@@ -150,16 +152,38 @@ final class AgentOptions {
     return !option.category().equals(MODE);
   }
 
+  /// The builder sent a new message, so a request they answer from here on is of this turn.
+  void turnStarted() {
+    answered = false;
+  }
+
+  /// The builder answered one of the agent's requests in this turn. An agent may change an option
+  /// because of the answer: an approved plan takes it out of the plan mode.
+  void requestAnswered() {
+    answered = true;
+  }
+
   /// The agent changed its options. They replace what is shown, and a value Studio chose that the
-  /// agent has since replaced on its own is said once.
+  /// agent has since replaced is said once.
+  ///
+  /// An option with a choice still on its way keeps showing that choice. The update may have left
+  /// the agent before the choice reached it, and the reply to the choice says what the agent made
+  /// of it. Showing the update's value would put back the value the builder just changed.
   void replace(List<ConfigOption> updated) {
     updates++;
-    options = List.copyOf(updated);
+    var shown = new ArrayList<ConfigOption>(updated.size());
+    for (var option : updated) {
+      var asked = pending(option.id()) ? find(option.id()) : Optional.<ConfigOption>empty();
+      shown.add(asked.map(choice -> option.with(choice.currentValue())).orElse(option));
+    }
+    options = List.copyOf(shown);
     changed.run();
     sayOverrides();
   }
 
-  /// Says once each value Studio chose and the agent took that the agent has since replaced.
+  /// Says once each value Studio chose and the agent took that the agent has since replaced. The
+  /// line says the agent did it on its own only when the builder answered none of its requests this
+  /// turn, since an answer can be what moved it.
   private void sayOverrides() {
     for (var option : options) {
       var chosen = taken.get(option.id());
@@ -171,15 +195,22 @@ final class AgentOptions {
               + " changed "
               + AgentOptionRows.optionName(option)
               + " from "
-              + AgentOptionRows.chipLabel(option.with(chosen))
+              + AgentOptionRows.distinctLabel(option.with(chosen))
               + " to "
-              + AgentOptionRows.chipLabel(option)
-              + " on its own. Studio didn’t ask for this change.");
+              + AgentOptionRows.distinctLabel(option)
+              + (answered
+                  ? " after you answered its request."
+                  : " on its own. Studio didn’t ask for this change."));
     }
   }
 
   private boolean pending(String id) {
     return waiting.contains(id);
+  }
+
+  /// Whether a choice Studio sent has not been answered yet.
+  boolean waiting() {
+    return !waiting.isEmpty();
   }
 
   /// Why the first option of a category cannot be chosen now, or null.
@@ -247,12 +278,15 @@ final class AgentOptions {
       // Answers can come back in another order than they were asked. Only the newest holds. The
       // reply and an update from the agent reach the event thread by different paths, so a reply
       // that was sent before an update that has been taken since is older than that update and
-      // must not put its list back. It still ends the choice, which the agent did take.
+      // must not put its list back. Its value for the option it answers still holds: updates
+      // taken while the choice was on its way kept the choice on show rather than their value.
       if (change.number() > applied) {
         applied = change.number();
         if (change.updates() == updates) {
           options = List.copyOf(all);
           changed.run();
+        } else if (newest && all != null) {
+          find(all, option.id()).ifPresent(reply -> show(option.id(), reply.currentValue()));
         }
       }
       var saved = preferences.get();
@@ -286,9 +320,9 @@ final class AgentOptions {
               + " kept "
               + AgentOptionRows.optionName(answered.get())
               + " at "
-              + AgentOptionRows.chipLabel(answered.get())
+              + AgentOptionRows.distinctLabel(answered.get())
               + " when Studio asked for "
-              + AgentOptionRows.chipLabel(answered.get().with(change.value()))
+              + AgentOptionRows.distinctLabel(answered.get().with(change.value()))
               + ".");
       return false;
     }
