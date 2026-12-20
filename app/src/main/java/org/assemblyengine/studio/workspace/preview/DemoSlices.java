@@ -28,7 +28,10 @@ public final class DemoSlices implements SliceSource {
     var next = new ArrayList<CellRun>();
     for (var entry : cells.entrySet()) {
       for (var run : entry.getValue()) {
-        var kind = CellRun.Kind.valueOf(run.role().toUpperCase(java.util.Locale.ROOT));
+        var kind =
+            run.takenBy() != null
+                ? CellRun.Kind.TAKEN
+                : CellRun.Kind.valueOf(run.role().toUpperCase(java.util.Locale.ROOT));
         next.add(
             new CellRun(
                 run.x(),

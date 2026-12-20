@@ -176,7 +176,7 @@ class WorkspaceAvailabilityTest {
           camera.toggle-walk camera.walk-from-here
           camera.go-to camera.reset camera.cut-above camera.cut-raise camera.cut-lower camera.cut-clear camera.cut-selection camera.cut-section
           scene.retry-preview scene.choose-assets scene.clear-assets scene.toggle-outlines scene.toggle-plan scene.toggle-findings scene.show-finding
-          slice.toggle-world slice.toggle-write slice.toggle-clear slice.toggle-adopt slice.toggle-held slice.toggle-conflict slice.toggle-below slice.reset-filters
+          slice.toggle-world slice.toggle-write slice.toggle-clear slice.toggle-adopt slice.toggle-held slice.toggle-taken slice.toggle-conflict slice.toggle-below slice.reset-filters
           view.annotations scene.toggle-annotations annotations.toggle-through-terrain annotations.add-at annotations.add-by-click annotations.add-box annotations.refresh
           scene.mode-3d scene.mode-plan scene.mode-elevation scene.mode-render scene.toggle-see-through
           view.theme-dark view.theme-light view.theme-hc
@@ -268,7 +268,7 @@ class WorkspaceAvailabilityTest {
           camera.toggle-walk camera.walk-from-here camera.walk-inside-selection
           camera.go-to camera.reset camera.cut-above camera.cut-raise camera.cut-lower camera.cut-clear camera.cut-selection camera.cut-section
           scene.toggle-outlines scene.toggle-plan scene.toggle-findings scene.show-finding
-          slice.toggle-world slice.toggle-write slice.toggle-clear slice.toggle-adopt slice.toggle-held slice.toggle-conflict slice.toggle-below slice.reset-filters
+          slice.toggle-world slice.toggle-write slice.toggle-clear slice.toggle-adopt slice.toggle-held slice.toggle-taken slice.toggle-conflict slice.toggle-below slice.reset-filters
           tools.scratch
           view.annotations scene.toggle-annotations annotations.toggle-through-terrain annotations.refresh
           scene.mode-3d scene.mode-plan scene.mode-elevation scene.mode-profile scene.mode-render scene.toggle-see-through

@@ -59,6 +59,8 @@ final class SchematicPainter {
   private static final int CLEAR_HATCH_SPACING = 5;
   private static final float[] ADOPT_DASH = {3, 2};
   private static final float[] SECTION_DASH = {4, 3};
+  private static final float[] TAKEN_DASH = {1, 2};
+  private static final float TAKEN_FILL_ALPHA = 0.18f;
 
   private static final int SELECTION_PADDING = 3;
   private static final int HANDLE_SIZE = 8;
@@ -313,6 +315,16 @@ final class SchematicPainter {
       }
       case CLEAR -> hatch(g, r, visible, StudioTheme.color("cad-plan-clear"));
       case HELD -> hatch(g, r, visible, StudioTheme.color("cad-plan-held"));
+      case TAKEN -> {
+        var taken = StudioTheme.color("cad-plan-taken");
+        g.setColor(withAlpha(taken, TAKEN_FILL_ALPHA));
+        g.fill(visible);
+        var stroke = g.getStroke();
+        g.setStroke(dashed(TAKEN_DASH));
+        g.setColor(taken);
+        outline(g, r, 0);
+        g.setStroke(stroke);
+      }
       case ADOPT -> {
         var stroke = g.getStroke();
         g.setStroke(dashed(ADOPT_DASH));

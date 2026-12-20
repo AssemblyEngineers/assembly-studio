@@ -62,13 +62,36 @@ record DesignSlice(Cut cut, Extent extent, SliceSource.Slice primary, List<CellR
   record Marks(Map<String, List<Run>> runs, int roles, boolean findingHere) {}
 
   static DesignSlice read(SliceSource source, Cut cut, Extent extent, int limit) {
+    return read(source, cut, extent, limit, List.of());
+  }
+
+  /// The source's cells never include a cell its element lost to a later one, so the runs the
+  /// engine reports as taken are added to the slice here, in the plane the cut looks at.
+  static DesignSlice read(
+      SliceSource source, Cut cut, Extent extent, int limit, List<CellRun> taken) {
     if (source == null || extent == null) return new DesignSlice(cut, null, EMPTY, List.of());
-    var primary = source.slice(cut.plane(), cut.at(), limit);
+    var primary =
+        withTaken(source.slice(cut.plane(), cut.at(), limit), cut.plane(), cut.at(), taken);
     var below =
         cut.layerBelow() && cut.at() > Integer.MIN_VALUE
-            ? source.slice(Plane.LAYER, cut.at() - 1, limit).runs()
+            ? withTaken(
+                    source.slice(Plane.LAYER, cut.at() - 1, limit),
+                    Plane.LAYER,
+                    cut.at() - 1,
+                    taken)
+                .runs()
             : List.<CellRun>of();
     return new DesignSlice(cut, extent, primary, below);
+  }
+
+  private static SliceSource.Slice withTaken(
+      SliceSource.Slice slice, Plane plane, int at, List<CellRun> taken) {
+    var here =
+        taken.stream().filter(run -> (plane == Plane.LAYER ? run.y() : run.z()) == at).toList();
+    if (here.isEmpty()) return slice;
+    var runs = new ArrayList<>(slice.runs());
+    runs.addAll(here);
+    return new SliceSource.Slice(runs, slice.truncated());
   }
 
   Marks marks(boolean layerBelow, Conflict conflict) {

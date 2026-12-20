@@ -338,6 +338,7 @@ public final class Actions {
     addLocal("slice.toggle-clear", "Show or hide cells to clear in Top and Side");
     addLocal("slice.toggle-adopt", "Show or hide adopted cells in Top and Side");
     addLocal("slice.toggle-held", "Show or hide held cells in Top and Side");
+    addLocal("slice.toggle-taken", "Show or hide cells lost to a later element in Top and Side");
     addLocal("slice.toggle-conflict", "Show or hide conflicts in Top and Side");
     addLocal("slice.toggle-below", "Show or hide layer below in Top");
     addLocal("slice.reset-filters", "Reset Top and Side filters");

@@ -78,6 +78,7 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
         "slice.toggle-clear",
         "slice.toggle-adopt",
         "slice.toggle-held",
+        "slice.toggle-taken",
         "slice.toggle-conflict",
         "slice.toggle-below",
         "slice.reset-filters");

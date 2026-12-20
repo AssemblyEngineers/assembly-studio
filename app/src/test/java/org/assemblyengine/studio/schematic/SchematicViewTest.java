@@ -895,6 +895,33 @@ class SchematicViewTest {
   }
 
   @Test
+  void aTakenRunGetsTheTakenRoleAndTheToggleHidesIt() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var floor =
+          new org.assemblyengine.studio.lsp.LanguageServer.Element(
+              "floor", "cells", "kernel", "site.ae", 0, 3, null, 0, 1);
+      var kept = new Run(64, 0, 0, 2, "write", "minecraft:stone");
+      var lost = new Run(64, 0, 2, 3, "write", "minecraft:stone", "gate");
+      var view = new SchematicView();
+      view.setSize(600, 400);
+      view.setSite(List.of(floor), Map.of("floor", List.of(kept, lost)), List.of());
+      view.setLayerY(64);
+
+      assertEquals(Role.WRITE, Role.of(kept));
+      assertEquals(Role.TAKEN, Role.of(lost));
+      assertTrue(view.isShown(Role.TAKEN));
+      assertEquals(
+          List.of(Role.WRITE, Role.TAKEN), view.visible().stream().map(m -> m.role()).toList());
+
+      view.setShown(Role.TAKEN, false);
+      assertEquals(List.of(Role.WRITE), view.visible().stream().map(m -> m.role()).toList());
+      view.setShown(Role.TAKEN, true);
+      assertEquals(2, view.visible().size());
+    });
+  }
+
+  @Test
   void switchingToSideShowsTheSectionAndFitsTheView() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       var view = view();

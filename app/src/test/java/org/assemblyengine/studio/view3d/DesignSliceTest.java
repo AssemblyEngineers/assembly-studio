@@ -83,6 +83,56 @@ class DesignSliceTest {
   }
 
   @Test
+  void takenRunsJoinTheirCutAsTakenMarksOwnedByTheElementThatLostThem() {
+    var index = indexOf(List.of(write("gate", 0, 1, 0, 2), write("floor", 0, 2, 0, 2)));
+    var source = new DesignIndexSource(index);
+    var lost = new CellRun(1, 1, 0, 3, CellRun.Kind.TAKEN, List.of("floor"), "minecraft:stone");
+    var elsewhere =
+        new CellRun(1, 9, 0, 3, CellRun.Kind.TAKEN, List.of("floor"), "minecraft:stone");
+    var cut =
+        new DesignSlice.Cut(org.assemblyengine.studio.schematic.SchematicView.Mode.PLAN, 1, false);
+    var extent = index.extent().orElseThrow();
+
+    var plain = DesignSlice.read(source, cut, extent, 100).marks(false, null);
+    assertEquals(
+        0,
+        plain.roles() >> org.assemblyengine.studio.schematic.SchematicView.Role.TAKEN.ordinal()
+            & 1);
+
+    var slice = DesignSlice.read(source, cut, extent, 100, List.of(lost, elsewhere));
+    var marks = slice.marks(false, null);
+    var floor = marks.runs().get("floor");
+    assertEquals(1, floor.size());
+    assertEquals("taken", floor.getFirst().role());
+    assertEquals(3, floor.getFirst().length());
+    assertEquals(
+        1,
+        marks.roles() >> org.assemblyengine.studio.schematic.SchematicView.Role.TAKEN.ordinal()
+            & 1);
+  }
+
+  /// Serves the design index to the code that reads slices from a source.
+  private record DesignIndexSource(DesignIndex index) implements SliceSource {
+    @Override
+    public Slice slice(Plane plane, int at, int limit) {
+      return index.slice(plane, at, limit);
+    }
+
+    @Override
+    public java.util.Optional<Extent> extent() {
+      return index.extent();
+    }
+
+    @Override
+    public int nearest(Plane plane, int midpoint) {
+      return index.nearest(plane, midpoint);
+    }
+
+    @Override
+    public void onChange(Runnable listener) {}
+  }
+
+  @Test
   void sparseOccupiedPlanesPreferTheLowerEquidistantCoordinate() {
     var index = indexOf(List.of(write("a", 0, -10, 4, 3), write("b", 65, 10, 60, 1)));
     assertEquals(-10, index.nearest(SliceSource.Plane.LAYER, 0));

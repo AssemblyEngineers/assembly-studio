@@ -102,6 +102,7 @@ final class SlicePane extends StudioPanel {
   private Runnable toggleOutlines;
   private boolean worldShown = true;
   private DesignSlice.Conflict conflict;
+  private List<CellRun> takenRuns = List.of();
   private final JLabel emptyTitle = Ui.title("No cells to show yet");
   private final JLabel emptyText = Ui.small("", "text-secondary");
   private final JButton emptyAction =
@@ -379,6 +380,7 @@ final class SlicePane extends StudioPanel {
             case CLEAR -> "cad-plan-clear";
             case ADOPT -> "cad-plan-adopt";
             case HELD -> "cad-plan-held";
+            case TAKEN -> "cad-plan-taken";
             case CONFLICT -> "cad-conflict";
           };
       entries.add(new Viewport.LegendEntry(roleName(role), token));
@@ -405,6 +407,7 @@ final class SlicePane extends StudioPanel {
       case "slice.toggle-clear" -> toggleRole(Role.CLEAR);
       case "slice.toggle-adopt" -> toggleRole(Role.ADOPT);
       case "slice.toggle-held" -> toggleRole(Role.HELD);
+      case "slice.toggle-taken" -> toggleRole(Role.TAKEN);
       case "slice.toggle-conflict" -> toggleRole(Role.CONFLICT);
       case "slice.reset-filters" -> resetFilters();
       default -> throw new IllegalArgumentException("Unknown slice filter: " + id);
@@ -787,6 +790,16 @@ final class SlicePane extends StudioPanel {
     refresh(true);
   }
 
+  /// Replaces the cells the engine reports as lost to a later element. They come from the element
+  /// cells, not the source, because the design the source reads holds only the cells that stayed.
+  void useTaken(List<CellRun> taken) {
+    var next = List.copyOf(taken);
+    if (next.equals(takenRuns)) return;
+    takenRuns = next;
+    compiledSlice = null;
+    if (!closed) refresh(true);
+  }
+
   private void cellsChanged() {
     if (!closed && !planShowing && !throttle.isRunning()) throttle.start();
   }
@@ -1085,11 +1098,17 @@ final class SlicePane extends StudioPanel {
   }
 
   private String roleName(Role role) {
-    return roleNames.getOrDefault(cellRole(role), role.displayName());
+    var contributed = contributedName(role);
+    return contributed == null ? role.displayName() : contributed;
+  }
+
+  /// Taken has no extension-facing role, so only the kernel names it.
+  private String contributedName(Role role) {
+    return role == Role.TAKEN ? null : roleNames.get(cellRole(role));
   }
 
   private String roleActionName(Role role) {
-    var contributed = roleNames.get(cellRole(role));
+    var contributed = contributedName(role);
     return contributed == null ? role.displayName().toLowerCase(Locale.ROOT) : contributed;
   }
 
@@ -1099,6 +1118,7 @@ final class SlicePane extends StudioPanel {
       case CLEAR -> Viewport.CellRole.CLEARS;
       case ADOPT -> Viewport.CellRole.ADOPTED;
       case HELD -> Viewport.CellRole.HELD;
+      case TAKEN -> throw new IllegalArgumentException("Taken has no extension role");
       case CONFLICT -> Viewport.CellRole.CONFLICTS;
     };
   }
@@ -1230,7 +1250,7 @@ final class SlicePane extends StudioPanel {
       if (missingWhilePending && previous.samePlane(cut)
           || updating && keepFrame && previous.equals(cut)) return compiledSlice;
     }
-    var slice = DesignSlice.read(source, cut, sourceExtent, RUN_LIMIT);
+    var slice = DesignSlice.read(source, cut, sourceExtent, RUN_LIMIT, takenRuns);
     if (!missingWhilePending) {
       compiledSlice = slice;
       throttle.stop();

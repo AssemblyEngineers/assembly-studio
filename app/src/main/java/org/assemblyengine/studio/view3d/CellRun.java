@@ -28,6 +28,9 @@ public record CellRun(
     /// The element's cells were held out of the changes.
     HELD,
 
+    /// A later element in the same file took the cells from the element that owns this run.
+    TAKEN,
+
     /// Two or more elements claim the cells.
     CONFLICT
   }

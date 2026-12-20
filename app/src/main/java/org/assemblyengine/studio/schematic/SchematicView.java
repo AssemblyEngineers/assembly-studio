@@ -122,7 +122,7 @@ public final class SchematicView extends JComponent {
             && run.z() == point.z()
             && run.x() <= point.x()
             && run.lastX() >= point.x()
-            && shown.get(Role.of(run.role()))) return true;
+            && shown.get(Role.of(run))) return true;
     return false;
   }
 
@@ -221,6 +221,9 @@ public final class SchematicView extends JComponent {
     /// The engine held the element's cells out of the changes.
     HELD,
 
+    /// A later element in the same file took the cells from the element that lists them.
+    TAKEN,
+
     /// Two elements both write the cells. Computed here, not sent by the server.
     CONFLICT;
 
@@ -235,6 +238,7 @@ public final class SchematicView extends JComponent {
         case CLEAR -> "Clears";
         case ADOPT -> "Adopted";
         case HELD -> "Held";
+        case TAKEN -> "Taken";
         case CONFLICT -> "Conflicts";
       };
     }
@@ -244,6 +248,12 @@ public final class SchematicView extends JComponent {
     /// @throws IllegalArgumentException if the server sends a role the view does not know
     static Role of(String serverRole) {
       return valueOf(serverRole.toUpperCase(Locale.ROOT));
+    }
+
+    /// The role a run is drawn with. A run the engine reports as taken is drawn as taken whatever
+    /// its own role, since the element no longer sets those cells.
+    static Role of(Run run) {
+      return run.takenBy() != null ? TAKEN : of(run.role());
     }
   }
 
@@ -1118,7 +1128,7 @@ public final class SchematicView extends JComponent {
     }
     for (var entry : cells.entrySet()) {
       for (var run : entry.getValue()) {
-        var role = Role.of(run.role());
+        var role = Role.of(run);
         if (shown.get(role) && viewport.inSlice(run)) {
           marks.add(new Mark(entry.getKey(), role, run));
         }
