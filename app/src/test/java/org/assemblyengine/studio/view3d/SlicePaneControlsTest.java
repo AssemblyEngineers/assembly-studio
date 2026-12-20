@@ -85,6 +85,26 @@ class SlicePaneControlsTest {
   }
 
   @Test
+  void lostCellsCutShortAreReportedInTheSliceNote() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var notes = new java.util.ArrayList<String>();
+      var pane = new SlicePane(notes::add, ignored -> {});
+      try {
+        pane.useSource(source());
+        pane.enter(Mode.PLAN, 8, 3);
+        pane.useTaken(List.of(), true);
+        assertTrue(notes.getLast().contains("lost to a later element"), notes.toString());
+        assertTrue(notes.getLast().contains("4,096"), notes.getLast());
+        pane.useTaken(List.of(), false);
+        assertEquals("", notes.getLast());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
   void resettingFiltersRestoresDefaultsIncludingTheLayerBelow() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);

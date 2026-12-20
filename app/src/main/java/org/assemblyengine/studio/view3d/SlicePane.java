@@ -83,6 +83,9 @@ final class SlicePane extends StudioPanel {
   /// usefully, and each run costs the view a mark on every paint and every pointer move.
   static final int RUN_LIMIT = 50_000;
 
+  /// How many runs of lost cells the workspace keeps, as the reader of element cells limits them.
+  static final int TAKEN_RUN_LIMIT = 4096;
+
   // How long a burst of arriving cells waits before the slice is read again.
   private static final int THROTTLE_MILLIS = 80;
 
@@ -103,6 +106,7 @@ final class SlicePane extends StudioPanel {
   private boolean worldShown = true;
   private DesignSlice.Conflict conflict;
   private List<CellRun> takenRuns = List.of();
+  private boolean takenTruncated;
   private final JLabel emptyTitle = Ui.title("No cells to show yet");
   private final JLabel emptyText = Ui.small("", "text-secondary");
   private final JButton emptyAction =
@@ -792,10 +796,11 @@ final class SlicePane extends StudioPanel {
 
   /// Replaces the cells the engine reports as lost to a later element. They come from the element
   /// cells, not the source, because the design the source reads holds only the cells that stayed.
-  void useTaken(List<CellRun> taken) {
+  void useTaken(List<CellRun> taken, boolean truncated) {
     var next = List.copyOf(taken);
-    if (next.equals(takenRuns)) return;
+    if (next.equals(takenRuns) && truncated == takenTruncated) return;
     takenRuns = next;
+    takenTruncated = truncated;
     compiledSlice = null;
     if (!closed) refresh(true);
   }
@@ -1217,7 +1222,18 @@ final class SlicePane extends StudioPanel {
                 mode == Mode.PLAN ? "layer" : "section",
                 RUN_LIMIT,
                 RUN_LIMIT)
-            : "");
+            : takenNote());
+  }
+
+  /// Says the lost cells are cut short, since the inspector and gutter still report them all.
+  String takenNote() {
+    return takenTruncated
+        ? String.format(
+            Locale.ROOT,
+            "More than %,d runs of cells lost to a later element. Showing the first %,d.",
+            TAKEN_RUN_LIMIT,
+            TAKEN_RUN_LIMIT)
+        : "";
   }
 
   private SliceSource.Extent rangeExtent(SliceSource.Extent sourceExtent) {

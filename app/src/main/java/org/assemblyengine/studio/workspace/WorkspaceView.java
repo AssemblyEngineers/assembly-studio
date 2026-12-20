@@ -1396,7 +1396,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     marks.onShowPlan(() -> run("view.plan"));
 
     if (recording != null) connectRecordedCells();
-    else preview.onTaken(view3d::useTakenCells);
+    else preview.onTaken(reading -> view3d.useTakenCells(reading.runs(), reading.truncated()));
     preview.onPlanCells(cells -> {
       if (cells == null) view3d.clearPlanCells();
       else view3d.showPlanCells(cells);

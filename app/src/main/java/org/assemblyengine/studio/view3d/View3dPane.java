@@ -2457,7 +2457,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// Draws the cells an element lost to a later one in Top and Side, by the element that lost them.
-  public void useTakenCells(Map<String, List<LanguageServer.Run>> taken) {
+  ///
+  /// @param truncated whether more lost cells exist than `taken` holds, which the slice says
+  public void useTakenCells(Map<String, List<LanguageServer.Run>> taken, boolean truncated) {
     var runs = new ArrayList<CellRun>();
     taken.forEach((element, list) -> {
       for (var run : list) {
@@ -2473,7 +2475,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
                 run.block()));
       }
     });
-    slices.useTaken(runs);
+    slices.useTaken(runs, truncated);
   }
 
   /// Updates the declarations and cell notices from the current editor check, independently of the

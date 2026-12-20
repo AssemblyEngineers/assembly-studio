@@ -178,7 +178,7 @@ public final class PreviewData {
   }
 
   /// The cells elements lost to later elements in the live design, for Top and Side to draw.
-  public void onTaken(Consumer<Map<String, List<Run>>> listener) {
+  public void onTaken(Consumer<TakenCells.Reading> listener) {
     takenCells.onChange(listener);
   }
 
