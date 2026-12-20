@@ -61,11 +61,11 @@ public final class RenderCameraMoves {
     return new Camera(camera.orbit(), camera.tilt(), clamped, camera.shift());
   }
 
-  /// Moves the target `step` cells along the screen's horizontal axes, for the camera as it now
-  /// looks. Each component is rounded to a whole cell, so a small step at an oblique bearing is
-  /// slightly off axis.
-  public static Camera pan(Camera camera, String view, int step, Pan direction) {
-    double bearing = Math.toRadians(bearing(view) + camera.orbit());
+  /// Moves the target `step` cells along the screen's horizontal axes, for a view drawn from `look`
+  /// (`top` or `iso`) and the camera as it now looks. Each component is rounded to a whole cell, so
+  /// a small step at an oblique bearing is slightly off axis.
+  public static Camera pan(Camera camera, String look, int step, Pan direction) {
+    double bearing = Math.toRadians(bearing(look) + camera.orbit());
     // Forward is away from the eye. Right is forward turned a quarter clockwise seen from above.
     double forwardX = -Math.sin(bearing);
     double forwardZ = Math.cos(bearing);
@@ -115,10 +115,9 @@ public final class RenderCameraMoves {
     return (int) Math.max(1, Math.min(longest / 8, 1_000_000));
   }
 
-  /// The bearing the view's own pose looks from. Declared views take their look's bearing, which
-  /// Studio does not read, so only `top` is known to look straight down.
-  static int bearing(String view) {
-    return "top".equals(view) ? TOP_BEARING : ISO_BEARING;
+  /// The bearing the view's own pose looks from, by its look: `top` or `iso` (see [PlanViewLook]).
+  static int bearing(String look) {
+    return PlanViewLook.TOP.equals(look) ? TOP_BEARING : ISO_BEARING;
   }
 
   private static int clamp(int value, int low, int high) {

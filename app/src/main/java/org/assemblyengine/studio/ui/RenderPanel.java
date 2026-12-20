@@ -33,6 +33,7 @@ import javax.swing.ScrollPaneConstants;
 import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
 import javax.swing.SwingWorker;
+import org.assemblyengine.studio.artifacts.PlanViewLook;
 import org.assemblyengine.studio.artifacts.RenderCameraMoves;
 import org.assemblyengine.studio.artifacts.RenderImage;
 import org.assemblyengine.studio.artifacts.RenderInspection;
@@ -44,6 +45,11 @@ public final class RenderPanel extends StudioPanel {
     RenderInspection.Result inspect(String planId);
 
     RenderImage.Result image(String planId, RenderInspection.Rendered entry);
+
+    /// The look a view of the plan is drawn from, `top` or `iso`. A camera pan follows it.
+    default String look(String planId, String view) {
+      return PlanViewLook.TOP.equals(view) ? PlanViewLook.TOP : PlanViewLook.ISO;
+    }
   }
 
   private Backend backend;
@@ -461,6 +467,10 @@ public final class RenderPanel extends StudioPanel {
 
       public RenderImage.Result image(String id, RenderInspection.Rendered entry) {
         return RenderImage.read(site, id, entry);
+      }
+
+      public String look(String id, String view) {
+        return PlanViewLook.of(site, id, view);
       }
     };
   }
@@ -989,10 +999,10 @@ public final class RenderPanel extends StudioPanel {
       return;
     }
     var entry = (RenderInspection.Rendered) selectedEntry().orElseThrow();
-    String view = entry.view();
+    String look = backend.look(planId, entry.view());
     int step = RenderCameraMoves.step(entry.frame());
     var edit = CameraActions.edit(id);
-    camera.move(c -> edit.apply(c, view, step));
+    camera.move(c -> edit.apply(c, look, step));
   }
 
   private final class CameraHost implements CameraControl.Host {

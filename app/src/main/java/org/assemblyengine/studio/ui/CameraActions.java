@@ -15,10 +15,11 @@ public final class CameraActions {
   /// The id of the action that returns to the default image.
   public static final String RESET = "render.reset-camera";
 
-  /// One edit of the camera, for the view as it is drawn and the size of a pan or raise step.
+  /// One edit of the camera, for the look the view is drawn from and the size of a pan or raise
+  /// step.
   @FunctionalInterface
   interface Edit {
-    Camera apply(Camera camera, String view, int step);
+    Camera apply(Camera camera, String look, int step);
   }
 
   private static final Map<String, Edit> EDITS = new LinkedHashMap<>();

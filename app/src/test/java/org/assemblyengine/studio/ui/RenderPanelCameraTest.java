@@ -273,6 +273,30 @@ class RenderPanelCameraTest {
   }
 
   @Test
+  void aPanFollowsTheLookOfTheViewNotItsName() throws Exception {
+    // A declared view that looks from above pans on the compass, whatever its name.
+    backend.look = "top";
+    show();
+    edt(() -> {
+      panel.runCamera("render.pan-right");
+      return null;
+    });
+    await(() -> !runner.cameras.isEmpty());
+    assertEquals(new Position(1, 0, 0), runner.cameras.get(0).shift());
+  }
+
+  @Test
+  void aPanOnAnIsoLookGoesAlongTheDiagonal() throws Exception {
+    show();
+    edt(() -> {
+      panel.runCamera("render.pan-right");
+      return null;
+    });
+    await(() -> !runner.cameras.isEmpty());
+    assertEquals(new Position(1, 0, -1), runner.cameras.get(0).shift());
+  }
+
+  @Test
   void everyRegisteredIdHasAnEditOrIsReset() {
     for (var id : CameraActions.ids()) {
       if (CameraActions.RESET.equals(id)) continue;
@@ -329,6 +353,12 @@ class RenderPanelCameraTest {
   private final class Backend implements RenderPanel.Backend {
     final List<RenderInspection.Entry> entries = new CopyOnWriteArrayList<>();
     final List<String> plans = new CopyOnWriteArrayList<>(List.of(PLAN));
+    volatile String look = "iso";
+
+    @Override
+    public String look(String id, String view) {
+      return look;
+    }
 
     Backend() {
       entries.add(rendered("after"));
