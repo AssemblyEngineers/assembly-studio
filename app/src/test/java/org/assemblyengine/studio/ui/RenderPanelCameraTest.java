@@ -286,6 +286,31 @@ class RenderPanelCameraTest {
   }
 
   @Test
+  void aDragTurnsTheCameraTheWayTheThreeDViewDoes() throws Exception {
+    show();
+    var drag = find(panel, "renderImage");
+    edt(() -> {
+      var press = mouse(drag, java.awt.event.MouseEvent.MOUSE_PRESSED, 10, 10);
+      var release = mouse(drag, java.awt.event.MouseEvent.MOUSE_RELEASED, 50, 50);
+      for (var listener : drag.getMouseListeners()) listener.mousePressed(press);
+      for (var listener : drag.getMouseListeners()) listener.mouseReleased(release);
+      return null;
+    });
+    await(() -> !runner.cameras.isEmpty());
+    // Right and down by 40 pixels: the 3D view turns yaw and pitch up by the drag, and its yaw and
+    // pitch are the engine's orbit and tilt, so down raises the camera.
+    assertEquals(camera(10, 10, 100), runner.cameras.get(0));
+    var before = new org.assemblyengine.studio.view3d.Camera(0, 0, 0, 0, 0, 10);
+    var after = before.orbit(0.1, 0.1);
+    assertTrue(after.eye()[0] > before.eye()[0]);
+    assertTrue(after.eye()[1] > before.eye()[1]);
+  }
+
+  private static java.awt.event.MouseEvent mouse(Component source, int id, int x, int y) {
+    return new java.awt.event.MouseEvent(source, id, System.currentTimeMillis(), 0, x, y, 1, false);
+  }
+
+  @Test
   void aPanOnAnIsoLookGoesAlongTheDiagonal() throws Exception {
     show();
     edt(() -> {

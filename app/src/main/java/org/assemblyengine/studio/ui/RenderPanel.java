@@ -205,7 +205,9 @@ public final class RenderPanel extends StudioPanel {
   }
 
   /// A drag on the image orbits by a quarter degree per pixel across and tilts by the same down. It
-  /// renders once, on release, so a long drag is one run.
+  /// renders once, on release, so a long drag is one run. The directions are those of the 3D view,
+  /// whose yaw and pitch are the engine's orbit and tilt: dragging right swings the camera toward
+  /// the right, and dragging down raises it.
   private void installDrag() {
     var drag =
         new MouseAdapter() {
@@ -225,7 +227,7 @@ public final class RenderPanel extends StudioPanel {
             int across = (event.getX() - start.getX()) / DRAG_PIXELS_PER_DEGREE;
             int down = (event.getY() - start.getY()) / DRAG_PIXELS_PER_DEGREE;
             if (across == 0 && down == 0) return;
-            camera.move(c -> RenderCameraMoves.tilt(RenderCameraMoves.orbit(c, across), -down));
+            camera.move(c -> RenderCameraMoves.tilt(RenderCameraMoves.orbit(c, across), down));
           }
         };
     image.addMouseListener(drag);
