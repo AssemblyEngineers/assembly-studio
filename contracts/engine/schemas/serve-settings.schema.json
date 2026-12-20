@@ -85,7 +85,7 @@
         }
       }
     },
-    "type": {"enum": ["BOX", "INTEGER", "RESOURCE_ID", "ELEMENT", "DATA_FILE", "POSITIONS", "CHOICE", "RECORDS", "ELEMENTS", "NUMBER", "SLOT", "INTEGERS"]},
+    "type": {"enum": ["BOX", "INTEGER", "RESOURCE_ID", "ELEMENT", "DATA_FILE", "POSITIONS", "CHOICE", "RECORDS", "ELEMENTS", "NUMBER", "SLOT", "INTEGERS", "PROPERTIES"]},
     "words": {"oneOf": [{"type": "null"}, {"type": "array", "minItems": 1, "items": {"type": "string"}}]},
     "position": {
       "type": "object",
@@ -130,7 +130,7 @@
       "additionalProperties": false,
       "properties": {
         "name": {"$ref": "#/$defs/name"},
-        "type": {"$ref": "#/$defs/type", "not": {"const": "INTEGERS"}},
+        "type": {"$ref": "#/$defs/type", "not": {"enum": ["INTEGERS", "PROPERTIES"]}},
         "words": {"$ref": "#/$defs/words"}
       }
     },

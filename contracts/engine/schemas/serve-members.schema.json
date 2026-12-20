@@ -36,7 +36,7 @@
       "additionalProperties": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647}
     },
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
-    "type": {"enum": ["BOX", "INTEGER", "RESOURCE_ID", "ELEMENT", "DATA_FILE", "POSITIONS", "CHOICE", "RECORDS", "ELEMENTS", "NUMBER", "SLOT", "INTEGERS"]},
+    "type": {"enum": ["BOX", "INTEGER", "RESOURCE_ID", "ELEMENT", "DATA_FILE", "POSITIONS", "CHOICE", "RECORDS", "ELEMENTS", "NUMBER", "SLOT", "INTEGERS", "PROPERTIES"]},
     "presentationText": {
       "type": "string",
       "minLength": 1,
@@ -184,10 +184,16 @@
         {"$ref": "#/$defs/positions"},
         {"type": "array", "items": {"type": "string"}},
         {"type": "array", "items": {"type": "object", "additionalProperties": {"$ref": "#/$defs/recordValue"}}},
-        {"$ref": "#/$defs/integers"}
+        {"$ref": "#/$defs/integers"},
+        {"$ref": "#/$defs/properties"}
       ]
     },
     "positions": {"type": "array", "items": {"$ref": "#/$defs/point"}},
+    "properties": {
+      "type": "object",
+      "propertyNames": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$", "maxLength": 64},
+      "additionalProperties": {"type": "string", "pattern": "^[a-z0-9_]+$", "maxLength": 64}
+    },
     "integers": {"type": "array", "items": {"$ref": "#/$defs/integerFact"}},
     "field": {
       "type": "object",
@@ -195,7 +201,7 @@
       "additionalProperties": false,
       "properties": {
         "name": {"$ref": "#/$defs/name"},
-        "type": {"$ref": "#/$defs/type", "not": {"const": "INTEGERS"}},
+        "type": {"$ref": "#/$defs/type", "not": {"enum": ["INTEGERS", "PROPERTIES"]}},
         "presence": {"const": "optional"},
         "words": {"$ref": "#/$defs/words"},
         "label": {"$ref": "#/$defs/label"},
@@ -269,6 +275,10 @@
         {
           "if": {"properties": {"type": {"const": "INTEGERS"}}},
           "then": {"properties": {"value": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/integers"}]}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "PROPERTIES"}}},
+          "then": {"properties": {"value": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/properties"}]}, "words": {"type": "null"}, "fields": {"type": "null"}}}
         },
         {
           "if": {"properties": {"value": {"type": "null"}}},
