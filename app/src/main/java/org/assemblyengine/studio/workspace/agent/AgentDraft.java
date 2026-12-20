@@ -33,6 +33,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import javax.swing.text.DefaultEditorKit;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -224,7 +225,10 @@ final class AgentDraft {
     field.setText(text);
   }
 
-  /// Makes Ctrl and Enter, or Cmd and Enter, run `send`, since Enter alone writes a new line.
+  /// Makes Return run `send`, as the composer design asks, and Shift and Return write a new line.
+  /// Ctrl or Cmd with Return also send, so the chord people already learned keeps working. The
+  /// binding sits on the field itself, so Return reaches it before any request card's group keys,
+  /// and a request that arrives while the builder types never takes the keystroke.
   void sendWith(Runnable send) {
     var action =
         new AbstractAction() {
@@ -233,9 +237,13 @@ final class AgentDraft {
             send.run();
           }
         };
+    var inputs = field.getInputMap();
     field.getActionMap().put("agent.send", action);
-    for (int modifier : new int[] {KeyEvent.CTRL_DOWN_MASK, KeyEvent.META_DOWN_MASK})
-      field.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, modifier), "agent.send");
+    for (int modifier : new int[] {0, KeyEvent.CTRL_DOWN_MASK, KeyEvent.META_DOWN_MASK})
+      inputs.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, modifier), "agent.send");
+    inputs.put(
+        KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, KeyEvent.SHIFT_DOWN_MASK),
+        DefaultEditorKit.insertBreakAction);
   }
 
   /// Stops the attachments and the text changing while a message is being prepared.

@@ -452,15 +452,19 @@ class AgentStudioAnswersTest {
       assertFalse(SwingUtilities.isDescendingFrom(composer, group), "the draft is outside it");
       // The keys of the group are bound to the group, so none of them is reachable from the draft.
       assertNull(composer.getInputMap().get(KeyStroke.getKeyStroke(KeyEvent.VK_A, 0)));
-      // Return in the draft is the draft's: it adds a line.
-      press(composer, KeyEvent.VK_ENTER, 0);
+      // Shift and Return add a line to the draft, and send nothing.
+      composer.setCaretPosition(composer.getText().length());
+      press(composer, KeyEvent.VK_ENTER, KeyEvent.SHIFT_DOWN_MASK);
       assertEquals("Check the ramp\n", composer.getText());
+      assertFalse(run.contains("agent.send"), run.toString());
+      // Return in the draft is the draft's: it sends, and answers nothing.
+      press(composer, KeyEvent.VK_ENTER, 0);
+      assertEquals(List.of("agent.send"), run);
       assertEquals(1, panel.waitingPermissions());
-      // The chord that sends does so, and answers nothing.
+      // The chords that sent before still send, and answer nothing either.
       press(composer, KeyEvent.VK_ENTER, KeyEvent.CTRL_DOWN_MASK);
       press(composer, KeyEvent.VK_ENTER, KeyEvent.META_DOWN_MASK);
-      assertTrue(run.contains("agent.send"), run.toString());
-      assertFalse(run.contains("agent.allow"));
+      assertEquals(List.of("agent.send", "agent.send", "agent.send"), run);
       assertEquals(1, panel.waitingPermissions());
     });
     assertFalse(answer.isDone(), "the request is still waiting for the builder");
