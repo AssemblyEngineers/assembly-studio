@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Install the Engine revision Studio is pinned to where Studio looks for an engine.
 
-The everyday install behind `./gradlew installEngine` uses a Java 25 JDK and the usual
-Gradle home. It builds the pinned Git archive and records hashes for later reuse checks.
+The everyday install behind `./gradlew installEngine` uses a JDK of the feature release the
+pinned profile names and the usual Gradle home. It builds the pinned Git archive and records hashes for later reuse checks.
 The candidate builder additionally compares outputs to an independent profile.
 """
 
@@ -31,6 +31,11 @@ def pinned():
         raise InstallError("Expected a full Engine commit in runtime-revision.")
     profile = json.loads((build.HERE / build.PINNED_PROFILE).read_text())
     return revision, profile.get("modules", build.DEFAULT_MODULES)
+
+
+def pinned_jdk_feature():
+    """The JDK feature release the pinned profile names, such as "25"."""
+    return json.loads((build.HERE / build.PINNED_PROFILE).read_text())["jdk_feature"]
 
 
 # Written into the stage last, just before the rename, so only a whole engine has it.
@@ -170,8 +175,10 @@ def install(runtimes, repo, java, work, revision, modules, build_engine=build_en
 
 
 def _install(runtimes, target, repo, java, work, revision, modules, build_engine, say):
-    if java is None or build.jdk_feature(Path(java)) != "25":
-        raise InstallError("No Java 25 JDK found. Install one, such as Temurin 25, and try again.")
+    feature = pinned_jdk_feature()
+    if java is None or build.jdk_feature(Path(java)) != feature:
+        raise InstallError(f"No Java {feature} JDK found. Install one, such as Temurin {feature}, "
+                           "and try again.")
     java = Path(java).resolve()
     top = (git(repo, "rev-parse", "--show-toplevel", capture_output=True, text=True)
            if repo.is_dir() else None)
@@ -258,7 +265,7 @@ def main(argv=None):
     parser.add_argument("--runtimes", type=Path, required=True,
                         help="Studio's runtimes folder; the engine goes in <revision>/")
     parser.add_argument("--engine-repo", type=Path, required=True)
-    parser.add_argument("--java-home", default="", help="a Java 25 JDK; empty if none was found")
+    parser.add_argument("--java-home", default="", help="a JDK of the pinned feature release; empty if none was found")
     parser.add_argument("--work", type=Path, required=True,
                         help="folder that holds one build folder per run, with its log")
     args = parser.parse_args(argv)

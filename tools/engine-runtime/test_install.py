@@ -394,6 +394,18 @@ class InstallTest(unittest.TestCase):
         (self.java / "release").write_text('JAVA_VERSION="21.0.2"\n')
         self.assertEqual(self.failure(), expected)
 
+    def test_the_required_jdk_is_the_feature_release_the_profile_names(self):
+        profile = json.loads((build.HERE / build.PINNED_PROFILE).read_text())
+        self.assertEqual(install.pinned_jdk_feature(), profile["jdk_feature"])
+        feature = install.pinned_jdk_feature()
+        self.assertEqual(self.failure(java=None),
+                         f"No Java {feature} JDK found. Install one, such as Temurin {feature}, "
+                         "and try again.")
+        # A JDK of another feature release is refused, whichever one the profile names.
+        other = str(int(feature) + 1)
+        (self.java / "release").write_text(f'JAVA_VERSION="{other}.0.1"\n')
+        self.assertIn(f"No Java {feature} JDK found.", self.failure())
+
     def test_the_source_pin_is_a_full_revision_with_the_candidate_module_layout(self):
         revision, modules = install.pinned()
         profile = build.HERE / build.PINNED_PROFILE
