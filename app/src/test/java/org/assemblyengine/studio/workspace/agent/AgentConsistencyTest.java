@@ -33,14 +33,25 @@ class AgentConsistencyTest {
     assertEquals("Allow once and Deny cover this request only.", line);
   }
 
+  /// The card offers Allow once, Studio's Always allow and Deny. An agent's Always deny is not on
+  /// it, so the line says nothing of it, and Studio's own Deny stands in when it was the only way
+  /// the agent offered to turn the request down.
   @Test
-  void aCardSaysAnAlwaysDenyReachesLaterRequestsAndThatTheAgentKeepsIt() {
-    var line =
+  void aCardLeavesOutTheAgentsAlwaysDenyAndSaysOnlyWhatItOffers() {
+    assertEquals(
+        List.of("allow_once", "reject_once"),
+        AgentPermissionCards.shown(
+                List.of(option("allow_once"), option("reject_once"), option("reject_always")))
+            .stream()
+            .map(PermissionOption::kind)
+            .toList());
+    assertEquals(
+        "Allow once and Deny once cover this request only.",
         AgentPermissionCards.reach(
-            List.of(option("allow_once"), option("reject_once"), option("reject_always")));
-    assertTrue(line.startsWith("Allow once and Deny once cover this request only."), line);
-    assertTrue(line.contains("Always deny also covers later requests"), line);
-    assertTrue(line.contains("for as long as the agent keeps it"), line);
+            List.of(option("allow_once"), option("reject_once"), option("reject_always"))));
+    assertEquals(
+        "Allow once and Deny cover this request only.",
+        AgentPermissionCards.reach(List.of(option("allow_once"), option("reject_always"))));
   }
 
   @Test

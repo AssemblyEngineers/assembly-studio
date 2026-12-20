@@ -413,25 +413,29 @@ final class AgentPermissionCards {
       case "allow_once" -> "Allow once";
       case "allow_always" -> "Always allow";
       case "reject_once" -> "Deny once";
-      case "reject_always" -> "Always deny";
       default -> "Choice of unknown kind";
     };
   }
 
-  /// One line saying how far an answer reaches, from what each offered choice does when Studio
-  /// sends it. Allow once, Deny once and Studio's own Deny end this request and nothing else. An
-  /// Always deny is the agent's to keep, and Studio cannot see for how long. A choice of a kind
-  /// Studio doesn't know may do either.
+  /// The choices a request card offers, of those the agent sent. The card offers Allow once,
+  /// Studio's own Always allow and Deny, as the agent pane design sets out. An agent's Always deny
+  /// is left out: Studio cannot see what it covers or for how long the agent keeps it, and turning
+  /// a request down for good is no answer the builder can check or undo from the card.
+  static List<PermissionOption> shown(List<PermissionOption> offered) {
+    return offered.stream().filter(option -> !option.kind().equals("reject_always")).toList();
+  }
+
+  /// One line saying how far an answer reaches, from what each choice the card shows does when
+  /// Studio sends it. Allow once, Deny once and Studio's own Deny end this request and nothing
+  /// else. A choice of a kind Studio doesn't know may reach further.
   static String reach(List<PermissionOption> options) {
     var once = new ArrayList<String>();
     boolean denies = false;
-    boolean always = false;
     boolean unknown = false;
-    for (var option : options) {
+    for (var option : shown(options)) {
       denies |= AgentPermissions.rejects(option);
       switch (option.kind()) {
         case "allow_once", "reject_once" -> once.add(choiceName(option.kind()));
-        case "reject_always" -> always = true;
         default -> unknown = true;
       }
     }
@@ -441,11 +445,6 @@ final class AgentPermissionCards {
       line.append(String.join(" and ", once))
           .append(once.size() == 1 ? " covers" : " cover")
           .append(" this request only.");
-    }
-    if (always) {
-      line.append(line.isEmpty() ? "" : " ")
-          .append("Always deny also covers later requests like this one, for as long as the agent")
-          .append(" keeps it.");
     }
     if (unknown) {
       line.append(line.isEmpty() ? "" : " ")
@@ -735,7 +734,7 @@ final class AgentPermissionCards {
       boolean denies = false;
       var allowOnce = pending.allowOnce().orElse(null);
       var rejectOnce = pending.rejectOnce().orElse(null);
-      for (var offered : pending.choices()) {
+      for (var offered : AgentPermissionCards.shown(pending.choices())) {
         denies |= AgentPermissions.rejects(offered);
         var choice = permissionOptionButton(offered, choices.size(), rejectOnce, allowOnce);
         if (!offered.name().isBlank())

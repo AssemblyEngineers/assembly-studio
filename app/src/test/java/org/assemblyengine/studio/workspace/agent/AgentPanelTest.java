@@ -555,8 +555,8 @@ class AgentPanelTest {
             assertFalse(other.intersects(box), child.getText() + " overlaps at " + width);
           shown.add(box);
         }
-        // The agent offered four; its choice to allow for good is not one of them.
-        assertEquals(3, shown.size(), "all three choices Studio offers show at " + width);
+        // The agent offered four; its choices to allow or deny for good are not among them.
+        assertEquals(2, shown.size(), "both choices Studio offers show at " + width);
       });
     }
   }
@@ -1056,17 +1056,15 @@ class AgentPanelTest {
         label(panel, "agentPermissionUnsaid").getText());
     var card = (JComponent) component(panel, "agentPermissionCard");
     assertEquals(
-        List.of("Deny once", "Allow once", "Choice of unknown kind", "Always deny"),
+        List.of("Deny once", "Allow once", "Choice of unknown kind"),
         buttonsIn(card).stream().map(JButton::getText).toList(),
         "every choice is named by Studio for its kind, whatever the agent called it");
     // The agent's labels are on no button. They are under the choices, each after
     // Studio's name for its choice: Deny once is the choice of the reject kind, though
-    // the agent labelled it Allow once. The choice to allow for good is not offered, and
-    // its label is not shown either.
+    // the agent labelled it Allow once. The agent's choices to allow or deny for good are
+    // not offered, and their labels are not shown either.
     assertEquals(
-        "Deny once: Allow once\n"
-            + "Choice of unknown kind: <html><i>x\n"
-            + "Always deny: Deny \\u202Eonce",
+        "Deny once: Allow once\nChoice of unknown kind: <html><i>x",
         label(panel, "agentChoiceLabels").getText());
     for (var c : all(card)) {
       if (c instanceof JLabel said)
