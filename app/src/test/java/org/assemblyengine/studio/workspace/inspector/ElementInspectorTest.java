@@ -348,6 +348,55 @@ public class ElementInspectorTest {
   }
 
   @Test
+  void theTooltipTotalsAndTheVisibleCountLeaveOutCellsTheElementLost() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var floor =
+          new Element(
+              "floor",
+              "cells",
+              "kernel",
+              "site.ae",
+              0,
+              3,
+              null,
+              0,
+              1,
+              List.of(new LanguageServer.Taken("gate", 3)));
+      var runs =
+          List.of(
+              new LanguageServer.Run(64, 0, 0, 2, "write", "minecraft:stone"),
+              new LanguageServer.Run(64, 0, 2, 3, "write", "minecraft:stone", "gate"));
+      var view = new SchematicView();
+      view.setSize(600, 400);
+      view.setSite(List.of(floor), Map.of("floor", runs), List.of());
+      view.setLayerY(64);
+      var selection = new ElementSelection();
+      var server = fakeLanguageServer(floor, null, "site.ae", runs);
+      var inspector =
+          new ElementInspector(
+              server,
+              view,
+              selection,
+              new WorkspaceClient(
+                  new org.assemblyengine.studio.demo.RecordedServe(
+                      Path.of(System.getProperty("studio.root"), "demo/serve"))),
+              (edit, done) -> {
+                throw new AssertionError("Unexpected edit");
+              },
+              action -> {});
+      selection.select("floor");
+      var name =
+          assertInstanceOf(
+              JLabel.class, ExtensionUiFixture.named(inspector, "inspectorElementName"));
+      var tip = name.getToolTipText();
+      assertTrue(tip.contains("Writes 2 cells"), tip);
+      assertTrue(tip.contains("2 visible cells in this section"), tip);
+      inspector.dispose();
+    });
+  }
+
+  @Test
   void anElementThatLostCellsShowsASentenceNamingWhoTookThem() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);

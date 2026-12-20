@@ -180,8 +180,10 @@ final class ElementFacts {
     if (writes == 0 && clears == 0 && adopts == 0) return "";
     long inSection = 0;
     for (var mark : view.visible()) {
-      if (mark.element().equals(element.name()) && mark.role() != Role.CONFLICT)
-        inSection += mark.run().length();
+      // Taken cells are not counted in the totals, so they are not counted as visible either.
+      if (mark.element().equals(element.name())
+          && mark.role() != Role.CONFLICT
+          && mark.role() != Role.TAKEN) inSection += mark.run().length();
     }
     var totals =
         new StringBuilder("Writes ")
