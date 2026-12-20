@@ -28,6 +28,13 @@ checked result. Use the normal app workflow when checking a change.
 
 - Run everything from the repository root. Use the Gradle daemon; never add `clean`.
 - `./gradlew spotlessApply` before committing, then the tests the change touches.
+- The full display run needs a desktop session, a generated Earthworks fixture and the pinned
+  Engine runtime. Run `./gradlew fixtureSite` in the sibling `assembly-earthworks` checkout, then
+  set `AE_EARTHWORKS_FIXTURE` and `STUDIO_NEXT_EARTHWORKS` to its `build/fixture` directory, and
+  `AE_TEST_RUNTIME` and `AE_EARTHWORKS_RUNTIME` to the runtime directory under
+  `~/.config/assembly-studio/runtimes/` named in `tools/engine-runtime/runtime-revision`. Then
+  run `./gradlew :test :app:shellScreenshots -PstudioDisplay --rerun-tasks`. Without those
+  variables the gated tests skip instead of failing.
 - Look at the screenshots in `app/build/screenshots/` after a visual change, in all three
   themes.
 - Commit messages are plain and imperative. No tool attribution trailers.
