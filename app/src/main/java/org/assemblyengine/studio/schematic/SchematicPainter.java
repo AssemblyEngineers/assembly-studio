@@ -60,7 +60,7 @@ final class SchematicPainter {
   private static final float[] ADOPT_DASH = {3, 2};
   private static final float[] SECTION_DASH = {4, 3};
   private static final float[] TAKEN_DASH = {1, 2};
-  private static final float TAKEN_FILL_ALPHA = 0.18f;
+  private static final float TAKEN_FILL_ALPHA = 0.3f;
 
   private static final int SELECTION_PADDING = 3;
   private static final int HANDLE_SIZE = 8;
@@ -140,10 +140,15 @@ final class SchematicPainter {
       layerBelow(content, scene.cells());
     }
     int roles = 0;
-    for (var mark : scene.marks()) {
-      if (paintMark(
-          content, mark, viewport.project(mark.run(), drawing.cell(), ox, oy), drawing.cell()))
-        roles |= 1 << mark.role().ordinal();
+    // Cells an element lost are drawn over the later element that took them, whose own mark
+    // would otherwise hide them. Hit testing keeps the scene's order.
+    for (boolean taken : new boolean[] {false, true}) {
+      for (var mark : scene.marks()) {
+        if ((mark.role() == Role.TAKEN) != taken) continue;
+        if (paintMark(
+            content, mark, viewport.project(mark.run(), drawing.cell(), ox, oy), drawing.cell()))
+          roles |= 1 << mark.role().ordinal();
+      }
     }
     sectionLine(content, drawing);
     selection(content, scene);
