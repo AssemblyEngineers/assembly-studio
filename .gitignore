@@ -13,3 +13,4 @@ demo/serve/scene/assets.zip
 bin/
 CLAUDE.local.md
 .claude/worktrees
+__pycache__/
