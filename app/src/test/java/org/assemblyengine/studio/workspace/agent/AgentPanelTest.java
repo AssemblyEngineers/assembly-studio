@@ -2314,6 +2314,12 @@ class AgentPanelTest {
       await(panel, () -> panel.unavailableReason("agent.start") == null);
       SwingUtilities.invokeAndWait(() -> {
         assertNull(component(panel, "agentNewConversation"), "not until a new session opens");
+        // The earlier turn is still on show, so what the pane says about earlier conversations
+        // must agree with it.
+        assertNotNull(component(panel, "agentReply"));
+        assertTrue(anyTextWith(panel, AgentPanel.NOT_KEPT), "the pane says how it keeps them");
+        assertFalse(
+            anyTextWith(panel, "is not kept"), "nothing says the conversation on show is gone");
         // Something of the closed session that comes late has no place in the conversation,
         // and nothing can be shown between the old rows and the line that marks them off.
         panel.update(

@@ -284,8 +284,12 @@ final class AgentHeader extends StudioPanel {
           + " Review follows when the turn ends.";
 
   /// Said wherever a conversation would be expected back: Studio holds a conversation only in the
-  /// open window, and the agent's session ends with its process.
-  static final String NOT_KEPT = "An earlier conversation is not kept.";
+  /// open window, and the agent's session ends with its process. So an earlier conversation is
+  /// still in the pane after a reconnect, under the new conversation line, but the agent has not
+  /// seen it, and none is there after the window closes.
+  static final String NOT_KEPT =
+      "Each connection starts a new conversation. Earlier ones stay in this pane until the window"
+          + " closes, and the agent doesn’t see them.";
 
   /// How the connection dot is colored, always with the state in words beside it for a screen
   /// reader.
