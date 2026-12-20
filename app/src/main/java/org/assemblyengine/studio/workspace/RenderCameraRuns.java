@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.artifacts.RenderInspection.Camera;
 import org.assemblyengine.studio.cli.CommandReport;
@@ -26,6 +27,8 @@ final class RenderCameraRuns implements CameraRunner {
   private final SiteCommandOwnership ownership;
   // A process runner runs once, so each move gets its own and cancel reaches the current one.
   private volatile RenderGeneration render = new RenderGeneration();
+
+  private final ReentrantLock turn = new ReentrantLock(true);
 
   /// @param archive the asset archive the site renders with, or null when it has none
   RenderCameraRuns(
@@ -51,6 +54,22 @@ final class RenderCameraRuns implements CameraRunner {
 
   @Override
   public Result run(String plan, String view, String image, Path archive, Camera camera) {
+    // A cancelled run still holds the site lease until its process ends. The next move waits its
+    // turn here, so it finds the lease released and not "another command" that is only the old run.
+    try {
+      turn.lockInterruptibly();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return failure("The render did not finish.", "");
+    }
+    try {
+      return runOne(plan, view, image, archive, camera);
+    } finally {
+      turn.unlock();
+    }
+  }
+
+  private Result runOne(String plan, String view, String image, Path archive, Camera camera) {
     var chosen = engine.get();
     if (chosen.isEmpty()) return failure(WorkspaceEngine.NO_ENGINE, "");
     if (archive == null) return failure("The site has no asset archive to render with.", "");
