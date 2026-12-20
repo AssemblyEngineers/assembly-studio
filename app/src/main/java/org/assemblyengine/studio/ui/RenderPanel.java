@@ -493,6 +493,9 @@ public final class RenderPanel extends StudioPanel {
       cancel();
       requestedView = null;
       requestedImage = null;
+      // A moved-camera choice belongs to the plan it was made on.
+      showMoved = false;
+      requestedMoved = false;
       clearEntries();
       setFit(true);
       changedPlan.setVisible(false);
@@ -511,6 +514,8 @@ public final class RenderPanel extends StudioPanel {
     planId = null;
     requestedView = null;
     requestedImage = null;
+    showMoved = false;
+    requestedMoved = false;
     plan.setText("");
     controls.setVisible(false);
     changedPlan.setVisible(false);

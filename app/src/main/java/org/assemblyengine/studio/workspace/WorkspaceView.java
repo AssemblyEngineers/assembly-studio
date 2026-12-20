@@ -1215,11 +1215,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     pane.records.applicable(id -> plans.standing().applicable(id));
     pane.onSelection(id -> plans.display().openInPlace(id), this::openReceipt);
     pane.renders()
-        .onOpen((view, image, moved) ->
-            previewCommands.move(() -> {
-              view3d.setMode(ViewMode.RENDER);
-              view3d.renders().selectRender(view, image, moved);
-            }));
+        .onOpen(
+            RenderOpening.opener(
+                change -> previewCommands.move(change),
+                () -> view3d.setMode(ViewMode.RENDER),
+                () -> view3d.renders()));
     pane.onApply(id -> run("server.apply", id));
     pane.applied(savedArtifacts::applyReceipt);
     pane.stoppedPartway(savedArtifacts::stoppedPartway);

@@ -191,6 +191,39 @@ class RenderPanelTest {
   }
 
   @Test
+  void aMovedSelectionDoesNotCarryIntoTheNextPlan() throws Exception {
+    var shown = new AtomicReference<RenderInspection.Rendered>();
+    var panel =
+        create(
+            new TestBackend() {
+              public RenderInspection.Result inspect(String id) {
+                return index(List.of(rendered("iso", "after"), moved("iso", "after")));
+              }
+
+              public RenderImage.Result image(String id, RenderInspection.Rendered entry) {
+                shown.set(entry);
+                return super.image(id, entry);
+              }
+            });
+    try {
+      edt(() -> panel.showPlan(PLAN)).get(5, TimeUnit.SECONDS);
+      edt(() -> {
+        panel.selectRender("iso", "after", true);
+        return null;
+      });
+      waitFor(() -> shown.get().camera() != null);
+      edt(() -> panel.showPlan(OTHER_PLAN)).get(5, TimeUnit.SECONDS);
+      waitFor(() -> shown.get().camera() == null);
+      assertFalse(edt(() -> details(panel).contains("Moved camera")));
+    } finally {
+      edt(() -> {
+        panel.close();
+        return null;
+      });
+    }
+  }
+
+  @Test
   void aMovedCameraOnlyEntryOpensWithItsNote() throws Exception {
     var shown = new AtomicReference<RenderInspection.Rendered>();
     var panel =

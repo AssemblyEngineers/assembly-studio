@@ -2025,6 +2025,70 @@ class PlanPaneTest {
     }
   }
 
+  @Test
+  void clickingAMovedCameraTileOpensTheMovedCameraImageInThePanel() throws Exception {
+    Path dir = Files.createDirectories(site.resolve(".ae/plans").resolve(PLAN).resolve("renders"));
+    try (var input = getClass().getResourceAsStream("/contracts/render/camera-view.json")) {
+      Files.writeString(
+          dir.resolve("renders.json"),
+          new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+              .replace("p-5160af9d302b9546", PLAN));
+    }
+    Files.write(dir.resolve("iso.after.png"), new byte[] {1});
+    Files.write(dir.resolve("iso.after.camera.png"), new byte[] {2});
+    var shown = new AtomicReference<RenderInspection.Rendered>();
+    var pane = renderPane(Theme.DARK, id -> {});
+    var panel =
+        edt(() ->
+            new org.assemblyengine.studio.ui.RenderPanel(
+                new org.assemblyengine.studio.ui.RenderPanel.Backend() {
+                  public RenderInspection.Result inspect(String id) {
+                    return RenderInspection.inspect(site, id);
+                  }
+
+                  public org.assemblyengine.studio.artifacts.RenderImage.Result image(
+                      String id, RenderInspection.Rendered entry) {
+                    shown.set(entry);
+                    return new org.assemblyengine.studio.artifacts.RenderImage.Result(
+                        org.assemblyengine.studio.artifacts.RenderImage.Status.UNVERIFIED,
+                        "Image unverified",
+                        new BufferedImage(16, 9, BufferedImage.TYPE_INT_RGB));
+                  }
+                },
+                id -> {}));
+    try {
+      edt(() -> {
+        pane.renders()
+            .onOpen(
+                org.assemblyengine.studio.workspace.RenderOpening.opener(
+                    Runnable::run, () -> {}, () -> panel));
+        return null;
+      });
+      edt(() -> panel.showPlan(PLAN)).get(5, TimeUnit.SECONDS);
+      edt(() -> pane.showPlan(PLAN, inspectedClear())).get(5, TimeUnit.SECONDS);
+      edt(() -> {
+        ((JButton) find(pane, "renderOpen:iso.after.camera.png")).doClick();
+        return null;
+      });
+      long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      while (!edt(
+          () ->
+              shown.get() != null
+                  && shown.get().camera() != null
+                  && ((JTextArea) find(panel, "renderDetails"))
+                      .getText()
+                      .contains("Moved camera"))) {
+        if (System.nanoTime() > end) fail("The moved-camera image was not opened");
+        Thread.sleep(10);
+      }
+    } finally {
+      edt(() -> {
+        panel.close();
+        return null;
+      });
+    }
+  }
+
   private PlanPane renderPane(Theme theme, Consumer<String> form) throws Exception {
     return edt(() -> {
       StudioTheme.install(theme);
