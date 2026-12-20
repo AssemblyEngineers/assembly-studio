@@ -132,7 +132,7 @@ class RenderInspectionTest {
       var result = RenderInspection.inspect(site, PLAN);
       assertEquals(RenderInspection.Status.MALFORMED, result.status(), change[0]);
     }
-    Files.writeString(index, original.replace("\"tilt\":15", "\"future\":1,\"tilt\":15"));
+    Files.writeString(index, original.replace("\"orbit\":90", "\"future\":1,\"orbit\":90"));
     assertEquals(
         RenderInspection.Status.UNSUPPORTED,
         RenderInspection.inspect(site, PLAN).status(),
