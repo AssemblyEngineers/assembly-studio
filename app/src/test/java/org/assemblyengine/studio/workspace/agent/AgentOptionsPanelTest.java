@@ -261,6 +261,37 @@ class AgentOptionsPanelTest {
       for (var child : container.getComponents()) relayout(child);
   }
 
+  /// Just above the narrow width all three chips show, and there was room for only "De…", "Cla…"
+  /// and "me…" on one line. Each chip is now whole, on a second line if need be, and nothing
+  /// overlaps Attach or Send.
+  @Test
+  void everyChipIsWholeAtTheNarrowestWidthThatShowsThemAll() throws Exception {
+    connected(Map.of("sessionId", "s", "configOptions", ompOptions()));
+    int least = StudioTheme.px("agent-narrow-width");
+    for (int width : List.of(least, least + 3, 400)) {
+      paint(width, "agent-option-chips-whole-" + width);
+      SwingUtilities.invokeAndWait(() -> {
+        var footer = find(panel, "agentDockFooter");
+        var send = find(panel, "agentSend");
+        var sendAt = SwingUtilities.convertRectangle(send.getParent(), send.getBounds(), panel);
+        for (var id : List.of("mode", "model", "thinking")) {
+          var chip = chip(id);
+          assertTrue(chip.isVisible() && chip.getWidth() > 0, id + " at " + width);
+          assertTrue(
+              chip.getWidth() >= chip.getPreferredSize().width,
+              id + " is cut at " + width + ": " + chip.getWidth());
+          var at = SwingUtilities.convertRectangle(chip.getParent(), chip.getBounds(), panel);
+          assertFalse(at.intersects(sendAt), id + " overlaps Send at " + width);
+          assertTrue(
+              SwingUtilities.convertRectangle(footer.getParent(), footer.getBounds(), panel)
+                  .contains(at),
+              id + " is inside the footer at " + width);
+        }
+        assertEquals(send.getPreferredSize().height, send.getHeight(), "Send keeps its height");
+      });
+    }
+  }
+
   @Test
   void theComposerRowWithChipsFitsAtTheNormalAndTheNarrowWidth() throws Exception {
     connected(Map.of("sessionId", "s", "configOptions", ompOptions()));

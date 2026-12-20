@@ -1,10 +1,7 @@
 package org.assemblyengine.studio.workspace.agent;
 
 import java.awt.BorderLayout;
-import java.awt.Component;
-import java.awt.Container;
 import java.awt.Dimension;
-import java.awt.LayoutManager;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,6 +19,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.ui.WrapRow;
 
 /// One chip for each option the agent advertises, in the agent's order, each saying what is chosen
 /// and opening its menu. The line that says why a change was refused is the dock's to place, since
@@ -31,12 +29,14 @@ import org.assemblyengine.studio.ui.StudioPanel;
 /// and the rest sit behind one button, "Thinking and mode", that opens a menu of submenus. An agent
 /// that advertises nothing shows nothing.
 final class AgentOptionChips extends StudioPanel {
-  private static final int LEAST_WIDTH = 48;
   private static final String FOLD = "Thinking and mode";
 
   private final AgentOptions options;
   private final Map<String, JButton> chips = new LinkedHashMap<>();
-  private final StudioPanel strip = new StudioPanel(new Strip());
+  // A chip that does not fit moves to the next line, whole. Cutting chips down to fit one line left
+  // "De…" and "Cla…" at the pane's narrowest width, which named nothing. Only a chip wider than
+  // the whole row is cut, and its tooltip still says all of it.
+  private final WrapRow strip = new WrapRow(StudioTheme.px("space-4"));
   private final JButton fold = Buttons.quiet(Icons.get("settings"), FOLD, Buttons.Height.COMPACT);
   private final Prose problem = Prose.small("", "danger-text");
   private boolean narrow;
@@ -47,7 +47,6 @@ final class AgentOptionChips extends StudioPanel {
     this.options = options;
     setOpaque(false);
     setName("agentOptions.chips");
-    strip.setOpaque(false);
     fold.setName("agentOptionsFold");
     fold.setFocusable(true);
     fold.addActionListener(event -> showFolded());
@@ -168,6 +167,12 @@ final class AgentOptionChips extends StudioPanel {
     return menu;
   }
 
+  /// How much room the chips take at a width: one line when it is wide enough, else as many lines
+  /// as they wrap to.
+  Dimension preferredSizeAt(int width) {
+    return strip.isVisible() ? strip.preferredSizeAt(width) : new Dimension();
+  }
+
   /// The chip of an option, or null when it has none.
   JButton chip(String id) {
     return chips.get(id);
@@ -179,64 +184,5 @@ final class AgentOptionChips extends StudioPanel {
 
   JComponent problemLine() {
     return problem;
-  }
-
-  /// Lays chips out in a row, each as wide as its words, and cuts the widest ones short, with an
-  /// ellipsis, when the row is not wide enough for all.
-  private static final class Strip implements LayoutManager {
-    @Override
-    public void addLayoutComponent(String name, Component component) {}
-
-    @Override
-    public void removeLayoutComponent(Component component) {}
-
-    @Override
-    public Dimension preferredLayoutSize(Container parent) {
-      int width = 0;
-      int height = 0;
-      int gap = StudioTheme.px("space-4");
-      for (var child : parent.getComponents()) {
-        if (!child.isVisible()) continue;
-        var size = child.getPreferredSize();
-        width += size.width + (width > 0 ? gap : 0);
-        height = Math.max(height, size.height);
-      }
-      return new Dimension(width, height);
-    }
-
-    @Override
-    public Dimension minimumLayoutSize(Container parent) {
-      var size = preferredLayoutSize(parent);
-      return new Dimension(0, size.height);
-    }
-
-    @Override
-    public void layoutContainer(Container parent) {
-      int gap = StudioTheme.px("space-4");
-      var children = new ArrayList<Component>();
-      for (var child : parent.getComponents()) if (child.isVisible()) children.add(child);
-      int[] widths = new int[children.size()];
-      int total = 0;
-      for (int at = 0; at < widths.length; at++) {
-        widths[at] = children.get(at).getPreferredSize().width;
-        total += widths[at];
-      }
-      int excess = total + gap * Math.max(0, widths.length - 1) - parent.getWidth();
-      int least = Math.min(LEAST_WIDTH, StudioTheme.px("control-height-compact") * 2);
-      while (excess > 0) {
-        int widest = 0;
-        for (int at = 1; at < widths.length; at++) if (widths[at] > widths[widest]) widest = at;
-        if (widths.length == 0 || widths[widest] <= least) break;
-        widths[widest]--;
-        excess--;
-      }
-      int x = 0;
-      for (int at = 0; at < widths.length; at++) {
-        var child = children.get(at);
-        int height = child.getPreferredSize().height;
-        child.setBounds(x, (parent.getHeight() - height) / 2, widths[at], height);
-        x += widths[at] + gap;
-      }
-    }
   }
 }

@@ -237,15 +237,23 @@ class AgentDockTest {
             var box = SwingUtilities.convertRectangle(part.getParent(), part.getBounds(), dock);
             assertTrue(bounds.contains(box), name + " is inside the dock at " + width + ": " + box);
           }
-          // The footer is one row: Attach, then the chips, then Send at the far end.
+          // The footer is one row when the chips fit whole in it: Attach, then the chips, then
+          // Send at the far end. When they don't, the chips take a line of their own above
+          // Attach and Send rather than being cut.
           var attach = box(panel, "agentAttach", dock);
           var chips = box(panel, "agentOptions.chips", dock);
           var send = box(panel, "agentSend", dock);
-          assertTrue(attach.x + attach.width <= chips.x, "Attach is before the chips");
-          assertTrue(chips.x + chips.width <= send.x, "the chips end before Send");
+          boolean ownLine = chips.y + chips.height <= Math.min(attach.y, send.y);
+          if (!ownLine) {
+            assertTrue(attach.x + attach.width <= chips.x, "Attach is before the chips");
+            assertTrue(chips.x + chips.width <= send.x, "the chips end before Send");
+          }
           assertEquals(attach.y + attach.height / 2, send.y + send.height / 2, 1);
+          assertTrue(attach.x + attach.width <= send.x, "Attach is before Send");
           var field = box(panel, "agentComposer", dock);
-          assertTrue(field.y + field.height <= attach.y, "the field is above the footer");
+          assertTrue(
+              field.y + field.height <= Math.min(attach.y, chips.y),
+              "the field is above the footer");
           assertTrue(field.width > 120, "the field stays usable at " + width + ": " + field);
           assertEquals(width < 340, component(panel, "agentOptionsFold").isVisible());
         });

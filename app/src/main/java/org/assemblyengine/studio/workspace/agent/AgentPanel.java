@@ -354,14 +354,15 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     sendOrStopCards.add(send, "send");
     sendOrStopCards.add(cancel, "stop");
     // The dock's footer: Attach, the model controls, and Send or Stop at the far end. The chips
-    // give way first when the pane is narrow: they cut their words short, then fold, as the
+    // give way first when the pane is narrow: they take a line of their own, then fold, as the
     // fold below describes.
-    messageActions = new StudioPanel(new BorderLayout(gap, 0));
+    messageActions =
+        new StudioPanel(new AgentDockFooter(attach, optionChips, sendOrStopCards, gap));
     messageActions.setOpaque(false);
     messageActions.setName("agentDockFooter");
-    messageActions.add(attach, BorderLayout.WEST);
-    messageActions.add(optionChips, BorderLayout.CENTER);
-    messageActions.add(sendOrStopCards, BorderLayout.EAST);
+    messageActions.add(attach);
+    messageActions.add(optionChips);
+    messageActions.add(sendOrStopCards);
     // The chips fold to one button in a narrow pane, which only the pane's own width says.
     addComponentListener(
         new ComponentAdapter() {
