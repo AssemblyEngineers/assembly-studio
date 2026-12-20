@@ -96,9 +96,9 @@ class FindingsTest {
     assertEquals(List.of("AE3004", "AE4090", "AE7001"), codes(all));
     var groups = Findings.group(site, all);
     assertEquals(
-        List.of("plots/east.ae", "plots/yard.ae", "Saved plan"),
+        List.of("plots/approach.ae", "plots/yard.ae", "Saved plan"),
         groups.stream().map(Findings.Group::title).toList());
-    assertEquals("1 · east.ae", groups.getFirst().note());
+    assertEquals("1 · approach.ae", groups.getFirst().note());
     assertEquals("1 · yard.ae", groups.get(1).note());
     assertEquals("1 · saved plan result", groups.getLast().note());
     assertEquals("p-004b639a", groups.getLast().findings().getFirst().place());
@@ -110,9 +110,10 @@ class FindingsTest {
     assertNotNull(members.getFirst().diagnostic());
     var title = members.getFirst().group();
     assertEquals(
-        "1 · east.ae", Findings.groupNote(title, List.of(members.getFirst()), java.util.Map.of()));
+        "1 · approach.ae",
+        Findings.groupNote(title, List.of(members.getFirst()), java.util.Map.of()));
     assertEquals(
-        "1 · east.ae",
+        "1 · approach.ae",
         Findings.groupNote(title, List.of(members.getFirst()), java.util.Map.of(title, 3)));
   }
 
@@ -147,7 +148,7 @@ class FindingsTest {
         "The element east_approach and another element set one cell, and they conflict: structure.",
         conflict.message());
     assertEquals("structure", conflict.cause());
-    assertEquals("plots/east.ae:7:6", conflict.place());
+    assertEquals("plots/approach.ae:2:6", conflict.place());
   }
 
   @Test
@@ -155,9 +156,9 @@ class FindingsTest {
     var site = site();
     var conflict = Findings.of(site, Source.LIVE).getFirst();
     assertEquals(
-        "{\"cause\":\"structure\",\"code\":\"AE3004\",\"column\":6,\"line\":7,"
+        "{\"cause\":\"structure\",\"code\":\"AE3004\",\"column\":6,\"line\":2,"
             + "\"message\":\"The element east_approach and another element set one cell, and they"
-            + " conflict: structure.\",\"path\":\"plots/east.ae\"}",
+            + " conflict: structure.\",\"path\":\"plots/approach.ae\"}",
         Findings.toJson(conflict));
     var render = Findings.of(site, Source.PLAN).getFirst();
     assertEquals(

@@ -32,8 +32,8 @@ class SelectionSyncTest {
     SwingUtilities.invokeAndWait(() -> {
       var view = views[0];
       var tree = findTree(view);
-      assertEquals("east_approach", selectedElement(tree));
-      assertEquals("east_approach", view.previewSlice().selected());
+      assertEquals("platform_deck", selectedElement(tree));
+      assertEquals("platform_deck", view.previewSlice().selected());
       assertEquals(1, tree.getSelectionCount());
       view.editorPanel().caret(2, 7);
       assertEquals("platform_deck", selectedElement(tree));
@@ -43,6 +43,12 @@ class SelectionSyncTest {
       assertNull(view.previewSlice().selected());
       assertNull(selectedElement(tree));
       assertEquals("plots/east.ae", selectedFile(tree));
+      // The approach road lives in its own design file, so revealing it moves the caret there.
+      view.reveal("east_approach");
+      assertEquals("east_approach", selectedElement(tree));
+      assertEquals("east_approach", view.previewSlice().selected());
+      assertEquals("plots/approach.ae", selectedFile(tree));
+      assertEquals(1, tree.getSelectionCount());
       view.reveal("old_shed");
       assertEquals("old_shed", view.previewSlice().selected());
       assertEquals("plots/yard.ae:2", view.caretPlace());

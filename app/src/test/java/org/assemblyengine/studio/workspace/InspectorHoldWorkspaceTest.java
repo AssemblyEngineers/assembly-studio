@@ -29,7 +29,7 @@ class InspectorHoldWorkspaceTest {
   void pinningHoldsTheElementAndPicksReplaceIt() throws Exception {
     inWorkspace(view -> {
       var inspector = inspector(view);
-      assertEquals("east_approach", InspectorTestHooks.shownElement(inspector));
+      assertEquals("platform_deck", InspectorTestHooks.shownElement(inspector));
       assertTrue(view.isActionSelected("view.inspector-follow"));
       assertEquals("Pin the Inspector first.", view.unavailableReason("view.inspector-follow"));
 
@@ -38,13 +38,13 @@ class InspectorHoldWorkspaceTest {
       assertNull(view.unavailableReason("view.inspector-follow"));
       view.reveal("old_shed");
       assertEquals("old_shed", view.selectedElementForTest());
-      assertEquals("east_approach", InspectorTestHooks.shownElement(inspector));
+      assertEquals("platform_deck", InspectorTestHooks.shownElement(inspector));
 
       // A click in the preview is a pick, as are the Site tree, Go to and opening a finding.
-      view.previewSlice().choose("platform_deck");
-      assertEquals("platform_deck", InspectorTestHooks.shownElement(inspector));
+      view.previewSlice().choose("east_approach");
+      assertEquals("east_approach", InspectorTestHooks.shownElement(inspector));
       view.reveal("old_shed");
-      assertEquals("platform_deck", InspectorTestHooks.shownElement(inspector));
+      assertEquals("east_approach", InspectorTestHooks.shownElement(inspector));
     });
   }
 
@@ -54,7 +54,7 @@ class InspectorHoldWorkspaceTest {
       var inspector = inspector(view);
       view.run("view.pin-inspector");
       view.reveal("old_shed");
-      assertEquals("east_approach", InspectorTestHooks.shownElement(inspector));
+      assertEquals("platform_deck", InspectorTestHooks.shownElement(inspector));
 
       // Kept open but following the caret, for as long as the builder wants.
       view.run("view.inspector-follow");

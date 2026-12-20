@@ -34,7 +34,7 @@ class AllFindingsNavigationTest {
       var yard = findings.live().getLast();
 
       findings.navigate(1, east);
-      query.setText("EAST.AE");
+      query.setText("APPROACH.AE");
       findings.navigate(1, yard);
       findings.navigate(-1, east);
       assertEquals(List.of(yard, east, east), opened);

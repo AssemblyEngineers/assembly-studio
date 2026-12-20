@@ -77,7 +77,7 @@ class InspectorSelectionTest {
         site(),
         view -> {
           var inspector = inspector(view);
-          assertEquals("east_approach", InspectorTestHooks.shownElement(inspector));
+          assertEquals("platform_deck", InspectorTestHooks.shownElement(inspector));
           view.reveal("old_shed");
           assertEquals("old_shed", InspectorTestHooks.shownElement(inspector));
         });
@@ -319,7 +319,7 @@ class InspectorSelectionTest {
               PreviewTestHooks.complete(snapshot.elements(), cells),
               Overlaps.of(cells, List.of("old_shed")));
           var caret = view.caretPlace();
-          assertEquals("east_approach", InspectorTestHooks.shownElement(inspector));
+          assertEquals("platform_deck", InspectorTestHooks.shownElement(inspector));
 
           view.showConflict("old_shed");
 

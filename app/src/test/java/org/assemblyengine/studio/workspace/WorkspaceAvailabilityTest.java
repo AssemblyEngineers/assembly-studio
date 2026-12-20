@@ -258,7 +258,6 @@ class WorkspaceAvailabilityTest {
           edit.find edit.replace edit.toggle-comment
           go.file go.line go.element go.next-finding go.prev-finding
           go.select-element-in-preview edit.select-all
-          finding.open-element finding.go-to-source design.message-details
           view.site view.plan view.findings view.runs view.inspector view.3d view.agent
           tools.select
           go.newest-plan go.newest-receipt
@@ -297,7 +296,7 @@ class WorkspaceAvailabilityTest {
           edit.undo-workspace-edit edit.redo-workspace-edit inspector.addSetting inspector.removeSetting inspector.removeRow
           inspector.addRow inspector.redraw inspector.changeHeight inspector.pickLevel inspector.editWithKeys inspector.addPoint inspector.removeField
           inspector.addReference inspector.removeReference inspector.pickReference inspector.cancelPick
-          solve.show-in-view solve.options
+          finding.open-element finding.go-to-source design.message-details solve.show-in-view solve.options
           finding.move-block finding.go-to-setting
           scene.cancel-loading scene.retry-loading scene.loading-details
           inspector.addSiteSetting inspector.removeSiteSetting inspector.resetToSite
@@ -582,12 +581,16 @@ class WorkspaceAvailabilityTest {
       WorkspaceTestSupport.awaitLoaded(view);
       awaitPreviewLoads(view);
       SwingUtilities.invokeAndWait(() -> {
+        // The demo opens on platform_deck, which has no finding, so finding.open-element is
+        // disabled in the matrix and enabled once east_approach (the AE3004 element) is shown.
         assertAvailabilityMatrix(view, DEMO_ENABLED, DEMO_DISABLED);
         assertFixReviewRequiresContext(view, "Recorded findings have no live fixes.");
         view.reveal("old_shed");
         assertNotNull(view.unavailableReason("finding.open-element"));
         view.reveal("east_approach");
         assertNull(view.unavailableReason("finding.open-element"));
+        assertNull(view.unavailableReason("finding.go-to-source"));
+        assertNull(view.unavailableReason("design.message-details"));
         assertNull(view.unavailableReason("go.element"));
         assertNull(view.unavailableReason("help.engine"));
         assertNull(view.unavailableReason("help.findings"));

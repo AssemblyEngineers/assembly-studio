@@ -33,12 +33,12 @@ class WorkspaceNavigationTest {
 
     SwingUtilities.invokeAndWait(() -> {
       var view = viewRef[0];
-      view.goTo(diagnostic("plots/east.ae", 9, 5, 18));
-      assertEquals("plots/east.ae:10", view.caretPlace());
+      view.goTo(diagnostic("plots/approach.ae", 4, 5, 18));
+      assertEquals("plots/approach.ae:5", view.caretPlace());
 
       for (var diagnostic : invalidDiagnostics().toList()) {
         view.goTo(diagnostic);
-        assertEquals("plots/east.ae:10", view.caretPlace());
+        assertEquals("plots/approach.ae:5", view.caretPlace());
         assertFalse(view.statusBar().message().isEmpty());
       }
       view.dispose();

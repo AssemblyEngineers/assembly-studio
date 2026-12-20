@@ -43,7 +43,11 @@ class AddressActionsWorkspaceTest {
           .register(SiteActions.SiteAction.of(COUNT, "Count", counted::incrementAndGet));
       view.siteActions()
           .register(SiteActions.SiteAction.of(OTHER, "Other", other::incrementAndGet));
+      // The demo opens on platform_deck. Start on the approach road, which sits in its own
+      // design file, so that an action at platform_deck has to wait for its members.
+      view.reveal("east_approach");
     });
+    settle();
   }
 
   @AfterEach
