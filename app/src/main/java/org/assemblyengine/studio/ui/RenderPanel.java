@@ -114,6 +114,8 @@ public final class RenderPanel extends StudioPanel {
       new StudioPanel(new FlowLayout(FlowLayout.LEFT, StudioTheme.px("space-4"), 0));
   private final Map<String, JButton> cameraButtons = new LinkedHashMap<>();
   private String lastCameraCommand;
+  // Says why the last move did nothing, until the next move or selection.
+  private String cameraNotice;
 
   public RenderPanel() {
     this((Backend) null, id -> {});
@@ -194,6 +196,7 @@ public final class RenderPanel extends StudioPanel {
   /// The user chose another plan, view, image or slot: runs for the old one are dropped.
   private void cameraSelectionChanged() {
     lastCameraCommand = null;
+    cameraNotice = null;
     camera.selectionChanged();
   }
 
@@ -227,7 +230,9 @@ public final class RenderPanel extends StudioPanel {
             int across = (event.getX() - start.getX()) / DRAG_PIXELS_PER_DEGREE;
             int down = (event.getY() - start.getY()) / DRAG_PIXELS_PER_DEGREE;
             if (across == 0 && down == 0) return;
-            camera.move(c -> RenderCameraMoves.tilt(RenderCameraMoves.orbit(c, across), down));
+            String look = selectedLook();
+            camera.move(
+                c -> RenderCameraMoves.tilt(RenderCameraMoves.orbit(c, across), down, look));
           }
         };
     image.addMouseListener(drag);
@@ -921,6 +926,7 @@ public final class RenderPanel extends StudioPanel {
     String text = null;
     var shown = selectedEntry().orElse(null);
     if (camera.busy()) text = "Rendering moved camera…";
+    else if (cameraNotice != null) text = cameraNotice;
     else if (image.image != null && shown != null && shown.camera() != null)
       text = movedCaption(shown.camera());
     else if (image.image != null && "change".equals(images.getSelectedItem())) text = CHANGE_NOTE;
@@ -1001,13 +1007,26 @@ public final class RenderPanel extends StudioPanel {
       return;
     }
     var entry = (RenderInspection.Rendered) selectedEntry().orElseThrow();
-    String look = backend.look(planId, entry.view());
+    String look = selectedLook();
     int step = RenderCameraMoves.step(entry.frame());
     var edit = CameraActions.edit(id);
+    cameraNotice = null;
     camera.move(c -> edit.apply(c, look, step));
   }
 
+  /// The look the selected view is drawn from. A pan and the zenith both depend on it.
+  private String selectedLook() {
+    var shown = selectedEntry().orElse(null);
+    return shown == null || backend == null ? PlanViewLook.ISO : backend.look(planId, shown.view());
+  }
+
   private final class CameraHost implements CameraControl.Host {
+    @Override
+    public void limitReached() {
+      cameraNotice = "The camera is at its limit, so this move would draw the same image.";
+      updateCaption();
+    }
+
     @Override
     public String plan() {
       return planId;

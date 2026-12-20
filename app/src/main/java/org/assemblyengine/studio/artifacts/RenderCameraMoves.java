@@ -38,9 +38,18 @@ public final class RenderCameraMoves {
     return new Camera(orbit, camera.tilt(), camera.distance(), camera.shift());
   }
 
-  /// Tilt by `degrees`, stopping at the zenith and nadir.
-  public static Camera tilt(Camera camera, int degrees) {
-    int tilt = clamp(camera.tilt() + degrees, -MAX_TILT, MAX_TILT);
+  /// The largest tilt that still changes the picture. The engine stops the eye at the zenith
+  /// (`R-RNDR-78`), so a larger tilt draws the same image: `top` already looks straight down, and
+  /// `iso` starts at about 35.26 degrees, so 55 reaches 90.
+  public static int maxTilt(String look) {
+    return PlanViewLook.TOP.equals(look) ? 0 : 55;
+  }
+
+  /// Tilt by `degrees`, stopping where the picture stops changing: at the zenith, which depends on
+  /// the look the view is drawn from, and at the nadir.
+  public static Camera tilt(Camera camera, int degrees, String look) {
+    int top = maxTilt(look);
+    int tilt = clamp(Math.min(camera.tilt(), top) + degrees, -MAX_TILT, top);
     return new Camera(camera.orbit(), tilt, camera.distance(), camera.shift());
   }
 

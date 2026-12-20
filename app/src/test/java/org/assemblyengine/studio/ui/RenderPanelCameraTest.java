@@ -311,6 +311,27 @@ class RenderPanelCameraTest {
   }
 
   @Test
+  void aMoveAtALimitRunsNothingAndSaysSo() throws Exception {
+    // The top pose already looks straight down, so tilting up draws the same image.
+    backend.look = "top";
+    show();
+    edt(() -> {
+      panel.runCamera("render.tilt-up");
+      return null;
+    });
+    Thread.sleep(300);
+    assertEquals(0, runner.started.get());
+    assertTrue(edt(() -> caption().contains("at its limit")));
+    // The next move that does change the picture clears the note.
+    edt(() -> {
+      panel.runCamera("render.tilt-down");
+      return null;
+    });
+    await(() -> details(panel).contains("Moved camera: orbit 0°, tilt -10°"));
+    assertFalse(edt(() -> caption().contains("at its limit")));
+  }
+
+  @Test
   void aPanOnAnIsoLookGoesAlongTheDiagonal() throws Exception {
     show();
     edt(() -> {

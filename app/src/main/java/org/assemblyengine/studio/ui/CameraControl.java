@@ -44,6 +44,9 @@ final class CameraControl {
     /// A run did not draw. The panel keeps its image and says why.
     void failed(CameraRunner.Result result);
 
+    /// A move would not change the camera, because it is at the end of its range.
+    void limitReached();
+
     /// The camera went back to the default. The panel shows the default image.
     void showDefault();
   }
@@ -112,6 +115,11 @@ final class CameraControl {
   void move(UnaryOperator<Camera> edit) {
     if (unavailable() != null) return;
     var next = edit.apply(current());
+    // At a limit the edit changes nothing, and a render would only draw the same picture again.
+    if (next.equals(current())) {
+      host.limitReached();
+      return;
+    }
     wanted = next;
     if (next.isDefault()) {
       cancelRuns();

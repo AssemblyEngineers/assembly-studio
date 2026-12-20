@@ -43,8 +43,8 @@ public final class CameraActions {
     int lean = RenderCameraMoves.TILT_STEP;
     EDITS.put("render.orbit-left", (c, v, s) -> RenderCameraMoves.orbit(c, -turn));
     EDITS.put("render.orbit-right", (c, v, s) -> RenderCameraMoves.orbit(c, turn));
-    EDITS.put("render.tilt-up", (c, v, s) -> RenderCameraMoves.tilt(c, lean));
-    EDITS.put("render.tilt-down", (c, v, s) -> RenderCameraMoves.tilt(c, -lean));
+    EDITS.put("render.tilt-up", (c, look, s) -> RenderCameraMoves.tilt(c, lean, look));
+    EDITS.put("render.tilt-down", (c, look, s) -> RenderCameraMoves.tilt(c, -lean, look));
     EDITS.put("render.move-closer", (c, v, s) -> RenderCameraMoves.closer(c));
     EDITS.put("render.move-farther", (c, v, s) -> RenderCameraMoves.farther(c));
     EDITS.put("render.pan-left", (c, v, s) -> RenderCameraMoves.pan(c, v, s, Pan.LEFT));

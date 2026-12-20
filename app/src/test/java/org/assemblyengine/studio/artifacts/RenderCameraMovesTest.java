@@ -32,9 +32,21 @@ class RenderCameraMovesTest {
 
   @Test
   void tiltStopsAtTheZenithAndNadir() {
-    assertEquals(90, RenderCameraMoves.tilt(camera(0, 85, 100, 0, 0, 0), 10).tilt());
-    assertEquals(-90, RenderCameraMoves.tilt(camera(0, -85, 100, 0, 0, 0), -10).tilt());
-    assertEquals(10, RenderCameraMoves.tilt(START, 10).tilt());
+    assertEquals(-90, RenderCameraMoves.tilt(camera(0, -85, 100, 0, 0, 0), -10, "iso").tilt());
+    assertEquals(-90, RenderCameraMoves.tilt(camera(0, -85, 100, 0, 0, 0), -10, "top").tilt());
+    assertEquals(10, RenderCameraMoves.tilt(START, 10, "iso").tilt());
+  }
+
+  @Test
+  void tiltStopsWhereThePictureStopsChanging() {
+    // The engine stops the eye at the zenith. The iso pose starts at about 35.26 degrees, so a tilt
+    // of 55 already reaches 90, and the top pose is at 90 to begin with.
+    assertEquals(55, RenderCameraMoves.tilt(camera(0, 50, 100, 0, 0, 0), 10, "iso").tilt());
+    assertEquals(55, RenderCameraMoves.tilt(camera(0, 55, 100, 0, 0, 0), 10, "iso").tilt());
+    assertEquals(0, RenderCameraMoves.tilt(START, 10, "top").tilt());
+    assertEquals(-10, RenderCameraMoves.tilt(START, -10, "top").tilt());
+    // A recorded tilt past the limit counts as the limit.
+    assertEquals(-10, RenderCameraMoves.tilt(camera(0, 90, 100, 0, 0, 0), -10, "top").tilt());
   }
 
   @Test
@@ -63,8 +75,8 @@ class RenderCameraMovesTest {
     assertEquals(1, camera.distance());
     for (int i = 0; i < 100; i++) camera = RenderCameraMoves.farther(camera);
     assertEquals(400, camera.distance());
-    for (int i = 0; i < 100; i++) camera = RenderCameraMoves.tilt(camera, 10);
-    assertEquals(90, camera.tilt());
+    for (int i = 0; i < 100; i++) camera = RenderCameraMoves.tilt(camera, 10, "iso");
+    assertEquals(55, camera.tilt());
   }
 
   @Test
@@ -120,7 +132,7 @@ class RenderCameraMovesTest {
     var camera = START;
     for (int i = 0; i < 400; i++) {
       camera = RenderCameraMoves.orbit(camera, 15);
-      camera = RenderCameraMoves.tilt(camera, i % 2 == 0 ? 10 : -30);
+      camera = RenderCameraMoves.tilt(camera, i % 2 == 0 ? 10 : -30, "iso");
       camera = RenderCameraMoves.pan(camera, "iso", 1_000_000, Pan.values()[i % 4]);
       camera = RenderCameraMoves.raise(camera, i % 2 == 0 ? 1_000_000 : -3_000_000);
       assertTrue(camera.orbit() >= 0 && camera.orbit() < 360);
