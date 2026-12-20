@@ -985,6 +985,12 @@ public final class RenderPanel extends StudioPanel {
     return viewport;
   }
 
+  /// Whether the camera of a saved render can be moved at all here. A demo and a read-only view
+  /// cannot, and their image keeps the keys a viewport has for scrolling.
+  public boolean cameraAvailable() {
+    return camera.available();
+  }
+
   /// Why a camera action cannot run now, or null when it can.
   public String cameraUnavailable(String id) {
     if (CameraActions.RESET.equals(id)) return resetUnavailable();

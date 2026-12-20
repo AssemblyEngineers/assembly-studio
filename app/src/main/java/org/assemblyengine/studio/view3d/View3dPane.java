@@ -442,6 +442,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           .put(
               id,
               new AbstractAction() {
+                // A disabled action does not consume the key, so while the camera is unavailable
+                // Page up, Page down and Home still scroll the image.
+                @Override
+                public boolean isEnabled() {
+                  return renders.cameraAvailable();
+                }
+
                 @Override
                 public void actionPerformed(ActionEvent event) {
                   if (actions != null) MenuBars.dispatch(actions, id);
