@@ -101,7 +101,7 @@ class DemoSceneTest {
     var meshes = scene.meshes();
     assertEquals(5, meshes.size());
     assertEquals(
-        List.of(38_357, 40_252, 18_244, 23_425, 21_893),
+        List.of(38_357, 40_252, 18_244, 23_425, 21_594),
         meshes.stream().map(TileMesh::quadCount).toList());
     assertEquals(
         List.of(0, 0, 1, 1, 0),

@@ -56,7 +56,7 @@ public final class DemoScene {
   public static final Span TOWER = new Span(new Point(140, 63, -92), new Point(156, 100, -76));
 
   // The stored snapshot the tower tile was built from.
-  private static final String TOWER_SNAPSHOT = "06186174511f";
+  private static final String TOWER_SNAPSHOT = "a162071b6cd6";
 
   private static TilesRequest request(int detail, Span region, String snapshot) {
     return new TilesRequest(

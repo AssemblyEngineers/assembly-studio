@@ -25,7 +25,8 @@ ASSETS = Path.home() / "Library/Caches/AssemblyStudio/real-terrain-v1/assets.zip
 SOURCE = "Pinned Engine, synthetic tower snapshot"
 
 # Tile (2, -2) of the demo world: chunks 8 to 11 east, -8 to -5 south, so x 128 to 191 and z -128
-# to -65. The site's bounds reach z -96 and y 120, which holds everything built here.
+# to -65. The demo site's bounds are x 64 to 191, y 40 to 120 and z -96 to 31, which hold
+# everything built here (the hill stops at z -96).
 CHUNK_X, CHUNK_Z, CHUNKS = 8, -8, 4
 MIN_Y, HEIGHT = 48, 64
 SURFACE = 63
@@ -40,7 +41,7 @@ SHAFT_X, SHAFT_Z = (152, 154), (-90, -88)
 ANNEX_X, ANNEX_Z = (156, 164), (-90, -80)
 # The hill rises on the east. A tunnel three blocks wide enters its west face with a floor one
 # block below the meadow, and opens into a chamber.
-HILL_X, HILL_Z, HILL_TOP = (168, 190), (-100, -82), 13
+HILL_X, HILL_Z, HILL_TOP = (168, 190), (-96, -82), 13
 TUNNEL_X, TUNNEL_Z, TUNNEL_Y = (168, 181), (-92, -90), (63, 65)
 CHAMBER_X, CHAMBER_Z, CHAMBER_Y = (178, 186), (-95, -87), (63, 68)
 
@@ -143,6 +144,8 @@ def snapshot():
 
 
 def starter():
+    # Importing the starter script must not leave bytecode in the checkout.
+    sys.dont_write_bytecode = True
     spec = spec_from_file_location("record_starter", ROOT / "tools/record-starter.py")
     module = module_from_spec(spec)
     sys.modules["record_starter"] = module
@@ -187,6 +190,23 @@ def record(engine, site, assets):
             OUTPUT[1].format(key=key): helpers.json_bytes(json.loads(tile)) + b"\n"}
 
 
+def owned_tiles():
+    """Tile files this script wrote: the ones the checked-in tower.jsonl lists, or a tile at the
+    tower's coordinates that no recording lists any more."""
+    folder = SERVE / "scene/.ae/scene/tiles"
+    owned = set()
+    recording = SERVE / OUTPUT[0]
+    if recording.exists():
+        for line in recording.read_text("utf-8").splitlines():
+            for ref in json.loads(line)["result"]["tiles"]:
+                owned.add(ref["path"].removeprefix(".ae/scene/tiles/"))
+    for path in folder.glob("*.json"):
+        tile = json.loads(path.read_bytes())
+        if (tile["tx"], tile["tz"], tile["detail"], tile["layer"]) == (2, -2, 0, "world"):
+            owned.add(path.name)
+    return {f"scene/.ae/scene/tiles/{name}" for name in owned if (folder / name).exists()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ae", type=Path, help="path to the pinned Engine's ae executable")
@@ -200,13 +220,17 @@ def main():
         output = record(args.ae.resolve(strict=True), Path(copy), args.assets.resolve(strict=True))
     changed = {path for path, data in output.items()
                if not (SERVE / path).exists() or (SERVE / path).read_bytes() != data}
+    stale = owned_tiles() - output.keys()
     if args.write:
         for relative in sorted(changed):
             path = SERVE / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(output[relative])
-    elif changed:
-        raise SystemExit("Recordings differ: " + ", ".join(sorted(changed)))
+        for relative in sorted(stale):
+            (SERVE / relative).unlink(missing_ok=True)
+    elif changed or stale:
+        raise SystemExit("Recordings differ: " + ", ".join(sorted(changed))
+                         + (" Superseded: " + ", ".join(sorted(stale)) if stale else ""))
     else:
         print(f"Verified {len(output)} recordings byte for byte")
 
