@@ -6,7 +6,8 @@
         { "name": "cells", "doc": "Sets one block in every cell of a box, or adopts what is there.", "members": [
           { "name": "box", "type": "box", "required": true, "doc": "The cells this element sets: a min and a max corner, each [x, y, z]." },
           { "name": "block", "type": "resource_id", "required": false, "doc": "The block every cell of the box holds." },
-          { "name": "adopt", "type": "choice", "required": false, "doc": "The word in_place keeps the cells as they are in the world and owns them." } ] } ] },
+          { "name": "adopt", "type": "choice", "required": false, "doc": "The word in_place keeps the cells as they are in the world and owns them." },
+          { "name": "properties", "type": "properties", "required": false, "doc": "Block state, such as which way a door faces. A property left out keeps the block's default." } ] } ] },
     { "id": "neotrains.roads", "version": "0.4.1", "kind": "extension",
       "kinds": [
         { "name": "road", "doc": "A road surface with edges, cut and supports, lowered by the roads extension.", "members": [
