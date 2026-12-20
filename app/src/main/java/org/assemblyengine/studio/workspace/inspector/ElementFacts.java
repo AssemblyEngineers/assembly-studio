@@ -21,6 +21,7 @@ import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.schematic.SchematicView.Role;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Html;
+import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.preview.PreviewData;
@@ -35,7 +36,9 @@ final class ElementFacts {
   private final SchematicView view;
   private final JLabel name = Ui.label("", "text-primary");
   private final JLabel what = Ui.small("", "text-secondary");
-  private final JLabel takenNote = Ui.small("", "text-secondary");
+  // A paragraph, so a sentence with several takers wraps in a narrow Inspector instead of being
+  // cut.
+  private final Prose takenNote = Prose.small("", "text-secondary");
   private final JPanel settingAction = new StudioPanel(new BorderLayout());
   private final JComponent header;
   private Diagnostic firstFinding;
@@ -136,8 +139,8 @@ final class ElementFacts {
 
   private void showTaken(Element element) {
     var sentence = TakenText.sentence(element);
-    takenNote.setText(Html.literal(sentence));
-    takenNote.getAccessibleContext().setAccessibleName(sentence);
+    takenNote.setText(sentence);
+    takenNote.setToolTipText(sentence.isEmpty() ? null : sentence);
     takenNote.setVisible(!sentence.isEmpty());
   }
 

@@ -426,7 +426,8 @@ public class ElementInspectorTest {
                           .request(method, params));
       var note =
           assertInstanceOf(
-              JLabel.class, ExtensionUiFixture.named(inspector, "inspectorTakenCells"));
+              org.assemblyengine.studio.ui.Prose.class,
+              ExtensionUiFixture.named(inspector, "inspectorTakenCells"));
       assertFalse(note.isVisible());
 
       selection.select("floor");
@@ -435,6 +436,55 @@ public class ElementInspectorTest {
 
       selection.select("roof");
       assertFalse(note.isVisible());
+      inspector.dispose();
+    });
+  }
+
+  @Test
+  void aSentenceNamingSeveralTakersWrapsInANarrowInspectorAndHasTheFullTextTooltip()
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var lost =
+          new Element(
+              "floor",
+              "cells",
+              "kernel",
+              "site.ae",
+              0,
+              3,
+              null,
+              0,
+              1,
+              List.of(
+                  new LanguageServer.Taken("north_gate_frame", 40),
+                  new LanguageServer.Taken("south_gate_frame", 31),
+                  new LanguageServer.Taken("service_window", 12)));
+      var selection = new ElementSelection();
+      var server =
+          fakeLanguageServer(List.of(lost), List::of, "site.ae", List.of(), Optional.empty());
+      var inspector =
+          readingInspector(
+              server,
+              selection,
+              (InspectorReplies)
+                  (method, params) ->
+                      new RecordedServe(Path.of(System.getProperty("studio.root"), "demo/serve"))
+                          .request(method, params));
+      var note =
+          assertInstanceOf(
+              org.assemblyengine.studio.ui.Prose.class,
+              ExtensionUiFixture.named(inspector, "inspectorTakenCells"));
+      selection.select("floor");
+      inspector.setSize(360, 320);
+      // The paragraph's height follows the width it was given, so a second pass settles it.
+      layoutTree(inspector);
+      layoutTree(inspector);
+      var oneLine = Ui.small("Lost", "text-secondary").getPreferredSize().height;
+      assertTrue(note.getHeight() >= 2 * oneLine, "wrapped to several lines: " + note.getHeight());
+      assertTrue(note.getWidth() <= 360);
+      assertEquals(note.getText(), note.getToolTipText());
+      assertTrue(note.getText().contains("service_window (12 cells)"), note.getText());
       inspector.dispose();
     });
   }
