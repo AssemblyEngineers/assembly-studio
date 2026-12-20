@@ -91,7 +91,7 @@ class StudioDeskFloatingPaneTest {
     assertNotNull(reply, "Opening the closed design file must read it");
     SwingUtilities.invokeAndWait(() -> {
       reply.run();
-      assertEquals("plots/east.ae:7", view.caretPlace());
+      assertEquals("plots/approach.ae:2", view.caretPlace());
       assertEquals(6, view.editorPanel().caretColumn());
       assertTrue(desk.isOpen("editor"));
       assertTrue(desk.isFloating("findings"));
@@ -425,7 +425,7 @@ class StudioDeskFloatingPaneTest {
   }
 
   private void openFindingsInCompactPreview() {
-    assertTrue(view.editorPanel().selectPath(Path.of("plots/east.ae")));
+    assertTrue(view.editorPanel().selectPath(Path.of("plots/approach.ae")));
     view.run("file.close-tab");
     view.run("view.inspector");
     desk.focusPane("view3d");
