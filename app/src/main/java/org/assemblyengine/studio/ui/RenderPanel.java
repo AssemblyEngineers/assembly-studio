@@ -6,6 +6,7 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Graphics;
 import java.awt.GridLayout;
+import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -32,6 +33,7 @@ import javax.swing.JToggleButton;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import org.assemblyengine.studio.artifacts.PlanViewLook;
 import org.assemblyengine.studio.artifacts.RenderCameraMoves;
@@ -111,11 +113,14 @@ public final class RenderPanel extends StudioPanel {
   private final JToggleButton movedSlot = Buttons.quietToggle("Moved", Buttons.Height.COMPACT);
   private final JLabel slotLabel = Ui.small("Camera", "text-secondary");
   private final JPanel cameraBar =
-      new StudioPanel(new FlowLayout(FlowLayout.LEFT, StudioTheme.px("space-4"), 0));
+      new StudioPanel(
+          new WrapLayout(FlowLayout.LEFT, StudioTheme.px("space-4"), StudioTheme.px("space-2")));
   private final Map<String, JButton> cameraButtons = new LinkedHashMap<>();
   private String lastCameraCommand;
   // Says why the last move did nothing, until the next move or selection.
   private String cameraNotice;
+  // Whether the image had focus when it was replaced and should have it back.
+  private boolean viewHadFocus;
 
   public RenderPanel() {
     this((Backend) null, id -> {});
@@ -190,6 +195,18 @@ public final class RenderPanel extends StudioPanel {
     });
     cameraBar.setBorder(Ui.pad(0, PaneContent.inset(), 0, PaneContent.inset()));
     cameraBar.setVisible(false);
+    // The rows wrap to the width the bar gets, so a new width asks the parent for a new height.
+    cameraBar.addComponentListener(
+        new java.awt.event.ComponentAdapter() {
+          private int width;
+
+          @Override
+          public void componentResized(java.awt.event.ComponentEvent event) {
+            if (cameraBar.getWidth() == width) return;
+            width = cameraBar.getWidth();
+            cameraBar.revalidate();
+          }
+        });
     installDrag();
   }
 
@@ -465,7 +482,7 @@ public final class RenderPanel extends StudioPanel {
     }
   }
 
-  private static Backend local(Path site) {
+  static Backend local(Path site) {
     if (site == null) return null;
     return new Backend() {
       public RenderInspection.Result inspect(String id) {
@@ -912,12 +929,24 @@ public final class RenderPanel extends StudioPanel {
   }
 
   private void setImage(BufferedImage value) {
+    // Swapping the card hides the focused image, and the window hands focus to its first button.
+    // The image gets it back when the next one is shown, so the next camera key still lands.
+    if (value == null) viewHadFocus |= holdsFocus();
     image.image = value;
     imageCards.show(imageContent, value == null ? "empty" : "image");
     actualSize.setEnabled(value != null);
     image.revalidate();
     image.repaint();
     updateCaption();
+    if (value != null && viewHadFocus) {
+      viewHadFocus = false;
+      focusView();
+    }
+  }
+
+  private boolean holdsFocus() {
+    var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+    return owner != null && SwingUtilities.isDescendingFrom(owner, imageContent);
   }
 
   /// One line under the image: that a moved camera is rendering, what the moved image shows, or
@@ -1027,6 +1056,11 @@ public final class RenderPanel extends StudioPanel {
   }
 
   private final class CameraHost implements CameraControl.Host {
+    @Override
+    public void limitCleared() {
+      cameraNotice = null;
+    }
+
     @Override
     public void limitReached() {
       cameraNotice = "The camera is at its limit, so this move would draw the same image.";
@@ -1147,6 +1181,7 @@ public final class RenderPanel extends StudioPanel {
 
   public void close() {
     closed = true;
+    viewHadFocus = false;
     camera.close();
     clearPlan();
   }

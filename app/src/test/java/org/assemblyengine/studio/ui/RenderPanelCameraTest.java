@@ -347,6 +347,199 @@ class RenderPanelCameraTest {
   }
 
   @Test
+  void theLimitNoteIsClearedByAResetAndByADrag() throws Exception {
+    backend.look = "top";
+    backend.entries.add(moved(camera(15, 0, 100)));
+    showMoved();
+    edt(() -> {
+      panel.runCamera("render.tilt-up");
+      return null;
+    });
+    assertTrue(edt(() -> caption().contains("at its limit")));
+    edt(() -> {
+      panel.runCamera(CameraActions.RESET);
+      return null;
+    });
+    assertFalse(edt(() -> caption().contains("at its limit")), "after a reset");
+
+    edt(() -> {
+      panel.runCamera("render.tilt-up");
+      return null;
+    });
+    assertTrue(edt(() -> caption().contains("at its limit")));
+    var drag = find(panel, "renderImage");
+    edt(() -> {
+      var press = mouse(drag, java.awt.event.MouseEvent.MOUSE_PRESSED, 10, 10);
+      var release = mouse(drag, java.awt.event.MouseEvent.MOUSE_RELEASED, 50, 10);
+      for (var listener : drag.getMouseListeners()) listener.mousePressed(press);
+      for (var listener : drag.getMouseListeners()) listener.mouseReleased(release);
+      return null;
+    });
+    assertFalse(edt(() -> caption().contains("at its limit")), "after a drag");
+  }
+
+  /// Keyboard focus with no window. When the image is hidden while it holds focus, focus goes to
+  /// another control, as the window does for its first button.
+  private static final class Window extends java.awt.DefaultKeyboardFocusManager
+      implements FocusReturn.Grants {
+    private Component owner;
+    private final JButton elsewhere = new JButton("Elsewhere");
+    volatile boolean lost;
+
+    @Override
+    public Component getFocusOwner() {
+      return owner;
+    }
+
+    @Override
+    public Component getPermanentFocusOwner() {
+      return owner;
+    }
+
+    @Override
+    public void grant(Component next) {
+      owner = next;
+    }
+
+    void watch(Component image) {
+      image.addComponentListener(
+          new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentHidden(java.awt.event.ComponentEvent event) {
+              if (owner != null && SwingUtilities.isDescendingFrom(owner, image)) {
+                owner = elsewhere;
+                lost = true;
+              }
+            }
+          });
+    }
+  }
+
+  @Test
+  void theImageKeepsFocusWhenAMovedRenderReplacesIt() throws Exception {
+    var window = new Window();
+    edt(() -> {
+      java.awt.KeyboardFocusManager.setCurrentKeyboardFocusManager(window);
+      return null;
+    });
+    try {
+      show();
+      var viewport = panel.cameraKeyTarget();
+      edt(() -> {
+        window.watch(viewport);
+        panel.focusView();
+        return null;
+      });
+      edt(() -> {
+        panel.runCamera(ORBIT_RIGHT);
+        return null;
+      });
+      await(() -> details(panel).contains("Moved camera"));
+      await(() -> window.lost);
+      await(() -> SwingUtilities.isDescendingFrom(window.getFocusOwner(), viewport));
+    } finally {
+      edt(() -> {
+        java.awt.KeyboardFocusManager.setCurrentKeyboardFocusManager(null);
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void theImageKeepsFocusAfterAReset() throws Exception {
+    var window = new Window();
+    edt(() -> {
+      java.awt.KeyboardFocusManager.setCurrentKeyboardFocusManager(window);
+      return null;
+    });
+    try {
+      backend.entries.add(moved(camera(15, 0, 100)));
+      showMoved();
+      var viewport = panel.cameraKeyTarget();
+      edt(() -> {
+        window.watch(viewport);
+        panel.focusView();
+        panel.runCamera(CameraActions.RESET);
+        return null;
+      });
+      await(() -> window.lost);
+      await(() -> SwingUtilities.isDescendingFrom(window.getFocusOwner(), viewport));
+    } finally {
+      edt(() -> {
+        java.awt.KeyboardFocusManager.setCurrentKeyboardFocusManager(null);
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void everyCameraControlIsVisibleAtTheSmallestAndDefaultWidths() throws Exception {
+    backend.entries.add(moved(camera(15, 0, 100)));
+    showMoved();
+    var bar = (Container) find(panel, "renderCameraBar");
+    int[] widths = {
+      StudioTheme.px("layout-preview-compact-min-width"),
+      StudioTheme.px("dock-preview-min-width"),
+      StudioTheme.px("dock-overlay-width") * 2
+    };
+    int rows = Integer.MAX_VALUE;
+    for (int width : widths) {
+      for (int pass = 0; pass < 4; pass++) {
+        edt(() -> {
+          panel.setSize(width, 600);
+          // A panel that is on no screen is not validated by Swing, so lay it out by hand. A
+          // second pass lets the bar's height follow the width the first pass gave it.
+          layOut(panel);
+          return null;
+        });
+      }
+      int shown = width;
+      edt(() -> {
+        assertTrue(bar.isVisible());
+        assertTrue(bar.getWidth() > 0 && bar.getHeight() > 0, "laid out at " + shown);
+        for (var control : bar.getComponents()) {
+          if (!control.isVisible()) continue;
+          assertTrue(control.getWidth() > 0, String.valueOf(control.getName()) + " is laid out");
+          var name = String.valueOf(control.getName());
+          assertTrue(control.getX() >= 0, name + " at " + shown);
+          assertTrue(control.getX() + control.getWidth() <= bar.getWidth(), name + " at " + shown);
+          assertTrue(
+              control.getY() + control.getHeight() <= bar.getHeight(), name + " at " + shown);
+        }
+        assertTrue(bar.getY() + bar.getHeight() <= panel.getHeight(), "the bar fits at " + shown);
+        return null;
+      });
+      int height = edt(bar::getHeight);
+      // The narrower the pane, the more rows the controls take.
+      assertTrue(height <= rows || rows == Integer.MAX_VALUE, "taller only when narrower");
+      rows = height;
+    }
+  }
+
+  private static void layOut(Component component) {
+    if (!(component instanceof Container container)) return;
+    container.doLayout();
+    for (var child : container.getComponents()) layOut(child);
+  }
+
+  @Test
+  void theSiteBackendReadsTheLookOfADeclaredView() throws Exception {
+    var site = Files.createDirectories(folder.resolve("site"));
+    var plan = Files.createDirectories(site.resolve(".ae/plans/" + PLAN));
+    Files.writeString(
+        plan.resolve("views.json"),
+        """
+        {"views":[
+          {"box":{"max":[1,1,1],"min":[0,0,0]},"look":"iso","name":"porch"},
+          {"box":{"max":[1,1,1],"min":[0,0,0]},"look":"top","name":"roof"}]}
+        """);
+    var local = RenderPanel.local(site);
+    assertEquals("top", local.look(PLAN, "roof"));
+    assertEquals("iso", local.look(PLAN, "porch"));
+    assertEquals("top", local.look(PLAN, "top"));
+  }
+
+  @Test
   void aPanOnAnIsoLookGoesAlongTheDiagonal() throws Exception {
     show();
     edt(() -> {

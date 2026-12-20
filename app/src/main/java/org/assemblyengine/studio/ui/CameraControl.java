@@ -47,6 +47,9 @@ final class CameraControl {
     /// A move would not change the camera, because it is at the end of its range.
     void limitReached();
 
+    /// A move changed the camera, or it was reset, so a note about a limit no longer holds.
+    void limitCleared();
+
     /// The camera went back to the default. The panel shows the default image.
     void showDefault();
   }
@@ -123,6 +126,7 @@ final class CameraControl {
       host.limitReached();
       return;
     }
+    host.limitCleared();
     wanted = next;
     if (next.isDefault()) {
       cancelRuns();
@@ -137,6 +141,7 @@ final class CameraControl {
   /// Goes back to the default image without running anything.
   void reset() {
     cancelRuns();
+    host.limitCleared();
     wanted = Camera.DEFAULT;
     host.showDefault();
     host.changed();
