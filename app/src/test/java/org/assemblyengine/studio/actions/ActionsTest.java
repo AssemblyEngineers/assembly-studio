@@ -29,6 +29,20 @@ class ActionsTest {
   }
 
   @Test
+  void showingOrHidingTakenCellsHasAKeystrokeOnEveryPlatform() {
+    var action = Actions.get("slice.toggle-taken");
+    assertEquals(NONE, action.worldEffect());
+    assertEquals("alt meta A", action.mac());
+    assertEquals("ctrl alt A", action.other());
+    long sharing =
+        Actions.all().stream()
+            .filter(
+                other -> action.mac().equals(other.mac()) || action.other().equals(other.other()))
+            .count();
+    assertEquals(1, sharing, "no other action uses the same keystroke");
+  }
+
+  @Test
   void toolGesturesHavePreviewOnlyActionsAndKeyboardPaths() {
     for (String id : java.util.List.of("tools.pick", "tools.range")) {
       var action = Actions.get(id);
