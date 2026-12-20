@@ -314,6 +314,54 @@ class ElementSnapshotTest {
     assertThrows(IllegalArgumentException.class, () -> ElementSnapshot.decode(reply));
   }
 
+  @Test
+  void absentTakenFieldsDecodeAsNothingTaken() throws ServeRefusal {
+    var view = ElementSnapshot.decode(recorded("elements.json"));
+    assertTrue(view.elements().stream().allMatch(element -> element.taken().isEmpty()));
+    var key = view.keys().getFirst();
+    var response = CellResponse.decode(key, recorded("cells/platform.json"));
+    assertTrue(response.runs().stream().allMatch(run -> run.takenBy() == null));
+  }
+
+  @Test
+  void decodesTakenCountsAndTakenByRuns() throws ServeRefusal {
+    var reply = recorded("elements.json");
+    firstElement(reply)
+        .put(
+            "taken",
+            Json.parse(
+                """
+                [{"by":"gate","cells":3},{"by":"wall","cells":1}]
+                """));
+    var view = ElementSnapshot.decode(reply);
+    var element = view.elements().getFirst();
+    assertEquals(
+        List.of(new LanguageServer.Taken("gate", 3), new LanguageServer.Taken("wall", 1)),
+        element.taken());
+    assertEquals(4, element.takenCells());
+
+    var cells = recorded("cells/platform.json");
+    Json.object(Json.array(cells.get("runs")).getFirst()).put("takenBy", "gate");
+    var response = CellResponse.decode(view.keys().getFirst(), cells);
+    assertEquals("gate", response.runs().getFirst().takenBy());
+    assertNull(response.runs().get(1).takenBy());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "[]",
+        "[{\"by\":\"\",\"cells\":1}]",
+        "[{\"by\":\"gate\",\"cells\":0}]",
+        "[{\"cells\":2}]",
+        "\"gate\""
+      })
+  void refusesMalformedTakenRows(String value) {
+    var reply = recorded("elements.json");
+    firstElement(reply).put("taken", Json.parse(value));
+    assertThrows(RuntimeException.class, () -> ElementSnapshot.decode(reply));
+  }
+
   private static Map<String, Object> recorded(String file) {
     return Json.object(
         Json.read(TestEngine.projectRoot().resolve("demo/starter/lsp/pavilion").resolve(file)));

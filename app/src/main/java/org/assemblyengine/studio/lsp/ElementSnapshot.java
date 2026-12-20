@@ -19,6 +19,7 @@ import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.lsp.LanguageServer.ElementCells;
 import org.assemblyengine.studio.lsp.LanguageServer.ElementKey;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
+import org.assemblyengine.studio.lsp.LanguageServer.Taken;
 
 /// The retained engine binding and its freshness. A refresh can report an older binding while a
 /// check is outstanding or has findings. The file versions identify the text it used.
@@ -215,7 +216,8 @@ final class ElementSnapshot {
             end.line(),
             box,
             start.character(),
-            end.character());
+            end.character(),
+            decodeTaken(row.get("taken"), lowered));
     return new Declaration(element, lowered);
   }
 
@@ -275,7 +277,37 @@ final class ElementSnapshot {
     // Run.lastX() is an int and is used as the inclusive end by callers.
     if (length <= 0 || (long) x + length - 1 > Integer.MAX_VALUE)
       throw new IllegalArgumentException("Invalid cell run");
-    return new Run(integer(row.get("y")), integer(row.get("z")), x, length, role, (String) block);
+    return new Run(
+        integer(row.get("y")),
+        integer(row.get("z")),
+        x,
+        length,
+        role,
+        (String) block,
+        takenBy(row.get("takenBy")));
+  }
+
+  /// The wire omits `takenBy` for cells the element keeps, so absence decodes to null.
+  private static String takenBy(Object value) {
+    if (value == null) return null;
+    if (value instanceof String by && !by.isEmpty()) return by;
+    throw new IllegalArgumentException("Invalid cell run");
+  }
+
+  /// The wire omits `taken` for an element that lost nothing, and never sends it empty.
+  private static List<Taken> decodeTaken(Object value, boolean lowered) {
+    if (value == null) return List.of();
+    if (!lowered) throw new IllegalArgumentException("Invalid taken");
+    var taken = new ArrayList<Taken>();
+    for (var row : Json.array(value)) {
+      var entry = Json.object(row);
+      int cells = integer(entry.get("cells"));
+      if (!(entry.get("by") instanceof String by) || by.isEmpty() || cells < 1)
+        throw new IllegalArgumentException("Invalid taken");
+      taken.add(new Taken(by, cells));
+    }
+    if (taken.isEmpty()) throw new IllegalArgumentException("Invalid taken");
+    return taken;
   }
 
   private static boolean validBlock(String role, Object block) {

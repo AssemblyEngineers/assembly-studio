@@ -541,6 +541,7 @@ public interface LanguageServer extends AutoCloseable {
   ///   line-only listing
   /// @param endCharacter the exclusive UTF-16 column on the last line, or `Integer.MAX_VALUE` for a
   ///   line-only listing
+  /// @param taken the later elements that took cells from this one, or empty when it lost none
   record Element(
       String name,
       String kind,
@@ -550,10 +551,33 @@ public interface LanguageServer extends AutoCloseable {
       int last,
       Box box,
       int firstCharacter,
-      int endCharacter) {
+      int endCharacter,
+      List<Taken> taken) {
+    public Element {
+      taken = List.copyOf(taken);
+    }
+
     public Element(
         String name, String kind, String component, String path, int first, int last, Box box) {
       this(name, kind, component, path, first, last, box, 0, Integer.MAX_VALUE);
+    }
+
+    public Element(
+        String name,
+        String kind,
+        String component,
+        String path,
+        int first,
+        int last,
+        Box box,
+        int firstCharacter,
+        int endCharacter) {
+      this(name, kind, component, path, first, last, box, firstCharacter, endCharacter, List.of());
+    }
+
+    /// How many cells this element lost to later elements, over all of them.
+    public long takenCells() {
+      return taken.stream().mapToLong(Taken::cells).sum();
     }
 
     public boolean contains(Diagnostic d) {
@@ -569,6 +593,12 @@ public interface LanguageServer extends AutoCloseable {
     }
   }
 
+  /// Cells an element lost to a later element in the same file.
+  ///
+  /// @param by the name of the element that took them
+  /// @param cells how many cells it took, at least 1
+  record Taken(String by, int cells) {}
+
   /// A box of cells by its two corners, each inclusive.
   record Box(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {}
 
@@ -577,7 +607,13 @@ public interface LanguageServer extends AutoCloseable {
   /// @param role `write` to set the cells, `clear` to empty them, or `adopt` to keep what the world
   ///   holds and own the cells
   /// @param block the block id the cells get, or null for an `adopt` run
-  record Run(int y, int z, int x, int length, String role, String block) {
+  /// @param takenBy the later element that took these cells from this one, or null when the element
+  ///   keeps them
+  record Run(int y, int z, int x, int length, String role, String block, String takenBy) {
+    public Run(int y, int z, int x, int length, String role, String block) {
+      this(y, z, x, length, role, block, null);
+    }
+
     /// The X of the last cell in the run, inclusive.
     public int lastX() {
       return x + length - 1;
