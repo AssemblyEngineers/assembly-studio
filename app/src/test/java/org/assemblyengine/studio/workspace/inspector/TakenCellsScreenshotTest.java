@@ -31,6 +31,21 @@ class TakenCellsScreenshotTest {
   private static final Element FLOOR =
       new Element(
           "floor", "cells", "kernel", "site.ae", 0, 1, null, 0, 1, List.of(new Taken("gate", 4)));
+  private static final Element WALL =
+      new Element(
+          "wall",
+          "cells",
+          "kernel",
+          "site.ae",
+          4,
+          5,
+          null,
+          0,
+          1,
+          List.of(
+              new Taken("north_gate_frame", 40),
+              new Taken("south_gate_frame", 31),
+              new Taken("service_window", 12)));
   private static final Element GATE = new Element("gate", "cells", "kernel", "site.ae", 2, 3, null);
 
   @ParameterizedTest
@@ -86,7 +101,7 @@ class TakenCellsScreenshotTest {
                       case "connectionGeneration", "elementsRevision", "designCheckRevision" -> 0L;
                       case "fileVersions" -> Map.of("site.ae", 1);
                       case "checkingDesign" -> false;
-                      case "elements" -> List.of(FLOOR, GATE);
+                      case "elements" -> List.of(FLOOR, GATE, WALL);
                       case "components" ->
                           List.of(new LanguageServer.Component("kernel", "1.0", "kernel"));
                       case "elementCells" -> Optional.empty();
@@ -108,9 +123,14 @@ class TakenCellsScreenshotTest {
             },
             action -> {});
     selection.select("floor");
-    inspector.setSize(360, 160);
+    inspector.setSize(360, 200);
+    layoutTree(inspector);
     layoutTree(inspector);
     write(theme, "taken-inspector", inspector);
+    selection.select("wall");
+    layoutTree(inspector);
+    layoutTree(inspector);
+    write(theme, "taken-inspector-long", inspector);
     inspector.dispose();
   }
 

@@ -107,6 +107,45 @@ class ThemeTokenContractTest {
     }
   }
 
+  @Test
+  void takenCellsHueIsSeparateFromEveryOtherOverlayAndRoleHue() {
+    var tokens = Tokens.get();
+    var others =
+        List.of(
+            "cad-axis-x",
+            "cad-axis-y",
+            "cad-axis-z",
+            "cad-selection",
+            "cad-hover",
+            "cad-snap",
+            "cad-plan-write",
+            "cad-plan-clear",
+            "cad-plan-held",
+            "cad-protection",
+            "cad-conflict",
+            "cad-plan-confirm",
+            "cad-role-1",
+            "cad-role-2",
+            "cad-role-3",
+            "cad-role-4",
+            "cad-role-5",
+            "cad-role-6",
+            "earth-cut",
+            "earth-fill",
+            "render-tint-write",
+            "render-tint-confirm",
+            "render-tint-conflict",
+            "render-tint-protected",
+            "render-unknown");
+    for (var theme : Theme.values()) {
+      var taken = hue(tokens.color("cad-plan-taken", theme));
+      for (var other : others) {
+        var distance = hueDistance(taken, hue(tokens.color(other, theme)));
+        assertTrue(distance >= 20, theme.id() + " taken vs " + other + ": " + distance);
+      }
+    }
+  }
+
   private static float hue(Color color) {
     return Color.RGBtoHSB(color.getRed(), color.getGreen(), color.getBlue(), null)[0] * 360;
   }

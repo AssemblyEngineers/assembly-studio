@@ -477,22 +477,20 @@ public final class AeEditor {
     }
   }
 
-  /// A dotted bar in the gutter, in the color Top and Side give cells an element lost.
+  /// A solid bar over the first line, in the color Top and Side give cells an element lost. Its
+  /// width is a token so it stays findable beside the line numbers.
   record TakenMark(int height) implements Icon {
     public int getIconHeight() {
       return height;
     }
 
     public int getIconWidth() {
-      return StudioTheme.px("stroke-selection");
+      return StudioTheme.px("gutter-mark-width");
     }
 
     public void paintIcon(java.awt.Component component, java.awt.Graphics g, int x, int y) {
       g.setColor(StudioTheme.color("cad-plan-taken"));
-      int dot = Math.max(1, getIconWidth());
-      for (int offset = 0; offset < height; offset += 2 * dot) {
-        g.fillRect(x, y + offset, getIconWidth(), Math.min(dot, height - offset));
-      }
+      g.fillRect(x, y, getIconWidth(), height);
     }
   }
 
