@@ -183,7 +183,7 @@ class MemberFormInitializationTest {
     assertInstanceOf(PicturePicker.class, named(form, "field-material"));
     var refs = assertInstanceOf(ReferenceList.class, named(form, "field-neighbors"));
     assertTrue(refs.canRunAction("inspector.pickReference"));
-    assertNotNull(named(form, "addSetting"), "The inline adoption action stays in the form");
+    assertNotNull(named(form, "adoptSetting"), "The inline adoption action stays in the form");
   }
 
   private static MemberForm siteSetup(AtomicInteger builds, MemberForm previous) {

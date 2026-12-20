@@ -400,6 +400,50 @@ class SettingChoiceTest {
   }
 
   @Test
+  void adoptionKeepsItsOwnControlWhileAddSettingListsOnlyProperties() throws Exception {
+    onEdt(() -> {
+      var adopt = unset("adopt", MemberType.CHOICE, List.of("in_place"));
+      var properties = unset("properties", MemberType.PROPERTIES, List.of());
+      var cells =
+          new MemberForm.CellControls() {
+            @Override
+            public JComponent block(JTextField field) {
+              return field;
+            }
+
+            @Override
+            public JComponent adoption(JButton toggle, boolean adopted) {
+              return toggle;
+            }
+          };
+      var created =
+          MemberForm.elementSettings(
+              List.of(adopt, properties),
+              new MemberForm.References(List.of()),
+              null,
+              submit(),
+              id -> form.get().runAction(id),
+              MemberPresentation::fallback,
+              new ElementShapes(),
+              null,
+              null,
+              new MemberForm.ElementControls(
+                  cells, null, null, null, () -> null, null, null, MemberForm.EditAvailability.ALL),
+              null);
+      form.set(created);
+      var adoptButton = (AbstractButton) find(created, "adoptSetting");
+      assertEquals("Adopt matching blocks", adoptButton.getText());
+      var addButton = (AbstractButton) find(created, "addSetting");
+      assertEquals("Add setting", addButton.getText());
+      addButton.doClick();
+      var list = (JList<?>) find(created, "unsetSettings");
+      assertEquals(1, list.getModel().getSize());
+      assertEquals("properties", ((Member) list.getModel().getElementAt(0)).name());
+      assertEquals(List.of(), edits);
+    });
+  }
+
+  @Test
   void adoptingMatchingBlocksWritesTheOnlyAdoptionValue() throws Exception {
     onEdt(() -> {
       var member = unset("adopt", MemberType.CHOICE, List.of("in_place"));
@@ -435,8 +479,8 @@ class SettingChoiceTest {
       assertEquals(
           "Keeps matching blocks where they are and lets this element take ownership of them.",
           choice.description());
-      assertEquals("Adopt matching blocks", created.actionName("inspector.addSetting"));
-      created.runAction("inspector.addSetting");
+      assertEquals("Adopt matching blocks", created.actionName("inspector.adoptSetting"));
+      created.runAction("inspector.adoptSetting");
       assertEquals(List.of(Optional.of(new MemberValue.TextValue("in_place"))), edits);
     });
   }

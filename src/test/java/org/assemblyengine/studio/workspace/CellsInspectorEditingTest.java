@@ -132,23 +132,35 @@ class CellsInspectorEditingTest {
     try {
       var inspector = surface.view().elementInspector();
       var printed = new AtomicReference<Consumer<WorkspaceEditApplier.Outcome>>();
-      edt(() -> inspector.onNamedEdit((edit, title, done) -> printed.set(done)));
-      CellEditorWorkspaceTest.adoptMatchingBlocks(inspector);
-      await("Engine returned the printed adoption edit", () -> printed.get() != null);
       edt(() -> {
-        // The setting list stays open while the printed edit waits and after it is refused, so
-        // the source and the adoption row are what show that nothing was adopted.
-        assertNothingAdopted(surface);
+        inspector.onNamedEdit((edit, title, done) -> printed.set(done));
+        var adopt = find(inspector, JButton.class, "adoptSetting");
+        assertNotNull(adopt);
+        assertEquals("Adopt matching blocks", adopt.getText());
+        adopt.doClick(0);
+        assertAdoptionUnset(surface);
+      });
+      await("Engine returned the printed adoption edit", () -> printed.get() != null);
+      var refusedControl = onEdt(() -> find(inspector, JButton.class, "adoptSetting"));
+      edt(() -> {
+        assertAdoptionUnset(surface);
         printed
             .get()
             .accept(
                 new WorkspaceEditApplier.Refused(
                     "The design changed.", "The file version changed.", null));
-        assertNothingAdopted(surface);
+        assertAdoptionUnset(surface);
         assertNotNull(InspectorTestHooks.recoveryDetails(inspector));
+        surface.view().run("inspector.recover-setting");
+        assertAdoptionUnset(surface);
         inspector.onNamedEdit(surface.view().editorPanel()::applyPrintedEdit);
       });
-      CellEditorWorkspaceTest.adoptMatchingBlocks(inspector);
+      await(
+          "adoption action ready after recovery",
+          () ->
+              find(inspector, JButton.class, "adoptSetting") != refusedControl
+                  && surface.view().unavailableReason("inspector.adoptSetting") == null);
+      edt(() -> surface.view().run("inspector.adoptSetting"));
       awaitEdit(
           surface,
           "written adoption",
@@ -363,8 +375,10 @@ class CellsInspectorEditingTest {
     }
   }
 
-  private static void assertNothingAdopted(CellEditorWorkspaceTest.Surface surface) {
-    assertNull(find(surface.view().elementInspector(), JButton.class, "remove-adopt--1"));
+  private static void assertAdoptionUnset(CellEditorWorkspaceTest.Surface surface) {
+    var inspector = surface.view().elementInspector();
+    assertNull(find(inspector, JButton.class, "remove-adopt--1"));
+    assertNotNull(find(inspector, JButton.class, "adoptSetting"));
     assertEquals(SOURCE, surface.view().editorPanel().currentText());
   }
 

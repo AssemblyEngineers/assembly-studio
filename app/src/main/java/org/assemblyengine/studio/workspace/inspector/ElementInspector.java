@@ -566,7 +566,7 @@ public final class ElementInspector extends ToolWindow {
     if (!siteTabSelected() && members != null) {
       var reason =
           switch (id) {
-            case "inspector.addSetting" -> members.printUnavailable("adopt", false);
+            case "inspector.adoptSetting" -> members.printUnavailable("adopt", false);
             case "inspector.removeSetting" -> members.printUnavailable("adopt", true);
             default -> null;
           };

@@ -67,6 +67,7 @@ public record DrawingCommands(ToolPanel tools, ElementShapes shapes, HostShapeDr
         inspector::runFormAction,
         inspector::formActionUnavailable,
         "inspector.addSetting",
+        "inspector.adoptSetting",
         "inspector.cancelSettingDraft",
         "inspector.removeSetting",
         "inspector.removeField",

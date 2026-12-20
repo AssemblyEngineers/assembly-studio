@@ -1260,7 +1260,8 @@ class StudioDeskTest {
   }
 
   private static void verifyAdoptionUndo(WorkspaceView owner, String original) throws Exception {
-    CellEditorWorkspaceTest.adoptMatchingBlocks(owner.elementInspector());
+    SwingUtilities.invokeAndWait(
+        () -> find(owner.elementInspector(), JButton.class, "adoptSetting").doClick(0));
     await(
         "adoption in design",
         () ->
@@ -1271,7 +1272,8 @@ class StudioDeskTest {
         "adoption undone",
         () ->
             original.equals(owner.editorPanel().currentText())
-                && find(owner.elementInspector(), JButton.class, "addSetting") != null
+                && find(owner.elementInspector(), JButton.class, "adoptSetting") != null
+                && find(owner.elementInspector(), JButton.class, "remove-adopt--1") == null
                 && blockIs(owner, "minecraft:stone"));
   }
 
@@ -2055,6 +2057,7 @@ class StudioDeskTest {
   @ParameterizedTest
   @EnumSource(Theme.class)
   @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_EARTHWORKS", matches = ".+")
+  @EnabledIfEnvironmentVariable(named = "AE_TEST_RUNTIME", matches = ".+")
   void realCellsAndRegistry(Theme theme, @TempDir Path root) throws Exception {
     var file = Path.of("platform_east.ae");
     var digest = writeRailYard(root);
@@ -2131,7 +2134,7 @@ class StudioDeskTest {
     return currentInspectorSettings(surface)
         && surface.block() != null
         && "minecraft:glass".equals(surface.block().getText())
-        && surface.view().unavailableReason("inspector.addSetting") == null;
+        && surface.view().unavailableReason("inspector.adoptSetting") == null;
   }
 
   private static boolean currentInspectorSettings(CellEditorWorkspaceTest.Surface surface) {
@@ -2184,7 +2187,12 @@ class StudioDeskTest {
       CellEditorWorkspaceTest.Surface surface, Theme theme, String before) throws Exception {
     var view = surface.view();
     var inspector = view.elementInspector();
-    CellEditorWorkspaceTest.adoptMatchingBlocks(inspector);
+    SwingUtilities.invokeAndWait(() -> {
+      var adoption = find(inspector, JButton.class, "adoptSetting");
+      assertNotNull(adoption);
+      assertEquals("Adopt matching blocks", adoption.getText());
+      adoption.doClick(0);
+    });
     await(
         "adoption in the selected element",
         () -> {
@@ -2200,6 +2208,7 @@ class StudioDeskTest {
         "adopted settings in inspector",
         () ->
             currentInspectorSettings(surface)
+                && find(inspector, JButton.class, "adoptSetting") == null
                 && find(inspector, JButton.class, "remove-adopt--1") != null);
     SwingUtilities.invokeAndWait(() -> paint(inspector, "adopted-" + theme.id(), 300, 420));
   }

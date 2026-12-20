@@ -31,6 +31,7 @@ final class RenderedControls {
   private final Map<ShapeId, JPanel> shapeRows = new HashMap<>();
   private final Map<ShapeId, JButton> shapeRemoves = new HashMap<>();
   private JButton addSetting;
+  private JButton adoptSetting;
 
   RenderedControls(Container form) {
     this.form = form;
@@ -95,6 +96,15 @@ final class RenderedControls {
     addSetting = button;
   }
 
+  /// The one-step Adopt matching blocks control of a cells element, when it is unset.
+  JButton adoptSetting() {
+    return adoptSetting;
+  }
+
+  void adoptSetting(JButton button) {
+    adoptSetting = button;
+  }
+
   /// Whether a control belongs to the form's current tree. Add setting can sit in the host's header
   /// instead of the form.
   boolean owns(Component c) {
@@ -124,6 +134,7 @@ final class RenderedControls {
   JComponent focusDestination(FocusTarget target) {
     if (target == null) return null;
     if (target.equals(focusTarget(addSetting))) return addSetting;
+    if (target.equals(focusTarget(adoptSetting))) return adoptSetting;
     var exact = addressTargets.get(target.address());
     if (target.equals(focusTarget(exact))) return exact;
     Container scope = target.row() == null ? form : shapeRows.get(target.row());

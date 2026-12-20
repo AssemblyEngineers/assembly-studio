@@ -85,6 +85,7 @@ public final class Actions {
     addNonWorldCommand("edit.check-format", "Check formatting…", "ae --json fmt --check");
     addKeyedLocal("edit.toggle-comment", "Toggle comment", "meta SLASH", "ctrl SLASH");
     addLocal("inspector.addSetting", "Add setting");
+    addLocal("inspector.adoptSetting", "Adopt matching blocks");
     addLocal("inspector.removeSetting", "Remove");
     addLocal("inspector.removeField", "Remove");
     addLocal("inspector.removeRow", "Remove row");

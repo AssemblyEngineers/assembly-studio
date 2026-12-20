@@ -473,7 +473,7 @@ public final class MemberForm extends StudioPanel {
     var target = controls.address(id);
     if (target == null) target = controls.focus(id.member());
     // A message can refer to an unset optional setting without writing it.
-    if (target == null && member == inlineAdoption) target = controls.addSetting();
+    if (target == null && member == inlineAdoption) target = controls.adoptSetting();
     if (target == null && canAddSetting(member) && controls.addSetting() != null) {
       showPicker(p(member).label());
       return picker != null;
@@ -581,6 +581,8 @@ public final class MemberForm extends StudioPanel {
         && editAvailability.unavailable(m.name(), false) == null;
   }
 
+  private static final String ADOPT_ACTION = "inspector.adoptSetting";
+
   private String addSettingAction() {
     return values.siteSettings() ? "inspector.addSiteSetting" : "inspector.addSetting";
   }
@@ -598,14 +600,16 @@ public final class MemberForm extends StudioPanel {
       SettingPicker.State disclosure, InheritedSettingRequest.Input inheritedInput) {
     if (disposed) return;
     resetRenderedForm();
-    var unset =
+    var addable =
         setup.staging() ? List.<Member>of() : members.stream().filter(this::canAddSetting).toList();
+    // Adoption has one possible value, so it keeps a one-step control of its own whenever it is
+    // unset. Add setting and the list offer only the other unset settings.
     inlineAdoption =
-        editable() && cellControls != null && unset.size() == 1 && inPlaceOnly(unset.getFirst())
-            ? unset.getFirst()
+        editable() && cellControls != null
+            ? addable.stream().filter(MemberForm::inPlaceOnly).findFirst().orElse(null)
             : null;
-    if (disclosure != null && editable() && !unset.isEmpty() && inlineAdoption == null)
-      mountPicker(unset, disclosure);
+    var unset = addable.stream().filter(member -> member != inlineAdoption).toList();
+    if (disclosure != null && editable() && !unset.isEmpty()) mountPicker(unset, disclosure);
     else renderSettings(unset);
     restoreInheritedInput(inheritedInput);
     if (picker == null) refusals.remount(submissions.changeAddress());
@@ -731,14 +735,16 @@ public final class MemberForm extends StudioPanel {
 
   private void placeAddSetting(List<Component> rows, List<Member> set) {
     var addSetting = controls.addSetting();
-    if (inlineAdoption != null) {
-      if (headerAction != null) headerAction.accept(null);
-      rows.add(cellControls.adoption(addSetting, false));
-      return;
-    }
     if (headerAction != null) headerAction.accept(addSetting);
     else if (addSetting != null && values.siteSettings()) rows.addFirst(line(addSetting));
     else if (addSetting != null && !set.isEmpty()) rows.add(line(addSetting));
+    if (inlineAdoption != null) {
+      var adopt = Buttons.link("Adopt matching blocks", Buttons.Height.COMPACT);
+      adopt.setName("adoptSetting");
+      controls.adoptSetting(adopt);
+      onFormAction(adopt, ADOPT_ACTION);
+      rows.add(cellControls.adoption(adopt, false));
+    }
     if (cellControls != null)
       members.stream()
           .filter(MemberForm::inPlaceOnly)
@@ -1990,10 +1996,6 @@ public final class MemberForm extends StudioPanel {
   }
 
   private void showPicker(String query) {
-    if (inlineAdoption != null) {
-      choose(inlineAdoption);
-      return;
-    }
     render(new SettingPicker.State(query, null), captureInheritedInput());
     if (picker != null) focus(picker.search);
   }
@@ -2135,12 +2137,13 @@ public final class MemberForm extends StudioPanel {
     var recovery = readOnlyAction;
     if (recovery != null && id.equals(recovery.getActionCommand()))
       return FormCommands.FormAction.ready(() -> recovery.doClick(0));
-    if (id.equals(addSettingAction())) {
-      var name = inlineAdoption == null ? null : "Adopt matching blocks";
-      return FormCommands.FormAction.ready(
-              name, setup.needed() ? setup::start : () -> showPicker(""))
+    if (id.equals(addSettingAction()))
+      return FormCommands.FormAction.ready(setup.needed() ? setup::start : () -> showPicker(""))
           .when(() -> controls.addSetting() != null);
-    }
+    if (id.equals(ADOPT_ACTION))
+      return FormCommands.FormAction.ready(
+              "Adopt matching blocks", setup.needed() ? setup::start : () -> choose(inlineAdoption))
+          .when(() -> inlineAdoption != null && controls.adoptSetting() != null);
     return switch (id) {
       case "inspector.saveRequiredSiteSettings" ->
           FormCommands.FormAction.ready(setup::save).when(setup::ready);

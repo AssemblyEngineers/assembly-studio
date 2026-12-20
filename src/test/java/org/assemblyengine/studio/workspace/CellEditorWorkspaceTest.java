@@ -157,10 +157,12 @@ class CellEditorWorkspaceTest {
     assertFalse(minimum.isEnabled());
     key(minimum, "ENTER");
     assertNull(find(inspector, JButton.class, "addSetting"));
+    assertNull(find(inspector, JButton.class, "adoptSetting"));
     assertNull(find(inspector, JButton.class, "remove-adopt--1"));
     for (var action :
         List.of(
             "inspector.addSetting",
+            "inspector.adoptSetting",
             "inspector.removeSetting",
             "inspector.redraw",
             "inspector.changeHeight",
@@ -688,27 +690,6 @@ class CellEditorWorkspaceTest {
     var binding = control.getInputMap().get(KeyStroke.getKeyStroke(stroke));
     assertNotNull(binding);
     control.getActionMap().get(binding).actionPerformed(new ActionEvent(control, 0, stroke));
-  }
-
-  /// A cells element lists Adopt matching blocks beside Properties, so Add setting opens the list
-  /// of unset settings. The list filters on the adoption's name and Enter chooses it.
-  static void adoptMatchingBlocks(Container inspector) throws Exception {
-    edt(() -> {
-      // A refused attempt leaves the list open, so a retry only needs the filter and Enter.
-      if (find(inspector, JTextField.class, "settingSearch") != null) return;
-      var add = find(inspector, JButton.class, "addSetting");
-      assertNotNull(add);
-      assertEquals("Add setting", add.getText());
-      add.doClick(0);
-    });
-    await(
-        "the list of unset settings",
-        () -> find(inspector, JTextField.class, "settingSearch") != null);
-    edt(() -> {
-      var search = find(inspector, JTextField.class, "settingSearch");
-      search.setText("adopt");
-      key(search, "ENTER");
-    });
   }
 
   private static String firstBlock(String block) {

@@ -200,7 +200,7 @@ class WorkspaceAvailabilityTest {
           engine.change-snapshot engine.change-block-list engine.output view.tasks
           edit.undo edit.redo edit.complete
           edit.rename-element
-          edit.undo-workspace-edit edit.redo-workspace-edit inspector.addSetting inspector.removeSetting inspector.removeRow
+          edit.undo-workspace-edit edit.redo-workspace-edit inspector.addSetting inspector.adoptSetting inspector.removeSetting inspector.removeRow
           inspector.addRow inspector.redraw inspector.changeHeight inspector.pickLevel inspector.editWithKeys inspector.addPoint inspector.removeField
           inspector.addReference inspector.removeReference inspector.pickReference inspector.cancelPick
           finding.move-block finding.go-to-setting solve.show-in-view solve.options design.message-details
@@ -293,7 +293,7 @@ class WorkspaceAvailabilityTest {
           app.reopen-sites view.show-commands go.source-change
           file.locate-recent-site engine.change-snapshot engine.change-block-list engine.output view.tasks
           extensions.disable extensions.manage
-          edit.undo-workspace-edit edit.redo-workspace-edit inspector.addSetting inspector.removeSetting inspector.removeRow
+          edit.undo-workspace-edit edit.redo-workspace-edit inspector.addSetting inspector.adoptSetting inspector.removeSetting inspector.removeRow
           inspector.addRow inspector.redraw inspector.changeHeight inspector.pickLevel inspector.editWithKeys inspector.addPoint inspector.removeField
           inspector.addReference inspector.removeReference inspector.pickReference inspector.cancelPick
           finding.open-element finding.go-to-source design.message-details solve.show-in-view solve.options
