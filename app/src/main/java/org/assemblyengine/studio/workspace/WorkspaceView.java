@@ -100,6 +100,7 @@ import org.assemblyengine.studio.view3d.WorldCellPick;
 import org.assemblyengine.studio.workspace.agent.AgentPanel;
 import org.assemblyengine.studio.workspace.annotations.AnnotationLinks;
 import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
+import org.assemblyengine.studio.workspace.command.ArchiveSelection.Checked;
 import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
@@ -1367,9 +1368,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 : new RenderCameraRuns(
                     site.root(),
                     engines::current,
-                    () -> localScene == null ? null : localScene.archiveChoices(),
+                    this::renderArchivePath,
                     mutationRuns.ownership()));
     view3d.renders().onShowPlan(() -> run("view.plan"));
+  }
+
+  /// The archive Render uses for this site, or null when the site has none chosen.
+  private Path renderArchivePath() {
+    return localScene == null
+        ? null
+        : localScene.archiveChoices().renderArchive().map(Checked::path).orElse(null);
   }
 
   private AnnotationsPanel createAnnotations() {

@@ -5,12 +5,11 @@ import java.nio.file.Path;
 import java.util.Optional;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.artifacts.RenderInspection.Camera;
+import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.RenderGeneration;
 import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.ui.CameraRunner;
-import org.assemblyengine.studio.workspace.command.ArchiveSelection.Checked;
-import org.assemblyengine.studio.workspace.preview.SceneAssets;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 /// Runs the camera moves of the render panel through the window's engine.
@@ -23,20 +22,20 @@ import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 final class RenderCameraRuns implements CameraRunner {
   private final Path site;
   private final Supplier<Optional<Engine>> engine;
-  private final Supplier<SceneAssets> assets;
+  private final Supplier<Path> archive;
   private final SiteCommandOwnership ownership;
   // A process runner runs once, so each move gets its own and cancel reaches the current one.
   private volatile RenderGeneration render = new RenderGeneration();
 
-  /// @param assets the site's archive choices, or null when the site has no local scene
+  /// @param archive the asset archive the site renders with, or null when it has none
   RenderCameraRuns(
       Path site,
       Supplier<Optional<Engine>> engine,
-      Supplier<SceneAssets> assets,
+      Supplier<Path> archive,
       SiteCommandOwnership ownership) {
     this.site = site;
     this.engine = engine;
-    this.assets = assets;
+    this.archive = archive;
     this.ownership = ownership;
   }
 
@@ -47,8 +46,7 @@ final class RenderCameraRuns implements CameraRunner {
 
   @Override
   public Path archive() {
-    var choices = assets.get();
-    return choices == null ? null : choices.renderArchive().map(Checked::path).orElse(null);
+    return archive.get();
   }
 
   @Override
@@ -74,7 +72,7 @@ final class RenderCameraRuns implements CameraRunner {
         var report = outcome.report();
         return new Result(
             outcome.rendered(),
-            report.summary(),
+            outcome.rendered() ? report.summary() : plainSummary(report),
             invocation.preview(),
             report.stdout() + report.stderr());
       } finally {
@@ -83,6 +81,19 @@ final class RenderCameraRuns implements CameraRunner {
     } catch (IOException e) {
       return failure("Studio couldn’t reach the site folder: " + e.getMessage(), "");
     }
+  }
+
+  /// The engine's refusals in words a builder can act on. The finding's own code and text follow,
+  /// so nothing is hidden. Any other outcome keeps the command's summary.
+  private static String plainSummary(CommandReport report) {
+    if (report.observation() instanceof CommandReport.Render render)
+      for (var finding : render.findings())
+        if (finding.code().equals("AE7002") && finding.cause().equals("renders_broken"))
+          return "The camera was not moved, because the saved renders of this plan do not match"
+              + " each other. Render this view again with the default camera, then move the"
+              + " camera. "
+              + report.summary();
+    return report.summary();
   }
 
   private static Result failure(String summary, String command) {
