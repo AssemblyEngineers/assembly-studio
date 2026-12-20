@@ -2456,6 +2456,26 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     slices.useSource(cells);
   }
 
+  /// Draws the cells an element lost to a later one in Top and Side, by the element that lost them.
+  public void useTakenCells(Map<String, List<LanguageServer.Run>> taken) {
+    var runs = new ArrayList<CellRun>();
+    taken.forEach((element, list) -> {
+      for (var run : list) {
+        if (run.takenBy() == null) continue;
+        runs.add(
+            new CellRun(
+                run.x(),
+                run.y(),
+                run.z(),
+                run.length(),
+                CellRun.Kind.TAKEN,
+                List.of(element),
+                run.block()));
+      }
+    });
+    slices.useTaken(runs);
+  }
+
   /// Updates the declarations and cell notices from the current editor check, independently of the
   /// presence of world tiles.
   public void refreshDesign(LanguageServer lsp, Path site, List<Path> files) {

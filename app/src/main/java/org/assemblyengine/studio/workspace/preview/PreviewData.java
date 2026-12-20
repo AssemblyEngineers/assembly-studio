@@ -36,6 +36,7 @@ public final class PreviewData {
 
   private final LanguageServer lsp;
   private final boolean recordedDemo;
+  private final TakenCells takenCells = new TakenCells();
   private SchematicSnapshot snapshot;
   private SchematicSnapshot.Read cellRead;
   private List<String> conflictNames = List.of();
@@ -78,6 +79,7 @@ public final class PreviewData {
       return;
     }
     if (lsp.state() == LanguageServer.State.UNAVAILABLE) {
+      takenCells.clear();
       conflictNames = List.of();
       cancelCellRead();
       useSite(SchematicSnapshot.withoutCells(List.of()), Overlaps.of(Map.of(), List.of()));
@@ -87,6 +89,7 @@ public final class PreviewData {
   }
 
   private void refreshRecorded() {
+    takenCells.clear();
     conflictNames = List.of();
     var reading = SchematicSnapshot.collect(lsp, lsp.elements());
     var diagnostics = lsp.diagnostics();
@@ -98,6 +101,7 @@ public final class PreviewData {
   }
 
   private void refreshLive(BoundElementCells source) {
+    takenCells.update(source);
     // Live views use region reads for drawing. Only whole-site conflict inspection needs this
     // sweep, so a compile without a conflict never asks for every element's runs.
     var empty = SchematicSnapshot.withoutCells(source.elements());
@@ -170,6 +174,12 @@ public final class PreviewData {
 
   public void close() {
     cancelCellRead();
+    takenCells.close();
+  }
+
+  /// The cells elements lost to later elements in the live design, for Top and Side to draw.
+  public void onTaken(Consumer<Map<String, List<Run>>> listener) {
+    takenCells.onChange(listener);
   }
 
   private void cancelCellRead() {
