@@ -100,7 +100,9 @@ public final class ValueControl {
       MemberType type,
       BiConsumer<JTextField, MemberValue> save,
       Consumer<String> refusal) {
-    if (source.getText().isEmpty() && optionalField) {
+    if ((source.getText().isEmpty()
+            || type == MemberType.PROPERTIES && isEmptyProperties(source.getText()))
+        && optionalField) {
       save.accept(source, null);
     } else if (type == MemberType.INTEGERS) {
       var entries = integers(source.getText());
@@ -112,6 +114,17 @@ public final class ValueControl {
       if (entries == null) refusal.accept(PROPERTIES_REFUSAL);
       else save.accept(source, entries);
     } else save.accept(source, new MemberValue.TextValue(source.getText()));
+  }
+
+  /// Whether the text holds no properties at all: blank, or empty braces. The engine refuses an
+  /// empty record, so such text clears the setting instead.
+  static boolean isEmptyProperties(String text) {
+    var body = text.strip();
+    return body.isEmpty()
+        || body.startsWith("{")
+            && body.endsWith("}")
+            && body.length() >= 2
+            && body.substring(1, body.length() - 1).isBlank();
   }
 
   /// Reads a list of whole numbers as the design writes it, with or without its brackets. Whether
@@ -138,12 +151,25 @@ public final class ValueControl {
     return new MemberValue.IntegersValue(values);
   }
 
+  /// A word, or a whole number that fits a signed 64-bit integer. The engine reads the number from
+  /// the design's text and refuses one outside that range, such as 20 digits.
+  private static boolean propertyValue(String value) {
+    if (!PROPERTY_VALUE.matcher(value).matches()) return false;
+    if (!Character.isDigit(value.charAt(0))) return true;
+    try {
+      Long.parseLong(value);
+      return true;
+    } catch (NumberFormatException outOfRange) {
+      return false;
+    }
+  }
+
   /// Reads block state properties as `name=value` entries separated by commas or spaces, with or
   /// without the design's braces and its `=` spaced. A name is lowercase letters, digits and
   /// underscores from a letter. The engine writes a value bare, so a value is such a word or a
-  /// whole number without a sign or leading zero. Either is at most 64 characters, and a name
-  /// appears once. Empty text is refused here: the field's clear path removes the member, since the
-  /// engine refuses an empty record.
+  /// whole number without a sign or leading zero that fits a signed 64-bit integer. A word and a
+  /// name are at most 64 characters, and a name appears once. Empty text is refused here: the field
+  /// clears the setting for it, since the engine refuses an empty record.
   ///
   /// @return the entries in the order written, or null when the text is not valid properties
   static MemberValue.PropertiesValue properties(String text) {
@@ -158,8 +184,7 @@ public final class ValueControl {
       if (parts.length != 2) return null;
       var name = parts[0];
       var value = parts[1];
-      if (!PROPERTY_NAME.matcher(name).matches() || !PROPERTY_VALUE.matcher(value).matches())
-        return null;
+      if (!PROPERTY_NAME.matcher(name).matches() || !propertyValue(value)) return null;
       if (entries.put(name, value) != null) return null;
     }
     return entries.isEmpty() ? null : new MemberValue.PropertiesValue(entries);

@@ -94,6 +94,38 @@ class PropertiesFieldTest {
             "facing=" + tooLong)) assertNull(ValueControl.properties(text), text);
   }
 
+  // Plant: a 64-digit limit lets through numbers the engine refuses as out of its 64-bit range.
+  @Test
+  void aWholeNumberValueMustFitASigned64BitInteger() {
+    assertEquals(
+        properties("age", "9223372036854775807"),
+        ValueControl.properties("age=9223372036854775807"));
+    assertEquals(properties("age", "1234567890"), ValueControl.properties("age=1234567890"));
+    assertNull(ValueControl.properties("age=9223372036854775808"));
+    assertNull(ValueControl.properties("age=" + "1".repeat(20)));
+    assertNull(ValueControl.properties("age=" + "1".repeat(64)));
+  }
+
+  // Plant: refusing blank or empty-brace text leaves a builder no way to clear the setting.
+  @Test
+  void blankOrEmptyBraceTextClearsTheSetting() throws Exception {
+    for (var text : List.of("", "   ", "{}", "{ }", " { } ")) {
+      var saved = new ArrayList<MemberValue>();
+      var refused = new ArrayList<String>();
+      var field = field(properties("facing", "north"), saved, refused);
+      field.setText(text);
+      field.postActionEvent();
+      assertEquals(1, saved.size(), text);
+      assertNull(saved.getFirst(), text);
+      assertEquals(List.of(), refused, text);
+    }
+    var refused = new ArrayList<String>();
+    var field = field(properties("facing", "north"), new ArrayList<>(), refused);
+    field.setText("{ facing");
+    field.postActionEvent();
+    assertEquals(1, refused.size());
+  }
+
   @Test
   void showsEntriesAsTheFieldReadsThem() {
     var value = properties("facing", "north", "half", "top");
