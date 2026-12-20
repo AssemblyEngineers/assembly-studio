@@ -3,12 +3,17 @@ package org.assemblyengine.studio.ui;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Dimension;
+import java.awt.FlowLayout;
 import java.awt.Graphics;
 import java.awt.GridLayout;
 import java.awt.Rectangle;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
@@ -23,10 +28,12 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
+import javax.swing.JToggleButton;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
 import javax.swing.SwingWorker;
+import org.assemblyengine.studio.artifacts.RenderCameraMoves;
 import org.assemblyengine.studio.artifacts.RenderImage;
 import org.assemblyengine.studio.artifacts.RenderInspection;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -45,8 +52,9 @@ public final class RenderPanel extends StudioPanel {
   private final JComboBox<String> views = new JComboBox<>();
   private final JComboBox<String> images = new JComboBox<>();
   private final JLabel plan = Ui.label("", "text-primary");
-  private final Prose caption =
-      Prose.small("Change tint marks proposed changes, not the world now.", "text-secondary");
+  private static final String CHANGE_NOTE =
+      "Change tint marks proposed changes, not the world now.";
+  private final Prose caption = Prose.small(CHANGE_NOTE, "text-secondary");
   private final Prose details = Prose.of("", "text-secondary");
   private final ImageView image;
   private final JButton actualSize = Buttons.secondary("Actual size", Buttons.Height.COMPACT);
@@ -88,6 +96,18 @@ public final class RenderPanel extends StudioPanel {
   private long generation;
   private SwingWorker<?, ?> worker;
   private CompletableFuture<Void> completion = CompletableFuture.completedFuture(null);
+  private static final int DRAG_PIXELS_PER_DEGREE = 4;
+  private JScrollPane viewport;
+  private final CameraControl camera = new CameraControl(new CameraHost());
+  // The ui.kit package depends on this one, so its segmented choice cannot be used here. Two
+  // toggle buttons in a group make the same choice between the default and the moved image.
+  private final JToggleButton defaultSlot = Buttons.quietToggle("Default", Buttons.Height.COMPACT);
+  private final JToggleButton movedSlot = Buttons.quietToggle("Moved", Buttons.Height.COMPACT);
+  private final JLabel slotLabel = Ui.small("Camera", "text-secondary");
+  private final JPanel cameraBar =
+      new StudioPanel(new FlowLayout(FlowLayout.LEFT, StudioTheme.px("space-4"), 0));
+  private final Map<String, JButton> cameraButtons = new LinkedHashMap<>();
+  private String lastCameraCommand;
 
   public RenderPanel() {
     this((Backend) null, id -> {});
@@ -132,8 +152,77 @@ public final class RenderPanel extends StudioPanel {
     failureDetails.putClientProperty("studio.actionId", DETAILS);
     failureDetails.addActionListener(event -> runRecovery(DETAILS));
     installImageCards();
+    installCameraBar();
     add(renderFooter(), BorderLayout.SOUTH);
     clearPlan();
+  }
+
+  /// The camera controls under the image: the choice of default or moved image, and a button for
+  /// each move that has one. Hidden until the panel can move a camera.
+  private void installCameraBar() {
+    var group = new javax.swing.ButtonGroup();
+    group.add(defaultSlot);
+    group.add(movedSlot);
+    defaultSlot.setName("renderCameraDefault");
+    movedSlot.setName("renderCameraMoved");
+    defaultSlot.addActionListener(event -> chooseSlot(false));
+    movedSlot.addActionListener(event -> chooseSlot(true));
+    cameraBar.setOpaque(false);
+    cameraBar.setName("renderCameraBar");
+    cameraBar.add(slotLabel);
+    cameraBar.add(defaultSlot);
+    cameraBar.add(movedSlot);
+    CameraActions.BUTTONS.forEach((id, label) -> {
+      var button = Buttons.quiet(label, Buttons.Height.COMPACT);
+      button.setName("renderCamera" + id.substring("render.".length()));
+      button.putClientProperty("studio.actionId", id);
+      button.addActionListener(event -> runCamera(id));
+      cameraButtons.put(id, button);
+      cameraBar.add(button);
+    });
+    cameraBar.setBorder(Ui.pad(0, PaneContent.inset(), 0, PaneContent.inset()));
+    cameraBar.setVisible(false);
+    installDrag();
+  }
+
+  /// The user chose another plan, view, image or slot: runs for the old one are dropped.
+  private void cameraSelectionChanged() {
+    lastCameraCommand = null;
+    camera.selectionChanged();
+  }
+
+  private void chooseSlot(boolean moved) {
+    if (showMoved == moved) return;
+    cameraSelectionChanged();
+    showMoved = moved;
+    selectImage();
+  }
+
+  /// A drag on the image orbits by a quarter degree per pixel across and tilts by the same down. It
+  /// renders once, on release, so a long drag is one run.
+  private void installDrag() {
+    var drag =
+        new MouseAdapter() {
+          private MouseEvent press;
+
+          @Override
+          public void mousePressed(MouseEvent event) {
+            press = event;
+            focusView();
+          }
+
+          @Override
+          public void mouseReleased(MouseEvent event) {
+            var start = press;
+            press = null;
+            if (start == null || camera.unavailable() != null) return;
+            int across = (event.getX() - start.getX()) / DRAG_PIXELS_PER_DEGREE;
+            int down = (event.getY() - start.getY()) / DRAG_PIXELS_PER_DEGREE;
+            if (across == 0 && down == 0) return;
+            camera.move(c -> RenderCameraMoves.tilt(RenderCameraMoves.orbit(c, across), -down));
+          }
+        };
+    image.addMouseListener(drag);
   }
 
   private JPanel renderPickers() {
@@ -147,12 +236,14 @@ public final class RenderPanel extends StudioPanel {
     images.setMinimumSize(new Dimension(0, 0));
     views.addActionListener(e -> {
       if (!updating) {
+        cameraSelectionChanged();
         showMoved = false;
         selectView(null);
       }
     });
     images.addActionListener(e -> {
       if (!updating) {
+        cameraSelectionChanged();
         showMoved = false;
         selectImage();
       }
@@ -165,7 +256,7 @@ public final class RenderPanel extends StudioPanel {
   private void installImageCards() {
     image.setName("renderImage");
     image.setFit(true);
-    var viewport = new JScrollPane(image);
+    viewport = new JScrollPane(image);
     viewport.setBorder(null);
     viewport.getAccessibleContext().setAccessibleName("Render image viewport");
     viewport.setFocusable(true);
@@ -205,7 +296,11 @@ public final class RenderPanel extends StudioPanel {
     var paddedCaption = PaneContent.bar(caption);
     int gap = StudioTheme.px("space-6");
     paddedCaption.setBorder(Ui.pad(gap, inset, gap, inset));
-    foot.add(paddedCaption, BorderLayout.NORTH);
+    var north = new StudioPanel(new BorderLayout());
+    north.setOpaque(false);
+    north.add(cameraBar, BorderLayout.NORTH);
+    north.add(paddedCaption, BorderLayout.CENTER);
+    foot.add(north, BorderLayout.NORTH);
     detailsScroll.setVisible(false);
     foot.add(detailsScroll, BorderLayout.CENTER);
     return foot;
@@ -420,6 +515,8 @@ public final class RenderPanel extends StudioPanel {
   public void setRenderUnavailableReason(String reason) {
     renderUnavailableReason = reason;
     updateRenderAction();
+    // The same facts, such as a missing engine, decide whether the camera can move.
+    updateCameraControls();
   }
 
   private void updateRenderAction() {
@@ -491,6 +588,7 @@ public final class RenderPanel extends StudioPanel {
       throw new IllegalArgumentException("A full plan ID is required");
     if (!id.equals(planId)) {
       cancel();
+      cameraSelectionChanged();
       requestedView = null;
       requestedImage = null;
       // A moved-camera choice belongs to the plan it was made on.
@@ -511,6 +609,7 @@ public final class RenderPanel extends StudioPanel {
 
   public void clearPlan() {
     cancel();
+    cameraSelectionChanged();
     planId = null;
     requestedView = null;
     requestedImage = null;
@@ -617,6 +716,7 @@ public final class RenderPanel extends StudioPanel {
       return;
     }
     if (((DefaultComboBoxModel<String>) views.getModel()).getIndexOf(view) < 0) return;
+    cameraSelectionChanged();
     showMoved = moved;
     updating = true;
     views.setSelectedItem(view);
@@ -682,6 +782,7 @@ public final class RenderPanel extends StudioPanel {
     if (completion.isDone()) completion = new CompletableFuture<>();
     clearLoadFailure();
     setImage(null);
+    updateCameraControls();
     var selected = selectedEntry();
     if (selected.isEmpty()) {
       emptyTitle.setText("No render selected");
@@ -706,8 +807,13 @@ public final class RenderPanel extends StudioPanel {
         () -> backend.image(id, rendered),
         result -> {
           setImage(result.image());
+          camera.checkArchive();
+          updateCameraControls();
           var metadata =
               (rendered.camera() == null ? "" : cameraNote(rendered.camera()))
+                  + (rendered.camera() == null || lastCameraCommand == null
+                      ? ""
+                      : "Command:\n" + lastCameraCommand + "\n")
                   + result.reason()
                   + "\nAsset archive: "
                   + rendered.provenance().assets()
@@ -792,9 +898,144 @@ public final class RenderPanel extends StudioPanel {
     image.image = value;
     imageCards.show(imageContent, value == null ? "empty" : "image");
     actualSize.setEnabled(value != null);
-    caption.setVisible(value != null && "change".equals(images.getSelectedItem()));
     image.revalidate();
     image.repaint();
+    updateCaption();
+  }
+
+  /// One line under the image: that a moved camera is rendering, what the moved image shows, or
+  /// what the change tint means.
+  private void updateCaption() {
+    String text = null;
+    var shown = selectedEntry().orElse(null);
+    if (camera.busy()) text = "Rendering moved camera…";
+    else if (image.image != null && shown != null && shown.camera() != null)
+      text = movedCaption(shown.camera());
+    else if (image.image != null && "change".equals(images.getSelectedItem())) text = CHANGE_NOTE;
+    caption.setText(text == null ? "" : text);
+    caption.setVisible(text != null);
+  }
+
+  private static String movedCaption(RenderInspection.Camera camera) {
+    return "Moved camera: orbit "
+        + camera.orbit()
+        + "°, tilt "
+        + camera.tilt()
+        + "°, distance "
+        + camera.distance()
+        + "%. Not part of the inspection record.";
+  }
+
+  /// Shows or hides the camera controls and blocks each one for the reason it cannot act.
+  private void updateCameraControls() {
+    var shown = selectedEntry().orElse(null);
+    boolean offered =
+        !readOnly && !closed && camera.available() && shown instanceof RenderInspection.Rendered;
+    cameraBar.setVisible(offered);
+    boolean choice = offered && recordedCamera() != null;
+    slotLabel.setVisible(choice);
+    defaultSlot.setVisible(choice);
+    movedSlot.setVisible(choice);
+    boolean moved = shown != null && shown.camera() != null;
+    defaultSlot.setSelected(!moved);
+    movedSlot.setSelected(moved);
+    cameraButtons.forEach((id, button) -> Buttons.block(button, cameraUnavailable(id)));
+    updateCaption();
+    cameraBar.revalidate();
+  }
+
+  private RenderInspection.Camera recordedCamera() {
+    return entries.stream()
+        .filter(e -> e.view().equals(views.getSelectedItem()))
+        .filter(e -> e.image().equals(images.getSelectedItem()))
+        .filter(e -> e instanceof RenderInspection.Rendered)
+        .map(RenderInspection.Entry::camera)
+        .filter(Objects::nonNull)
+        .findFirst()
+        .orElse(null);
+  }
+
+  /// Lets the panel draw a moved camera through the workspace's engine. Without it the camera
+  /// controls stay hidden and the camera actions say why they cannot run.
+  public void onCameraRun(CameraRunner runner) {
+    camera.runner(runner);
+  }
+
+  /// The component the camera keys belong to: the image's viewport, so plain keys never reach the
+  /// editor.
+  public JComponent cameraKeyTarget() {
+    return viewport;
+  }
+
+  /// Why a camera action cannot run now, or null when it can.
+  public String cameraUnavailable(String id) {
+    if (CameraActions.RESET.equals(id)) return resetUnavailable();
+    if (!CameraActions.isMove(id)) throw new IllegalArgumentException(id);
+    return readOnly ? "This panel only shows saved renders." : camera.unavailable();
+  }
+
+  private String resetUnavailable() {
+    if (readOnly || !(selectedEntry().orElse(null) instanceof RenderInspection.Rendered))
+      return "Select a rendered image first.";
+    boolean moved = showMoved && recordedCamera() != null;
+    return moved || camera.busy() ? null : "The camera is already at its default.";
+  }
+
+  /// Runs one camera action, or does nothing when it cannot run.
+  public void runCamera(String id) {
+    if (cameraUnavailable(id) != null) return;
+    if (CameraActions.RESET.equals(id)) {
+      camera.reset();
+      return;
+    }
+    var entry = (RenderInspection.Rendered) selectedEntry().orElseThrow();
+    String view = entry.view();
+    int step = RenderCameraMoves.step(entry.frame());
+    var edit = CameraActions.edit(id);
+    camera.move(c -> edit.apply(c, view, step));
+  }
+
+  private final class CameraHost implements CameraControl.Host {
+    @Override
+    public String plan() {
+      return planId;
+    }
+
+    @Override
+    public RenderInspection.Rendered selected() {
+      return selectedEntry().orElse(null) instanceof RenderInspection.Rendered rendered
+          ? rendered
+          : null;
+    }
+
+    @Override
+    public RenderInspection.Camera recorded() {
+      return recordedCamera();
+    }
+
+    @Override
+    public void changed() {
+      updateCameraControls();
+    }
+
+    @Override
+    public void drawn(RenderInspection.Camera drawn, CameraRunner.Result result) {
+      lastCameraCommand = result.command();
+      showMoved = true;
+      refresh();
+    }
+
+    @Override
+    public void failed(CameraRunner.Result result) {
+      loadFailed(result.summary(), result.command() + "\n" + result.output(), null);
+    }
+
+    @Override
+    public void showDefault() {
+      showMoved = false;
+      lastCameraCommand = null;
+      selectImage();
+    }
   }
 
   /// Hands off focus to the viewport, not to an action that the builder hasn't chosen.
@@ -869,6 +1110,7 @@ public final class RenderPanel extends StudioPanel {
 
   public void close() {
     closed = true;
+    camera.close();
     clearPlan();
   }
 
