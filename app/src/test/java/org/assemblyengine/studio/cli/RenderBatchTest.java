@@ -14,6 +14,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import org.assemblyengine.studio.artifacts.RenderInspection;
 import org.junit.jupiter.api.Test;
 
 class RenderBatchTest {
@@ -141,6 +142,23 @@ class RenderBatchTest {
                 "iso",
                 "change")
             .rendered());
+  }
+
+  @Test
+  void refusesAMovedCameraInvocation() {
+    var moved =
+        RenderGeneration.invocation(
+            Path.of("/ae"),
+            Path.of("/site"),
+            PLAN,
+            "assets.zip",
+            "iso",
+            "change",
+            new RenderInspection.Camera(90, 0, 100, new RenderInspection.Position(0, 0, 0)));
+    assertEquals(17, moved.arguments().size());
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new RenderBatch(List.of(moved), () -> renderer(i -> success("ok"))));
   }
 
   @Test

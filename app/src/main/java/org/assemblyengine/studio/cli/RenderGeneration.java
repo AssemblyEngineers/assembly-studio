@@ -1,10 +1,13 @@
 package org.assemblyengine.studio.cli;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.OptionalInt;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.RenderInspection;
+import org.assemblyengine.studio.artifacts.RenderInspection.Camera;
 
 /** Runs the requested local render command through the bounded process adapter. */
 public final class RenderGeneration {
@@ -23,13 +26,48 @@ public final class RenderGeneration {
       "Local render files may have been partially changed. Inspect them before retrying.";
   private final ProcessRunner runner = new ProcessRunner(1024 * 1024);
 
+  private static final int DEFAULT_ARGUMENTS = 9;
+  private static final int CAMERA_ARGUMENTS = 17;
+
   public static Invocation invocation(
       Path executable, Path site, String plan, String assets, String view, String image) {
+    return invocation(executable, site, plan, assets, view, image, null);
+  }
+
+  /// Builds the render command. A null or default camera gives the same 9 arguments as a render
+  /// without camera options, so default runs stay the same command. A moved camera appends `--orbit
+  /// --tilt --distance --shift` at fixed positions.
+  public static Invocation invocation(
+      Path executable,
+      Path site,
+      String plan,
+      String assets,
+      String view,
+      String image,
+      Camera camera) {
     validateRequest(plan, assets, view, image);
-    return new Invocation(
-        executable,
-        site,
-        List.of("--json", "render", plan, "--assets", assets, "--view", view, "--image", image));
+    var args =
+        new ArrayList<>(
+            List.of(
+                "--json", "render", plan, "--assets", assets, "--view", view, "--image", image));
+    if (camera != null && !camera.isDefault()) {
+      args.addAll(
+          List.of(
+              "--orbit",
+              Integer.toString(camera.orbit()),
+              "--tilt",
+              Integer.toString(camera.tilt()),
+              "--distance",
+              Integer.toString(camera.distance()),
+              "--shift",
+              camera.shift().x() + "," + camera.shift().y() + "," + camera.shift().z()));
+    }
+    return new Invocation(executable, site, List.copyOf(args));
+  }
+
+  /// Reads the camera back out of validated render arguments. The default shape has none.
+  static Camera cameraOf(List<String> args) {
+    return args.size() == DEFAULT_ARGUMENTS ? null : parseCamera(args);
   }
 
   public void cancel() {
@@ -53,13 +91,13 @@ public final class RenderGeneration {
     String invalid = CommandSupport.validatePaths(invocation);
     if (invalid != null) return new Outcome(invalid(invalid), false);
     var result = runner.run(invocation);
-    var outcome = outcome(result, args.get(2), args.get(6), args.get(8));
+    var outcome = outcome(result, args.get(2), args.get(6), args.get(8), cameraOf(args));
     return new Outcome(outcome.report(), outcome.rendered());
   }
 
   static void validateInvocation(Invocation invocation) {
     List<String> args = invocation.arguments();
-    if (args.size() != 9
+    if ((args.size() != DEFAULT_ARGUMENTS && args.size() != CAMERA_ARGUMENTS)
         || !args.get(0).equals("--json")
         || !args.get(1).equals("render")
         || !args.get(3).equals("--assets")
@@ -67,21 +105,63 @@ public final class RenderGeneration {
         || !args.get(7).equals("--image"))
       throw new IllegalArgumentException("arguments must match the fixed render command.");
     validateRequest(args.get(2), args.get(4), args.get(6), args.get(8));
+    if (args.size() == CAMERA_ARGUMENTS) parseCamera(args);
+  }
+
+  /// Parses the four camera options. A camera that spells the default is refused because a default
+  /// run uses the 9-argument shape and the default image name.
+  private static Camera parseCamera(List<String> args) {
+    if (!args.get(9).equals("--orbit")
+        || !args.get(11).equals("--tilt")
+        || !args.get(13).equals("--distance")
+        || !args.get(15).equals("--shift"))
+      throw new IllegalArgumentException("camera options must match the fixed render command.");
+    String[] shift = args.get(16).split(",", -1);
+    if (shift.length != 3) throw new IllegalArgumentException("shift must be x,y,z.");
+    try {
+      var camera =
+          new Camera(
+              integer(args.get(10)),
+              integer(args.get(12)),
+              integer(args.get(14)),
+              new RenderInspection.Position(
+                  integer(shift[0]), integer(shift[1]), integer(shift[2])));
+      if (camera.isDefault())
+        throw new IllegalArgumentException("a default camera must use the default command.");
+      return camera;
+    } catch (NumberFormatException e) {
+      throw new IllegalArgumentException("camera values must be integers.");
+    }
+  }
+
+  private static int integer(String text) {
+    if (!text.matches("-?[0-9]{1,9}")) throw new NumberFormatException(text);
+    return Integer.parseInt(text);
   }
 
   static Outcome outcome(ProcessRunner.Result result, String plan, String view, String image) {
+    return outcome(result, plan, view, image, null);
+  }
+
+  static Outcome outcome(
+      ProcessRunner.Result result, String plan, String view, String image, Camera camera) {
     boolean rendered =
         result instanceof ProcessRunner.Completed completed
             && !result.lifecycle().releaseBlocked()
-            && RenderEvents.parse(completed.stdout(), 0, plan, view, image)
+            && RenderEvents.parse(completed.stdout(), 0, plan, view, image, camera)
                 instanceof RenderEvents.Rendered;
-    return new Outcome(report(result, plan, view, image), rendered);
+    return new Outcome(report(result, plan, view, image, camera), rendered);
   }
 
   static CommandReport report(ProcessRunner.Result result, String plan, String view, String image) {
+    return report(result, plan, view, image, null);
+  }
+
+  static CommandReport report(
+      ProcessRunner.Result result, String plan, String view, String image, Camera camera) {
     var report =
         CommandSupport.report(
-            result, (stdout, exit) -> fromEvents(stdout, exit, plan, view, image));
+            result, (stdout, exit) -> fromEvents(stdout, exit, plan, view, image, camera));
     return !result.lifecycle().releaseBlocked()
             && (result instanceof ProcessRunner.Completed
                 || result instanceof ProcessRunner.Nonzero)
@@ -90,8 +170,8 @@ public final class RenderGeneration {
   }
 
   private static CommandReport fromEvents(
-      String stdout, int exit, String plan, String view, String image) {
-    var parsed = RenderEvents.parse(stdout, exit, plan, view, image);
+      String stdout, int exit, String plan, String view, String image, Camera camera) {
+    var parsed = RenderEvents.parse(stdout, exit, plan, view, image, camera);
     String summary;
     if (parsed instanceof RenderEvents.Rendered rendered)
       summary =

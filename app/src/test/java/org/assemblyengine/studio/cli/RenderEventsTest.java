@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import java.nio.charset.StandardCharsets;
+import org.assemblyengine.studio.artifacts.RenderInspection.Camera;
+import org.assemblyengine.studio.artifacts.RenderInspection.Position;
 import org.junit.jupiter.api.Test;
 
 class RenderEventsTest {
@@ -22,6 +24,24 @@ class RenderEventsTest {
     assertInstanceOf(
         RenderEvents.Unavailable.class,
         RenderEvents.parse(fixture("unavailable"), 0, "p-5a5850a1858414f8", "top", "change"));
+  }
+
+  @Test
+  void movedCameraFinishesAtItsOwnSlot() throws Exception {
+    String plan = "p-5160af9d302b9546";
+    var camera = new Camera(90, 15, 60, new Position(1, 0, -2));
+    String stream = fixture("rendered");
+    String moved = stream.replace("iso.change.png", "iso.change.camera.png");
+    assertInstanceOf(
+        RenderEvents.Rendered.class, RenderEvents.parse(moved, 0, plan, "iso", "change", camera));
+    assertInstanceOf(
+        RenderEvents.Invalid.class, RenderEvents.parse(stream, 0, plan, "iso", "change", camera));
+    assertInstanceOf(
+        RenderEvents.Invalid.class,
+        RenderEvents.parse(moved, 0, plan, "iso", "change", Camera.DEFAULT));
+    assertInstanceOf(
+        RenderEvents.Rendered.class,
+        RenderEvents.parse(stream, 0, plan, "iso", "change", Camera.DEFAULT));
   }
 
   @Test

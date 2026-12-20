@@ -75,6 +75,9 @@ public final class RenderBatch {
     var views = new HashSet<String>();
     for (Invocation invocation : this.invocations) {
       RenderGeneration.validateInvocation(invocation);
+      // Render all never moves the camera, so only the 9-argument default shape is a child.
+      if (invocation.arguments().size() != 9)
+        throw new IllegalArgumentException("Batch commands must use the default camera.");
       var a = invocation.arguments();
       var b = first.arguments();
       if (!Objects.equals(invocation.engine(), first.engine())

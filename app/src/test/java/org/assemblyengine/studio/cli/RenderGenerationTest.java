@@ -10,12 +10,96 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.OptionalInt;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.RenderInspection;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class RenderGenerationTest {
   @TempDir Path temp;
   private static final String PLAN = "p-5160af9d302b9546";
+
+  @Test
+  void defaultCameraKeepsTheNineArgumentCommand() {
+    var plain =
+        RenderGeneration.invocation(Path.of("/ae"), temp, PLAN, "assets.zip", "iso", "after");
+    for (RenderInspection.Camera camera :
+        new RenderInspection.Camera[] {null, RenderInspection.Camera.DEFAULT})
+      assertEquals(
+          plain.arguments(),
+          RenderGeneration.invocation(
+                  Path.of("/ae"), temp, PLAN, "assets.zip", "iso", "after", camera)
+              .arguments());
+  }
+
+  @Test
+  void movedCameraAppendsFixedOptions() {
+    var camera = new RenderInspection.Camera(90, -15, 60, new RenderInspection.Position(1, 0, -2));
+    var invocation =
+        RenderGeneration.invocation(
+            Path.of("/ae"), temp, PLAN, "assets.zip", "iso", "after", camera);
+    assertEquals(
+        List.of(
+            "--json",
+            "render",
+            PLAN,
+            "--assets",
+            "assets.zip",
+            "--view",
+            "iso",
+            "--image",
+            "after",
+            "--orbit",
+            "90",
+            "--tilt",
+            "-15",
+            "--distance",
+            "60",
+            "--shift",
+            "1,0,-2"),
+        invocation.arguments());
+    RenderGeneration.validateInvocation(invocation);
+    assertEquals(camera, RenderGeneration.cameraOf(invocation.arguments()));
+  }
+
+  @Test
+  void rejectsMalformedCameraArguments() {
+    var base =
+        List.of(
+            "--json",
+            "render",
+            PLAN,
+            "--assets",
+            "assets.zip",
+            "--view",
+            "iso",
+            "--image",
+            "after");
+    String[][] tails = {
+      {"--orbit", "360", "--tilt", "0", "--distance", "100", "--shift", "1,0,0"},
+      {"--orbit", "10", "--tilt", "91", "--distance", "100", "--shift", "0,0,0"},
+      {"--orbit", "10", "--tilt", "0", "--distance", "0", "--shift", "0,0,0"},
+      {"--orbit", "10", "--tilt", "0", "--distance", "401", "--shift", "0,0,0"},
+      {"--orbit", "10", "--tilt", "0", "--distance", "100", "--shift", "1,2"},
+      {"--orbit", "10", "--tilt", "0", "--distance", "100", "--shift", "30000001,0,0"},
+      {"--orbit", "1.5", "--tilt", "0", "--distance", "100", "--shift", "0,0,0"},
+      {"--orbit", "0", "--tilt", "0", "--distance", "100", "--shift", "0,0,0"},
+      {"--tilt", "0", "--orbit", "10", "--distance", "100", "--shift", "0,0,0"},
+      {"--orbit", "10", "--tilt", "0", "--distance", "100", "--shift", "0,0,99999999999"}
+    };
+    for (String[] tail : tails) {
+      var args = new java.util.ArrayList<>(base);
+      args.addAll(List.of(tail));
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> RenderGeneration.validateInvocation(new Invocation(Path.of("/ae"), temp, args)),
+          String.join(" ", tail));
+    }
+    var short12 = new java.util.ArrayList<>(base);
+    short12.addAll(List.of("--orbit", "10", "--tilt", "0"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> RenderGeneration.validateInvocation(new Invocation(Path.of("/ae"), temp, short12)));
+  }
 
   @Test
   void fixesArgumentsAndRejectsInvalidInputs() {

@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.assemblyengine.studio.artifacts.RenderInspection.Camera;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.json.Json;
 
@@ -37,6 +38,14 @@ public final class RenderEvents {
   public record Invalid(String reason) implements Result {}
 
   public static Result parse(String stdout, int exitCode, String plan, String view, String image) {
+    return parse(stdout, exitCode, plan, view, image, null);
+  }
+
+  /// Parses a render stream. A moved camera renders into its own slot, so the finished path must
+  /// name `<view>.<image>.camera.png`. A null or default camera expects the default image.
+  public static Result parse(
+      String stdout, int exitCode, String plan, String view, String image, Camera camera) {
+    String slot = camera == null || camera.isDefault() ? "" : ".camera";
     try {
       RenderGeneration.validateRequest(plan, "assets.zip", view, image);
       requireLines(stdout);
@@ -58,7 +67,8 @@ public final class RenderEvents {
           if (terminal.containsKey("path")) {
             String path = string(terminal, "path");
             if (!findings.isEmpty()
-                || !path.equals(".ae/plans/" + plan + "/renders/" + view + "." + image + ".png"))
+                || !path.equals(
+                    ".ae/plans/" + plan + "/renders/" + view + "." + image + slot + ".png"))
               throw bad("invalid render path or findings");
             yield new Rendered(path);
           }
