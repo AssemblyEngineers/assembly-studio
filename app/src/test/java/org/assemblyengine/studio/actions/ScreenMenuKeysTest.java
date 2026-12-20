@@ -73,13 +73,17 @@ final class ScreenMenuKeysTest {
             String.join(
                 " / ", Actions.shortcuts(action).stream().map(StudioAction::keyText).toList());
         // A disabled item's reason comes first, since a screen reader reads no tooltip.
-        var reason = item.getToolTipText();
+        var renderKey = KeyBindings.renderShortcut(action.id());
+        // A render camera item shows its key as a tooltip hint and has no accelerator.
+        var reason = renderKey && item.isEnabled() ? null : item.getToolTipText();
         assertEquals(
             reason == null ? shortcut : shortcut.isEmpty() ? reason : reason + " " + shortcut,
             item.getAccessibleContext().getAccessibleDescription());
         if (!(item instanceof JCheckBoxMenuItem)) assertEquals(action.name(), item.getText());
         assertEquals(
-            item.isEnabled() ? action.keyStroke() : null, item.getAccelerator(), action.id());
+            item.isEnabled() && !renderKey ? action.keyStroke() : null,
+            item.getAccelerator(),
+            action.id());
         if (action.keyStroke() != null) keyed++;
       }
       assertTrue(keyed > 0);

@@ -1217,7 +1217,10 @@ public final class MenuBars {
     var reason = actionReasonAtFocus(context, id, focusOwner, focusedEdit);
     updateActionTitle(item, context, action, focusOwner);
     item.setEnabled(reason == null);
-    item.setToolTipText(reason);
+    item.setToolTipText(
+        reason == null && KeyBindings.renderShortcut(id)
+            ? "Key " + action.keyText() + " while the render image has focus."
+            : reason);
     describe(item, action, reason);
     if (item instanceof JCheckBoxMenuItem || item instanceof JRadioButtonMenuItem) {
       item.setSelected(selected(id, context));
@@ -1286,6 +1289,10 @@ public final class MenuBars {
       String reason,
       boolean focusedEdit) {
     var accelerator = (KeyStroke) item.getClientProperty(KeyStroke.class);
+    // A plain key that moves a render camera acts only on the focused render image. A menu
+    // accelerator would offer the key to the window whatever has focus, so typing in the editor
+    // would move the camera. The key shows as a tooltip hint instead.
+    if (KeyBindings.renderShortcut(id)) accelerator = null;
     if (surface.windowBar()) {
       if (id.equals(CLOSE_WINDOW)) {
         boolean tabOpen = context.hasOpenTab();

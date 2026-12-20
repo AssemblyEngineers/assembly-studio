@@ -551,7 +551,10 @@ final class MenuBarsTest {
         assertEquals(
             id.equals("app.quit") && !StudioAction.MAC ? "Exit" : action.name(), item.getText());
       }
-      assertEquals(action.keyStroke(), item.getAccelerator());
+      // A render camera key acts only on the focused render image, so its item shows the key in
+      // the tooltip and carries no accelerator.
+      assertEquals(
+          KeyBindings.renderShortcut(id) ? null : action.keyStroke(), item.getAccelerator());
     }
   }
 
