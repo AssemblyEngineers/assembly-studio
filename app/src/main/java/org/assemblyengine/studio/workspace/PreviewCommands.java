@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import org.assemblyengine.studio.serve.SceneTile.Layer;
+import org.assemblyengine.studio.ui.CameraActions;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
@@ -21,6 +22,12 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
 
   private void remember() {
     if (memory != null) memory.changed();
+  }
+
+  private String renderCameraUnavailable(String id) {
+    if (view.mode() != ViewMode.RENDER)
+      return "Show the Render view to move the camera of a render.";
+    return view.renders().cameraUnavailable(id);
   }
 
   private void renderMode() {
@@ -93,6 +100,11 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
         id -> view.renders().recoveryUnavailable(id),
         "scene.retry-renders",
         "scene.render-details");
+    // A camera move draws the saved render the Render view shows, so it waits for that view.
+    commands.delegate(
+        id -> view.renders().runCamera(id),
+        this::renderCameraUnavailable,
+        CameraActions.ids().toArray(String[]::new));
     commands.bind("scene.retry-overlay", view::retryOverlay, view::overlayRetryUnavailable);
     commands.bind(
         "scene.open-blocking-finding", view::openBlockingFinding, view::blockingFindingUnavailable);

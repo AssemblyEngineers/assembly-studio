@@ -235,6 +235,8 @@ class WorkspaceAvailabilityTest {
           file.cancel-refresh status.details status.retry status.dismiss agent.check-receipts finding.go-to-source
           handles.open-design-file inspector.cancelSettingDraft inspector.open-blocking-finding inspector.open-settings-file
           inspector.recover-setting inspector.retry-edit inspector.retry-settings scene.render-details scene.retry-overlay scene.retry-renders
+          render.orbit-left render.orbit-right render.tilt-up render.tilt-down render.move-closer render.move-farther
+          render.pan-left render.pan-right render.pan-forward render.pan-back render.raise-target render.lower-target render.reset-camera
           scene.retry-edit
           scene.finding-source scene.plan-cell-details scene.open-blocking-finding scene.go-to-solving-element
           design.cancel-save
@@ -329,6 +331,8 @@ class WorkspaceAvailabilityTest {
           file.cancel-refresh status.details status.retry status.dismiss agent.check-receipts
           handles.open-design-file inspector.cancelSettingDraft inspector.open-blocking-finding inspector.open-settings-file
           inspector.recover-setting inspector.retry-edit inspector.retry-settings scene.render-details scene.retry-overlay scene.retry-renders
+          render.orbit-left render.orbit-right render.tilt-up render.tilt-down render.move-closer render.move-farther
+          render.pan-left render.pan-right render.pan-forward render.pan-back render.raise-target render.lower-target render.reset-camera
           scene.retry-edit
           scene.finding-source scene.plan-cell-details scene.open-blocking-finding scene.go-to-solving-element
           design.cancel-save

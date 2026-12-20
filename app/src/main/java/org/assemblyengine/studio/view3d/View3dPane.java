@@ -73,6 +73,7 @@ import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.CameraActions;
 import org.assemblyengine.studio.ui.EditSaveProgress;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Messages;
@@ -410,6 +411,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     disconnectAvailability = actions.onAvailabilityChanged(this::refreshNoticeSlot);
     bindEditKeys(this);
     bindEditKeys(sliceView());
+    bindRenderKeys();
     if (mode == ViewMode.PROFILE && !actions.demo() && !hasExtensionProfiles()) {
       setMode(ViewMode.SCENE);
     }
@@ -425,6 +427,27 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     refreshEmptyState();
     profile.onEmptyAction(() -> MenuBars.dispatch(actions, "scene.mode-3d"));
     header.revalidate();
+  }
+
+  /// The camera keys of a saved render are plain keys, so they act only while the render image has
+  /// focus. Binding them on the window would take letters, Home and the page keys from the editor.
+  private void bindRenderKeys() {
+    var target = renders.cameraKeyTarget();
+    for (var id : CameraActions.ids()) {
+      var key = Actions.get(id).keyStroke();
+      if (key == null) continue;
+      target.getInputMap(JComponent.WHEN_FOCUSED).put(key, id);
+      target
+          .getActionMap()
+          .put(
+              id,
+              new AbstractAction() {
+                @Override
+                public void actionPerformed(ActionEvent event) {
+                  if (actions != null) MenuBars.dispatch(actions, id);
+                }
+              });
+    }
   }
 
   private void bindEditKeys(JComponent canvas) {

@@ -512,6 +512,7 @@ public final class MenuBars {
             "scene.toggle-findings",
             "scene.toggle-outlines"));
     view.add(cameraMenu(context, surface));
+    view.add(renderCameraMenu(context, surface));
     var themes =
         menu(
             "Theme", 'T', context, surface, "view.theme-dark", "view.theme-light", "view.theme-hc");
@@ -520,6 +521,30 @@ public final class MenuBars {
     view.addSeparator();
     view.add(item(TOGGLE_FULL_SCREEN, context, surface));
     return view;
+  }
+
+  private static JMenu renderCameraMenu(ActionContext context, Surface surface) {
+    return menu(
+        "Render camera",
+        'M',
+        context,
+        surface,
+        "render.orbit-left",
+        "render.orbit-right",
+        "render.tilt-up",
+        "render.tilt-down",
+        SEPARATOR,
+        "render.move-closer",
+        "render.move-farther",
+        SEPARATOR,
+        "render.pan-left",
+        "render.pan-right",
+        "render.pan-forward",
+        "render.pan-back",
+        "render.raise-target",
+        "render.lower-target",
+        SEPARATOR,
+        "render.reset-camera");
   }
 
   private static JMenu cameraMenu(ActionContext context, Surface surface) {

@@ -287,6 +287,25 @@ public final class Actions {
         "alt meta B",
         "ctrl alt B",
         "cutaway region section side wall slice");
+    // The camera of a saved render. Each move runs `ae render` into the render's own camera slot,
+    // so
+    // none of them touches a default image, the plan or a world. The keys are plain, and are bound
+    // only to the focused render image, so they never reach the editor. The arrow keys belong to
+    // the
+    // grip nudges, so the moves take the letters that sit where the arrows would.
+    addKeyedLocal("render.orbit-left", "Orbit left", "A", "A", "render camera rotate");
+    addKeyedLocal("render.orbit-right", "Orbit right", "D", "D", "render camera rotate");
+    addKeyedLocal("render.tilt-up", "Tilt up", "W", "W", "render camera");
+    addKeyedLocal("render.tilt-down", "Tilt down", "S", "S", "render camera");
+    addKeyedLocal("render.move-closer", "Move closer", "EQUALS", "EQUALS", "render camera zoom");
+    addKeyedLocal("render.move-farther", "Move farther", "MINUS", "MINUS", "render camera zoom");
+    addKeyedLocal("render.pan-left", "Pan left", "shift A", "shift A", "render camera shift");
+    addKeyedLocal("render.pan-right", "Pan right", "shift D", "shift D", "render camera shift");
+    addKeyedLocal("render.pan-forward", "Pan forward", "shift W", "shift W", "render camera shift");
+    addKeyedLocal("render.pan-back", "Pan back", "shift S", "shift S", "render camera shift");
+    addKeyedLocal("render.raise-target", "Raise target", "PAGE_UP", "PAGE_UP", "render camera");
+    addKeyedLocal("render.lower-target", "Lower target", "PAGE_DOWN", "PAGE_DOWN", "render camera");
+    addKeyedLocal("render.reset-camera", "Reset camera", "HOME", "HOME", "render camera default");
     // Reads and writes only Studio's own per-site setting, so it has no `ae` command and no key of
     // its own; the command palette reaches it from the keyboard.
     addLocal("scene.choose-assets", "Choose asset archive…");
