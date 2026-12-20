@@ -191,6 +191,21 @@ class RenderPanelCameraTest {
   }
 
   @Test
+  void anArchiveReplacedAtTheSamePathIsComparedAgain() throws Exception {
+    show();
+    assertEquals(null, edt(() -> panel.cameraUnavailable(ORBIT_RIGHT)));
+    Files.writeString(archive, "an archive that came after the render, and is longer");
+    edt(() -> {
+      panel.runCamera(ORBIT_RIGHT);
+      return null;
+    });
+    await(() -> CameraControl.NEEDS_RENDER.equals(panel.cameraUnavailable(ORBIT_RIGHT)));
+    Thread.sleep(200);
+    assertTrue(runner.cameras.isEmpty());
+    assertEquals(0, runner.started.get());
+  }
+
+  @Test
   void aSiteWithoutAnArchiveSaysToRenderAgain() throws Exception {
     runner.archive = null;
     show();

@@ -113,6 +113,9 @@ final class CameraControl {
 
   /// Applies one move to the wanted camera and asks for the render.
   void move(UnaryOperator<Camera> edit) {
+    // The archive may have been replaced since the selection settled. A changed one is compared
+    // again, and the move waits for the answer.
+    checkArchive();
     if (unavailable() != null) return;
     var next = edit.apply(current());
     // At a limit the edit changes nothing, and a render would only draw the same picture again.
@@ -152,7 +155,16 @@ final class CameraControl {
     var entry = host.selected();
     if (runner == null || entry == null) return;
     var path = runner.archive();
-    String key = host.plan() + " " + entry.provenance().assets() + " " + path;
+    // The file's identity is part of the key, so an archive replaced at the same path is compared
+    // again.
+    String key =
+        host.plan()
+            + " "
+            + entry.provenance().assets()
+            + " "
+            + path
+            + " "
+            + RenderArchiveGuard.identity(path);
     if (key.equals(checkedFor)) return;
     checkedFor = key;
     archivePath = path;
@@ -259,6 +271,8 @@ final class CameraControl {
     else {
       // The picture still shows the last camera that drew, so the next move starts from it.
       wanted = null;
+      // A refusal may come from an archive that changed during the run: compare it again.
+      checkArchive();
       host.failed(result);
     }
     host.changed();

@@ -89,9 +89,10 @@ final class RenderCameraRuns implements CameraRunner {
     if (report.observation() instanceof CommandReport.Render render)
       for (var finding : render.findings())
         if (finding.code().equals("AE7002") && finding.cause().equals("renders_broken"))
-          return "The camera was not moved, because the saved renders of this plan do not match"
-              + " each other. Render this view again with the default camera, then move the"
-              + " camera. "
+          return "The camera was not moved, because the saved renders of this plan cannot be used"
+              + " with the site as it is now. The asset archive may have changed since they were"
+              + " made, or the renders folder may be incomplete. Render this view again with the"
+              + " default camera, then move the camera. "
               + report.summary();
     return report.summary();
   }

@@ -23,6 +23,18 @@ public final class RenderArchiveGuard {
     UNREADABLE
   }
 
+  /// What the file system says about the archive, cheap to read. It differs when the archive was
+  /// replaced or rewritten at the same path, and is empty when the file cannot be read.
+  public static String identity(Path archive) {
+    if (archive == null) return "";
+    try {
+      var a = Files.readAttributes(archive, BasicFileAttributes.class);
+      return a.fileKey() + " " + a.size() + " " + a.lastModifiedTime();
+    } catch (IOException | RuntimeException unreadable) {
+      return "unreadable";
+    }
+  }
+
   private record Stamp(Path path, Object key, long size, FileTime modified) {}
 
   private Stamp stamp;
