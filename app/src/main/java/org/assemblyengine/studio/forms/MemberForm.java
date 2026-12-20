@@ -742,6 +742,7 @@ public final class MemberForm extends StudioPanel {
       var adopt = Buttons.link("Adopt matching blocks", Buttons.Height.COMPACT);
       adopt.setName("adoptSetting");
       controls.adoptSetting(adopt);
+      controls.putFocus(inlineAdoption.name(), adopt);
       onFormAction(adopt, ADOPT_ACTION);
       rows.add(cellControls.adoption(adopt, false));
     }
