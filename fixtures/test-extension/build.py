@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -19,10 +20,16 @@ ROOT = HERE.parent.parent
 
 def _engine_runtime():
     # Loaded by path: this script is also named build.py, so `import build` would find itself.
+    # No bytecode is written, so building the fixture leaves no cache in the checkout.
     path = ROOT / "tools/engine-runtime/build.py"
     spec = importlib.util.spec_from_file_location("engine_runtime_build", path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    writes_bytecode = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = writes_bytecode
     return module
 
 
