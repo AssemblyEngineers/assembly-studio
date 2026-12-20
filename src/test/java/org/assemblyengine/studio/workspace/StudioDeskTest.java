@@ -2158,12 +2158,7 @@ class StudioDeskTest {
       CellEditorWorkspaceTest.Surface surface, Theme theme, String before) throws Exception {
     var view = surface.view();
     var inspector = view.elementInspector();
-    SwingUtilities.invokeAndWait(() -> {
-      var adoption = find(inspector, JButton.class, "addSetting");
-      assertNotNull(adoption);
-      assertEquals("Adopt matching blocks", adoption.getText());
-      adoption.doClick(0);
-    });
+    CellEditorWorkspaceTest.adoptMatchingBlocks(inspector);
     await(
         "adoption in the selected element",
         () -> {

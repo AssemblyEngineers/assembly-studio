@@ -685,6 +685,27 @@ class CellEditorWorkspaceTest {
     control.getActionMap().get(binding).actionPerformed(new ActionEvent(control, 0, stroke));
   }
 
+  /// A cells element lists Adopt matching blocks beside Properties, so Add setting opens the list
+  /// of unset settings. The list filters on the adoption's name and Enter chooses it.
+  static void adoptMatchingBlocks(Container inspector) throws Exception {
+    edt(() -> {
+      // A refused attempt leaves the list open, so a retry only needs the filter and Enter.
+      if (find(inspector, JTextField.class, "settingSearch") != null) return;
+      var add = find(inspector, JButton.class, "addSetting");
+      assertNotNull(add);
+      assertEquals("Add setting", add.getText());
+      add.doClick(0);
+    });
+    await(
+        "the list of unset settings",
+        () -> find(inspector, JTextField.class, "settingSearch") != null);
+    edt(() -> {
+      var search = find(inspector, JTextField.class, "settingSearch");
+      search.setText("adopt");
+      key(search, "ENTER");
+    });
+  }
+
   private static String firstBlock(String block) {
     return SOURCE.replaceFirst(STONE, block);
   }
