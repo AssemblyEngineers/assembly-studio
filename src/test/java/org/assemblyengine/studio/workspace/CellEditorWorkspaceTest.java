@@ -19,10 +19,14 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.TreeMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -46,6 +50,7 @@ import javax.swing.undo.UndoManager;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext.Change;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -762,6 +767,20 @@ class CellEditorWorkspaceTest {
     var copy = site.toRealPath().resolve(file);
     Files.createDirectories(copy.getParent());
     return Files.copy(fixture.resolve(file), copy);
+  }
+
+  /// The Earthworks fixture's registry lists only air, dirt and stone. This keeps its entry for
+  /// stone, adds the given blocks under it and stores the result under its own digest, so a test
+  /// site can offer blocks the fixture does not.
+  static Path registryWithBlocks(Path site, String... blocks) throws Exception {
+    var fixture = storedRegistry(site);
+    var registry = Json.object(Json.read(fixture));
+    var listed = new TreeMap<>(Json.object(registry.get("blocks")));
+    for (var block : blocks) listed.put(block, listed.get("minecraft:stone"));
+    registry.put("blocks", listed);
+    var bytes = Json.encode(registry).getBytes(StandardCharsets.UTF_8);
+    var digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    return Files.write(fixture.resolveSibling(digest + ".json"), bytes);
   }
 
   static LanguageServerSession connect(DemoSite site) throws Exception {

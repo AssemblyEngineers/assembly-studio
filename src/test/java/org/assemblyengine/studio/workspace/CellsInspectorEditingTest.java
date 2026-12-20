@@ -9,7 +9,6 @@ import static org.assemblyengine.studio.workspace.CellEditorWorkspaceTest.onEdt;
 import static org.assemblyengine.studio.workspace.CellEditorWorkspaceTest.open;
 import static org.assemblyengine.studio.workspace.CellEditorWorkspaceTest.paint;
 import static org.assemblyengine.studio.workspace.CellEditorWorkspaceTest.showWorkspace;
-import static org.assemblyengine.studio.workspace.CellEditorWorkspaceTest.storedRegistry;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -20,12 +19,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.KeyEvent;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.util.HexFormat;
-import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -41,7 +36,6 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
-import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext.Change;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -447,14 +441,6 @@ class CellsInspectorEditingTest {
   }
 
   private static Path railYardRegistry(Path site) throws Exception {
-    var fixture = storedRegistry(site);
-    var registry = Json.object(Json.read(fixture));
-    var blocks = new TreeMap<>(Json.object(registry.get("blocks")));
-    blocks.put(GLASS, blocks.get(STONE));
-    blocks.put(LIGHT_BLUE_GLASS, blocks.get(STONE));
-    registry.put("blocks", blocks);
-    var bytes = Json.encode(registry).getBytes(StandardCharsets.UTF_8);
-    var digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-    return Files.write(fixture.resolveSibling(digest + ".json"), bytes);
+    return CellEditorWorkspaceTest.registryWithBlocks(site, GLASS, LIGHT_BLUE_GLASS);
   }
 }

@@ -98,7 +98,6 @@ import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
 import org.assemblyengine.studio.workspace.annotations.AnnotationsTestHooks;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
-import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.dock.DockActions;
 import org.assemblyengine.studio.workspace.dock.LayoutStore;
 import org.assemblyengine.studio.workspace.dock.PaneLayout;
@@ -1088,17 +1087,50 @@ class StudioDeskTest {
     });
   }
 
+  private static final String RAIL_YARD_SITE =
+      """
+      site rail_yard {
+        language = 1
+        dimension = "minecraft:overworld"
+        bounds = { min = [0, -64, 0] max = [255, 319, 255] }
+      }
+      """;
+  private static final String RAIL_YARD_DESIGN =
+      """
+      cells platform_east {
+        box = { min = [34, 70, 99] max = [42, 70, 107] }
+        block = "minecraft:stone"
+      }
+
+      cells platform_east_leg_nw {
+        box = { min = [34, 66, 99] max = [34, 69, 99] }
+        block = "minecraft:stone"
+      }
+
+      cells platform_east_leg_ne {
+        box = { min = [42, 66, 99] max = [42, 69, 99] }
+        block = "minecraft:stone"
+      }
+      """;
+
+  /// The Earthworks fixture has no platform design, so these tests write their own site beside a
+  /// registry that also offers glass. Returns the registry's digest.
+  private static String writeRailYard(Path site) throws Exception {
+    Files.writeString(site.resolve("site.ae"), RAIL_YARD_SITE);
+    Files.writeString(site.resolve("platform_east.ae"), RAIL_YARD_DESIGN);
+    var registry =
+        CellEditorWorkspaceTest.registryWithBlocks(
+            site, "minecraft:glass", "minecraft:cyan_stained_glass", "minecraft:smooth_stone");
+    return registry.getFileName().toString().replace(".json", "");
+  }
+
   @Test
   @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
-  @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_FIXTURE", matches = ".+")
+  @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_EARTHWORKS", matches = ".+")
   @EnabledIfEnvironmentVariable(named = "AE_TEST_RUNTIME", matches = ".+")
   void editAndUndo(@TempDir Path directory) throws Exception {
-    Path fixture = Path.of(System.getenv("STUDIO_NEXT_FIXTURE"));
     Path site = directory.toRealPath();
-    var registry = StoredInputs.list(fixture).newestRegistry().orElseThrow().digest();
-    Files.createDirectories(site.resolve(".ae/registry"));
-    for (var file : List.of("site.ae", "platform_east.ae", ".ae/registry/" + registry + ".json"))
-      Files.copy(fixture.resolve(file), site.resolve(file));
+    var registry = writeRailYard(site);
     var original = Files.readString(site.resolve("platform_east.ae"));
     String element = "platform_east_leg_nw";
     var model = DemoSite.openLocal(site);
@@ -1228,8 +1260,7 @@ class StudioDeskTest {
   }
 
   private static void verifyAdoptionUndo(WorkspaceView owner, String original) throws Exception {
-    SwingUtilities.invokeAndWait(
-        () -> find(owner.elementInspector(), JButton.class, "addSetting").doClick(0));
+    CellEditorWorkspaceTest.adoptMatchingBlocks(owner.elementInspector());
     await(
         "adoption in design",
         () ->
@@ -2023,22 +2054,17 @@ class StudioDeskTest {
 
   @ParameterizedTest
   @EnumSource(Theme.class)
-  @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_FIXTURE", matches = ".+")
+  @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_EARTHWORKS", matches = ".+")
   void realCellsAndRegistry(Theme theme, @TempDir Path root) throws Exception {
-    var fixture = Path.of(System.getenv("STUDIO_NEXT_FIXTURE"));
     var file = Path.of("platform_east.ae");
-    var selected = StoredInputs.list(fixture).newestRegistry().orElseThrow();
-    var registry = Path.of(".ae/registry", selected.digest() + ".json");
-    var blocks = BlockCatalog.load(fixture.resolve(registry));
+    var digest = writeRailYard(root);
+    var blocks = BlockCatalog.load(root.resolve(".ae/registry").resolve(digest + ".json"));
     assertTrue(blocks.containsAll(List.of("minecraft:stone", "minecraft:glass")));
-    Files.createDirectories(root.resolve(registry).getParent());
-    for (var path : List.of(Path.of("site.ae"), file, registry))
-      Files.copy(fixture.resolve(path), root.resolve(path));
     var local = DemoSite.openLocal(root);
     var surface = CellEditorWorkspaceTest.open(local, theme);
     try {
       CellEditorWorkspaceTest.connect(local)
-          .setContext(Change.KEEP, Change.select(selected.digest()))
+          .setContext(Change.KEEP, Change.select(digest))
           .get(12, TimeUnit.SECONDS);
       var archive = Optional.ofNullable(System.getenv("STUDIO_NEXT_TEXTURES")).map(Path::of);
       if (archive.isPresent())
@@ -2174,7 +2200,7 @@ class StudioDeskTest {
         "adopted settings in inspector",
         () ->
             currentInspectorSettings(surface)
-                && find(inspector, JButton.class, "addSetting") == null);
+                && find(inspector, JButton.class, "remove-adopt--1") != null);
     SwingUtilities.invokeAndWait(() -> paint(inspector, "adopted-" + theme.id(), 300, 420));
   }
 }
