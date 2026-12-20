@@ -5,11 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.event.KeyEvent;
 import java.util.List;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
@@ -342,6 +345,62 @@ class WalkNavigationTest {
 
   private interface Body {
     void run(View3dPane pane) throws Exception;
+  }
+
+  /// Escape reaches the pane as a key event, where the grip cancel binding sits over the walk
+  /// binding while an element is selected.
+  @Test
+  void escapeLeavesWalkingWhileAnElementIsSelected() throws Exception {
+    inPane(pane -> {
+      selectShape(pane);
+      pane.walkFromHere();
+      assertTrue(pane.isWalking());
+
+      pressEscape(pane);
+
+      assertFalse(pane.isWalking(), "Escape left walking");
+    });
+  }
+
+  private static ElementShapes selectShape(View3dPane pane) {
+    var shapes = TypedHandlesTest.shapes(DesignOutlineScreenshotTest.earthwork());
+    new HandleLayer(
+        pane,
+        shapes,
+        path -> "recorded text",
+        (address, value, unchanged, done) -> fail("Escape cannot write an edit"));
+    shapes.select(shapes.shapes().get(0).id(), pane);
+    assertTrue(shapes.current().isPresent(), "a shape is selected");
+    return shapes;
+  }
+
+  /// Outside walking Escape keeps its earlier meaning, which is to drop the selected element.
+  @Test
+  void escapeStillClearsTheSelectionWhenNotWalking() throws Exception {
+    inPane(pane -> {
+      var shapes = selectShape(pane);
+      assertFalse(pane.isWalking());
+
+      pressEscape(pane);
+
+      assertTrue(shapes.current().isEmpty(), "Escape cleared the selection");
+    });
+  }
+
+  /// Delivers Escape the way Swing does to a focused component: the key listeners first, then the
+  /// input map. The focus manager drops key events for a pane that is not on screen, so the test
+  /// takes the two steps after it.
+  private static void pressEscape(View3dPane pane) {
+    var event =
+        new KeyEvent(
+            pane,
+            KeyEvent.KEY_PRESSED,
+            System.currentTimeMillis(),
+            0,
+            KeyEvent.VK_ESCAPE,
+            KeyEvent.CHAR_UNDEFINED);
+    for (var listener : pane.getKeyListeners()) listener.keyPressed(event);
+    if (!event.isConsumed()) SwingUtilities.processKeyBindings(event);
   }
 
   private static void inPane(Body body) throws Exception {

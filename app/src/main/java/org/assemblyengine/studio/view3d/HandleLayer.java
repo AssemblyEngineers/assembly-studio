@@ -203,6 +203,10 @@ public final class HandleLayer {
               new AbstractAction() {
                 @Override
                 public void actionPerformed(ActionEvent event) {
+                  if (previous != null && escapeLeavesWalk(id, canvas)) {
+                    previous.actionPerformed(event);
+                    return;
+                  }
                   if (id.equals("handles.cancel")
                       && !pane.hasToolSession()
                       && !pane.slicePane().isPlanShowing()
@@ -303,6 +307,16 @@ public final class HandleLayer {
   /// the pointer, or an edit the engine refused and the builder may retry.
   private boolean previewWorkInFlight() {
     return pending() || dragging >= 0 || pane.editRetryUnavailable() == null;
+  }
+
+  // The grip cancel binding replaces the pane's Escape binding on the 3D canvas, so while walking
+  // with no grip drag or key edit to cancel, Escape goes back to the walk binding that leaves it.
+  private boolean escapeLeavesWalk(String id, JComponent canvas) {
+    return id.equals("handles.cancel")
+        && canvas == pane
+        && pane.isWalking()
+        && dragging < 0
+        && !pending();
   }
 
   private boolean pending() {
