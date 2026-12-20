@@ -77,6 +77,9 @@ public final class RenderPanel extends StudioPanel {
   private List<RenderInspection.Entry> entries = List.of();
   private String planId;
   private String requestedView, requestedImage;
+  // A moved-camera entry shares its view and image with the default entry. These say which slot
+  // the selection means, so opening a moved-camera tile shows that image.
+  private boolean showMoved, requestedMoved;
   private String renderUnavailableReason;
   private boolean updating;
   private boolean indexLoading;
@@ -143,10 +146,16 @@ public final class RenderPanel extends StudioPanel {
     views.setMinimumSize(new Dimension(0, 0));
     images.setMinimumSize(new Dimension(0, 0));
     views.addActionListener(e -> {
-      if (!updating) selectView(null);
+      if (!updating) {
+        showMoved = false;
+        selectView(null);
+      }
     });
     images.addActionListener(e -> {
-      if (!updating) selectImage();
+      if (!updating) {
+        showMoved = false;
+        selectImage();
+      }
     });
     pickers.add(picker("View", views));
     pickers.add(picker("Image", images));
@@ -578,6 +587,7 @@ public final class RenderPanel extends StudioPanel {
             }
             completion.complete(null);
           } else {
+            if (requestedView != null) showMoved = requestedMoved;
             selectView(requestedView != null ? requestedImage : selectedImage);
             requestedView = null;
             requestedImage = null;
@@ -590,12 +600,19 @@ public final class RenderPanel extends StudioPanel {
   }
 
   public void selectRender(String view, String image) {
+    selectRender(view, image, false);
+  }
+
+  /// Selects a saved render. With `moved`, the moved-camera image of that view and image.
+  public void selectRender(String view, String image, boolean moved) {
     if (indexLoading) {
       requestedView = view;
       requestedImage = image;
+      requestedMoved = moved;
       return;
     }
     if (((DefaultComboBoxModel<String>) views.getModel()).getIndexOf(view) < 0) return;
+    showMoved = moved;
     updating = true;
     views.setSelectedItem(view);
     updating = false;
@@ -619,6 +636,38 @@ public final class RenderPanel extends StudioPanel {
     selectImage();
   }
 
+  /// The entry in the wanted slot, else any entry of the view and image, so a view that only has a
+  /// moved-camera image still opens it.
+  private java.util.Optional<RenderInspection.Entry> selectedEntry() {
+    var matching =
+        entries.stream()
+            .filter(e ->
+                e.view().equals(views.getSelectedItem())
+                    && e.image().equals(images.getSelectedItem()))
+            .toList();
+    return matching.stream()
+        .filter(e -> (e.camera() != null) == showMoved)
+        .findFirst()
+        .or(() -> matching.stream().findFirst());
+  }
+
+  private static String cameraNote(RenderInspection.Camera camera) {
+    var shift = camera.shift();
+    return "Moved camera: orbit "
+        + camera.orbit()
+        + "°, tilt "
+        + camera.tilt()
+        + "°, distance "
+        + camera.distance()
+        + "%, shift "
+        + shift.x()
+        + ", "
+        + shift.y()
+        + ", "
+        + shift.z()
+        + ". Not part of the inspection record.\n";
+  }
+
   private void selectImage() {
     indexLoading = false;
     requestedView = null;
@@ -628,12 +677,7 @@ public final class RenderPanel extends StudioPanel {
     if (completion.isDone()) completion = new CompletableFuture<>();
     clearLoadFailure();
     setImage(null);
-    var selected =
-        entries.stream()
-            .filter(e ->
-                e.view().equals(views.getSelectedItem())
-                    && e.image().equals(images.getSelectedItem()))
-            .findFirst();
+    var selected = selectedEntry();
     if (selected.isEmpty()) {
       emptyTitle.setText("No render selected");
       text("Select a render view and image.");
@@ -658,7 +702,8 @@ public final class RenderPanel extends StudioPanel {
         result -> {
           setImage(result.image());
           var metadata =
-              result.reason()
+              (rendered.camera() == null ? "" : cameraNote(rendered.camera()))
+                  + result.reason()
                   + "\nAsset archive: "
                   + rendered.provenance().assets()
                   + (rendered.provenance().imageHash().startsWith("sha256:")

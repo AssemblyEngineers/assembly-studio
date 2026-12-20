@@ -76,7 +76,7 @@ public final class PlanRenders extends StudioPanel {
   private final Map<RenderInspection.Rendered, ImageIcon> cache = new HashMap<>();
   private final Map<JButton, String> renderForms = new LinkedHashMap<>();
   private final Map<String, Disclosure> disclosures = new HashMap<>();
-  private BiConsumer<String, String> open;
+  private RenderOpener open;
   private String id;
   private SwingWorker<Scan, Void> worker;
   private LocalCommandRuns.Entry renderRun;
@@ -95,7 +95,17 @@ public final class PlanRenders extends StudioPanel {
   }
 
   public void onOpen(BiConsumer<String, String> callback) {
+    open = (view, image, moved) -> callback.accept(view, image);
+  }
+
+  /// Opens the image a tile shows. `moved` names the moved-camera slot of the view and image.
+  public void onOpen(RenderOpener callback) {
     open = callback;
+  }
+
+  @FunctionalInterface
+  public interface RenderOpener {
+    void open(String view, String image, boolean moved);
   }
 
   public void activeRun(LocalCommandRuns.Entry run) {
@@ -432,7 +442,7 @@ public final class PlanRenders extends StudioPanel {
     button.getAccessibleContext().setAccessibleName(description);
     button.setEnabled(open != null);
     button.addActionListener(e -> {
-      if (open != null) open.accept(entry.view(), entry.image());
+      if (open != null) open.open(entry.view(), entry.image(), entry.camera() != null);
     });
     return button;
   }

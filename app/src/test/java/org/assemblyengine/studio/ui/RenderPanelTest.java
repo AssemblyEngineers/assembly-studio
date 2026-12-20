@@ -133,6 +133,89 @@ class RenderPanelTest {
     }
   }
 
+  private static RenderInspection.Rendered moved(String view, String image) {
+    var base = rendered(view, image);
+    return new RenderInspection.Rendered(
+        view,
+        image,
+        base.provenance(),
+        base.frame(),
+        base.counts(),
+        new RenderInspection.Camera(90, 15, 60, new RenderInspection.Position(1, 0, -2)));
+  }
+
+  private static void waitFor(java.util.function.BooleanSupplier done) throws Exception {
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (!edt(done::getAsBoolean)) {
+      if (System.nanoTime() > end) fail("Timed out");
+      Thread.sleep(10);
+    }
+  }
+
+  @Test
+  void openingAMovedCameraTileShowsThatImageWithANote() throws Exception {
+    var shown = new AtomicReference<RenderInspection.Rendered>();
+    var panel =
+        create(
+            new TestBackend() {
+              public RenderInspection.Result inspect(String id) {
+                return index(List.of(rendered("iso", "after"), moved("iso", "after")));
+              }
+
+              public RenderImage.Result image(String id, RenderInspection.Rendered entry) {
+                shown.set(entry);
+                return super.image(id, entry);
+              }
+            });
+    try {
+      edt(() -> panel.showPlan(PLAN)).get(5, TimeUnit.SECONDS);
+      waitFor(() -> shown.get() != null);
+      assertNull(shown.get().camera());
+      edt(() -> {
+        panel.selectRender("iso", "after", true);
+        return null;
+      });
+      waitFor(() -> shown.get().camera() != null && details(panel).contains("Moved camera"));
+      assertTrue(details(panel).contains("orbit 90°, tilt 15°, distance 60%"));
+      edt(() -> {
+        panel.selectRender("iso", "after", false);
+        return null;
+      });
+      waitFor(() -> shown.get().camera() == null && !details(panel).contains("Moved camera"));
+    } finally {
+      edt(() -> {
+        panel.close();
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void aMovedCameraOnlyEntryOpensWithItsNote() throws Exception {
+    var shown = new AtomicReference<RenderInspection.Rendered>();
+    var panel =
+        create(
+            new TestBackend() {
+              public RenderInspection.Result inspect(String id) {
+                return index(List.of(moved("top", "change")));
+              }
+
+              public RenderImage.Result image(String id, RenderInspection.Rendered entry) {
+                shown.set(entry);
+                return super.image(id, entry);
+              }
+            });
+    try {
+      edt(() -> panel.showPlan(PLAN)).get(5, TimeUnit.SECONDS);
+      waitFor(() -> shown.get() != null && details(panel).contains("Moved camera"));
+    } finally {
+      edt(() -> {
+        panel.close();
+        return null;
+      });
+    }
+  }
+
   @Test
   void renderAvailabilitySurvivesRefreshAndExplainsTheDisabledCommand() throws Exception {
     var panel = create(new TestBackend());
