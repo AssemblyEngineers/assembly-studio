@@ -25,6 +25,14 @@ public final class ValueControl {
   private static final String ACCEPTED_TEXT = "studio.acceptedText";
   private static final String EXPLICIT_COMMIT = "studio.explicitCommit";
 
+  private static final java.util.regex.Pattern PROPERTY_NAME =
+      java.util.regex.Pattern.compile("[a-z][a-z0-9_]{0,63}");
+  private static final java.util.regex.Pattern PROPERTY_VALUE =
+      java.util.regex.Pattern.compile("[a-z][a-z0-9_]{0,63}|0|[1-9][0-9]{0,63}");
+  private static final String PROPERTIES_REFUSAL =
+      "Enter properties as name=value, such as facing=north, half=top. A value is a lowercase word"
+          + " or a whole number, and a name appears once.";
+
   private record PendingCancellation(String spelling, Runnable cancel) {}
 
   private ValueControl() {}
@@ -50,7 +58,7 @@ public final class ValueControl {
       boolean staged,
       BiConsumer<JTextField, MemberValue> save,
       Consumer<String> refusal) {
-    String text = value == null ? "" : value.toJson().toString();
+    String text = text(value);
     JComponent control;
     if (mode == Mode.DISPLAY) {
       control =
@@ -79,6 +87,13 @@ public final class ValueControl {
     return control;
   }
 
+  /// The text a member's field shows for its value, which is empty when the member is not set.
+  static String text(MemberValue value) {
+    if (value == null) return "";
+    if (value instanceof MemberValue.PropertiesValue properties) return properties.text();
+    return value.toJson().toString();
+  }
+
   private static void validate(
       JTextField source,
       boolean optionalField,
@@ -92,6 +107,10 @@ public final class ValueControl {
       if (entries == null) {
         refusal.accept("Enter whole numbers separated by commas, such as [3, 0, 5].");
       } else save.accept(source, entries);
+    } else if (type == MemberType.PROPERTIES) {
+      var entries = properties(source.getText());
+      if (entries == null) refusal.accept(PROPERTIES_REFUSAL);
+      else save.accept(source, entries);
     } else save.accept(source, new MemberValue.TextValue(source.getText()));
   }
 
@@ -117,6 +136,33 @@ public final class ValueControl {
       }
     }
     return new MemberValue.IntegersValue(values);
+  }
+
+  /// Reads block state properties as `name=value` entries separated by commas or spaces, with or
+  /// without the design's braces and its `=` spaced. A name is lowercase letters, digits and
+  /// underscores from a letter. The engine writes a value bare, so a value is such a word or a
+  /// whole number without a sign or leading zero. Either is at most 64 characters, and a name
+  /// appears once. Empty text is refused here: the field's clear path removes the member, since the
+  /// engine refuses an empty record.
+  ///
+  /// @return the entries in the order written, or null when the text is not valid properties
+  static MemberValue.PropertiesValue properties(String text) {
+    var body = text.strip();
+    if (body.startsWith("{") && body.endsWith("}"))
+      body = body.substring(1, body.length() - 1).strip();
+    else if (body.startsWith("{") || body.endsWith("}")) return null;
+    var entries = new java.util.LinkedHashMap<String, String>();
+    if (body.isEmpty()) return null;
+    for (var entry : body.replaceAll("\\s*=\\s*", "=").split("[,\\s]+", -1)) {
+      var parts = entry.split("=", -1);
+      if (parts.length != 2) return null;
+      var name = parts[0];
+      var value = parts[1];
+      if (!PROPERTY_NAME.matcher(name).matches() || !PROPERTY_VALUE.matcher(value).matches())
+        return null;
+      if (entries.put(name, value) != null) return null;
+    }
+    return entries.isEmpty() ? null : new MemberValue.PropertiesValue(entries);
   }
 
   private static void listen(JTextField field, Consumer<JTextField> commit, Runnable reverted) {

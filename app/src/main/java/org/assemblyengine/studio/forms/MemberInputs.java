@@ -296,8 +296,7 @@ final class MemberInputs {
     ValueControl.designUndo(
         text,
         () -> {
-          var value = written.get();
-          return value == null ? "" : value.toJson().toString();
+          return ValueControl.text(written.get());
         },
         action -> {
           if (open) actions.accept(action);

@@ -197,6 +197,7 @@ public record MemberPresentation(
           case ELEMENTS -> new MemberValue.ElementsValue(List.of());
           case POSITIONS -> new MemberValue.PositionsValue(List.of());
           case INTEGERS -> new MemberValue.IntegersValue(List.of());
+          case PROPERTIES -> new MemberValue.PropertiesValue(Map.of());
           case BOX -> {
             var origin = new Point(0, 0, 0);
             yield new MemberValue.BoxValue(new Span(origin, origin));
@@ -233,6 +234,7 @@ public record MemberPresentation(
     if (type == MemberType.CHOICE) return choiceLabel(((MemberValue.TextValue) value).text());
     if (value instanceof MemberValue.BoxValue || value instanceof MemberValue.PositionsValue)
       return ShapeNumbers.summary(value);
+    if (value instanceof MemberValue.PropertiesValue properties) return properties.text();
     return value.toJson().toString();
   }
 }

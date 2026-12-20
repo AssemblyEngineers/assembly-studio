@@ -130,7 +130,8 @@ class RealServeClientsTest {
       assertEquals("kernel", members.element().component());
       assertEquals("marker", members.element().name());
       assertEquals(
-          List.of("box", "block", "adopt"), members.members().stream().map(Member::name).toList());
+          List.of("box", "block", "adopt", "properties"),
+          members.members().stream().map(Member::name).toList());
       assertEquals(
           new MemberValue.TextValue("minecraft:stone"),
           members.members().get(1).written().orElseThrow().value());

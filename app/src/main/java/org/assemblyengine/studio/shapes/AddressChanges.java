@@ -332,6 +332,7 @@ public final class AddressChanges {
       case MemberValue.RecordsValue r ->
           r.rows().size() + (r.rows().size() == 1 ? " row" : " rows");
       case MemberValue.IntegersValue i -> i.toJson().toString();
+      case MemberValue.PropertiesValue p -> p.text();
     };
   }
 }

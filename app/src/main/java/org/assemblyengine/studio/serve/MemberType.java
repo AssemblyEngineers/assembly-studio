@@ -17,5 +17,8 @@ public enum MemberType {
   RECORDS,
   /// A list of whole numbers, such as a radius for each inner corner of a line. It is a member's
   /// type only, never a record field's.
-  INTEGERS
+  INTEGERS,
+  /// A record of block state property names to values, such as the `properties` of a `cells`
+  /// element. It is a member's type only, never a record field's.
+  PROPERTIES
 }

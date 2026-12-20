@@ -81,6 +81,29 @@ public sealed interface MemberValue {
     }
   }
 
+  /// `PROPERTIES`: block state property names and their values, such as `facing` and `north`.
+  ///
+  /// The engine writes a value bare, so each one is a word or a whole number, and it reads the
+  /// names in sorted order. An entry keeps its order here so a print request sends what the user
+  /// typed.
+  record PropertiesValue(Map<String, String> entries) implements MemberValue {
+    public PropertiesValue {
+      entries = Collections.unmodifiableMap(new LinkedHashMap<>(entries));
+    }
+
+    @Override
+    public Object toJson() {
+      return new LinkedHashMap<>(entries);
+    }
+
+    /// The entries as a form shows and reads them, such as `facing=north, half=top`.
+    public String text() {
+      var parts = new ArrayList<String>();
+      entries.forEach((name, value) -> parts.add(name + "=" + value));
+      return String.join(", ", parts);
+    }
+  }
+
   /// `ELEMENTS`, the names of elements.
   record ElementsValue(List<String> names) implements MemberValue {
     public ElementsValue {
@@ -133,7 +156,17 @@ public sealed interface MemberValue {
       case RECORDS -> records(fields, json);
       case INTEGERS ->
           new IntegersValue(Json.array(json).stream().map(MemberValue::integer).toList());
+      case PROPERTIES -> properties(json);
     };
+  }
+
+  private static MemberValue properties(Object json) {
+    if (!(json instanceof Map<?, ?>))
+      throw new IllegalArgumentException("A PROPERTIES is a JSON object of strings");
+    var entries = new LinkedHashMap<String, String>();
+    Json.object(json)
+        .forEach((name, value) -> entries.put(name, string(value, MemberType.PROPERTIES)));
+    return new PropertiesValue(entries);
   }
 
   private static MemberValue records(List<Member.Field> fields, Object json) {
