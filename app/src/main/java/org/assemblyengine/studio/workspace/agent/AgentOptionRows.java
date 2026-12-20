@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.agent;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -143,7 +144,7 @@ final class AgentOptionRows {
     var rows = new ArrayList<Row>();
     if (!filter.isBlank()) {
       matches(option, grouping, filter.strip().toLowerCase(Locale.ROOT), rows);
-      return rows;
+      return distinct(rows, grouping);
     }
     var all = choices(option);
     var recents = all.size() > FILTER_AFTER ? recentChoices(all, recent) : List.<ConfigChoice>of();
@@ -158,7 +159,40 @@ final class AgentOptionRows {
       rows.add(new Group(group.getKey(), group.getValue().size(), opened));
       if (opened) for (var choice : group.getValue()) rows.add(choice(option, choice, "", true));
     }
-    return rows;
+    return distinct(rows, grouping);
+  }
+
+  /// Gives choices that would read alike their value beside them. An agent may offer the same name
+  /// for several values, such as a model and a dated snapshot of it, and two rows that look the
+  /// same cannot be told apart. In an open group the group's own prefix is left off the value,
+  /// since the group already says it. Values are distinct, so the rows then are too.
+  private static List<Row> distinct(List<Row> rows, Grouping grouping) {
+    // The same choice may be listed twice, under Recent and in its open group, which is no clash.
+    var values = new HashMap<String, Set<String>>();
+    for (var row : rows)
+      if (row instanceof Choice choice)
+        values.computeIfAbsent(look(choice), key -> new HashSet<>()).add(choice.choice().value());
+    var shown = new ArrayList<Row>(rows.size());
+    for (var row : rows) {
+      if (row instanceof Choice choice && values.get(look(choice)).size() > 1) {
+        var value = choice.choice().value();
+        var group = grouping.groupOf(choice.choice());
+        var id =
+            choice.indented() && !group.isEmpty() && value.startsWith(group + "/")
+                ? value.substring(group.length() + 1)
+                : value;
+        shown.add(
+            new Choice(choice.choice(), choice.current(), AgentSaid.code(id), choice.indented()));
+      } else {
+        shown.add(row);
+      }
+    }
+    return shown;
+  }
+
+  /// What a row reads as: its label and where it is.
+  private static String look(Choice choice) {
+    return choice.label() + "\n" + choice.place();
   }
 
   private static void matches(

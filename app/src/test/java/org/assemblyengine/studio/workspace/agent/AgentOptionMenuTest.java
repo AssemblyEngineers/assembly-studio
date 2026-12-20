@@ -136,6 +136,39 @@ class AgentOptionMenuTest {
     assertEquals(List.of("plain"), grouping.loose().stream().map(c -> c.value()).toList());
   }
 
+  /// omp offers a model and its dated snapshot under one name in one provider, which read alike.
+  @Test
+  void choicesThatShareANameShowTheirValueSoTheyCanBeToldApart() {
+    var option =
+        select(
+            "model",
+            "model",
+            "anthropic/claude-haiku-4-5",
+            Map.of("value", "anthropic/claude-haiku-4-5", "name", "Claude Haiku 4.5"),
+            Map.of("value", "anthropic/claude-haiku-4-5-20251001", "name", "Claude Haiku 4.5"),
+            Map.of("value", "anthropic/claude-opus-5-5", "name", "Claude Opus 5.5"),
+            Map.of("value", "openrouter/anthropic/claude-haiku-4.5", "name", "Claude Haiku 4.5"));
+    var grouping = AgentOptionRows.group(option.choices());
+    var open = AgentOptionRows.rows(option, grouping, List.of(), "", java.util.Set.of("anthropic"));
+    assertEquals(
+        List.of("Claude Haiku 4.5", "claude-haiku-4-5"), shown(open.get(1)), "in its group");
+    assertEquals(List.of("Claude Haiku 4.5", "claude-haiku-4-5-20251001"), shown(open.get(2)));
+    assertEquals(List.of("Claude Opus 5.5", ""), shown(open.get(3)), "a name of its own is enough");
+    // A filter says each choice's provider, which tells the third Haiku apart without its value.
+    var found = AgentOptionRows.rows(option, grouping, List.of(), "haiku", java.util.Set.of());
+    assertEquals(
+        List.of(
+            List.of("Claude Haiku 4.5", "anthropic/claude-haiku-4-5"),
+            List.of("Claude Haiku 4.5", "anthropic/claude-haiku-4-5-20251001"),
+            List.of("Claude Haiku 4.5", "openrouter")),
+        found.stream().map(AgentOptionMenuTest::shown).toList());
+  }
+
+  private static List<String> shown(Row row) {
+    var choice = (Choice) row;
+    return List.of(choice.label(), choice.place());
+  }
+
   @Test
   void aListOfTwelveOrFewerHasNoFilterAndLongerHasOneWithTheRealCount() throws Exception {
     var thinking = menu(omp().get(2), List.of(), new ArrayList<>());
