@@ -13,7 +13,7 @@ import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.RecordedScene;
 
 /// The world the demo's 3D view shows: terrain the engine's `ae/scene/tiles` built from a snapshot
-/// of a real server, recorded under `demo/serve/`.
+/// of a real server, recorded under `demo/serve/`, and one synthetic tile with a tall structure.
 ///
 /// The recorded requests are the ones this class makes, so it asks for exactly the regions, details
 /// and snapshot the recordings answer. The demo design lies inside the area the tiles cover, and
@@ -37,15 +37,28 @@ public final class DemoScene {
     return siteDir.toAbsolutePath().normalize().getParent().getParent().resolve("serve");
   }
 
-  /// The tile lists the recordings answer: detail 0 for the tiles the design lies in and detail 1
-  /// for the farther ones south of it.
+  /// The tile lists the recordings answer: detail 0 for the tiles the design lies in, detail 1 for
+  /// the farther ones south of it, and the one synthetic tile north of it that holds the tower.
   public static List<TilesRequest> requests() {
     return List.of(
-        request(0, new Span(new Point(64, 0, -64), new Point(191, 0, -1))),
-        request(1, new Span(new Point(64, 0, 0), new Point(191, 0, 63))));
+        request(0, new Span(new Point(64, 0, -64), new Point(191, 0, -1)), SNAPSHOT),
+        request(1, new Span(new Point(64, 0, 0), new Point(191, 0, 63)), SNAPSHOT),
+        request(0, TOWER_TILE, TOWER_SNAPSHOT));
   }
 
-  private static TilesRequest request(int detail, Span region) {
+  /// The tile north of the design that holds a tower 37 blocks tall, its corridor, and a hill with
+  /// a cave mouth. The Engine built it from a synthetic snapshot (`tools/record-tower.py`), so its
+  /// meadow does not continue the real terrain beside it.
+  static final Span TOWER_TILE = new Span(new Point(128, 0, -128), new Point(191, 0, -65));
+
+  /// The footprint of the tower, the lowest and highest block of each axis, both included. Its
+  /// floors are at y 63, 69, 75, 81, 87 and 93, under a roof at y 99.
+  public static final Span TOWER = new Span(new Point(140, 63, -92), new Point(156, 100, -76));
+
+  // The stored snapshot the tower tile was built from.
+  private static final String TOWER_SNAPSHOT = "06186174511f";
+
+  private static TilesRequest request(int detail, Span region, String snapshot) {
     return new TilesRequest(
         Optional.of(ARCHIVE),
         Optional.empty(),
@@ -53,7 +66,7 @@ public final class DemoScene {
         List.of(SceneTile.Layer.WORLD),
         region,
         Optional.empty(),
-        SNAPSHOT);
+        snapshot);
   }
 
   /// The scene of the demo site in `siteDir`, loading in the background from its recordings. It is

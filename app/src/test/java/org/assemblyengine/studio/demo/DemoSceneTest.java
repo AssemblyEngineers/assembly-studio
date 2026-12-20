@@ -52,7 +52,10 @@ class DemoSceneTest {
     var seen = new ArrayList<String>();
     for (var request : DemoScene.requests()) {
       var reply = client.tiles(request).get(WAIT_SECONDS, TimeUnit.SECONDS);
-      assertEquals(2, reply.tiles().size(), "each request lists the two tiles of its row");
+      assertEquals(
+          request.equals(DemoScene.requests().getLast()) ? 1 : 2,
+          reply.tiles().size(),
+          "each request lists the two tiles of its row, and the tower's lists its one");
       for (var ref : reply.tiles()) {
         // The read checks the file against the vendored scene-tile schema.
         var tile = SceneTile.read(serve.siteRoot(), ref.path());
@@ -68,7 +71,7 @@ class DemoSceneTest {
         seen.add(ref.tx() + "," + ref.tz() + "@" + ref.detail());
       }
     }
-    assertEquals(List.of("1,-1@0", "2,-1@0", "1,0@1", "2,0@1"), seen);
+    assertEquals(List.of("1,-1@0", "2,-1@0", "1,0@1", "2,0@1", "2,-2@0"), seen);
   }
 
   @Test
@@ -96,18 +99,42 @@ class DemoSceneTest {
     scene.loaded().get(WAIT_SECONDS, TimeUnit.SECONDS);
 
     var meshes = scene.meshes();
-    assertEquals(4, meshes.size());
+    assertEquals(5, meshes.size());
     assertEquals(
-        List.of(38_357, 40_252, 18_244, 23_425), meshes.stream().map(TileMesh::quadCount).toList());
+        List.of(38_357, 40_252, 18_244, 23_425, 21_893),
+        meshes.stream().map(TileMesh::quadCount).toList());
     assertEquals(
-        List.of(0, 0, 1, 1), meshes.stream().map(TileMesh::detail).toList(), "near then far");
+        List.of(0, 0, 1, 1, 0),
+        meshes.stream().map(TileMesh::detail).toList(),
+        "near, then far, then the tower's");
     for (var mesh : meshes) {
       assertTrue(mesh.vertices().isDirect());
       assertTrue(mesh.bounds().minY() < mesh.bounds().maxY());
     }
-    assertEquals(List.of(64, 128, 64, 128), meshes.stream().map(m -> m.bounds().ox()).toList());
-    assertEquals(List.of(-64, -64, 0, 0), meshes.stream().map(m -> m.bounds().oz()).toList());
+    assertEquals(
+        List.of(64, 128, 64, 128, 128), meshes.stream().map(m -> m.bounds().ox()).toList());
+    assertEquals(List.of(-64, -64, 0, 0, -128), meshes.stream().map(m -> m.bounds().oz()).toList());
     assertFalse(scene.textured(), "no archive was given");
+  }
+
+  @Test
+  void theTowerTileRisesMoreThanSixteenBlocksAboveTheMeadowTheRealTerrainStopsAt()
+      throws Exception {
+    var scene =
+        new RecordedScene(
+            new SceneClient(serve()), serve().siteRoot(), DemoScene.requests(), Optional.empty());
+    scene.loaded().get(WAIT_SECONDS, TimeUnit.SECONDS);
+
+    var terrain = scene.meshes().subList(0, 4);
+    for (var mesh : terrain) assertTrue(mesh.bounds().maxY() <= 64, "the real tiles stop at 63");
+    var tower = scene.meshes().get(4).bounds();
+    assertTrue(tower.maxY() - 63 > 16, "the tower stands over 16 blocks tall: " + tower);
+    // The tower's footprint lies inside the one tile the tower request lists.
+    var tile = DemoScene.TOWER_TILE;
+    assertTrue(DemoScene.TOWER.min().x() >= tile.min().x());
+    assertTrue(DemoScene.TOWER.max().x() <= tile.max().x());
+    assertTrue(DemoScene.TOWER.min().z() >= tile.min().z());
+    assertTrue(DemoScene.TOWER.max().z() <= tile.max().z());
   }
 
   @Test
@@ -118,7 +145,8 @@ class DemoSceneTest {
     var water = Set.of("minecraft:block/water_still", "minecraft:block/water_flow");
     int translucent = 0;
     int fallback = 0;
-    for (var request : DemoScene.requests()) {
+    // The tower's meadow has no water, so only the captured terrain is read here.
+    for (var request : DemoScene.requests().subList(0, 2)) {
       for (var ref : client.tiles(request).get(WAIT_SECONDS, TimeUnit.SECONDS).tiles()) {
         var tile = SceneTile.read(serve.siteRoot(), ref.path());
         var quads = tile.quads();
@@ -156,7 +184,7 @@ class DemoSceneTest {
     scene.loaded().get(WAIT_SECONDS, TimeUnit.SECONDS);
 
     assertEquals(
-        List.of(4_959, 6_635, 3_233, 3_197),
+        List.of(4_959, 6_635, 3_233, 3_197, 0),
         scene.meshes().stream().map(TileMesh::translucentQuads).toList());
   }
 
@@ -195,7 +223,7 @@ class DemoSceneTest {
     scene.loaded().get(WAIT_SECONDS, TimeUnit.SECONDS);
 
     assertFalse(scene.textured());
-    assertEquals(4, scene.meshes().size());
+    assertEquals(5, scene.meshes().size());
   }
 
   @Test
@@ -210,7 +238,7 @@ class DemoSceneTest {
     scene.loaded().get(WAIT_SECONDS, TimeUnit.SECONDS);
 
     assertTrue(scene.textured());
-    assertEquals(4, scene.meshes().size());
+    assertEquals(5, scene.meshes().size());
   }
 
   @Test

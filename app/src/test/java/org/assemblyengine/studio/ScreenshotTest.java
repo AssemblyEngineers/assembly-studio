@@ -51,6 +51,7 @@ import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.cli.StreamingRunner;
 import org.assemblyengine.studio.demo.DemoChanges;
+import org.assemblyengine.studio.demo.DemoScene;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.forms.EarthworkFixture;
@@ -989,6 +990,30 @@ class ScreenshotTest {
           // has no drawn blocks to take.
           pane.moveTo(
               Camera.framing(new double[] {104, 58, -46}, new double[] {140, 72, -22}, 0.9, 0.6));
+        });
+  }
+
+  /// The tower in the demo world cut from above at its fourth floor, so the floors below show their
+  /// rooms, the one block corridor and the shaft, and the cut leaves shell caps on the walls.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void sceneCutTower(Theme theme) throws Exception {
+    shoot(
+        "scene-cut-tower",
+        theme,
+        screens -> screens.workspaceView(DEMO_SITE),
+        1,
+        screen -> {
+          var pane = (View3dPane) named(screen, "view3d");
+          pane.cutRegion(CutRegion.above(81));
+          assertEquals(CutRegion.above(81), pane.cutRegion());
+          var tower = DemoScene.TOWER;
+          pane.moveTo(
+              Camera.framing(
+                  new double[] {tower.min().x(), 63, tower.min().z()},
+                  new double[] {tower.max().x(), 82, tower.max().z()},
+                  0.6,
+                  0.8));
         });
   }
 
