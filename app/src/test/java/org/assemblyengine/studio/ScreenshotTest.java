@@ -1005,13 +1005,25 @@ class ScreenshotTest {
         1,
         screen -> {
           var pane = (View3dPane) named(screen, "view3d");
-          pane.cutRegion(CutRegion.above(81));
-          assertEquals(CutRegion.above(81), pane.cutRegion());
+          // The second floor's planks are at y 69, so a cut above y 68 leaves the ground floor
+          // open from above: its rooms and the corridor at x 148 between two walls.
+          pane.cutRegion(CutRegion.above(68));
+          assertEquals(CutRegion.above(68), pane.cutRegion());
+          // The pane draws the scene DemoScene.open makes, so a missing tower tile fails here
+          // before the capture is taken.
+          try (var scene = DemoScene.open(DEMO_SITE)) {
+            scene.loaded().get(60, TimeUnit.SECONDS);
+            var top =
+                scene.meshes().stream().mapToInt(mesh -> mesh.bounds().maxY()).max().orElseThrow();
+            assertTrue(top > 99, "the tower tile is in the demo scene: " + top);
+          } catch (Exception e) {
+            throw new AssertionError("the demo scene did not load its tiles", e);
+          }
           var tower = DemoScene.TOWER;
           pane.moveTo(
               Camera.framing(
                   new double[] {tower.min().x(), 63, tower.min().z()},
-                  new double[] {tower.max().x(), 82, tower.max().z()},
+                  new double[] {tower.max().x(), 69, tower.max().z()},
                   0.6,
                   0.8));
         });

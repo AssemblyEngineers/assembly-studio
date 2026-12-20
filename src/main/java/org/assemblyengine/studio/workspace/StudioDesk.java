@@ -376,7 +376,9 @@ public final class StudioDesk extends StudioPanel
       notices.add(provenance);
     } else if (owner.demo()) {
       var coverage =
-          copy("Recorded terrain starts at Z -32. The demo has no world blocks farther north.");
+          copy(
+              "Captured terrain starts at Z -64. North of it, one synthetic tile holds a tower"
+                  + " and a hill.");
       coverage.setBorder(Ui.pad(px("space-4"), px("space-8"), px("space-4"), px("space-8")));
       notices.add(coverage);
     }
