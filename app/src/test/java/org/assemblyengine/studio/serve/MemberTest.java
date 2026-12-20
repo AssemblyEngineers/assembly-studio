@@ -18,6 +18,25 @@ final class MemberTest {
             new Member("level", MemberType.INTEGER, true, List.of(), List.of(), Optional.empty())));
   }
 
+  // Plant: MemberType.valueOf throws on a type a newer engine adds and fails the whole reply.
+  @Test
+  void aTypeThisStudioDoesNotKnowDecodesAsUnsupportedAndKeepsItsValue() {
+    var json =
+        org.assemblyengine.studio.json.Json.parse(
+            "{\"name\":\"tint\",\"type\":\"GRADIENT\",\"presence\":\"optional\",\"words\":null,"
+                + "\"fields\":null,\"value\":{\"from\":\"red\"},"
+                + "\"range\":{\"start\":{\"line\":1,\"character\":2},"
+                + "\"end\":{\"line\":1,\"character\":9}}}");
+    var member = Member.of(json);
+    org.junit.jupiter.api.Assertions.assertEquals(MemberType.UNSUPPORTED, member.type());
+    org.junit.jupiter.api.Assertions.assertEquals(
+        new MemberValue.UnsupportedValue(java.util.Map.of("from", "red")),
+        member.written().orElseThrow().value());
+    org.junit.jupiter.api.Assertions.assertEquals(MemberType.INTEGER, MemberType.of("INTEGER"));
+    org.junit.jupiter.api.Assertions.assertEquals(
+        MemberType.UNSUPPORTED, MemberType.of("UNSUPPORTED"));
+  }
+
   @Test
   void nameTypePresenceAndChoiceOrderDefineTheDeclaration() {
     var words = List.of("high", "low");

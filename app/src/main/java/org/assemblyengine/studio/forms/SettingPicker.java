@@ -304,6 +304,7 @@ final class SettingPicker extends StudioPanel {
       case RECORDS -> "A list of rows.";
       case INTEGERS -> "A list of whole numbers.";
       case PROPERTIES -> "Block state properties, such as facing=north.";
+      case UNSUPPORTED -> "A kind of setting this version of Studio cannot edit.";
       case SLOT -> "A slot name.";
       case RESOURCE_ID -> "A resource identifier.";
       case DATA_FILE -> "A data file.";

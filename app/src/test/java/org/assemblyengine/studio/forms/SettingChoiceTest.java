@@ -211,6 +211,54 @@ class SettingChoiceTest {
     });
   }
 
+  // Plant: an empty record as the starting value sends {} at once, which the engine refuses.
+  @Test
+  void addingPropertiesOpensAnEmptyFieldAndWritesNothing() throws Exception {
+    onEdt(() -> {
+      var member = unset("properties", MemberType.PROPERTIES, List.of());
+      var created =
+          element(member, presentation(Optional.empty(), Optional.empty(), Optional.empty()), null);
+      var row = row(created, member);
+      assertTrue(row.name().contains("Enter a value"), row.name());
+      row.choose();
+      assertEquals(List.of(), edits);
+      assertNotNull(find(created, "field-properties"));
+    });
+  }
+
+  // Plant: an unknown type listed as an ordinary text member lets a builder overwrite a value the
+  // Inspector cannot read.
+  @Test
+  void anUnsupportedMemberIsShownReadOnlyAndNotOfferedToAdd() throws Exception {
+    onEdt(() -> {
+      var written =
+          new Member.Written(
+              new MemberValue.UnsupportedValue("red"),
+              new org.assemblyengine.studio.serve.WorkspaceEdit.Range(
+                  new org.assemblyengine.studio.serve.WorkspaceEdit.Position(1, 2),
+                  new org.assemblyengine.studio.serve.WorkspaceEdit.Position(1, 7)));
+      var shown =
+          new Member(
+              "tint", MemberType.UNSUPPORTED, false, List.of(), List.of(), Optional.of(written));
+      var created =
+          new MemberForm(
+              List.of(shown, unset("hidden", MemberType.UNSUPPORTED, List.of())),
+              List.of(),
+              null,
+              submit(),
+              id -> form.get().runAction(id),
+              MemberPresentation::fallback,
+              null,
+              null);
+      form.set(created);
+      var control = find(created, "field-tint");
+      assertNotNull(control);
+      assertTrue(!(control instanceof JTextField), "the value is shown, not edited");
+      assertEquals(null, find(created, "field-hidden"));
+      assertEquals(List.of(), edits);
+    });
+  }
+
   @Test
   void addingWithAStartingValueWritesIt() throws Exception {
     onEdt(() -> {

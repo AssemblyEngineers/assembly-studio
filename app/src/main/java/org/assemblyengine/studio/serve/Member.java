@@ -46,14 +46,14 @@ public record Member(
   public record Written(MemberValue value, WorkspaceEdit.Range range) {}
 
   static Member of(Object json) {
-    var type = MemberType.valueOf(Wire.string(json, "type"));
+    var type = MemberType.of(Wire.string(json, "type"));
     var fields = new ArrayList<Field>();
     if (Json.object(json).get("fields") != null)
       for (Object item : Wire.array(json, "fields"))
         fields.add(
             new Field(
                 Wire.string(item, "name"),
-                MemberType.valueOf(Wire.string(item, "type")),
+                MemberType.of(Wire.string(item, "type")),
                 !Json.object(item).containsKey("presence"),
                 Wire.strings(item, "words")));
     Optional<Written> written = Optional.empty();

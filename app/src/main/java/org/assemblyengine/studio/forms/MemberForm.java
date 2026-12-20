@@ -567,12 +567,15 @@ public final class MemberForm extends StudioPanel {
   }
 
   private String setUnavailable(Member member) {
+    if (member.type() == MemberType.UNSUPPORTED)
+      return "This version of Studio cannot edit this kind of setting.";
     if (!canEditValues()) return readOnly == null ? "This setting cannot be edited now." : readOnly;
     return editAvailability.unavailable(member.name(), false);
   }
 
   private boolean canAddSetting(Member m) {
     return value(m) == null
+        && m.type() != MemberType.UNSUPPORTED
         && !values.isDraft(m)
         && values.applies(m)
         && editAvailability.unavailable(m.name(), false) == null;
@@ -2033,7 +2036,11 @@ public final class MemberForm extends StudioPanel {
         values.siteSettings() && FormValues.scalar(m.type())
             ? null
             : p(m).initial(m.type(), m.words());
-    return initial == null || initial instanceof MemberValue.TextValue text && text.text().isEmpty()
+    // An empty properties record is not a value the engine accepts, so it opens a draft too.
+    return initial == null
+            || initial instanceof MemberValue.TextValue text && text.text().isEmpty()
+            || initial instanceof MemberValue.PropertiesValue properties
+                && properties.entries().isEmpty()
         ? new SettingChoice.OpenDraft(m)
         : new SettingChoice.WriteStarting(m, initial);
   }

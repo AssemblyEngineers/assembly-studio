@@ -104,6 +104,14 @@ public sealed interface MemberValue {
     }
   }
 
+  /// The value of an [MemberType#UNSUPPORTED] member, kept as the engine sent it.
+  record UnsupportedValue(Object json) implements MemberValue {
+    @Override
+    public Object toJson() {
+      return json;
+    }
+  }
+
   /// `ELEMENTS`, the names of elements.
   record ElementsValue(List<String> names) implements MemberValue {
     public ElementsValue {
@@ -157,6 +165,7 @@ public sealed interface MemberValue {
       case INTEGERS ->
           new IntegersValue(Json.array(json).stream().map(MemberValue::integer).toList());
       case PROPERTIES -> properties(json);
+      case UNSUPPORTED -> new UnsupportedValue(json);
     };
   }
 

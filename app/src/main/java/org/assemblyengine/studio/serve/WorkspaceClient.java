@@ -217,7 +217,7 @@ public final class WorkspaceClient {
     }
 
     private static MemberFacts of(Map<String, Object> json, Map<String, MemberFacts> fields) {
-      var type = MemberType.valueOf(Wire.string(json, "type"));
+      var type = MemberType.of(Wire.string(json, "type"));
       var choices =
           json.containsKey("choices")
               ? Wire.array(json, "choices").stream().map(ChoiceFacts::of).toList()

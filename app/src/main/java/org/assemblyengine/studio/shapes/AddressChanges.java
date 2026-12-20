@@ -333,6 +333,7 @@ public final class AddressChanges {
           r.rows().size() + (r.rows().size() == 1 ? " row" : " rows");
       case MemberValue.IntegersValue i -> i.toJson().toString();
       case MemberValue.PropertiesValue p -> p.text();
+      case MemberValue.UnsupportedValue u -> String.valueOf(u.json());
     };
   }
 }
