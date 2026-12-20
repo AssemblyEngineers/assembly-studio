@@ -1144,6 +1144,9 @@ public final class SchematicView extends JComponent {
   }
 
   /// The topmost mark under a point, or null over an empty cell or the labels.
+  ///
+  /// A taken mark is only drawn, never picked: the element that took the cells holds them, so a
+  /// click selects it whatever order the runs are listed in.
   Mark markAt(int px, int py) {
     if (Viewport.isOverLabels(px, py)) {
       return null;
@@ -1153,6 +1156,7 @@ public final class SchematicView extends JComponent {
     double ox = viewport.originX(), oy = viewport.originY();
     var marks = visible();
     for (int i = marks.size() - 1; i >= 0; i--) {
+      if (marks.get(i).role() == Role.TAKEN) continue;
       if (viewport.project(marks.get(i).run(), c, ox, oy).contains(px, py)) {
         return marks.get(i);
       }

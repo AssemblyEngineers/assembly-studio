@@ -894,6 +894,62 @@ class SchematicViewTest {
     });
   }
 
+  /// Which element a click picks at each cell x of row 0, scanning the whole view.
+  private static Map<Integer, String> pickedByX(Map<String, List<Run>> cells, List<String> names) {
+    var floor = takenElement("floor");
+    var gate = takenElement("gate");
+    var view = new SchematicView();
+    view.setSize(600, 400);
+    view.setSite(
+        names.stream().map(n -> n.equals("floor") ? floor : gate).toList(), cells, List.of());
+    view.setLayerY(64);
+    var picked = new java.util.TreeMap<Integer, String>();
+    for (int y = 0; y < 400; y += 2) {
+      for (int x = 0; x < 600; x += 2) {
+        var p = pointAt(view, x, y);
+        if (p == null || p.mark() == null) continue;
+        assertTrue(p.mark().role() != Role.TAKEN, "a taken mark is never picked");
+        picked.put(p.x(), p.mark().element());
+      }
+    }
+    return picked;
+  }
+
+  private static org.assemblyengine.studio.lsp.LanguageServer.Element takenElement(String name) {
+    return new org.assemblyengine.studio.lsp.LanguageServer.Element(
+        name, "cells", "kernel", "site.ae", 0, 3, null, 0, 1);
+  }
+
+  @Test
+  void aClickOnATakenCellPicksTheElementThatTookItWhateverTheRunOrder() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var kept = new Run(64, 0, 0, 2, "write", "minecraft:stone");
+      var lost = new Run(64, 0, 2, 3, "write", "minecraft:stone", "gate");
+      var took = new Run(64, 0, 2, 3, "write", "minecraft:air");
+      // The taker listed first, the loser listed first, and a loser that lost its whole row.
+      var takerFirst = new LinkedHashMap<String, List<Run>>();
+      takerFirst.put("gate", List.of(took));
+      takerFirst.put("floor", List.of(kept, lost));
+      var loserFirst = new LinkedHashMap<String, List<Run>>();
+      loserFirst.put("floor", List.of(kept, lost));
+      loserFirst.put("gate", List.of(took));
+      var wholeRow = new LinkedHashMap<String, List<Run>>();
+      wholeRow.put("floor", List.of(new Run(64, 0, 2, 3, "write", "minecraft:stone", "gate")));
+      wholeRow.put("gate", List.of(took));
+
+      for (var cells : List.of(takerFirst, loserFirst)) {
+        var picked = pickedByX(cells, List.of("floor", "gate"));
+        assertEquals("floor", picked.get(0));
+        assertEquals("floor", picked.get(1));
+        assertEquals("gate", picked.get(2));
+        assertEquals("gate", picked.get(4));
+      }
+      var picked = pickedByX(wholeRow, List.of("floor", "gate"));
+      assertEquals(java.util.Set.of("gate"), new java.util.HashSet<>(picked.values()));
+    });
+  }
+
   @Test
   void aTakenRunGetsTheTakenRoleAndTheToggleHidesIt() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
