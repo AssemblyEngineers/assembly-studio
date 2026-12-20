@@ -17,6 +17,7 @@ import javax.swing.JPopupMenu;
 import javax.swing.text.BadLocationException;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
+import org.assemblyengine.studio.lsp.TakenText;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.fife.ui.autocomplete.AutoCompletion;
 import org.fife.ui.autocomplete.AutoCompletionEvent;
@@ -455,6 +456,42 @@ public final class AeEditor {
         gutter.addLineTrackingIcon(line, mark);
       } catch (BadLocationException e) {
         throw new IllegalStateException(e);
+      }
+    }
+    markTakenElements(elements);
+  }
+
+  /// Marks the first line of each element in this file that lost cells to a later element, with the
+  /// same sentence the inspector shows as its tooltip.
+  private void markTakenElements(List<LanguageServer.Element> elements) {
+    var gutter = scroll.getGutter();
+    var mark = new TakenMark(area.getLineHeight());
+    for (var element : elements) {
+      if (element.taken().isEmpty() || !element.path().equals(file.toString())) continue;
+      if (element.first() < 0 || element.first() >= area.getLineCount()) continue;
+      try {
+        gutter.addLineTrackingIcon(element.first(), mark, TakenText.sentence(element));
+      } catch (BadLocationException e) {
+        throw new IllegalStateException("element outside its file: " + element, e);
+      }
+    }
+  }
+
+  /// A dotted bar in the gutter, in the color Top and Side give cells an element lost.
+  record TakenMark(int height) implements Icon {
+    public int getIconHeight() {
+      return height;
+    }
+
+    public int getIconWidth() {
+      return StudioTheme.px("stroke-selection");
+    }
+
+    public void paintIcon(java.awt.Component component, java.awt.Graphics g, int x, int y) {
+      g.setColor(StudioTheme.color("cad-plan-taken"));
+      int dot = Math.max(1, getIconWidth());
+      for (int offset = 0; offset < height; offset += 2 * dot) {
+        g.fillRect(x, y + offset, getIconWidth(), Math.min(dot, height - offset));
       }
     }
   }
