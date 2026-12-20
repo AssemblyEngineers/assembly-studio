@@ -98,7 +98,7 @@ class CurrentDesignDeskTest {
         "the previous plan to be selected",
         () -> previous.equals(view.planPane().selectedPlanId()));
     SwingUtilities.invokeAndWait(() -> {
-      view.run("view.show-selection");
+      view.run("plan.show-in-preview");
       view.run("studio.plan-current");
       view.setSize(960, 640);
       layout(view);
