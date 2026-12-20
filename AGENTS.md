@@ -34,7 +34,8 @@ checked result. Use the normal app workflow when checking a change.
   `AE_TEST_RUNTIME` and `AE_EARTHWORKS_RUNTIME` to the runtime directory under
   `~/.config/assembly-studio/runtimes/` named in `tools/engine-runtime/runtime-revision`. Then
   run `./gradlew :test :app:shellScreenshots -PstudioDisplay --rerun-tasks`. Without those
-  variables the gated tests skip instead of failing.
+  variables the gated tests in root `:test` skip, but `:app:shellScreenshots` counts a skipped
+  test as a failure.
 - Look at the screenshots in `app/build/screenshots/` after a visual change, in all three
   themes.
 - Commit messages are plain and imperative. No tool attribution trailers.
