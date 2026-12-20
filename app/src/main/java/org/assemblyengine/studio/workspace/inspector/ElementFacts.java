@@ -16,6 +16,7 @@ import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.lsp.LanguageServer.ElementCells;
 import org.assemblyengine.studio.lsp.SolveStanding;
+import org.assemblyengine.studio.lsp.TakenText;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.schematic.SchematicView.Role;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -34,6 +35,7 @@ final class ElementFacts {
   private final SchematicView view;
   private final JLabel name = Ui.label("", "text-primary");
   private final JLabel what = Ui.small("", "text-secondary");
+  private final JLabel takenNote = Ui.small("", "text-secondary");
   private final JPanel settingAction = new StudioPanel(new BorderLayout());
   private final JComponent header;
   private Diagnostic firstFinding;
@@ -49,10 +51,18 @@ final class ElementFacts {
     name.setName("inspectorElementName");
     name.setFont(StudioTheme.font("code").deriveFont(Font.BOLD));
     what.setName("inspectorElementSource");
+    takenNote.setName("inspectorTakenCells");
+    takenNote.setVisible(false);
   }
 
   JComponent component() {
     return header;
+  }
+
+  /// The line under the header that says which later elements took this element's cells. It has no
+  /// text and is hidden while the element lost none.
+  JComponent takenNote() {
+    return takenNote;
   }
 
   /// The most severe finding on the element shown, or null.
@@ -94,6 +104,7 @@ final class ElementFacts {
 
   /// Reads the element's findings, extent and cell counts into the name's tooltip.
   void showPlacement(Element element) {
+    showTaken(element);
     boolean blocked = false;
     for (var diagnostic : lsp.diagnostics()) {
       if (SolveStanding.of(diagnostic).needed()) continue;
@@ -123,6 +134,13 @@ final class ElementFacts {
         .setAccessibleDescription(String.join(". ", tooltip.subList(1, tooltip.size())));
   }
 
+  private void showTaken(Element element) {
+    var sentence = TakenText.sentence(element);
+    takenNote.setText(Html.literal(sentence));
+    takenNote.getAccessibleContext().setAccessibleName(sentence);
+    takenNote.setVisible(!sentence.isEmpty());
+  }
+
   private String whatText(Element el) {
     var component =
         lsp.components().stream()
@@ -144,13 +162,18 @@ final class ElementFacts {
         + b.minZ() + ".." + b.maxZ();
   }
 
+  /// Cells a later element took are not this element's to write, clear or adopt.
+  private static long kept(LanguageServer.Run run) {
+    return run.takenBy() == null ? run.length() : 0;
+  }
+
   private String countsText(Element element, ElementCells cells) {
     long writes = 0, clears = 0, adopts = 0;
     for (var run : cells.runs()) {
       switch (run.role()) {
-        case "write" -> writes += run.length();
-        case "clear" -> clears += run.length();
-        case "adopt" -> adopts += run.length();
+        case "write" -> writes += kept(run);
+        case "clear" -> clears += kept(run);
+        case "adopt" -> adopts += kept(run);
         default -> {}
       }
     }

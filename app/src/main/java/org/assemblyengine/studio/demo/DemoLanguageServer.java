@@ -158,9 +158,20 @@ public final class DemoLanguageServer implements LanguageServer {
               num(end.get("line")),
               box(element.get("box")),
               num(start.getOrDefault("character", 0L)),
-              num(end.getOrDefault("character", (long) Integer.MAX_VALUE))));
+              num(end.getOrDefault("character", (long) Integer.MAX_VALUE)),
+              taken(element.get("taken"))));
     }
     return elements;
+  }
+
+  private static List<LanguageServer.Taken> taken(Object json) {
+    if (json == null) return List.of();
+    var rows = new ArrayList<LanguageServer.Taken>();
+    for (var row : Json.array(json)) {
+      var entry = Json.object(row);
+      rows.add(new LanguageServer.Taken((String) entry.get("by"), num(entry.get("cells"))));
+    }
+    return rows;
   }
 
   @Override
@@ -181,7 +192,8 @@ public final class DemoLanguageServer implements LanguageServer {
               num(run.get("x")),
               num(run.get("length")),
               (String) run.get("role"),
-              (String) run.get("block")));
+              (String) run.get("block"),
+              (String) run.get("takenBy")));
     }
     return Optional.of(
         new ElementCells(element, versions(cells.get("versions")), List.copyOf(runs)));

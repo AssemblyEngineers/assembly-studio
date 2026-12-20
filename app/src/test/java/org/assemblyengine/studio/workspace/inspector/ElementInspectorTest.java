@@ -348,6 +348,49 @@ public class ElementInspectorTest {
   }
 
   @Test
+  void anElementThatLostCellsShowsASentenceNamingWhoTookThem() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var lost =
+          new Element(
+              "floor",
+              "cells",
+              "kernel",
+              "site.ae",
+              0,
+              3,
+              null,
+              0,
+              1,
+              List.of(new LanguageServer.Taken("gate", 3)));
+      var kept = new Element("roof", "cells", "kernel", "site.ae", 4, 6, null);
+      var selection = new ElementSelection();
+      var server =
+          fakeLanguageServer(List.of(lost, kept), List::of, "site.ae", List.of(), Optional.empty());
+      var inspector =
+          readingInspector(
+              server,
+              selection,
+              (InspectorReplies)
+                  (method, params) ->
+                      new RecordedServe(Path.of(System.getProperty("studio.root"), "demo/serve"))
+                          .request(method, params));
+      var note =
+          assertInstanceOf(
+              JLabel.class, ExtensionUiFixture.named(inspector, "inspectorTakenCells"));
+      assertFalse(note.isVisible());
+
+      selection.select("floor");
+      assertTrue(note.isVisible());
+      assertEquals("Lost 3 cells to gate, a later element in this file.", note.getText());
+
+      selection.select("roof");
+      assertFalse(note.isVisible());
+      inspector.dispose();
+    });
+  }
+
+  @Test
   void extensionSelectionFollowsEngineSolveFactsWithoutASecondInspectorLine() throws Exception {
     var element = new Element("grade", "earthwork", "earthworks", "grade.ae", 0, 2, null);
     var channel = new SolveFactsReplies();

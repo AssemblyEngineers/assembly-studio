@@ -765,6 +765,8 @@ public final class ElementInspector extends ToolWindow {
     line.weightx = 1;
     elementFacts.add(facts.component(), line);
     line.insets = new Insets(StudioTheme.px("space-2"), 0, 0, 0);
+    elementFacts.add(facts.takenNote(), line);
+    line.insets = new Insets(StudioTheme.px("space-2"), 0, 0, 0);
     slots.mount(elementFacts, line);
     elementFacts.add(elementEdits.notice(), line);
     var fixed = new StudioPanel(new BorderLayout());
