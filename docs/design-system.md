@@ -75,6 +75,7 @@ title, text and commands share that left edge.
 | A group of Inspector settings | `InspectorGroup`, with `QuietFields` on its value fields |
 | Right-click menu of a row | `ContextMenus.build`, with `ContextMenus.installKeys` for Shift+F10 and the Context Menu key |
 | Where the preview came from | `ProvenanceNote` |
+| A local path the reader checks but does not edit | `PathText` with `DisplayPath.of`: one line from `~` under the home folder, elided in the middle when long, with the full path in the tooltip and on copy |
 | Vertical groups that hide parts | `Ui.stack`, which leaves no gap for a hidden child |
 | Empty or blocked pane | `EmptyState`: title, one sentence and the next action |
 
@@ -145,6 +146,11 @@ every chunk, and fades with distance from the point the camera orbits. Over capt
 deeper than 16 blocks (`GroundGrid.SHALLOW`) the grid sits at the top of the lowest world tile and
 is drawn behind the scene, so it fills the empty canvas around the terrain and never crosses
 ground or water.
+
+Behind a scene the canvas is not flat. `Backdrop` lifts it toward `cad-canvas-glow` a little below
+the middle of the view and lets it fall back to `surface-canvas` at the corners, dithered so the few
+levels between them show no rings. In high contrast the two tokens are equal and the canvas stays
+flat. A site with nothing to draw keeps the flat canvas.
 
 ## Inspector
 

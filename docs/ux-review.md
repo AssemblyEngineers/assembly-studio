@@ -309,8 +309,12 @@ What the confirmations showed, ranked. None is fixed yet.
    command palette opens over them. Size: small.
 5. In Findings, the detail can keep describing one finding while the editor and preview show
    another after Next finding. Size: medium.
-6. After hiding and showing the site pane, the editor and preview split is not restored. Size:
-   small.
+6. Fixed: after hiding and showing the site pane the editor is back at the width it had. It used
+   to return 45 px narrower at 1440 wide (494 to 449 px), because the editor was fitted to the
+   pair's width while the column was still gliding and was not fitted again when it landed. Still
+   open: the Apply and Roll back sheets print the servers file and engine paths in full, wrapped
+   over three lines. They are left exact because the sheet is where the command is checked, but a
+   `~` form with the full path one step away would read better. Size: small.
 7. "Drawing tools will load after the design check finishes." stays in the status bar after
    drawing has started. Size: small.
 8. Tooltips and menus that open over the thing they describe: field help in the Inspector, the
@@ -319,7 +323,7 @@ What the confirmations showed, ranked. None is fixed yet.
 The step by step notes for every walkthrough image are in
 `build/visual-review/walkthrough/notes.md` after a run.
 
-What the last full capture showed, by eye, in the three themes. Items 2 and 3 say what has
+What the last full capture showed, by eye, in the three themes. Items 2, 3 and 6 say what has
 been fixed since. The rest is open.
 
 1. The site tree's file and element menus have no title and open over the row they belong to, so
@@ -328,12 +332,18 @@ been fixed since. The rest is open.
    temporary preferences, so Reduce motion is enabled there. Still open: on the dark theme the
    card's shadow is hard to see against the dark canvas. Size: small.
 3. Fixed: the neotrains sample draws the ground grid on the empty canvas around its terrain.
-   Still open: its tower is cut by the right edge at the recorded camera. Size: medium, since it
-   needs the sample's box to reach the 3D view.
+   Its home camera now aims between the design and the tower and stands far enough back to show
+   the tower and the meadow it stands on whole. Still open: the scene is smaller for it, and in
+   a pane narrower than about three quarters of its height the meadow's east edge can still be
+   cut, because the fit that backs the camera away measures the design only. Size: medium.
 4. With the tool palette open and a framed element, the road finding's bar runs under the palette.
    Size: small.
 5. In Side, the size label sits over the element's handles. Size: small.
-6. The Trust sheet and the Run pane print the site's absolute path in full. A long path wraps to
-   three lines in the sheet. Size: small.
+6. Fixed: the Trust sheet shows the site's path on one line, from `~` when it is under the home
+   folder and elided in the middle when it is long, with the full path in the tooltip. The Run
+   pane shortens the executable and working directory the same way and still copies the exact
+   command. Still open: selecting text in the Run pane's command copies the shortened form. The
+   capture's sample run still shows a full path, because the capture's home folder is a scratch
+   folder that the sample site is not under. Size: small.
 7. The canvas menu opens over the camera hint. Size: small.
 
