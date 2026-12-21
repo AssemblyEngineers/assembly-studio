@@ -1,0 +1,277 @@
+package org.assemblyengine.studio.capture;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.EventQueue;
+import java.awt.Point;
+import java.awt.Rectangle;
+import java.awt.RenderingHints;
+import java.awt.Window;
+import java.awt.event.InputEvent;
+import java.awt.event.MouseEvent;
+import java.awt.event.WindowEvent;
+import java.awt.image.BufferedImage;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
+import java.util.function.Consumer;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JTree;
+import javax.swing.RootPaneContainer;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.view3d.PreviewReadiness;
+import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.workspace.WorkspaceParts;
+import org.assemblyengine.studio.workspace.WorkspaceView;
+
+/// One open window that a scenario arranges and the run then captures.
+///
+/// Scenario code runs off the event thread. Every method here moves its own work onto that thread,
+/// and each wait names what it waits for, so a scenario that never gets ready fails with a reason.
+final class CaptureStage {
+  private static final long WAIT_MILLIS = 20_000;
+  private static final long POLL_MILLIS = 15;
+  // Commands queue follow-up work that queues more. The chains in the workspace are shorter than
+  // this, and a longer one only delays a condition that is polled anyway.
+  private static final int QUEUE_TURNS = 6;
+
+  private final JFrame frame;
+  private final Dimension size;
+
+  CaptureStage(JFrame frame, Dimension size) {
+    this.frame = frame;
+    this.size = size;
+  }
+
+  JFrame frame() {
+    return frame;
+  }
+
+  WorkspaceView workspace() {
+    if (frame.getContentPane() instanceof WorkspaceView view) return view;
+    throw new IllegalStateException("This scenario has no workspace.");
+  }
+
+  /// Runs a command as its menu item would, then lets the work it queued finish.
+  void run(String action) throws Exception {
+    edt(() -> {
+      var refusal = workspace().unavailableReason(action);
+      if (refusal != null) throw new IllegalStateException(action + ": " + refusal);
+      workspace().run(action);
+    });
+  }
+
+  /// As [#run], for a command that opens a modal dialog and so does not return until it closes.
+  void open(String action) throws Exception {
+    int before = ownedWindows();
+    EventQueue.invokeLater(() -> workspace().run(action));
+    await("a window from " + action, () -> ownedWindows() > before);
+    settle();
+  }
+
+  /// Waits for the dialog a scenario opens with, then closes it as its close button would, to show
+  /// the window behind it.
+  void dismissDialog() throws Exception {
+    await("a dialog", () -> ownedWindows() > 0);
+    ask(() -> {
+      for (var window : frame.getOwnedWindows())
+        if (window.isShowing())
+          window.dispatchEvent(new WindowEvent(window, WindowEvent.WINDOW_CLOSING));
+      return null;
+    });
+    await("the dialog to close", () -> ownedWindows() == 0);
+    settle();
+  }
+
+  /// Whether a visible label below `root` says `text`.
+  static boolean says(Container root, String text) {
+    for (var child : root.getComponents()) {
+      if (!child.isVisible()) continue;
+      if (child instanceof JLabel label && text.equals(label.getText())) return true;
+      if (child instanceof Container nested && says(nested, text)) return true;
+    }
+    return false;
+  }
+
+  private int ownedWindows() {
+    int showing = 0;
+    for (var window : frame.getOwnedWindows()) if (window.isShowing()) showing++;
+    return showing;
+  }
+
+  void edt(Runnable work) throws Exception {
+    ask(() -> {
+      work.run();
+      return null;
+    });
+    settle();
+  }
+
+  static <T> T ask(Callable<T> question) throws Exception {
+    var task = new FutureTask<>(question);
+    if (EventQueue.isDispatchThread()) task.run();
+    else EventQueue.invokeLater(task);
+    return task.get();
+  }
+
+  static void settle() throws Exception {
+    for (int turn = 0; turn < QUEUE_TURNS; turn++) SwingUtilities.invokeAndWait(() -> {});
+  }
+
+  void await(String what, Callable<Boolean> ready) throws Exception {
+    long deadline = System.nanoTime() + WAIT_MILLIS * 1_000_000;
+    while (!ask(ready)) {
+      if (System.nanoTime() > deadline)
+        throw new IllegalStateException("Timed out waiting for " + what + ".");
+      Thread.sleep(POLL_MILLIS);
+    }
+  }
+
+  /// The visible component of this name below the window, or null.
+  <T extends Component> T named(Class<T> type, String name) {
+    return named(frame, type, name);
+  }
+
+  private static <T extends Component> T named(Container root, Class<T> type, String name) {
+    for (var child : root.getComponents()) {
+      if (!child.isVisible()) continue;
+      if (type.isInstance(child) && name.equals(child.getName())) return type.cast(child);
+      var match = child instanceof Container nested ? named(nested, type, name) : null;
+      if (match != null) return match;
+    }
+    return null;
+  }
+
+  /// The tree of the open site.
+  JTree siteTree() throws Exception {
+    return ask(() -> {
+      var tree = find(frame);
+      if (tree == null) throw new IllegalStateException("The site tree is not showing.");
+      return tree;
+    });
+  }
+
+  private static JTree find(Container root) {
+    for (var child : root.getComponents()) {
+      if (!child.isVisible()) continue;
+      if (child instanceof JTree tree) return tree;
+      var match = child instanceof Container nested ? find(nested) : null;
+      if (match != null) return match;
+    }
+    return null;
+  }
+
+  /// Presses the menu button at a point of a component, as a secondary click does.
+  void secondaryClick(Component target, Point at) throws Exception {
+    edt(() -> {
+      for (int id : new int[] {MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED})
+        mouse(target, id, at, InputEvent.BUTTON3_DOWN_MASK, MouseEvent.BUTTON3);
+    });
+  }
+
+  void hover(Component target, Point at) throws Exception {
+    edt(() -> {
+      mouse(target, MouseEvent.MOUSE_ENTERED, at, 0, MouseEvent.NOBUTTON);
+      mouse(target, MouseEvent.MOUSE_MOVED, at, 0, MouseEvent.NOBUTTON);
+    });
+  }
+
+  private static void mouse(Component target, int id, Point at, int modifiers, int button) {
+    boolean popup = button == MouseEvent.BUTTON3 && id == MouseEvent.MOUSE_PRESSED;
+    target.dispatchEvent(
+        new MouseEvent(
+            target, id, System.currentTimeMillis(), modifiers, at.x, at.y, 1, popup, button));
+  }
+
+  /// Captures the window with the popups and dialogs it owns. The scene is checked in the event
+  /// that paints it, so a camera or size change cannot slip in between the two.
+  BufferedImage capture(double scale) throws Exception {
+    settle();
+    await("the 3D view to draw this state", () -> preview() == null || ready(preview()));
+    settle();
+    await("the 3D view to stay drawn", () -> preview() == null || ready(preview()));
+    return ask(() -> {
+      var preview = preview();
+      if (preview != null && !ready(preview))
+        throw new IllegalStateException("The 3D view changed while it was being captured.");
+      var content = frame.getRootPane();
+      if (!content.getSize().equals(size))
+        throw new IllegalStateException(
+            "The window is " + content.getSize() + " where " + size + " was asked for.");
+      var image = paint(content, scale);
+      if (preview != null && PreviewReadiness.drawsScene(preview))
+        checkScene(image, preview, content, scale);
+      return image;
+    });
+  }
+
+  private static boolean ready(View3dPane preview) {
+    return PreviewReadiness.current(preview);
+  }
+
+  /// The 3D view when this capture shows it, or null.
+  private View3dPane preview() {
+    if (!(frame.getContentPane() instanceof WorkspaceView view)) return null;
+    var preview = WorkspaceParts.preview(view);
+    return preview != null && preview.isShowing() && !preview.comparisonShowing() ? preview : null;
+  }
+
+  private static void checkScene(
+      BufferedImage image, View3dPane preview, Component content, double scale) {
+    var area =
+        SwingUtilities.convertRectangle(
+            preview, new Rectangle(preview.getWidth(), preview.getHeight()), content);
+    var scaled =
+        new Rectangle(
+            (int) (area.x * scale),
+            (int) (area.y * scale),
+            (int) (area.width * scale),
+            (int) (area.height * scale));
+    var blank = PreviewReadiness.blank(image, scaled);
+    if (blank != null) throw new IllegalStateException(blank);
+  }
+
+  private BufferedImage paint(Component content, double scale) {
+    var image =
+        new BufferedImage(
+            (int) Math.round(size.width * scale),
+            (int) Math.round(size.height * scale),
+            BufferedImage.TYPE_INT_RGB);
+    var graphics = image.createGraphics();
+    try {
+      graphics.scale(scale, scale);
+      graphics.setRenderingHint(
+          RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+      graphics.setColor(StudioTheme.color("surface-base"));
+      graphics.fillRect(0, 0, size.width, size.height);
+      content.printAll(graphics);
+      var origin = content.getLocationOnScreen();
+      eachShowing(
+          frame,
+          window -> {
+            var layer = graphics.create();
+            var at = window.getLocationOnScreen();
+            layer.translate(at.x - origin.x, at.y - origin.y);
+            // A window prints an opaque background first, which would hide what is behind a
+            // translucent one. Its root pane paints only what the screen shows.
+            var painted = window instanceof RootPaneContainer root ? root.getRootPane() : window;
+            layer.translate(
+                painted == window ? 0 : painted.getX(), painted == window ? 0 : painted.getY());
+            painted.printAll(layer);
+            layer.dispose();
+          });
+    } finally {
+      graphics.dispose();
+    }
+    return image;
+  }
+
+  private static void eachShowing(Window owner, Consumer<Window> visit) {
+    for (var window : owner.getOwnedWindows()) {
+      if (window.isShowing()) visit.accept(window);
+      eachShowing(window, visit);
+    }
+  }
+}

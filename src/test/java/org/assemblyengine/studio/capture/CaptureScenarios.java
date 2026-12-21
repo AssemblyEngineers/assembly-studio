@@ -1,0 +1,352 @@
+package org.assemblyengine.studio.capture;
+
+import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.Point;
+import java.util.ArrayList;
+import java.util.List;
+import javax.swing.JLabel;
+import javax.swing.JTextArea;
+import org.assemblyengine.studio.capture.CaptureScenario.SiteKind;
+import org.assemblyengine.studio.capture.CaptureScenario.Steps;
+import org.assemblyengine.studio.workspace.WorkspaceParts;
+import org.assemblyengine.studio.workspace.editor.FileTabs;
+
+/// Every scenario the capture run knows. Add one here when a surface gains a state that a reader
+/// would want to see before and after a visual change.
+final class CaptureScenarios {
+  private static final Dimension SMALL = new Dimension(1280, 800);
+  private static final Dimension LAPTOP = new Dimension(1440, 900);
+  private static final Dimension LARGE_LAPTOP = new Dimension(1728, 1117);
+  private static final Dimension DESKTOP = new Dimension(1920, 1080);
+  private static final List<Dimension> EVERY_SIZE = List.of(SMALL, LAPTOP, LARGE_LAPTOP, DESKTOP);
+
+  private static final String DECK = "platform_deck";
+
+  private final List<CaptureScenario> scenarios = new ArrayList<>();
+
+  private CaptureScenarios() {
+    workspaces();
+    extensions();
+    tasks();
+    preview();
+    overlays();
+    otherSites();
+  }
+
+  static List<CaptureScenario> all() {
+    return List.copyOf(new CaptureScenarios().scenarios);
+  }
+
+  private void add(String name, String shows, List<Dimension> sizes, Steps steps) {
+    add(name, shows, SiteKind.RAILWAY, sizes, steps);
+  }
+
+  private void add(String name, String shows, SiteKind site, List<Dimension> sizes, Steps steps) {
+    scenarios.add(new CaptureScenario(name, shows, site, sizes, steps));
+  }
+
+  private void workspaces() {
+    add("workspace", "The window as a site first opens", EVERY_SIZE, stage -> {});
+    add(
+        "selected",
+        "One element selected in the source, the site tree and the 3D view",
+        EVERY_SIZE,
+        stage -> select(stage, DECK));
+    add(
+        "source",
+        "Source filling the work area",
+        List.of(LAPTOP),
+        stage -> {
+          select(stage, DECK);
+          stage.run("studio.source");
+        });
+    add(
+        "no-sidebar",
+        "The task sidebar closed, leaving source and preview",
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          select(stage, DECK);
+          stage.edt(() -> WorkspaceParts.close(stage.workspace(), "site"));
+        });
+  }
+
+  private void extensions() {
+    add(
+        "extension-tools",
+        "An extension's drawing tools beside the 3D view, with one in use",
+        List.of(SMALL, LAPTOP),
+        this::addTerrainTools);
+    add(
+        "extension-tools-short",
+        "The same tools when Findings leaves the 3D view short",
+        List.of(SMALL),
+        stage -> {
+          addTerrainTools(stage);
+          stage.run("view.findings");
+        });
+  }
+
+  /// The titles, icons and order that Earthworks declares, so the strip is as full as it gets.
+  private void addTerrainTools(CaptureStage stage) throws Exception {
+    select(stage, DECK);
+    var unsolved = "Solve the selected earthwork to draw a section through its surface.";
+    var tools =
+        List.of(
+            new WorkspaceParts.Tool("Area", "area", null),
+            new WorkspaceParts.Tool("Pad", "area", null),
+            new WorkspaceParts.Tool("Terrace", "terrace", null),
+            new WorkspaceParts.Tool("Landform", "landform", null),
+            new WorkspaceParts.Tool("Water body", "water", null),
+            new WorkspaceParts.Tool("Smoothing area", "smooth", null),
+            new WorkspaceParts.Tool("Keep area", "keep", null),
+            new WorkspaceParts.Tool("Section", "section", unsolved),
+            new WorkspaceParts.Tool("Solve", "solve", null));
+    stage.edt(() -> WorkspaceParts.extensionTools(stage.workspace(), "Earthworks", tools));
+  }
+
+  private void tasks() {
+    add(
+        "agent",
+        "A finished agent conversation",
+        List.of(SMALL, LAPTOP, DESKTOP),
+        stage -> stage.run("view.agent"));
+    add(
+        "agent-working",
+        "An agent partway through a step",
+        SiteKind.AGENT_WORKING,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          startAgentTurn(stage);
+          stage.await("the agent to name its step", () -> namesStep(stage));
+        });
+    add(
+        "agent-asking",
+        "An agent waiting for permission to run a command",
+        SiteKind.AGENT_ASKING,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          startAgentTurn(stage);
+          stage.await("the permission card", () -> available(stage, "agent.allow"));
+        });
+    add(
+        "notes",
+        "Notes placed in the world",
+        List.of(LAPTOP),
+        stage -> stage.run("view.annotations"));
+    add(
+        "review",
+        "Review with no proposal waiting",
+        List.of(LAPTOP, DESKTOP),
+        stage -> stage.run("view.review"));
+    add(
+        "plans",
+        "The current design's plan status",
+        List.of(LAPTOP),
+        stage -> stage.run("studio.plan-current"));
+    add(
+        "plan-history",
+        "Saved plans and receipts",
+        List.of(LAPTOP),
+        stage -> stage.run("studio.plan-history"));
+    add("explore", "Tools and extensions", List.of(LAPTOP), stage -> stage.run("studio.explore"));
+    add(
+        "inspector",
+        "The selected element's fields",
+        List.of(SMALL, LAPTOP, DESKTOP),
+        stage -> {
+          select(stage, DECK);
+          stage.run("view.inspector");
+        });
+    add(
+        "findings",
+        "The findings drawer below the work",
+        List.of(SMALL, LAPTOP, DESKTOP),
+        stage -> stage.run("view.findings"));
+    add(
+        "run",
+        "Recorded command output",
+        List.of(LAPTOP, DESKTOP),
+        stage -> stage.run("view.runs"));
+  }
+
+  private void preview() {
+    add(
+        "view-top",
+        "The Top view at the platform's layer",
+        List.of(LAPTOP),
+        stage -> {
+          select(stage, DECK);
+          stage.run("scene.mode-plan");
+          stage.run("view.show-selection");
+        });
+    add(
+        "view-side",
+        "The Side view through the platform",
+        List.of(LAPTOP),
+        stage -> {
+          select(stage, DECK);
+          stage.run("scene.mode-elevation");
+        });
+    add(
+        "view-profile",
+        "Ground, road and tunnel heights",
+        List.of(LAPTOP),
+        stage -> stage.run("scene.mode-profile"));
+    add(
+        "view-render",
+        "Rendered images of a plan",
+        List.of(LAPTOP),
+        stage -> {
+          stage.run("scene.mode-render");
+          stage.await(
+              "the renders to load", () -> !CaptureStage.says(stage.frame(), "Loading renders"));
+        });
+    add(
+        "view-expanded",
+        "The 3D view filling the work area",
+        List.of(LAPTOP, DESKTOP),
+        stage -> {
+          select(stage, DECK);
+          stage.edt(() -> WorkspaceParts.maximize(stage.workspace(), "view3d"));
+        });
+    add(
+        "view-hover",
+        "The pointer over the platform",
+        List.of(LAPTOP),
+        stage -> {
+          var pane = WorkspaceParts.preview(stage.workspace());
+          stage.capture(1);
+          stage.hover(pane, new Point(pane.getWidth() / 2, pane.getHeight() / 2));
+        });
+  }
+
+  private void overlays() {
+    add("palette", "The command palette", List.of(LAPTOP), stage -> stage.open("app.palette"));
+    add("settings", "Settings", List.of(LAPTOP), stage -> stage.open("app.settings"));
+    add(
+        "site-menu",
+        "The context menu of a design file",
+        List.of(LAPTOP),
+        stage -> {
+          var tree = stage.siteTree();
+          stage.secondaryClick(tree, new Point(tree.getWidth() / 3, tree.getHeight() / 6));
+        });
+    add(
+        "element-menu",
+        "The context menu of an element",
+        List.of(LAPTOP),
+        stage -> {
+          var tree = stage.siteTree();
+          var at = new Point[1];
+          stage.edt(() -> {
+            for (int row = 0; row < tree.getRowCount(); row++) tree.expandRow(row);
+            // Elements are the deepest rows, under their design file.
+            int deepest = -1;
+            for (int row = 0; row < tree.getRowCount(); row++) {
+              int depth = tree.getPathForRow(row).getPathCount();
+              if (deepest < 0 || depth > tree.getPathForRow(deepest).getPathCount()) deepest = row;
+            }
+            var bounds = tree.getRowBounds(deepest);
+            at[0] = new Point(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+          });
+          stage.secondaryClick(tree, at[0]);
+        });
+    add(
+        "tab-menu",
+        "The context menu of an editor tab",
+        List.of(LAPTOP),
+        stage -> {
+          var tree = stage.siteTree();
+          stage.edt(() ->
+              tree.setSelectionPath(
+                  tree.getClosestPathForLocation(tree.getWidth() / 3, tree.getHeight() / 6)));
+          stage.run("file.open-design");
+          var tabs = new FileTabs[1];
+          stage.await(
+              "an open file's tab",
+              () -> {
+                tabs[0] = fileTabs(stage.frame().getContentPane());
+                return tabs[0] != null && tabs[0].getTabCount() > 0;
+              });
+          var at = new Point[1];
+          stage.edt(() -> {
+            var bounds = tabs[0].getBoundsAt(0);
+            at[0] = new Point(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+          });
+          stage.secondaryClick(tabs[0], at[0]);
+        });
+    add("layout-menu", "The layout menu", List.of(LAPTOP), stage -> stage.run("studio.layouts"));
+  }
+
+  private static FileTabs fileTabs(Container root) {
+    for (var child : root.getComponents()) {
+      if (child instanceof FileTabs tabs && tabs.isShowing()) return tabs;
+      var match = child instanceof Container nested ? fileTabs(nested) : null;
+      if (match != null) return match;
+    }
+    return null;
+  }
+
+  private void otherSites() {
+    add("pavilion", "The sample as Welcome opens it", SiteKind.PAVILION, EVERY_SIZE, stage -> {});
+    add(
+        "pavilion-selected",
+        "The sample's roof ridge selected",
+        SiteKind.PAVILION,
+        List.of(LAPTOP, DESKTOP),
+        stage -> select(stage, "ridge"));
+    add(
+        "empty-site",
+        "A new site with no design and no engine",
+        SiteKind.EMPTY,
+        List.of(SMALL, LAPTOP),
+        CaptureStage::dismissDialog);
+    add(
+        "deep-site",
+        "Long names and deep folders",
+        SiteKind.DEEP,
+        List.of(SMALL, LAPTOP),
+        CaptureStage::dismissDialog);
+    add(
+        "trust",
+        "The question a new site asks before its engine runs",
+        SiteKind.DEEP,
+        List.of(LAPTOP),
+        stage -> {});
+    add(
+        "welcome",
+        "The window shown with no site open",
+        SiteKind.WELCOME,
+        List.of(SMALL, LAPTOP),
+        stage -> {});
+  }
+
+  /// Connects the site's stand-in agent, asks it for a change and waits until its turn has begun.
+  private static void startAgentTurn(CaptureStage stage) throws Exception {
+    stage.dismissDialog();
+    stage.run("view.agent");
+    stage.await("the agent to be found", () -> available(stage, "agent.start"));
+    stage.run("agent.start");
+    stage.await("the agent to connect", () -> available(stage, "agent.new-conversation"));
+    stage.edt(() ->
+        stage
+            .named(JTextArea.class, "agentComposer")
+            .setText("Raise the roof one block. The headroom under the eaves looks tight."));
+    stage.run("agent.send");
+    stage.await("the agent's turn to begin", () -> available(stage, "agent.cancel"));
+  }
+
+  private static boolean namesStep(CaptureStage stage) {
+    var step = stage.named(JLabel.class, "agentTurnCommand");
+    return step != null && !step.getText().isBlank();
+  }
+
+  private static boolean available(CaptureStage stage, String action) {
+    return stage.workspace().unavailableReason(action) == null;
+  }
+
+  private static void select(CaptureStage stage, String element) throws Exception {
+    stage.edt(() -> stage.workspace().reveal(element));
+  }
+}

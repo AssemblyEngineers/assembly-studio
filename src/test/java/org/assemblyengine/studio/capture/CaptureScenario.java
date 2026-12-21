@@ -1,0 +1,38 @@
+package org.assemblyengine.studio.capture;
+
+import java.awt.Dimension;
+import java.util.List;
+
+/// One state of the app worth looking at.
+///
+/// @param name the image's name and what selects this scenario on the command line
+/// @param shows what a reader should see in the image
+/// @param site what the window opens
+/// @param sizes the content sizes it is captured at when the run names none
+/// @param steps what takes the opened window to this state
+record CaptureScenario(
+    String name, String shows, SiteKind site, List<Dimension> sizes, Steps steps) {
+  /// What a scenario's window opens on. Every kind is read from the checkout or written to the
+  /// run's own temporary folder, never from a builder's sites.
+  enum SiteKind {
+    /// The recorded railway site, which has findings, plans, a receipt, notes and an agent replay.
+    RAILWAY,
+    /// The recorded pavilion that Welcome offers as the sample.
+    PAVILION,
+    /// A local site with a site file, no design and no engine.
+    EMPTY,
+    /// A local site with long names and deep folders, and no engine.
+    DEEP,
+    /// A local copy of the pavilion whose agent stays at work.
+    AGENT_WORKING,
+    /// A local copy of the pavilion whose agent waits for permission to run a command.
+    AGENT_ASKING,
+    /// No site: the Welcome window.
+    WELCOME
+  }
+
+  @FunctionalInterface
+  interface Steps {
+    void arrange(CaptureStage stage) throws Exception;
+  }
+}

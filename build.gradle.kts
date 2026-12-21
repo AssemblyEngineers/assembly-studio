@@ -83,6 +83,39 @@ tasks.test {
     systemProperty("java.awt.headless", !providers.gradleProperty("studioDisplay").isPresent)
 }
 
+// Draws the shipped workspace in known states, for looking at before and after a visual change.
+// -Pscenario, -Psize and -Ptheme narrow the run and take comma-separated values; -Pscale draws at a
+// display scale. See docs/visual-review.md.
+val captureHome = layout.buildDirectory.dir("tmp/screenshots-home")
+fun captureTask(name: String, folder: String, about: String) = tasks.register<JavaExec>(name) {
+    group = "verification"
+    description = about
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "org.assemblyengine.studio.capture.WorkspaceCapture"
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    jvmArgs(
+        "--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED",
+        "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED",
+        "--enable-native-access=ALL-UNNAMED",
+        "-XX:MaxDirectMemorySize=1g",
+    )
+    systemProperty("java.awt.headless", "false")
+    systemProperty("apple.laf.useScreenMenuBar", "true")
+    systemProperty("user.home", captureHome.get().asFile.absolutePath)
+    systemProperty("studio.capture.root", projectDir.absolutePath)
+    systemProperty("studio.capture.output", layout.buildDirectory.dir(folder).get().asFile.absolutePath)
+    for ((option, property) in mapOf("scenario" to "scenarios", "size" to "sizes", "theme" to "themes",
+        "scale" to "scale", "listScenarios" to "list"))
+        providers.gradleProperty(option).orNull?.let { systemProperty("studio.capture.$property", it) }
+    // An engine on the caller's PATH would give the local sites a different state on each machine.
+    environment("PATH", "/usr/bin:/bin")
+    doFirst { captureHome.get().asFile.run { deleteRecursively(); mkdirs() } }
+    outputs.upToDateWhen { false }
+}
+captureTask("screenshots", "screenshots", "Writes PNGs of the workspace's scenarios to build/screenshots.")
+captureTask("baselineScreenshots", "screenshots-baseline",
+    "Writes the same PNGs to build/screenshots-baseline, to compare a later change against.")
+
 spotless {
     java {
         target("src/**/*.java", "fixtures/**/*.java")
