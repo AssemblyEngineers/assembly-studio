@@ -748,11 +748,14 @@ class SelectionRevealTest {
     var bar = MenuBars.build(view);
     for (var component : bar.getComponents()) {
       if (!(component instanceof JMenu menu) || !"View".equals(menu.getText())) continue;
-      for (var item : menu.getMenuComponents())
-        if (item instanceof JMenuItem command
-            && id.equals(command.getClientProperty("studio.actionId"))) return command;
+      for (var part : menu.getMenuComponents()) {
+        if (!(part instanceof JMenu preview) || !"Preview".equals(preview.getText())) continue;
+        for (var item : preview.getMenuComponents())
+          if (item instanceof JMenuItem command
+              && id.equals(command.getClientProperty("studio.actionId"))) return command;
+      }
     }
-    throw new AssertionError("Missing View command " + id);
+    throw new AssertionError("Missing View › Preview command " + id);
   }
 
   private static String label(Component root, String name) {

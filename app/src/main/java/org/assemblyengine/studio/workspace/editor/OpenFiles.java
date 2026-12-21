@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace.editor;
 
+import java.awt.Point;
 import java.awt.event.ContainerEvent;
 import java.awt.event.ContainerListener;
 import java.nio.file.Path;
@@ -10,6 +11,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.JTabbedPane;
@@ -45,6 +47,7 @@ final class OpenFiles {
   private final List<Tab> detached = new ArrayList<>();
   private boolean keepingSelection;
   private Consumer<Tab> closeRequested;
+  private BiConsumer<Tab, Point> menuRequested = (tab, at) -> {};
 
   /// @param closed says whether the editor has closed, after which no file moves
   /// @param changed is told after the order changes
@@ -78,6 +81,11 @@ final class OpenFiles {
   /// Sets who answers a request to close a file by its close mark or a middle click.
   void onCloseRequested(Consumer<Tab> handler) {
     closeRequested = handler;
+  }
+
+  /// Sets who shows the menu of a file's tab, at a point in the strip.
+  void onMenuRequested(BiConsumer<Tab, Point> handler) {
+    menuRequested = handler;
   }
 
   /// True while tab indexes change but the selected file does not, so no selection is published.
@@ -361,6 +369,11 @@ final class OpenFiles {
     @Override
     public void moveRequested(int from, int to) {
       move(from, to);
+    }
+
+    @Override
+    public void menuRequested(int index, Point at) {
+      if (index >= 0 && index < open.size()) menuRequested.accept(open.get(index), at);
     }
   }
 }

@@ -44,7 +44,7 @@ public record PaneLayout(
   }
 
   /// The editor's share of a fresh split `extent` wide in a window `width` wide, both in scaled
-  /// pixels: the preferred source width, or 46% of the pair when that is more, keeping the preview
+  /// pixels: the preferred source width, or 40% of the pair when that is more, keeping the preview
   /// its minimum. A saved user fraction replaces this.
   static double freshEditorShare(int extent, int width) {
     if (extent <= 0) return 1 - previewShare(false);
@@ -63,7 +63,7 @@ public record PaneLayout(
     int editor =
         Math.max(
             px("dock-editor-min-width"),
-            Math.min(Math.max(preferred, (int) Math.round(pair * .46)), pair - minPreview));
+            Math.min(Math.max(preferred, (int) Math.round(pair * .40)), pair - minPreview));
     double share = editor / (double) pair;
     return share > 0 && share < 1 ? share : 1 - previewShare(false);
   }
@@ -89,7 +89,7 @@ public record PaneLayout(
   }
 
   private static int deskPairExtent(int centerWidth) {
-    return centerWidth - px("pane-gap");
+    return centerWidth - px("pane-line");
   }
 
   static int stackWidth(int right, boolean selectedShape) {

@@ -653,7 +653,8 @@ class DockingHostTest {
 
   private static void assertSplitGaps(Component component) {
     if (component instanceof JSplitPane split) {
-      assertEquals(UIScale.scale(StudioTheme.px("pane-gap")), split.getDividerSize());
+      // The docking library owns these splits, so the divider is as wide as its grip.
+      assertEquals(UIScale.scale(StudioTheme.px("pane-grab")), split.getDividerSize());
       assertEquals(StudioTheme.color("surface-base"), split.getBackground());
       assertEquals(0, split.getInsets().top);
     }

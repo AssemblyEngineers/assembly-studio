@@ -15,8 +15,10 @@ class WorkspaceFitTest {
 
   @Test
   void drawerCapLeavesTheDividerAndWorkAreaAboveIt() {
-    assertEquals(131, WorkspaceFit.drawerCap(397));
-    assertEquals(132, WorkspaceFit.drawerCap(398));
-    assertEquals(306, WorkspaceFit.drawerCap(572));
+    // The drawer sits under the work in one region, so a hairline parts them.
+    int above = DockOverlay.px("pane-line") + DockOverlay.px("layout-preview-min-height");
+    assertEquals(131, WorkspaceFit.drawerCap(131 + above));
+    assertEquals(132, WorkspaceFit.drawerCap(132 + above));
+    assertEquals(306, WorkspaceFit.drawerCap(306 + above));
   }
 }

@@ -21,6 +21,7 @@ public final class Actions {
   static {
     addKeyedLocal("app.settings", "Settings…", "meta COMMA", "ctrl COMMA");
     addLocal("app.reopen-sites", "Reopen sites at startup");
+    addLocal(ReduceMotion.ID, "Reduce motion", "animation transitions accessibility");
     addLocal(
         "view.show-commands",
         "Show exact commands in confirmations",
@@ -47,6 +48,11 @@ public final class Actions {
     addLocal("file.refresh-site", "Refresh site files");
     addLocal("file.open-design", "Open file");
     addLocal("file.copy-relative-path", "Copy relative path");
+    // A context menu reaches these for its own row, after the click has selected it, and the
+    // palette reaches them for the row already selected.
+    addLocal("element.open-in-editor", "Open in editor", "go to source element");
+    addLocal("element.copy-name", "Copy element name");
+    addLocal("file.show-in-site-tree", "Show in site tree", "reveal locate tree");
     addLocal("file.cancel-refresh", "Cancel site file refresh");
     addLocal("site.snapshots", "Choose a world snapshot…");
     addLocal("site.snapshot-details", "World snapshot details");
@@ -59,6 +65,8 @@ public final class Actions {
     addLocal("file.keep-my-version", "Keep my version");
     addLocal("file.dismiss-move-notice", "Dismiss block move message");
     addKeyedLocal("file.close-tab", "Close tab", "meta W", "ctrl W");
+    addLocal("file.close-other-tabs", "Close other tabs");
+    addLocal("file.close-tabs-right", "Close tabs to the right");
     addKeyedLocal("file.next-tab", "Next tab", "ctrl TAB", "ctrl TAB");
     addKeyedLocal("file.previous-tab", "Previous tab", "ctrl shift TAB", "ctrl shift TAB");
     addKeyedLocal(
@@ -174,6 +182,8 @@ public final class Actions {
     addLocal("finding.close-fix-review", "Close fix review");
     addLocal("finding.close", "Close finding");
     addLocal("finding.open-element", "Open finding for selected element");
+    addLocal("finding.open-selected", "Open finding", "go to source");
+    addLocal("finding.copy", "Copy finding", "code message location");
     // Move through the changes of a text diff. The diff binds these keys itself while it has focus.
     addKeyedLocal("diff.next-change", "Next change", "F7", "F7");
     addKeyedLocal("diff.prev-change", "Previous change", "shift F7", "shift F7");
@@ -214,6 +224,8 @@ public final class Actions {
     // Stopping a command ends a process Studio started; it changes no world, so it may have a key.
     addKeyedLocal("run.cancel", "Stop selected run", "meta PERIOD", "alt PERIOD");
     addKeyedLocal("run.clear-finished", "Remove finished runs", "alt meta K", "ctrl alt K");
+    addLocal("run.open-result", "Open run result");
+    addLocal("run.copy-command", "Copy command", "ae command line");
     addKeyedLocal(
         "view.copy-position",
         "Copy position",
@@ -452,6 +464,7 @@ public final class Actions {
     addLocal("plan.compare", "Compare with another plan…", "compare plans");
     addLocal("plan.show-history", "Plan history", "earlier plans receipts history compare");
     addLocal("plan.show-in-preview", "Show plan in preview", "plan mode top view cells");
+    addLocal("plan.copy-id", "Copy plan id");
     addLocal("plan.retry-renders", "Retry saved renders");
     addLocal("plan.stop-render", "Stop render");
     addLocal("plan.retry-read", "Retry reading plan");

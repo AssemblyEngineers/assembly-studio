@@ -183,16 +183,24 @@ class RunCancelTargetsTest {
 
   private StopMenu stopMenu(boolean screenMenu) {
     var bar = MenuBars.build(view, () -> null, screenMenu);
-    var menu =
+    var view =
         Arrays.stream(bar.getSubElements())
             .map(JMenu.class::cast)
             .filter(candidate -> candidate.getText().equals("View"))
             .findFirst()
             .orElseThrow();
-    return new StopMenu(bar, menu);
+    var run =
+        Arrays.stream(view.getMenuComponents())
+            .filter(JMenu.class::isInstance)
+            .map(JMenu.class::cast)
+            .filter(candidate -> candidate.getText().equals("Run"))
+            .findFirst()
+            .orElseThrow();
+    return new StopMenu(bar, view, run);
   }
 
-  private record StopMenu(JMenuBar bar, JMenu menu) {
+  /// View › Run, where Stop run lives. A choice there is still refused with a pointer to View.
+  private record StopMenu(JMenuBar bar, JMenu view, JMenu menu) {
     JMenuItem item() {
       return Arrays.stream(menu.getMenuComponents())
           .filter(JMenuItem.class::isInstance)
@@ -203,7 +211,8 @@ class RunCancelTargetsTest {
     }
 
     JMenuItem open() {
-      MenuSelectionManager.defaultManager().setSelectedPath(new MenuElement[] {bar, menu});
+      MenuSelectionManager.defaultManager()
+          .setSelectedPath(new MenuElement[] {bar, view, view.getPopupMenu(), menu});
       var displayed = item();
       assertTrue(Buttons.acts(displayed));
       return displayed;
@@ -231,7 +240,8 @@ class RunCancelTargetsTest {
     void pressEnter(JRootPane root) {
       var selection = MenuSelectionManager.defaultManager();
       var popup = menu.getPopupMenu();
-      selection.setSelectedPath(new MenuElement[] {bar, menu, popup, item()});
+      selection.setSelectedPath(
+          new MenuElement[] {bar, view, view.getPopupMenu(), menu, popup, item()});
       var enter = KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0);
       var binding = root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).get(enter);
       assertNotNull(binding);

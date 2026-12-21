@@ -5,12 +5,17 @@ import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.GridLayout;
+import java.awt.HeadlessException;
 import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
+import java.awt.Toolkit;
+import java.awt.datatransfer.StringSelection;
 import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -32,6 +37,7 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.JViewport;
@@ -41,6 +47,10 @@ import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.ContextMenus;
+import org.assemblyengine.studio.actions.SiteActions;
+import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.cli.CheckEvents;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.PlanEvents;
@@ -69,6 +79,7 @@ import org.assemblyengine.studio.workspace.inspector.DesignMessage;
 import org.assemblyengine.studio.workspace.inspector.DesignMessagePanel;
 import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
 
 /** The source picker changes the list, never what counts as a current diagnostic. */
 public final class AllFindings {
@@ -148,6 +159,10 @@ public final class AllFindings {
       new JComboBox<>(new String[] {"Live and saved", "Live", "Saved"});
   // Narrows the rows by message, code, element, path or source. Next and Previous finding walk
   // what it leaves, so a builder fixing one kind of mistake is not sent to the others.
+  private static final String OPEN_SELECTED = "finding.open-selected";
+  private static final String COPY = "finding.copy";
+  private static final String SELECT_FIRST = "Select a finding first.";
+  private ActionContext actions;
   private final JTextField query = new ValueField("", 14);
   private final JButton reviewFixes = Buttons.secondary("Review fixes", Buttons.Height.COMPACT);
   private final JButton closeFixes = Buttons.quiet("Close fix review", Buttons.Height.COMPACT);
@@ -306,6 +321,124 @@ public final class AllFindings {
             });
   }
 
+  /// Lets the list's row menu check and run the window's commands.
+  public void attachActions(ActionContext window) {
+    actions = window;
+  }
+
+  /// Binds the commands the row menu and the palette run on the selected finding.
+  public void bind(CommandBindings commands) {
+    commands.bind(
+        OPEN_SELECTED,
+        () -> activate(list.getSelectedValue()),
+        () -> {
+          var row = list.getSelectedValue();
+          if (row == null) return SELECT_FIRST;
+          return row.route() == Route.NONE ? "This finding has no source or run to open." : null;
+        });
+    commands.bind(
+        COPY,
+        () -> copy(list.getSelectedValue()),
+        () -> list.getSelectedValue() == null ? SELECT_FIRST : null);
+  }
+
+  /// The menu of `row`, or null when the list has no window to run commands in.
+  JPopupMenu menuFor(Row row) {
+    if (actions == null || row == null) return null;
+    var finding = row.finding();
+    boolean fixable = row.live() && !site.isDemo() && !finding.diagnostic().fixTitle().isBlank();
+    var groups =
+        List.of(
+            List.of(OPEN_SELECTED, "scene.show-finding"),
+            fixable ? List.of(FindingFixPresenter.REVIEW) : List.<String>of(),
+            List.of(COPY),
+            List.of("help.findings"));
+    return ContextMenus.build(
+        "Actions for " + FindingCopy.headline(finding), new RowCommands(row), list, groups);
+  }
+
+  /// The menu of the selected row, as a right click or Shift+F10 opens it, or null when no row is
+  /// selected.
+  public JPopupMenu menuForSelected() {
+    return menuFor(list.getSelectedValue());
+  }
+
+  private void showMenu(int index, int x, int y) {
+    if (index < 0) return;
+    list.requestFocusInWindow();
+    // The menu's commands act on the selected finding, as they do from the palette.
+    if (list.getSelectedIndex() != index) list.setSelectedIndex(index);
+    var menu = menuForSelected();
+    if (menu != null) menu.show(list, x, y);
+  }
+
+  private void copy(Row row) {
+    if (row == null) return;
+    var finding = row.finding();
+    var text =
+        finding.code()
+            + ": "
+            + FindingCopy.plain(FindingCopy.title(finding))
+            + " ("
+            + place(row)
+            + ")";
+    try {
+      Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
+      if (actions != null) actions.status("Finding copied.");
+    } catch (HeadlessException | IllegalStateException unavailable) {
+      if (actions != null) actions.status("The clipboard is unavailable.");
+    }
+  }
+
+  /// The window's commands, named for the row: Open finding says where it goes.
+  private final class RowCommands implements ActionContext {
+    private final Row row;
+
+    RowCommands(Row row) {
+      this.row = row;
+    }
+
+    @Override
+    public void run(String id) {
+      actions.run(id);
+    }
+
+    @Override
+    public String unavailableReason(String id) {
+      return actions.unavailableReason(id);
+    }
+
+    @Override
+    public String commandLine(String id) {
+      return actions.commandLine(id);
+    }
+
+    @Override
+    public void status(String text) {
+      actions.status(text);
+    }
+
+    @Override
+    public String actionName(StudioAction action) {
+      if (!action.id().equals(OPEN_SELECTED)) return actions.actionName(action);
+      return switch (row.route()) {
+        case RUN -> "Open run";
+        case SOURCE -> row.live() ? action.name() : "Go to source";
+        case NONE -> action.name();
+      };
+    }
+
+    @Override
+    public SiteActions siteActions() {
+      return actions.siteActions();
+    }
+
+    @Override
+    public boolean demo() {
+      return actions.demo();
+    }
+  }
+
   private void installRowActions() {
     list.addListSelectionListener(e -> {
       if (!updating && !e.getValueIsAdjusting()) {
@@ -315,6 +448,33 @@ public final class AllFindings {
         reviewChanged.run();
       }
     });
+    list.addMouseListener(
+        new MouseAdapter() {
+          @Override
+          public void mousePressed(MouseEvent event) {
+            menuAt(event);
+          }
+
+          @Override
+          public void mouseReleased(MouseEvent event) {
+            menuAt(event);
+          }
+
+          private void menuAt(MouseEvent event) {
+            if (!event.isPopupTrigger()) return;
+            int index = list.locationToIndex(event.getPoint());
+            var bounds = index < 0 ? null : list.getCellBounds(index, index);
+            if (bounds != null && bounds.contains(event.getPoint()))
+              showMenu(index, event.getX(), event.getY());
+          }
+        });
+    ContextMenus.installKeys(
+        list,
+        () -> {
+          int index = list.getSelectedIndex();
+          return index < 0 ? null : list.getCellBounds(index, index);
+        },
+        (x, y) -> showMenu(list.getSelectedIndex(), x, y));
     list.getInputMap().put(KeyStroke.getKeyStroke("ENTER"), "open-finding");
     list.getActionMap()
         .put(

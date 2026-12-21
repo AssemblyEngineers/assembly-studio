@@ -24,6 +24,6 @@ public final class WorkspaceFit {
   /// The most the drawer may take of a center column `height` high, leaving the main pair its
   /// preview floor. Below the drawer's own minimum the drawer opens over the center instead.
   public static int drawerCap(int height) {
-    return height - px("pane-gap") - px("layout-preview-min-height");
+    return height - px("pane-line") - px("layout-preview-min-height");
   }
 }

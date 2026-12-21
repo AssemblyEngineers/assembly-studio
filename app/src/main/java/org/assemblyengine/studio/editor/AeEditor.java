@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.editor;
 
+import com.formdev.flatlaf.FlatClientProperties;
 import java.awt.Font;
+import java.awt.Insets;
 import java.awt.Point;
 import java.nio.file.Path;
 import java.util.List;
@@ -518,13 +520,43 @@ public final class AeEditor {
     }
   }
 
+  /// Marks the lines of the element selected on the site. A negative `first` marks none.
+  public void selectedLines(int first, int last) {
+    area.selectedLines(first, last);
+  }
+
   private void styleGutter() {
     var gutter = scroll.getGutter();
+    // The marks column and the scrollbar tracks keep the panel color otherwise, which frames the
+    // text in two bands.
+    for (var part : gutter.getComponents()) part.setBackground(StudioTheme.color("surface-editor"));
+    for (var bar : List.of(scroll.getVerticalScrollBar(), scroll.getHorizontalScrollBar())) {
+      bar.setBackground(StudioTheme.color("surface-editor"));
+      bar.putClientProperty(FlatClientProperties.STYLE, slimScrollBar());
+    }
     gutter.setBackground(StudioTheme.color("surface-editor"));
-    gutter.setLineNumberColor(StudioTheme.color("text-muted"));
+    // Numbers stay quieter than the source, and the caret's number takes the source's own ink so
+    // the eye finds its row without a second highlight in the gutter.
+    gutter.setLineNumberColor(StudioTheme.color("editor-line-number"));
     gutter.setLineNumberFont(StudioTheme.font("code"));
     gutter.setBorderColor(StudioTheme.color("surface-editor"));
-    gutter.setCurrentLineNumberColor(StudioTheme.color("text-secondary"));
+    gutter.setCurrentLineNumberColor(StudioTheme.color("text-primary"));
+  }
+
+  /// A pill thumb on a track the color of the source, with no arrow buttons. The bar then reads as
+  /// floating over the text rather than as a frame beside it.
+  private static Map<String, Object> slimScrollBar() {
+    int inset = StudioTheme.px("space-2");
+    int width = StudioTheme.px("editor-scrollbar-width");
+    var surface = StudioTheme.color("surface-editor");
+    return Map.of(
+        "width", width,
+        "thumbInsets", new Insets(inset, inset, inset, inset),
+        "thumbArc", width,
+        "track", surface,
+        "hoverTrackColor", surface,
+        "pressedTrackColor", surface,
+        "showButtons", false);
   }
 
   private boolean isInThisFile(Diagnostic diagnostic) {
@@ -550,7 +582,7 @@ public final class AeEditor {
     area.setBackground(StudioTheme.color("surface-editor"));
     area.setForeground(StudioTheme.color("text-primary"));
     area.setCaretColor(StudioTheme.color("text-primary"));
-    area.setCurrentLineHighlightColor(StudioTheme.color("surface-panel"));
+    area.setCurrentLineHighlightColor(StudioTheme.color("editor-current-line"));
     area.setSelectionColor(StudioTheme.color("surface-selected-focus"));
     area.setMarginLineEnabled(false);
     area.setBorder(

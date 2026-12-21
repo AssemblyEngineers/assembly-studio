@@ -850,10 +850,35 @@ class SchematicViewTest {
       var deck = findRun(view, "platform_deck");
       assertNotNull(deck, "no point over platform_deck");
       var labels = labels(view.menuAt(deck[0], deck[1]));
-      assertTrue(labels.contains("Go to platform_deck"), labels.toString());
+      assertTrue(labels.contains("Select platform_deck"), labels.toString());
+      // Select tells the window as a click does, so a second item that only highlights is gone.
+      assertTrue(labels.stream().noneMatch(l -> l.startsWith("Go to")), labels.toString());
       assertTrue(labels.contains("Frame platform_deck"), labels.toString());
       assertTrue(labels.contains("Hide writes"), labels.toString());
       assertTrue(labels.stream().anyMatch(l -> l.startsWith("Side at Z ")), labels.toString());
+    });
+  }
+
+  @Test
+  void aRunsMenuGroupsSelectionGoingToItTheViewThenCopies() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view = view();
+      var deck = findRun(view, "platform_deck");
+      var groups = new ArrayList<List<String>>();
+      groups.add(new ArrayList<>());
+      for (var part : view.menuAt(deck[0], deck[1]).getComponents()) {
+        if (part instanceof JPopupMenu.Separator) groups.add(new ArrayList<>());
+        else if (part instanceof JMenuItem item) groups.getLast().add(item.getText());
+      }
+      assertEquals(List.of("Select platform_deck"), groups.get(0));
+      assertEquals("Frame platform_deck", groups.get(1).get(0));
+      assertTrue(groups.get(1).get(1).startsWith("Side at Z "), groups.toString());
+      assertEquals(List.of("Zoom in", "Zoom out", "Fit to site"), groups.get(2));
+      assertTrue(groups.get(3).getFirst().startsWith("Hide "), groups.toString());
+      var copies = groups.getLast();
+      assertEquals("Copy element name", copies.get(0));
+      assertTrue(copies.get(1).startsWith("Copy position ["), groups.toString());
+      assertEquals(5, groups.size(), groups.toString());
     });
   }
 
@@ -862,7 +887,7 @@ class SchematicViewTest {
     SwingUtilities.invokeAndWait(() -> {
       var view = view();
       var labels = labels(view.menuAt(60, 40));
-      assertTrue(labels.stream().noneMatch(l -> l.startsWith("Go to")), labels.toString());
+      assertTrue(labels.stream().noneMatch(l -> l.startsWith("Select")), labels.toString());
       assertTrue(labels.contains("Fit to site"), labels.toString());
       // The position is offered as a design file writes one, so it pastes as it is.
       assertTrue(

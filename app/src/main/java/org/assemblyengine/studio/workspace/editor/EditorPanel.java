@@ -123,6 +123,8 @@ public final class EditorPanel extends ToolWindow
   /// The open files in strip order, a read-only view of [#openFiles].
   private final List<Tab> openTabs;
 
+  private String selectedElement;
+
   private final CardLayout contentCards = new CardLayout();
   private final JPanel content = new StudioPanel(contentCards);
   private final JButton openDesign = Buttons.secondary("Go to file…", Buttons.Height.COMPACT);
@@ -400,6 +402,10 @@ public final class EditorPanel extends ToolWindow
   private void layOut() {
     openFiles.onCloseRequested(tab -> {
       if (!dirty(tab)) removeTab(tab);
+    });
+    openFiles.onMenuRequested((tab, at) -> {
+      var menu = actionContext == null ? null : tabMenu(openFiles.all().indexOf(tab));
+      if (menu != null && tabs.isShowing()) menu.show(tabs, at.x, at.y);
     });
     StudioTheme.bg(this, "surface-editor");
     tabs.addChangeListener(e -> selectionChanged());
@@ -734,6 +740,13 @@ public final class EditorPanel extends ToolWindow
     long editRevision = tab == null ? -1 : tab.buffer.editRevision();
     var query = editor.isDesignFile() ? language.menu(editor, offset, point) : null;
     boolean onElement = editor.isDesignFile() && caret.elementAt(editor, offset).isPresent();
+    var area = editor.area();
+    // Rename and the inspector act on the selected element, which follows the caret. A right click
+    // off any text selection moves the caret there, as a left click would, so they act on the
+    // element that was clicked.
+    if (onElement && area.getSelectionStart() == area.getSelectionEnd())
+      area.setCaretPosition(offset);
+    var fixable = fixableFindingAt(editor, SourceMenu.line(editor, offset));
     Supplier<String> stale =
         () -> {
           var now = current();
@@ -744,7 +757,28 @@ public final class EditorPanel extends ToolWindow
               ? "The editor has changed. Open the menu again."
               : null;
         };
-    return new SourceMenu(editor, offset, query, onElement, () -> actionContext, menuSource, stale);
+    return new SourceMenu(
+        editor,
+        offset,
+        query,
+        onElement,
+        () -> actionContext,
+        menuSource,
+        stale,
+        fixable == null ? null : () -> applyFindingFix(fixable));
+  }
+
+  /// The finding on `line` of `editor` that the engine offers a fix for, or null.
+  private LanguageServer.Diagnostic fixableFindingAt(AeEditor editor, int line) {
+    if (!editor.isDesignFile() || site.isDemo()) return null;
+    var file = editor.file().toString();
+    var text = editor.area().getText();
+    for (var diagnostic : lsp.diagnostics()) {
+      if (diagnostic.file().equals(file)
+          && !diagnostic.fixTitle().isBlank()
+          && diagnostic.displayRange(text).line() == line) return diagnostic;
+    }
+    return null;
   }
 
   private BiConsumer<AeEditor, LanguageServer.Completions> completionDisplay =
@@ -2367,6 +2401,16 @@ public final class EditorPanel extends ToolWindow
     return openFiles.moveReason(direction);
   }
 
+  /// The menu of the tab at `index` in strip order, or null when there is no such tab. Its commands
+  /// act on the selected tab, so it is meant for the selected one.
+  public JPopupMenu tabMenu(int index) {
+    if (index < 0 || index >= openTabs.size()) return null;
+    var file = openTabs.get(index).editor.file();
+    var root = site.root();
+    var relative = file.isAbsolute() && file.startsWith(root) ? root.relativize(file) : file;
+    return TabMenu.build(() -> actionContext, relative, tabs);
+  }
+
   /// Sets who answers a request to close a file by its close mark or a middle click. Until set, a
   /// file with no unsaved edits closes and any other stays open.
   public void onCloseRequested(Consumer<Tab> handler) {
@@ -2596,6 +2640,7 @@ public final class EditorPanel extends ToolWindow
 
   /// Refreshes diagnostics, banners and tab marks without replacing document text.
   public void refresh(boolean selectionMissing) {
+    markSelectedElement();
     for (var tab : openTabs) {
       tab.editor.refresh();
       refreshTab(tab);
@@ -2604,6 +2649,26 @@ public final class EditorPanel extends ToolWindow
     caretMoved(selectionMissing || selected != null && selected.area().isFocusOwner());
     revalidate();
     repaint();
+  }
+
+  /// Shows which lines declare the element selected on the site, in every open file. Null for none.
+  public void selectedElement(String name) {
+    selectedElement = name;
+    markSelectedElement();
+  }
+
+  private void markSelectedElement() {
+    for (var tab : openTabs) {
+      String file = tab.editor.file().toString().replace('\\', '/');
+      var declared =
+          lsp.shownElements().stream()
+              .filter(element -> element.name().equals(selectedElement))
+              .filter(element -> element.path().equals(file))
+              .findFirst();
+      tab.editor.selectedLines(
+          declared.map(LanguageServer.Element::first).orElse(-1),
+          declared.map(LanguageServer.Element::last).orElse(-1));
+    }
   }
 
   /// Gives the current file's text keyboard focus, as a window opening on the editor does. Asks for
@@ -2902,7 +2967,7 @@ public final class EditorPanel extends ToolWindow
     public final AeEditor editor;
     final SourceChangeMarks changes;
     public final EditorBuffer buffer;
-    public final JLabel crumb = Ui.small("", "text-secondary");
+    public final JLabel crumb = new Breadcrumb();
     final TabBanners bannerSlot = new TabBanners();
     final TabTitle title;
     private final ElementSourceView elementView;
@@ -2919,8 +2984,9 @@ public final class EditorPanel extends ToolWindow
       title = new TabTitle(editor.file());
 
       var crumbRow = new StudioPanel(new BorderLayout());
+      // No rule under the row: the breadcrumb is on the source's own surface and reads as the top
+      // of the file, the way a document's path sits above its text.
       StudioTheme.bg(crumbRow, "surface-editor");
-      crumbRow.setBorder(Ui.line(0, 0, StudioTheme.px("stroke-hairline"), 0));
       crumbRow.setPreferredSize(new Dimension(10, CRUMB_HEIGHT));
       crumbRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, CRUMB_HEIGHT));
       crumbRow.add(PaneContent.bar(crumb), BorderLayout.CENTER);

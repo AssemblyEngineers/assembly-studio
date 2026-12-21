@@ -25,7 +25,7 @@ import org.assemblyengine.studio.ui.ProblemDetails;
 ///
 /// Moving is one action per region rather than one action that asks for a region. A chooser would
 /// be a second keyboard surface to learn, while each region's key works from any focus and still
-/// shows in the palette and the View menu.
+/// shows in the palette and in View › Layout.
 ///
 /// Every handler reads the host when it runs, and the layer closes with the window, so an action
 /// never reaches a host after its window is gone.
@@ -41,7 +41,7 @@ public final class DockActions {
   public static final String SAVE_LAYOUT = "window.save-layout";
   public static final String RESTORE_LAYOUT = "window.restore-layout";
 
-  private static final String VIEW = "View";
+  private static final String LAYOUT = "Layout";
   private static final String GO = "Go";
   private static final String NO_PANE = "Focus a pane first.";
 
@@ -156,7 +156,7 @@ public final class DockActions {
               "Move pane to " + region.name().toLowerCase(Locale.ROOT),
               "ctrl alt shift " + arrow,
               "alt shift " + arrow,
-              VIEW,
+              LAYOUT,
               () -> arrange(id -> dock.movePane(id, region), () -> movable("moved")),
               () -> movable("moved")));
     }
@@ -172,7 +172,7 @@ public final class DockActions {
             "Open last closed pane",
             "ctrl alt T",
             "ctrl shift T",
-            VIEW,
+            LAYOUT,
             () -> {
               var closed = dock.closedPanes();
               if (!closed.isEmpty()) {
@@ -189,7 +189,7 @@ public final class DockActions {
             "Restore maximized pane",
             "ctrl alt shift M",
             "ctrl alt shift M",
-            VIEW,
+            LAYOUT,
             () -> {
               var maximized = dock.maximizedPane();
               if (maximized != null) {
@@ -208,7 +208,7 @@ public final class DockActions {
             name,
             "ctrl alt " + key,
             "ctrl shift " + key,
-            VIEW,
+            LAYOUT,
             () -> arrange(change, unavailable),
             unavailable));
   }
@@ -220,7 +220,7 @@ public final class DockActions {
             "Save layout",
             "ctrl alt shift S",
             "ctrl alt shift S",
-            VIEW,
+            LAYOUT,
             this::saveLayout,
             this::savable));
     layer.register(
@@ -229,7 +229,7 @@ public final class DockActions {
             "Restore saved layout",
             "ctrl alt shift L",
             "ctrl alt shift L",
-            VIEW,
+            LAYOUT,
             this::restoreLayout,
             this::restorableLayout));
   }

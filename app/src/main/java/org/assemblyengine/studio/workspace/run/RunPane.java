@@ -6,7 +6,12 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.HeadlessException;
 import java.awt.RenderingHints;
+import java.awt.Toolkit;
+import java.awt.datatransfer.StringSelection;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -25,6 +30,7 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JToggleButton;
@@ -35,7 +41,10 @@ import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.ContextMenus;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.actions.SiteActions;
+import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -55,6 +64,7 @@ import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.dock.DrawerFocus;
 import org.assemblyengine.studio.workspace.dock.FocusMemory;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
 
 /// Shows the selected command with its reviewed invocation, live events or retained result.
 ///
@@ -121,6 +131,8 @@ public final class RunPane extends ToolWindow {
   private boolean refreshing;
   private boolean closed;
   private ActionContext actions;
+  private static final String OPEN_RESULT = "run.open-result";
+  private static final String COPY_COMMAND = "run.copy-command";
   private final JButton next = Buttons.secondary("", Buttons.Height.COMPACT);
   private String nextAction;
   private Runnable unsubscribeActions = () -> {};
@@ -184,6 +196,7 @@ public final class RunPane extends ToolWindow {
     runList.setCellRenderer(new RunRow());
     runList.setFixedCellHeight(2 * ListRows.height());
     StudioTheme.bg(runList, "surface-panel");
+    installRowMenu();
     runList.addListSelectionListener(e -> {
       if (!e.getValueIsAdjusting() && !refreshing) log.select(runList.getSelectedValue());
     });
@@ -308,6 +321,151 @@ public final class RunPane extends ToolWindow {
     var id = nextAction;
     if (id != null && log.runs().isEmpty() && id.equals(availableEmptyAction()))
       MenuBars.dispatch(actions, id);
+  }
+
+  /// Binds the commands the run list's menu and the palette run on the selected run.
+  public void bind(CommandBindings commands) {
+    commands.bind(
+        OPEN_RESULT,
+        () -> {
+          var entry = resultEntry(log.selected());
+          if (entry != null) localResult.accept(entry);
+        },
+        () ->
+            resultEntry(log.selected()) == null ? "The selected run has no result to open." : null);
+    commands.bind(
+        COPY_COMMAND,
+        () -> copyCommand(log.selected()),
+        () -> commandOf(log.selected()) == null ? "Select a run with a command first." : null);
+  }
+
+  /// The local run behind `run` when it offers a result to open, or null.
+  private LocalCommandRuns.Entry resultEntry(RunLog.Run run) {
+    var entry = run == null ? null : run.localEntry();
+    return localResult != null && entry != null && entry.resultActionLabel() != null ? entry : null;
+  }
+
+  private static String commandOf(RunLog.Run run) {
+    return run == null || run.command() == null || run.command().isBlank() ? null : run.command();
+  }
+
+  private void copyCommand(RunLog.Run run) {
+    var command = commandOf(run);
+    if (command == null) return;
+    try {
+      Toolkit.getDefaultToolkit()
+          .getSystemClipboard()
+          .setContents(new StringSelection(command), null);
+      if (actions != null) actions.status("Command copied.");
+    } catch (HeadlessException | IllegalStateException unavailable) {
+      if (actions != null) actions.status("The clipboard is unavailable.");
+    }
+  }
+
+  /// The menu of `run`, or null when the pane has no window to run commands in.
+  JPopupMenu menuFor(RunLog.Run run) {
+    if (actions == null || run == null) return null;
+    var entry = resultEntry(run);
+    // Only a running command can be stopped, and only a recorded command can be copied.
+    var groups =
+        List.of(
+            entry == null ? List.<String>of() : List.of(OPEN_RESULT),
+            run.state() == RunLog.State.RUNNING ? List.of("run.cancel") : List.<String>of(),
+            commandOf(run) == null ? List.<String>of() : List.of(COPY_COMMAND),
+            List.of("run.clear-finished"));
+    return ContextMenus.build(
+        "Actions for " + run.title(), new RunCommands(entry), runList, groups);
+  }
+
+  /// The menu of the selected row, as a right click or Shift+F10 opens it, or null when no row is
+  /// selected.
+  public JPopupMenu menuForSelected() {
+    return menuFor(log.selected());
+  }
+
+  private void showMenu(int index, int x, int y) {
+    if (index < 0 || index >= runModel.size()) return;
+    runList.requestFocusInWindow();
+    // The commands act on the selected run, as they do from the palette.
+    if (runList.getSelectedIndex() != index) runList.setSelectedIndex(index);
+    var menu = menuForSelected();
+    if (menu != null) menu.show(runList, x, y);
+  }
+
+  private void installRowMenu() {
+    runList.addMouseListener(
+        new MouseAdapter() {
+          @Override
+          public void mousePressed(MouseEvent event) {
+            menuAt(event);
+          }
+
+          @Override
+          public void mouseReleased(MouseEvent event) {
+            menuAt(event);
+          }
+
+          private void menuAt(MouseEvent event) {
+            if (!event.isPopupTrigger()) return;
+            int index = runList.locationToIndex(event.getPoint());
+            var bounds = index < 0 ? null : runList.getCellBounds(index, index);
+            if (bounds != null && bounds.contains(event.getPoint()))
+              showMenu(index, event.getX(), event.getY());
+          }
+        });
+    ContextMenus.installKeys(
+        runList,
+        () -> {
+          int index = runList.getSelectedIndex();
+          return index < 0 ? null : runList.getCellBounds(index, index);
+        },
+        (x, y) -> showMenu(runList.getSelectedIndex(), x, y));
+  }
+
+  /// The window's commands, with Open run result named as the run's own result button is.
+  private final class RunCommands implements ActionContext {
+    private final LocalCommandRuns.Entry entry;
+
+    RunCommands(LocalCommandRuns.Entry entry) {
+      this.entry = entry;
+    }
+
+    @Override
+    public void run(String id) {
+      actions.run(id);
+    }
+
+    @Override
+    public String unavailableReason(String id) {
+      return actions.unavailableReason(id);
+    }
+
+    @Override
+    public String commandLine(String id) {
+      return actions.commandLine(id);
+    }
+
+    @Override
+    public void status(String text) {
+      actions.status(text);
+    }
+
+    @Override
+    public String actionName(StudioAction action) {
+      return action.id().equals(OPEN_RESULT) && entry != null
+          ? entry.resultActionLabel()
+          : actions.actionName(action);
+    }
+
+    @Override
+    public SiteActions siteActions() {
+      return actions.siteActions();
+    }
+
+    @Override
+    public boolean demo() {
+      return actions.demo();
+    }
   }
 
   public void onLocalResult(Consumer<LocalCommandRuns.Entry> action) {

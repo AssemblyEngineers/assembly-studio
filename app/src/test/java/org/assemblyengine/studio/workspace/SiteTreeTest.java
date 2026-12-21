@@ -21,13 +21,13 @@ import java.util.function.Consumer;
 import javax.accessibility.AccessibleContext;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
-import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JTree;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.TreePath;
+import org.assemblyengine.studio.actions.ContextMenus;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -199,6 +199,36 @@ class SiteTreeTest {
       assertEquals(filePath, tree.getSelectionPath());
       assertTrue(opened.isEmpty());
     });
+  }
+
+  @Test
+  void aDeepFolderSitsUnderTheNearestFolderWithFilesAndSaysOnlyTheRestOfItsPath(
+      @TempDir Path directory) throws Exception {
+    for (var file :
+        List.of("site.ae", "districts/north/quay.ae", "districts/north/phase/two/planting.ae")) {
+      var path = directory.resolve(file);
+      Files.createDirectories(path.getParent());
+      Files.writeString(path, "cells " + path.getFileName().toString().split("\\.")[0] + " {}\n");
+    }
+    var site = DemoSite.openLocal(directory);
+    try (var session = (LanguageServerSession) site.lsp()) {
+      assertFalse(session.connected());
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        var tree = tree(authoringTree(site, fileActions(ignored -> {}), ignored -> {}));
+        var outer = path(tree, "directory:" + Path.of("districts/north"));
+        var inner = path(tree, "directory:" + Path.of("districts/north/phase/two"));
+        assertEquals(outer, inner.getParentPath());
+        assertEquals(Path.of("districts/north").toString(), item(outer).text());
+        assertEquals(Path.of("phase/two").toString(), item(inner).text());
+        assertEquals(
+            Path.of("districts/north/phase/two").toString(),
+            item(inner).description(),
+            "a screen reader still hears the whole path");
+        Assertions.assertThrows(
+            AssertionError.class, () -> path(tree, "directory:districts"), "it holds no files");
+      });
+    }
   }
 
   @Test
@@ -385,12 +415,15 @@ class SiteTreeTest {
 
       var binding = tree.getInputMap().get(KeyStroke.getKeyStroke("shift F10"));
       assertTrue(tree.getActionMap().get(binding).isEnabled());
-      var open = (JMenuItem) menu.getComponent(1);
+      // The menu opens on its first command: the row's name is already on the row it points at.
+      assertEquals(
+          List.of("file.open-design", "-", "file.copy-relative-path", "-", "file.refresh-site"),
+          ContextMenus.ids(menu));
+      var open = (JMenuItem) menu.getComponent(0);
       var copy = (JMenuItem) menu.getComponent(2);
       var refresh = (JMenuItem) menu.getComponent(4);
       assertEquals("Open file", open.getText());
       assertEquals("Copy relative path", copy.getText());
-      assertTrue(menu.getComponent(3) instanceof JPopupMenu.Separator);
       assertEquals("Refresh site files", refresh.getText());
       open.doClick();
       copy.doClick();

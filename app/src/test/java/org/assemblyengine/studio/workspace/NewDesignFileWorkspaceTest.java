@@ -377,20 +377,25 @@ class NewDesignFileWorkspaceTest {
             if (part instanceof JPopupMenu.Separator) texts.add("-");
             if (!(part instanceof JMenuItem item)) continue;
             texts.add(item.getText());
-            if (ID.equals(item.getActionCommand())) create = item;
+            if (ID.equals(item.getClientProperty("studio.actionId"))) create = item;
           }
-          boolean file = key.startsWith("file:");
-          assertEquals(
-              file
-                  ? List.of(
-                      "Open file",
-                      "Copy relative path",
-                      "-",
-                      "New design file…",
-                      "Refresh site files")
-                  : List.of("New design file…", "Refresh site files"),
-              texts,
-              key);
+          // Creation and housekeeping come last on a file, and a folder's own path is copied after
+          // them, since a folder has no primary command of its own.
+          var expected =
+              switch (key.substring(0, key.indexOf(':') + 1)) {
+                case "file:" ->
+                    List.of(
+                        "Open file",
+                        "-",
+                        "Copy relative path",
+                        "-",
+                        "New design file…",
+                        "Refresh site files");
+                case "directory:" ->
+                    List.of("New design file…", "Refresh site files", "-", "Copy relative path");
+                default -> List.of("New design file…", "Refresh site files");
+              };
+          assertEquals(expected, texts, key);
           create.doClick();
         }
         // A row under data starts with no folder, since no design file can go there.
@@ -469,9 +474,12 @@ class NewDesignFileWorkspaceTest {
         assertTrue(asked.isEmpty());
         var jtree = find(view, JTree.class);
         var tree = (SiteTree) SwingUtilities.getAncestorOfClass(SiteTree.class, jtree);
+        // The demo's root has no command that applies to it, so it has no menu at all.
         var menu = tree.menuFor(SiteTreeTest.path(jtree, "root"));
-        for (Component part : menu.getComponents())
-          if (part instanceof JMenuItem item) assertFalse(ID.equals(item.getActionCommand()));
+        if (menu != null)
+          for (Component part : menu.getComponents())
+            if (part instanceof JMenuItem item)
+              assertFalse(ID.equals(item.getClientProperty("studio.actionId")));
       });
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);

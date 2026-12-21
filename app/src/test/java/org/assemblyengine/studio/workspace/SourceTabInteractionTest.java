@@ -219,7 +219,11 @@ class SourceTabInteractionTest {
     var mark = named(header, "unsavedDesignFile");
     var spinner = named(header, "savingDesignFile");
     var error = errorMark(tabs, 0);
+    // A right click opens the tab's menu, whose commands act on the selected tab, so it selects
+    // the clicked file first.
     click(tabs, center(name(tabs, 0), tabs), MouseEvent.BUTTON3);
+    assertEquals(SITE, panel.currentFile());
+    click(tabs, center(name(tabs, 1), tabs), MouseEvent.BUTTON1);
     assertEquals(GRADE, panel.currentFile());
     for (var part : List.of(name(tabs, 0), mark, error, spinner)) {
       var point = center(part, tabs);

@@ -71,7 +71,7 @@ class SiteTreeScreenshotTest {
             FlatClientProperties.COMPONENT_FOCUS_OWNER, (Predicate<JComponent>) ignored -> true);
         assertRowEdges(pane, paint(pane), tree, file, "surface-selected-focus");
         var menu = pane.menuFor(file);
-        ((JMenuItem) menu.getComponent(1)).getModel().setArmed(true);
+        ((JMenuItem) menu.getComponent(0)).getModel().setArmed(true);
         menu.setSize(menu.getPreferredSize());
         layout(menu);
         var row = tree.getPathBounds(file);

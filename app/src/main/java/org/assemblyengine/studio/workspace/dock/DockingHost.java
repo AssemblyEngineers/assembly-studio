@@ -441,7 +441,9 @@ public final class DockingHost extends StudioPanel implements DockHost {
     sizeNavigationSplit(panel);
     StudioTheme.bg(split, "surface-base");
     split.setBorder(NO_BORDER);
-    split.setDividerSize(UIScale.scale(StudioTheme.px("pane-gap")));
+    // ModernDocking owns this split, so the divider is as wide as its grip. Splitter draws a
+    // hairline.
+    split.setDividerSize(UIScale.scale(StudioTheme.px("pane-grab")));
     split.putClientProperty(FlatClientProperties.STYLE, "gripDotCount: 0");
     if (split.getUI() instanceof BasicSplitPaneUI ui && ui.getDivider() != null) {
       ui.getDivider().setBorder(NO_BORDER);

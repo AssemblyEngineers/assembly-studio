@@ -632,13 +632,21 @@ public final class CommandPaletteTest {
       for (var expected :
           Map.of(
                   "camera.reset",
-                  "View › 3D camera",
+                  "View › Preview › 3D camera",
                   "app.palette",
                   "Help",
                   "language.restart",
                   "Server",
                   "language.disconnect",
-                  "Server")
+                  "Server",
+                  "run.cancel",
+                  "View › Run",
+                  "checkpoint.save",
+                  "File",
+                  "solve.out-of-date",
+                  "Plan",
+                  "annotations.add-at",
+                  "Edit")
               .entrySet()) {
         picker.search().setText(expected.getKey());
         var list = picker.results();
@@ -692,14 +700,16 @@ public final class CommandPaletteTest {
       assertEquals(0, list.getSelectedIndex());
       invoke(search, "next");
       assertEquals(1, list.getSelectedIndex());
-      search.setText("file.close-tab");
+      // Close tab's id is now the start of Close tabs to the right, so the one-result query is
+      // another file command's.
+      search.setText("file.save-all");
       assertEquals(1, list.getModel().getSize());
       assertEquals(0, list.getSelectedIndex());
       invoke(search, "next");
       assertEquals(0, list.getSelectedIndex());
       invoke(search, "choose");
     });
-    assertEquals(List.of("file.close-tab"), context.ran);
+    assertEquals(List.of("file.save-all"), context.ran);
   }
 
   @Test
@@ -1007,7 +1017,7 @@ public final class CommandPaletteTest {
               .inMenu("View"));
       var view = MenuBars.build(context).getMenu(2);
       var theme = submenu(view, "Theme");
-      var show = submenu(view, "Show");
+      var show = submenu(submenu(view, "Preview"), "Show");
       var dark = assertInstanceOf(JRadioButtonMenuItem.class, findAction(theme, "view.theme-dark"));
       var light = findAction(theme, "view.theme-light");
       var world = assertInstanceOf(JCheckBoxMenuItem.class, findAction(show, "scene.toggle-world"));

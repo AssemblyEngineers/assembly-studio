@@ -1282,9 +1282,13 @@ class LiveCameraTest {
         for (int i = 0; i < bar.getMenuCount(); i++)
           if ("View".equals(bar.getMenu(i).getText())) viewMenu = bar.getMenu(i);
         assertNotNull(viewMenu);
-        for (var listener : viewMenu.getMenuListeners())
-          listener.menuSelected(new MenuEvent(viewMenu));
-        var item = find(viewMenu.getPopupMenu(), JMenuItem.class, "view.show-new-elements");
+        JMenu preview = null;
+        for (var part : viewMenu.getMenuComponents())
+          if (part instanceof JMenu child && "Preview".equals(child.getText())) preview = child;
+        assertNotNull(preview);
+        for (var listener : preview.getMenuListeners())
+          listener.menuSelected(new MenuEvent(preview));
+        var item = find(preview.getPopupMenu(), JMenuItem.class, "view.show-new-elements");
         assertNotNull(item);
         assertEquals(
             View3dPane.SHOW_NEW_ELEMENT,

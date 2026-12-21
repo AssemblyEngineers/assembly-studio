@@ -51,30 +51,34 @@ class PaneLayoutTest {
   void deskSplitsTheMeasuredCenterUsingTheFreshOrSavedShare() {
     var splits =
         List.of(
-            new DeskSplit(626, 960, Double.NaN, false, 300, 320),
-            new DeskSplit(700, 1280, Double.NaN, false, 300, 394),
-            new DeskSplit(920, 1280, Double.NaN, false, 494, 420),
-            new DeskSplit(1008, 1670, Double.NaN, false, 512, 490),
-            new DeskSplit(1038, 1670, Double.NaN, false, 512, 520),
-            new DeskSplit(634, 1024, Double.NaN, true, 308, 320),
-            new DeskSplit(690, 1110, Double.NaN, true, 363, 321),
-            new DeskSplit(920, 1280, .80, true, 594, 320),
-            new DeskSplit(920, 1280, .20, false, 300, 614),
-            new DeskSplit(1106, 1440, .51, false, 561, 539));
+            new DeskSplit(621, 960, Double.NaN, false, 300, 320),
+            new DeskSplit(695, 1280, Double.NaN, false, 300, 394),
+            new DeskSplit(915, 1280, Double.NaN, false, 494, 420),
+            new DeskSplit(1003, 1670, Double.NaN, false, 512, 490),
+            new DeskSplit(1033, 1670, Double.NaN, false, 512, 520),
+            new DeskSplit(1600, 1920, Double.NaN, false, 640, 959),
+            new DeskSplit(629, 1024, Double.NaN, true, 308, 320),
+            new DeskSplit(685, 1110, Double.NaN, true, 363, 321),
+            new DeskSplit(915, 1280, .80, true, 594, 320),
+            new DeskSplit(915, 1280, .20, false, 300, 614),
+            new DeskSplit(1101, 1440, .51, false, 561, 539));
+    // Source and preview share the work region, so only a hairline parts them.
+    int line = DockOverlay.px("pane-line");
     for (var split : splits) {
       int source =
           PaneLayout.deskEditorWidth(
               split.center(), split.window(), split.savedShare(), split.comparing());
       assertEquals(split.source(), source, split::toString);
-      assertEquals(split.preview(), split.center() - 6 - source, split::toString);
+      assertEquals(split.preview(), split.center() - line - source, split::toString);
     }
   }
 
   @Test
   void deskPairKeepsBothMinimaAcrossContinuousCenterWidths() {
-    assertFalse(PaneLayout.deskPairFits(625));
+    int least = 300 + 320 + DockOverlay.px("pane-line");
+    assertFalse(PaneLayout.deskPairFits(least - 1));
     for (int window : List.of(960, 1259, 1260, 1669, 1670, 1920)) {
-      for (int center = 626; center <= window; center++) {
+      for (int center = least; center <= window; center++) {
         assertTrue(PaneLayout.deskPairFits(center), "Center width " + center);
         assertDeskMinima(center, window, Double.NaN, false);
         assertDeskMinima(center, window, Double.NaN, true);
@@ -87,9 +91,12 @@ class PaneLayoutTest {
   private static void assertDeskMinima(
       int center, int window, double savedShare, boolean comparing) {
     int editor = PaneLayout.deskEditorWidth(center, window, savedShare, comparing);
-    int preview = center - 6 - editor;
+    int line = DockOverlay.px("pane-line");
+    int preview = center - line - editor;
     int previewFloor =
-        !comparing && Double.isNaN(savedShare) && window >= 1260 && center >= 726 ? 420 : 320;
+        !comparing && Double.isNaN(savedShare) && window >= 1260 && center >= 720 + line
+            ? 420
+            : 320;
     assertTrue(
         editor >= 300 && preview >= previewFloor,
         () ->

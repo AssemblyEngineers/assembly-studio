@@ -3,6 +3,7 @@ package org.assemblyengine.studio.schematic;
 import java.awt.AlphaComposite;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.geom.AffineTransform;
 import java.util.ArrayList;
@@ -23,6 +24,7 @@ import javax.swing.JComponent;
 import javax.swing.JPopupMenu;
 import javax.swing.KeyStroke;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.ContextMenus;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.lsp.LanguageServer.Box;
@@ -184,6 +186,11 @@ public final class SchematicView extends JComponent {
   /// Routes zoom commands through the window's action availability.
   public void bindActions(ActionContext context) {
     actionContext = context;
+  }
+
+  /// The window's actions, or null for a view shown on its own.
+  ActionContext actionContext() {
+    return actionContext;
   }
 
   String zoomUnavailableReason(String id) {
@@ -421,6 +428,10 @@ public final class SchematicView extends JComponent {
     bind("RIGHT", () -> selectPlanCell(1));
     bind("LEFT", () -> selectPlanCell(-1));
     bind("ESCAPE", () -> choose(null));
+    // The view has no focused row, so the keys open the menu of the cell at its centre, which is
+    // where Fit to site and framing put what the person is looking at.
+    ContextMenus.installKeys(
+        this, () -> new Rectangle(getWidth() / 2, getHeight() / 2, 0, 0), this::showMenu);
   }
 
   private void bind(String key, Runnable action) {

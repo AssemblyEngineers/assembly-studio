@@ -106,6 +106,23 @@ class InlineSourceAreaTest {
   }
 
   @Test
+  void onlyTheSelectedElementsLinesAreMarked() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var editor = AeEditor.plainText(Path.of("sample.ae"), "one\ntwo\nthree\nfour\n");
+      var marked = (InlineSourceArea) editor.area();
+      assertFalse(marked.selectedLine(1));
+      editor.selectedLines(1, 2);
+      assertFalse(marked.selectedLine(0));
+      assertTrue(marked.selectedLine(1));
+      assertTrue(marked.selectedLine(2));
+      assertFalse(marked.selectedLine(3));
+      editor.selectedLines(-1, -1);
+      assertFalse(marked.selectedLine(1));
+    });
+  }
+
+  @Test
   void inputMethodCanUpdateAndCancelItsDraftWithoutUndoSteps() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);

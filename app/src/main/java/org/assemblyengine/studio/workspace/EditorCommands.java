@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import java.util.ArrayList;
+import java.util.List;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
@@ -14,6 +16,14 @@ record EditorCommands(
     commands.bind("file.save-all", () -> documents.saveAll(() -> {}), this::fileReason);
     commands.bind("file.reload", documents::reloadCurrent, this::fileReason);
     commands.bind("file.close-tab", documents::closeTab, this::fileReason);
+    commands.bind(
+        "file.close-other-tabs",
+        () -> closeEach(documents, otherTabs(false)),
+        () -> tabsReason(otherTabs(false), "No other file is open."));
+    commands.bind(
+        "file.close-tabs-right",
+        () -> closeEach(documents, otherTabs(true)),
+        () -> tabsReason(otherTabs(true), "No file is open to the right of this one."));
     editor.onCloseRequested(documents::closeTab);
     commands.bind(
         "file.move-tab-left", () -> editor.moveCurrentTab(-1), () -> editor.moveTabReason(-1));
@@ -76,6 +86,29 @@ record EditorCommands(
 
   private void service(CommandBindings commands, String id, Runnable action) {
     commands.bind(id, action, () -> editorServiceReason(id));
+  }
+
+  /// The open files other than the active one, or only those after it.
+  private List<EditorPanel.Tab> otherTabs(boolean rightOnly) {
+    var all = editor.openTabs();
+    int current = all.indexOf(editor.current());
+    if (current < 0) return List.of();
+    var others = new ArrayList<>(all.subList(current + 1, all.size()));
+    if (!rightOnly) others.addAll(0, all.subList(0, current));
+    return others;
+  }
+
+  /// Closes each file in turn. A file with unsaved edits asks first, and Cancel keeps only that one
+  /// open, as closing it by its own tab would.
+  private static void closeEach(DocumentActions documents, List<EditorPanel.Tab> tabs) {
+    for (var tab : List.copyOf(tabs)) documents.closeTab(tab);
+  }
+
+  private String tabsReason(List<EditorPanel.Tab> tabs, String none) {
+    var reason = fileReason();
+    if (reason != null) return reason;
+    if (editor.comparing()) return "Leave the comparison first.";
+    return tabs.isEmpty() ? none : null;
   }
 
   String fileReason() {

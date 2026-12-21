@@ -37,16 +37,23 @@ final class SourceMenu extends JPopupMenu implements ActionContext, PopupMenuLis
 
   private static final String STALE = "The editor has changed. Open the menu again.";
 
+  /// The window's Apply finding fix acts on the open finding card. Here it acts on the clicked
+  /// line's finding, which need not be open.
+  private static final String FIX = "finding.fix";
+
   private final AeEditor editor;
   private final int offset;
   private final EditorLanguageActions.Menu query;
   private final Supplier<ActionContext> actions;
   private final MenuSource source;
   private final Supplier<String> stale;
+  private final Runnable fix;
 
   /// @param query the clicked position's language queries, or null outside a design file
   /// @param onElement whether an element is at the clicked position
   /// @param stale why the menu no longer matches the editor, or null while it does
+  /// @param fix applies the engine's fix for the finding on the clicked line, or null when that
+  ///   line has no finding with a fix
   SourceMenu(
       AeEditor editor,
       int offset,
@@ -54,22 +61,26 @@ final class SourceMenu extends JPopupMenu implements ActionContext, PopupMenuLis
       boolean onElement,
       Supplier<ActionContext> actions,
       MenuSource source,
-      Supplier<String> stale) {
+      Supplier<String> stale,
+      Runnable fix) {
     this.editor = editor;
     this.offset = offset;
     this.query = query;
     this.actions = actions;
     this.source = source;
     this.stale = stale;
+    this.fix = fix;
     addPopupMenuListener(this);
     group("edit.undo", "edit.redo");
     group("edit.cut", "edit.copy", "edit.paste", "edit.select-all");
     if (!editor.isDesignFile()) return;
     group("go.definition", "go.references", "go.hover");
     group("edit.toggle-comment", "edit.format-document");
-    if (editor.hasFindingAt(line(editor, offset)))
-      group("finding.open-line", "go.next-finding", "go.prev-finding");
-    if (onElement) group("go.select-element-in-preview");
+    if (editor.hasFindingAt(line(editor, offset))) {
+      if (fix == null) group("finding.open-line", "go.next-finding", "go.prev-finding");
+      else group("finding.open-line", FIX, "go.next-finding", "go.prev-finding");
+    }
+    if (onElement) group("go.select-element-in-preview", "edit.rename-element");
   }
 
   /// The line that holds `offset`.
@@ -103,6 +114,7 @@ final class SourceMenu extends JPopupMenu implements ActionContext, PopupMenuLis
   public String unavailableReason(String id) {
     var changed = stale.get();
     if (changed != null) return changed;
+    if (id.equals(FIX) && fix != null) return null;
     var action = PositionalAction.fromId(id);
     if (query != null && action != null) {
       var reason = query.unavailableReason(action);
@@ -118,6 +130,10 @@ final class SourceMenu extends JPopupMenu implements ActionContext, PopupMenuLis
 
   @Override
   public void run(String id) {
+    if (id.equals(FIX) && fix != null) {
+      fix.run();
+      return;
+    }
     source.during(
         this,
         () -> {

@@ -44,6 +44,8 @@ public final class TabTitle extends StudioPanel {
   private final CloseMark close = new CloseMark();
   private final JLabel name;
   private String description;
+  private boolean selected;
+  private boolean hovered;
 
   TabTitle(Path file) {
     setLayout(new BoxLayout(this, BoxLayout.X_AXIS));
@@ -51,6 +53,7 @@ public final class TabTitle extends StudioPanel {
     getAccessibleContext().setAccessibleName(file.toString());
     name = new JLabel(file.getFileName().toString());
     name.setName("tabTitleName");
+    StudioTheme.fg(name, "text-secondary");
     add(name);
     add(Box.createHorizontalStrut(GAP));
     error.setName("tabErrorMark");
@@ -91,6 +94,28 @@ public final class TabTitle extends StudioPanel {
     describe();
   }
 
+  /// Whether this is the open file. Its name takes primary ink and its close mark stays shown.
+  void selected(boolean open) {
+    if (selected == open) return;
+    selected = open;
+    StudioTheme.fg(name, open ? "text-primary" : "text-secondary");
+    close.repaint();
+  }
+
+  /// Whether the pointer is over this tab, which shows its close mark.
+  void hovered(boolean over) {
+    if (hovered == over) return;
+    hovered = over;
+    close.repaint();
+  }
+
+  /// The close mark keeps its room on every tab so no tab changes width, but it is drawn only on
+  /// the open file and the one under the pointer. The row then reads as names. Close file and a
+  /// middle click still close any tab.
+  private boolean closeShown() {
+    return selected || hovered;
+  }
+
   void closeState(CloseState state) {
     close.state = state;
     close.repaint();
@@ -117,8 +142,8 @@ public final class TabTitle extends StudioPanel {
     }
   }
 
-  /// The mark at the end of every tab, drawn in all three states so a tab never changes width.
-  private static final class CloseMark extends JComponent {
+  /// The mark at the end of every tab, sized in all three states so a tab never changes width.
+  private final class CloseMark extends JComponent {
     private static final int SIZE = StudioTheme.px("icon-md");
 
     CloseState state = CloseState.IDLE;
@@ -157,6 +182,7 @@ public final class TabTitle extends StudioPanel {
           int arc = StudioTheme.px("radius-sm") * 2;
           g2.fillRoundRect(0, 0, getWidth(), getHeight(), arc, arc);
         }
+        if (state == CloseState.IDLE && !closeShown()) return;
         var icon = state == CloseState.IDLE ? idle : engaged;
         icon.paintIcon(
             this,

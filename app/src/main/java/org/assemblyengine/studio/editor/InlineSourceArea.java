@@ -54,6 +54,7 @@ import org.fife.ui.rtextarea.IconRowHeader;
 import org.fife.ui.rtextarea.LineNumberList;
 import org.fife.ui.rtextarea.RTextArea;
 import org.fife.ui.rtextarea.RTextAreaUI;
+import org.fife.ui.rtextarea.RTextScrollPane;
 import org.fife.ui.rtextarea.RUndoManager;
 
 /// Keeps a single component between two source lines without inserting text or splitting the
@@ -77,6 +78,8 @@ class InlineSourceArea extends OffscreenTextArea {
 
   private final int sourceRightInset = getRightHandSideCorrection();
   private Map<Integer, FindingMark> findingMarks = Map.of();
+  private int selectedFirst = -1;
+  private int selectedLast = -1;
   private List<JLabel> accessibleMarks;
   private JComponent card;
   // The card is pinned to the visible left edge. Layout alone placed it only when something else
@@ -310,6 +313,21 @@ class InlineSourceArea extends OffscreenTextArea {
     cardHeight = 0;
     anchor = null;
     refreshGap();
+  }
+
+  /// Marks the lines of the element selected on the site, so its text shows the color its cells
+  /// have in the views. `first` and `last` are zero-based and inclusive; a negative `first` marks
+  /// none.
+  void selectedLines(int first, int last) {
+    if (selectedFirst == first && selectedLast == last) return;
+    selectedFirst = first;
+    selectedLast = last;
+    var pane = SwingUtilities.getAncestorOfClass(RTextScrollPane.class, this);
+    if (pane != null) pane.repaint();
+  }
+
+  boolean selectedLine(int line) {
+    return selectedFirst >= 0 && line >= selectedFirst && line <= selectedLast;
   }
 
   void findingMarks(Map<Integer, FindingMark> marks) {
@@ -990,6 +1008,11 @@ class InlineSourceArea extends OffscreenTextArea {
       paintBackgroundImpl(g, clip);
       int last = area.lineAt(clip.y + clip.height);
       for (int line = area.lineAt(clip.y); line <= last; line++) {
+        if (area.selectedLine(line)) {
+          int top = lineY(line);
+          g.setColor(StudioTheme.color("cad-selection"));
+          g.fillRect(0, top, StudioTheme.px("stroke-selection"), area.visualRowsHeight(line, top));
+        }
         var icon = iconAt(line);
         if (icon == null) continue;
         int x = (getWidth() - icon.getIconWidth()) / 2;

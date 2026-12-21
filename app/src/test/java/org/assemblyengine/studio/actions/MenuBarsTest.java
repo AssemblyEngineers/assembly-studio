@@ -99,7 +99,7 @@ final class MenuBarsTest {
     assertEquals("Agent", paths.get("agent.about-turns"));
     assertEquals("Agent", paths.get("agent.show-sent"));
     // The pointer leaves the view to reach the menu, so Copy position works from there too.
-    assertEquals("View", paths.get("view.copy-position"));
+    assertEquals("View › Preview", paths.get("view.copy-position"));
     assertEquals("Go", paths.get("finding.open-element"));
     assertEquals("Go", paths.get("go.newest-plan"));
     assertEquals("Go", paths.get("go.newest-receipt"));
@@ -230,7 +230,9 @@ final class MenuBarsTest {
         var modeItems =
             actionItems(bar).stream().filter(item -> id(item).startsWith("scene.mode-")).toList();
         var viewModes =
-            modeItems.stream().filter(item -> ownerOf(bar, item).getText().equals("View")).toList();
+            modeItems.stream()
+                .filter(item -> ownerOf(bar, item).getText().equals("Preview"))
+                .toList();
         assertEquals(
             List.of(
                 "scene.mode-3d",
@@ -507,6 +509,7 @@ final class MenuBarsTest {
         assertEquals(
             List.of("World", "Design", "Plan changes", "Finding markers", "Outlines"),
             Arrays.stream(layers.getMenuComponents())
+                .filter(JCheckBoxMenuItem.class::isInstance)
                 .map(part -> ((JCheckBoxMenuItem) part).getText())
                 .toList());
         var plan = find(bar, "scene.toggle-plan");
@@ -530,6 +533,237 @@ final class MenuBarsTest {
         StudioTheme.install(previous);
       }
     });
+  }
+
+  @Test
+  void viewGroupsPanesPreviewAndLayoutInAFixedOrder() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var context = new RecordingContext(false);
+      registerOutOfMenuOrder(context);
+      var view = topMenu(MenuBars.build(context), "View");
+      assertViewStructure(view);
+      assertEquals(List.of("run.cancel", "run.clear-finished"), structure(submenu(view, "Run")));
+      assertPreviewStructure(submenu(view, "Preview"));
+      var layout = submenu(view, "Layout");
+      assertTrue(layout.isVisible());
+      assertLayoutStructure(layout);
+
+      // A dock action registered after the bar was built joins its group when View opens.
+      context.layer.register(
+          SiteActions.SiteAction.of("pane.dock", "Dock", () -> {}).inMenu("Layout"));
+      select(view);
+      assertEquals(List.of("pane.float", "pane.dock"), structure(layout).subList(5, 7));
+
+      var paths = MenuBars.actionPaths(context);
+      assertEquals("View", paths.get("studio.explore"));
+      assertEquals("View › Run", paths.get("run.cancel"));
+      assertEquals("View › Layout", paths.get("pane.float"));
+      assertEquals("View › Preview › Show", paths.get("scene.toggle-annotations"));
+      assertEquals("View › Preview › 3D camera", paths.get("camera.reset"));
+      assertEquals("View › Preview › Render camera", paths.get("render.reset-camera"));
+    });
+  }
+
+  /// Registers layer actions out of menu order, as the dock and the desk do, so the menu has to
+  /// order them.
+  private static void registerOutOfMenuOrder(RecordingContext context) {
+    for (var id :
+        List.of(
+            "window.save-layout",
+            "pane.float",
+            "studio.layouts",
+            "view.workspace-labels",
+            "studio.source",
+            "extension.arrange")) {
+      context.layer.register(
+          SiteActions.SiteAction.of(id, "Layout " + id, () -> {}).inMenu("Layout"));
+    }
+    for (var id : List.of("studio.explore", "studio.plan-history")) {
+      context.layer.register(SiteActions.SiteAction.of(id, "View " + id, () -> {}).inMenu("View"));
+    }
+  }
+
+  /// The View menu's own rows: panes, then pane options, the preview and layout submenus, and the
+  /// window's display choices, with extension rows last.
+  private static void assertViewStructure(JMenu view) {
+    assertEquals(
+        List.of(
+            "view.site",
+            "view.inspector",
+            "view.review",
+            "view.plan",
+            "view.agent",
+            "view.annotations",
+            "studio.explore",
+            "view.runs",
+            "view.findings",
+            "view.3d",
+            "view.editor",
+            "› Run",
+            "view.material",
+            "-",
+            "view.pin-inspector",
+            "view.inspector-follow",
+            "-",
+            "› Preview",
+            "› Layout",
+            "-",
+            "view.soft-wrap-source",
+            "view.show-commands",
+            "› Theme",
+            "window.full-screen",
+            "-",
+            "studio.plan-history"),
+        structure(view));
+  }
+
+  private static void assertLayoutStructure(JMenu layout) {
+    assertEquals(
+        List.of(
+            "studio.layouts",
+            "studio.source",
+            "-",
+            "window.save-layout",
+            "-",
+            "pane.float",
+            "-",
+            "view.workspace-labels",
+            "-",
+            "extension.arrange"),
+        structure(layout));
+  }
+
+  /// The order the lead asked for in View › Preview and its Show submenu.
+  private static void assertPreviewStructure(JMenu preview) {
+    assertEquals(
+        List.of(
+            "scene.mode-3d",
+            "scene.mode-plan",
+            "scene.mode-elevation",
+            "scene.mode-render",
+            "scene.mode-profile",
+            "› Show",
+            "-",
+            "view.zoom-in",
+            "view.zoom-out",
+            "view.zoom-reset",
+            "view.show-selection",
+            "view.reveal-selection",
+            "view.restore-reveal",
+            "-",
+            "scene.toggle-see-through",
+            "view.nearest-design-layer",
+            "view.nearest-changed-layer",
+            "-",
+            "scene.show-finding",
+            "scene.select-at-target",
+            "scene.next-shape",
+            "scene.previous-shape",
+            "view.copy-position",
+            "-",
+            "› 3D camera",
+            "› Render camera",
+            "-",
+            "scene.choose-assets",
+            "view.show-new-elements",
+            "view.dismiss-new-elements"),
+        structure(preview));
+    assertEquals(
+        List.of(
+            "scene.toggle-world",
+            "scene.toggle-design",
+            "scene.toggle-plan",
+            "scene.toggle-findings",
+            "scene.toggle-outlines",
+            "-",
+            "scene.toggle-annotations",
+            "annotations.toggle-through-terrain"),
+        structure(submenu(preview, "Show")));
+  }
+
+  @Test
+  void layoutHidesUntilTheLayerPlacesAnActionInIt() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var context = new RecordingContext(false);
+      var view = topMenu(MenuBars.build(context), "View");
+      var layout = submenu(view, "Layout");
+      assertFalse(layout.isVisible());
+      context.layer.register(
+          SiteActions.SiteAction.of("pane.close", "Close", () -> {}).inMenu("Layout"));
+      select(view);
+      assertTrue(layout.isVisible());
+      assertEquals(List.of("pane.close"), structure(layout));
+    });
+  }
+
+  @Test
+  void agentHoldsOnlyAgentWorkAndTheMovedCommandsHaveGroupsOfTheirOwn() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var bar = MenuBars.build(new RecordingContext(false));
+      assertTrue(
+          structure(topMenu(bar, "Agent")).stream()
+              .allMatch(id ->
+                  id.equals("-")
+                      || id.startsWith("agent.")
+                      || id.startsWith("proposal.")
+                      || id.startsWith("review.")));
+      assertGroup(
+          topMenu(bar, "File"), "file.reload", List.of("checkpoint.save", "checkpoint.recover"));
+      assertGroup(
+          topMenu(bar, "Plan"), "plan.render", List.of("solve.out-of-date", "job.preview-result"));
+      assertGroup(
+          topMenu(bar, "Edit"),
+          "inspector.cancelRequiredSiteSettings",
+          List.of("annotations.add-by-click", "annotations.add-box", "annotations.add-at"));
+
+      // A demo window hides every agent command, so it has no Agent menu, and keeps the moved
+      // commands it could use before.
+      var demo = MenuBars.build(new RecordingContext(true));
+      assertFalse(
+          IntStream.range(0, demo.getMenuCount())
+              .anyMatch(i -> demo.getMenu(i).getText().equals("Agent")));
+      assertTrue(structure(topMenu(demo, "File")).contains("checkpoint.recover"));
+      assertEquals(
+          List.of("plan.repeat", "-", "solve.out-of-date", "-", "plan.show-in-preview"),
+          structure(topMenu(demo, "Plan")));
+    });
+  }
+
+  /// The group that follows `after` in a menu is exactly `group`, with separators on both sides.
+  private static void assertGroup(JMenu menu, String after, List<String> group) {
+    var parts = structure(menu);
+    int start = parts.indexOf(after) + 1;
+    var expected = new ArrayList<String>();
+    expected.add("-");
+    expected.addAll(group);
+    expected.add("-");
+    assertEquals(expected, parts.subList(start, start + group.size() + 2), menu.getText());
+  }
+
+  /// A menu's direct children: action ids, `-` for a separator and `› title` for a submenu.
+  private static List<String> structure(JMenu menu) {
+    var parts = new ArrayList<String>();
+    for (var part : menu.getMenuComponents()) {
+      if (part instanceof JMenu submenu) parts.add("› " + submenu.getText());
+      else if (part instanceof JMenuItem item) parts.add(id(item));
+      else parts.add("-");
+    }
+    return parts;
+  }
+
+  private static JMenu topMenu(JMenuBar bar, String title) {
+    return IntStream.range(0, bar.getMenuCount())
+        .mapToObj(bar::getMenu)
+        .filter(menu -> menu.getText().equals(title))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private static JMenu submenu(JMenu parent, String title) {
+    for (var part : parent.getMenuComponents()) {
+      if (part instanceof JMenu menu && menu.getText().equals(title)) return menu;
+    }
+    throw new AssertionError("Missing submenu " + title);
   }
 
   private static JMenuItem find(JMenuBar bar, String actionId) {
@@ -628,6 +862,7 @@ final class MenuBarsTest {
     private final Map<String, String> unavailable = new HashMap<>();
     private final List<String> ran = new ArrayList<>();
     private final Set<String> selected = new HashSet<>();
+    private final SiteActions layer = new SiteActions();
     private String status;
 
     private RecordingContext(boolean demo) {
@@ -673,6 +908,26 @@ final class MenuBarsTest {
     @Override
     public boolean demo() {
       return demo;
+    }
+
+    @Override
+    public SiteActions siteActions() {
+      return layer;
+    }
+
+    @Override
+    public List<String> viewPaneActions() {
+      return List.of(
+          "view.site",
+          "view.inspector",
+          "view.review",
+          "view.plan",
+          "view.agent",
+          "view.annotations",
+          "view.3d",
+          "studio.explore",
+          "view.runs",
+          "view.editor");
     }
 
     private final List<Runnable> listeners = new ArrayList<>();

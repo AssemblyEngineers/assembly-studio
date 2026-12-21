@@ -146,8 +146,8 @@ public interface ActionContext {
     return false;
   }
 
-  /// The ids of the actions that show a pane, in the order the View menu lists them. A window with
-  /// a pane registry answers from it.
+  /// The ids of the actions that show a pane. The View menu puts them in its own fixed order. A
+  /// window with a pane registry answers from it.
   default List<String> viewPaneActions() {
     return List.of(
         "view.site",

@@ -3,6 +3,10 @@ package org.assemblyengine.studio.workspace.plan;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.HeadlessException;
+import java.awt.Toolkit;
+import java.awt.datatransfer.StringSelection;
+import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -15,9 +19,12 @@ import javax.accessibility.AccessibleContext;
 import javax.swing.DefaultListModel;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.ListSelectionModel;
 import javax.swing.ToolTipManager;
+import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.ContextMenus;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Chip;
@@ -142,6 +149,8 @@ public final class PlanList extends StudioPanel {
   private Consumer<String> selectReceipt;
   private Consumer<Boolean> listsPlans = ignored -> {};
   private boolean refreshing;
+  private ActionContext actions;
+  static final String COPY_ID = "plan.copy-id";
   private SiteArtifacts.Snapshot shown;
   static final String OUT_OF_DATE = PlanOutOfDate.OUT_OF_DATE;
 
@@ -199,6 +208,7 @@ public final class PlanList extends StudioPanel {
         if (callback != null) callback.accept(row.id());
       }
     });
+    installRowMenu();
     var scroll =
         new JScrollPane(
             list, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
@@ -251,6 +261,96 @@ public final class PlanList extends StudioPanel {
   public void applicable(java.util.function.Predicate<String> applicable) {
     this.applicable = Objects.requireNonNull(applicable);
     list.repaint();
+  }
+
+  /// Lets the row menu check and run the window's commands.
+  void attachActions(ActionContext window) {
+    actions = Objects.requireNonNull(window);
+  }
+
+  /// The plan of the selected row: the plan itself, or the plan a receipt applied or rolled back.
+  /// Null when nothing is selected or the receipt names no plan.
+  String selectedPlanId() {
+    var row = list.getSelectedValue();
+    if (row == null) return null;
+    if (!row.receipt()) return row.id();
+    if (shown == null) return null;
+    return shown.receipts().stream()
+        .filter(receipt -> receipt.id().equals(row.id()))
+        .map(SiteArtifacts.Receipt::planId)
+        .filter(id -> id != null && !id.isBlank())
+        .findFirst()
+        .orElse(null);
+  }
+
+  /// Copies the selected row's plan id.
+  void copySelectedPlanId() {
+    var id = selectedPlanId();
+    if (id == null || actions == null) return;
+    try {
+      Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(id), null);
+      actions.status("Plan id copied.");
+    } catch (HeadlessException | IllegalStateException unavailable) {
+      actions.status("The clipboard is unavailable.");
+    }
+  }
+
+  /// The menu of `row`. Selecting a row opens its plan or receipt, so the window's commands act on
+  /// the row. Apply and Roll back stay in the pane, where their confirmation starts.
+  JPopupMenu menuFor(Row row) {
+    if (actions == null || row == null) return null;
+    var groups =
+        row.receipt()
+            ? List.of(List.of("server.check"), List.of(COPY_ID))
+            : List.of(
+                List.of("plan.show-in-preview"),
+                List.of("plan.compare", "plan.render"),
+                List.of(COPY_ID));
+    return ContextMenus.build("Actions for " + row.description(), actions, list, groups);
+  }
+
+  /// The menu of the selected row, as a right click or Shift+F10 opens it, or null when no row is
+  /// selected.
+  public JPopupMenu menuForSelected() {
+    return menuFor(list.getSelectedValue());
+  }
+
+  private void showMenu(int index, int x, int y) {
+    if (index < 0 || index >= model.size()) return;
+    list.requestFocusInWindow();
+    if (list.getSelectedIndex() != index) list.setSelectedIndex(index);
+    var menu = menuForSelected();
+    if (menu != null) menu.show(list, x, y);
+  }
+
+  private void installRowMenu() {
+    list.addMouseListener(
+        new MouseAdapter() {
+          @Override
+          public void mousePressed(MouseEvent event) {
+            menuAt(event);
+          }
+
+          @Override
+          public void mouseReleased(MouseEvent event) {
+            menuAt(event);
+          }
+
+          private void menuAt(MouseEvent event) {
+            if (!event.isPopupTrigger()) return;
+            int index = list.locationToIndex(event.getPoint());
+            var bounds = index < 0 ? null : list.getCellBounds(index, index);
+            if (bounds != null && bounds.contains(event.getPoint()))
+              showMenu(index, event.getX(), event.getY());
+          }
+        });
+    ContextMenus.installKeys(
+        list,
+        () -> {
+          int index = list.getSelectedIndex();
+          return index < 0 ? null : list.getCellBounds(index, index);
+        },
+        (x, y) -> showMenu(list.getSelectedIndex(), x, y));
   }
 
   public void onSelection(Consumer<String> plan, Consumer<String> receipt) {

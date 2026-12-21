@@ -178,7 +178,9 @@ final class CaretReport {
   }
 
   private static String breadcrumb(String file, Optional<LanguageServer.Element> element) {
-    return element.map(e -> file + "  ›  " + e.name() + "  ›  " + e.kind()).orElse(file);
+    return element
+        .map(e -> file + Breadcrumb.SEPARATOR + e.name() + Breadcrumb.SEPARATOR + e.kind())
+        .orElse(file);
   }
 
   private static String fileName(Path file) {

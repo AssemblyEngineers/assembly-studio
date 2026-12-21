@@ -460,6 +460,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     this.actions = Objects.requireNonNull(actions);
     material.attachActions(actions);
     lead.attachActions(actions);
+    records.attachActions(actions);
     updateActions();
   }
 
@@ -687,6 +688,10 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   /// Binds the material count and render commands, which act only while `displayed` says a plan is
   /// on show.
   public void bind(CommandBindings commands, BooleanSupplier displayed) {
+    commands.bind(
+        PlanList.COPY_ID,
+        records::copySelectedPlanId,
+        () -> records.selectedPlanId() == null ? "Select a plan or receipt first." : null);
     commands.bind(
         "plan.cancel-materials",
         () -> material().cancel(),

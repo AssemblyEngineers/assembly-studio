@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -61,10 +62,64 @@ public final class MenuBars {
   /// In a list of action ids, stands for a separator line.
   private static final String SEPARATOR = "-";
 
+  /// The View submenu that arranges panes and the workspace. It is placeable by this title alone
+  /// because no top-level menu shares it.
+  static final String LAYOUT_MENU = "Layout";
+
   /// The menus a [SiteActions] action may ask for. Window and Demo come and go with the platform
-  /// and the site, so an action placed there could have no menu to appear in.
+  /// and the site, so an action placed there could have no menu to appear in. [#LAYOUT_MENU] is
+  /// View › Layout.
   static final Set<String> PLACEABLE_MENUS =
-      Set.of("File", "Edit", "View", "Go", "Plan", "Server", "Agent", "Help");
+      Set.of("File", "Edit", "View", "Go", "Plan", "Server", "Agent", "Help", LAYOUT_MENU);
+
+  /// The View menu's panes, in one order on every platform: the left panes, then the Run and
+  /// Findings drawer, then the preview and the editor. Their digit keys differ by platform, so the
+  /// keys cannot give the order. Explore is a layer action that only the desk registers.
+  private static final List<String> PANE_ORDER =
+      List.of(
+          "view.site",
+          "view.inspector",
+          "view.review",
+          "view.plan",
+          "view.agent",
+          "view.annotations",
+          "studio.explore",
+          "view.runs",
+          "view.findings",
+          "view.3d",
+          "view.editor");
+
+  /// The groups of View › Layout. Its items come from two layers, the dock and the desk, which
+  /// register in their own order, so the menu orders them here. A layer action placed in Layout
+  /// that no group names follows the groups in registration order.
+  private static final List<List<String>> LAYOUT_GROUPS =
+      List.of(
+          List.of(
+              "studio.layouts",
+              "studio.source",
+              "studio.preview",
+              "studio.inspect",
+              "studio.review-plan",
+              "studio.restore-work",
+              "studio.expand-drawer",
+              "studio.close-drawer"),
+          List.of(
+              "studio.save-arrangement",
+              "studio.open-arrangement",
+              "window.save-layout",
+              "window.restore-layout"),
+          List.of(
+              "pane.move-left",
+              "pane.move-right",
+              "pane.move-bottom",
+              "pane.move-center",
+              "pane.float",
+              "pane.dock",
+              "pane.close",
+              "pane.reopen",
+              "pane.maximize",
+              "pane.restore"),
+          List.of("view.workspace-labels", "view.preview-labels"));
 
   /// Marks the items and separator that a menu took from the window's [SiteActions], so the menu
   /// can replace them when the layer changes.
@@ -226,7 +281,15 @@ public final class MenuBars {
           item.getParent() == menu.getPopupMenu()
               ? target.unavailableReason()
               : target.changedReason();
-      return reason == null ? null : reason + " Reopen the " + menu.getText() + " menu.";
+      return reason == null ? null : reason + " Reopen the " + barMenu(menu).getText() + " menu.";
+    }
+
+    /// The bar menu a submenu opens from, since the bar is where the user starts again.
+    private static JMenu barMenu(JMenu menu) {
+      var shown = menu;
+      while (shown.getParent() instanceof JPopupMenu popup
+          && popup.getInvoker() instanceof JMenu parent) shown = parent;
+      return shown;
     }
   }
 
@@ -262,10 +325,6 @@ public final class MenuBars {
             "agent.about-turns",
             "agent.show-sent",
             SEPARATOR,
-            "checkpoint.save",
-            "checkpoint.recover",
-            "solve.out-of-date",
-            "job.preview-result",
             "proposal.review",
             "proposal.open-conflicting-file",
             "proposal.refresh",
@@ -387,6 +446,10 @@ public final class MenuBars {
             "file.save",
             "file.save-all",
             "file.reload",
+            SEPARATOR,
+            "checkpoint.save",
+            "checkpoint.recover",
+            SEPARATOR,
             CLOSE_TAB,
             "file.move-tab-left",
             "file.move-tab-right",
@@ -427,6 +490,10 @@ public final class MenuBars {
             "inspector.saveRequiredSiteSettings",
             "inspector.cancelRequiredSiteSettings",
             SEPARATOR,
+            "annotations.add-by-click",
+            "annotations.add-box",
+            "annotations.add-at",
+            SEPARATOR,
             "edit.complete",
             "edit.format-document",
             "edit.format",
@@ -459,68 +526,135 @@ public final class MenuBars {
     return edit;
   }
 
+  /// View lists the panes first, then what acts on the panes and the preview, then the window's own
+  /// settings. Layer actions placed in View follow at the end, after a separator.
   private static JMenu viewMenu(ActionContext context, Surface surface) {
-    // The panes come from the window's registry; the rest are views that are not panes.
+    return menu(
+        "View",
+        'V',
+        context,
+        surface,
+        view -> {
+          addItems(view, context, surface, paneIds(context));
+          // Stop and Remove act on the Run drawer, so they sit under the panes that open it.
+          addSubmenu(view, menu("Run", 'R', context, surface, "run.cancel", "run.clear-finished"));
+          addItems(
+              view,
+              context,
+              surface,
+              "view.material",
+              SEPARATOR,
+              "view.pin-inspector",
+              "view.inspector-follow");
+          separate(view);
+          addSubmenu(view, previewMenu(context, surface));
+          // Layout holds only layer actions, which can arrive after the bar is built, so it is
+          // added even when empty and hides itself until it has items.
+          view.add(menu(LAYOUT_MENU, 'L', context, surface));
+          addItems(
+              view, context, surface, SEPARATOR, "view.soft-wrap-source", "view.show-commands");
+          var themes =
+              menu(
+                  "Theme",
+                  'T',
+                  context,
+                  surface,
+                  "view.theme-dark",
+                  "view.theme-light",
+                  "view.theme-hc");
+          groupRadios(themes);
+          addSubmenu(view, themes);
+          addItems(view, context, surface, TOGGLE_FULL_SCREEN);
+        });
+  }
+
+  /// The panes in [#PANE_ORDER], then any other pane the window registers, in its order. A pane
+  /// whose action belongs to the layer appears in the layer's block unless the order names it.
+  private static String[] paneIds(ActionContext context) {
     var ids = new ArrayList<String>();
-    ids.addAll(
-        context.viewPaneActions().stream()
-            .filter(id -> !context.siteActions().has(id))
-            .sorted(Comparator.comparingInt(MenuBars::paneOrder))
-            .toList());
+    for (var id : context.viewPaneActions()) {
+      if (!context.siteActions().has(id) || PANE_ORDER.contains(id)) ids.add(id);
+    }
     if (!ids.contains("view.findings")) ids.add("view.findings");
-    ids.add("view.material");
-    ids.add("view.pin-inspector");
-    ids.add("view.inspector-follow");
-    ids.addAll(List.of(SEPARATOR, "run.cancel", "run.clear-finished"));
-    ids.addAll(List.of(SEPARATOR, "view.zoom-in", "view.zoom-out", "view.zoom-reset", SEPARATOR));
-    ids.add("view.soft-wrap-source");
-    ids.add("view.show-commands");
-    ids.add("view.nearest-design-layer");
-    ids.add("view.nearest-changed-layer");
-    ids.add("view.show-selection");
-    ids.add("view.reveal-selection");
-    ids.add("view.restore-reveal");
-    ids.add("view.show-new-elements");
-    ids.add("view.dismiss-new-elements");
-    ids.add("view.copy-position");
-    ids.addAll(
-        List.of(
-            "scene.choose-assets",
-            "scene.show-finding",
-            "scene.select-at-target",
-            "scene.next-shape",
-            "scene.previous-shape",
-            SEPARATOR,
-            "scene.mode-3d",
-            "scene.mode-plan",
-            "scene.mode-elevation",
-            "scene.mode-render",
-            "scene.mode-profile",
-            "scene.toggle-see-through",
-            SEPARATOR));
-    var view = menu("View", 'V', context, surface, ids.toArray(String[]::new));
-    groupRadios(view);
-    view.add(
-        menu(
-            "Show",
-            'S',
-            context,
-            surface,
-            "scene.toggle-world",
-            "scene.toggle-design",
-            "scene.toggle-plan",
-            "scene.toggle-findings",
-            "scene.toggle-outlines"));
-    view.add(cameraMenu(context, surface));
-    view.add(renderCameraMenu(context, surface));
-    var themes =
-        menu(
-            "Theme", 'T', context, surface, "view.theme-dark", "view.theme-light", "view.theme-hc");
-    groupRadios(themes);
-    view.add(themes);
-    view.addSeparator();
-    view.add(item(TOGGLE_FULL_SCREEN, context, surface));
-    return view;
+    ids.sort(Comparator.comparingInt(MenuBars::paneOrder));
+    return ids.toArray(String[]::new);
+  }
+
+  private static int paneOrder(String id) {
+    int index = PANE_ORDER.indexOf(id);
+    return index < 0 ? Integer.MAX_VALUE : index;
+  }
+
+  /// Everything that acts on the preview: its mode, what it shows, where the camera looks and the
+  /// assets it draws with.
+  private static JMenu previewMenu(ActionContext context, Surface surface) {
+    return menu(
+        "Preview",
+        'P',
+        context,
+        surface,
+        preview -> {
+          addItems(
+              preview,
+              context,
+              surface,
+              "scene.mode-3d",
+              "scene.mode-plan",
+              "scene.mode-elevation",
+              "scene.mode-render",
+              "scene.mode-profile");
+          groupRadios(preview);
+          addSubmenu(preview, showMenu(context, surface));
+          addItems(
+              preview,
+              context,
+              surface,
+              SEPARATOR,
+              "view.zoom-in",
+              "view.zoom-out",
+              "view.zoom-reset",
+              "view.show-selection",
+              "view.reveal-selection",
+              "view.restore-reveal",
+              SEPARATOR,
+              "scene.toggle-see-through",
+              "view.nearest-design-layer",
+              "view.nearest-changed-layer",
+              SEPARATOR,
+              "scene.show-finding",
+              "scene.select-at-target",
+              "scene.next-shape",
+              "scene.previous-shape",
+              "view.copy-position");
+          separate(preview);
+          addSubmenu(preview, cameraMenu(context, surface));
+          addSubmenu(preview, renderCameraMenu(context, surface));
+          addItems(
+              preview,
+              context,
+              surface,
+              SEPARATOR,
+              "scene.choose-assets",
+              "view.show-new-elements",
+              "view.dismiss-new-elements");
+        });
+  }
+
+  private static JMenu showMenu(ActionContext context, Surface surface) {
+    return menu(
+        "Show",
+        'S',
+        context,
+        surface,
+        "scene.toggle-world",
+        "scene.toggle-design",
+        "scene.toggle-plan",
+        "scene.toggle-findings",
+        "scene.toggle-outlines",
+        // The pin toggles report no state, so they keep their names and sit apart from the checks.
+        SEPARATOR,
+        "scene.toggle-annotations",
+        "annotations.toggle-through-terrain");
   }
 
   private static JMenu renderCameraMenu(ActionContext context, Surface surface) {
@@ -588,13 +722,6 @@ public final class MenuBars {
         "camera.cut-section");
   }
 
-  private static int paneOrder(String id) {
-    var key = Actions.get(id).keyStroke();
-    return key != null && key.getKeyCode() >= KeyEvent.VK_1 && key.getKeyCode() <= KeyEvent.VK_7
-        ? key.getKeyCode()
-        : Integer.MAX_VALUE;
-  }
-
   private static void groupRadios(JMenu menu) {
     var group = new ButtonGroup();
     for (var part : menu.getMenuComponents()) {
@@ -646,6 +773,9 @@ public final class MenuBars {
         "plan.staging",
         "plan.repeat",
         "plan.render",
+        SEPARATOR,
+        "solve.out-of-date",
+        "job.preview-result",
         SEPARATOR,
         "plan.note",
         SEPARATOR,
@@ -962,24 +1092,23 @@ public final class MenuBars {
   /// The mnemonic applies only off macOS, where menus are not driven by mnemonics.
   private static JMenu menu(
       String name, char mnemonic, ActionContext context, Surface surface, String... ids) {
+    return menu(name, mnemonic, context, surface, menu -> addItems(menu, context, surface, ids));
+  }
+
+  /// A menu that `fill` builds from actions and submenus. The window's layer actions placed in it
+  /// follow what `fill` added.
+  private static JMenu menu(
+      String name, char mnemonic, ActionContext context, Surface surface, Consumer<JMenu> fill) {
     var menu = new JMenu(name);
     if (!StudioAction.MAC) {
       menu.setMnemonic(mnemonic);
     }
-
-    var targets = surface.pathsOnly() ? CommandTargets.LIVE : context.captureCommandTargets();
-    boolean separator = false;
-    for (var id : ids) {
-      if (id.equals(SEPARATOR)) {
-        separator = menu.getMenuComponentCount() > 0;
-      } else if (surface.pathsOnly() || Availability.hidden(context, id) == null) {
-        if (separator) menu.addSeparator();
-        separator = false;
-        var action = Actions.get(id);
-        var target = targets.target(id);
-        var choice = target == null ? null : new MenuChoice(menu, target);
-        menu.add(item(action, context, surface, choice));
-      }
+    fill.accept(menu);
+    // A group that ends in hidden actions leaves its separator behind.
+    while (menu.getMenuComponentCount() > 0
+        && menu.getMenuComponent(menu.getMenuComponentCount() - 1)
+            instanceof JPopupMenu.Separator) {
+      menu.remove(menu.getMenuComponentCount() - 1);
     }
     syncLayerItems(menu, name, context, surface);
     if (surface.pathsOnly()) return menu;
@@ -1014,6 +1143,46 @@ public final class MenuBars {
     return menu;
   }
 
+  /// Adds the actions this window shows, with `-` asking for a separator before the next shown
+  /// action. Ids may name layer actions, for an action such as Explore that has a fixed place.
+  private static void addItems(JMenu menu, ActionContext context, Surface surface, String... ids) {
+    var targets = surface.pathsOnly() ? CommandTargets.LIVE : context.captureCommandTargets();
+    boolean separator = false;
+    for (var id : ids) {
+      if (id.equals(SEPARATOR)) {
+        separator = true;
+      } else if (offered(context, surface, id)) {
+        if (separator) separate(menu);
+        separator = false;
+        var action =
+            Actions.has(id) ? Actions.get(id) : context.siteActions().find(id).orElseThrow();
+        var target = targets.target(id);
+        var choice = target == null ? null : new MenuChoice(menu, target);
+        menu.add(item(action, context, surface, choice));
+      }
+    }
+  }
+
+  /// Whether a menu built for this surface shows the action. Paths name every action the window
+  /// has, including those hidden in this kind of site.
+  private static boolean offered(ActionContext context, Surface surface, String id) {
+    if (!Actions.has(id) && !context.siteActions().has(id)) return false;
+    return surface.pathsOnly() || Availability.hidden(context, id) == null;
+  }
+
+  /// Starts a new group, unless the menu is empty or a group has just ended.
+  private static void separate(JMenu menu) {
+    int count = menu.getMenuComponentCount();
+    if (count > 0 && !(menu.getMenuComponent(count - 1) instanceof JPopupMenu.Separator)) {
+      menu.addSeparator();
+    }
+  }
+
+  /// Adds a submenu that has at least one item in this window.
+  private static void addSubmenu(JMenu menu, JMenu submenu) {
+    if (submenu.getMenuComponentCount() > 0) menu.add(submenu);
+  }
+
   private static void presentMenuChoices(JMenu menu, ActionContext context, Surface surface) {
     var targets = context.captureCommandTargets();
     var popup = menu.getPopupMenu();
@@ -1046,7 +1215,9 @@ public final class MenuBars {
   /// disappears, without the bar holding a listener on the layer.
   private static void syncLayerItems(
       JMenu menu, String title, ActionContext context, Surface surface) {
-    var placed = context.siteActions().inMenu(title);
+    // Only a placeable title takes actions, so a submenu such as Preview never reads the layer.
+    if (!PLACEABLE_MENUS.contains(title)) return;
+    var plan = layerPlan(menu, title, context);
     var shown = new ArrayList<String>();
     for (var part : menu.getMenuComponents()) {
       if (part instanceof JMenuItem item && item.getClientProperty(LAYER_ITEM) != null) {
@@ -1055,33 +1226,86 @@ public final class MenuBars {
     }
     // Availability refreshes arrive on every selection change. Rebuilding native menu items each
     // time is slow enough on macOS to hold the event thread, so the items stay when their set does.
-    if (shown.equals(placed.stream().map(StudioAction::id).toList())) {
-      return;
+    if (!shown.equals(plan.stream().filter(id -> !id.equals(SEPARATOR)).toList())) {
+      replaceLayerItems(menu, plan, context, surface);
     }
+    // Layout has nothing of its own, so it shows only while the layer gives it items.
+    if (title.equals(LAYOUT_MENU)) menu.setVisible(menu.getMenuComponentCount() > 0);
+  }
+
+  private static void replaceLayerItems(
+      JMenu menu, List<String> plan, ActionContext context, Surface surface) {
     for (int index = menu.getMenuComponentCount() - 1; index >= 0; index--) {
       if (menu.getMenuComponent(index) instanceof JComponent part
           && part.getClientProperty(LAYER_ITEM) != null) {
         menu.remove(index);
       }
     }
-    if (placed.isEmpty()) {
+    if (plan.isEmpty()) {
       return;
     }
-    if (menu.getMenuComponentCount() > 0) {
-      var separator = new JPopupMenu.Separator();
-      separator.putClientProperty(LAYER_ITEM, true);
-      menu.add(separator);
-    }
-    for (var action : placed) {
-      var item = item(action, context, surface);
-      item.putClientProperty(LAYER_ITEM, true);
-      menu.add(item);
+    if (menu.getMenuComponentCount() > 0) plan = concat(SEPARATOR, plan);
+    for (var id : plan) {
+      if (id.equals(SEPARATOR)) {
+        var separator = new JPopupMenu.Separator();
+        separator.putClientProperty(LAYER_ITEM, true);
+        menu.add(separator);
+      } else {
+        var item = item(context.siteActions().find(id).orElseThrow(), context, surface);
+        item.putClientProperty(LAYER_ITEM, true);
+        menu.add(item);
+      }
     }
   }
 
-  /// An editor context menu has a fixed text target and keeps shortcut labels on disabled rows.
+  private static List<String> concat(String first, List<String> rest) {
+    var all = new ArrayList<String>();
+    all.add(first);
+    all.addAll(rest);
+    return all;
+  }
+
+  /// The layer ids a menu shows, in order, with `-` between groups. An action the menu already
+  /// shows in a fixed place is left out. Only Layout has groups; elsewhere registration order
+  /// holds.
+  private static List<String> layerPlan(JMenu menu, String title, ActionContext context) {
+    var fixed = new ArrayList<String>();
+    for (var part : menu.getMenuComponents()) {
+      if (part instanceof JMenuItem item
+          && item.getClientProperty(LAYER_ITEM) == null
+          && item.getClientProperty("studio.actionId") instanceof String id) fixed.add(id);
+    }
+    var placed =
+        context.siteActions().inMenu(title).stream()
+            .map(StudioAction::id)
+            .filter(id -> !fixed.contains(id))
+            .toList();
+    var groups = title.equals(LAYOUT_MENU) ? LAYOUT_GROUPS : List.<List<String>>of();
+    var plan = new ArrayList<String>();
+    var rest = new ArrayList<>(placed);
+    for (var group : groups) {
+      var present = group.stream().filter(placed::contains).toList();
+      if (present.isEmpty()) continue;
+      if (!plan.isEmpty()) plan.add(SEPARATOR);
+      plan.addAll(present);
+      rest.removeAll(present);
+    }
+    if (!rest.isEmpty() && !plan.isEmpty()) plan.add(SEPARATOR);
+    plan.addAll(rest);
+    return plan;
+  }
+
+  /// An editor context menu has a fixed text target and keeps shortcut labels on disabled rows. A
+  /// window's layer action, such as a desk pane's, is offered the same way as a built-in.
   public static JMenuItem contextItem(String id, ActionContext context, JComponent target) {
-    return item(id, context, new Surface(() -> target, false, false));
+    var action =
+        Actions.has(id)
+            ? Actions.get(id)
+            : context
+                .siteActions()
+                .find(id)
+                .orElseThrow(() -> new IllegalArgumentException("no action " + id));
+    return item(action, context, new Surface(() -> target, false, false));
   }
 
   private static JMenuItem item(String id, ActionContext context, Surface surface) {

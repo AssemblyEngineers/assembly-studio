@@ -12,8 +12,11 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.HeadlessException;
 import java.awt.Point;
 import java.awt.RenderingHints;
+import java.awt.Toolkit;
+import java.awt.datatransfer.StringSelection;
 import java.awt.event.ActionEvent;
 import java.awt.event.MouseEvent;
 import java.net.URI;
@@ -24,7 +27,6 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -35,7 +37,6 @@ import javax.swing.BorderFactory;
 import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JLabel;
-import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
@@ -54,7 +55,9 @@ import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreeCellRenderer;
 import javax.swing.tree.TreePath;
 import javax.swing.tree.TreeSelectionModel;
-import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.ContextMenus;
+import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction;
@@ -63,7 +66,6 @@ import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.theme.StudioTheme;
-import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.AccessibleRowTree;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Icons;
@@ -86,6 +88,14 @@ final class SiteTree extends ToolWindow {
   private static final String COPY_PATH = "file.copy-relative-path";
   private static final String NEW_FILE = NewDesignFileDialog.ACTION;
   private static final String REFRESH = "file.refresh-site";
+  private static final String OPEN_ELEMENT = "element.open-in-editor";
+  private static final String COPY_NAME = "element.copy-name";
+  private static final String MANAGE_EXTENSIONS = "extensions.manage";
+  private static final String EXPLORE = "studio.explore";
+  private static final String ENTRY = "entry:";
+  private static final String COMPONENTS = "group:components";
+  private static final List<String> ROW_COMMANDS =
+      List.of(OPEN_FILE, COPY_PATH, OPEN_ELEMENT, COPY_NAME);
   private static final String DIRECTORY = "directory:";
   private static final String UNSAVED = ", unsaved changes";
   // Keep hover subordinate to selection even when the tree is not focused.
@@ -145,6 +155,7 @@ final class SiteTree extends ToolWindow {
   private Path selectedElementFile;
   private String selectedElementName;
   private JPopupMenu rowMenu;
+  private ActionContext window;
   private List<String> declaredComponents = List.of();
   private SymbolQuery symbolQuery;
   private SymbolQuery symbolResults;
@@ -449,40 +460,28 @@ final class SiteTree extends ToolWindow {
 
   private void showMenu(TreePath path, int x, int y) {
     tree.requestFocusInWindow();
+    // The commands of the menu act on the selection too, as the same command from the palette or a
+    // key does, so the row the menu belongs to becomes the selected one before it opens.
+    if (!path.equals(tree.getSelectionPath())) tree.setSelectionPath(path);
     var menu = menuFor(path);
+    if (menu == null) return;
     rowMenu = menu;
     menuDisplay.show(menu, x, y);
   }
 
+  /// Lets the row menus check and run the window's commands. A tree with no window runs them
+  /// through the action consumer it was made with and offers each as available.
+  void attachActions(ActionContext window) {
+    this.window = window;
+  }
+
+  /// The row's menu, or null when nothing applies to the row.
   JPopupMenu menuFor(TreePath path) {
     var item = itemOf(path);
-    var menu = new JPopupMenu();
-    menu.putClientProperty(
-        FlatClientProperties.POPUP_BORDER_CORNER_RADIUS, StudioTheme.px("radius-lg"));
-    menu.putClientProperty(
-        FlatClientProperties.POPUP_DROP_SHADOW_PAINTED,
-        StudioTheme.current() != Theme.HIGH_CONTRAST);
-    menu.getAccessibleContext().setAccessibleName("Actions for " + item.text());
-    Path file = item.file();
-    if (file != null) {
-      var label = new JLabel(file.getFileName().toString());
-      label.setToolTipText(file.toString());
-      label.setFont(StudioTheme.font("code-small"));
-      label.setForeground(StudioTheme.color("text-secondary"));
-      label.setBorder(
-          BorderFactory.createEmptyBorder(
-              StudioTheme.px("space-4"), StudioTheme.px("space-8"),
-              StudioTheme.px("space-4"), StudioTheme.px("space-8")));
-      menu.add(label);
-      addCommand(menu, OPEN_FILE, () -> files.open().accept(file));
-      addCommand(menu, COPY_PATH, () -> files.copy().accept(file));
-      menu.addSeparator();
-    }
-    if (files.create() != null) {
-      var folder = folderOf(path);
-      addCommand(menu, NEW_FILE, () -> files.create().accept(folder));
-    }
-    addCommand(menu, REFRESH, () -> action.accept(REFRESH));
+    var menu =
+        ContextMenus.build(
+            "Actions for " + item.text(), new RowCommands(path), tree, menuGroups(path, item));
+    if (menu == null) return null;
     menu.addPopupMenuListener(
         new PopupMenuListener() {
           @Override
@@ -502,6 +501,28 @@ final class SiteTree extends ToolWindow {
     return menu;
   }
 
+  /// The groups of a row's menu by row type: what the row is for first, then its other views, then
+  /// edits, copies, and what makes or refreshes files last.
+  private List<List<String>> menuGroups(TreePath path, Item item) {
+    var housekeeping = files.create() == null ? List.of(REFRESH) : List.of(NEW_FILE, REFRESH);
+    if (item.declaration() != null) {
+      boolean finding = item.finding() != null && item.finding() != FindingMark.NEEDS_SOLVE;
+      return List.of(
+          List.of(OPEN_ELEMENT),
+          List.of("go.select-element-in-preview", "view.show-selection", "view.inspector"),
+          List.of(ElementRenameWorkflow.ACTION),
+          finding ? List.of("finding.open-element") : List.of(),
+          List.of(COPY_NAME));
+    }
+    if (item.file() != null) return List.of(List.of(OPEN_FILE), List.of(COPY_PATH), housekeeping);
+    if (item.key().startsWith(DIRECTORY)) return List.of(housekeeping, List.of(COPY_PATH));
+    if (item.key().startsWith(ENTRY) || item.key().equals(COMPONENTS)) {
+      boolean blockPack = item.key().startsWith(ENTRY + "block-pack:");
+      return List.of(blockPack ? List.of(EXPLORE) : List.of(MANAGE_EXTENSIONS, EXPLORE));
+    }
+    return path.getParentPath() == null ? List.of(housekeeping) : List.of();
+  }
+
   /// The folder a new design file made from this row goes in, relative to the site: the row's own
   /// folder, or that of its file. Null for the site folder.
   private static Path folderOf(TreePath path) {
@@ -514,32 +535,106 @@ final class SiteTree extends ToolWindow {
     return null;
   }
 
-  private static void addCommand(JPopupMenu menu, String id, Runnable run) {
-    var command = new JMenuItem(Actions.get(id).name());
-    command.setActionCommand(id);
-    command.addActionListener(event -> run.run());
-    menu.add(command);
+  /// The path a Copy relative path of the row copies: its file, or its folder.
+  private static Path pathOf(Item item) {
+    if (item == null) return null;
+    if (item.file() != null) return item.file();
+    return item.key().startsWith(DIRECTORY)
+        ? Path.of(item.key().substring(DIRECTORY.length()))
+        : null;
   }
 
-  /// Binds Open and Copy relative path for the row selected in the tree.
+  /// Binds the commands that act on the row selected in the tree.
   void bind(CommandBindings commands) {
-    commands.delegate(this::run, id -> unavailableReason(), OPEN_FILE, COPY_PATH);
+    commands.delegate(this::run, this::unavailableReason, ROW_COMMANDS.toArray(String[]::new));
   }
 
   String unavailableReason() {
-    var item = itemOf(tree.getSelectionPath());
-    return item != null && item.file() != null
-        ? null
-        : "Select a file or element in the Site tree.";
+    return unavailableReason(OPEN_FILE);
+  }
+
+  String unavailableReason(String id) {
+    return rowReason(id, itemOf(tree.getSelectionPath()));
+  }
+
+  private static String rowReason(String id, Item item) {
+    return switch (id) {
+      case OPEN_ELEMENT, COPY_NAME ->
+          item != null && item.declaration() != null ? null : "Select an element in the Site tree.";
+      case COPY_PATH -> pathOf(item) != null ? null : "Select a file or folder in the Site tree.";
+      default ->
+          item != null && item.file() != null ? null : "Select a file or element in the Site tree.";
+    };
   }
 
   void run(String id) {
     var path = tree.getSelectionPath();
-    if (unavailableReason() != null) return;
+    if (unavailableReason(id) != null) return;
+    runOn(id, path);
+  }
+
+  private void runOn(String id, TreePath path) {
+    var item = itemOf(path);
     switch (id) {
-      case OPEN_FILE -> files.open().accept(itemOf(path).file());
-      case COPY_PATH -> files.copy().accept(itemOf(path).file());
+      case OPEN_FILE -> files.open().accept(item.file());
+      case COPY_PATH -> files.copy().accept(pathOf(item));
+      case OPEN_ELEMENT -> activate(path);
+      case COPY_NAME -> copyName(item.declaration().name());
       default -> throw new IllegalArgumentException("Unknown Site tree action: " + id);
+    }
+  }
+
+  private void copyName(String name) {
+    try {
+      Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(name), null);
+      if (window != null) window.status("Element name copied.");
+    } catch (HeadlessException | IllegalStateException unavailable) {
+      if (window != null) window.status("The clipboard is unavailable.");
+    }
+  }
+
+  /// What the menu of one row runs. Commands that name a row act on the row the menu was opened
+  /// for, even if the selection has moved on since; the rest are the window's.
+  private final class RowCommands implements ActionContext {
+    private final TreePath path;
+
+    RowCommands(TreePath path) {
+      this.path = path;
+    }
+
+    @Override
+    public void run(String id) {
+      if (ROW_COMMANDS.contains(id)) runOn(id, path);
+      else if (id.equals(NEW_FILE) && files.create() != null) files.create().accept(folderOf(path));
+      else if (window != null) window.run(id);
+      else action.accept(id);
+    }
+
+    @Override
+    public String unavailableReason(String id) {
+      if (ROW_COMMANDS.contains(id)) return rowReason(id, itemOf(path));
+      if (id.equals(NEW_FILE) && files.create() != null) return null;
+      return window == null ? null : window.unavailableReason(id);
+    }
+
+    @Override
+    public String commandLine(String id) {
+      return window == null ? null : window.commandLine(id);
+    }
+
+    @Override
+    public void status(String text) {
+      if (window != null) window.status(text);
+    }
+
+    @Override
+    public SiteActions siteActions() {
+      return window == null ? SiteActions.NONE : window.siteActions();
+    }
+
+    @Override
+    public boolean demo() {
+      return window != null && window.demo();
     }
   }
 
@@ -909,6 +1004,22 @@ final class SiteTree extends ToolWindow {
     selectSilently(file == null ? null : fileRows.get(file));
   }
 
+  /// Whether `file` has a row, which Show in site tree can go to.
+  boolean hasFileRow(Path file) {
+    return file != null && fileRows.containsKey(file);
+  }
+
+  /// Selects the row of `file`, scrolls to it and gives the tree the keys, without opening the file
+  /// again.
+  void showFile(Path file) {
+    var path = fileRows.get(file);
+    if (path == null) return;
+    if (path.getParentPath() != null) tree.expandPath(path.getParentPath());
+    revealRow(path);
+    tree.scrollPathToVisible(path);
+    tree.requestFocusInWindow();
+  }
+
   /// Expands every row, then selects the row of `file` unless it is null or has no row.
   private void expandAndSelect(Path file) {
     for (int row = 0; row < tree.getRowCount(); row++) {
@@ -941,24 +1052,38 @@ final class SiteTree extends ToolWindow {
   }
 
   private void addFiles(DefaultMutableTreeNode root, DesignIndex index) {
-    var folders = new LinkedHashMap<Path, DefaultMutableTreeNode>();
+    var folders = new HashMap<Path, DefaultMutableTreeNode>();
+    var directories = new HashSet<Path>();
+    for (var file : listing.files())
+      if (file.getParent() != null) directories.add(file.getParent());
     var designs = new HashSet<>(listing.designs());
     for (var file : listing.files()) {
       var directory = file.getParent();
-      var parent =
-          directory == null
-              ? root
-              : folders.computeIfAbsent(
-                  directory,
-                  path -> {
-                    var folder = node(Item.folder(path.toString(), DIRECTORY + path));
-                    root.add(folder);
-                    return folder;
-                  });
+      var parent = directory == null ? root : folder(directory, root, folders, directories);
       var row = designs.contains(file) ? designFile(file, index) : file(file, null, null, "");
       parent.add(row);
       fileRows.put(file, new TreePath(row.getPath()));
     }
+  }
+
+  /// The row for `directory`, made on first use under the nearest folder above it that holds files.
+  ///
+  /// It is named from that folder on. A folder with no files of its own gets no row, so its name
+  /// joins the one below it.
+  private static DefaultMutableTreeNode folder(
+      Path directory,
+      DefaultMutableTreeNode root,
+      Map<Path, DefaultMutableTreeNode> folders,
+      Set<Path> directories) {
+    var made = folders.get(directory);
+    if (made != null) return made;
+    var above = directory.getParent();
+    while (above != null && !directories.contains(above)) above = above.getParent();
+    var name = above == null ? directory : above.relativize(directory);
+    var row = node(Item.folder(name.toString(), DIRECTORY + directory, directory.toString()));
+    (above == null ? root : folder(above, root, folders, directories)).add(row);
+    folders.put(directory, row);
+    return row;
   }
 
   private DefaultMutableTreeNode file(Path file, String note, FindingMark mark, String details) {
@@ -1157,7 +1282,11 @@ final class SiteTree extends ToolWindow {
 
     /// A directory or group row, which has no note and opens nothing.
     static Item folder(String text, String key) {
-      return new Item("folder", text, false, null, null, null, key, null, text);
+      return folder(text, key, text);
+    }
+
+    static Item folder(String text, String key, String description) {
+      return new Item("folder", text, false, null, null, null, key, null, description);
     }
 
     static Item component(String icon, String id, String note, String detail) {

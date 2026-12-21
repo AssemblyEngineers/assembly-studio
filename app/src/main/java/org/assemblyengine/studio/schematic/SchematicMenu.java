@@ -1,20 +1,26 @@
 package org.assemblyengine.studio.schematic;
 
+import java.awt.HeadlessException;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
+import java.util.ArrayList;
+import java.util.List;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.schematic.SchematicView.Mark;
 import org.assemblyengine.studio.schematic.SchematicView.Mode;
 import org.assemblyengine.studio.schematic.SchematicView.Role;
 import org.assemblyengine.studio.schematic.Viewport.Cell;
 
-/// Builds the right-click menu: actions on the run under the pointer, then on the cell, then on the
-/// view.
+/// Builds the right-click menu. Its groups run as every Studio context menu's do: the run's element
+/// first, then moving the view to it, then the view's zoom and its shown roles, then copying.
 ///
 /// Every item acts through the view's own operations, so the menu offers nothing the keyboard and
-/// the controls cannot do, and it never changes a design or a world.
+/// the controls cannot do, and it never changes a design or a world. The element and cell items
+/// name the point that was clicked, which no window command can, so they are built here. Zoom is
+/// the window's command when the view has one, so it shows its shortcut and why it is unavailable.
 final class SchematicMenu {
   private final SchematicView view;
 
@@ -27,52 +33,65 @@ final class SchematicMenu {
   /// @param mark the run under the point, or null over an empty cell
   /// @param cell the cell under the point
   JPopupMenu build(Mark mark, Cell cell, int px, int py) {
+    var name = mark == null ? null : mark.element();
+    var groups = new ArrayList<List<JMenuItem>>();
+    if (name != null) groups.add(List.of(item("Select " + name, () -> view.choose(name))));
+    groups.add(goToItems(name, cell));
+    groups.add(zoomItems(px, py));
+    groups.add(roleItems(mark));
+    groups.add(copyItems(name, cell));
+
     var menu = new JPopupMenu();
-    if (mark != null) {
-      addRunItems(menu, mark);
+    for (var group : groups) {
+      if (group.isEmpty()) continue;
+      if (menu.getComponentCount() > 0) menu.addSeparator();
+      group.forEach(menu::add);
     }
-    addCellItems(menu, cell);
-    menu.addSeparator();
-    addSliceItems(menu, cell);
-    menu.addSeparator();
-    addZoomItems(menu, px, py);
     return menu;
   }
 
-  private void addRunItems(JPopupMenu menu, Mark mark) {
-    var name = mark.element();
-    menu.add(item("Go to " + name, () -> view.choose(name)));
-    menu.add(item("Select " + name, () -> view.select(name)));
-    menu.add(
-        item(
-            "Frame " + name,
-            () -> {
-              view.select(name);
-              view.frame(name);
-            }));
-    menu.add(item("Copy name", () -> copy(name)));
-    menu.addSeparator();
-    menu.add(roleItem(mark.role(), false));
+  // Frames the element, and switches between Top and Side through this cell.
+  private List<JMenuItem> goToItems(String name, Cell cell) {
+    var items = new ArrayList<JMenuItem>();
+    if (name != null)
+      items.add(
+          item(
+              "Frame " + name,
+              () -> {
+                view.select(name);
+                view.frame(name);
+              }));
+    if (view.mode() == Mode.PLAN)
+      items.add(item("Side at Z " + cell.z(), () -> view.showSectionAt(cell.z())));
+    else items.add(item("Top at Y " + cell.y(), () -> view.showPlanAt(cell.y())));
+    return items;
   }
 
-  private void addCellItems(JPopupMenu menu, Cell cell) {
-    // The position is copied as a design file writes one, so it pastes into a box or a point as it
-    // is. The item is the cell that was clicked, where the action's key copies the one pointed at.
-    var position = "[" + cell.x() + ", " + cell.y() + ", " + cell.z() + "]";
-    menu.add(item(Actions.get("view.copy-position").name() + " " + position, () -> copy(position)));
+  private List<JMenuItem> zoomItems(int px, int py) {
+    return List.of(
+        zoomItem("view.zoom-in", () -> view.zoomAt(SchematicView.ZOOM_IN, px, py)),
+        zoomItem("view.zoom-out", () -> view.zoomAt(SchematicView.ZOOM_OUT, px, py)),
+        zoomItem("view.zoom-reset", view::fit));
   }
 
-  // Switches between Top and Side through this cell, and offers back any role the view hides.
-  private void addSliceItems(JPopupMenu menu, Cell cell) {
-    if (view.mode() == Mode.PLAN) {
-      menu.add(item("Side at Z " + cell.z(), () -> view.showSectionAt(cell.z())));
-    } else {
-      menu.add(item("Top at Y " + cell.y(), () -> view.showPlanAt(cell.y())));
-    }
-
+  // Hides the clicked run's role, and offers back any role the view hides.
+  private List<JMenuItem> roleItems(Mark mark) {
+    var items = new ArrayList<JMenuItem>();
+    if (mark != null) items.add(roleItem(mark.role(), false));
     for (var role : Role.values()) {
-      if (!view.isShown(role)) menu.add(roleItem(role, true));
+      if (!view.isShown(role)) items.add(roleItem(role, true));
     }
+    return items;
+  }
+
+  // The position is copied as a design file writes one, so it pastes into a box or a point as it
+  // is. The item is the cell that was clicked, where the action's key copies the one pointed at.
+  private List<JMenuItem> copyItems(String name, Cell cell) {
+    var position = "[" + cell.x() + ", " + cell.y() + ", " + cell.z() + "]";
+    var copyPosition =
+        item(Actions.get("view.copy-position").name() + " " + position, () -> copy(position));
+    if (name == null) return List.of(copyPosition);
+    return List.of(item(Actions.get("element.copy-name").name(), () -> copy(name)), copyPosition);
   }
 
   private JMenuItem roleItem(Role role, boolean show) {
@@ -84,18 +103,11 @@ final class SchematicMenu {
     return item;
   }
 
-  private void addZoomItems(JPopupMenu menu, int px, int py) {
-    menu.add(zoomItem("view.zoom-in", () -> view.zoomAt(SchematicView.ZOOM_IN, px, py)));
-    menu.add(zoomItem("view.zoom-out", () -> view.zoomAt(SchematicView.ZOOM_OUT, px, py)));
-    menu.add(zoomItem("view.zoom-reset", view::fit));
-  }
-
   private JMenuItem zoomItem(String id, Runnable fallback) {
-    var item = item(Actions.get(id).name(), () -> view.zoomAction(id, fallback));
-    var reason = view.zoomUnavailableReason(id);
-    item.setEnabled(reason == null);
-    item.setToolTipText(reason);
-    return item;
+    var context = view.actionContext();
+    if (context != null) return MenuBars.contextItem(id, context, view);
+    // A view shown on its own has no window commands, so it zooms at the clicked point itself.
+    return item(Actions.get(id).name(), fallback);
   }
 
   private static JMenuItem item(String text, Runnable action) {
@@ -105,6 +117,10 @@ final class SchematicMenu {
   }
 
   private static void copy(String text) {
-    Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
+    try {
+      Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
+    } catch (HeadlessException | IllegalStateException unavailable) {
+      // A copy with no clipboard leaves nothing to undo, and the view has no status line to say so.
+    }
   }
 }

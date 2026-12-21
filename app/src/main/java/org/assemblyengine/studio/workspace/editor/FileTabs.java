@@ -1,9 +1,11 @@
 package org.assemblyengine.studio.workspace.editor;
 
+import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
 import java.awt.AWTEvent;
 import java.awt.Component;
 import java.awt.Graphics;
+import java.awt.Insets;
 import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
@@ -12,6 +14,7 @@ import java.util.Optional;
 import javax.swing.JTabbedPane;
 import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.ContextMenus;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.workspace.editor.TabTitle.CloseState;
@@ -29,6 +32,10 @@ public final class FileTabs extends JTabbedPane {
 
     /// The person dropped the tab at `from` where `to` is now. The owner moves it, or does not.
     void moveRequested(int from, int to);
+
+    /// The person asked for the menu of the tab at `index`, which is now the selected tab, at a
+    /// point in the strip.
+    void menuRequested(int index, Point at);
   }
 
   /// What lies under a point.
@@ -69,12 +76,28 @@ public final class FileTabs extends JTabbedPane {
   private final Owner owner;
   private Gesture gesture = new Gesture.Idle();
   private TabTitle litClose;
+  private TabTitle hoveredTab;
 
   FileTabs(Owner owner) {
     this.owner = owner;
     Tabs.style(this);
     setTabLayoutPolicy(SCROLL_TAB_LAYOUT);
+    // The first capsule starts a step in from the card's edge, which puts the first file name on
+    // the pane's content inset, the left edge the breadcrumb below it uses.
+    int inset = StudioTheme.px("space-4");
+    putClientProperty(
+        FlatClientProperties.TABBED_PANE_TAB_AREA_INSETS, new Insets(0, inset, 0, inset));
+    addChangeListener(event -> showSelection());
     enableEvents(AWTEvent.MOUSE_EVENT_MASK | AWTEvent.MOUSE_MOTION_EVENT_MASK);
+    ContextMenus.installKeys(
+        this,
+        () -> getSelectedIndex() < 0 ? null : titleBounds(getSelectedIndex()),
+        (x, y) -> owner.menuRequested(getSelectedIndex(), new Point(x, y)));
+  }
+
+  @Override
+  public void updateUI() {
+    setUI(new FileTabsUI());
   }
 
   /// Adds a file at the end without selecting it, unless it is the only one.
@@ -82,6 +105,17 @@ public final class FileTabs extends JTabbedPane {
     addTab(path, null, page, path);
     int index = indexOfComponent(page);
     if (index >= 0) setTabComponentAt(index, title);
+    showSelection();
+  }
+
+  /// Gives the open file's name primary ink and the others secondary, and shows the close mark on
+  /// the open file only. Swing selects a neighbour on its own when a tab is removed, so this runs
+  /// on every selection change rather than only when the owner selects.
+  private void showSelection() {
+    int selected = getSelectedIndex();
+    for (int index = 0; index < getTabCount(); index++) {
+      if (getTabComponentAt(index) instanceof TabTitle title) title.selected(index == selected);
+    }
   }
 
   /// Puts the tab at `from` at index `to` and leaves the selection on the same page.
@@ -103,6 +137,7 @@ public final class FileTabs extends JTabbedPane {
     setTabComponentAt(to, title);
     setSelectedComponent(selected);
     if (title instanceof TabTitle moved) moved.describe();
+    showSelection();
     if (focusInside) focus.requestFocusInWindow();
   }
 
@@ -172,12 +207,16 @@ public final class FileTabs extends JTabbedPane {
 
   @Override
   protected void processMouseEvent(MouseEvent event) {
+    if (event.isPopupTrigger() && openMenu(event)) return;
     boolean handled =
         switch (event.getID()) {
           case MouseEvent.MOUSE_PRESSED -> press(event);
           case MouseEvent.MOUSE_RELEASED -> release(event);
           case MouseEvent.MOUSE_EXITED -> {
-            if (gesture instanceof Gesture.Idle) unlightClose();
+            if (gesture instanceof Gesture.Idle) {
+              unlightClose();
+              hoverTab(null);
+            }
             yield false;
           }
           default -> false;
@@ -217,6 +256,18 @@ public final class FileTabs extends JTabbedPane {
   public void removeNotify() {
     abandonDrag();
     super.removeNotify();
+  }
+
+  /// Opens the menu of the tab under a right click. The commands in it act on the selected tab, as
+  /// the same command from the File menu or a key does, so the clicked tab is selected first.
+  private boolean openMenu(MouseEvent event) {
+    int index = indexOf(hit(event.getPoint()));
+    if (index < 0) return false;
+    abandonDrag();
+    unlightClose();
+    if (index != getSelectedIndex()) setSelectedIndex(index);
+    owner.menuRequested(index, event.getPoint());
+    return true;
   }
 
   /// Returns whether the strip consumed the press. A press on a close mark or a middle press must
@@ -319,12 +370,23 @@ public final class FileTabs extends JTabbedPane {
   }
 
   private void hover(Point point) {
-    if (hit(point) instanceof Hit.Close close
+    var hit = hit(point);
+    int index = indexOf(hit);
+    hoverTab(index >= 0 && getTabComponentAt(index) instanceof TabTitle title ? title : null);
+    if (hit instanceof Hit.Close close
         && getTabComponentAt(close.index()) instanceof TabTitle title) {
       light(title, CloseState.HOT);
     } else {
       unlightClose();
     }
+  }
+
+  /// Shows the close mark of the tab under the pointer, as well as the open file's.
+  private void hoverTab(TabTitle title) {
+    if (hoveredTab == title) return;
+    if (hoveredTab != null) hoveredTab.hovered(false);
+    hoveredTab = title;
+    if (title != null) title.hovered(true);
   }
 
   private void light(TabTitle title, CloseState state) {

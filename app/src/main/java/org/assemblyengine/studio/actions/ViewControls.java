@@ -60,6 +60,7 @@ public final class ViewControls {
     rows.add(new Control(SCENE, "Shift-scroll", Effect.PAN_SIDEWAYS, "Pans left or right"));
     // Swing delivers a pinch only on macOS, so no other system is told to try one.
     if (mac) rows.add(new Control(SCENE, "Pinch", Effect.ZOOM, "Zooms"));
+    rows.add(new Control(SCENE, "Right-click", Effect.MENU, "Opens the menu for the view"));
     // Review compares two drawings and selects nothing, so a click is the 3D view's alone.
     rows.add(new Control("3D", "Click", Effect.SELECT, "Selects the element of a cell"));
     // The same handler runs while walking. Navigation reads its pan and orbit as looks and its
