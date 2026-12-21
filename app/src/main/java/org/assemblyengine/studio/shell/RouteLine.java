@@ -69,6 +69,12 @@ final class RouteLine extends StudioPanel {
     revalidate();
   }
 
+  /// The height the note adds under the description, with the gap above it, or 0 while it is
+  /// hidden.
+  int noteHeight() {
+    return note.isVisible() ? note.getPreferredSize().height + StudioTheme.px("space-2") : 0;
+  }
+
   @Override
   public Dimension getPreferredSize() {
     var insets = getInsets();

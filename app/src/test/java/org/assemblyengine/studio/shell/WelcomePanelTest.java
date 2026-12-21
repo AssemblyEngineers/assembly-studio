@@ -43,7 +43,6 @@ import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.settings.StudioPreferences.RecentSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
-import org.assemblyengine.studio.theme.Tokens;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Chip;
 import org.assemblyengine.studio.ui.Dates;
@@ -60,7 +59,7 @@ final class WelcomePanelTest {
   @TempDir Path directory;
 
   @Test
-  void brandUsesDarkPanelColorsInEveryTheme() throws Exception {
+  void brandFollowsTheThemeOnTheBaseSurface() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var panel = new WelcomePanel(List.of(), new Recording());
@@ -69,29 +68,29 @@ final class WelcomePanelTest {
       var labels = components(brand, JLabel.class);
       assertEquals("Assembly Studio", labels.getFirst().getText());
       assertTrue(labels.getLast().getText().contains("to your Minecraft world."));
-      var tokens = Tokens.get();
       for (var theme : Theme.values()) {
         StudioTheme.install(theme);
         StudioTheme.refreshTree(panel);
-        assertEquals(tokens.color("brand-ink", Theme.DARK), brand.getBackground());
-        assertEquals(tokens.color("syn-name", Theme.DARK), labels.getFirst().getForeground());
-        assertEquals(tokens.color("text-secondary", Theme.DARK), labels.getLast().getForeground());
+        var base = StudioTheme.color("surface-base");
+        assertFalse(brand.isOpaque(), "the brand sits on the base, not a panel of its own");
+        assertEquals(base, panel.getBackground());
+        assertEquals(StudioTheme.color("text-primary"), labels.getFirst().getForeground());
+        assertEquals(StudioTheme.color("text-secondary"), labels.getLast().getForeground());
         for (var label : labels) {
-          assertTrue(contrast(label.getForeground(), brand.getBackground()) >= 4.5);
+          assertTrue(contrast(label.getForeground(), base) >= 4.5, theme + " " + label.getText());
         }
         mark.setSize(mark.getPreferredSize());
         var image =
             new BufferedImage(mark.getWidth(), mark.getHeight(), BufferedImage.TYPE_INT_RGB);
         var graphics = image.createGraphics();
-        graphics.setColor(brand.getBackground());
+        graphics.setColor(base);
         graphics.fillRect(0, 0, image.getWidth(), image.getHeight());
         mark.paint(graphics);
         graphics.dispose();
         boolean painted = false;
         for (int y = 0; y < image.getHeight(); y++) {
           for (int x = 0; x < image.getWidth(); x++) {
-            if (contrast(new Color(image.getRGB(x, y)), brand.getBackground()) >= 3.0)
-              painted = true;
+            if (contrast(new Color(image.getRGB(x, y)), base) >= 3.0) painted = true;
           }
         }
         assertTrue(painted, "Brand mark should paint in " + theme);
@@ -653,6 +652,14 @@ final class WelcomePanelTest {
         layout(panel);
         var scroll = named(panel, JScrollPane.class, "recentSitesScroll");
         var viewport = scroll.getViewport();
+        for (var c : ((javax.swing.JComponent) scroll.getParent().getParent()).getComponents())
+          System.out.println(
+              "DBG "
+                  + c.getClass().getSimpleName()
+                  + " "
+                  + c.getBounds()
+                  + " vis="
+                  + c.isVisible());
         assertEquals(4, rows(panel).size());
         for (var row : rows(panel)) {
           assertTrue(new Rectangle(viewport.getExtentSize()).contains(bounds(row, viewport)));

@@ -4,7 +4,6 @@ import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.GridBagLayout;
 import java.util.function.IntSupplier;
-import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -16,8 +15,8 @@ import org.assemblyengine.studio.ui.Ui;
 
 /// A quiet note that no engine is installed, and which tasks need one.
 ///
-/// Opening a site and the sample work without an engine, so the note sits after those routes, is
-/// plain text, and its button is never the main one. It is in the window only while the engine is
+/// Opening a site and the sample work without an engine, so the note sits in a quiet card after
+/// those routes, and its button is never the main one. It is in the window only while the engine is
 /// missing: a hidden component still shows in the accessibility tree, and a screen reader would
 /// announce a problem that is not there.
 final class EngineNote extends StudioPanel {
@@ -47,10 +46,11 @@ final class EngineNote extends StudioPanel {
     east.setOpaque(false);
     east.add(choose);
     add(east, BorderLayout.EAST);
-    setBorder(
-        BorderFactory.createCompoundBorder(
-            Ui.line(StudioTheme.px("stroke-hairline"), 0, 0, 0),
-            Ui.pad(StudioTheme.px("space-12"), 0, 0, 0)));
+    // Welcome holds the note in a card of its own, so the inset is the card's padding. The card is
+    // a slim strip, quieter than the routes above it.
+    int across = StudioTheme.px("space-16");
+    int down = StudioTheme.px("space-8");
+    setBorder(Ui.pad(down, across, down, across));
   }
 
   JButton choose() {

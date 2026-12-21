@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.shell;
 
+import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.util.function.IntSupplier;
@@ -16,6 +17,7 @@ import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Icons;
+import org.assemblyengine.studio.ui.PaneCard;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
@@ -39,7 +41,6 @@ final class StartRoutes extends StudioPanel {
   private static final int SPACE_8 = StudioTheme.px("space-8");
   private static final int SPACE_12 = StudioTheme.px("space-12");
   private static final int SPACE_16 = StudioTheme.px("space-16");
-  private static final int SPACE_24 = StudioTheme.px("space-24");
 
   private final ActionContext actions;
   private final IntSupplier available;
@@ -101,7 +102,7 @@ final class StartRoutes extends StudioPanel {
     Buttons.main(openSite, !forRecents);
     preview.small(forRecents);
     // The card around the lines takes its padding out of the width the window gives them.
-    int inside = forRecents ? 2 * SPACE_12 + 2 * StudioTheme.px("stroke-hairline") : 2 * SPACE_24;
+    int inside = forRecents ? 2 * SPACE_12 : 2 * SPACE_16;
     IntSupplier width = () -> available.getAsInt() - inside;
     var sampleLine =
         openSample == null
@@ -124,7 +125,7 @@ final class StartRoutes extends StudioPanel {
   }
 
   private void arrangeFirstVisit(RouteLine sampleLine, IntSupplier width) {
-    var card = card(SPACE_24);
+    var card = card(SPACE_16);
     var openLine =
         new RouteLine(
             RouteLine.icon("folder", "text-primary"),
@@ -139,14 +140,21 @@ final class StartRoutes extends StudioPanel {
       sampleLine.setBorder(divided(SPACE_12, SPACE_12));
       card.add(sampleLine);
     }
-    serverLine.setBorder(divided(SPACE_12, 0));
+    serverLine.setBorder(divided(SPACE_12, SPACE_12));
     card.add(serverLine);
-    append(card);
-    append(Box.createVerticalStrut(SPACE_16));
+    // The plan folder is the one route that does not start a site, so it closes the card as a
+    // quiet line rather than a fourth route with its own button column.
     var hint = Ui.small("Inspect a saved plan without opening a site.", "text-secondary");
     plan.setAlignmentY(Component.CENTER_ALIGNMENT);
     hint.setAlignmentY(Component.CENTER_ALIGNMENT);
-    append(Ui.row(SPACE_8, plan, hint));
+    // The row sits west in a full-width line, so the divider above it spans the card.
+    var planLine = new StudioPanel(new BorderLayout());
+    planLine.setOpaque(false);
+    planLine.add(Ui.row(SPACE_8, plan, hint), BorderLayout.WEST);
+    planLine.setBorder(divided(SPACE_8, 0));
+    card.add(planLine);
+    for (var line : card.getComponents()) ((JComponent) line).setAlignmentX(LEFT_ALIGNMENT);
+    append(card);
   }
 
   private void arrangeBesideRecents(RouteLine sampleLine) {
@@ -158,20 +166,17 @@ final class StartRoutes extends StudioPanel {
       return;
     }
     var card = card(SPACE_12);
-    card.setBorder(
-        BorderFactory.createCompoundBorder(
-            Ui.outline("border-subtle", StudioTheme.px("stroke-hairline"), true),
-            Ui.pad(SPACE_12, SPACE_12, SPACE_12, SPACE_12)));
     card.add(sampleLine);
     append(Box.createVerticalStrut(SPACE_12));
     append(card);
     append(reasonBesideButtons);
   }
 
+  /// A rounded card on the Welcome base, the same surface as the workspace's regions.
   private static JPanel card(int padding) {
-    var card = new StudioPanel();
+    var card = new PaneCard(null);
     card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-    StudioTheme.bg(card, "surface-editor");
+    StudioTheme.bg(card, "surface-panel");
     card.setBorder(Ui.pad(padding, padding, padding, padding));
     return card;
   }
@@ -184,6 +189,13 @@ final class StartRoutes extends StudioPanel {
   private void append(Component component) {
     if (component instanceof JComponent item) item.setAlignmentX(LEFT_ALIGNMENT);
     add(component);
+  }
+
+  /// The height that the reason the server route is blocked adds, which comes and goes with the
+  /// engine. Welcome leaves it out when it places the routes, so they keep their place.
+  int reasonHeight() {
+    if (reasonBesideButtons.getParent() != this) return serverLine.noteHeight();
+    return reasonBesideButtons.isVisible() ? reasonBesideButtons.getPreferredSize().height : 0;
   }
 
   /// Follows the actions' availability. The server route says why it is blocked, in text.

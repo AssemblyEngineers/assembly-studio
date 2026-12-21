@@ -24,8 +24,7 @@ import javax.swing.Timer;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.settings.StudioPreferences.RecentSite;
 import org.assemblyengine.studio.theme.StudioTheme;
-import org.assemblyengine.studio.theme.Theme;
-import org.assemblyengine.studio.theme.Tokens;
+import org.assemblyengine.studio.ui.PaneCard;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
@@ -35,13 +34,19 @@ import org.assemblyengine.studio.ui.Ui;
 /// A first visit leads with the routes that work without anything installed. A returning builder
 /// leads with recent sites, and the same routes stay below them. The engine note comes last and
 /// never takes focus: only the server route needs an engine.
+///
+/// Everything sits in one column on the window's base surface: the brand, then the choices and the
+/// engine note as rounded cards, like the regions of the workspace. The column is centered and no
+/// wider than `layout-welcome-width`, so a wide window adds margin rather than empty card.
 public final class WelcomePanel extends StudioPanel {
   public static final String OPEN_EXAMPLE = StartRoutes.OPEN_SAMPLE;
+  private static final int SPACE_4 = StudioTheme.px("space-4");
   private static final int SPACE_8 = StudioTheme.px("space-8");
+  private static final int SPACE_12 = StudioTheme.px("space-12");
   private static final int SPACE_16 = StudioTheme.px("space-16");
   private static final int SPACE_24 = StudioTheme.px("space-24");
   private static final int SPACE_32 = StudioTheme.px("space-32");
-  private static final int BRAND_WIDTH = StudioTheme.px("dock-overlay-width");
+  private static final int COLUMN_WIDTH = StudioTheme.px("layout-welcome-width");
   private static final int FILTER_THRESHOLD = 4;
   private static final String HISTORY_UNREADABLE =
       "Studio couldn’t read recent sites. Open a site below to continue.";
@@ -50,7 +55,9 @@ public final class WelcomePanel extends StudioPanel {
   private final RecentSiteList recents;
   private final StartRoutes routes;
   private final EngineNote engineNote;
-  private final JPanel engineSlot = new StudioPanel(new BorderLayout());
+  private final JPanel engineCard = new PaneCard(new BorderLayout());
+  private final JPanel engineSlot = new EngineSlot();
+  private final JPanel recentsCard = new PaneCard(new BorderLayout());
   private final JPanel stack = new StudioPanel();
   private final JPanel heading;
   private final JLabel headingText;
@@ -58,6 +65,7 @@ public final class WelcomePanel extends StudioPanel {
       Ui.small("If a site has moved, open its new folder.", "text-secondary");
   private final JLabel feedback = Ui.small("", "text-secondary");
   private final JPanel content = new StudioPanel(new BorderLayout());
+  private JPanel brand;
   private boolean returning;
   private boolean awaitingRecents;
   private boolean reserveRecents;
@@ -116,10 +124,12 @@ public final class WelcomePanel extends StudioPanel {
     routes = new StartRoutes(actions, this::lineWidth, new SamplePreview());
     engineNote = new EngineNote(actions, this::lineWidth);
     engineSlot.setOpaque(false);
+    StudioTheme.bg(engineCard, "surface-panel");
+    engineCard.add(engineNote, BorderLayout.CENTER);
+    recentsCard.add(recents.view(), BorderLayout.CENTER);
 
-    add(brandPanel(), BorderLayout.WEST);
-    StudioTheme.bg(content, "surface-panel");
-    insetContent(0);
+    StudioTheme.bg(this, "surface-base");
+    content.setOpaque(false);
     stack.setLayout(new BoxLayout(stack, BoxLayout.Y_AXIS));
     stack.setOpaque(false);
     content.add(PaneContent.top(stack), BorderLayout.CENTER);
@@ -132,6 +142,7 @@ public final class WelcomePanel extends StudioPanel {
     heading.setMaximumSize(new Dimension(Integer.MAX_VALUE, heading.getPreferredSize().height));
     recentHelp.setName("welcomeRecentHelp");
     feedback.setName("welcomeFeedback");
+    feedback.setBorder(Ui.pad(SPACE_8, 0, 0, 0));
     feedback.setVisible(false);
     if (!awaitingRecents && history.size() >= FILTER_THRESHOLD) addFilter();
 
@@ -140,21 +151,9 @@ public final class WelcomePanel extends StudioPanel {
     else if (returning) recents.show(history);
   }
 
-  /// The width a route has for its line, which is the window less the brand column and margins.
+  /// The width of the Welcome column, which is also the width a route has for its card.
   private int lineWidth() {
-    return Math.min(roomForLines(), StudioTheme.px("layout-welcome-width"));
-  }
-
-  private int roomForLines() {
-    return getWidth() - BRAND_WIDTH - 2 * SPACE_32;
-  }
-
-  /// Leaves the room past the widest useful line on the right, so in a wide window a route's button
-  /// stays near the words it belongs to.
-  private void insetContent(int spare) {
-    int inset = PaneContent.inset();
-    content.setBorder(
-        Ui.pad(SPACE_24 - inset, SPACE_32 - inset, SPACE_32 - inset, SPACE_32 - inset + spare));
+    return Math.max(0, Math.min(getWidth() - 2 * SPACE_32, COLUMN_WIDTH));
   }
 
   /// Lays the stack out for what the window shows now. Recent sites lead when there are any, and
@@ -164,19 +163,23 @@ public final class WelcomePanel extends StudioPanel {
     var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     stack.removeAll();
     headingText.setText(returning ? "Recent sites" : "Open or start a site");
+    // Beside recent sites the brand takes one line, so the list keeps its rows in a short window.
+    brand = brandPanel(returning);
+    append(brand);
+    append(Box.createVerticalStrut(SPACE_24));
     append(heading);
-    append(Box.createVerticalStrut(SPACE_16));
+    append(Box.createVerticalStrut(SPACE_8));
     if (returning) {
-      append(recents.view());
+      append(recentsCard);
       append(Box.createVerticalStrut(SPACE_8));
       append(recentHelp);
-      append(Box.createVerticalStrut(SPACE_16));
+      append(Box.createVerticalStrut(SPACE_12));
     }
     routes.arrange(returning);
     append(routes);
-    append(Box.createVerticalStrut(SPACE_16));
-    append(engineSlot);
     append(feedback);
+    append(Box.createVerticalStrut(SPACE_12));
+    append(engineSlot);
     refreshActions(engineMissing);
     if (focus instanceof JButton button && SwingUtilities.isDescendingFrom(button, routes))
       focuser.accept(button);
@@ -244,31 +247,31 @@ public final class WelcomePanel extends StudioPanel {
     if (!sites.isEmpty()) recents.show(sites);
   }
 
-  private static JPanel brandPanel() {
-    var panel = new StudioPanel();
-    panel.setName("welcomeBrand");
-    panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
-    panel.setBackground(Tokens.get().color("brand-ink", Theme.DARK));
-    panel.setOpaque(true);
-    panel.setBorder(Ui.pad(SPACE_32, SPACE_32, SPACE_32, SPACE_32));
-    panel.setPreferredSize(new Dimension(BRAND_WIDTH, 0));
+  /// The mark beside the name and one line about Studio, on the base in the current theme's colors.
+  /// A compact brand puts the line after the name rather than under it.
+  private static JPanel brandPanel(boolean compact) {
     var mark = new BrandMark();
-    mark.setAlignmentX(LEFT_ALIGNMENT);
+    mark.setAlignmentY(compact ? CENTER_ALIGNMENT : TOP_ALIGNMENT);
     var name = new JLabel("Assembly Studio");
     name.setFont(StudioTheme.font("ui-display"));
-    name.setForeground(Tokens.get().color("syn-name", Theme.DARK));
-    name.setAlignmentX(LEFT_ALIGNMENT);
+    StudioTheme.fg(name, "text-primary");
     var note =
-        new JLabel(
-            "<html>Write design files and preview changes<br>to your Minecraft world.</html>");
+        Ui.label(
+            "Write design files and preview changes to your Minecraft world.", "text-secondary");
     note.setFont(StudioTheme.font("ui-body"));
-    note.setForeground(Tokens.get().color("text-secondary", Theme.DARK));
-    note.setAlignmentX(LEFT_ALIGNMENT);
-    panel.add(mark);
-    panel.add(Box.createVerticalStrut(SPACE_24));
-    panel.add(name);
-    panel.add(Box.createVerticalStrut(SPACE_8));
-    panel.add(note);
+    JPanel words;
+    if (compact) {
+      // Bottom alignment puts the two lines of different sizes on nearly one baseline.
+      name.setAlignmentY(BOTTOM_ALIGNMENT);
+      note.setAlignmentY(BOTTOM_ALIGNMENT);
+      words = Ui.row(SPACE_12, name, note);
+      words.setAlignmentY(CENTER_ALIGNMENT);
+    } else {
+      words = Ui.column(SPACE_4, name, note);
+      words.setAlignmentY(TOP_ALIGNMENT);
+    }
+    var panel = Ui.row(SPACE_16, mark, words);
+    panel.setName("welcomeBrand");
     return panel;
   }
 
@@ -277,7 +280,7 @@ public final class WelcomePanel extends StudioPanel {
     var previousFocus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     engineMissing = missingEngine;
     engineSlot.removeAll();
-    if (missingEngine) engineSlot.add(engineNote, BorderLayout.CENTER);
+    if (missingEngine) engineSlot.add(engineCard, BorderLayout.CENTER);
     routes.refresh();
     // The note's button leaves the window with the note, and focus must not leave with it.
     if (!missingEngine && previousFocus == engineNote.choose()) focuser.accept(initialFocus());
@@ -336,30 +339,56 @@ public final class WelcomePanel extends StudioPanel {
     return recents.ready();
   }
 
+  /// Centers the column across the window, and places it a little above the middle while the column
+  /// is shorter than the window. Feedback and the server route's reason are left out of that
+  /// height, so text that comes and goes with them does not move the routes.
   @Override
   public void doLayout() {
-    insetContent(Math.max(0, roomForLines() - lineWidth()));
+    int spare = getWidth() - lineWidth();
     stack.invalidate();
     if (returning) sizeRecents();
+    int steady = stack.getPreferredSize().height - routes.reasonHeight();
+    if (feedback.isVisible()) steady -= feedback.getPreferredSize().height;
+    // Slightly above the middle, where a centered block reads as centered.
+    int top = Math.max(SPACE_24, (getHeight() - steady) * 2 / 5);
+    // PaneContent adds its own inset on every side, which the margins already count.
+    int inset = PaneContent.inset();
+    content.setBorder(
+        Ui.pad(top - inset, spare / 2 - inset, SPACE_24 - inset, spare - spare / 2 - inset));
     super.doLayout();
   }
 
-  /// The list takes the height the rest of the stack leaves, and no more than its rows need. The
-  /// engine note's height is held back even while it is hidden, so the routes do not move when an
+  /// The list takes the height the rest of the column leaves, and no more than its rows need. The
+  /// engine slot holds the note's height even while it is empty, so the routes do not move when an
   /// engine is found or lost.
   private void sizeRecents() {
-    int remainder = getHeight() - SPACE_24 - SPACE_32;
+    int remainder = getHeight() - 2 * SPACE_24;
     for (var child : stack.getComponents()) {
-      if (child != recents.view() && child.isVisible())
-        remainder -= child.getPreferredSize().height;
+      if (child != recentsCard && child.isVisible()) remainder -= child.getPreferredSize().height;
     }
-    if (!engineMissing) remainder -= engineNote.getPreferredSize().height;
     int row = RecentColumns.ROW_HEIGHT;
     int height =
         reserveRecents
             ? Math.max(row, remainder)
             : Math.min(recents.contentHeight(), Math.max(row, remainder));
     recents.view().setPreferredSize(new Dimension(1, height));
+  }
+
+  /// Holds the engine card, and the card's height while it is absent.
+  private final class EngineSlot extends StudioPanel {
+    EngineSlot() {
+      super(new BorderLayout());
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      return new Dimension(super.getPreferredSize().width, engineCard.getPreferredSize().height);
+    }
+
+    @Override
+    public Dimension getMaximumSize() {
+      return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+    }
   }
 
   @Override
