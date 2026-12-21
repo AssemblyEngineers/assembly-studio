@@ -31,6 +31,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JTextArea;
@@ -234,7 +235,9 @@ class ArtifactDispatchTest {
         assertFalse(PlanTestHooks.readWhole(view.planPane(), STAGED));
         assertEquals(
             "256 writes, 0 clears",
-            named(view.planPane(), "selectedPlanSummary", JTextArea.class).getText());
+            named(view.planPane(), "selectedPlanFigures", JComponent.class)
+                .getAccessibleContext()
+                .getAccessibleName());
         assertNull(view.unavailableReason(PlanTestHooks.COMPARE_APPLY));
         assertNull(view.unavailableReason(PlanTestHooks.COMPARE_RENDER));
         view.run(PlanTestHooks.COMPARE_RENDER);

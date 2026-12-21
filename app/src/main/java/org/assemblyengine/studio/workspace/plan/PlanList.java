@@ -26,6 +26,7 @@ import javax.swing.ToolTipManager;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.ContextMenus;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
+import org.assemblyengine.studio.forms.InspectorGroup;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Chip;
 import org.assemblyengine.studio.ui.Dates;
@@ -185,15 +186,16 @@ public final class PlanList extends StudioPanel {
   private Map<String, ArtifactDate> shownDates = Map.of();
   private final Map<String, SiteArtifacts.Receipt> rollbacks = new HashMap<>();
 
+  private final InspectorGroup card;
+
   PlanList() {
     super(new BorderLayout(0, StudioTheme.px("space-4")));
     setOpaque(false);
     int pad = StudioTheme.px("space-8");
     setBorder(Ui.pad(pad, pad, 0, pad));
     var heading = Ui.title("Plans");
-    heading.setBorder(Ui.pad(0, StudioTheme.px("space-4"), 0, 0));
-    add(heading, BorderLayout.NORTH);
-    StudioTheme.bg(list, "surface-panel");
+    // The list fills the card, so its rows sit on the card's fill rather than the pane's.
+    StudioTheme.bg(list, "inspector-group");
     ToolTipManager.sharedInstance().registerComponent(list);
     list.setName("planRecords");
     list.getAccessibleContext().setAccessibleName("Plans and receipts");
@@ -213,7 +215,11 @@ public final class PlanList extends StudioPanel {
         new JScrollPane(
             list, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
     scroll.setBorder(null);
-    add(scroll);
+    StudioTheme.bg(scroll.getViewport(), "inspector-group");
+    // Rows pad themselves and paint their selection across the card, so the list is held flush.
+    scroll.putClientProperty(InspectorGroup.FLUSH, Boolean.TRUE);
+    card = new InspectorGroup(heading, scroll);
+    add(card);
     setVisible(false);
   }
 
@@ -227,7 +233,12 @@ public final class PlanList extends StudioPanel {
               + getInsets().bottom
               + StudioTheme.px("header-height")
               + StudioTheme.px("row-height");
-      size.height = Math.min(size.height, Math.max(headingAndOneRow, parent.getHeight() / 3));
+      // The third is the list's own share, so the card's padding comes on top of it rather than
+      // out of the rows.
+      var edge = card.getInsets();
+      int chrome = edge.top + edge.bottom + ((BorderLayout) card.getLayout()).getVgap();
+      size.height =
+          Math.min(size.height, chrome + Math.max(headingAndOneRow, parent.getHeight() / 3));
     }
     return size;
   }

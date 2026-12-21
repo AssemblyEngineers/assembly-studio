@@ -18,6 +18,7 @@ import javax.swing.Scrollable;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection.RecordedStatus;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
+import org.assemblyengine.studio.forms.InspectorGroup;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Chip;
@@ -54,8 +55,12 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
   private final JLabel changesTitle = Ui.title("Recorded changes");
   private final Prose rollbackDetails =
       named("receiptRollbackDetails", Prose.small("", "text-primary"));
+  // Facts and recorded changes each sit in a quiet card, as the plan's counts and the Inspector's
+  // settings do. The wording inside them is the receipt's own and stays as it was.
   private final JPanel changes =
-      Ui.column(StudioTheme.px("space-2"), changesTitle, cells, rollbackDetails);
+      new InspectorGroup(
+          changesTitle, Ui.column(StudioTheme.px("space-2"), cells, rollbackDetails));
+  private final InspectorGroup factsCard;
   private final Prose note = named("receiptNote", Prose.of("", "text-secondary"));
   private final JPanel diagnostic = new StudioPanel(new BorderLayout());
   private final JButton retry =
@@ -92,14 +97,16 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
     state.setOpaque(false);
     diagnostic.setOpaque(false);
     int gap = StudioTheme.px("space-6");
-    var facts = artifactFacts(kindRow, planRow, planDate, serverRow, targetRow);
+    factsCard =
+        new InspectorGroup(null, artifactFacts(kindRow, planRow, planDate, serverRow, targetRow));
     var actions = Ui.column(StudioTheme.px("space-4"), Ui.row(gap, rollback, check), actionReason);
     var stateRow = new StudioPanel(new BorderLayout());
     stateRow.setOpaque(false);
     stateRow.add(state, BorderLayout.WEST);
     add(
         PaneContent.top(
-            Ui.column(gap, stateRow, facts, changes, note, actions, retry, diagnostic, details)));
+            Ui.column(
+                gap, stateRow, factsCard, changes, note, actions, retry, diagnostic, details)));
 
     rollback.addActionListener(event -> {
       if (receiptActions != null) rollbackRequested.accept(receiptActions.receiptId());
@@ -144,7 +151,8 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
     viewportWidth = width;
     note.setWidthHint(Math.max(1, width - 2 * PaneContent.inset()));
     actionReason.setWidthHint(Math.max(1, width - 2 * PaneContent.inset()));
-    rollbackDetails.setWidthHint(Math.max(1, width - 2 * PaneContent.inset()));
+    rollbackDetails.setWidthHint(
+        Math.max(1, InspectorGroup.contentWidth(width - 2 * PaneContent.inset())));
     revalidate();
   }
 
@@ -258,6 +266,12 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
     var targetId = receipt == null ? null : receipt.rollsBack();
     exactText(target, targetId == null ? null : shortReceiptId(targetId), targetId);
     targetRow.setVisible(targetId != null);
+    // A card with no fact to hold would be an empty band.
+    factsCard.setVisible(
+        kindRow.isVisible()
+            || planRow.isVisible()
+            || serverRow.isVisible()
+            || targetRow.isVisible());
   }
 
   private void showCounts(ReceiptInspection.Result result) {

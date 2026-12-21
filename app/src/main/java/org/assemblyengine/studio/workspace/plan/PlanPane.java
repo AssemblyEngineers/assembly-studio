@@ -30,6 +30,7 @@ import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.cli.PlanEvents;
+import org.assemblyengine.studio.forms.InspectorGroup;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Chip;
@@ -106,15 +107,23 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
           artifactFact("World snapshot", snapshot),
           artifactFact("Engine build", engine));
   private final JPanel badge = lead.badge();
+  private final PlanFigures figures = new PlanFigures();
+  // What the summary says beyond the counts, such as stages and releases, or the whole summary
+  // when the counts were not read.
   private final Prose summary = Prose.of("", "text-primary");
   private final Prose design = Prose.of("", "text-secondary");
   private final Prose details = Prose.of("", "text-secondary");
   private final Prose applyBlock = lead.applyBlock();
   private final JPanel problemDetails = new StudioPanel(new BorderLayout());
-  private final JButton next = Buttons.secondary("", Buttons.Height.COMPACT);
+  // Quiet like Show in preview beside it, so the card offers its steps at one weight. Roll back is
+  // one of them, and it only opens the review.
+  private final JButton next = Buttons.quiet("", Buttons.Height.COMPACT);
   private final JPanel nextRow = Ui.row(0, next);
   private final Prose inspectionRecord = Prose.small("", "text-secondary");
   private final Disclosure disclosure;
+  private final InspectorGroup countsCard;
+  private final InspectorGroup actionsCard;
+  private final InspectorGroup detailsCard;
   private final MaterialPanel material = new MaterialPanel();
   private final PlanRenders renders;
   private static final int MATERIAL_TAB = 1;
@@ -245,15 +254,29 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
         "Show selected plan in preview",
         () -> MenuBars.dispatch(actions, SHOW_PLAN));
     showInPreview.putClientProperty("studio.actionId", SHOW_PLAN);
-    var actionsRow = Ui.row(gap, showInPreview);
-    actionsRow.setName("selectedPlanPreviewActions");
+    actionsCard = new InspectorGroup(null, flush(Ui.row(gap, showInPreview, nextRow)));
+    actionsCard.setName("selectedPlanPreviewActions");
+    countsCard = new InspectorGroup(null, Ui.stack(gap, figures, summary, rolledBackLine));
+    countsCard.setName("selectedPlanCounts");
 
     var detailFacts = Ui.column(gap, header, design, facts, details, inspectionRecord);
+    // The toggle pads its own label, so the card holds the disclosure flush and the facts are
+    // brought in to the card's text edge here.
+    int factsEdge = StudioTheme.px("space-6");
+    detailFacts.setBorder(Ui.pad(0, factsEdge, StudioTheme.px("space-2"), factsEdge));
     disclosure = new Disclosure("Details", "planDetailsDisclosure", detailFacts);
     disclosure.toggle().getAccessibleContext().setAccessibleName("Plan details");
-    installSummary(actionsRow);
+    detailsCard = new InspectorGroup(null, flush(disclosure));
+    installSummary();
     installEmptyState();
     clearPlan();
+  }
+
+  /// Marks a row of controls that pad their own text, so their labels line up with the text of the
+  /// card above rather than sitting a control's padding further in.
+  private static JComponent flush(JComponent row) {
+    row.putClientProperty(InspectorGroup.FLUSH, Boolean.TRUE);
+    return row;
   }
 
   /// Saved plans and receipts, with comparison. The list caps its height by its parent's, so its
@@ -336,19 +359,17 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     return lead;
   }
 
-  private void installSummary(JPanel actionsRow) {
+  private void installSummary() {
     var summaryBody =
         new SummaryBody(
-            summary,
-            rolledBackLine,
+            countsCard,
             snapshotLine,
             againRow,
             stagingRow,
-            actionsRow,
-            nextRow,
+            actionsCard,
             problemDetails,
             renders,
-            disclosure);
+            detailsCard);
     var scroll =
         new JScrollPane(
             summaryBody,
@@ -514,15 +535,28 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     var content = new PlanContents(evidence, result.version(), modified);
     contents.put(id, content);
     recordCells(id, content);
-    summary.setText(evidence.summary());
-    summary.getAccessibleContext().setAccessibleName(evidence.summary());
-    summary.setVisible(result.manifest() != null);
+    showCounts(evidence, PlanEvidence.counts(result.cells()));
+    countsCard.setVisible(result.manifest() != null);
     updateMetadata(metadata);
     updateManifestFacts(result);
     inspectionRecord.setVisible(false);
     updateActions();
     refreshHeader();
     return CompletableFuture.allOf(material.showPlan(result.cells()), renders.showPlan(id));
+  }
+
+  /// Shows the counts as figures and the rest of the summary as text under them.
+  private void showCounts(PlanEvidence evidence, PlanEvidence.CellCounts counts) {
+    String said = evidence.summary();
+    figures.setVisible(counts != null);
+    if (counts != null) {
+      figures.show(counts);
+      // The summary leads with the counts' sentence, which the figures now say.
+      said = said.substring(Math.min(said.length(), counts.text().length())).strip();
+    }
+    summary.setText(said);
+    summary.getAccessibleContext().setAccessibleName(said);
+    summary.setVisible(!said.isEmpty());
   }
 
   private PlanEvidence evidence(String id) {
@@ -652,6 +686,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
         cellsAvailable ? "These facts describe the saved plan, not the world now." : "");
     details.setVisible(cellsAvailable);
     disclosure.setVisible(manifest != null);
+    detailsCard.setVisible(manifest != null);
     problemDetails.removeAll();
     String diagnostic =
         manifest == null ? result.reason() : cellsAvailable ? "" : result.cells().reason();
@@ -941,12 +976,15 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     void viewportChanged(int width) {
       if (viewportWidth == width) return;
       viewportWidth = width;
-      summary.setWidthHint(width);
+      // Text inside a card wraps at the card's text edge, not the viewport's.
+      int inCard = InspectorGroup.contentWidth(width);
+      figures.setWidthHint(inCard);
+      summary.setWidthHint(inCard);
+      rolledBackLine.setWidthHint(inCard);
       snapshotLine.setWidthHint(width);
-      rolledBackLine.setWidthHint(width);
-      inspectionRecord.setWidthHint(width);
-      details.setWidthHint(width);
-      design.setWidthHint(width);
+      inspectionRecord.setWidthHint(inCard);
+      details.setWidthHint(inCard);
+      design.setWidthHint(inCard);
       disclosure.content().invalidate();
       disclosure.invalidate();
       revalidate();

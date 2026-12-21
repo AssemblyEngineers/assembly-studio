@@ -149,8 +149,10 @@ class PlanPaneTest {
   }
 
   private static void assertVisibleStaging(PlanPane pane) throws Exception {
+    // The counts are figures that read as their sentence, and the text under them says the rest.
+    assertEquals("40 writes, 0 clears", counts(pane));
     var summary = (JTextArea) find(pane, "selectedPlanSummary");
-    assertEquals("40 writes, 0 clears\n8 stages, up to 5 cells per stage", summary.getText());
+    assertEquals("8 stages, up to 5 cells per stage", summary.getText());
     assertEquals(summary.getText(), summary.getAccessibleContext().getAccessibleName());
     var viewport = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, summary);
     assertNotNull(viewport);
@@ -651,7 +653,8 @@ class PlanPaneTest {
     assertTrue(date.getText().contains("Nov 2026"));
     assertEquals(
         "No completed Apply receipt found", ((JLabel) find(pane, "selectedPlanState")).getText());
-    assertTrue(summary.getText().contains("0 writes, 1 clears"));
+    assertEquals("0 writes, 1 clears", counts(pane));
+    assertTrue(summary.getText().isEmpty(), "the counts say everything the summary has");
     assertEquals("Matches current design", design.getText());
     assertFalse(design.getParent().isVisible());
     assertEquals("Summary", tabs(pane).getTitleAt(tabs(pane).getSelectedIndex()));
@@ -955,10 +958,7 @@ class PlanPaneTest {
         assertTrue(apply.getToolTipText().contains("no cells"));
         apply.doClick();
         assertTrue(planRecordDescription(pane).contains("No cells"));
-        assertTrue(
-            ((JTextArea) find(pane, "selectedPlanSummary"))
-                .getText()
-                .contains("0 writes, 0 clears"));
+        assertEquals("0 writes, 0 clears", counts(pane));
         return null;
       });
     } finally {
@@ -2172,6 +2172,11 @@ class PlanPaneTest {
       }
     });
     return result.get();
+  }
+
+  /// The plan's counts as a screen reader hears them.
+  private static String counts(PlanPane pane) {
+    return find(pane, "selectedPlanFigures").getAccessibleContext().getAccessibleName();
   }
 
   private static void capture(JComponent panel, int width, int height, String name)

@@ -60,6 +60,10 @@ public final class ReceiptEligibility {
       case MALFORMED -> "The receipt file is not valid. It does not record a verified result.";
       case UNSUPPORTED -> "This receipt uses a format Studio can’t read.";
       case REFUSED -> "Studio didn’t open this receipt.";
+      // The receipt itself parsed, so its kind and plan still show above the reason. Saying it
+      // could not be read would contradict them; the gap is the request saved beside it.
+      case PARTIAL ->
+          "The request saved with this receipt is missing, so its result can’t be verified.";
       default -> "Studio couldn’t read this receipt.";
     };
   }

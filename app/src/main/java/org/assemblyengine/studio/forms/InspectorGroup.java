@@ -25,7 +25,7 @@ public final class InspectorGroup extends StudioPanel {
   /// Marks a row that draws its own horizontal inset, such as a shape row whose hover and focus
   /// states fill the group's width, or a body whose rows are already inset. Other rows are inset to
   /// the group's text edge.
-  static final String FLUSH = "inspectorGroup.flush";
+  public static final String FLUSH = "inspectorGroup.flush";
 
   /// A group whose first row is its header. The header may be null for a group of plain rows.
   public InspectorGroup(JComponent header, Component body) {
@@ -35,6 +35,12 @@ public final class InspectorGroup extends StudioPanel {
     setBorder(Ui.pad(edge, StudioTheme.px("space-2"), edge, StudioTheme.px("space-2")));
     if (header != null) add(inset(header), BorderLayout.NORTH);
     add(inset(body), BorderLayout.CENTER);
+  }
+
+  /// The width a plain row has inside a group `groupWidth` wide, for text whose height follows its
+  /// width and is asked for before the group is laid out.
+  public static int contentWidth(int groupWidth) {
+    return Math.max(0, groupWidth - 2 * (StudioTheme.px("space-2") + textInset()));
   }
 
   /// The inset that puts plain text on the same edge as the labels of a shape row.

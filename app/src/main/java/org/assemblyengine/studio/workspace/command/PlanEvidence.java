@@ -160,7 +160,14 @@ public record PlanEvidence(
     };
   }
 
-  private record CellCounts(long writes, long clears, long confirms, long conflicts) {
+  /// The cells of a saved plan by what each one does, or null when the cells were not read. The
+  /// Plan pane shows them as figures, and [CellCounts#text] is the sentence the summary leads with.
+  public static CellCounts counts(PlanCells.Result cells) {
+    return CellCounts.of(cells);
+  }
+
+  /// How many cells of a plan write, clear, confirm or conflict.
+  public record CellCounts(long writes, long clears, long confirms, long conflicts) {
     static CellCounts of(PlanCells.Result cells) {
       if (cells.status() != PlanCells.Status.AVAILABLE) return null;
       long writes = 0;
@@ -184,7 +191,9 @@ public record PlanEvidence(
       return CellState.EMPTY;
     }
 
-    String text() {
+    /// The counts as one sentence, which leaves out confirmations and conflicts when there are
+    /// none.
+    public String text() {
       return String.format(Locale.ROOT, "%,d writes, %,d clears", writes, clears)
           + (confirms == 0 ? "" : String.format(Locale.ROOT, ", %,d confirmations", confirms))
           + (conflicts == 0 ? "" : String.format(Locale.ROOT, ", %,d conflicts", conflicts));
