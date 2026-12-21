@@ -355,5 +355,16 @@ been fixed since. The rest is open.
    surprised in the walkthrough.
 10. The Apply and Roll back sheets grew an empty band in high contrast only because the
     walkthrough switched theme under an open sheet. The sheet is modal, so a user cannot do that.
-    A sheet opened in high contrast has not been captured.
+    The Trust sheet opened in high contrast (`hc/trust-1440x900.png`) has no band. An Apply or Roll
+    back sheet opened in high contrast has not been captured.
+11. At 1280 wide with the Agent or the Inspector in the sidebar, the editor is about 460 px and line 3 of
+    `east.ae` ends at "-32" under a horizontal scrollbar. The editor keeps its floor, so this is
+    the sidebar's default width against a small window. Soft wrap or a narrower sidebar at this
+    size would show the line. Size: small.
+12. At 1728 and 1920 wide with the Inspector pinned, the site column is about 240 px and the tree's size
+    column runs into the names: `roof_trim 10 × 1 × 8` touches, and `center_tiles` and `old_shed`
+    lose their size. Drop the size column below a width, or give the pinned layout the wider column the
+    1440 layout has. Size: small.
+13. Render with no renders shows a plan id, two empty pickers (View, Image) and a disabled Actual
+    size above "No renders yet". Hide the row until there is a render. Size: small.
 
