@@ -280,3 +280,57 @@ Open, most valuable first:
 23. The 3D canvas menu's header row, the element's name, is drawn in muted grey and reads as a
     disabled item. Size: small.
 
+
+## Second pass
+
+Findings 19 to 23 are closed, along with the plural in "Width 1 blocks".
+
+- 19: the walk repairs its own copy of the sample under the walk home (`LocalCopyRepair` writes the
+  missing receipt request and a plan with no blocking findings) and reaches both confirmations. It
+  captures them in the three themes and cancels. It never presses the confirming button.
+- 20 and 21: a command hidden on the sample now gives its own reason when asked for, the Apply
+  refusal names the plan it would use when none is open, and a receipt with no request file says so
+  under the Receipt field with what to do next.
+- 22: Fit to site fits a recorded sample's subject beside the tool palette.
+- 23: a context menu's header is a title in primary text with a separator under it.
+
+What the confirmations showed, ranked. None is fixed yet.
+
+1. Apply's confirmation has three collapsed commands. Two are "Show command 1 of 2" and "2 of 2"
+   and the third is a bare "Show command" (the read after Apply). Roll back has two bare "Show
+   command" rows. Name each by what it runs, and consider opening the one that changes the world,
+   since rule 1 wants the effective command one step away and it is, but only just. Size: small.
+2. The lead sentence uses the short id (plan p-400d5cd5, receipt r-1) and the row below uses the
+   full one. Use one form. Size: small.
+3. Switching theme while the confirmation is open leaves the high contrast sheet wider and taller,
+   with an empty band above the acknowledgement. A sheet opened in high contrast was not captured.
+   Size: small.
+4. On the local copy, the two "Studio couldn't load" banners push the workspace down and the
+   command palette opens over them. Size: small.
+5. In Findings, the detail can keep describing one finding while the editor and preview show
+   another after Next finding. Size: medium.
+6. After hiding and showing the site pane, the editor and preview split is not restored. Size:
+   small.
+7. "Drawing tools will load after the design check finishes." stays in the status bar after
+   drawing has started. Size: small.
+8. Tooltips and menus that open over the thing they describe: field help in the Inspector, the
+   site button's tooltip over the view tabs, the Run row's menu. Size: small each.
+
+The step by step notes for every walkthrough image are in
+`build/visual-review/walkthrough/notes.md` after a run.
+
+What the last full capture showed, by eye, in the three themes. None is fixed yet.
+
+1. The site tree's file and element menus have no title and open over the row they belong to, so
+   the row's name is hidden while its menu is up. Size: small.
+2. Settings is an ordinary window whose edge macOS should draw. In the capture it is a square
+   block with no shadow, and Reduce motion is disabled there. Size: small.
+3. The neotrains sample has no ground grid, and its tower is cut by the right edge at the recorded
+   camera. Size: medium, since it needs the sample's box to reach the 3D view.
+4. With the tool palette open and a framed element, the road finding's bar runs under the palette.
+   Size: small.
+5. In Side, the size label sits over the element's handles. Size: small.
+6. The Trust sheet and the Run pane print the site's absolute path in full. A long path wraps to
+   three lines in the sheet. Size: small.
+7. The canvas menu opens over the camera hint. Size: small.
+

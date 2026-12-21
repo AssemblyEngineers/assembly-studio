@@ -119,7 +119,24 @@ Everything that floats over the canvas is one family: `surface-raised` with a `b
 - An element's size label is a neutral pill: its name in `text-primary`, its measurement in
   `text-secondary`, led by a dot of `cad-selection` or `cad-hover` when it is selected or under the
   pointer.
-- The grip hint and the camera hint are pills at the bottom of the canvas. At most one shows.
+- The grip hint and the camera hint are pills at the bottom of the canvas. At most one shows. A hint
+  stays on one line, centred in the room beside the palette: `CanvasHints` holds shorter forms of
+  each hint and the layout picks the longest that fits, or none. The accessible description keeps
+  the full text.
+- A palette taller than the canvas scrolls. `PaletteEdge` ends it on a whole row and fades the
+  bottom into `surface-raised` over `space-24` while more tools lie below.
+- The legend in Top and Side is a rounded card like the hint.
+
+A recorded sample has no outlines to fit, so its home is the recorded camera. When the palette
+covers that framing, or the pane is too narrow to hold the recorded subject,
+`SceneProjection.frameRecorded` fits the subject into the clear part of the canvas, and the
+recorded camera returns when there is room again. A subject with a known box is fitted by its
+corners, so the camera backs away only as far as the box needs, and one without a box is fitted as
+a sphere (`SphereFit`). The home follows the pane until the builder moves the camera.
+
+A fitted site frame that still fits the pane never backs away. It comes nearer when the pane has
+grown, but only when the new fit is nearer by more than two percent (`SceneFraming.NEARER_FIT`),
+so a pane that was narrow for a moment while it opened does not leave the site small.
 
 The 3D frame is drawn with 4x multisampling where the driver offers it. Far cells fade toward the
 canvas color, at most halfway, and a marked cell keeps its color at any distance. The ground grid
@@ -150,7 +167,9 @@ sentence of counts. Anything else the summary says, such as stages, sits under t
 card. Show in preview and the next step the plan offers are quiet buttons in a card of their own,
 and Details is a disclosure in a third. In History the list of plans and receipts fills a card
 under its heading, and a receipt puts its facts and its recorded changes in cards with the
-receipt's wording unchanged. Apply and Render stay in the pane's header. When the next step is
+receipt's wording unchanged. Material puts the cell counts in one card and the block table in
+another, with the table's column names as the card's header and the caveat as quiet text under
+both. Apply and Render stay in the pane's header. When the next step is
 Roll back it is as quiet as Show in preview and only opens its review.
 
 ## Welcome
@@ -169,6 +188,9 @@ card under the choices says so. Its height is held while it is gone, and the col
 without the text that comes and goes with the engine, so no route moves when an engine is found or
 lost.
 
+The sample's thumbnail is drawn on the theme's `surface-canvas` (`SampleGround` removes the
+recorded dark ground), so it belongs to the card in light as well.
+
 ## Menus
 
 A row's right-click menu lists its commands in one group order: the row's primary command, other
@@ -186,11 +208,17 @@ action can name as its place.
 Every popup (menu bar dropdowns, context menus, the Layout menu and combo lists) is a `surface-raised`
 card with `radius-lg` corners, a `border-subtle` hairline and `space-4` of room inside the edge. The
 selected row is a `radius-md` rounded highlight that stops short of that edge, and separators use
-`border-subtle`. High contrast keeps its `shadow-popup` outline in place of the hairline.
+`border-subtle`. A context menu is at least `menu-min-width` wide, so a two-item menu is the same
+card as a long one. A menu's header is a title, not an item: the name in the code face, bold, in
+`text-primary`, with a separator under it, lined up with the row labels. The keys and the pointer
+pass over it. The top bar's Layout menu hangs from the right edge of its button and keeps `pane-gap`
+from the window's edges. High contrast keeps its `shadow-popup` outline in place of the hairline.
 `StudioTheme` sets the FlatLaf keys and `PopupSurface` paints the edge, so a new menu needs no
 styling of its own. A sheet such as Trust site is a `radius-pane` card with a `border-subtle` edge
 and the `shadow-dialog` shadow (the outline in high contrast). Settings opens as an ordinary
-window, so macOS draws its corners, edge and shadow.
+window, so macOS draws its corners, edge and shadow. Inside, it sits on `surface-base`: the page
+list is a `PaneCard` in the sidebar's style, and the page is a `PaneCard` of `InspectorGroup` cards
+(`SettingsGroup`), each with its help as quiet text under its controls.
 
 ## Interaction
 
