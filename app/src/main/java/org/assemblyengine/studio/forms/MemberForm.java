@@ -59,6 +59,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.EditSaveProgress;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Icons;
+import org.assemblyengine.studio.ui.InspectorGroup;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;

@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.forms;
+package org.assemblyengine.studio.ui;
 
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -13,8 +13,6 @@ import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.JComponent;
 import org.assemblyengine.studio.theme.StudioTheme;
-import org.assemblyengine.studio.ui.StudioPanel;
-import org.assemblyengine.studio.ui.Ui;
 
 /// One group of Inspector settings on a soft rounded fill, with an optional header row.
 ///
@@ -44,7 +42,7 @@ public final class InspectorGroup extends StudioPanel {
   }
 
   /// The inset that puts plain text on the same edge as the labels of a shape row.
-  static int textInset() {
+  public static int textInset() {
     return StudioTheme.px("space-6");
   }
 
@@ -53,7 +51,7 @@ public final class InspectorGroup extends StudioPanel {
   /// The inset joins the row's own border rather than wrapping the row in a holder. A row whose
   /// height follows its width, such as a wrapped choice, revalidates while it is laid out, and a
   /// holder between it and its column kept the column's cached height from seeing that.
-  static Component inset(Component row) {
+  public static Component inset(Component row) {
     if (!needsInset(row)) return row;
     var component = (JComponent) row;
     var pad = Ui.pad(0, textInset(), 0, textInset());
@@ -88,7 +86,8 @@ public final class InspectorGroup extends StudioPanel {
 
   /// Fills `target`'s bounds with rounded corners and draws an edge of `stroke` pixels inside them.
   /// A null color skips that part, so a row can show only a hover edge or only a selected fill.
-  static void paintRounded(Graphics source, JComponent target, Color fill, Color edge, int stroke) {
+  public static void paintRounded(
+      Graphics source, JComponent target, Color fill, Color edge, int stroke) {
     var g = (Graphics2D) source.create();
     try {
       g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
