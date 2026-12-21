@@ -13,14 +13,18 @@ public final class PreviewReadiness {
 
   private PreviewReadiness() {}
 
-  /// Whether the frame on screen was drawn for the pane's present camera, size and scene. Call on
-  /// the event thread, in the same turn that paints.
+  /// Whether the frame on screen was drawn for the pane's present camera, size and scene, or, in
+  /// the Top and Side views, whether the terrain images belong to the present cut. Call on the
+  /// event thread, in the same turn that paints.
   ///
   /// @throws IllegalStateException if graphics failed, since no later frame can arrive
   public static boolean current(View3dPane view) {
     if (view.failure() != null)
       throw new IllegalStateException("The 3D view failed: " + view.failure());
-    return !drawsScene(view) || view.hasCurrentSceneFrame();
+    // The Top and Side views paint the terrain from images a worker projects, so they are current
+    // only once those have arrived for the layer or section on screen.
+    if (!drawsScene(view)) return view.worldSliceSettled();
+    return view.hasCurrentSceneFrame();
   }
 
   /// Whether the pane should be showing a drawn scene. A site with nothing to draw says so on a

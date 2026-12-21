@@ -50,6 +50,8 @@ final class WorldSlices implements AutoCloseable {
 
   private boolean held;
   private boolean published;
+  // Set when the current cut's failure has been reported, so a waiting caller stops waiting.
+  private boolean reported;
 
   // One running projection and one replaceable request, even during a burst of tile arrivals.
   void show(Cut cut) {
@@ -57,7 +59,10 @@ final class WorldSlices implements AutoCloseable {
     synchronized (this) {
       if (closed || (!held && Objects.equals(wanted, cut))) return;
       clear = !Objects.equals(wanted, cut);
-      if (clear) published = false;
+      if (clear) {
+        published = false;
+        reported = false;
+      }
       held = false;
       wanted = cut;
       schedule();
@@ -78,6 +83,14 @@ final class WorldSlices implements AutoCloseable {
 
   void retry() {
     changed();
+  }
+
+  /// Whether the images on screen answer the present cut: nothing is asked for, or the cut's images
+  /// (or its failure) have been delivered and no newer projection is queued. A capture asks this so
+  /// it does not photograph a Top or Side view before its terrain arrives.
+  synchronized boolean settled() {
+    if (wanted == null || held) return true;
+    return (published || reported) && !queued && !dirty;
   }
 
   private synchronized void changed() {
@@ -178,6 +191,7 @@ final class WorldSlices implements AutoCloseable {
     SwingUtilities.invokeLater(() -> {
       synchronized (this) {
         if (closed || wanted != cut || held) return;
+        reported = true;
       }
       failed.accept(failure);
     });

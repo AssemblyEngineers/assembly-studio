@@ -226,4 +226,51 @@ class WorldSlicesTest {
       SwingUtilities.invokeAndWait(worker::close);
     }
   }
+
+  @Test
+  void aCutIsSettledOnlyOnceItsImagesHaveBeenDelivered() throws Exception {
+    var release = new CountDownLatch(1);
+    var done = new CountDownLatch(1);
+    var source =
+        new SceneSource() {
+          public List<TileMesh> meshes() {
+            try {
+              if (!release.await(5, TimeUnit.SECONDS))
+                throw new AssertionError("Timed out awaiting the release");
+            } catch (InterruptedException interrupted) {
+              Thread.currentThread().interrupt();
+              return List.of();
+            }
+            return List.of(terrain());
+          }
+
+          public TextureAtlas atlas() {
+            return null;
+          }
+
+          public void onChange(Runnable listener) {}
+        };
+    var worker =
+        new WorldSlices(
+            source,
+            tiles -> {
+              if (!tiles.isEmpty()) done.countDown();
+            });
+    try {
+      assertTrue(worker.settled(), "Nothing is asked for yet.");
+      SwingUtilities.invokeAndWait(() -> worker.show(new WorldSlices.Cut(Mode.PLAN, 2, NEUTRAL)));
+      assertFalse(worker.settled(), "The projection is still held back.");
+      release.countDown();
+      assertTrue(done.await(5, TimeUnit.SECONDS));
+      // The worker clears its queue flag just after it posts the images.
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      while (!worker.settled() && System.nanoTime() < deadline) Thread.sleep(5);
+      assertTrue(worker.settled());
+      SwingUtilities.invokeAndWait(() -> worker.show(null));
+      assertTrue(worker.settled(), "A hidden slice waits for nothing.");
+    } finally {
+      release.countDown();
+      SwingUtilities.invokeAndWait(worker::close);
+    }
+  }
 }

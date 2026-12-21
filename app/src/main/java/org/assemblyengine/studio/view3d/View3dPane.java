@@ -2461,6 +2461,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     else terrain.show(cut);
   }
 
+  /// Whether the Top or Side view shows the terrain for its present layer or section.
+  boolean worldSliceSettled() {
+    return terrain.settled();
+  }
+
   private void worldSlicePainted(List<SchematicView.WorldPatch> patches) {
     slices.view().setWorld(patches);
     // WorldSlices only publishes the current cut. Its paint retires the slice's failure while
