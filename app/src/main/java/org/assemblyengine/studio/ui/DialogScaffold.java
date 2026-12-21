@@ -132,8 +132,11 @@ public class DialogScaffold extends StudioPanel {
   private Runnable onDismiss = () -> {};
   private boolean dismissed;
   private JDialog dialog;
-  // Whether this scaffold is a sheet that paints its own rounded card in a see-through window.
+  // Whether this scaffold paints its own rounded card in a see-through window: a sheet, or a window
+  // of its own opened with [#showCard].
   private boolean card;
+  // Moves a card window that has no title bar, from its heading. Null for any other window.
+  private CardDrag drag;
   private final RoundRectangle2D.Float cardClip = new RoundRectangle2D.Float();
 
   // The constructor calls Swing methods on the new panel only; a subclass sees a finished layout.
@@ -173,6 +176,7 @@ public class DialogScaffold extends StudioPanel {
     heading.setFont(StudioTheme.font("ui-heading"));
     heading.setName("dialogHeading");
     heading.setFocusable(false);
+    if (drag != null) drag.handle(heading);
     add(heading);
     return this;
   }
@@ -402,12 +406,27 @@ public class DialogScaffold extends StudioPanel {
     return window;
   }
 
-  /// Opens a titled window of its own, which does not block the window that opened it. Settings
-  /// uses it, since a sheet has no title and stays out of the window list.
+  /// Opens a titled window of its own, which does not block the window that opened it.
   public JDialog showWindow(Component parent, String title) {
-    var window = prepareWindow(parent, title, false);
+    var window = prepareWindow(parent, title, Kind.WINDOW);
     SwingUtilities.invokeLater(() -> showPrepared(window));
     return window;
+  }
+
+  /// Opens a window of its own, like [#showWindow], drawn as the rounded card a sheet is and
+  /// centred over the window that opened it. Settings uses it: a sheet would block its window and
+  /// stay out of the window list. The card has no title bar, so its heading names it and the
+  /// heading may repeat the title, and dragging the heading moves it. Where the screen cannot show
+  /// a see-through window it is an ordinary titled window, as [#showWindow] opens.
+  public JDialog showCard(Component parent, String title) {
+    var window = prepareWindow(parent, title, Kind.CARD_WINDOW);
+    SwingUtilities.invokeLater(() -> showPrepared(window));
+    return window;
+  }
+
+  /// Whether this scaffold draws its own rounded card, edge and shadow in the window that holds it.
+  public boolean drawsCard() {
+    return card;
   }
 
   /// Opens a sheet and returns when it closes. Only an unowned app-wide prompt blocks the app.
@@ -465,18 +484,21 @@ public class DialogScaffold extends StudioPanel {
     return new Dimension(width.pixels(), Math.min(preferredHeight(), 240));
   }
 
-  private JDialog prepareWindow(Component parent, String title) {
-    return prepareWindow(parent, title, true);
+  /// How [#prepareWindow] frames the scaffold: as a sheet over its window, as an ordinary titled
+  /// window, or as a window of its own drawn as a sheet's card.
+  private enum Kind {
+    SHEET,
+    WINDOW,
+    CARD_WINDOW
   }
 
-  private JDialog prepareWindow(Component parent, String title, boolean sheet) {
-    title = title.strip();
-    if (title.endsWith("…")) title = title.substring(0, title.length() - 1).stripTrailing();
-    if (title.isEmpty()
-        || headingText().isBlank()
-        || title.equalsIgnoreCase(headingText().strip())) {
-      throw new IllegalArgumentException("A dialog needs a command title and a distinct heading.");
-    }
+  private JDialog prepareWindow(Component parent, String title) {
+    return prepareWindow(parent, title, Kind.SHEET);
+  }
+
+  private JDialog prepareWindow(Component parent, String title, Kind kind) {
+    title = checkedTitle(title, kind);
+    boolean sheet = kind == Kind.SHEET;
     var owner =
         parent instanceof Window window
             ? window
@@ -490,7 +512,7 @@ public class DialogScaffold extends StudioPanel {
                 : Dialog.ModalityType.DOCUMENT_MODAL;
     StudioTheme.refreshTree(this);
     var window = new JDialog(owner, title, modality);
-    frameSheet(window, sheet && owner != null);
+    frameCard(window, kind == Kind.CARD_WINDOW || sheet && owner != null, sheet && owner != null);
     restoreSheetTitle(window, title, sheet, owner);
     dialog = window;
     dismissed = false;
@@ -498,7 +520,7 @@ public class DialogScaffold extends StudioPanel {
     window.setContentPane(this);
     window.getRootPane().setDefaultButton(defaultButton());
     applyDialogOutline(window);
-    var stopTrackingTheme = StudioTheme.onSwitch(() -> applyDialogOutline(window));
+    var stopTrackingTheme = StudioTheme.onSwitch(() -> reframe(window));
     // A sheet follows its window when the window moves or resizes, so it never hangs outside it.
     var followOwner =
         new ComponentAdapter() {
@@ -550,13 +572,37 @@ public class DialogScaffold extends StudioPanel {
     return window;
   }
 
-  /// Makes a sheet a rounded card that floats over its window, like the pane cards and popovers.
-  /// The native sheet style is square with a faint edge, and nothing Studio draws could round a
-  /// decorated window's corners, so where the screen can show a see-through window the sheet is
-  /// undecorated and draws its own surface, edge and shadow. Other windows keep their title bar.
-  private void frameSheet(JDialog window, boolean sheet) {
-    card = sheet && translucencySupported(window);
+  /// The window title with a trailing ellipsis removed.
+  ///
+  /// @throws IllegalArgumentException when the title or the heading is blank, or, in a window with
+  ///   a title bar, when the heading only repeats the title
+  private String checkedTitle(String title, Kind kind) {
+    title = title.strip();
+    if (title.endsWith("…")) title = title.substring(0, title.length() - 1).stripTrailing();
+    boolean repeats = title.equalsIgnoreCase(headingText().strip());
+    if (title.isEmpty() || headingText().isBlank() || repeats && kind != Kind.CARD_WINDOW) {
+      throw new IllegalArgumentException("A dialog needs a command title and a distinct heading.");
+    }
+    return title;
+  }
+
+  /// Makes a sheet, or a window opened with [#showCard], a rounded card that floats over its
+  /// window, like the pane cards and popovers. The native sheet style is square with a faint edge,
+  /// and nothing Studio draws could round a decorated window's corners, so where the screen can
+  /// show a see-through window the card is undecorated and draws its own surface, edge and shadow.
+  /// Other windows keep their title bar.
+  ///
+  /// @param wanted whether the window should be a card where the screen allows it
+  /// @param sheet whether the window is a sheet over its owner, which keeps the native sheet style
+  ///   where it cannot be a card
+  private void frameCard(JDialog window, boolean wanted, boolean sheet) {
+    card = wanted && translucencySupported(window);
     setOpaque(!card);
+    drag = card && !sheet ? new CardDrag(this::draggable) : null;
+    if (drag != null) {
+      drag.handle(this);
+      if (heading != null) drag.handle(heading);
+    }
     if (card) {
       window.setUndecorated(true);
       // Fading the surface's own color keeps its hue, so nothing tinted can show at the corners.
@@ -568,6 +614,20 @@ public class DialogScaffold extends StudioPanel {
     } else if (sheet) {
       window.getRootPane().putClientProperty("apple.awt.documentModalSheet", Boolean.TRUE);
     }
+  }
+
+  /// Whether a press at `point` in this scaffold's own space, outside any section, may drag its
+  /// card window: the strip from the card's top edge to the bottom of the heading.
+  private boolean draggable(Component source, Point point) {
+    if (source == heading) return true;
+    return source == this && heading != null && point.y < heading.getY() + heading.getHeight();
+  }
+
+  /// Applies the edge or shadow of the new theme. A card window is packed again, since the room its
+  /// shadow needs changes with the theme; a sheet is placed when it next fits.
+  private void reframe(JDialog window) {
+    applyDialogOutline(window);
+    if (card && !isSheet(window) && window.isDisplayable()) window.pack();
   }
 
   private static boolean translucencySupported(JDialog window) {

@@ -165,6 +165,20 @@ final class SettingsDialogTest {
     });
   }
 
+  /// The card has no title bar, so its heading names it and the sentence that said what it is for
+  /// stays as quiet text under it.
+  @Test
+  void theHeadingNamesSettingsAndTheSentenceStaysUnderIt() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var panel = SettingsDialog.createPanel(new TestContext());
+      assertEquals("Settings", panel.headingText());
+      assertEquals(
+          StudioTheme.font("ui-heading"), find(panel, Component.class, "dialogHeading").getFont());
+      assertEquals("Choose how Studio looks and which tools it runs.", panel.introText().getText());
+      assertEquals(StudioTheme.color("text-secondary"), panel.introText().getForeground());
+    });
+  }
+
   /// Settings is drawn like the workspace: the window on the base surface, the page list and the
   /// page as region cards on it, and every setting inside a quiet group card on its page, with an
   /// unset engine refusal and save problem taking no room in the Engine page's group.

@@ -33,9 +33,10 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
 /// Studio's settings: one window with a page for each kind of preference, the way a JetBrains IDE
-/// has one. The pages are General, which says whether Studio reopens sites at startup, Appearance,
-/// Engine and Agent. A page applies its change at once, so the window has Close and nothing to
-/// save.
+/// has one. The window is a rounded card in the family of the sheets, centred over the window that
+/// opened it, and is moved by its title. The pages are General, which says whether Studio reopens
+/// sites at startup, Appearance, Engine and Agent. A page applies its change at once, so the window
+/// has Close and nothing to save.
 ///
 /// The Appearance page uses the same registered actions as the View menu.
 public final class SettingsDialog {
@@ -92,7 +93,7 @@ public final class SettingsDialog {
       if (panel.selected() != null) last = panel.selected();
       if (shown == panel) shown = null;
     });
-    var window = panel.showWindow(parent, "Settings");
+    var window = panel.showCard(parent, "Settings");
     window.addWindowFocusListener(
         new WindowAdapter() {
           @Override
@@ -266,7 +267,9 @@ public final class SettingsDialog {
 
     private SettingsPanel() {
       super(Width.WIDE, Risk.ORDINARY);
-      heading("Choose how Studio looks and which tools it runs.");
+      // The card has no title bar, so its heading names it.
+      heading("Settings");
+      intro("Choose how Studio looks and which tools it runs.");
       reopenSites.setOpaque(false);
       reopenSites.setName("reopenSitesAtStartup");
       reopenSites.putClientProperty("studio.actionId", "app.reopen-sites");
