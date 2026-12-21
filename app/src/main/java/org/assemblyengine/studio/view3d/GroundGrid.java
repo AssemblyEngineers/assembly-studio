@@ -18,11 +18,15 @@ import static org.lwjgl.opengl.GL30C.glDrawArrays;
 import static org.lwjgl.opengl.GL30C.glEnable;
 import static org.lwjgl.opengl.GL30C.glGenVertexArrays;
 import static org.lwjgl.opengl.GL30C.glGetUniformLocation;
+import static org.lwjgl.opengl.GL30C.glUniform1i;
 import static org.lwjgl.opengl.GL30C.glUniform2f;
 import static org.lwjgl.opengl.GL30C.glUniform3f;
 import static org.lwjgl.opengl.GL30C.glUniform3fv;
 import static org.lwjgl.opengl.GL30C.glUniformMatrix4fv;
 import static org.lwjgl.opengl.GL30C.glUseProgram;
+
+import java.util.Collection;
+import java.util.Optional;
 
 /// The ground grid under the scene: a line every block and a stronger one every chunk, on the plane
 /// of the scene's lowest cell, fading out with distance from the point the camera orbits.
@@ -30,6 +34,11 @@ import static org.lwjgl.opengl.GL30C.glUseProgram;
 /// It gives a model on an empty canvas a floor to stand on and the eye a cue for depth and scale.
 /// It is drawn after the opaque scene, testing depth without writing it, so the scene hides it and
 /// it hides nothing, and it ignores the cut region since it is not part of the world.
+///
+/// Captured terrain reaches down to the bottom of the world, where a plane under its lowest cell
+/// would lie so far below the view that its fade ends before the canvas around the terrain. Under
+/// such a scene the grid lies on its lowest surface instead and shows only on the empty canvas, so
+/// it neither crosses the terrain or the water nor covers a cell lower than that surface.
 ///
 /// The square is centered on a point snapped to a chunk corner, and the lines are found from the
 /// position within it. A world coordinate such as 600000 has a float step of 1/16 block, which
@@ -49,6 +58,11 @@ final class GroundGrid {
   /// How far the grid reaches, as a multiple of the camera's distance from its target.
   private static final double REACH_PER_DISTANCE = 1.6;
 
+  /// The deepest the world's tiles may reach under their lowest top and still have the grid lie
+  /// under them. A sample's ground of a few blocks does; a capture down to the bottom of the world
+  /// does not.
+  static final int SHALLOW = CHUNK;
+
   // The grid lies just under the lowest cell, so the underside of that layer never fights it for
   // depth where the view looks up at it.
   private static final float BELOW_FLOOR = 1f / 64;
@@ -61,12 +75,17 @@ final class GroundGrid {
       uniform vec3 uSnap;
       // The square's center relative to uSnap, and its half width.
       uniform vec3 uSquare;
+      // Whether the grid shows only where the scene drew nothing. It then lies on the far plane,
+      // which only the cleared depth passes. Setting the depth here, and not per fragment, keeps
+      // the depth of each sample, so the grid's edges along the scene stay as they were.
+      uniform int uBehind;
       out vec2 vLocal;
       void main() {
         vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
         vLocal = uSquare.xy + corner * uSquare.z;
         vec3 world = vec3(uSnap.x + vLocal.x, uSnap.y, uSnap.z + vLocal.y);
         gl_Position = uViewProjection * vec4(world, 1.0);
+        if (uBehind != 0) gl_Position.z = gl_Position.w;
       }
       """;
 
@@ -111,6 +130,13 @@ final class GroundGrid {
   private final int square;
   private final int fade;
   private final int ink;
+  private final int behind;
+
+  /// Where the grid lies.
+  ///
+  /// @param y the height of the plane, in blocks
+  /// @param behind whether the grid shows only where the scene drew nothing
+  record Floor(int y, boolean behind) {}
 
   GroundGrid() {
     program = GlScene.link(VERTEX_SHADER, FRAGMENT_SHADER);
@@ -122,6 +148,28 @@ final class GroundGrid {
     square = glGetUniformLocation(program, "uSquare");
     fade = glGetUniformLocation(program, "uFade");
     ink = glGetUniformLocation(program, "uInk");
+    behind = glGetUniformLocation(program, "uBehind");
+  }
+
+  /// Where the grid lies under tiles with these bounds: under the lowest cell, unless the world's
+  /// tiles reach deeper than [#SHALLOW] under the lowest of their tops, as captured terrain does.
+  /// The grid then lies on that top, the lowest surface the scene has, behind the scene.
+  ///
+  /// @param world the bounds of the world's tiles
+  /// @param design the bounds of the design's tiles
+  /// @return the floor, or empty when there is no tile to stand on
+  static Optional<Floor> floor(Collection<Bounds> world, Collection<Bounds> design) {
+    int bottom = Integer.MAX_VALUE;
+    int top = Integer.MAX_VALUE;
+    for (Bounds tile : world) {
+      bottom = Math.min(bottom, tile.minY());
+      top = Math.min(top, tile.maxY());
+    }
+    for (Bounds tile : design) bottom = Math.min(bottom, tile.minY());
+    if (bottom == Integer.MAX_VALUE) return Optional.empty();
+    if (top == Integer.MAX_VALUE || top - bottom <= SHALLOW)
+      return Optional.of(new Floor(bottom, false));
+    return Optional.of(new Floor(top, true));
   }
 
   /// How far from the camera's target the grid shows, in blocks.
@@ -129,25 +177,26 @@ final class GroundGrid {
     return Math.clamp(distance * REACH_PER_DISTANCE, MIN_REACH, MAX_REACH);
   }
 
-  /// Draws the grid on the plane at `floor` around the point under `target`, blending over what is
-  /// drawn and hidden by it. Leaves the depth test on, the depth mask on and blending off, as the
-  /// passes before it found them.
+  /// Draws the grid on the plane `floor` names around the point under `target`, blending over what
+  /// is drawn and hidden by it. Leaves the depth test on, the depth mask on and blending off, as
+  /// the passes before it found them.
   ///
   /// @param matrix the camera's column-major view and projection
   /// @param target the point the camera orbits, in blocks
   /// @param distance how far the camera is from its target, in blocks
-  /// @param floor the height of the plane, the bottom of the scene's lowest cells
+  /// @param floor where the plane lies, as [#floor(Collection, Collection)] finds it
   /// @param inkRgb the block line's color then the chunk line's, each channel from 0 to 1
-  void draw(float[] matrix, double[] target, double distance, int floor, float[] inkRgb) {
+  void draw(float[] matrix, double[] target, double distance, Floor floor, float[] inkRgb) {
     double reach = reach(distance);
     double snapX = Math.floor(target[0] / CHUNK) * CHUNK;
     double snapZ = Math.floor(target[2] / CHUNK) * CHUNK;
     glUseProgram(program);
     glUniformMatrix4fv(viewProjection, false, matrix);
-    glUniform3f(snap, (float) snapX, floor - BELOW_FLOOR, (float) snapZ);
+    glUniform3f(snap, (float) snapX, floor.y() - BELOW_FLOOR, (float) snapZ);
     glUniform3f(square, (float) (target[0] - snapX), (float) (target[2] - snapZ), (float) reach);
     glUniform2f(fade, (float) (0.25 * reach), (float) reach);
     glUniform3fv(ink, inkRgb);
+    glUniform1i(behind, floor.behind() ? 1 : 0);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDepthMask(false);

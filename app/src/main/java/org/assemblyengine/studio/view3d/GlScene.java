@@ -44,6 +44,7 @@ import static org.lwjgl.opengl.GL30C.glBindVertexArray;
 import static org.lwjgl.opengl.GL30C.glBlendFunc;
 import static org.lwjgl.opengl.GL30C.glBufferData;
 import static org.lwjgl.opengl.GL30C.glBufferSubData;
+import static org.lwjgl.opengl.GL30C.glColorMask;
 import static org.lwjgl.opengl.GL30C.glCompileShader;
 import static org.lwjgl.opengl.GL30C.glCreateProgram;
 import static org.lwjgl.opengl.GL30C.glCreateShader;
@@ -55,6 +56,7 @@ import static org.lwjgl.opengl.GL30C.glDeleteTextures;
 import static org.lwjgl.opengl.GL30C.glDeleteVertexArrays;
 import static org.lwjgl.opengl.GL30C.glDepthFunc;
 import static org.lwjgl.opengl.GL30C.glDepthMask;
+import static org.lwjgl.opengl.GL30C.glDepthRange;
 import static org.lwjgl.opengl.GL30C.glDisable;
 import static org.lwjgl.opengl.GL30C.glDrawElements;
 import static org.lwjgl.opengl.GL30C.glEnable;
@@ -438,6 +440,10 @@ final class GlScene {
   private static final double FOG_MIN_START = 12;
 
   private static final double FOG_MIN_DEPTH = 64;
+
+  /// The depth water marks its pixels with before a grid drawn behind the scene: a few steps of a
+  /// 24-bit depth buffer short of the far plane, which the grid's fragments lie on.
+  private static final double WATER_MARK = 1 - 1.0 / (1 << 21);
 
   /// What surrounds the scene: the canvas the far cells fade toward and the ground grid's place.
   ///
@@ -1086,7 +1092,7 @@ final class GlScene {
     drawPass(Pass.DESIGN);
     glDisable(GL_POLYGON_OFFSET_FILL);
     glEndQuery(TIME_ELAPSED);
-    drawGrid(matrix, markRgb, stage);
+    drawGrid(matrix, markRgb, stage, eye);
 
     glBeginQuery(TIME_ELAPSED, timers[2 * timerSet + 1]);
     drawTranslucent(eye, see);
@@ -1137,21 +1143,41 @@ final class GlScene {
 
   // The grid goes after the opaque scene, which hides it, and before the water, which tints it.
   // It switches programs, so this one is made current again for the passes after it.
-  private void drawGrid(float[] matrix, float[] markRgb, Stage stage) {
+  private void drawGrid(float[] matrix, float[] markRgb, Stage stage, double[] eye) {
     if (!stage.grid()) return;
-    int floor = Integer.MAX_VALUE;
-    for (GpuTile tile : tiles.values())
-      if (tile.pass() == Pass.WORLD || tile.pass() == Pass.DESIGN)
-        floor = Math.min(floor, tile.bounds().minY());
-    if (floor == Integer.MAX_VALUE) return;
+    var world = new ArrayList<Bounds>();
+    var design = new ArrayList<Bounds>();
+    for (GpuTile tile : tiles.values()) {
+      if (tile.pass() == Pass.WORLD) world.add(tile.bounds());
+      else if (tile.pass() == Pass.DESIGN) design.add(tile.bounds());
+    }
+    var floor = GroundGrid.floor(world, design);
+    if (floor.isEmpty()) return;
+    if (floor.get().behind()) coverWater(eye);
     int first = 3 * MarkStyle.GRID;
     grid.draw(
         matrix,
         stage.target(),
         stage.distance(),
-        floor,
+        floor.get(),
         Arrays.copyOfRange(markRgb, first, first + 6));
     glUseProgram(program);
+  }
+
+  // A grid behind the scene shows only where the depth is still clear, but water writes no depth,
+  // and a far tile's water has no ground drawn under it. So the water marks its pixels first, at
+  // WATER_MARK and only where nothing is drawn yet. The water drawn after the grid is nearer than
+  // the mark, so it is drawn as it would be without it.
+  private void coverWater(double[] eye) {
+    long counted = stats.translucentQuads;
+    glColorMask(false, false, false, false);
+    glDepthRange(WATER_MARK, WATER_MARK);
+    glDepthFunc(GL_LESS);
+    drawTranslucentPass(Pass.WORLD, eye);
+    drawTranslucentPass(Pass.DESIGN, eye);
+    glDepthRange(0, 1);
+    glColorMask(true, true, true, true);
+    stats.translucentQuads = counted;
   }
 
   // Draw opaque terrain outside the sphere first so it can still occlude terrain inside. Blend
