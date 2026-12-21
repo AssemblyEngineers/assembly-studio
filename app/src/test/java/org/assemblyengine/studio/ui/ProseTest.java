@@ -54,6 +54,17 @@ class ProseTest {
     });
   }
 
+  @Test
+  void aGivenBorderSurvivesAThemeChange() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var prose = Prose.small("Jump to its source.", "text-secondary");
+      prose.setBorder(Ui.pad(0, 24, 0, 8));
+      prose.updateUI();
+      assertEquals(24, prose.getInsets().left);
+    });
+  }
+
   /// The lines a text component wraps its text into, from where each character is laid out.
   static List<String> lines(JTextComponent text) throws Exception {
     var lines = new ArrayList<String>();

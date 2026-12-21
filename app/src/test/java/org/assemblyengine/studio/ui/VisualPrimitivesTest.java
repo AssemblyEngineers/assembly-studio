@@ -49,26 +49,48 @@ class VisualPrimitivesTest {
 
   @ParameterizedTest
   @EnumSource(Theme.class)
-  void splittersPaintOneQuietFrameGapInsteadOfNeighbouringOutlines(Theme theme) throws Exception {
+  void splittersLeaveTheGapBetweenCardsClearAtRest(Theme theme) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
       var split = new Splitter(JSplitPane.HORIZONTAL_SPLIT, new JPanel(), new JPanel(), 0.5);
       assertEquals(StudioTheme.px("pane-gap"), split.getDividerSize());
-      var divider = ((BasicSplitPaneUI) split.getUI()).getDivider();
-      divider.setSize(split.getDividerSize(), StudioTheme.px("header-height"));
-      var image =
-          new BufferedImage(divider.getWidth(), divider.getHeight(), BufferedImage.TYPE_INT_RGB);
-      var graphics = image.createGraphics();
-      try {
-        divider.paint(graphics);
-      } finally {
-        graphics.dispose();
-      }
-      for (int x = 0; x < image.getWidth(); x++) {
-        assertEquals(
-            StudioTheme.color("surface-base").getRGB(), image.getRGB(x, image.getHeight() / 2));
+      var row = paintDividerRow(split);
+      for (int x = 0; x < row.length; x++) {
+        assertEquals(0xff000000, row[x], "nothing drawn at " + x);
       }
     });
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void regionSplittersDrawTheirHairlineAtRest(Theme theme) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      var split = Splitter.region(JSplitPane.HORIZONTAL_SPLIT, new JPanel(), new JPanel(), 0.5);
+      assertEquals(StudioTheme.px("pane-line"), split.getDividerSize());
+      assertEquals(split.getDividerSize(), split.rest());
+      var row = paintDividerRow(split);
+      for (int x = 0; x < row.length; x++) {
+        assertEquals(StudioTheme.color("border-subtle").getRGB(), row[x], "line at " + x);
+      }
+    });
+  }
+
+  /// Paints the divider alone at its resting size, over black, and returns its middle row.
+  private static int[] paintDividerRow(Splitter split) {
+    var divider = ((BasicSplitPaneUI) split.getUI()).getDivider();
+    divider.setSize(split.getDividerSize(), StudioTheme.px("header-height"));
+    var image =
+        new BufferedImage(divider.getWidth(), divider.getHeight(), BufferedImage.TYPE_INT_RGB);
+    var graphics = image.createGraphics();
+    try {
+      divider.paint(graphics);
+    } finally {
+      graphics.dispose();
+    }
+    var row = new int[image.getWidth()];
+    for (int x = 0; x < row.length; x++) row[x] = image.getRGB(x, image.getHeight() / 2);
+    return row;
   }
 
   @Test

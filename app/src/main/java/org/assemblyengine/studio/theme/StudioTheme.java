@@ -17,11 +17,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import javax.swing.AbstractButton;
 import javax.swing.JComponent;
 import javax.swing.Popup;
 import javax.swing.PopupFactory;
 import javax.swing.UIManager;
 import javax.swing.plaf.FontUIResource;
+import javax.swing.plaf.UIResource;
 
 /// Installs FlatLaf with the design system's tokens and keeps token-colored components in step when
 /// the theme changes.
@@ -72,9 +74,11 @@ public final class StudioTheme {
   public static Font font(String token) {
     var type = Tokens.get().type(token);
     int style = type.weight() >= 600 ? Font.BOLD : Font.PLAIN;
-    return type.family().equals("mono")
-        ? mono(type.size()).deriveFont(style)
-        : ui(style, type.size());
+    if (type.family().equals("mono")) return mono(type.size()).deriveFont(style);
+    var regular = ui(Font.PLAIN, type.size());
+    if (style == Font.PLAIN) return regular;
+    var semibold = UiFaces.semibold(regular);
+    return semibold == null ? ui(style, type.size()) : semibold;
   }
 
   /// The bundled monospace face at the given size, rounded to whole points.
@@ -108,6 +112,16 @@ public final class StudioTheme {
     component.setBackground(color(token));
     component.setOpaque(true);
     return component;
+  }
+
+  /// Takes back a fill that [#bg] gave a button, so it draws its own resting state again.
+  ///
+  /// FlatLaf paints any background the app set, even on a button that is not opaque. Only the look
+  /// and feel's own color, a [UIResource], leaves the button unfilled.
+  public static void clearBg(AbstractButton button) {
+    button.putClientProperty(BG, null);
+    button.setBackground(UIManager.getColor(button.getUIClassID().replace("UI", ".background")));
+    button.setOpaque(false);
   }
 
   /// Installs the look and feel for a theme, with the tokens as its defaults.
@@ -419,7 +433,8 @@ public final class StudioTheme {
     // The frame itself separates panes, so neighbours never accumulate two box outlines.
     defaults.put("SplitPane.background", hex.get("surface-base"));
     defaults.put("SplitPaneDivider.draggingColor", hex.get("accent"));
-    defaults.put("SplitPane.dividerSize", size("pane-gap"));
+    // A plain split pane, such as an extension's, has only its divider to grab.
+    defaults.put("SplitPane.dividerSize", size("pane-grab"));
 
     defaults.put("ScrollBar.track", hex.get("surface-panel"));
     defaults.put("ScrollBar.thumb", hex.get("surface-pressed"));

@@ -16,6 +16,7 @@ import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
 import java.awt.font.TextAttribute;
+import java.awt.geom.RoundRectangle2D;
 import java.util.Map;
 import javax.accessibility.AccessibleContext;
 import javax.accessibility.AccessibleRole;
@@ -70,8 +71,14 @@ public final class Buttons {
   private Buttons() {}
 
   /// The same focus and selection treatment applies to rail icons and inline workspace actions.
+  ///
+  /// Selected is a quiet fill with an accent icon, so the current pane reads at a glance without
+  /// outweighing its content. The saturated fill stays for a focused selection in a list. Focus is
+  /// always the ring, and never only a fill.
   public abstract static class WorkspaceButton extends PushButton {
     private final boolean vertical;
+    // Made by presentation, since a subclass is not yet built while this constructor runs.
+    private Motion.Value pointer;
 
     protected WorkspaceButton(boolean vertical) {
       super(null);
@@ -79,6 +86,7 @@ public final class Buttons {
     }
 
     protected final void presentation(String name, String icon) {
+      if (pointer == null) pointer = Motion.pointer(this);
       setText(Html.literal(name));
       getAccessibleContext().setAccessibleName(name);
       putClientProperty(ROLE, Role.QUIET);
@@ -89,17 +97,24 @@ public final class Buttons {
       setRolloverEnabled(true);
       setBorder(Ui.pad(px("space-6"), px("space-8"), px("space-6"), px("space-8")));
       setIconTextGap(px("space-4"));
-      setIcon(Icons.get(icon, px(vertical ? "icon-lg" : "icon-md"), "text-primary"));
+      icon(icon);
       setFont(StudioTheme.font(vertical ? "ui-small" : "ui-body"));
       StudioTheme.fg(this, "text-primary");
       if (vertical) {
-        setBorder(Ui.pad(px("space-6"), px("space-6"), px("space-6"), px("space-6")));
+        setBorder(Ui.pad(px("space-8"), px("space-6"), px("space-8"), px("space-6")));
         setHorizontalTextPosition(CENTER);
         setVerticalTextPosition(BOTTOM);
         setAlignmentX(CENTER_ALIGNMENT);
       }
       getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "pressed");
       getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0, true), "released");
+    }
+
+    /// Swaps the icon for one that shows what the next press does.
+    public final void icon(String name) {
+      int size = px(vertical ? "icon-lg" : "icon-md");
+      setIcon(Icons.get(name, size, "text-secondary"));
+      setSelectedIcon(Icons.get(name, size, "accent-text"));
     }
 
     @Override
@@ -113,21 +128,20 @@ public final class Buttons {
     protected void paintComponent(Graphics graphics) {
       var brush = (Graphics2D) graphics.create();
       brush.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-      int radius = px("radius-lg") * 2;
+      int radius = px("radius-md") * 2;
       int stroke = px("stroke-focus");
-      if (isSelected() || getModel().isRollover() || getModel().isPressed()) {
-        brush.setColor(
-            StudioTheme.color(
-                isSelected()
-                    ? "surface-selected-focus"
-                    : getModel().isPressed() ? "surface-pressed" : "surface-hover"));
-        brush.fillRoundRect(0, 0, getWidth(), getHeight(), radius, radius);
+      var face = new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), radius, radius);
+      if (isSelected()) {
+        brush.setColor(StudioTheme.color("surface-selected"));
+        brush.fill(face);
+      } else {
+        Motion.fill(brush, pointer == null ? 0f : pointer.get(), face, false);
       }
       if (isFocusOwner()) {
         brush.setStroke(new BasicStroke(stroke));
         brush.setColor(StudioTheme.color("focus-ring"));
         brush.drawRoundRect(
-            stroke, stroke, getWidth() - 2 * stroke, getHeight() - 2 * stroke, radius, radius);
+            stroke / 2, stroke / 2, getWidth() - stroke, getHeight() - stroke, radius, radius);
       }
       brush.dispose();
       super.paintComponent(graphics);
@@ -361,6 +375,7 @@ public final class Buttons {
     button.putClientProperty(
         FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
     button.putClientProperty(ROLE, Role.QUIET);
+    if (button instanceof QuietFill.Owner owner) owner.quietFill().take();
   }
 
   private static void iconOnly(AbstractButton button, String accessibleName, Height height) {
@@ -491,8 +506,9 @@ public final class Buttons {
   ///
   /// The height is a minimum: a button whose content needs more is taller. Box layouts would
   /// otherwise stretch a button to fill the strip it sits in.
-  private static final class ControlButton extends PushButton {
+  private static final class ControlButton extends PushButton implements QuietFill.Owner {
     private final int height;
+    private QuietFill fill;
 
     ControlButton(String text, Height height) {
       super(text);
@@ -500,6 +516,24 @@ public final class Buttons {
       setMargin(inset(this.height));
       // FlatLaf keeps a global minimum at the control height; a compact button lowers its own.
       putClientProperty(FlatClientProperties.MINIMUM_HEIGHT, this.height);
+    }
+
+    @Override
+    public QuietFill quietFill() {
+      if (fill == null) fill = new QuietFill(this);
+      return fill;
+    }
+
+    @Override
+    public void setContentAreaFilled(boolean filled) {
+      if (fill != null) fill.release();
+      super.setContentAreaFilled(filled);
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+      if (fill != null) fill.paint(graphics);
+      super.paintComponent(graphics);
     }
 
     @Override
@@ -580,8 +614,9 @@ public final class Buttons {
   }
 
   /// A toggle button sized like [ControlButton].
-  private static final class ControlToggle extends ToggleButton {
+  private static final class ControlToggle extends ToggleButton implements QuietFill.Owner {
     private final int height;
+    private QuietFill fill;
 
     ControlToggle(String text, Height height) {
       this(text, height.pixels());
@@ -592,6 +627,24 @@ public final class Buttons {
       this.height = height;
       setMargin(inset(this.height));
       putClientProperty(FlatClientProperties.MINIMUM_HEIGHT, this.height);
+    }
+
+    @Override
+    public QuietFill quietFill() {
+      if (fill == null) fill = new QuietFill(this);
+      return fill;
+    }
+
+    @Override
+    public void setContentAreaFilled(boolean filled) {
+      if (fill != null) fill.release();
+      super.setContentAreaFilled(filled);
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+      if (fill != null) fill.paint(graphics);
+      super.paintComponent(graphics);
     }
 
     @Override

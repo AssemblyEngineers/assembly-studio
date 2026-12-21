@@ -3,6 +3,7 @@ package org.assemblyengine.studio.ui;
 import com.formdev.flatlaf.util.ColorFunctions;
 import com.formdev.flatlaf.util.UIScale;
 import java.awt.AWTEvent;
+import java.awt.AlphaComposite;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
@@ -43,6 +44,7 @@ public final class Popover extends StudioPanel {
   private LookAndFeel lookAndFeel;
   private JDialog window;
   private JComponent suppressedAnchor;
+  private final Motion.Value appear = new Motion.Value(this, Motion.FAST, 1f);
 
   public Popover(String widthToken, JComponent content) {
     this(widthToken, null, content);
@@ -54,6 +56,33 @@ public final class Popover extends StudioPanel {
     this.heightToken = heightToken;
     setOpaque(false);
     add(content, BorderLayout.CENTER);
+    // A popup window fades in. The event arrives while the window is being shown, before its first
+    // paint, so the surface never shows at full strength and then drops back.
+    addHierarchyListener(event -> {
+      if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0
+          && isShowing()
+          && getRootPane() != null
+          && getRootPane().getContentPane() == this) {
+        appear.jump(0f);
+        appear.animateTo(1f);
+      }
+    });
+  }
+
+  @Override
+  public void paint(Graphics graphics) {
+    float alpha = appear.get();
+    if (alpha >= 1f) {
+      super.paint(graphics);
+      return;
+    }
+    var faded = (Graphics2D) graphics.create();
+    try {
+      faded.setComposite(AlphaComposite.SrcOver.derive(Math.max(0f, alpha)));
+      super.paint(faded);
+    } finally {
+      faded.dispose();
+    }
   }
 
   /// Sizes a short set of choices from its content, rather than from a dialog width.

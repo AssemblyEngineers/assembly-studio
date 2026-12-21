@@ -29,6 +29,7 @@ public final class Tokens {
   private final Map<String, Map<Theme, Color>> colors;
   private final Map<String, Integer> pixels;
   private final Map<String, Integer> durations;
+  private final Map<String, float[]> curves;
   private final Map<String, TypeStyle> typeStyles;
   private final Map<String, Map<Theme, Shadow>> shadows;
 
@@ -36,11 +37,13 @@ public final class Tokens {
       Map<String, Map<Theme, Color>> colors,
       Map<String, Integer> pixels,
       Map<String, Integer> durations,
+      Map<String, float[]> curves,
       Map<String, TypeStyle> typeStyles,
       Map<String, Map<Theme, Shadow>> shadows) {
     this.colors = colors;
     this.pixels = pixels;
     this.durations = durations;
+    this.curves = curves;
     this.typeStyles = typeStyles;
     this.shadows = shadows;
   }
@@ -85,6 +88,13 @@ public final class Tokens {
     return Objects.requireNonNull(durations.get(name), () -> "no duration token " + name);
   }
 
+  /// The control points of a `cubic-bezier` easing curve token, as `x1, y1, x2, y2`.
+  ///
+  /// @throws NullPointerException if no curve token has that name
+  public float[] curve(String name) {
+    return Objects.requireNonNull(curves.get(name), () -> "no curve token " + name).clone();
+  }
+
   /// The names of every color token, in no particular order.
   public Iterable<String> colorNames() {
     return colors.keySet();
@@ -102,6 +112,7 @@ public final class Tokens {
         Map.copyOf(loadColors(root)),
         Map.copyOf(loadPixels(root)),
         Map.copyOf(loadDurations(root)),
+        Map.copyOf(loadCurves(root)),
         Map.copyOf(loadTypes(root)),
         Map.copyOf(loadShadows(root)));
   }
@@ -116,6 +127,25 @@ public final class Tokens {
           (String) fields.get("name"), Integer.parseInt(value.substring(0, value.length() - 2)));
     }
     return durations;
+  }
+
+  // A curve is written as CSS writes one, so the design exports and Studio read the same value.
+  private static Map<String, float[]> loadCurves(Map<String, Object> root) {
+    var curves = new HashMap<String, float[]>();
+    var motion = Json.object(root.get("motion"));
+    if (!motion.containsKey("curves")) return curves;
+    for (var token : Json.array(motion.get("curves"))) {
+      var fields = Json.object(token);
+      var value = ((String) fields.get("value")).strip();
+      if (!value.startsWith("cubic-bezier(") || !value.endsWith(")"))
+        throw new IllegalArgumentException("Invalid curve " + value);
+      var parts = value.substring("cubic-bezier(".length(), value.length() - 1).split(",");
+      if (parts.length != 4) throw new IllegalArgumentException("Invalid curve " + value);
+      var points = new float[4];
+      for (int i = 0; i < 4; i++) points[i] = Float.parseFloat(parts[i].strip());
+      curves.put((String) fields.get("name"), points);
+    }
+    return curves;
   }
 
   private static Map<String, TypeStyle> loadTypes(Map<String, Object> root) {

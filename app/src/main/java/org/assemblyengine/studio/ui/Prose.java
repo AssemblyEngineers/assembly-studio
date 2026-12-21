@@ -5,6 +5,7 @@ import java.awt.Dimension;
 import javax.swing.JComponent;
 import javax.swing.JTextArea;
 import javax.swing.plaf.ComponentUI;
+import javax.swing.plaf.UIResource;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultCaret;
 import javax.swing.text.Element;
@@ -91,12 +92,13 @@ public final class Prose extends JTextArea implements WidthAware {
 
   @Override
   public void updateUI() {
+    var given = getBorder();
     super.updateUI();
     // Exact text wraps after a separator, so a path or a file name never splits inside a word.
     if (separatorWrap && getUI() instanceof FlatTextAreaUI) setUI(new SeparatorWrapUI());
     // Installing either look puts the text area's default margin back, which would set the text in
-    // from the labels around it.
-    setBorder(null);
+    // from the labels around it. A border the surface gave is not the look's, so it stays.
+    setBorder(given instanceof UIResource ? null : given);
   }
 
   /// The text area look that breaks lines after a separator.

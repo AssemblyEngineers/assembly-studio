@@ -5,8 +5,10 @@ import com.formdev.flatlaf.util.UIScale;
 import java.awt.FlowLayout;
 import java.awt.Graphics;
 import java.awt.Insets;
+import java.awt.Rectangle;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
+import java.awt.event.ItemEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -181,9 +183,15 @@ public final class Tabs {
   }
 
   /// A row of underlined tabs. See [Tabs#strip].
+  ///
+  /// The strip draws the underline itself, so a new selection slides it from the tab it was under
+  /// rather than moving it in one jump.
   public static final class Strip extends StudioPanel {
     private final List<JToggleButton> tabs = new ArrayList<>();
     private final IntConsumer onSelect;
+    private final Motion.Value slide = new Motion.Value(this, Motion.STANDARD, 1f);
+    private Rectangle from;
+    private JToggleButton underlined;
     private boolean quiet;
 
     private Strip(List<String> labels, int selected, IntConsumer onSelect) {
@@ -194,7 +202,13 @@ public final class Tabs {
       for (int index = 0; index < labels.size(); index++) {
         int at = index;
         var tab = Buttons.tab(labels.get(index));
+        // FlatLaf would draw each tab's own underline in one jump; the strip draws one that moves.
+        tab.putClientProperty(FlatClientProperties.TAB_BUTTON_UNDERLINE_HEIGHT, 0);
         tab.setSelected(index == selected);
+        if (index == selected) underlined = tab;
+        tab.addItemListener(event -> {
+          if (event.getStateChange() == ItemEvent.SELECTED) underline(tab);
+        });
         tab.addActionListener(event -> {
           if (!quiet) {
             onSelect.accept(at);
@@ -204,6 +218,42 @@ public final class Tabs {
         tabs.add(tab);
         add(tab);
       }
+    }
+
+    private void underline(JToggleButton tab) {
+      // The group has already cleared the old tab, so its place comes from the last drawn state.
+      from = underlined == null ? null : sliding();
+      underlined = tab;
+      slide.jump(0f);
+      slide.animateTo(1f);
+      repaint();
+    }
+
+    /// Where the underline is drawn now, between the tab it left and the one it is moving to.
+    private Rectangle underlineBounds() {
+      if (underlined == null || !underlined.isSelected()) return null;
+      return sliding();
+    }
+
+    private Rectangle sliding() {
+      var to = underlined.getBounds();
+      float progress = slide.get();
+      if (from == null || progress >= 1f) return to;
+      return new Rectangle(
+          Math.round(from.x + (to.x - from.x) * progress),
+          to.y,
+          Math.round(from.width + (to.width - from.width) * progress),
+          to.height);
+    }
+
+    @Override
+    protected void paintChildren(Graphics graphics) {
+      super.paintChildren(graphics);
+      var bounds = underlineBounds();
+      if (bounds == null || bounds.width <= 0) return;
+      int thickness = UIScale.scale(StudioTheme.px("stroke-selection"));
+      graphics.setColor(StudioTheme.color(underlined.isEnabled() ? "accent" : "border-control"));
+      graphics.fillRect(bounds.x, bounds.y + bounds.height - thickness, bounds.width, thickness);
     }
 
     /// The tab at an index.

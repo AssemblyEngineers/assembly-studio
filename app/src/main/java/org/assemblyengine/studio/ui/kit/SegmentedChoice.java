@@ -17,6 +17,7 @@ import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.Motion;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 
@@ -33,6 +34,7 @@ public final class SegmentedChoice<T> extends StudioPanel {
   private final Prose description = Prose.small("", "text-muted");
   private final JLabel status = StudioTheme.fg(new JLabel(), "text-secondary");
   private final PendingStrip strip = new PendingStrip();
+  private final SegmentTrack track;
   private int selected;
   private Consumer<T> commit = value -> {};
 
@@ -42,7 +44,7 @@ public final class SegmentedChoice<T> extends StudioPanel {
     this.options = List.copyOf(options);
     setOpaque(false);
     getAccessibleContext().setAccessibleName(name);
-    var track = new SegmentTrack(options.size());
+    track = new SegmentTrack(options.size());
     for (int i = 0; i < options.size(); i++) {
       int index = i;
       var option = options.get(i);
@@ -138,6 +140,7 @@ public final class SegmentedChoice<T> extends StudioPanel {
     this.mixed = mixed;
     if (mixed) group.clearSelection();
     else buttons.get(selected).setSelected(true);
+    track.select(mixed ? null : buttons.get(selected));
     showDescription();
   }
 
@@ -175,6 +178,7 @@ public final class SegmentedChoice<T> extends StudioPanel {
       buttons.get(i).setSelected(i == index);
       buttons.get(i).setFocusable(i == index);
     }
+    track.select(buttons.get(index));
     showDescription();
     if (notify) {
       firePropertyChange("kit.edit", false, true);
@@ -207,7 +211,13 @@ public final class SegmentedChoice<T> extends StudioPanel {
             });
   }
 
+  /// The track draws the selected segment's raised face, so a new choice slides the face across
+  /// from the segment it left.
   private static final class SegmentTrack extends StudioPanel {
+    private final Motion.Value slide = new Motion.Value(this, Motion.STANDARD, 1f);
+    private java.awt.Rectangle from;
+    private JToggleButton chosen;
+
     SegmentTrack(int count) {
       super(new GridLayout(1, count, StudioTheme.px("stroke-hairline"), 0));
       setOpaque(false);
@@ -235,13 +245,49 @@ public final class SegmentedChoice<T> extends StudioPanel {
         g.setColor(StudioTheme.color("border-subtle"));
         g.setStroke(new java.awt.BasicStroke(stroke));
         g.drawRoundRect(0, 0, getWidth() - stroke, getHeight() - stroke, radius, radius);
+        paintThumb(g, stroke);
       } finally {
         g.dispose();
       }
     }
+
+    void select(JToggleButton button) {
+      if (button == chosen) return;
+      from = chosen == null || button == null ? null : thumb();
+      chosen = button;
+      slide.jump(0f);
+      slide.animateTo(1f);
+      repaint();
+    }
+
+    /// The face's bounds now, between the segment it left and the one it is moving to.
+    private java.awt.Rectangle thumb() {
+      var to = chosen.getBounds();
+      float progress = slide.get();
+      if (from == null || progress >= 1f) return to;
+      return new java.awt.Rectangle(
+          Math.round(from.x + (to.x - from.x) * progress),
+          to.y,
+          Math.round(from.width + (to.width - from.width) * progress),
+          to.height);
+    }
+
+    private void paintThumb(java.awt.Graphics2D g, int stroke) {
+      if (chosen == null) return;
+      var face = thumb();
+      int radius = StudioTheme.px("radius-sm") * 2;
+      if (chosen.isEnabled()) {
+        g.setColor(StudioTheme.color("surface-raised"));
+        g.fillRoundRect(face.x, face.y, face.width, face.height, radius, radius);
+      }
+      g.setColor(StudioTheme.color(chosen.isEnabled() ? "border-control" : "border-subtle"));
+      g.drawRoundRect(face.x, face.y, face.width - stroke, face.height - stroke, radius, radius);
+    }
   }
 
   private static final class RadioSegment extends Buttons.RadioButton {
+    private final Motion.Value pointer = Motion.pointer(this);
+
     RadioSegment(String title) {
       super(title);
     }
@@ -259,15 +305,14 @@ public final class SegmentedChoice<T> extends StudioPanel {
             java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
         int stroke = StudioTheme.px("stroke-hairline");
         int radius = StudioTheme.px("radius-sm") * 2;
-        if (isEnabled() && (isSelected() || getModel().isRollover() || getModel().isPressed())) {
-          String fill =
-              getModel().isPressed()
-                  ? "surface-pressed"
-                  : isSelected() ? "surface-raised" : "surface-hover";
-          g.setColor(StudioTheme.color(fill));
-          g.fillRoundRect(0, 0, getWidth(), getHeight(), radius, radius);
+        // The track draws the selected face, so a segment adds only hover and press over it.
+        if (isEnabled()) {
+          var shape =
+              new java.awt.geom.RoundRectangle2D.Float(
+                  0, 0, getWidth(), getHeight(), radius, radius);
+          Motion.fill(g, pointer.get(), shape, isSelected());
         }
-        if (isSelected()) {
+        if (isSelected() && pointer.get() > 1f) {
           g.setColor(StudioTheme.color(isEnabled() ? "border-control" : "border-subtle"));
           g.setStroke(new java.awt.BasicStroke(stroke));
           g.drawRoundRect(0, 0, getWidth() - stroke, getHeight() - stroke, radius, radius);
