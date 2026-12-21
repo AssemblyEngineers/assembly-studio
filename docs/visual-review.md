@@ -128,6 +128,32 @@ site, its sizes and the steps that reach the state. Drive the app through action
 - The macOS title bar, which the capture removes so that sizes are exact.
 - Motion. Captures never turn it on, so each image is the end state of a change.
 
+## Walk a task and see motion
+
+Captures show states. The walkthrough shows tasks: it drives the running workspace through each
+persona's steps with action ids and synthetic keys, and writes one image per step.
+
+```sh
+./gradlew walkthrough -Pwalk=mina,tomas,priya,sam,motion
+```
+
+| Output | What it holds |
+|---|---|
+| `build/visual-review/walkthrough/<persona>/NN-step.png` | The window after each step, at 1440x900 |
+| `build/visual-review/walkthrough/<persona>/steps.txt` | Each step with `ok` or what failed |
+| `build/visual-review/motion/<change>/` | Frames of one animated change, such as `pane-collapse` or `mode-tab`. A `reduced-` folder holds the same change with Reduce motion on, which should show the end state in its first frame |
+
+The walk uses its own home folder under `build/tmp/walkthrough-home`. The `sam` walk copies the
+sample there to reach the Apply and Roll back sheets. It opens them and cancels. It never runs
+`ae`.
+
+The walkthrough runs with motion on. Captures and tests run with it off, so a glide that changes
+where things land shows up in the walkthrough and nowhere else. Open the step after a pane hides
+or shows when you change a splitter.
+
+The Earthworks walk (`priya`) needs `AE_EARTHWORKS_FIXTURE` and `AE_EARTHWORKS_RUNTIME`, as the
+display run does.
+
 ## Related documents
 
 - [Design system](design-system.md): the tokens, surfaces and components a capture shows.

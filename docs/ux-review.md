@@ -346,4 +346,14 @@ been fixed since. The rest is open.
    capture's sample run still shows a full path, because the capture's home folder is a scratch
    folder that the sample site is not under. Size: small.
 7. The canvas menu opens over the camera hint. Size: small.
+8. In the neotrains sample the selected deck is an outline with nothing inside. The sample
+   records a world snapshot and a plan with no rendered cells (its Findings list says "No cells to
+   render"), so there is no design mesh to draw. Drawing one means recording new sample data, not
+   a change to the view. Size: medium.
+9. Frame selection on the deck leaves the tower cut at the top of the pane. This is what framing
+   a selection does, and Home brings the whole scene back. Not a defect, noted because it
+   surprised in the walkthrough.
+10. The Apply and Roll back sheets grew an empty band in high contrast only because the
+    walkthrough switched theme under an open sheet. The sheet is modal, so a user cannot do that.
+    A sheet opened in high contrast has not been captured.
 
