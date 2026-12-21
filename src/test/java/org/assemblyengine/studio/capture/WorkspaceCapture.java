@@ -128,6 +128,7 @@ public final class WorkspaceCapture {
     var frame =
         CaptureStage.ask(() -> {
           StudioTheme.install(theme);
+          CaptureMotion.attach(preferences);
           return open(scenario.site(), preferences);
         });
     var stage = new CaptureStage(frame, size);
@@ -144,7 +145,14 @@ public final class WorkspaceCapture {
       if (uncaught.get() != null) throw new IllegalStateException(uncaught.get());
       return image;
     } finally {
-      close(frame);
+      try {
+        close(frame);
+      } finally {
+        CaptureStage.ask(() -> {
+          CaptureMotion.detach();
+          return null;
+        });
+      }
     }
   }
 
