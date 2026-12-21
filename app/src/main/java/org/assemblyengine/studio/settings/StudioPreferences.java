@@ -256,6 +256,24 @@ public final class StudioPreferences {
         });
   }
 
+  /// Whether Studio keeps every transition instant. Off by default, so controls ease between
+  /// states.
+  public boolean reduceMotion() {
+    return state.reduceMotion();
+  }
+
+  /// Remembers whether Studio keeps every transition instant. The caller applies the change to the
+  /// running Studio at once, so a failed write only costs the next start its setting.
+  public void setReduceMotion(boolean reduce) {
+    if (state.reduceMotion() == reduce) return;
+    queueChange(stored -> stored.withReduceMotion(reduce), false, false)
+        .exceptionallyAsync(failure -> {
+          System.getLogger(StudioPreferences.class.getName())
+              .log(System.Logger.Level.WARNING, "Could not save Studio preferences", failure);
+          return null;
+        });
+  }
+
   /// Whether the builder has orbited or zoomed a 3D view, on any site. Until then the view shows
   /// how, since neither move is found by trying; after it the hint would only be in the way.
   public boolean viewControlsUsed() {
@@ -618,6 +636,7 @@ public final class StudioPreferences {
     if (!stored.labels().workspace()) properties.setProperty("labels.workspace", "false");
     if (!stored.labels().preview()) properties.setProperty("labels.preview", "false");
     if (stored.showCommands()) properties.setProperty("confirmation.show-commands", "true");
+    if (stored.reduceMotion()) properties.setProperty("appearance.reduce-motion", "true");
   }
 
   private static void writeAgentChoices(
@@ -715,7 +734,8 @@ public final class StudioPreferences {
           new SidebarLabels(
               !"false".equals(properties.getProperty("labels.workspace")),
               !"false".equals(properties.getProperty("labels.preview"))),
-          "true".equals(properties.getProperty("confirmation.show-commands")));
+          "true".equals(properties.getProperty("confirmation.show-commands")),
+          "true".equals(properties.getProperty("appearance.reduce-motion")));
     } catch (IOException | IllegalArgumentException exception) {
       return StoredPreferences.empty();
     }
@@ -862,7 +882,8 @@ public final class StudioPreferences {
       Startup startup,
       boolean viewControlsUsed,
       SidebarLabels labels,
-      boolean showCommands) {
+      boolean showCommands,
+      boolean reduceMotion) {
     private StoredPreferences {
       sites = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(sites));
       agentChoices = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(agentChoices));
@@ -879,7 +900,8 @@ public final class StudioPreferences {
           Map.of(),
           new Startup(true, List.of()),
           false,
-          new SidebarLabels(true, true),
+          new SidebarLabels(false, true),
+          false,
           false);
     }
 
@@ -895,7 +917,8 @@ public final class StudioPreferences {
           startup,
           viewControlsUsed,
           updated,
-          showCommands);
+          showCommands,
+          reduceMotion);
     }
 
     private StoredPreferences withRecentSites(List<RecentSite> updated) {
@@ -910,7 +933,8 @@ public final class StudioPreferences {
           startup,
           viewControlsUsed,
           labels,
-          showCommands);
+          showCommands,
+          reduceMotion);
     }
 
     private StoredPreferences withSelectedTheme(String updated) {
@@ -925,7 +949,8 @@ public final class StudioPreferences {
           startup,
           viewControlsUsed,
           labels,
-          showCommands);
+          showCommands,
+          reduceMotion);
     }
 
     private StoredPreferences withServerSelection(ServerSelection updated) {
@@ -940,7 +965,8 @@ public final class StudioPreferences {
           startup,
           viewControlsUsed,
           labels,
-          showCommands);
+          showCommands,
+          reduceMotion);
     }
 
     private StoredPreferences withEnginePath(Path updated) {
@@ -955,7 +981,8 @@ public final class StudioPreferences {
           startup,
           viewControlsUsed,
           labels,
-          showCommands);
+          showCommands,
+          reduceMotion);
     }
 
     private StoredPreferences withSites(Map<Path, SiteSettings> updated) {
@@ -970,7 +997,8 @@ public final class StudioPreferences {
           startup,
           viewControlsUsed,
           labels,
-          showCommands);
+          showCommands,
+          reduceMotion);
     }
 
     private StoredPreferences withAgentCommand(String updated) {
@@ -985,7 +1013,8 @@ public final class StudioPreferences {
           startup,
           viewControlsUsed,
           labels,
-          showCommands);
+          showCommands,
+          reduceMotion);
     }
 
     private StoredPreferences withStartup(Startup updated) {
@@ -1000,7 +1029,8 @@ public final class StudioPreferences {
           updated,
           viewControlsUsed,
           labels,
-          showCommands);
+          showCommands,
+          reduceMotion);
     }
 
     private StoredPreferences withAgentChoices(Map<AgentOption, List<String>> updated) {
@@ -1015,7 +1045,8 @@ public final class StudioPreferences {
           startup,
           viewControlsUsed,
           labels,
-          showCommands);
+          showCommands,
+          reduceMotion);
     }
 
     private StoredPreferences withViewControlsUsed() {
@@ -1032,7 +1063,8 @@ public final class StudioPreferences {
               startup,
               true,
               labels,
-              showCommands);
+              showCommands,
+              reduceMotion);
     }
 
     private StoredPreferences withShowCommands(boolean updated) {
@@ -1047,6 +1079,23 @@ public final class StudioPreferences {
           startup,
           viewControlsUsed,
           labels,
+          updated,
+          reduceMotion);
+    }
+
+    private StoredPreferences withReduceMotion(boolean updated) {
+      return new StoredPreferences(
+          recentSites,
+          selectedTheme,
+          serverSelection,
+          enginePath,
+          sites,
+          agentCommand,
+          agentChoices,
+          startup,
+          viewControlsUsed,
+          labels,
+          showCommands,
           updated);
     }
   }

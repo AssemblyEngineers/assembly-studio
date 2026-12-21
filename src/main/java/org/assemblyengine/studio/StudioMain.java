@@ -5,6 +5,7 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.actions.ReduceMotion;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.lifecycle.CaretBlink;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
@@ -49,7 +50,6 @@ public final class StudioMain {
     System.setProperty("apple.laf.useScreenMenuBar", "true");
     System.setProperty("apple.awt.application.appearance", "system");
     StudioDiagnostics.start();
-
     var root = applicationRoot();
     var preferences =
         StudioPreferences.deferred(
@@ -59,6 +59,13 @@ public final class StudioMain {
                 "assembly-studio",
                 "preferences.properties"));
     CommandBlock.remember(preferences::showCommands, preferences::setShowCommands);
+    // Only a running Studio animates. Tests and captures never call main, so what they paint right
+    // after a change is its end state. Motion waits for the preferences, so a person who turned on
+    // Reduce motion never sees a transition. -Dstudio.reducedMotion=true keeps Studio still as
+    // well.
+    preferences
+        .loaded()
+        .thenRun(() -> SwingUtilities.invokeLater(() -> ReduceMotion.use(preferences)));
     // Covers an exit that never reaches the quit flow. It only kills, without waiting, so it cannot
     // hold the exit up.
     Runtime.getRuntime()

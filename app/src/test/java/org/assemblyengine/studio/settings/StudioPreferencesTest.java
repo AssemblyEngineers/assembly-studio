@@ -52,6 +52,20 @@ final class StudioPreferencesTest {
   }
 
   @Test
+  void reduceMotionIsOffUntilChosenAndSurvivesARestart() throws Exception {
+    var file = temporaryDirectory.resolve("motion/preferences.properties");
+    var preferences = new StudioPreferences(file);
+    assertFalse(preferences.reduceMotion());
+    preferences.setReduceMotion(true);
+    assertTrue(preferences.reduceMotion(), "the running Studio sees the choice before it is saved");
+    StudioPreferences.flushPendingWrites().get(5, TimeUnit.SECONDS);
+    assertTrue(new StudioPreferences(file).reduceMotion());
+    preferences.setReduceMotion(false);
+    StudioPreferences.flushPendingWrites().get(5, TimeUnit.SECONDS);
+    assertFalse(new StudioPreferences(file).reduceMotion());
+  }
+
+  @Test
   void anAgentsChoicesAreRememberedPerOptionNewestFirstAndAtMostFive() throws Exception {
     var file = temporaryDirectory.resolve("agent/preferences.properties");
     var preferences = new StudioPreferences(file);

@@ -157,7 +157,8 @@ public final class SettingsDialog {
                 "Theme",
                 Ui.row(StudioTheme.px("space-8"), panel.themeButtons.toArray(JRadioButton[]::new)),
                 "Applies to every open Studio window.")
-            .field("Keyboard shortcuts", panel.shortcuts.row());
+            .field("Keyboard shortcuts", panel.shortcuts.row())
+            .field("Motion", panel.reduceMotion, "Controls change at once instead of easing.");
     if (context.siteActions().has("view.workspace-labels")) {
       appearance.field(
           "Sidebar labels",
@@ -246,6 +247,7 @@ public final class SettingsDialog {
 
     private final JCheckBox reopenSites = new JCheckBox(Actions.get("app.reopen-sites").name());
     private final JCheckBox showCommands = new JCheckBox(Actions.get("view.show-commands").name());
+    private final JCheckBox reduceMotion = new JCheckBox(Actions.get(ReduceMotion.ID).name());
     private final Setting shortcuts = setting("help.keymap", "View keyboard shortcuts");
     private final Setting agent = setting("agent.configure", "Set up agent…");
     private final CardLayout cards = new CardLayout();
@@ -268,6 +270,10 @@ public final class SettingsDialog {
       showCommands.setName("showCommandsInConfirmations");
       showCommands.putClientProperty("studio.actionId", "view.show-commands");
       showCommands.addActionListener(event -> run("view.show-commands"));
+      reduceMotion.setOpaque(false);
+      reduceMotion.setName("reduceMotion");
+      reduceMotion.putClientProperty("studio.actionId", ReduceMotion.ID);
+      reduceMotion.addActionListener(event -> run(ReduceMotion.ID));
       pages.setOpaque(false);
       list.setName("settingsPages");
       list.getAccessibleContext().setAccessibleName("Settings pages");
@@ -363,6 +369,10 @@ public final class SettingsDialog {
       showCommands.setSelected(context.isActionSelected("view.show-commands"));
       setAvailability(context, "app.reopen-sites", reopenSites);
       setAvailability(context, "view.show-commands", showCommands);
+      // Read from the preference itself: a workspace answers this command without a handler of its
+      // own, so its window cannot say whether it is selected.
+      reduceMotion.setSelected(ReduceMotion.selected());
+      setAvailability(context, ReduceMotion.ID, reduceMotion);
       for (var button : themeButtons) setAvailability(context, button.getName(), button);
       shortcuts.refresh(
           context, StudioAction.MAC ? "macOS shortcuts" : "Shortcuts for this system");

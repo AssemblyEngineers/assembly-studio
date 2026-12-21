@@ -8,6 +8,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.ReduceMotion;
 
 /// Connects built-in action IDs to the open site's owners. A binding keeps a command and its
 /// availability check together. Targets and availability are resolved at invocation.
@@ -39,6 +40,12 @@ public final class CommandBindings {
   }
 
   private final Map<String, Binding> bindings = new HashMap<>();
+
+  /// Starts with the commands that answer the same in every window. Reduce motion is one setting
+  /// for the whole application, so a workspace offers it without a handler of its own.
+  public CommandBindings() {
+    bind(ReduceMotion.ID, ReduceMotion::toggle, ReduceMotion::unavailableReason);
+  }
 
   public void bind(String id, Runnable invoke) {
     bind(id, invoke, () -> null);

@@ -42,6 +42,7 @@ import org.assemblyengine.studio.actions.CommandPalette;
 import org.assemblyengine.studio.actions.HelpDialogs;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.actions.ReduceMotion;
 import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.cli.MutationRuns;
@@ -962,6 +963,7 @@ public final class Screens {
       return switch (id) {
         case "app.reopen-sites" -> preferences == null || preferences.reopenSitesAtStartup();
         case "view.show-commands" -> preferences != null && preferences.showCommands();
+        case ReduceMotion.ID -> ReduceMotion.selected();
         default -> false;
       };
     }
@@ -993,6 +995,7 @@ public final class Screens {
           }
         }
         case "view.show-commands" -> preferences.setShowCommands(!preferences.showCommands());
+        case ReduceMotion.ID -> ReduceMotion.toggle();
         case "help.keymap" -> HelpDialogs.showShortcuts(frame, this);
         case "help.view-controls" -> HelpDialogs.showViewControls(frame, this);
         case "help.findings" -> HelpDialogs.showFindingDocumentation(frame);
@@ -1076,6 +1079,7 @@ public final class Screens {
             "window.next" ->
             MenuBars.windowActionUnavailableReason(id, this);
         case "file.start-from-server" -> serverUnavailableReason();
+        case ReduceMotion.ID -> ReduceMotion.unavailableReason();
         case "app.reopen-sites", "view.show-commands" ->
             preferences == null
                 ? "Studio can’t save preferences without its settings folder."
