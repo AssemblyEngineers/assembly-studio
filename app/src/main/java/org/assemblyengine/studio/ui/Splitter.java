@@ -26,6 +26,7 @@ public final class Splitter extends JSplitPane {
   private boolean region;
   private boolean card;
   private DividerGlide glide;
+  private Runnable glideEnd = () -> {};
   public static final String DEFAULT_LOCATION = "studio.resetSplit";
   private static final Dimension MINIMUM = new Dimension(160, 90);
 
@@ -102,6 +103,17 @@ public final class Splitter extends JSplitPane {
   public void holdPicture(Component pane) {
     if (pane.isVisible() && (pane == getLeftComponent() || pane == getRightComponent()))
       glide.hold(pane == getLeftComponent());
+  }
+
+  /// Runs `listener` when a glide takes its last step. The split is its own validate root, so the
+  /// glide's steps lay out the split and nothing above it. An owner that sized anything by the
+  /// split's width during the glide lays out once more here, against the width it settled at.
+  public void whenGlideEnds(Runnable listener) {
+    glideEnd = listener;
+  }
+
+  void glideEnded() {
+    glideEnd.run();
   }
 
   /// Whether the divider is gliding after a pane appeared or disappeared.

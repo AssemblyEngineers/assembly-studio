@@ -554,6 +554,9 @@ public final class DockArea extends StudioPanel implements DockHost {
     navigation.setVisible(navigationOpen);
     if (navigationOpen) outer.setDividerLocation(navigationWidth);
     stripe.setSelected(DockStripe.SHOW_SITE, navigationOpen);
+    // The editor and preview are fitted to the room beside this column. Place the dividers again
+    // on the next layout, or the split's own resize brings the editor back narrower than it left.
+    lastWidth = -1;
     revalidate();
   }
 }

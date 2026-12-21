@@ -53,7 +53,10 @@ final class DividerGlide {
     this.live = live;
     progress = new Motion.Value(split, millis, 1f, live, clock);
     // A step moves panes, so the whole arrangement lays out again rather than only repainting.
-    progress.whenTicked(split::revalidate);
+    progress.whenTicked(() -> {
+      split.revalidate();
+      if (!progress.running()) split.glideEnded();
+    });
   }
 
   /// Notes the panes the coming layout shows and `distance`, the divider's place when both show.

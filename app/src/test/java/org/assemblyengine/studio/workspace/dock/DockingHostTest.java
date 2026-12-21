@@ -421,6 +421,67 @@ class DockingHostTest {
     });
   }
 
+  /// The pair is fitted to the room it has, so the room the Site pane gives up and takes back has
+  /// to be handed on. Without that the editor came back narrower than it left.
+  @Test
+  void hidingAndShowingSiteGivesTheEditorItsWidthBack() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      frame.setSize(1440, 900);
+      layoutTree(frame);
+    });
+    settle();
+    int[] width = new int[3];
+    SwingUtilities.invokeAndWait(() -> {
+      width[0] = pane("editor").getWidth();
+      host.toggleLeft();
+      layoutTree(frame);
+    });
+    settle();
+    SwingUtilities.invokeAndWait(() -> {
+      layoutTree(frame);
+      width[1] = pane("editor").getWidth();
+      host.toggleLeft();
+      layoutTree(frame);
+    });
+    settle();
+    SwingUtilities.invokeAndWait(() -> {
+      layoutTree(frame);
+      width[2] = pane("editor").getWidth();
+    });
+    assertTrue(pane("site").isShowing(), "Site is back");
+    assertTrue(width[1] >= width[0], "the editor does not shrink when Site hides");
+    assertEquals(width[0], width[2], 2, "the editor is as wide as before Site was hidden");
+  }
+
+  /// The Site shortcut closes and reopens the pane without going through the stripe's toggle.
+  @Test
+  void closingAndReopeningSiteGivesTheEditorItsWidthBack() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      frame.setSize(1440, 900);
+      layoutTree(frame);
+    });
+    settle();
+    int[] width = new int[2];
+    SwingUtilities.invokeAndWait(() -> {
+      width[0] = pane("editor").getWidth();
+      host.closePane("site");
+      layoutTree(frame);
+    });
+    settle();
+    SwingUtilities.invokeAndWait(() -> {
+      layoutTree(frame);
+      host.showPane("site");
+      layoutTree(frame);
+    });
+    settle();
+    SwingUtilities.invokeAndWait(() -> {
+      layoutTree(frame);
+      width[1] = pane("editor").getWidth();
+    });
+    assertTrue(pane("site").isShowing(), "Site is back");
+    assertEquals(width[0], width[1], 2, "the editor is as wide as before Site was closed");
+  }
+
   @Test
   void narrowLayoutStacksTheCentreWithoutRearrangingTheSelectedTool() throws Exception {
     SwingUtilities.invokeAndWait(() -> {

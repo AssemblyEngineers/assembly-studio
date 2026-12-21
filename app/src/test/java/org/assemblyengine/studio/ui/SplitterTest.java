@@ -61,6 +61,29 @@ class SplitterTest {
     });
   }
 
+  /// The glide's steps lay out the split alone, so an owner that fitted a pane to the split's width
+  /// while it moved has to be told when to fit it again. Without that the workspace's editor came
+  /// back narrower after the Site column was hidden and shown.
+  @Test
+  void theOwnerHearsOnceWhenAGlideTakesItsLastStep() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      Motion.enable(true);
+      var clock = new AtomicLong();
+      var split = placed(clock);
+      var ended = new AtomicLong();
+      split.whenGlideEnds(ended::incrementAndGet);
+      split.getRightComponent().setVisible(false);
+      split.place(DISTANCE);
+      clock.addAndGet(GLIDE_MILLIS / 2 * 1_000_000L);
+      split.stepGlide();
+      assertEquals(0, ended.get(), "nothing is heard midway");
+      clock.addAndGet(GLIDE_MILLIS * 1_000_000L);
+      split.stepGlide();
+      assertEquals(1, ended.get(), "the last step is heard");
+    });
+  }
+
   @Test
   void aPaneThatReturnsMidwayTurnsTheGlideAroundWithoutAJump() throws Exception {
     SwingUtilities.invokeAndWait(() -> {

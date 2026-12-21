@@ -445,6 +445,25 @@ public class DockAreaTest {
     }
   }
 
+  /// The pair is fitted to the room it has, so the room the Site pane gives up and takes back has
+  /// to be handed on. Without that the editor came back narrower than it left.
+  @Test
+  void hidingAndShowingSiteGivesTheEditorItsWidthBack() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var area = area(new FakeContext(), new ToolWindow("site", "Site", "folder"));
+      area.setSize(1440, 900);
+      layoutTree(area);
+      var editor = find(area, "Editor");
+      int before = editor.getWidth();
+      area.toggleLeft();
+      layoutTree(area);
+      assertTrue(editor.getWidth() >= before, "the editor does not shrink when Site hides");
+      area.toggleLeft();
+      layoutTree(area);
+      assertEquals(before, editor.getWidth(), 2, "the editor is as wide as before");
+    });
+  }
+
   @Test
   void resetRestoresInitialVisibilityAfterCollapseAndExpansion() throws Exception {
     SwingUtilities.invokeAndWait(() -> {

@@ -216,6 +216,9 @@ public final class StudioDesk extends StudioPanel
     stopActions = watchExtensionActions(actions);
     stopAvailability = owner.onAvailabilityChanged(this::scheduleRefresh);
     for (var split : List.of(body, tools, work, pair)) trackDivider(split);
+    // The editor's width is fitted to the pair, whose width is in motion while a column glides.
+    // Fit it again when the column lands, or the editor keeps a share of the width in between.
+    for (var split : List.of(body, tools)) split.whenGlideEnds(this::revalidate);
     rebuildRail();
     sync();
     keyboard.addPropertyChangeListener("permanentFocusOwner", workFocus);

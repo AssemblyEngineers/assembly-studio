@@ -443,12 +443,16 @@ public final class DockingHost extends StudioPanel implements DockHost {
     split.setBorder(NO_BORDER);
     // ModernDocking owns this split, so the divider is as wide as its grip. Splitter draws a
     // hairline.
-    split.setDividerSize(UIScale.scale(StudioTheme.px("pane-grab")));
+    split.setDividerSize(grab());
     split.putClientProperty(FlatClientProperties.STYLE, "gripDotCount: 0");
     if (split.getUI() instanceof BasicSplitPaneUI ui && ui.getDivider() != null) {
       ui.getDivider().setBorder(NO_BORDER);
       ui.getDivider().setBackground(StudioTheme.color("surface-base"));
     }
+  }
+
+  private static int grab() {
+    return UIScale.scale(StudioTheme.px("pane-grab"));
   }
 
   private void sizeNavigationSplit(DockedSplitPanel panel) {
@@ -1124,16 +1128,21 @@ public final class DockingHost extends StudioPanel implements DockHost {
     nameTabsLater();
   }
 
+  /// The Site column's share of the dock area when it is docked again.
+  private double navigationDockShare() {
+    // The share is of the dock area, which is narrower than the host by the stripe. ModernDocking
+    // applies it again after the next layout, so measuring it against the host would bring the
+    // column back narrower than the width placeDividers gives it.
+    int room = root != null && root.getWidth() > 0 ? root.getWidth() - grab() : getWidth();
+    return navigationWidth
+        / (double)
+            Math.max(PaneLayout.compactWidth(navigationWidth, rightColumn(), shapeSelected), room);
+  }
+
   private void dockLeft() {
     if (layout.left().isEmpty()) return;
     var left = dockable(layout.left().getFirst());
-    double share =
-        navigationWidth
-            / (double)
-                Math.max(
-                    PaneLayout.compactWidth(navigationWidth, rightColumn(), shapeSelected),
-                    getWidth());
-    Docking.dock(left, window, DockingRegion.WEST, share);
+    Docking.dock(left, window, DockingRegion.WEST, navigationDockShare());
     tabOnto(left, layout.left());
   }
 
@@ -1229,6 +1238,10 @@ public final class DockingHost extends StudioPanel implements DockHost {
     }
     boolean shown = Docking.isDocked(first);
     stripe.setSelected(DockStripe.SHOW_SITE, shown);
+    // The editor and preview are fitted to the room beside this column. Fit them again, or the
+    // split's own proportional resize brings the editor back narrower than it left.
+    columnChanged = true;
+    revalidate();
   }
 
   @Override
@@ -1310,6 +1323,8 @@ public final class DockingHost extends StudioPanel implements DockHost {
   /// region that is still docked there, or against the window's edge.
   private void dockInto(PaneSpec spec, PaneRegion region) {
     var dockable = dockable(spec);
+    // A pane coming back takes room from the editor and preview, which are fitted to what is left.
+    columnChanged = true;
     if (spec == layout.preview() && region == spec.region()) {
       dockPreview();
       if (Docking.isDocked(dockable)) return;
@@ -1323,7 +1338,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
       restoreTabOrder(spec, region);
     } else {
       switch (region) {
-        case LEFT -> Docking.dock(dockable, window, DockingRegion.WEST);
+        case LEFT -> Docking.dock(dockable, window, DockingRegion.WEST, navigationDockShare());
         case RIGHT -> Docking.dock(dockable, window, DockingRegion.EAST);
         case BOTTOM -> {
           var editor = dockable(layout.center().getFirst());
@@ -1561,6 +1576,9 @@ public final class DockingHost extends StudioPanel implements DockHost {
     if (!usable() || spec == null || !Docking.isDocked(dockable(spec))) return;
     overlay.dismiss();
     Docking.undock(dockable(spec));
+    // The room the pane gives up goes to the editor and preview by their fitted share.
+    columnChanged = true;
+    revalidate();
   }
 
   @Override
