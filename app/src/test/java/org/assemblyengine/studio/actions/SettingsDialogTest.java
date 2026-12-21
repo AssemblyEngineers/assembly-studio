@@ -165,6 +165,43 @@ final class SettingsDialogTest {
     });
   }
 
+  /// Settings is drawn like the workspace: the window on the base surface, the page list and the
+  /// page as region cards on it, and every setting inside a quiet group card on its page, with an
+  /// unset engine refusal and save problem taking no room in the Engine page's group.
+  @Test
+  void settingsSitInGroupCardsOnRegionCardsOnTheBase() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var panel = SettingsDialog.createPanel(new TestContext());
+      assertEquals(StudioTheme.color("surface-base"), panel.getBackground());
+      var pages = list(panel);
+      assertNotNull(
+          SwingUtilities.getAncestorOfClass(org.assemblyengine.studio.ui.PaneCard.class, pages));
+      for (var name :
+          new String[] {
+            "reopenSitesAtStartup",
+            "showCommandsInConfirmations",
+            "view.theme-dark",
+            "reduceMotion",
+            "help.keymap.value",
+            "agent.configure.value",
+            "engineSettingsPath"
+          }) {
+        var control = find(panel, Component.class, name);
+        assertNotNull(control, name);
+        var group =
+            SwingUtilities.getAncestorOfClass(
+                org.assemblyengine.studio.ui.InspectorGroup.class, control);
+        assertNotNull(group, name + " is not in a group card");
+        assertNotNull(
+            SwingUtilities.getAncestorOfClass(org.assemblyengine.studio.ui.PaneCard.class, group),
+            name + "'s group is not on the page's card");
+      }
+      assertFalse(find(panel, Component.class, "engineSettingsRefusal").isVisible());
+      assertFalse(
+          find(panel, Component.class, "engineSettingsSaveProblem").getParent().isVisible());
+    });
+  }
+
   private static javax.swing.JList<SettingsDialog.Page> list(Container panel) {
     return find(panel, javax.swing.JList.class, "settingsPages");
   }

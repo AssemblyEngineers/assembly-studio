@@ -2,23 +2,29 @@ package org.assemblyengine.studio.workspace.inspector;
 
 import java.awt.BorderLayout;
 import java.awt.Component;
+import java.awt.Dimension;
 import java.awt.FontMetrics;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
 import javax.swing.SwingWorker;
+import javax.swing.border.Border;
 import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.JTableHeader;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanMaterials;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.EmptyState;
+import org.assemblyengine.studio.ui.InspectorGroup;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.ProblemDetails;
+import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
@@ -26,10 +32,10 @@ import org.assemblyengine.studio.ui.Ui;
 public final class MaterialPanel extends StudioPanel {
   private final JTextArea text = new JTextArea();
   private final JTable blocks = new JTable();
-  private final JPanel tableBox = new StudioPanel(new BorderLayout());
+  private InspectorGroup blocksCard;
   private final JPanel diagnostic = new StudioPanel(new BorderLayout());
-  private final org.assemblyengine.studio.ui.Prose caveat =
-      org.assemblyengine.studio.ui.Prose.small(
+  private final Prose caveat =
+      Prose.small(
           "These totals describe the saved plan, grouped by block ID. Block properties are ignored. Counts are cells, not item requirements or current world state. Preview filters do not change these totals.",
           "text-secondary");
   private final Function<PlanCells.Result, PlanMaterials.Summary> summarize;
@@ -66,45 +72,39 @@ public final class MaterialPanel extends StudioPanel {
     clear();
   }
 
+  /// The counts and the blocks each sit in a quiet card, as the Element tab's settings and the
+  /// Summary tab's figures do, and the note on what the totals mean sits under them as help text.
   private JScrollPane createCountsView() {
     text.setName("recordedMaterialCounts");
     text.setEditable(false);
     text.setLineWrap(true);
     text.setWrapStyleWord(true);
+    text.setOpaque(false);
+    text.setBorder(null);
     text.setFont(StudioTheme.font("ui-body"));
     text.getAccessibleContext().setAccessibleName("Plan materials");
-    StudioTheme.bg(text, "surface-panel");
     StudioTheme.fg(text, "text-primary");
     content.setOpaque(false);
-    blocks.setName("planMaterialBlocks");
-    blocks.setRowHeight(StudioTheme.px("row-height"));
-    blocks.setFont(StudioTheme.font("code-small"));
-    blocks.setDefaultRenderer(String.class, new BlockIdRenderer());
-    blocks.getAccessibleContext().setAccessibleName("Blocks and cells to write");
-    tableBox.setOpaque(false);
-    tableBox.add(blocks.getTableHeader(), BorderLayout.NORTH);
-    tableBox.add(blocks);
     diagnostic.setOpaque(false);
-    var rows =
-        Ui.column(
-            StudioTheme.px("space-6"),
-            Ui.title("Plan materials"),
-            text,
-            diagnostic,
-            tableBox,
-            caveat);
+    var counts =
+        new InspectorGroup(
+            Ui.title("Cells"), Ui.stack(StudioTheme.px("space-4"), text, diagnostic));
+    counts.setName("materialCountsCard");
+    // A table paints its rows from its own origin and ignores a border, so the group's text inset
+    // goes on a holder around it, and on one around its header to keep the columns aligned.
+    blocksCard = new InspectorGroup(holder(blocksHeader()), holder(styledBlocks()));
+    blocksCard.setName("materialBlocksCard");
+    var rows = Ui.stack(StudioTheme.px("space-6"), counts, blocksCard, caveat);
+    var top = new StudioPanel(new BorderLayout());
+    top.setOpaque(false);
+    top.add(rows, BorderLayout.NORTH);
     var scroll =
-        new JScrollPane(PaneContent.top(rows)) {
+        new JScrollPane(top) {
           private int measured;
 
           @Override
           public void doLayout() {
-            int width =
-                Math.max(
-                    1,
-                    getWidth()
-                        - 2 * PaneContent.inset()
-                        - getVerticalScrollBar().getPreferredSize().width);
+            int width = Math.max(1, getWidth() - getVerticalScrollBar().getPreferredSize().width);
             if (width != measured) {
               measured = width;
               caveat.setWidthHint(width);
@@ -115,7 +115,94 @@ public final class MaterialPanel extends StudioPanel {
         };
     scroll.setBorder(null);
     scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+    StudioTheme.bg(scroll.getViewport(), "surface-panel");
     return scroll;
+  }
+
+  private static JPanel holder(JComponent child) {
+    var holder = new StudioPanel(new BorderLayout());
+    holder.setOpaque(false);
+    holder.add(child);
+    return holder;
+  }
+
+  /// The table sits on the card's fill. Its rows take the fill as their ground, so a row that is
+  /// not selected shows no band of the pane's color inside the card.
+  private JTable styledBlocks() {
+    blocks.setName("planMaterialBlocks");
+    blocks.setRowHeight(StudioTheme.px("row-height"));
+    blocks.setFont(StudioTheme.font("code-small"));
+    blocks.setDefaultRenderer(String.class, new BlockIdRenderer());
+    blocks.setDefaultRenderer(Long.class, new CountRenderer());
+    blocks.setShowGrid(false);
+    blocks.setIntercellSpacing(new Dimension(0, 0));
+    blocks.setFillsViewportHeight(false);
+    StudioTheme.bg(blocks, "inspector-group");
+    StudioTheme.fg(blocks, "text-primary");
+    blocks.getAccessibleContext().setAccessibleName("Blocks and cells to write");
+    return blocks;
+  }
+
+  /// The column names are the card's header row, in the quiet style of a caption above values.
+  private JTableHeader blocksHeader() {
+    var header = blocks.getTableHeader();
+    header.setDefaultRenderer(new ColumnNameRenderer());
+    header.setReorderingAllowed(false);
+    header.setResizingAllowed(false);
+    header.setBorder(null);
+    StudioTheme.bg(header, "inspector-group");
+    return header;
+  }
+
+  /// A column name in small secondary text, aligned with the values beneath it: block IDs lead and
+  /// counts end at the right edge.
+  private static final class ColumnNameRenderer extends DefaultTableCellRenderer {
+    @Override
+    public Component getTableCellRendererComponent(
+        JTable table, Object value, boolean selected, boolean focus, int row, int column) {
+      super.getTableCellRendererComponent(table, value, false, false, row, column);
+      setFont(StudioTheme.font("ui-small"));
+      setForeground(StudioTheme.color("text-secondary"));
+      setOpaque(false);
+      setBorder(columnEdge(column));
+      setHorizontalAlignment(column == 0 ? LEADING : TRAILING);
+      return this;
+    }
+  }
+
+  /// A count, ending at the card's text edge.
+  private static final class CountRenderer extends DefaultTableCellRenderer {
+    @Override
+    public Component getTableCellRendererComponent(
+        JTable table, Object value, boolean selected, boolean focus, int row, int column) {
+      super.getTableCellRendererComponent(table, value, selected, focus, row, column);
+      setBorder(columnEdge(column));
+      setHorizontalAlignment(TRAILING);
+      return this;
+    }
+  }
+
+  /// Room between the two columns only: the block ID starts on the card's text edge, as the card's
+  /// title does, and the count ends on the opposite one.
+  private static Border columnEdge(int column) {
+    int gap = StudioTheme.px("space-4");
+    return column == 0 ? Ui.pad(0, 0, 0, gap) : Ui.pad(0, gap, 0, 0);
+  }
+
+  /// Gives the count column the width of its name and the block IDs the rest, so long IDs keep as
+  /// much of their name as the card allows.
+  private void fitCountColumn() {
+    var columns = blocks.getColumnModel();
+    if (columns.getColumnCount() < 2) return;
+    var renderer = blocks.getTableHeader().getDefaultRenderer();
+    int count =
+        renderer
+            .getTableCellRendererComponent(
+                blocks, columns.getColumn(1).getHeaderValue(), false, false, -1, 1)
+            .getPreferredSize()
+            .width;
+    columns.getColumn(1).setPreferredWidth(count);
+    columns.getColumn(1).setMaxWidth(count);
   }
 
   private PaneContent createActionsBar() {
@@ -140,6 +227,7 @@ public final class MaterialPanel extends StudioPanel {
         JTable table, Object value, boolean selected, boolean focus, int row, int column) {
       var label =
           (JLabel) super.getTableCellRendererComponent(table, value, selected, focus, row, column);
+      label.setBorder(columnEdge(column));
       var id = (String) value;
       var insets = label.getInsets();
       int width =
@@ -275,7 +363,7 @@ public final class MaterialPanel extends StudioPanel {
 
   String text() {
     var value = new StringBuilder(text.getText());
-    if (tableBox.isVisible()) {
+    if (blocksCard.isVisible()) {
       for (int i = 0; i < blocks.getRowCount(); i++)
         value
             .append('\n')
@@ -288,7 +376,7 @@ public final class MaterialPanel extends StudioPanel {
   }
 
   private void setText(String value) {
-    tableBox.setVisible(false);
+    blocksCard.setVisible(false);
     caveat.setVisible(false);
     diagnostic.removeAll();
     diagnostic.setVisible(false);
@@ -350,7 +438,8 @@ public final class MaterialPanel extends StudioPanel {
             return column == 0 ? r.block() : r.count();
           }
         });
-    tableBox.setVisible(true);
+    fitCountColumn();
+    blocksCard.setVisible(true);
     caveat.setVisible(true);
   }
 }

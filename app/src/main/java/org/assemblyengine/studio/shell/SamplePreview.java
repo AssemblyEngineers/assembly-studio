@@ -12,13 +12,16 @@ import javax.accessibility.AccessibleRole;
 import javax.imageio.ImageIO;
 import javax.swing.JComponent;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.theme.Tokens;
 
 /// A small picture of the sample as Studio's 3D preview draws it.
 ///
 /// The picture is `sample-preview.png`, rendered from the recorded sample (see
-/// `SamplePreviewPictureSizeTest` for how to regenerate it). It is drawn on its own dark ground, so
-/// it reads the same in every theme. If the resource cannot be read the box stays empty, and the
-/// sample's action beside it still works.
+/// `SamplePreviewPictureSizeTest` for how to regenerate it). It was rendered in Dark, so
+/// [SampleGround] lifts the pavilion off Dark's canvas and the box lays it on the canvas color of
+/// the theme in use, as the preview itself would draw it. If the resource cannot be read the box
+/// shows only that color, and the sample's action beside it still works.
 final class SamplePreview extends JComponent {
   private static final int WIDTH = 12 * StudioTheme.px("space-12");
   private static final int HEIGHT = 7 * StudioTheme.px("space-12");
@@ -41,7 +44,10 @@ final class SamplePreview extends JComponent {
 
   private static BufferedImage read() {
     try (var stream = SamplePreview.class.getResourceAsStream("sample-preview.png")) {
-      return stream == null ? null : ImageIO.read(stream);
+      var recorded = stream == null ? null : ImageIO.read(stream);
+      return recorded == null
+          ? null
+          : SampleGround.lift(recorded, Tokens.get().color("surface-canvas", Theme.DARK));
     } catch (IOException unreadable) {
       return null;
     }

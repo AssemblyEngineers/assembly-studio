@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.Objects;
 import java.util.Optional;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JPanel;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.EngineCheck;
@@ -46,6 +47,8 @@ final class EnginePage {
   private final Prose refusal = Prose.of("", "danger-text");
   private final Prose saveProblem = Prose.of("", "danger-text");
   private final JButton retrySave = Buttons.link("Retry", Buttons.Height.COMPACT);
+  private final JComponent retryRow;
+  private final JComponent saveRow;
   private Runnable unsubscribe;
   private Engine checked;
   private EngineCheck.Result result;
@@ -81,6 +84,8 @@ final class EnginePage {
     name(foundNote, "engineSettingsFound", "Engine Studio found");
     name(refusal, "engineSettingsRefusal", "Engine not chosen");
     name(saveProblem, "engineSettingsSaveProblem", "Engine choice not saved");
+    // Shown only once a choice is refused; empty, it would still hold a row of the form.
+    refusal.setVisible(false);
     details.setOpaque(false);
     details.setName("engineSettingsDetails");
     choose.setName("engineSettingsChoose");
@@ -105,9 +110,12 @@ final class EnginePage {
     });
 
     int gap = StudioTheme.px("space-4");
-    var stateBox = Ui.column(gap, state, fix, Ui.row(0, retry), details);
+    // Stacks rather than columns: a part that is hidden takes its gap with it, so the page's card
+    // ends at the last line it shows instead of after a band of gaps left by hidden parts.
+    retryRow = Ui.row(0, retry);
+    var stateBox = Ui.stack(gap, state, fix, retryRow, details);
     var actions = Ui.row(StudioTheme.px("space-8"), choose, useDefault, useFound);
-    var saveRow = Ui.column(gap, saveProblem, Ui.row(0, retrySave));
+    saveRow = Ui.stack(gap, saveProblem, Ui.row(0, retrySave));
     form.field("Location", path)
         .field("Version", version)
         .field("State", stateBox)
@@ -258,6 +266,7 @@ final class EnginePage {
     var saved = engines.saveProblem();
     saveProblem.setVisible(saved.isPresent());
     retrySave.setVisible(saved.isPresent());
+    saveRow.setVisible(saved.isPresent());
     saved.ifPresent(saveProblem::setText);
   }
 
@@ -309,6 +318,7 @@ final class EnginePage {
     fix.setVisible(fixText != null);
     if (fixText != null) setText(fix, fixText);
     retry.setVisible(result != null && !result.ready());
+    retryRow.setVisible(retry.isVisible());
     // The disclosure keeps its open or closed state while the same problem stays on show.
     if (!Objects.equals(detailsText, shownDetails)) {
       shownDetails = detailsText;

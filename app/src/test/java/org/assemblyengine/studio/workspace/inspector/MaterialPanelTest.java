@@ -19,6 +19,8 @@ import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanMaterials;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.InspectorGroup;
+import org.assemblyengine.studio.ui.Prose;
 import org.junit.jupiter.api.Test;
 
 class MaterialPanelTest {
@@ -73,6 +75,34 @@ class MaterialPanelTest {
     }
   }
 
+  /// The counts and the block table each sit in a quiet group card, as the Element tab's settings
+  /// do, and the note on what the totals mean is help text under them rather than in a card.
+  @Test
+  void countsAndBlocksSitInGroupCardsWithTheNoteUnderThem() throws Exception {
+    var panel = new MaterialPanel[1];
+    var completed = new CompletableFuture<?>[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.LIGHT);
+      panel[0] = new MaterialPanel();
+      completed[0] = panel[0].showPlan(cells());
+    });
+    completed[0].get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> {
+      var counts = named(panel[0], "recordedMaterialCounts");
+      var blocks = (javax.swing.JTable) named(panel[0], "planMaterialBlocks");
+      var countsCard = SwingUtilities.getAncestorOfClass(InspectorGroup.class, counts);
+      var blocksCard = SwingUtilities.getAncestorOfClass(InspectorGroup.class, blocks);
+      assertTrue(countsCard != null && blocksCard != null && countsCard != blocksCard);
+      assertTrue(
+          blocksCard.isAncestorOf(blocks.getTableHeader()), "the column names head the card");
+      assertFalse(((javax.swing.JComponent) counts).isOpaque());
+      assertEquals(StudioTheme.color("inspector-group"), blocks.getBackground());
+      var note = (javax.swing.JComponent) countsCard.getParent().getComponent(2);
+      assertTrue(note instanceof Prose && ((Prose) note).getText().contains("Preview filters"));
+      assertTrue(note.isVisible());
+    });
+  }
+
   @Test
   void clearedSelectionRejectsLateCountsAndRefusedDataDoesNotShowTotals() throws Exception {
     var started = new CountDownLatch(1);
@@ -124,6 +154,17 @@ class MaterialPanelTest {
       assertEquals("This plan has more cells than Studio can count here.", panel[0].text());
       assertFalse(panel[0].canRetry());
     });
+  }
+
+  private static java.awt.Component named(Container root, String name) {
+    for (var child : root.getComponents()) {
+      if (name.equals(child.getName())) return child;
+      if (child instanceof Container nested) {
+        var found = named(nested, name);
+        if (found != null) return found;
+      }
+    }
+    return null;
   }
 
   private static void layout(Container container) {

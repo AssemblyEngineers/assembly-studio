@@ -14,6 +14,7 @@ import javax.swing.AbstractButton;
 import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
+import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JList;
@@ -27,6 +28,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ListRows;
+import org.assemblyengine.studio.ui.PaneCard;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
@@ -147,38 +149,41 @@ public final class SettingsDialog {
     }
     int width = panel.pageWidth();
     var general =
-        FormLayout.form()
-            .field("Startup", panel.reopenSites)
-            .field("Confirmations", panel.showCommands);
-    general.setWidthHint(width);
-    var appearance =
-        FormLayout.form()
-            .field(
-                "Theme",
-                Ui.row(StudioTheme.px("space-8"), panel.themeButtons.toArray(JRadioButton[]::new)),
-                "Applies to every open Studio window.")
-            .field("Keyboard shortcuts", panel.shortcuts.row())
-            .field("Motion", panel.reduceMotion, "Controls change at once instead of easing.");
+        SettingsGroup.page(
+            SettingsGroup.of("Startup", null, width, panel.reopenSites),
+            SettingsGroup.of("Confirmations", null, width, panel.showCommands));
+    var appearance = new ArrayList<Component>();
+    appearance.add(
+        SettingsGroup.of(
+            "Theme",
+            "Applies to every open Studio window.",
+            width,
+            Ui.row(StudioTheme.px("space-8"), panel.themeButtons.toArray(JRadioButton[]::new))));
+    appearance.add(SettingsGroup.of("Keyboard shortcuts", null, width, panel.shortcuts.row()));
+    appearance.add(
+        SettingsGroup.of(
+            "Motion", "Controls change at once instead of easing.", width, panel.reduceMotion));
     if (context.siteActions().has("view.workspace-labels")) {
-      appearance.field(
-          "Sidebar labels",
-          Ui.stack(
-              StudioTheme.px("space-4"),
+      appearance.add(
+          SettingsGroup.of(
+              "Sidebar labels",
+              null,
+              width,
               panel.labelOption("view.workspace-labels", "Show names under workspace icons"),
               panel.labelOption("view.preview-labels", "Show names under preview tools")));
     }
-    appearance.setWidthHint(width);
     var agentPage =
-        FormLayout.form()
-            .field(
+        SettingsGroup.page(
+            SettingsGroup.of(
                 "Agent command",
-                panel.agent.row(),
-                "Choose a command for the agent, then connect it to your site.");
-    agentPage.setWidthHint(width);
-    panel.enginePage = new EnginePage(engine, context, panel, width);
+                "Choose a command for the agent, then connect it to your site.",
+                width,
+                panel.agent.row()));
+    panel.enginePage = new EnginePage(engine, context, panel, SettingsGroup.contentWidth(width));
     panel.addPage(Page.GENERAL, general);
-    panel.addPage(Page.APPEARANCE, appearance);
-    panel.addPage(Page.ENGINE, panel.enginePage.component());
+    panel.addPage(Page.APPEARANCE, SettingsGroup.page(appearance.toArray(Component[]::new)));
+    panel.addPage(
+        Page.ENGINE, SettingsGroup.page(SettingsGroup.untitled(panel.enginePage.component())));
     panel.addPage(Page.AGENT, agentPage);
     panel.use(context, engine, agent);
     panel.select(Page.APPEARANCE);
@@ -284,31 +289,59 @@ public final class SettingsDialog {
         cards.show(pages, list.getSelectedValue().name());
         if (isDisplayable()) refresh();
       });
-      var sidebar = new StudioPanel(new BorderLayout());
-      sidebar.setOpaque(false);
-      sidebar.add(list);
+      // The list is a card of its own, as the workspace's task pane is. On the base itself a
+      // selected row would vanish in Light, whose selection fill is the base's own tone.
+      var sidebar = new PaneCard(new BorderLayout());
+      StudioTheme.bg(sidebar, "surface-panel");
+      int edge = StudioTheme.px("space-6");
+      sidebar.setBorder(Ui.pad(edge, edge, edge, edge));
+      sidebar.add(list, BorderLayout.NORTH);
       sidebar.setPreferredSize(new Dimension(sidebarWidth(), 0));
-      var layout = new StudioPanel(new BorderLayout(StudioTheme.px("space-16"), 0));
+      var layout = new StudioPanel(new BorderLayout(StudioTheme.px("pane-gap"), 0));
       layout.setOpaque(false);
       layout.add(sidebar, BorderLayout.WEST);
-      layout.add(pages, BorderLayout.CENTER);
+      layout.add(pageCard(), BorderLayout.CENTER);
       body(layout);
+    }
+
+    /// The page is a region card beside the list, holding its groups as a pane holds the
+    /// Inspector's.
+    private JComponent pageCard() {
+      var card = new PaneCard(new BorderLayout());
+      StudioTheme.bg(card, "surface-panel");
+      int inset = cardInset();
+      card.setBorder(Ui.pad(inset, inset, inset, inset));
+      card.add(pages, BorderLayout.CENTER);
+      return card;
+    }
+
+    private static int cardInset() {
+      return StudioTheme.px("space-12");
+    }
+
+    // Settings sits on the window's base surface like the workspace, not on the raised surface of a
+    // sheet, so its region card and groups read as they do in the shell.
+    @Override
+    public void updateUI() {
+      super.updateUI();
+      setBackground(StudioTheme.color("surface-base"));
     }
 
     private static int sidebarWidth() {
       return StudioTheme.px("settings-sidebar-width");
     }
 
-    /// The width a page's column has: the window less its insets, the list and the gap after it.
+    /// The width a page's column has: the window less its insets, the list, the gap after it and
+    /// the inset of the page's card.
     private int pageWidth() {
       return Width.WIDE.pixels()
           - 2 * inset()
           - sidebarWidth()
-          - StudioTheme.px("space-16")
-          - 4 * StudioTheme.px("space-4");
+          - StudioTheme.px("pane-gap")
+          - 2 * cardInset();
     }
 
-    private void addPage(Page page, JPanel content) {
+    private void addPage(Page page, JComponent content) {
       var column = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-12")));
       column.setOpaque(false);
       var title = Ui.title(page.label());
