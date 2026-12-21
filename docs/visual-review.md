@@ -79,6 +79,8 @@ that they look right.
 | `no-sidebar` | The task sidebar closed, leaving source and preview |
 | `extension-tools` | An extension's drawing tools beside the 3D view, with one in use |
 | `extension-tools-short` | The same tools when Findings leaves the 3D view short |
+| `palette-fit` | The site after Fit to site, framed in the room beside the drawing tools |
+| `palette-frame` | The selected element after Frame selection, framed beside the drawing tools |
 | `agent` | A finished agent conversation |
 | `agent-working` | An agent partway through a step |
 | `agent-asking` | An agent waiting for permission to run a command |
@@ -102,6 +104,8 @@ that they look right.
 | `element-menu` | The context menu of an element |
 | `tab-menu` | The context menu of an editor tab |
 | `layout-menu` | The layout menu |
+| `canvas-menu` | The 3D view's menu on an element, led by the element's name |
+| `canvas-menu-empty` | The 3D view's menu on empty space, with the view's commands alone |
 | `pavilion` | The sample as Welcome opens it |
 | `pavilion-selected` | The sample's roof ridge selected |
 | `empty-site` | A new site with no design and no engine |

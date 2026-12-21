@@ -5,17 +5,31 @@ user's side. It follows four people through their main tasks and ranks what got 
 
 ## How the review was done
 
-The walkthroughs used the capture harness (`./gradlew screenshots`), which opens the real
-workspace on the bundled demo sites with isolated state, and the Earthworks display run for the
-terrain flows. Each step was read off a rendered screen where a capture scenario reaches it.
-Steps that no scenario reaches were read from the source and are marked "read in code". Nobody
-drove a live window with a mouse for this review, because a live session writes to the real
-preferences folder. A hands-on pass with real users is still owed.
+Each persona's task was driven in the running app. `./gradlew walkthrough -Pwalk=mina,tomas,priya,sam`
+(not part of `check`) starts the real `StudioDesk` shell in a visible 1440×900 window with the real
+action registry, and drives it the way a user would: commands by their keystroke where they have
+one (through the action id where they do not), clicks, right-clicks and hovers as mouse events,
+and typing as key events. After every step it saves
+`build/visual-review/walkthrough/<persona>/<nn>-<step>.png` and a line in `steps.txt` naming the
+keys used and any refusal. Every image was then opened and read as that persona.
 
-Screens used: `welcome`, `empty-site`, `trust`, `selected`, `inspector`, `findings`, `run`,
-`plans`, `plan-history`, `review`, `agent`, `agent-asking`, `agent-working`, `notes`, `explore`,
-`extension-tools`, `settings`, `palette`, `site-menu`, `element-menu`, `tab-menu`, `layout-menu`,
-`view-top`, `view-side`, `view-render`.
+The run never touches real state. It sets `user.home` and `java.io.tmpdir` to a folder under
+`build/tmp/walkthrough-home`, refuses to start unless `user.home` is under `build/tmp`, gives each
+window its own preferences file there, and works on copies of the bundled demo sites (and of the
+generated Earthworks fixture for Priya). Saves land in those copies. No command reaches a server.
+Keys and clicks are posted as Swing events through a focus manager the walk owns, so the user's
+own mouse and keyboard stay free, at the cost of two limits noted below.
+
+What the walk could not do: a synthetic Escape does not close the command palette (the walk closes
+its window instead), Apply and Roll back refuse on the recorded sample ("Reviewing a world change
+requires a local site."), so their confirmation was not reached in this run, and Copy command was
+not chosen so the clipboard stayed untouched. A hands-on pass with real users is still owed.
+
+`./gradlew walkthrough -Pwalk=motion` drives the same window to capture motion. It triggers each
+change and paints the window every 20 ms for about 330 ms into
+`build/visual-review/motion/<name>/frame-NN.png`, with `strip.png` and the frame times beside them.
+The drawer and preview bursts (`drawer-*`, `preview-*`) capture the whole window.
+Painting to an image shows easing, jumps and layout shifts. It cannot show compositor flicker.
 
 ## The four people
 
@@ -35,79 +49,126 @@ world, applies them and keeps receipts.
 
 ### Mina: first run on the sample
 
-1. Welcome offers three routes with one line each, and the sample has a picture. This works. The
+1. Welcome offers three routes and labels the sample button with its key (Open sample ⇧⌘E). The
    engine note says what is missing and what still works.
-2. The sample opens on `plots/east.ae` with the element selected and outlined in 3D. The canvas
-   hint tells her how to pan, orbit and zoom. The top bar now carries a "Sample" capsule, so the
-   two errors in the status bar read as part of the recording and not as something she broke.
-3. She clicks the element and opens the Inspector. Fields are read-only in the sample and one
-   notice says so. Before this pass four sentences said it.
-4. She opens Plan. The pane says "Open a saved plan or receipt from this recorded site" and
-   offers history. Nothing on screen says what a plan is. The only definition of a plan in the
-   product is a code comment.
-5. She opens Explore, which is the nearest thing to a guided list of what Studio can do. Half of
-   its rows are disabled in the sample with a reason under each. That is honest but reads as a
-   wall of things she cannot do.
+2. The sample opens with the site tree beside the source and the 3D view. A "Sample" capsule sits
+   by the site name.
+3. Selecting `ridge` in the tree scrolls the source to it and outlines it in 3D with a "Box 6 × 1 ×
+   2 blocks" tag. The three views agree at a glance.
+4. ⌘2 opens the Inspector in the same sidebar, so the site tree disappears. One notice says the
+   sample is read-only.
+5. Hovering the box's "6×1×2" size label showed a tooltip with the same numbers spaced out, laid
+   over the Min row. The field help ("Inclusive corners of the volume to fill.") appears in the
+   footer at the bottom of the sidebar, a long way from the pointer. Fixed: the size and start
+   labels no longer carry a tooltip.
+6. ⇧⌘A opens the palette. "frame" finds Frame selection, greyed out with the reason "The
+   selection is already in view." It had no key. Fixed: ⇧⌘F (Ctrl+Alt+Shift+F elsewhere).
+7. "keyboard shortcuts" finds Keyboard shortcuts…, which also had no key. Fixed: ⇧⌘K (Ctrl+Shift+K
+   elsewhere). The shortcut list opens with a search field and points to Find action for commands
+   without a key.
 
-Verdict: the first five minutes are clear until the vocabulary starts. Site, design file,
-element, plan, receipt, world snapshot and block list are used everywhere and defined almost
-nowhere.
+Verdict: the sample, tree, source and 3D view connect well. Field help is too far from the field,
+and the vocabulary is still undefined (see the open list).
 
 ### Tomas: edit, check, navigate
 
-1. Go to element (⌘T), go to file (⌘P), back and forward all exist. Back and Forward now also sit
-   in the top bar beside the site name.
-2. Right-click on an element in the site tree used to offer only file commands. It now offers
-   Open in editor, Select in preview, Frame, Inspector, Rename and the element's finding.
-3. Rename element was in the Edit menu only. It is now in the editor and site tree menus.
-4. Editor tabs had no menu. They now have Close, Close others, Close to the right, Move, Copy
-   path, Show in site tree and Reload.
-5. F8 steps through findings. The findings list now has a menu with Open, Show in view, Review
-   fixes and Copy.
-6. The View menu was one list of about sixty items. It is now panes, then Preview, Layout, Run
-   and Theme submenus.
-7. Pane keys are ⌘1 to ⌘9 in View, but the Go menu's "Go to pane" keys count the same panes in a
-   different order. Tomas has to learn two numberings.
+1. ⌘P, "approach", Return opens `plots/approach.ae`.
+2. ⌘F opens a find bar above the tabs. Typing does not move to a match; Return does. Escape closes
+   the bar. Typing over the found `stone_bricks` makes `stnoe_bricks` and marks the tab and the tree
+   row as modified.
+3. The typo produced no finding. The sample's findings are recorded, so a live edit there gets no
+   feedback at all, while the drawer's filter still reads "Live and saved".
+4. ⌥2 opens the findings drawer (2 errors, 1 warning) with Go to source, Show in view and Details.
+   F8 jumps to the next finding in `yard.ae` and shows it inline in the editor and under the 3D
+   view.
+5. ⌃⇥ moves to the next tab. Right-click on a tab gives Close tab ⌘W, Close other tabs, Close tabs
+   to the right, Move tab left or right, Copy relative path, Show in site tree and Reload file. The
+   source menu gives the edit commands, Go to definition F12, Find references ⇧F12, Show details at
+   caret, Toggle comment ⌘/ and Format document.
+6. Back (⌃-) and Forward (⌃⇧-) work. Clicking the `approach.ae` tab and pressing ⌘S clears its
+   modified marker (in the walk's copy).
+7. ⌥⌘7, ⌥⌘8 and ⌥⌘6 switch Top, Side and 3D. Top shows a layer slider and legend.
+8. Selecting `platform_deck` in the tree and pressing the new ⇧⌘F frames it in 3D.
+9. ⌘1 hides and shows the site pane. Maximize preview fills the work area and the top bar offers
+   Restore pane, which brings the layout back.
 
-Verdict: the editing loop is coherent. What slowed him down was reach (commands that lived in
-one menu only) and that is mostly fixed. The two pane numberings remain.
+Verdict: the editing loop is coherent and nearly all of it is on keys. The gaps were Frame
+selection and the shortcut list, both fixed. Find needing Return, and no live findings in the
+sample, are the two surprises left.
 
 ### Priya: Earthworks terrain
 
-1. The Earthworks tools now float over the canvas as a palette with Select first and Solve last,
-   so the canvas keeps its width and the editor keeps its own.
-2. Area walks her through "First corner", "Opposite corner", "Set level" with a prompt on the
-   canvas. This is the best guided flow in the product.
-3. Levels and limits are in the Inspector, now grouped as cards (Where, Shape limits, Slopes and
-   benches, Planting). Field help moved from under each row to the footer strip and tooltips.
-4. Solve is in the palette and also a capsule in the top bar with a state dot. The result opens
-   in Review with Before and Proposed toggles.
-5. Landform line and Water body channel are in the command palette only. Nothing in the floating
-   palette hints that they exist.
-6. A right-click on the 3D canvas now opens a menu, but it is the same menu whatever is under the
-   pointer. It does not yet offer the tool that would edit the clicked shape.
+The walk opened a copy of the Earthworks fixture with the pinned runtime (the
+`AE_EARTHWORKS_FIXTURE` and `AE_TEST_RUNTIME` variables from AGENTS.md; without them the Priya
+walk records that it skipped) and allowed the extension in the walk's own preferences.
 
-Verdict: drawing is well guided. Discovery of the tools that are not in the palette is poor, and
-the canvas menu is not yet aware of what was clicked.
+1. The floating palette over the 3D view lists Select, Area, Pad, Terrace, Landform, Water body,
+   Smoothing area, Keep area, Solve and Section. Pad, Smoothing area, Keep area, Solve and Section
+   start disabled. Create plan… and Solve grade also sit in the top bar.
+2. Area shows a prompt under the 3D view: "Step 1 of 3. First corner. Click a corner or type X, Y,
+   and Z." with Back, Cancel and Add area (disabled, "Place at least 2 points first.").
+3. After a canvas click the prompt moves to "Step 2 of 3. Opposite corner." with a Width field and
+   a coordinate entry field. The canvas shows the pointer's size and a width chip.
+4. Escape cancels. Select returns, the area's grips appear, and a hint says "Drag a grip, or press
+   Tab to edit with keys".
+5. None of the drawing tools has a key, nor do the generic Draw and Select tool commands. Select's
+   tooltip says Esc, which is the only keyboard path back to it.
+
+Verdict: drawing is well guided and keyboard entry is offered at every step. During step 3 the
+Fill legend chip in the 3D view jumped from the bottom-right corner to overlap Select at the top of
+the floating palette (`view3d/View3dPane.java`, left open).
 
 ### Sam: review, plan, apply, receipt
 
-1. Review shows what changed with Accept, Send back and Reject. "Reject" on an agent review opens
-   a dialog titled "Undo changes", so the button and the dialog use different verbs for one act.
-2. The top bar shows one next step at a time: Fetch world, Create plan, Render, Apply. This
-   teaches the order without a tutorial, and is the right amount to expose.
-3. Apply shows the site, world, files and the exact `ae` command, and needs a checkbox before the
-   button enables. No shortcut and no context menu runs it. This is as it should be.
-4. After an apply a strip offers Check completed operation, Results, Run and Hide. Three
-   different commands are called some form of "check": Check… on a receipt, Check a receipt…, and
-   Check completed operation.
-5. Plan history exists as two commands (Plan history, Show plan history) that open the same
-   thing. Two layout-saving systems exist side by side as well.
-6. The Plan pane in the desk is mostly empty when there is one current plan. The facts Sam wants
-   (stages, cell counts, which snapshot) are a click away in history or the Inspector.
+1. ⌘4 opens Plan: "Open a saved plan or receipt from this recorded site" and View history.
+2. History has Summary, Material and History tabs. Summary reads "397 writes, 140 clears, 72
+   confirmations, 35 conflicts" with Show in preview and Show current findings.
+3. The newest receipt shows Kind Apply and Plan `p-1c07e2d4`, then "Studio couldn't read this
+   receipt." with Roll back… and Check… disabled. The receipt did read; what is missing is the
+   request saved beside it. Fixed: the reason now says "The request saved with this receipt is
+   missing, so its result can't be verified." The sample's receipt still has no request file.
+4. ⌥1 opens Run with one finished run, "Fetch world snapshot, Finished · recorded", and its output
+   with the executable, working folder and arguments. Its menu offers Copy command and Remove
+   finished runs.
+5. ⌘3 opens Review: "Nothing to review. Changes from the agent or a solve appear here."
+6. Apply and Roll back have no key, as required. Their commands are shown in full
+   (`ae --json apply {plan} --servers ~/.config/assembly/servers.json --server sandbox-1`). In the
+   sample both refuse with "Reviewing a world change requires a local site.", so the confirmation
+   was not reached. Searching "apply" in the palette lists "Review applying the destination plan…"
+   (unavailable: "Open a comparison of two saved plans first."), so the palette's route to Apply is
+   a review step, not the change itself.
+7. A copy of the sample opened as a local site, with the pinned engine chosen, goes further but not
+   to a confirmation. A banner reads "Studio couldn't load create.blocks." and "Studio couldn't
+   load neotrains.roads.", the status bar shows 2 errors, and Plan says "Fix design errors before
+   creating a plan." The palette still lists Apply plan… as available. Choosing it opens nothing;
+   the status bar says "This plan records findings that prevent Apply." for a few seconds, with no
+   plan named.
+8. Roll back on the copy opens its form: "Choose the receipt and the server, then review the
+   change.", "No servers file found." with Choose a servers file… and Add server…, an empty
+   Receipt list and a disabled Review change. Under it: "Roll back is unavailable. Receipt request
+   publication incomplete." Cancel closes it. No step showed the site, world, files or effective
+   `ae` command, because both commands stop before the review.
 
-Verdict: the safety story is strong and visible. The naming around check, history and reject is
-where Sam hesitates.
+Verdict: world changes are well guarded and stay a step away. The plan pane is still mostly empty
+until history is opened, and the sample's receipt cannot show what a verified receipt looks like.
+On a local copy the guard holds, but Apply refuses in a status message that disappears, and Roll
+back's reason is in the engine's words rather than Sam's.
+
+### Motion
+
+Hover on the quiet Layout button eases in: the fill reaches about 45% at 34 ms, 80% at 49 ms and
+full by about 90 ms, then fades out over a similar time on leave. The preview's mode underline
+slides from 3D to Top over about 190 ms and widens to the new label as it goes, settling with no
+overshoot. Collapsing or expanding the site pane, opening, expanding, restoring and closing the
+drawer, and expanding and restoring the preview all glide their divider over about 180 ms and
+settle within about 230 ms of the key press. The leaving pane slides out whole and the staying
+pane reflows each frame, so the editor text and the drawer's log never snap. The preview is the
+exception: while it grows or shrinks, the 3D view shows its last frame stretched to the new size
+for a frame or two until the renderer catches up, visible in `preview-restore` at about 90 ms as
+a horizontally squeezed scene. With Reduce motion on, the site pane, the mode underline and the
+hover fill reach their end in the first frame. No flicker or layout shift
+showed in any strip, except that the preview's layer icon is removed in the same frame the Top
+view is chosen, before the underline starts to move.
 
 ## Answers to the questions asked
 
@@ -154,33 +215,68 @@ Fixed in this pass:
 10. The sample looked like a real site. The top bar now says "Sample".
 11. The Inspector repeated the read-only reason four times and printed help under every row.
 12. No way to turn motion off. Settings now has Reduce motion.
+13. Frame selection had no key. It is ⇧⌘F (Ctrl+Alt+Shift+F elsewhere).
+14. Keyboard shortcuts… had no key. It is ⇧⌘K (Ctrl+Shift+K elsewhere).
+15. The Inspector's size and start labels showed a tooltip that only repeated them and covered
+    the Min fields.
+16. A receipt without its saved request said "Studio couldn't read this receipt." under the kind
+    and plan it had just read. It now names the missing request.
+17. The Fill legend chip in the 3D view jumped onto the floating tool palette while an Earthworks
+    area was being drawn. The key now lays out in the part of the canvas beside the palette.
 
 Open, most valuable first:
 
 1. No concept help. Add a short offline "How Studio works" page under Help that defines site,
    design file, element, plan, receipt, finding, world snapshot and block list in one screen
    each, and link the Plan and Review empty states to it. Size: medium.
-2. One name per thing. Annotations or Notes, Plan or Plans, Editor or Source, Findings or All
+2. The sample gives no feedback on edits. A typo in a block id produced no finding, while the
+   findings filter reads "Live and saved". Either say in the drawer that the sample's findings
+   are recorded, or check edits locally. Size: small for the notice.
+3. One name per thing. Annotations or Notes, Plan or Plans, Editor or Source, Findings or All
    findings, Run or Runs, sample or demo. Recommended: Annotations, Plan, Editor, Findings, Run,
    sample. The rail's "Plans" became "Plan" in this pass. "Notes" stays on the rail for now
    because the longer word would widen it. The rest touches many strings and tests. Size: medium.
-3. Merge duplicates: the two plan history commands, the two layout save systems, and the two
-   snapshot choosers. Size: small each, but each needs a decision on which survives.
-4. One numbering for panes across View and Go. Size: small, breaks muscle memory once.
-5. Make the 3D canvas menu aware of the clicked element: Rename, Open in editor, the element's
-   finding, and the extension tool that edits it. Size: medium.
-6. Give the desk's Plan pane the plan's facts (stages, cells, snapshot, age) so it is not an
+4. Give the desk's Plan pane the plan's facts (stages, cells, snapshot, age) so it is not an
    empty card with two sentences. Size: medium.
-7. Rename the three "check" commands so each says what it checks. Suggested: Check receipt
-   against world…, and Verify last operation. Size: small.
-8. Make "Reject" and its "Undo changes" dialog use one verb. Size: small.
-9. Move the Inspector commands out of Edit. Size: small.
-10. Explore: show available entries first and collapse unavailable ones under "Needs a local
+5. The sample's receipt has no request file, so the sample never shows a verifiable receipt or an
+   enabled Roll back or Check. Add a request in the engine's shape to the demo. Size: small, needs
+   the engine's request contract.
+6. Field help sits in the sidebar footer, far from the field under the pointer. Show it next to
+   the hovered or focused field. Size: medium.
+7. Find does not search as you type; only Return moves to a match. Size: small.
+8. Merge duplicates: the two plan history commands, the two layout save systems, and the two
+   snapshot choosers. Size: small each, but each needs a decision on which survives.
+9. One numbering for panes across View and Go. Size: small, breaks muscle memory once.
+10. Make the 3D canvas menu aware of the clicked element: Rename, Open in editor, the element's
+    finding, and the extension tool that edits it. Size: medium.
+11. Rename the three "check" commands so each says what it checks. Suggested: Check receipt
+    against world…, and Verify last operation. Size: small.
+12. Make "Reject" and its "Undo changes" dialog use one verb. Size: small.
+13. The Inspector replaces the site tree in the sidebar, so a builder loses the tree while
+    reading an element. Size: medium, a layout decision.
+14. Move the Inspector commands out of Edit. Size: small.
+15. Explore: show available entries first and collapse unavailable ones under "Needs a local
     site". Size: small.
-11. Surface the palette-only Earthworks tools (Landform line, Water body channel) as variants
-    under their parent tool in the floating palette. Size: medium, needs the extension API.
-12. Context menus for Render, Profile and the agent transcript (Copy message, Copy command).
+16. Surface the palette-only Earthworks tools (Landform line, Water body channel) as variants
+    under their parent tool in the floating palette, and give the drawing tools keys. Size:
+    medium, needs the extension API.
+17. Context menus for Render, Profile and the agent transcript (Copy message, Copy command).
     Size: small.
-13. An editable keymap. Size: large.
-14. A hands-on session with two or three real builders to test this review's guesses. Size:
-    half a day.
+18. An editable keymap. Size: large.
+19. Reach Apply's confirmation in a walkthrough. A local copy of the sample stops earlier: its
+    components do not load, so its plan has findings, and its receipt has no request. The walk
+    needs a local fixture with a clean plan, a servers file in the walk home and a receipt with
+    its request. Also a hands-on session with two or three real builders to test this review's
+    guesses. Size: half a day each.
+20. When Apply refuses a plan from the palette or a menu, the reason shows briefly in the status
+    bar and names no plan. Show it where Apply was chosen, or keep it until dismissed, and say
+    which plan. Size: small.
+21. Roll back's "Receipt request publication incomplete." is the engine's wording. Say what is
+    missing and what to do, as the receipt pane now does. Size: small.
+22. Fit to site on the railway sample returns to the recorded camera, which is not fitted to the
+    canvas or the tool palette, so at 1280x800 the platform runs off the right edge. Frame
+    selection centers the same subject in the clear area. Fit to site should frame the site the
+    same way when the sample has no fitted bounds. Size: small.
+23. The 3D canvas menu's header row, the element's name, is drawn in muted grey and reads as a
+    disabled item. Size: small.
+

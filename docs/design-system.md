@@ -139,6 +139,36 @@ rest. A setting's description is not printed under its row. Hovering or focusing
 description and its default in the help line below the groups, and both stay in the control's
 tooltip and accessible description.
 
+## Plan pane
+
+The Plan pane groups its rows in the same `InspectorGroup` cards. Summary leads with the plan's
+counts as `PlanFigures`: writes, clears, confirmations and conflicts, each number in the mono face
+at the `ui-heading` size with its label in `ui-small` and `text-secondary` beneath. They share one
+row when each fits and take two rows of two in a narrow pane. Conflicts take `warning-text` only
+when there are some. The figures are one label to a screen reader, which reads the summary's
+sentence of counts. Anything else the summary says, such as stages, sits under them in the same
+card. Show in preview and the next step the plan offers are quiet buttons in a card of their own,
+and Details is a disclosure in a third. In History the list of plans and receipts fills a card
+under its heading, and a receipt puts its facts and its recorded changes in cards with the
+receipt's wording unchanged. Apply and Render stay in the pane's header. When the next step is
+Roll back it is as quiet as Show in preview and only opens its review.
+
+## Welcome
+
+Welcome follows the theme like the workspace. Its window is `surface-base`, and one column sits
+centered on it, no wider than `layout-welcome-width`, a little above the middle while it is shorter
+than the window. The brand leads: the mark beside the name in `ui-display` and one line in
+`text-secondary`. Beside recent sites the line moves after the name, so a short window keeps its
+rows.
+
+The choices are `PaneCard`s on `surface-panel`. On a first visit one card holds Open a site, the
+sample with its thumbnail and New site from a server, divided by `border-subtle` hairlines, and the
+plan folder closes it as a quiet line. A returning builder sees recent sites in their own card, the
+buttons on the base below it and the sample in a card of its own. While no engine is found, a slim
+card under the choices says so. Its height is held while it is gone, and the column is placed
+without the text that comes and goes with the engine, so no route moves when an engine is found or
+lost.
+
 ## Menus
 
 A row's right-click menu lists its commands in one group order: the row's primary command, other
@@ -153,6 +183,15 @@ preview, a Layout submenu (`MenuBars.LAYOUT_MENU`) and a Theme submenu. Layout h
 that windows and extensions place there, so it hides while it is empty, and it is the one submenu an
 action can name as its place.
 
+Every popup (menu bar dropdowns, context menus, the Layout menu and combo lists) is a `surface-raised`
+card with `radius-lg` corners, a `border-subtle` hairline and `space-4` of room inside the edge. The
+selected row is a `radius-md` rounded highlight that stops short of that edge, and separators use
+`border-subtle`. High contrast keeps its `shadow-popup` outline in place of the hairline.
+`StudioTheme` sets the FlatLaf keys and `PopupSurface` paints the edge, so a new menu needs no
+styling of its own. A sheet such as Trust site is a `radius-pane` card with a `border-subtle` edge
+and the `shadow-dialog` shadow (the outline in high contrast). Settings opens as an ordinary
+window, so macOS draws its corners, edge and shadow.
+
 ## Interaction
 
 - Every command has an action id, a palette entry and a keyboard path.
@@ -164,8 +203,13 @@ action can name as its place.
   tells two folders apart stays visible. Assistive technology still gets the full path.
 - Motion shows that work continues, or that a control answered. Hover and press fills ease over
   `motion-fast`, a popup fades in over `motion-fast`, and a selection slides within its own control
-  over `motion-standard`, all on `motion-ease-out` through `ui.Motion`. Nothing that holds content
-  moves, and nothing moves for decoration. Motion is off until `StudioMain` turns it on, so tests
+  over `motion-standard`, all on `motion-ease-out` through `ui.Motion`. Showing or hiding a region
+  (the site pane, the bottom drawer, an expanded preview) glides its divider over `motion-standard`
+  on the same curve, with no overshoot. An arriving pane slides in at the size it settles at, a
+  leaving pane slides out as a picture taken just before it was hidden, and the pane that stays
+  lays out again on every step, so its content never jumps. A second toggle turns the glide from
+  where it is, and the end state is the one an instant toggle gives. Nothing else that holds
+  content moves, and nothing moves for decoration. Motion is off until `StudioMain` turns it on, so tests
   and captures paint the end state of every change. In a running Studio, Reduce motion in Settings,
   Appearance (`app.reduce-motion`) turns it off, and so does `-Dstudio.reducedMotion=true`.
 
