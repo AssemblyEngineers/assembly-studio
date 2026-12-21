@@ -147,6 +147,7 @@ public final class StudioTheme {
 
     // The look and feel owns the scroll bar look, so it is set after the look and feel is up.
     UIManager.put(StudioScrollBarUI.UI_KEY, StudioScrollBarUI.class.getName());
+    UIManager.put("PopupMenu.border", new PopupSurface());
 
     // A split pane binds F8 to start resizing its divider for every component inside it, which took
     // Next finding away from a tree, a list or a docked pane. Resize panes keeps a keyboard path.
@@ -222,7 +223,9 @@ public final class StudioTheme {
     @Override
     public Popup getPopup(Component owner, Component contents, int x, int y) {
       if (contents instanceof JComponent component) refreshTree(component);
-      return delegate.getPopup(owner, contents, x, y);
+      var popup = delegate.getPopup(owner, contents, x, y);
+      PopupSurface.prepare(contents);
+      return popup;
     }
   }
 
@@ -404,6 +407,17 @@ public final class StudioTheme {
     defaults.put("MenuItem.acceleratorForeground", hex.get("text-muted"));
     defaults.put("MenuItem.acceleratorSelectionForeground", hex.get("on-accent"));
     defaults.put("Separator.foreground", hex.get("border-subtle"));
+
+    // Menus, context menus and combo lists are rounded cards (see PopupSurface). The highlight is
+    // a rounded bar that the popup's inner room keeps clear of the edge, concentric with it. Where
+    // FlatLaf rounds a popup window natively, on macOS with a shadow, its radius is the card's.
+    defaults.put("Popup.borderCornerRadius", size("radius-lg"));
+    defaults.put("PopupMenu.borderCornerRadius", size("radius-lg"));
+    defaults.put("ComboBox.borderCornerRadius", size("radius-lg"));
+    defaults.put("MenuItem.selectionArc", String.valueOf(px("radius-md") * 2));
+    defaults.put("MenuItem.selectionInsets", "0,0,0,0");
+    defaults.put("ComboBox.selectionArc", String.valueOf(px("radius-md") * 2));
+    defaults.put("ComboBox.selectionInsets", "0,0,0,0");
   }
 
   private static void addContainerDefaults(Map<String, String> defaults, Map<String, String> hex) {

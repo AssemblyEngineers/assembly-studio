@@ -2,19 +2,24 @@ package org.assemblyengine.studio.ui;
 
 import com.formdev.flatlaf.util.ColorFunctions;
 import com.formdev.flatlaf.util.SystemInfo;
+import com.formdev.flatlaf.util.UIScale;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dialog;
 import java.awt.Dimension;
 import java.awt.FocusTraversalPolicy;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
 import java.awt.GraphicsConfiguration;
+import java.awt.GraphicsDevice;
 import java.awt.GraphicsEnvironment;
 import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
 import java.awt.LayoutManager;
 import java.awt.Point;
 import java.awt.Rectangle;
+import java.awt.RenderingHints;
 import java.awt.Toolkit;
 import java.awt.Window;
 import java.awt.event.ActionEvent;
@@ -23,6 +28,7 @@ import java.awt.event.ComponentEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.awt.geom.RoundRectangle2D;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -126,6 +132,9 @@ public class DialogScaffold extends StudioPanel {
   private Runnable onDismiss = () -> {};
   private boolean dismissed;
   private JDialog dialog;
+  // Whether this scaffold is a sheet that paints its own rounded card in a see-through window.
+  private boolean card;
+  private final RoundRectangle2D.Float cardClip = new RoundRectangle2D.Float();
 
   // The constructor calls Swing methods on the new panel only; a subclass sees a finished layout.
   @SuppressWarnings("this-escape")
@@ -481,9 +490,7 @@ public class DialogScaffold extends StudioPanel {
                 : Dialog.ModalityType.DOCUMENT_MODAL;
     StudioTheme.refreshTree(this);
     var window = new JDialog(owner, title, modality);
-    if (sheet && owner != null) {
-      window.getRootPane().putClientProperty("apple.awt.documentModalSheet", Boolean.TRUE);
-    }
+    frameSheet(window, sheet && owner != null);
     restoreSheetTitle(window, title, sheet, owner);
     dialog = window;
     dismissed = false;
@@ -541,6 +548,85 @@ public class DialogScaffold extends StudioPanel {
       window.setLocationRelativeTo(owner);
     }
     return window;
+  }
+
+  /// Makes a sheet a rounded card that floats over its window, like the pane cards and popovers.
+  /// The native sheet style is square with a faint edge, and nothing Studio draws could round a
+  /// decorated window's corners, so where the screen can show a see-through window the sheet is
+  /// undecorated and draws its own surface, edge and shadow. Other windows keep their title bar.
+  private void frameSheet(JDialog window, boolean sheet) {
+    card = sheet && translucencySupported(window);
+    setOpaque(!card);
+    if (card) {
+      window.setUndecorated(true);
+      // Fading the surface's own color keeps its hue, so nothing tinted can show at the corners.
+      window.setBackground(ColorFunctions.fade(StudioTheme.color("surface-raised"), 0f));
+      window.getRootPane().setOpaque(false);
+      // Studio paints the shadow inside the window. The native one would outline the see-through
+      // margin as a second, square frame.
+      window.getRootPane().putClientProperty("Window.shadow", Boolean.FALSE);
+    } else if (sheet) {
+      window.getRootPane().putClientProperty("apple.awt.documentModalSheet", Boolean.TRUE);
+    }
+  }
+
+  private static boolean translucencySupported(JDialog window) {
+    var screen = window.getGraphicsConfiguration();
+    return screen != null
+        && screen
+            .getDevice()
+            .isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT);
+  }
+
+  @Override
+  protected void paintComponent(Graphics graphics) {
+    if (!card) {
+      super.paintComponent(graphics);
+      return;
+    }
+    var shadow = Elevation.of("shadow-dialog");
+    int arc = UIScale.scale(StudioTheme.px("radius-pane")) * 2;
+    int edge = cardEdge(shadow);
+    var g = (Graphics2D) graphics.create();
+    try {
+      g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+      g.setColor(Elevation.outlined(shadow) ? shadow.color() : StudioTheme.color("border-subtle"));
+      g.fillRoundRect(0, 0, getWidth(), getHeight(), arc, arc);
+      g.setColor(getBackground());
+      g.fillRoundRect(
+          edge,
+          edge,
+          getWidth() - 2 * edge,
+          getHeight() - 2 * edge,
+          arc - 2 * edge,
+          arc - 2 * edge);
+    } finally {
+      g.dispose();
+    }
+  }
+
+  @Override
+  protected void paintChildren(Graphics graphics) {
+    if (!card) {
+      super.paintChildren(graphics);
+      return;
+    }
+    // Opaque sections may fill the card, but not its edge or its rounded corners.
+    int edge = cardEdge(Elevation.of("shadow-dialog"));
+    int arc = UIScale.scale(StudioTheme.px("radius-pane")) * 2 - 2 * edge;
+    cardClip.setRoundRect(edge, edge, getWidth() - 2 * edge, getHeight() - 2 * edge, arc, arc);
+    var g = (Graphics2D) graphics.create();
+    try {
+      g.clip(cardClip);
+      super.paintChildren(g);
+    } finally {
+      g.dispose();
+    }
+  }
+
+  private static int cardEdge(Tokens.Shadow shadow) {
+    return UIScale.scale(
+        Elevation.outlined(shadow) ? shadow.spread() : StudioTheme.px("stroke-hairline"));
   }
 
   private static void restoreSheetTitle(JDialog window, String title, boolean sheet, Window owner) {
@@ -699,6 +785,11 @@ public class DialogScaffold extends StudioPanel {
   }
 
   private static void applyDialogOutline(JDialog window) {
+    if (window.getContentPane() instanceof DialogScaffold scaffold && scaffold.card) {
+      // The card draws its own edge. The root pane keeps the room its shadow needs.
+      window.getRootPane().setBorder(Elevation.frame("shadow-dialog", "radius-pane"));
+      return;
+    }
     var elevation = Tokens.get().shadow("shadow-dialog", StudioTheme.current());
     window
         .getRootPane()
