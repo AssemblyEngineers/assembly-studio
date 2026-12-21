@@ -535,6 +535,9 @@ public final class AeEditor {
       bar.putClientProperty(FlatClientProperties.STYLE, slimScrollBar());
     }
     gutter.setBackground(StudioTheme.color("surface-editor"));
+    // The marks lane takes the panel color again whenever the look and feel refreshes it, and
+    // that can land after this styling. Reading the gutter's color instead keeps one band.
+    gutter.setIconRowHeaderInheritsGutterBackground(true);
     // Numbers stay quieter than the source, and the caret's number takes the source's own ink so
     // the eye finds its row without a second highlight in the gutter.
     gutter.setLineNumberColor(StudioTheme.color("editor-line-number"));

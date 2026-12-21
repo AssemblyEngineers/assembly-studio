@@ -3,7 +3,9 @@ package org.assemblyengine.studio.editor;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Container;
 import java.awt.Point;
+import java.awt.image.BufferedImage;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.List;
@@ -62,6 +64,38 @@ class TakenGutterTest {
         editor.dispose();
       }
     });
+  }
+
+  @Test
+  void theMarksLaneKeepsTheEditorColorAfterTheLookAndFeelRefreshesIt() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.HIGH_CONTRAST);
+      var editor = new AeEditor(FILE, SOURCE, new UnavailableLanguageServer());
+      try {
+        var scroll = editor.component();
+        scroll.setSize(320, 120);
+        layOut(scroll);
+        // A theme install refreshes open components later, which may be after the editor styled
+        // its gutter. The lane then took the panel color and showed as a second band.
+        SwingUtilities.updateComponentTreeUI(scroll);
+        layOut(scroll);
+        var image = new BufferedImage(320, 120, BufferedImage.TYPE_INT_ARGB);
+        var graphics = image.createGraphics();
+        try {
+          scroll.paint(graphics);
+        } finally {
+          graphics.dispose();
+        }
+        assertEquals(StudioTheme.color("surface-editor").getRGB(), image.getRGB(4, 100));
+      } finally {
+        editor.dispose();
+      }
+    });
+  }
+
+  private static void layOut(Container root) {
+    root.doLayout();
+    for (var child : root.getComponents()) if (child instanceof Container nested) layOut(nested);
   }
 
   private static GutterIconInfo[] marksOn(AeEditor editor, int line) {
