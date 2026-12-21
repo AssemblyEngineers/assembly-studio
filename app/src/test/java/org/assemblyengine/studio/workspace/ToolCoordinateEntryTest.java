@@ -167,10 +167,8 @@ class ToolCoordinateEntryTest {
     resize(view, NARROW);
     assertEntryFits(view, INVALID);
     var prompt = prompt(view);
-    assertTrue(prompt.getWidth() <= 336, () -> "Narrow canvas width: " + prompt.getWidth());
-    var validation = find(prompt, Prose.class, prose -> INVALID.equals(prose.getText()));
-    assertTrue(
-        validation.getHeight() > validation.getFontMetrics(validation.getFont()).getHeight());
+    // The tool palette floats over the canvas, so the prompt spans the whole narrow preview.
+    assertTrue(prompt.getWidth() <= 360, () -> "Narrow canvas width: " + prompt.getWidth());
     assertEquals("7", field.getText());
     assertEquals("7", field.getSelectedText());
     assertSame(field, focus.getFocusOwner());
@@ -200,6 +198,11 @@ class ToolCoordinateEntryTest {
     resize(view, COMPACT);
     var field = field(view);
     assertEntryFits(view, INVALID);
+    // The compact canvas is narrower than the refusal, so the refusal has to wrap to stay whole.
+    var validation = find(prompt(view), Prose.class, prose -> INVALID.equals(prose.getText()));
+    assertTrue(
+        validation.getHeight() > validation.getFontMetrics(validation.getFont()).getHeight(),
+        "the refusal wraps in a compact canvas");
     assertEquals(camera, view.view3dPane().camera());
     assertEquals("7", field.getSelectedText());
     assertSame(field, focus.getFocusOwner());

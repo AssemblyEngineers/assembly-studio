@@ -126,8 +126,9 @@ class StudioDeskTest {
   private static final int PLATFORM_LAYER = 64;
 
   private record WorkWidths(int source, int preview) {
+    // Source and preview share the work region, so a hairline parts them.
     int centerWidth() {
-      return source + px("pane-gap") + preview;
+      return source + px("pane-line") + preview;
     }
   }
 
@@ -144,18 +145,20 @@ class StudioDeskTest {
     }
   }
 
-  // These allocations hold for reference rails 70 px wide with labels and 40 px with icons.
+  // These allocations hold for reference rails 71 px wide with labels and 41 px with icons, each
+  // with the hairline that closes it. The regions keep one pane-gap between each other and one from
+  // the window's right edge; source and preview are parted by a pane-line.
   private static final List<ReferenceFit> REFERENCE_FITS =
       List.of(
-          new ReferenceFit(960, 640, 0, 0, 157, new WorkWidths(496, 388), new WorkWidths(496, 418)),
+          new ReferenceFit(960, 640, 0, 0, 157, new WorkWidths(496, 386), new WorkWidths(496, 416)),
           new ReferenceFit(
-              1024, 680, 0, 0, 167, new WorkWidths(496, 452), new WorkWidths(496, 482)),
+              1024, 680, 0, 0, 167, new WorkWidths(496, 450), new WorkWidths(496, 480)),
           new ReferenceFit(
-              1280, 800, 284, 0, 196, new WorkWidths(494, 420), new WorkWidths(496, 448)),
+              1280, 800, 264, 0, 196, new WorkWidths(496, 436), new WorkWidths(496, 466)),
           new ReferenceFit(
-              1440, 900, 284, 0, 221, new WorkWidths(496, 578), new WorkWidths(508, 596)),
+              1440, 900, 264, 0, 221, new WorkWidths(496, 596), new WorkWidths(496, 626)),
           new ReferenceFit(
-              1920, 983, 240, 340, 241, new WorkWidths(576, 676), new WorkWidths(590, 692)));
+              1920, 983, 240, 340, 241, new WorkWidths(512, 738), new WorkWidths(512, 768)));
 
   @AfterEach
   void finishWorkspaceWrites() throws Exception {
@@ -230,6 +233,53 @@ class StudioDeskTest {
     } catch (IOException failure) {
       throw new AssertionError(failure);
     }
+  }
+
+  @Test
+  void theToolStripAppearsWithAnExtensionsToolsAndNamesThem() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view = open(Theme.DARK);
+      try {
+        layoutAt(view, 1440, 900);
+        var strip = view.workspaceToolbar().previewTools();
+        assertFalse(strip.isVisible(), "Select alone is no choice");
+        WorkspaceParts.extensionTools(
+            view, "Sample", List.of(new WorkspaceParts.Tool("Terrace", "terrace", null)));
+        layoutAt(view, 1440, 900);
+        assertTrue(strip.isVisible());
+        var terrace =
+            find(strip, AbstractButton.class, "extension-action-extension.sample.action.terrace");
+        assertEquals("Terrace", terrace.getText());
+        assertInFrame(view, terrace);
+        view.workspaceToolbar().extensionGroups(List.of());
+        assertFalse(strip.isVisible());
+      } finally {
+        view.dispose();
+      }
+    });
+  }
+
+  @Test
+  void thePreviewHeaderExpandsAndRestoresTheView() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view = open(Theme.DARK);
+      try {
+        layoutAt(view, 1440, 900);
+        int beside = view.view3dPane().getWidth();
+        var expand = find(view, JButton.class, "studio.preview");
+        assertEquals("Expand preview", expand.getAccessibleContext().getAccessibleName());
+        view.run("studio.preview");
+        layoutAt(view, 1440, 900);
+        assertTrue(view.view3dPane().getWidth() > beside);
+        assertNotNull(find(view, JButton.class, "studio.restore-work"));
+        view.run("studio.preview");
+        layoutAt(view, 1440, 900);
+        assertEquals(beside, view.view3dPane().getWidth());
+        assertNull(find(view, JButton.class, "studio.restore-work"));
+      } finally {
+        view.dispose();
+      }
+    });
   }
 
   @Test
@@ -309,9 +359,9 @@ class StudioDeskTest {
           pane.setContentPane(owner);
           return pane;
         });
-    captureRailFits(root, owner, theme, true);
-    SwingUtilities.invokeAndWait(() -> owner.run("view.workspace-labels"));
     captureRailFits(root, owner, theme, false);
+    SwingUtilities.invokeAndWait(() -> owner.run("view.workspace-labels"));
+    captureRailFits(root, owner, theme, true);
   }
 
   private static void captureRailFits(
@@ -337,13 +387,13 @@ class StudioDeskTest {
   private static int captureActualFit(
       JRootPane root, WorkspaceView owner, Theme theme, ReferenceFit fit, boolean labeled) {
     assertEquals(new Dimension(fit.width(), fit.height()), owner.getSize());
-    int railDelta = assertRailWidth(owner, labeled) - (labeled ? 70 : 40);
+    int railDelta = assertRailWidth(owner, labeled) - (labeled ? 71 : 41);
     assertReferenceDocks(owner, fit);
     int workWidth = fit.referenceWork(labeled).centerWidth() - railDelta;
     // The reference split checks the allocation itself. Here the policy must receive the actual
     // remaining width at the original window size and place both panes at the resulting split.
     int source = PaneLayout.deskEditorWidth(workWidth, fit.width(), Double.NaN, false);
-    var expected = new WorkWidths(source, workWidth - px("pane-gap") - source);
+    var expected = new WorkWidths(source, workWidth - px("pane-line") - source);
     assertWorkWidths(owner, fit, expected);
     assertDemoSourceVisible(owner);
     assertDemoPreviewVisible(owner);
@@ -366,6 +416,7 @@ class StudioDeskTest {
     if (!labeled) assertEquals(px("stripe-width"), contentWidth, "Icon rail content");
     var scrollbar = rail.getVerticalScrollBar();
     int width = contentWidth + (scrollbar.isVisible() ? scrollbar.getWidth() : 0);
+    width += rail.getInsets().left + rail.getInsets().right;
     assertEquals(width, rail.getWidth(), "Rail width");
     return width;
   }
@@ -909,7 +960,7 @@ class StudioDeskTest {
     var settings = SettingsDialog.createPanel(view);
     var names = find(settings, JCheckBox.class, "view.workspace-labels");
     var toolsOption = find(settings, JCheckBox.class, "view.preview-labels");
-    assertTrue(names.isSelected());
+    assertFalse(names.isSelected());
     assertTrue(toolsOption.isSelected());
     var site = find(view, JButton.class, "view.site");
     var select =
@@ -919,7 +970,6 @@ class StudioDeskTest {
             "extension-action-tools.select");
     assertEquals("Select", select.getText());
     assertEquals(SwingConstants.BOTTOM, select.getVerticalTextPosition());
-    names.doClick(0);
     assertEquals("", site.getText());
     assertEquals("Site", site.getAccessibleContext().getAccessibleName());
     assertEquals("Select", select.getText());
@@ -934,6 +984,8 @@ class StudioDeskTest {
     names.doClick(0);
     toolsOption.doClick(0);
     assertEquals("Site", site.getText());
+    names.doClick(0);
+    assertEquals("", site.getText());
   }
 
   private static void exerciseExplore(WorkspaceView view) {
@@ -996,7 +1048,7 @@ class StudioDeskTest {
     var desk = assertInstanceOf(StudioDesk.class, view.dockHost());
     var preview = view.view3dPane();
     assertEquals("run", desk.selectedDrawerPane());
-    layoutAt(view, 960, 640);
+    layoutAt(view, 900, 640);
     var run = find(view, RunPane.class, null);
     assertInFrame(view, find(run, EmptyState.class, null));
     assertDemoSourceVisible(view);
@@ -1007,7 +1059,7 @@ class StudioDeskTest {
     assertTrue(site.getHeight() >= site.getPreferredSize().height);
     assertTrue(preview.getHeight() > 200);
     view.run(DockActions.focusId("view3d"));
-    layoutAt(view, 960, 640);
+    layoutAt(view, 900, 640);
     assertEquals("run", desk.selectedDrawerPane());
     assertInFrame(view, find(run, EmptyState.class, null));
     assertFalse(desk.isOpen("editor"));
@@ -1605,7 +1657,7 @@ class StudioDeskTest {
         verifyLiveTerrainTools(owner, (LanguageServerSession) model.lsp(), engine, focus);
         preferences.flushWrites().get(5, TimeUnit.SECONDS);
         var saved = new StudioPreferences(settings.resolve("preferences.properties"));
-        assertTrue(saved.sidebarLabels().workspace());
+        assertFalse(saved.sidebarLabels().workspace());
         assertFalse(saved.sidebarLabels().preview());
       }
     } finally {
@@ -1833,7 +1885,7 @@ class StudioDeskTest {
   @Test
   void preferenceDefaults(@TempDir Path directory) throws Exception {
     var prefs = new StudioPreferences(directory.resolve("preferences.properties"));
-    assertTrue(prefs.sidebarLabels().workspace());
+    assertFalse(prefs.sidebarLabels().workspace());
     assertTrue(prefs.sidebarLabels().preview());
   }
 

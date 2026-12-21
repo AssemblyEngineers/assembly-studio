@@ -4,7 +4,9 @@ import static org.assemblyengine.studio.theme.StudioTheme.px;
 import static org.assemblyengine.studio.workspace.StudioKit.Command;
 import static org.assemblyengine.studio.workspace.StudioKit.bar;
 import static org.assemblyengine.studio.workspace.StudioKit.command;
+import static org.assemblyengine.studio.workspace.StudioKit.compact;
 import static org.assemblyengine.studio.workspace.StudioKit.copy;
+import static org.assemblyengine.studio.workspace.StudioKit.head;
 import static org.assemblyengine.studio.workspace.StudioKit.sidebar;
 import static org.assemblyengine.studio.workspace.StudioKit.surface;
 
@@ -59,7 +61,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.Html;
-import org.assemblyengine.studio.ui.Icons;
+import org.assemblyengine.studio.ui.PaneCard;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Splitter;
 import org.assemblyengine.studio.ui.StudioPanel;
@@ -85,6 +87,7 @@ import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough;
 public final class StudioDesk extends StudioPanel
     implements DockHost, DeskHooks, PaneRegistry.Listener {
   private static final String RESIZE_DRAWER = "studio.expand-drawer";
+  private static final String FOCUS_PREVIEW = "studio.preview";
 
   /// Select the desktop workspace before the first site is opened.
   public static void install() {
@@ -101,11 +104,14 @@ public final class StudioDesk extends StudioPanel
   private final JPanel top = surface(new BorderLayout(), "surface-panel");
   private final Map<String, Command> nav = new LinkedHashMap<>();
   private final Map<String, PanePage> pages = new HashMap<>();
-  private final JPanel left = deck(), right = deck(), drawer = deck(), source = deck();
+  private final JPanel left = deck(), right = deck();
+  // Source, preview and the drawer share the work region, which is one card.
+  private final JPanel drawer = plainDeck(), source = plainDeck();
   private final JPanel preview = surface(new BorderLayout(), "surface-panel");
-  private final JPanel sceneDeck = deck();
-  private final Splitter pair = new Splitter(JSplitPane.HORIZONTAL_SPLIT, source, sceneDeck, 0.4);
-  private final Splitter work = new Splitter(JSplitPane.VERTICAL_SPLIT, pair, drawer, 1);
+  private final JPanel sceneDeck = plainDeck();
+  private final Splitter pair =
+      Splitter.region(JSplitPane.HORIZONTAL_SPLIT, source, sceneDeck, 0.4);
+  private final Splitter work = Splitter.region(JSplitPane.VERTICAL_SPLIT, pair, drawer, 1).card();
   private final Splitter tools = new Splitter(JSplitPane.HORIZONTAL_SPLIT, work, right, 1);
   private final Splitter body = new Splitter(JSplitPane.HORIZONTAL_SPLIT, left, tools, 0);
   private final Runnable stopPanes, stopActions, stopAvailability, stopSelection;
@@ -114,7 +120,7 @@ public final class StudioDesk extends StudioPanel
   private final JPanel warning;
   private final Prose reason = copy("");
   private final JPanel planHome = surface(new BorderLayout(), "surface-panel");
-  private final JPanel planBook = deck();
+  private final JPanel planBook = plainDeck();
   private final Command history;
   private final Command nextStep;
   private final Command staging;
@@ -129,9 +135,11 @@ public final class StudioDesk extends StudioPanel
   private final WorkspaceTextures textures;
   private final Command restore;
   private final Command layoutButton;
+  private final Command expandPreview;
   private final Command inspectorButton;
-  private final JPanel restoreBar;
   private final JPanel surfaces;
+  // The current plan's next step, gone from the stack with its gap when there is none.
+  private final JPanel planSteps;
   private final Command editHere, previewHere;
   private final KeyboardFocusManager keyboard =
       KeyboardFocusManager.getCurrentKeyboardFocusManager();
@@ -156,7 +164,7 @@ public final class StudioDesk extends StudioPanel
     operations = new OperationStrip(owner);
     textures = new WorkspaceTextures(owner);
     var prefs = owner.workspacePreferences();
-    labels = prefs == null ? new SidebarLabels(true, true) : prefs.sidebarLabels();
+    labels = prefs == null ? new SidebarLabels(false, true) : prefs.sidebarLabels();
     stopLabels =
         prefs == null
             ? () -> {}
@@ -168,15 +176,18 @@ public final class StudioDesk extends StudioPanel
     var actions = owner.siteActions();
     actions.register(
         SiteAction.of("studio.layouts", "Choose workspace layout", this::chooseLayout)
-            .inMenu("View"));
+            .inMenu("Layout"));
     actions.register(
-        SiteAction.of("studio.source", "Focus on source", this::maximizeSource).inMenu("View"));
+        SiteAction.of("studio.source", "Focus on source", this::maximizeSource).inMenu("Layout"));
+    actions.register(
+        SiteAction.of(FOCUS_PREVIEW, "Focus on preview", this::togglePreviewFocus)
+            .inMenu("Layout"));
     layoutButton = command(owner, "studio.layouts", "Layout", "chevron-down");
     layoutButton.setHorizontalTextPosition(SwingConstants.LEFT);
     inspectorButton = inspectorToggle(registry.find("inspector"));
     registerArrangementActions(actions, prefs != null);
-    restore = command(owner, "studio.restore-work", "Restore work", "go-to");
-    restoreBar = bar(restore);
+    expandPreview = compact(owner, FOCUS_PREVIEW, "Expand preview", "expand");
+    restore = command(owner, "studio.restore-work", "Restore work", "collapse");
     editHere = command(owner, "view.editor", "Source", "design-file");
     previewHere = command(owner, DockActions.focusId("view3d"), "Preview", "axes");
     surfaces = bar(editHere, previewHere);
@@ -190,6 +201,7 @@ public final class StudioDesk extends StudioPanel
     nextStep = command(owner, CommandFlow.PLAN, "Create plan…", "plan-again");
     staging =
         command(owner, CommandFlow.STAGING, Actions.get(CommandFlow.STAGING).name(), "plan-again");
+    planSteps = Ui.row(0, nextStep, staging);
     mountPlanHome();
     warning =
         bar(
@@ -215,19 +227,19 @@ public final class StudioDesk extends StudioPanel
                   saving ? "studio.save-arrangement" : "studio.open-arrangement",
                   saving ? "Save named layout…" : "Open named layout…",
                   () -> layouts.choose(saving))
-              .inMenu("View")
+              .inMenu("Layout")
               .availableWhen(
                   () -> hasPreferences ? null : "This window has no preferences folder."));
     }
     actions.register(
         SiteAction.of("studio.inspect", "Inspect beside preview", () -> inspect("inspector"))
-            .inMenu("View"));
+            .inMenu("Layout"));
     actions.register(
         SiteAction.of("studio.review-plan", "Review plan beside preview", () -> inspect("plan"))
-            .inMenu("View"));
+            .inMenu("Layout"));
     actions.register(
         SiteAction.of("studio.restore-work", "Restore work", this::restoreWork)
-            .inMenu("View")
+            .inMenu("Layout")
             .availableWhen(() -> canRestoreWork() ? null : "The work area is already visible."));
   }
 
@@ -237,12 +249,19 @@ public final class StudioDesk extends StudioPanel
     maximizePane("editor");
   }
 
+  private void togglePreviewFocus() {
+    if ("view3d".equals(maximized)) restorePane("view3d");
+    else {
+      showPane("view3d");
+      maximizePane("view3d");
+    }
+  }
+
   private boolean canRestoreWork() {
     return maximized != null || previewOnly || bottomExpanded();
   }
 
   private void mountToolbar() {
-    top.add(restoreBar, BorderLayout.NORTH);
     surfaces.setVisible(false);
     top.add(surfaces);
     top.add(operations, BorderLayout.SOUTH);
@@ -258,7 +277,7 @@ public final class StudioDesk extends StudioPanel
                   toggleBottom();
                   arranged.run();
                 })
-            .inMenu("View")
+            .inMenu("Layout")
             .availableWhen(this::drawerResizeUnavailable));
     getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
         .put(KeyStroke.getKeyStroke("ESCAPE"), "studio.restore-work");
@@ -268,7 +287,7 @@ public final class StudioDesk extends StudioPanel
             new AbstractAction() {
               @Override
               public boolean isEnabled() {
-                return restoreBar.isVisible();
+                return canRestoreWork();
               }
 
               @Override
@@ -281,13 +300,13 @@ public final class StudioDesk extends StudioPanel
                 "view.workspace-labels",
                 "Toggle workspace icon labels",
                 () -> saveLabels(new SidebarLabels(!labels.workspace(), labels.preview())))
-            .inMenu("View"));
+            .inMenu("Layout"));
     actions.register(
         SiteAction.of(
                 "view.preview-labels",
                 "Toggle preview tool labels",
                 () -> saveLabels(new SidebarLabels(labels.workspace(), !labels.preview())))
-            .inMenu("View"));
+            .inMenu("Layout"));
     actions.register(
         SiteAction.of(
                 "studio.close-drawer",
@@ -296,10 +315,11 @@ public final class StudioDesk extends StudioPanel
                   hideDrawer();
                   focusPane("editor");
                 })
-            .inMenu("View")
+            .inMenu("Layout")
             .availableWhen(() -> output == null ? "The drawer is closed." : null));
     actions.register(
         SiteAction.of("studio.explore", "Explore tools and extensions", () -> togglePane("explore"))
+            .withKeys("meta 9", "alt 9")
             .inMenu("View"));
   }
 
@@ -351,14 +371,21 @@ public final class StudioDesk extends StudioPanel
   }
 
   private void mountPlanHome() {
-    int inset = px("space-16");
+    int inset = px("space-12");
+    // A command brings its own padding. The text takes the same, so words and icons share one edge
+    // and that edge is the pane title's above them.
+    int lead = px("space-8");
     reason.setName("currentDesignPlanStatus");
-    planHome.setBorder(Ui.pad(inset, inset, inset, inset));
-    var content = Ui.stack(px("space-12"), Ui.title("Current design"), reason);
+    planHome.setBorder(Ui.pad(inset, inset - lead, inset, inset));
+    var title = Ui.title("Current design");
+    for (var text : List.of(title, reason)) text.setBorder(Ui.pad(0, lead, 0, 0));
+    var content = Ui.stack(px("space-12"), title, reason);
     if (!owner.exploringSample()) {
-      content.add(Ui.row(0, nextStep, staging));
-      content.add(
-          copy("Open history to compare saved plans or check receipts from earlier changes."));
+      content.add(planSteps);
+      var past =
+          copy("Open history to compare saved plans or check receipts from earlier changes.");
+      past.setBorder(Ui.pad(0, lead, 0, 0));
+      content.add(past);
       content.add(Ui.row(0, history));
     }
     planHome.add(content, BorderLayout.NORTH);
@@ -370,26 +397,25 @@ public final class StudioDesk extends StudioPanel
     StudioTheme.bg(warning, "warning-bg");
     var notices = surface(new BorderLayout(), "surface-panel");
     notices.add(warning, BorderLayout.NORTH);
-    if (owner.exploringSample()) {
-      var provenance = copy("Recorded preview. Source edits don’t update it.");
-      provenance.setBorder(Ui.pad(px("space-4"), px("space-8"), px("space-4"), px("space-8")));
-      notices.add(provenance);
-    } else if (owner.demo()) {
-      var coverage =
-          copy(
-              "Captured terrain starts at Z -64. North of it, one synthetic tile holds a tower"
-                  + " and a hill.");
-      coverage.setBorder(Ui.pad(px("space-4"), px("space-8"), px("space-4"), px("space-8")));
-      notices.add(coverage);
-    }
     preview.add(notices, BorderLayout.NORTH);
-    preview.add(
-        bar(
-            command(owner, "view.show-selection", "Frame", "go-to"),
-            command(owner, "view.zoom-reset", "Fit", "axes"),
-            Box.createHorizontalGlue(),
-            command(owner, "annotations.add-by-click", "Annotate", "annotation")),
-        BorderLayout.SOUTH);
+    var scene = owner.view3dPane();
+    if (owner.exploringSample())
+      scene.provenance("Recorded preview", "Recorded preview. Source edits don’t update it.");
+    else if (owner.demo())
+      scene.provenance(
+          "Captured terrain",
+          "Captured terrain starts at Z -64. North of it, one synthetic tile holds a tower"
+              + " and a hill.");
+    expandPreview.words(() -> {
+      boolean full = "view3d".equals(maximized);
+      expandPreview.icon(full ? "collapse" : "expand");
+      return new StudioKit.Words("", full ? "Restore workspace" : "Expand preview");
+    });
+    scene.headerActions(
+        compact(owner, "view.show-selection", "Frame selection", "frame"),
+        compact(owner, "view.zoom-reset", "Fit to site", "fit"),
+        compact(owner, "annotations.add-by-click", "Annotate", "annotation"),
+        expandPreview);
     owner.view3dPane().onOptionChange(this::updateCut);
     owner.view3dPane().onModeChange(this::updateCut);
     updateCut();
@@ -399,6 +425,8 @@ public final class StudioDesk extends StudioPanel
     rail.setLayout(new BoxLayout(rail, BoxLayout.Y_AXIS));
     int gutter = px("space-4");
     rail.setBorder(Ui.pad(gutter, gutter, gutter, gutter));
+    int stroke = px("stroke-hairline");
+    railScroll.setBorder(Ui.line(0, 0, 0, stroke));
     add(railScroll, BorderLayout.WEST);
     add(body);
     for (var pane : registry.panes()) mount(pane);
@@ -450,8 +478,12 @@ public final class StudioDesk extends StudioPanel
     revalidate();
   }
 
-  private static JPanel deck() {
+  private static JPanel plainDeck() {
     return surface(new CardLayout(), "surface-panel");
+  }
+
+  private static JPanel deck() {
+    return StudioTheme.bg(new PaneCard(new CardLayout()), "surface-panel");
   }
 
   private static void select(JPanel deck, String id) {
@@ -481,9 +513,8 @@ public final class StudioDesk extends StudioPanel
     var dockedControls = new ArrayList<Command>();
     DrawerControls drawerControls = null;
     if (pane.region() != PaneRegion.CENTER) {
-      var title = Ui.title(Html.literal(pane.title()));
-      title.setIcon(Icons.get(pane.tabIcon()));
-      var head = bar(title, Box.createHorizontalGlue());
+      // The rail already says which pane this is with the same icon, so the header is the name.
+      var head = head(Ui.title(Html.literal(pane.title())), Box.createHorizontalGlue());
       page.add(head, BorderLayout.NORTH);
       var actions = (JPanel) head.getComponent(0);
       switch (pane.id()) {
@@ -541,9 +572,13 @@ public final class StudioDesk extends StudioPanel
           toolbar, dockedControls, command(owner, other.viewAction(), other.title(), other.icon()));
     if (pane.component() instanceof RunPane run) {
       var controls = ((BorderLayout) run.body().getLayout()).getLayoutComponent(BorderLayout.NORTH);
-      if (controls != null) toolbar.add(controls);
+      if (controls instanceof JComponent actions) {
+        // The header sets the height here. The pane's own inset would squeeze the buttons in it.
+        actions.setBorder(null);
+        toolbar.add(actions);
+      }
     }
-    var resize = command(owner, RESIZE_DRAWER, "Expand", "axes");
+    var resize = command(owner, RESIZE_DRAWER, "Expand", "expand");
     var close = command(owner, "studio.close-drawer", "Close", "close");
     close.getAccessibleContext().setAccessibleName("Close output drawer");
     close.describe("Close output drawer");
@@ -645,8 +680,8 @@ public final class StudioDesk extends StudioPanel
   private void navItem(PaneSpec pane) {
     String title =
         switch (pane.id()) {
+          // The short word fits under the rail's icon, where the pane's own title would widen it.
           case "annotations" -> "Notes";
-          case "plan" -> "Plans";
           default -> pane.title();
         };
     if (pane.viewAction() == null) return;
@@ -666,6 +701,7 @@ public final class StudioDesk extends StudioPanel
       return false;
     });
     nav.put(pane.id(), item);
+    if (rail.getComponentCount() > 0) rail.add(Box.createVerticalStrut(px("space-2")));
     rail.add(item);
   }
 
@@ -756,6 +792,7 @@ public final class StudioDesk extends StudioPanel
     nextStep.refresh();
     staging.setVisible(
         CommandFlow.STAGING.equals(current.nextAction()) && staging.refresh().isEmpty());
+    planSteps.setVisible(nextStep.isVisible() || staging.isVisible());
   }
 
   private String currentPlanMessage(PlanFreshness.CurrentDesignPlan current) {
@@ -836,7 +873,7 @@ public final class StudioDesk extends StudioPanel
   /// switches the task slot between panes, while this shows or hides one pane that usually has the
   /// right column to itself. A press on an open Inspector hides it wherever it is docked.
   private Command inspectorToggle(PaneSpec pane) {
-    var button = command(owner, "view.inspector", "", pane.tabIcon());
+    var button = command(owner, "view.inspector", "", "inspector");
     button.getAccessibleContext().setAccessibleName(pane.title());
     button.describe(pane.tabTooltip());
     button.beforeDispatch(() -> {
@@ -877,7 +914,7 @@ public final class StudioDesk extends StudioPanel
   }
 
   private void showRestore(String title) {
-    restoreBar.setVisible(title != null);
+    restore.setVisible(title != null);
     if (title != null && !title.equals(restore.getText())) {
       restore.setText(title);
       restore.getAccessibleContext().setAccessibleName(title);
@@ -1364,6 +1401,7 @@ public final class StudioDesk extends StudioPanel
 
   @Override
   public void configureToolbar(WorkspaceToolbar toolbar) {
+    toolbar.add(restore, toolbar.getComponentCount() - 2);
     toolbar.add(layoutButton, toolbar.getComponentCount() - 2);
     toolbar.add(inspectorButton, toolbar.getComponentCount() - 2);
     toolbar.previewLabels(labels.preview());
@@ -1373,7 +1411,12 @@ public final class StudioDesk extends StudioPanel
 
   @Override
   public JComponent previewTools(WorkspaceToolbar toolbar) {
-    return sidebar(toolbar.previewTools());
+    var strip = sidebar(toolbar.previewTools());
+    // The palette floats over the scene, so only its own shape is painted.
+    strip.setOpaque(false);
+    strip.getViewport().setOpaque(false);
+    strip.getVerticalScrollBar().setOpaque(false);
+    return strip;
   }
 
   @Override
@@ -1521,7 +1564,7 @@ public final class StudioDesk extends StudioPanel
   private void place(Splitter split, int distance) {
     if (!split.isVisible()) return;
     boolean both = split.getLeftComponent().isVisible() && split.getRightComponent().isVisible();
-    int gap = both ? px("pane-gap") : 0;
+    int gap = both ? split.rest() : 0;
     if (split.getDividerSize() != gap) split.setDividerSize(gap);
     if (both && split.getDividerLocation() != distance) split.setDividerLocation(distance);
     split.doLayout();
@@ -1552,7 +1595,7 @@ public final class StudioDesk extends StudioPanel
       place(
           work,
           drawer.isVisible() && pair.isVisible()
-              ? height - px("pane-gap") - drawerHeight(height)
+              ? height - px("pane-line") - drawerHeight(height)
               : 0);
       var main = fit.panes().surfaces();
       place(
@@ -1603,8 +1646,7 @@ public final class StudioDesk extends StudioPanel
     boolean focused = maximized != null;
     String restoreLabel = focused ? "Restore pane" : previewOnly ? "Return to editing" : null;
     int operationHeight = operations.isVisible() ? operations.getPreferredSize().height : 0;
-    int restoreHeight = restoreBar.getPreferredSize().height;
-    int base = operationHeight + (restoreLabel != null ? restoreHeight : 0);
+    int base = operationHeight;
     var railSize = rail.getPreferredSize();
     var columns = columns(width, railWidth(railSize, width, height - base), task, pin);
     var main = workSurfaces(columns.work(), focused);
@@ -1613,7 +1655,7 @@ public final class StudioDesk extends StudioPanel
     if (drawerMode != DrawerMode.CLOSED && drawerMode != DrawerMode.SPLIT) {
       main = WorkSurfaces.NONE;
       if (restoreLabel == null) restoreLabel = "Restore work";
-      header = operationHeight + restoreHeight;
+      header = operationHeight;
     }
     int bodyHeight = Math.max(0, height - header);
     // A shorter rail may need a scrollbar. That can only reduce the room for an already
@@ -1640,11 +1682,13 @@ public final class StudioDesk extends StudioPanel
   private int railWidth(Dimension railSize, int width, int height) {
     int scrollbar =
         railSize.height > height ? railScroll.getVerticalScrollBar().getPreferredSize().width : 0;
-    return Math.min(width, railSize.width + scrollbar);
+    var edge = railScroll.getInsets();
+    return Math.min(width, railSize.width + scrollbar + edge.left + edge.right);
   }
 
   private Columns columns(int width, int railWidth, String task, String pin) {
-    int bodyWidth = width - railWidth;
+    // The cards keep the gap from the window's right edge that they keep from each other.
+    int bodyWidth = Math.max(0, width - railWidth - px("pane-gap"));
     int taskWidth = task == null ? 0 : Math.min(bodyWidth / 2, requestedTaskWidth(task));
     int gap = px("pane-gap");
     int room = task == null ? bodyWidth : Math.max(0, bodyWidth - taskWidth - gap);
@@ -1674,7 +1718,7 @@ public final class StudioDesk extends StudioPanel
     int x = insets.left;
     int y = insets.top + fit.topHeight();
     var columns = fit.columns();
-    top.setBounds(x, insets.top, columns.rail() + columns.body(), fit.topHeight());
+    top.setBounds(x, insets.top, getWidth() - insets.left - insets.right, fit.topHeight());
     railScroll.setBounds(x, y, columns.rail(), fit.bodyHeight());
     body.setBounds(x + columns.rail(), y, columns.body(), fit.bodyHeight());
   }
@@ -1684,7 +1728,7 @@ public final class StudioDesk extends StudioPanel
     int desired =
         saved.bottom() == PaneLayout.BOTTOM_SHARE
             ? WorkspaceFit.drawer(owner.getHeight())
-            : (int) Math.round((height - px("pane-gap")) * saved.bottom());
+            : (int) Math.round((height - px("pane-line")) * saved.bottom());
     return Math.clamp(desired, minimum, Math.max(minimum, WorkspaceFit.drawerCap(height)));
   }
 }

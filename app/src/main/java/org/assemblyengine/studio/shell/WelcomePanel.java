@@ -57,6 +57,7 @@ public final class WelcomePanel extends StudioPanel {
   private final JLabel recentHelp =
       Ui.small("If a site has moved, open its new folder.", "text-secondary");
   private final JLabel feedback = Ui.small("", "text-secondary");
+  private final JPanel content = new StudioPanel(new BorderLayout());
   private boolean returning;
   private boolean awaitingRecents;
   private boolean reserveRecents;
@@ -117,11 +118,8 @@ public final class WelcomePanel extends StudioPanel {
     engineSlot.setOpaque(false);
 
     add(brandPanel(), BorderLayout.WEST);
-    var content = new StudioPanel(new BorderLayout());
     StudioTheme.bg(content, "surface-panel");
-    int inset = PaneContent.inset();
-    content.setBorder(
-        Ui.pad(SPACE_24 - inset, SPACE_32 - inset, SPACE_32 - inset, SPACE_32 - inset));
+    insetContent(0);
     stack.setLayout(new BoxLayout(stack, BoxLayout.Y_AXIS));
     stack.setOpaque(false);
     content.add(PaneContent.top(stack), BorderLayout.CENTER);
@@ -144,7 +142,19 @@ public final class WelcomePanel extends StudioPanel {
 
   /// The width a route has for its line, which is the window less the brand column and margins.
   private int lineWidth() {
+    return Math.min(roomForLines(), StudioTheme.px("layout-welcome-width"));
+  }
+
+  private int roomForLines() {
     return getWidth() - BRAND_WIDTH - 2 * SPACE_32;
+  }
+
+  /// Leaves the room past the widest useful line on the right, so in a wide window a route's button
+  /// stays near the words it belongs to.
+  private void insetContent(int spare) {
+    int inset = PaneContent.inset();
+    content.setBorder(
+        Ui.pad(SPACE_24 - inset, SPACE_32 - inset, SPACE_32 - inset, SPACE_32 - inset + spare));
   }
 
   /// Lays the stack out for what the window shows now. Recent sites lead when there are any, and
@@ -257,7 +267,7 @@ public final class WelcomePanel extends StudioPanel {
     panel.add(mark);
     panel.add(Box.createVerticalStrut(SPACE_24));
     panel.add(name);
-    panel.add(Box.createVerticalGlue());
+    panel.add(Box.createVerticalStrut(SPACE_8));
     panel.add(note);
     return panel;
   }
@@ -328,6 +338,7 @@ public final class WelcomePanel extends StudioPanel {
 
   @Override
   public void doLayout() {
+    insetContent(Math.max(0, roomForLines() - lineWidth()));
     stack.invalidate();
     if (returning) sizeRecents();
     super.doLayout();

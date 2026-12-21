@@ -47,6 +47,10 @@ final class CameraMouseTest {
             public void click(int x, int y) {
               moves.add("click");
             }
+
+            public void menu(int x, int y) {
+              moves.add("menu");
+            }
           },
           () -> SHORTCUT);
 
@@ -128,10 +132,10 @@ final class CameraMouseTest {
     release(MouseEvent.BUTTON1, 0, 12, 11);
     assertEquals(List.of("click"), moves);
     moves.clear();
-    // A secondary press that does not move orbits nothing and selects nothing.
+    // A secondary press that does not move orbits nothing. It asks for the view's menu.
     press(MouseEvent.BUTTON3, 0, 10, 10);
     release(MouseEvent.BUTTON3, 0, 10, 10);
-    assertEquals(List.of(), moves);
+    assertEquals(List.of("menu"), moves);
   }
 
   /// Journey run 6: a plain scroll flew the camera into the ground. It zooms at the pointer, with
@@ -148,6 +152,13 @@ final class CameraMouseTest {
     moves.clear();
     wheel(InputEvent.ALT_DOWN_MASK, 1);
     assertEquals(List.of("pan"), moves);
+  }
+
+  /// The secondary button orbits when dragged, so only a press that stays put opens the menu.
+  @Test
+  void aRightDragOrbitsWithoutOpeningTheMenu() {
+    dragWith(MouseEvent.BUTTON3, 0);
+    assertEquals(List.of("orbit"), distinct(moves));
   }
 
   /// A trackpad's two-finger scroll comes as fractions of a notch, and each zooms by its fraction,
@@ -179,6 +190,10 @@ final class CameraMouseTest {
       case "Click" -> {
         press(MouseEvent.BUTTON1, 0, 10, 10);
         release(MouseEvent.BUTTON1, 0, 10, 10);
+      }
+      case "Right-click" -> {
+        press(MouseEvent.BUTTON3, 0, 10, 10);
+        release(MouseEvent.BUTTON3, 0, 10, 10);
       }
       default -> fail("No way to perform " + control);
     }

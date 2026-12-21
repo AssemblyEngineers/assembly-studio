@@ -43,6 +43,7 @@ import javax.swing.KeyStroke;
 import javax.swing.MenuSelectionManager;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.plaf.UIResource;
 import javax.swing.plaf.basic.BasicPopupMenuUI;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
@@ -113,22 +114,38 @@ class WorkspaceToolbarTest {
     assertEquals(siteName, site.getToolTipText());
     assertTrue(site.getText().endsWith("…"));
     var visible = new ArrayList<String>();
-    for (var child : bar.getComponents())
+    for (var child : topBarControls(bar))
       if (child instanceof JButton button && button.isVisible()) {
         assertTrue(button.isEnabled() && button.isFocusable());
+        var place = SwingUtilities.convertRectangle(button.getParent(), button.getBounds(), bar);
         assertTrue(
-            button.getWidth() >= button.getPreferredSize().width
-                && button.getX() + button.getWidth() <= width);
+            button.getWidth() >= button.getPreferredSize().width && place.x + place.width <= width);
         button.doClick(0);
         visible.add((String) button.getClientProperty("studio.actionId"));
       }
     var expected = new ArrayList<>(List.of("file.choose-recent-site"));
     if (!ids.contains(CommandFlow.FETCH)) expected.add("site.snapshots");
+    // Back and Forward sit with the site's title, ahead of the work commands.
+    expected.addAll(List.of("go.back", "go.forward"));
     expected.addAll(ids);
     expected.addAll(List.of("app.palette", "app.settings"));
     assertEquals(expected, visible);
     assertEquals(expected, invoked);
     assertSiteAndSnapshotMenus(bar, saved);
+  }
+
+  /// The bar's own controls in order, with the ones a shown title capsule holds, such as the world
+  /// snapshot, in its place.
+  private static List<Component> topBarControls(WorkspaceToolbar bar) {
+    var controls = new ArrayList<Component>();
+    for (var child : bar.getComponents()) {
+      if (child instanceof TitleCapsule capsule) {
+        if (capsule.isVisible()) controls.addAll(List.of(capsule.getComponents()));
+      } else {
+        controls.add(child);
+      }
+    }
+    return controls;
   }
 
   private static void assertSiteAndSnapshotMenus(WorkspaceToolbar bar, StoredInputs.Stored saved) {
@@ -496,6 +513,7 @@ class WorkspaceToolbarTest {
       fixture.active().set(false);
       toolbar.refreshExtensionAvailability();
       assertSame(idle, tool.getIcon());
+      assertInstanceOf(UIResource.class, tool.getBackground(), "a tool put down keeps no fill");
       assertSame(selectIcon, select.getIcon());
       assertTrue(select.isSelected());
       assertFalse(layoutChanged.get());

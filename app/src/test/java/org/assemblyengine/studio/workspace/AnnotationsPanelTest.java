@@ -825,10 +825,10 @@ class AnnotationsPanelTest {
       row.printAll(graphics);
       graphics.dispose();
       var text = find(row, JTextArea.class);
-      var coordinates = find(row, JLabel.class);
-      var metadata = coordinates.getParent();
-      var context = (JLabel) metadata.getComponent(2);
-      var at = SwingUtilities.convertRectangle(metadata, coordinates.getBounds(), row);
+      var context = find(row, JLabel.class);
+      var metadata = context.getParent();
+      var coordinates = (JLabel) metadata.getComponent(2);
+      var at = SwingUtilities.convertRectangle(metadata, context.getBounds(), row);
       assertEquals(notes.getFirst().note(), text.getText());
       assertEquals("X 72  Y 68  Z 33", coordinates.getText());
       assertEquals("Open · Review comment", context.getText());
@@ -846,7 +846,7 @@ class AnnotationsPanelTest {
         for (int x = at.x; x < at.x + at.width; x++)
           if (image.getRGB(x, y) != normalBackground.getRGB()) metadataPixels++;
       assertTrue(
-          metadataPixels > coordinates.getText().length(),
+          metadataPixels > context.getText().length(),
           "the metadata actually paints, not just its row background");
       row = (JPanel) renderer.getListCellRendererComponent(list, notes.getFirst(), 0, true, false);
       var selected = new BufferedImage(row.getWidth(), row.getHeight(), BufferedImage.TYPE_INT_RGB);

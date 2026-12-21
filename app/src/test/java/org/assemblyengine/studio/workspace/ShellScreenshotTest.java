@@ -357,15 +357,24 @@ class ShellScreenshotTest {
   private static javax.swing.JMenuItem restoreItem(JFrame frame) {
     var bar = frame.getJMenuBar();
     for (int i = 0; i < bar.getMenuCount(); i++) {
-      var menu = bar.getMenu(i);
-      for (int j = 0; j < menu.getItemCount(); j++) {
-        var item = menu.getItem(j);
-        if (item != null && "pane.restore".equals(item.getClientProperty("studio.actionId"))) {
-          return item;
-        }
-      }
+      var item = restoreItem(bar.getMenu(i));
+      if (item != null) return item;
     }
     throw new AssertionError("The View menu has no restore item.");
+  }
+
+  /// The pane commands sit in View's Layout submenu, so the search follows submenus.
+  private static javax.swing.JMenuItem restoreItem(javax.swing.JMenu menu) {
+    for (int j = 0; j < menu.getItemCount(); j++) {
+      var item = menu.getItem(j);
+      if (item == null) continue;
+      if ("pane.restore".equals(item.getClientProperty("studio.actionId"))) return item;
+      if (item instanceof javax.swing.JMenu sub) {
+        var found = restoreItem(sub);
+        if (found != null) return found;
+      }
+    }
+    return null;
   }
 
   /// Restores the maximized pane from the window's own menu item or by pressing its key, and checks

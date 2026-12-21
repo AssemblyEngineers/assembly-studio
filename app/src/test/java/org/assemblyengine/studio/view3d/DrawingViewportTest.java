@@ -139,8 +139,11 @@ class DrawingViewportTest {
     });
   }
 
+  /// A canvas a divider squeezed until the room on each side of the optical center is no wider than
+  /// the framing padding. The tool palette floats over the canvas, so it no longer narrows the
+  /// scene and the sliver is measured on the canvas alone.
   private static Dimension sliver() {
-    return new Dimension(2 * (TOOL_COLUMN + StudioTheme.px("space-8") + 1), WIDE.height);
+    return new Dimension(4 * StudioTheme.px("space-8"), WIDE.height);
   }
 
   private static void showDesign(View3dPane pane) {

@@ -51,6 +51,7 @@ final class PreviewCanvas {
       };
   private DrawingPrompt prompt;
   private JComponent inset;
+  private JComponent palette;
   private AnnotationBar annotationBar;
   private AnnotationPopover annotationPopover;
   private Supplier<Rectangle> annotationPopoverAnchor;
@@ -85,7 +86,7 @@ final class PreviewCanvas {
                 annotationBar.fit(available).height, Math.max(0, canvas.getHeight() - promptHeight))
             : 0;
     center.setBounds(0, 0, canvas.getWidth(), canvas.getHeight());
-    int left = layout.contentLeft();
+    int left = Math.max(layout.contentLeft(), layOutPalette(promptHeight + barHeight, gap));
     if (promptShowing())
       prompt.setBounds(0, canvas.getHeight() - promptHeight, available, promptHeight);
     if (annotationBarShowing())
@@ -135,6 +136,35 @@ final class PreviewCanvas {
             Math.max(0, canvas.getHeight() - top - bottomReserve));
     annotationPopover.setBounds(
         AnnotationOverlay.clampPopover(new Rectangle(x, y, size.width, size.height), area, gap));
+  }
+
+  /// Places the tool palette at the canvas's leading edge, over the scene, and gives the edge past
+  /// which notices and hints stay clear of it. The scene keeps the whole canvas under it.
+  private int layOutPalette(int bottomReserve, int gap) {
+    if (palette == null || !palette.isVisible()) return 0;
+    var size = palette.getPreferredSize();
+    if (size.width <= 0 || size.height <= 0) {
+      palette.setBounds(0, 0, 0, 0);
+      return 0;
+    }
+    int top = layout.contentTop() + gap;
+    int height = Math.min(size.height, Math.max(0, canvas.getHeight() - top - gap - bottomReserve));
+    palette.setBounds(gap, top, size.width, height);
+    return gap + size.width;
+  }
+
+  /// The floating palette's bounds on the canvas, or null while it is hidden or has no size.
+  Rectangle paletteBounds() {
+    if (palette == null || !palette.isVisible() || palette.getBounds().isEmpty()) return null;
+    return palette.getBounds();
+  }
+
+  /// Floats the drawing tools over the canvas, in place of an earlier palette.
+  void palette(JComponent tools) {
+    if (palette != null) canvas.remove(palette);
+    palette = tools;
+    canvas.add(tools, JLayeredPane.PALETTE_LAYER);
+    canvas.revalidate();
   }
 
   private void layOutInset(int promptHeight, int gap) {

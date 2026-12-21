@@ -21,7 +21,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -31,6 +30,7 @@ import javax.swing.JTextField;
 import javax.swing.JViewport;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.border.Border;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.actions.Actions;
@@ -115,7 +115,7 @@ final class Explore extends StudioPanel {
               "Design",
               "view.show-selection",
               "Frame selection",
-              "axes",
+              "frame",
               "Move the camera to the selected geometry."),
           new Entry(
               "Feedback",
@@ -214,6 +214,7 @@ final class Explore extends StudioPanel {
 
   private Map<String, Result> visibleResults = Map.of();
   private List<Entry> catalog = List.of();
+  private Set<String> shownUsable = Set.of();
   private ExtensionSession session;
   private int extensionRows;
   private final JScrollPane scroll =
@@ -296,7 +297,9 @@ final class Explore extends StudioPanel {
   void refresh() {
     observeSession();
     var entries = collectEntries();
-    if (!catalog.equals(entries)) {
+    var usable = usable(entries);
+    if (!catalog.equals(entries) || !usable.equals(shownUsable)) {
+      shownUsable = usable;
       catalog = entries;
       reconcileResults();
     } else {
@@ -309,6 +312,14 @@ final class Explore extends StudioPanel {
       }
       updateDrawing();
     }
+  }
+
+  /// The tools this site has a use for, which changes when a site is trusted or its engine starts.
+  private Set<String> usable(List<Entry> entries) {
+    var ids = new HashSet<String>();
+    for (var entry : entries)
+      if (!(Availability.of(owner, entry.id()) instanceof Availability.Hidden)) ids.add(entry.id());
+    return ids;
   }
 
   private void observeSession() {
@@ -444,6 +455,8 @@ final class Explore extends StudioPanel {
       if (!entry.matches(query)) continue;
       // Browsing gives permissions a contextual action. Searching by name still finds the command.
       if (query.isEmpty() && entry == MANAGE) continue;
+      // A command with no use in this site hides itself. Its description would stay behind alone.
+      if (Availability.of(owner, entry.id()) instanceof Availability.Hidden) continue;
       var result = visibleResults.get(entry.id());
       if (result == null) result = new Result(entry);
       else result.present(entry);
@@ -589,11 +602,7 @@ final class Explore extends StudioPanel {
       command.addKeyListener(answersKeys());
       availability = Prose.small("", "text-muted");
       availability.setName(entry.id() + ".reason");
-      availability.setBorder(
-          BorderFactory.createCompoundBorder(
-              Ui.pad(0, px("space-8"), px("space-6"), px("space-8")),
-              BorderFactory.createCompoundBorder(
-                  Ui.line(0, px("stroke-hairline"), 0, 0), Ui.pad(0, px("space-6"), 0, 0))));
+      availability.setBorder(underName());
     }
 
     void present(Entry next) {
@@ -727,8 +736,14 @@ final class Explore extends StudioPanel {
                 && detail.getSelectedText() == null) choose.run();
           }
         });
-    detail.setBorder(Ui.pad(0, px("space-8"), px("space-4"), px("space-8")));
+    detail.setBorder(underName());
     return detail;
+  }
+
+  /// Sets text in to where the command's name starts, past its padding and icon.
+  private static Border underName() {
+    int name = px("space-8") + px("icon-md") + px("space-4");
+    return Ui.pad(0, name, px("space-4"), px("space-8"));
   }
 
   private void fitCopy(int panelWidth) {

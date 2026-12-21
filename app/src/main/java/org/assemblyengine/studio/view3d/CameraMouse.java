@@ -56,6 +56,10 @@ final class CameraMouse extends MouseAdapter {
 
     /// The primary button went down and up on one spot, in pixels of the component.
     void click(int x, int y);
+
+    /// The secondary button went down and up on one spot, in pixels of the component. Dragging with
+    /// it orbits, so only a press that does not move asks for the menu.
+    default void menu(int x, int y) {}
   }
 
   private enum Drag {
@@ -122,10 +126,12 @@ final class CameraMouse extends MouseAdapter {
   @Override
   public void mouseReleased(MouseEvent e) {
     boolean click = drag == Drag.PAN && !dragged;
+    boolean menu = drag == Drag.ORBIT && !dragged && SwingUtilities.isRightMouseButton(e);
     last = null;
     pressed = null;
     drag = Drag.NONE;
     if (click) target.click(e.getX(), e.getY());
+    if (menu) target.menu(e.getX(), e.getY());
   }
 
   @Override

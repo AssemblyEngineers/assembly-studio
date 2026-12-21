@@ -555,7 +555,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       configureEditorActions();
       engineStage = new EngineState(site, lsp, startup, this.engines, this::localScene);
       tree = createSiteTree(mode());
-      findings = new AllFindings(site, localCommandRuns, this::openFinding, this::showFindingRun);
+      findings = createFindings();
       preview = new PreviewData(lsp, site.isDemo());
       layers = new LayeredScene(worldScene);
       view3d = createSceneView();
@@ -612,6 +612,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     } catch (RuntimeException closing) {
       failure.addSuppressed(closing);
     }
+  }
+
+  /// The findings list, with its row menu reading this window's actions.
+  private AllFindings createFindings() {
+    var list = new AllFindings(site, localCommandRuns, this::openFinding, this::showFindingRun);
+    list.attachActions(this);
+    return list;
   }
 
   private FindingNavigation createFindingNavigation() {
@@ -1953,6 +1960,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void showSelectedElement(String name) {
     selectionReveal.selectionChanged();
+    editor.selectedElement(name);
     shapeNavigation.elementSelected(name);
     rememberedSelection.selected(name);
     presentation.changed();
@@ -3209,6 +3217,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 ? "No solving element is known for the selection."
                 : null);
     commands.bind("scene.show-finding", () -> showFindingInPreview(findings.selectedFinding()));
+    findings.bind(commands);
     shapeNavigation.bind(commands);
     selectionReveal.bind(shapes);
   }
@@ -3479,6 +3488,20 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.bind("file.refresh-site", this::refreshSiteFiles);
     designFileWorkflow.bind(commands);
     tree.bind(commands);
+    tree.attachActions(this);
+    commands.bind(
+        "file.show-in-site-tree",
+        () -> {
+          dock.showPane("site");
+          tree.showFile(editor.currentFile());
+        },
+        () -> {
+          var reason = text.fileReason();
+          if (reason != null) return reason;
+          return tree.hasFileRow(editor.currentFile())
+              ? null
+              : "This file has no row in the Site tree.";
+        });
     commands.bind("file.save", this::saveFocusedFile, () -> saveReason(text));
   }
 
@@ -3743,6 +3766,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void bindRuns() {
     runLog.bind(commands);
+    runPane.bind(commands);
     runs.check().bind(commands, this);
   }
 

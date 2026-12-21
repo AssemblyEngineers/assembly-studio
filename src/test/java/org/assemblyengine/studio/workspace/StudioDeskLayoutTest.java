@@ -85,11 +85,11 @@ class StudioDeskLayoutTest {
     await("saved plan is displayed", () -> owner.previewData().displayedPlan() != null);
     SwingUtilities.invokeAndWait(() -> owner.run("studio.review-plan"));
 
-    assertPlanFit(root, 960, true, 0);
-    assertPlanFit(root, 1920, true, px("dock-properties-width"));
-    SwingUtilities.invokeAndWait(() -> owner.run("view.workspace-labels"));
-    assertPlanFit(root, 1920, false, px("dock-properties-width"));
     assertPlanFit(root, 960, false, 0);
+    assertPlanFit(root, 1920, false, px("dock-properties-width"));
+    SwingUtilities.invokeAndWait(() -> owner.run("view.workspace-labels"));
+    assertPlanFit(root, 1920, true, px("dock-properties-width"));
+    assertPlanFit(root, 960, true, 0);
   }
 
   private void assertPlanFit(JRootPane root, int width, boolean labeled, int inspector)
@@ -101,7 +101,9 @@ class StudioDeskLayoutTest {
       int rail = assertRailWidth(owner, labeled);
       int plan = px("layout-plan-width");
       int gap = px("pane-gap");
-      int expectedWorkWidth = width - rail - plan - gap - (inspector > 0 ? inspector + gap : 0);
+      // The last gap is the one the cards keep from the window's right edge.
+      int expectedWorkWidth =
+          width - rail - plan - gap - (inspector > 0 ? inspector + gap : 0) - gap;
       assertEquals("plan", dock.selectedTaskPane());
       assertEquals(plan, owner.planPane().getWidth());
       assertPaneWidth(owner, "inspector", inspector);
@@ -124,20 +126,21 @@ class StudioDeskLayoutTest {
       owner.editorPanel().reviewDiff(new DiffView("plots/east.ae", "before\n", "after\n"));
       assertTrue(owner.editorPanel().comparing());
       layout(root);
-      assertComparisonFits(root, true);
+      assertComparisonFits(root, false);
       owner.run("view.workspace-labels");
       layout(root);
-      assertComparisonFits(root, false);
+      assertComparisonFits(root, true);
     });
   }
 
   private void assertComparisonFits(JRootPane root, boolean labeled) {
     int gap = px("pane-gap");
-    int frameWidth = assertRailWidth(owner, labeled) + px("layout-task-width") + gap;
+    // The second gap is the one the cards keep from the window's right edge.
+    int frameWidth = assertRailWidth(owner, labeled) + px("layout-task-width") + 2 * gap;
     int sourceMinimum = px("dock-editor-min-width");
     int previewMinimum = px("layout-preview-compact-min-width");
-    // The comparison switches one pixel below the room needed for both minima and their gap.
-    assertReviewFit(root, frameWidth, sourceMinimum + gap + previewMinimum - 1, 0);
+    // The comparison switches one pixel below the room needed for both minima and their line.
+    assertReviewFit(root, frameWidth, sourceMinimum + px("pane-line") + previewMinimum - 1, 0);
     assertReviewFit(root, frameWidth, sourceMinimum, previewMinimum);
     assertReviewFit(root, frameWidth, 308, 320);
     assertReviewFit(root, frameWidth, 363, 321);
@@ -153,7 +156,8 @@ class StudioDeskLayoutTest {
   }
 
   private void assertReviewFit(JRootPane root, int frameWidth, int source, int preview) {
-    int expectedWorkWidth = source + preview + (preview > 0 ? px("pane-gap") : 0);
+    // Source and preview share the work region, so a hairline parts them.
+    int expectedWorkWidth = source + preview + (preview > 0 ? px("pane-line") : 0);
     int width = frameWidth + expectedWorkWidth;
     resize(root, width, 640);
     var dock = owner.dockHost();
@@ -408,7 +412,7 @@ class StudioDeskLayoutTest {
       int originalTop = topOfWork(owner);
       assertTrue(desk.isOpen("view3d"));
       paint(owner, "desk-wide-" + theme.id());
-      for (var width : List.of(960, 1024)) {
+      for (var width : List.of(960, 1000)) {
         resize(owner, width, width == 960 ? 640 : 680);
         assertSwitcher(owner, false);
         assertTrue(topOfWork(owner) > originalTop);
@@ -471,12 +475,13 @@ class StudioDeskLayoutTest {
       resizeDrawer.doClick(0);
       assertFalse(desk.bottomExpanded());
       var body = find(desk, JSplitPane.class, null);
+      // The drawer shares the work region, so a hairline parts it from the work above.
       int minSplitHeight =
           640
               - body.getHeight()
               + StudioTheme.px("layout-preview-min-height")
               + StudioTheme.px("drawer-min-height")
-              + StudioTheme.px("pane-gap");
+              + StudioTheme.px("pane-line");
       for (int i = 0; i < 2; i++) {
         resize(owner, 960, minSplitHeight - 1);
         assertTrue(desk.bottomExpanded());

@@ -17,6 +17,8 @@ import java.awt.event.ActionEvent;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.HierarchyEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
 import java.awt.geom.Area;
@@ -42,6 +44,7 @@ import java.util.function.Supplier;
 import javax.accessibility.Accessible;
 import javax.accessibility.AccessibleContext;
 import javax.swing.AbstractAction;
+import javax.swing.JButton;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -49,6 +52,7 @@ import javax.swing.JLayeredPane;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
@@ -175,6 +179,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     outlines.bind(shapes);
     outlines.redrawing = () -> toolLayer != null && toolLayer.redrawingShape();
     outlines.labelObstacles = this::outlineLabelObstacles;
+    outlines.labelRoom = this::outlineLabelRoom;
     outlines.focusCanvas = () -> handles.enterCanvasFromOutline();
     disconnectShapes =
         shapes.listen((model, source) -> {
@@ -279,11 +284,16 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final JLabel updateBadge = Ui.small("Updating", "accent-text");
   private final JPanel sceneHeader = new StudioPanel(new BorderLayout());
   private final JPanel sceneTools = new StudioPanel(new BorderLayout());
+  private final PaneContent sceneControls = PaneContent.bar(sceneControls());
+  // The layers menu's button once it stands in the mode row, or null while the scene has its own.
+  private JButton layers3d;
+  private final ProvenanceNote provenance = new ProvenanceNote();
   private boolean updating;
   private final WorldSlices terrain;
   private final ReadoutNotes notes = new ReadoutNotes(this::leadingNoticeEnded);
   private final ReadoutRow readout = new ReadoutRow(() -> getWidth() - 2 * PaneContent.inset());
   private final JPanel statusRow = new StudioPanel(new BorderLayout(StudioTheme.px("space-6"), 0));
+  private final JPanel readoutRow = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
   private final LegendShelf legendShelf = new LegendShelf();
   private String readoutText;
   private String footprintStatus;
@@ -744,6 +754,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// The same button when the notice names more than one new element.
   public static final String SHOW_NEW_ELEMENTS = "Show the new elements";
 
+  /// Where the selected shape's caption was last painted, for tests: in [#sliceView] coordinates
+  /// while a slice shows and in this pane's otherwise, or null when none was painted.
+  public Rectangle selectionCaptionForTest() {
+    return outlines.currentLabel();
+  }
+
   /// The elements the view holds as new to the builder, whether or not its notice names them yet,
   /// for tests.
   public Set<String> newElementsForTest() {
@@ -905,10 +921,42 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   public void previewTools(JComponent strip) {
-    if (tools != null) remove(tools);
     tools = strip;
-    add(strip, BorderLayout.WEST);
+    layers.palette(strip);
     slices.consolidateNotice(this::refreshNoticeSlot);
+  }
+
+  /// Puts the view's commands in the mode row and takes the 3D controls' own row away, so the view
+  /// has one row above it and the scene gets the rest.
+  public void headerActions(JComponent... commands) {
+    sceneTools.remove(sceneControls);
+    var show = layersButton(Buttons.quiet(Icons.get("layers"), "Show layers"));
+    layers3d = show;
+    var strip = new JComponent[commands.length + 1];
+    strip[0] = show;
+    System.arraycopy(commands, 0, strip, 1, commands.length);
+    header.actions(Ui.row(StudioTheme.px("space-2"), strip));
+    refreshEmptyState();
+  }
+
+  /// Says where the scene's data comes from, at the end of the readout: `full` where it fits beside
+  /// the coordinates and `brief` where it does not, with the whole of it in the tooltip.
+  public void provenance(String brief, String full) {
+    provenance.say(brief, full);
+  }
+
+  /// Captions start past the tool palette that floats over the canvas's leading edge, as the hints
+  /// do. Placed beside it as an obstacle, a long name would still be fitted to the whole width and
+  /// end up under the palette.
+  private Rectangle outlineLabelRoom(Rectangle clip) {
+    var palette = layers.paletteBounds();
+    if (palette == null) return clip;
+    var surface = mode == ViewMode.PLAN || mode == ViewMode.ELEVATION ? sliceView() : this;
+    var rail = SwingUtilities.convertRectangle(canvas, palette, surface);
+    int left = rail.x + rail.width + StudioTheme.px("space-8");
+    if (left <= clip.x) return clip;
+    int right = clip.x + clip.width;
+    return new Rectangle(left, clip.y, Math.max(0, right - left), clip.height);
   }
 
   private List<Rectangle> outlineLabelObstacles() {
@@ -1165,7 +1213,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     outlineSetupNotice.setBorder(Ui.pad(0, PaneContent.inset(), 0, 0));
     outlineSetupNotice.setVisible(false);
     sceneTools.add(outlineSetupNotice, BorderLayout.CENTER);
-    sceneTools.add(PaneContent.bar(sceneControls()), BorderLayout.EAST);
+    sceneTools.add(sceneControls, BorderLayout.EAST);
     sceneHeader.setOpaque(false);
     sceneHeader.add(sceneTools, BorderLayout.NORTH);
     sceneHeader.add(checkedBar, BorderLayout.SOUTH);
@@ -1247,7 +1295,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     statusRow.add(updateBadge, BorderLayout.WEST);
     statusRow.add(readout.component(), BorderLayout.CENTER);
     statusRow.add(legendShelf.shelf(), BorderLayout.EAST);
-    var footerReadout = PaneContent.bar(statusRow);
+    readoutRow.setOpaque(false);
+    readoutRow.add(statusRow, BorderLayout.CENTER);
+    readoutRow.add(provenance, BorderLayout.EAST);
+    var footerReadout = PaneContent.bar(readoutRow);
     footerReadout.setBorder(
         Ui.pad(
             StudioTheme.px("space-4"),
@@ -1268,7 +1319,48 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     else fallback.run();
   }
 
+  /// The commands that act on the view or on what was clicked, in the order they are reached for.
+  private static final List<List<String>> SCENE_MENU =
+      List.of(
+          List.of("view.show-selection", "view.zoom-reset"),
+          List.of("annotations.add-by-click"),
+          List.of("view.inspector", "view.editor"));
+
+  private static final String OPEN_MENU = "studio.scene-menu";
+
+  /// Opens the scene's menu where the pointer clicked. The click selects what is under it first, as
+  /// a primary click would, so the commands act on the thing the menu was asked for.
+  @Override
+  public void menu(int x, int y) {
+    if (actions == null || mode != ViewMode.SCENE || hasToolSession() || isPickingElement()) return;
+    click(x, y);
+    var menu = new JPopupMenu();
+    menu.getAccessibleContext().setAccessibleName("Preview actions");
+    for (var group : SCENE_MENU) {
+      if (menu.getComponentCount() > 0) menu.addSeparator();
+      for (var id : group) menu.add(MenuBars.contextItem(id, actions, this));
+    }
+    menu.show(this, x, y);
+  }
+
+  /// The menu's keyboard path, for a view that has focus and no pointer over it.
+  private void bindSceneMenuKey() {
+    var keys = getInputMap(WHEN_FOCUSED);
+    keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_F10, InputEvent.SHIFT_DOWN_MASK), OPEN_MENU);
+    keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_CONTEXT_MENU, 0), OPEN_MENU);
+    getActionMap()
+        .put(
+            OPEN_MENU,
+            new AbstractAction() {
+              @Override
+              public void actionPerformed(ActionEvent event) {
+                menu(getWidth() / 2, getHeight() / 2);
+              }
+            });
+  }
+
   private void bindCameraInput() {
+    bindSceneMenuKey();
     var mouse = new CameraMouse(this);
     addMouseListener(mouse);
     addMouseMotionListener(mouse);
@@ -1733,6 +1825,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             && !rendering.failed()
             && outlines.visible()
             && !extensionOverlays.hasShadedCells());
+    if (layers3d != null) sceneTools.setVisible(outlineSetupNotice.isVisible());
   }
 
   /// Keeps the loading state over early frames until the scene supplies its first world tiles.
@@ -2389,17 +2482,23 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private JPanel sceneControls() {
     var show = Buttons.secondary("Show", Buttons.Height.COMPACT);
     show.setIcon(Icons.get("inspect", StudioTheme.px("icon-sm"), "text-secondary"));
-    show.setToolTipText("Choose which layers to show");
-    show.addActionListener(event -> {
-      if (actions != null) sceneVisibilityMenu().show(show, 0, show.getHeight());
-    });
-    var fit = Buttons.quiet(Icons.get("go-to"), "Fit design", Buttons.Height.COMPACT);
+    layersButton(show);
+    var fit = Buttons.quiet(Icons.get("go-to"), "Reset camera", Buttons.Height.COMPACT);
     fit.setFocusable(true);
     fit.addActionListener(event -> {
       if (actions == null) resetCamera();
       else MenuBars.dispatch(actions, "camera.reset");
     });
     return Ui.row(StudioTheme.px("space-4"), show, fit);
+  }
+
+  private JButton layersButton(JButton show) {
+    show.setFocusable(true);
+    show.setToolTipText("Choose which layers to show");
+    show.addActionListener(event -> {
+      if (actions != null) sceneVisibilityMenu().show(show, 0, show.getHeight());
+    });
+    return show;
   }
 
   JPopupMenu sceneVisibilityMenu() {
@@ -3349,7 +3448,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     }
     var floating = layers.obstructions(this);
     var shelf = new java.awt.Rectangle();
-    if (legendShelf.shelf().isVisible() && statusRow.getParent().isVisible())
+    if (legendShelf.shelf().isVisible() && readoutRow.getParent().isVisible())
       shelf = SwingUtilities.convertRectangle(statusRow, legendShelf.shelf().getBounds(), this);
     return extensionOverlays.paintChrome(
         graphics,
@@ -3553,12 +3652,19 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       SwingUtilities.invokeLater(this::refreshOutOfView);
     refreshOutlineSetupNotice();
     refreshSceneCaption();
-    sceneTools.setVisible(
-        actions != null && !rendering.failed() && (!blank || outlines.available()));
+    syncLayerControls(blank);
     syncBadge();
     syncReadoutVisibility();
     syncCameraHint();
     repaint();
+  }
+
+  /// The header holds the layer menu when the pane has one, so the row over the canvas then shows
+  /// only for the outline setup notice.
+  private void syncLayerControls(boolean blank) {
+    boolean layered = actions != null && !rendering.failed() && (!blank || outlines.available());
+    if (layers3d != null) layers3d.setVisible(layered && mode == ViewMode.SCENE);
+    sceneTools.setVisible(layered && (layers3d == null || outlineSetupNotice.isVisible()));
   }
 
   private boolean openingShown() {
@@ -3577,7 +3683,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private void syncReadoutVisibility() {
     var context = noticeContext();
-    statusRow
+    readoutRow
         .getParent()
         .setVisible(
             mode != ViewMode.RENDER
@@ -3592,7 +3698,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void mountPreviewNotice(PreviewNotices.Context context) {
     var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     previewNotices.terrainNotice(terrainNotice());
-    previewNotices.refresh(context, statusRow.getParent());
+    previewNotices.refresh(context, readoutRow.getParent());
     syncOpeningActions();
     cards.keepLoadingFocus(
         owner, previewNotices.cancelLoadingButton(), previewNotices.retryLoadingButton());

@@ -144,7 +144,7 @@ class FindingRepairNavigationTest {
                   && view.view3dPane().blockingFindingUnavailable() == null,
           "The retained drawing has a blocking finding");
       assertEquals(checkedMeshes, drawnDesignTiles(view), "the checked design tiles are retained");
-      assertTrue(edt(() -> checkWarningLayout(view, bar, 960, 640)));
+      assertTrue(edt(() -> checkWarningLayout(view, bar, 880, 640)));
       captureWarning(view, bar, ground, "older-preview-compact-" + theme.id());
       assertFalse(edt(() -> checkWarningLayout(view, bar, 1440, 900)));
       captureWarning(view, bar, ground, "older-preview-wide-" + theme.id());

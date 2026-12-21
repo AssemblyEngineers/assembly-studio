@@ -6,9 +6,11 @@ import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Rectangle;
@@ -20,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
+import javax.swing.JLayeredPane;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -199,27 +202,43 @@ class PreviewHintLayoutLiveTest {
     var last = hint.modelToView2D(hint.getText().length() - 1).getBounds();
     assertTrue(new Rectangle(hint.getSize()).contains(last), last.toString());
     assertFalse(hint.contains(hint.getWidth() / 2, hint.getHeight() / 2));
-    assertEquals(StudioTheme.color("surface-header").getRGB(), image.getRGB(bubble.x, bubble.y));
+    // The hint is a filled pill over the scene. Its corners are rounded away, so the fill is read
+    // inside its top padding, above the text.
+    int fillY = bubble.y + StudioTheme.px("space-4") / 2;
+    assertEquals(
+        StudioTheme.color("surface-raised").getRGB(),
+        image.getRGB((int) bubble.getCenterX(), fillY));
 
-    var caption = captionPixels(image, drawing);
+    var caption = caption(view);
     var inset = new Rectangle(drawing);
     int edge = StudioTheme.px("space-4");
     inset.grow(-edge, -edge);
     assertTrue(!caption.isEmpty() && inset.contains(caption), caption + " in " + inset);
     assertFalse(caption.intersects(bubble));
+    // The tool rail floats over the canvas. The hint and the caption keep clear of it.
+    var rail = palette(view);
+    assertFalse(rail.intersects(bubble), bubble + " under the tool rail " + rail);
+    assertFalse(rail.intersects(caption), caption + " under the tool rail " + rail);
     if (labeled)
       assertTrue(caption.height > hint.getFontMetrics(hint.getFont()).getHeight() + 2 * edge);
     assertCaptionHit(view, caption);
     assertSelectCancelsDrawing(view, labeled);
   }
 
-  private static Rectangle captionPixels(BufferedImage image, Rectangle drawing) {
-    var border = new Rectangle(0, 0, -1, -1);
-    int ink = StudioTheme.color("cad-selection").getRGB();
-    for (int y = drawing.y; y < drawing.y + drawing.height; y++)
-      for (int x = drawing.x; x < drawing.x + drawing.width; x++)
-        if (image.getRGB(x, y) == ink) border.add(x, y);
-    return border;
+  /// The selected shape's caption as last painted, in the preview's coordinates.
+  private static Rectangle caption(WorkspaceView view) {
+    var preview = view.view3dPane();
+    var painted = preview.selectionCaptionForTest();
+    assertNotNull(painted, "the selected shape's caption");
+    return SwingUtilities.convertRectangle(preview.sliceView(), painted, preview);
+  }
+
+  /// The tool rail's bounds in the preview, from the layer it floats on over the canvas.
+  private static Rectangle palette(WorkspaceView view) {
+    var preview = view.view3dPane();
+    Component rail = named(preview, "extension-action-tools.select");
+    while (!(rail.getParent() instanceof JLayeredPane)) rail = rail.getParent();
+    return SwingUtilities.convertRectangle(rail.getParent(), rail.getBounds(), preview);
   }
 
   private static void assertCaptionHit(WorkspaceView view, Rectangle caption) {

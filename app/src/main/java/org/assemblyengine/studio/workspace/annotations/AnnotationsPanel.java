@@ -1216,7 +1216,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     private final JLabel context = Ui.small("", "text-secondary");
     private final JLabel address = Ui.small("", "text-secondary");
     private final JPanel coordinatesAndStatus =
-        Ui.row(StudioTheme.px("space-8"), coordinates, context);
+        Ui.row(StudioTheme.px("space-8"), context, coordinates);
     private final JPanel metadata =
         Ui.column(StudioTheme.px("space-2"), coordinatesAndStatus, address);
     private int contentWidth;

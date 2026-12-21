@@ -10,6 +10,7 @@ import java.awt.Insets;
 import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
+import java.awt.geom.RoundRectangle2D;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -84,13 +85,7 @@ final class WorkspaceToolbar extends StudioPanel {
         else retireSolvePopup(menu);
       };
   private final JLabel solveStanding = new JLabel();
-  private final JPanel runWidget =
-      new StudioPanel(new BorderLayout()) {
-        @Override
-        public Dimension getMaximumSize() {
-          return getPreferredSize();
-        }
-      };
+  private final JPanel runWidget = new TitleCapsule(new BorderLayout());
   private SolveStatus solveStatus;
   private String solveBlocked;
   private boolean solveWaiting;
@@ -103,11 +98,13 @@ final class WorkspaceToolbar extends StudioPanel {
   private final ToolEntry selectEntry;
   private final ActionContext context;
   private final JButton siteButton;
-  private final JButton snapshot = Buttons.quiet("");
+  private final JButton snapshot = Buttons.quiet("", Buttons.Height.COMPACT);
+  private final JPanel snapshotChip = new TitleCapsule(new BorderLayout());
   private String shownSelector;
   private StoredInputs.Stored shownSnapshot;
   private boolean shownLoading;
   private final Map<String, JButton> steps = new LinkedHashMap<>();
+  private final Map<String, JButton> history = new LinkedHashMap<>();
   private final Mode mode;
   private List<ExtensionGroup> extensionGroups = List.of();
 
@@ -130,21 +127,32 @@ final class WorkspaceToolbar extends StudioPanel {
     this.mode = mode;
     setLayout(new BoxLayout(this, BoxLayout.X_AXIS));
     StudioTheme.bg(this, "surface-base");
+    // The leading inset puts the site's icon over the rail's icons below it.
     setBorder(
         Ui.pad(
-            StudioTheme.px("space-8"),
-            StudioTheme.px("space-12"),
-            StudioTheme.px("space-8"),
+            StudioTheme.px("space-4"),
+            StudioTheme.px("space-4"),
+            StudioTheme.px("space-4"),
             StudioTheme.px("space-12")));
 
     siteButton = createSiteButton(siteName);
     add(siteButton);
+    add(Box.createHorizontalStrut(StudioTheme.px("space-8")));
     snapshot.setName("workspaceSnapshot");
-    snapshot.setIcon(Icons.get("snapshot"));
+    snapshot.setIcon(Icons.get("snapshot", StudioTheme.px("icon-sm"), "text-secondary"));
+    StudioTheme.fg(snapshot, "text-secondary");
     bind(snapshot, "site.snapshots");
     snapshot.setVisible(false);
-    add(snapshot);
-    add(Box.createHorizontalStrut(StudioTheme.px("space-4")));
+    snapshotChip.add(snapshot, BorderLayout.CENTER);
+    snapshotChip.setVisible(false);
+    add(snapshotChip);
+    if (mode == Mode.RECORDED_DEMO) add(sampleCapsule());
+    add(Box.createHorizontalStrut(StudioTheme.px("space-6")));
+    // Back and Forward sit with the title, where a builder following definitions and findings
+    // looks for the way back, and where the bar would otherwise hold nothing but the site's name.
+    history("chevron-left", "go.back", "workspaceBack");
+    history("chevron-right", "go.forward", "workspaceForward");
+    add(Box.createHorizontalStrut(StudioTheme.px("space-6")));
     extensionArea.getAccessibleContext().setAccessibleName("Preview tools");
     extensionArea.setToolTipText("Preview tools");
     selectEntry =
@@ -174,9 +182,12 @@ final class WorkspaceToolbar extends StudioPanel {
             ? siteName
             : siteName.substring(0, siteName.offsetByCodePoints(0, 23)) + "…";
     var button = Buttons.quiet(label);
-    button.setIcon(Icons.get("folder", StudioTheme.px("icon-sm"), "text-secondary"));
+    // The site's name is the window's title: medium weight in primary ink, with its capsules of
+    // state beside it, where it used to be a secondary label lost at the corner.
+    button.setIcon(Icons.get("folder", StudioTheme.px("icon-md"), "text-secondary"));
+    button.setFont(StudioTheme.font("ui-title"));
     button.setFocusable(true);
-    StudioTheme.fg(button, "text-secondary");
+    StudioTheme.fg(button, "text-primary");
     button.setName("workspaceSite");
     button.setToolTipText(siteName);
     button.getAccessibleContext().setAccessibleName("Sites: " + siteName);
@@ -203,9 +214,7 @@ final class WorkspaceToolbar extends StudioPanel {
     solveMenu.setIcon(Icons.get("chevron-down"));
     solveMenu.getAccessibleContext().setAccessibleName("Solve options");
     bind(solveMenu, "solve.options");
-    runWidget.setOpaque(false);
     int stroke = StudioTheme.px("stroke-hairline");
-    runWidget.setBorder(Ui.line(stroke, stroke, stroke, stroke));
     var split = new StudioPanel(new BorderLayout());
     split.setOpaque(false);
     split.setBorder(Ui.line(0, stroke, 0, 0));
@@ -264,6 +273,32 @@ final class WorkspaceToolbar extends StudioPanel {
     button.addActionListener(e -> context.run(id));
   }
 
+  /// Says that the site is the recorded sample, so nobody takes its findings and plans for the
+  /// state of a world of their own.
+  private JPanel sampleCapsule() {
+    var label = new JLabel("Sample");
+    label.setName("workspaceSample");
+    label.setFont(StudioTheme.font("ui-small"));
+    StudioTheme.fg(label, "text-secondary");
+    label.setToolTipText("Recorded sample. Edits are temporary until you quit.");
+    label.setBorder(Ui.pad(0, StudioTheme.px("space-4"), 0, StudioTheme.px("space-4")));
+    var capsule = new TitleCapsule(new BorderLayout());
+    capsule.add(label, BorderLayout.CENTER);
+    return capsule;
+  }
+
+  private void history(String icon, String id, String name) {
+    var button =
+        Buttons.quiet(
+            Icons.get(icon, StudioTheme.px("icon-md"), "text-secondary"), Actions.get(id).name());
+    button.setName(name);
+    button.setFocusable(true);
+    button.setToolTipText(tooltip(id));
+    bind(button, id);
+    history.put(id, button);
+    add(button);
+  }
+
   private void icon(String icon, String id) {
     var button = Buttons.quiet(Icons.get(icon), Actions.get(id).name());
     button.setFocusable(true);
@@ -307,6 +342,7 @@ final class WorkspaceToolbar extends StudioPanel {
     shownSnapshot = file;
     shownLoading = loading;
     snapshot.setVisible(visible);
+    snapshotChip.setVisible(visible);
     if (!visible) return;
     if (selector == null && loading) {
       snapshot.setText("World snapshot · Loading… ▾");
@@ -448,6 +484,7 @@ final class WorkspaceToolbar extends StudioPanel {
     if (Objects.equals(previous, show)) return;
     extensionArea.below = show;
     extensionArea.labeled = show;
+    extensionArea.offersChoice(extensionArea.several);
     for (var entry : extensionArea.entries) {
       entry.layoutForLabels(show);
       if (previous == null) entry.updateTooltip();
@@ -667,6 +704,11 @@ final class WorkspaceToolbar extends StudioPanel {
       Buttons.block(button, waiting);
       if (waiting == null) button.setToolTipText(tooltip(id));
     });
+    history.forEach((id, button) -> {
+      String reason = context.unavailableReason(id);
+      button.setEnabled(reason == null);
+      button.setToolTipText(reason == null ? tooltip(id) : Actions.get(id).name() + ": " + reason);
+    });
     refreshExtensionAvailability();
     refreshSolve();
   }
@@ -693,6 +735,7 @@ final class WorkspaceToolbar extends StudioPanel {
       }
     }
     drawingTools = !commands.isEmpty();
+    extensionArea.offersChoice(drawingTools || section != null);
     if (drawingTools) {
       extensionArea.addSeparator();
       commands.forEach(this::addTool);
@@ -743,15 +786,35 @@ final class WorkspaceToolbar extends StudioPanel {
     private final List<RailSeparator> separators = new ArrayList<>();
     private boolean labeled;
     private Boolean below;
+    private boolean several;
 
     ToolRail() {
       setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
-      StudioTheme.bg(this, "surface-panel");
-      int stroke = StudioTheme.px("stroke-hairline");
-      setBorder(
-          BorderFactory.createCompoundBorder(
-              Ui.line(0, stroke, 0, 0),
-              Ui.pad(StudioTheme.px("space-6"), 0, StudioTheme.px("space-6"), 0)));
+      setOpaque(false);
+      int edge = StudioTheme.px("space-6");
+      int side = StudioTheme.px("space-4");
+      setBorder(Ui.pad(edge, side, edge, side));
+    }
+
+    /// The tools float over the scene as a raised palette, which is all the rail paints.
+    @Override
+    protected void paintComponent(Graphics graphics) {
+      var g = (Graphics2D) graphics.create();
+      g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+      float arc = StudioTheme.px("radius-pane") * 2f;
+      var palette = new RoundRectangle2D.Float(0, 0, getWidth() - 1, getHeight() - 1, arc, arc);
+      g.setColor(StudioTheme.color("surface-raised"));
+      g.fill(palette);
+      g.setColor(StudioTheme.color("border-subtle"));
+      g.draw(palette);
+      g.dispose();
+    }
+
+    /// In the desk the rail stands over the scene's width, so it shows only when there is a tool to
+    /// choose. With none, Select is what the pointer already does.
+    void offersChoice(boolean several) {
+      this.several = several;
+      if (below != null) setVisible(several);
     }
 
     void add(ToolEntry entry) {
@@ -970,7 +1033,7 @@ final class WorkspaceToolbar extends StudioPanel {
       StudioTheme.fg(button, ink.token);
       StudioTheme.fg(key, ink == ToolInk.UNAVAILABLE ? ink.token : "text-muted");
       if (ink == ToolInk.ACTIVE) StudioTheme.bg(button, "surface-pressed");
-      else button.setOpaque(false);
+      else StudioTheme.clearBg(button);
     }
 
     void updateTooltip() {

@@ -210,6 +210,8 @@ class RunPaneLayoutTest {
   }
 
   private static void assertAutoFullDrawer(Mounted workspace, String pane) {
+    // The toolbar shows Restore work once the desk below it has decided the fit.
+    workspace.settleLayout();
     var view = workspace.view();
     var dock = view.dockHost();
     assertNull(find(workspace.root(), JButton.class, "studio.expand-drawer"));

@@ -35,6 +35,7 @@ final class StudioKit {
             JScrollPane.HORIZONTAL_SCROLLBAR_NEVER) {
           @Override
           public Dimension getPreferredSize() {
+            if (!content.isVisible()) return new Dimension();
             var size = content.getPreferredSize();
             if (getHeight() > 0 && size.height > getHeight())
               size.width += getVerticalScrollBar().getPreferredSize().width;
@@ -57,6 +58,15 @@ final class StudioKit {
     return bar;
   }
 
+  /// A pane's one header row: as tall as the editor's tabs and the viewport's modes beside it.
+  static JPanel head(Component... items) {
+    var head = surface(new BorderLayout(), "surface-header");
+    head.setBorder(Ui.pad(0, px("space-12"), 0, px("space-4")));
+    head.setPreferredSize(new Dimension(0, px("header-height")));
+    head.add(Ui.row(px("space-2"), items));
+    return head;
+  }
+
   static Prose copy(String text) {
     var label = Prose.small(text, "text-secondary");
     label.setFocusable(false);
@@ -66,6 +76,15 @@ final class StudioKit {
 
   static Command command(ActionContext owner, String id, String name, String icon) {
     return new Command(owner, id, name, icon, false);
+  }
+
+  /// An icon alone, for a header where the viewport or list needs the room. Its name is the tooltip
+  /// and the accessible name.
+  static Command compact(ActionContext owner, String id, String name, String icon) {
+    var button = command(owner, id, name, icon);
+    button.setText("");
+    button.setBorder(Ui.pad(px("space-6"), px("space-6"), px("space-6"), px("space-6")));
+    return button;
   }
 
   /// Brings every command button under `root` up to date, shown or not. A button hidden for this
@@ -180,7 +199,7 @@ final class StudioKit {
       if (words != null) {
         var now = words.get();
         setText(now.label());
-        getAccessibleContext().setAccessibleName(now.label());
+        getAccessibleContext().setAccessibleName(now.label().isEmpty() ? now.help() : now.label());
         hint = now.help();
       }
       super.setVisible(

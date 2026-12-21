@@ -5,6 +5,7 @@ import static org.assemblyengine.studio.workspace.StudioDeskTest.find;
 import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -35,6 +36,7 @@ import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.actions.Availability;
 import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -154,6 +156,24 @@ class ExploreGuidanceTest {
         var row = find(explore, JButton.class, BLOCKED);
         assertFalse(Buttons.acts(row));
         assertEquals("Wait for the survey to load.", text(explore, BLOCKED + ".reason"));
+        return null;
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(owner::dispose);
+    }
+  }
+
+  @Test
+  void aCommandWithNoUseInThisSiteHasNoRow() throws Exception {
+    var owner = openDemo(Theme.DARK);
+    try {
+      onEdt(() -> {
+        var explore = explore(owner);
+        // A recorded site takes no new files, so its registry leaves the command out.
+        assertInstanceOf(Availability.Hidden.class, Availability.of(owner, "file.new-design"));
+        assertNull(find(explore, JButton.class, "file.new-design"));
+        assertNull(find(explore, JLabel.class, "file.new-design.description"));
+        assertNotNull(find(explore, JButton.class, "go.element"));
         return null;
       });
     } finally {

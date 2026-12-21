@@ -153,7 +153,7 @@ class HorizontalPathViewTest {
       var shape = declaration.values().getFirst();
       awaitHeight(() -> ground.height(shape), -60);
       var image = onEdt(() -> paintThinSection(layer));
-      assertThinSectionLegible(image, shape.role());
+      assertThinSectionLegible(image);
       View3dPaneTest.write(image, "horizontal-path-thin-side-" + theme.id());
     } finally {
       SwingUtilities.invokeAndWait(ground::close);
@@ -179,12 +179,13 @@ class HorizontalPathViewTest {
     }
   }
 
-  private static void assertThinSectionLegible(BufferedImage image, int role) {
+  private static void assertThinSectionLegible(BufferedImage image) {
     int fill = StudioTheme.color("earth-fill").getRGB();
     assertEquals(fill, image.getRGB(230, 356), "the caption leaves Y -60 unobstructed");
     assertEquals(fill, image.getRGB(270, 366), "the caption leaves Y -60 unobstructed");
     assertEquals(fill, image.getRGB(270, 430), "the next row of proposed cells is also clear");
-    int wire = StudioTheme.color("cad-role-" + role).getRGB();
+    // The element has one shape, so the wire is the selection and takes its color.
+    int wire = StudioTheme.color("cad-selection").getRGB();
     assertEquals(wire, image.getRGB(226, 371), "the longer wire crossing stays visible");
     assertEquals(wire, image.getRGB(249, 371), "the shorter wire crossing stays visible");
     assertEquals(StudioTheme.color("surface-canvas").getRGB(), image.getRGB(240, 371));

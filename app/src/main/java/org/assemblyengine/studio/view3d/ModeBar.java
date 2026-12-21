@@ -48,6 +48,7 @@ final class ModeBar extends StudioPanel {
   private final int gap = StudioTheme.px("space-4");
   private ViewMode mode = ViewMode.SCENE;
   private Consumer<JPopupMenu> dockOptions;
+  private JComponent actions;
 
   /// @param choose asks for a mode, from its tab or the options menu
   /// @param chooseSeeThrough asks to turn see-through on or off
@@ -65,8 +66,9 @@ final class ModeBar extends StudioPanel {
             0,
             index -> choose.accept(ViewMode.PREVIEW_MODES.get(index)));
     StudioTheme.bg(this, "surface-header");
-    int inset = PaneContent.inset();
-    setBorder(Ui.pad(0, inset, 0, inset));
+    // A tab brings its own padding, so its word starts on the pane's content edge.
+    int edge = PaneContent.inset() - StudioTheme.px("space-8");
+    setBorder(Ui.pad(0, edge, 0, edge));
     labelTabs();
     seeThrough.addActionListener(event -> chooseSeeThrough.accept(seeThrough.isSelected()));
     seeThrough
@@ -102,8 +104,6 @@ final class ModeBar extends StudioPanel {
       var tab = tabs.tab(index);
       if (previewMode == ViewMode.RENDER) tab.setRequestFocusEnabled(false);
       tab.getAccessibleContext().setAccessibleName(previewMode.label());
-      tab.setIcon(Icons.get(previewMode.icon(), StudioTheme.px("icon-sm"), "text-secondary"));
-      tab.setIconTextGap(StudioTheme.px("space-4"));
       String keys = Actions.get(previewMode.actionId()).keyText();
       tab.setToolTipText(previewMode.description() + (keys.isEmpty() ? "" : " (" + keys + ")"));
     }
@@ -150,6 +150,14 @@ final class ModeBar extends StudioPanel {
       if (tab.isSelected()) tab.getModel().getGroup().clearSelection();
       tabs.remove(tab);
     }
+  }
+
+  /// Puts the view's commands at the trailing end, before the options.
+  void actions(JComponent strip) {
+    if (actions != null) remove(actions);
+    actions = strip;
+    add(strip);
+    revalidate();
   }
 
   /// Adds the dock's own options to the end of the menu.
@@ -212,6 +220,12 @@ final class ModeBar extends StudioPanel {
     int optionsX = Math.max(left, right - optionsSize.width);
     more.setBounds(
         optionsX, (getHeight() - optionsSize.height) / 2, right - optionsX, optionsSize.height);
+    if (actions != null) {
+      var size = actions.getPreferredSize();
+      int x = Math.max(left, optionsX - size.width);
+      actions.setBounds(x, (getHeight() - size.height) / 2, optionsX - x, size.height);
+      optionsX = x;
+    }
     int labelRight = optionsX;
     if (walkingLabel.isVisible()) {
       var labelSize = walkingLabel.getPreferredSize();

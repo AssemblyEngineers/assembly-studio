@@ -185,6 +185,7 @@ class WorkspaceAvailabilityTest {
           servers.add-server servers.edit-server servers.add-site
           window.reset-layout window.resize-panes help.keymap help.view-controls help.findings help.engine help.about
           plan.repeat view.pin-inspector agent.about-turns agent.show-sent
+          file.show-in-site-tree
           """);
 
   private static final Set<String> LOCAL_DISABLED =
@@ -193,7 +194,7 @@ class WorkspaceAvailabilityTest {
           file.next-tab file.previous-tab file.move-tab-left file.move-tab-right file.start-from-server file.locate-recent-site file.compare-with-disk file.reload-from-disk file.keep-my-version
           file.open-recent-site file.retry-recent-site file.remove-missing-sites
           file.toggle-missing-sites file.remove-missing-site
-          app.reopen-sites view.show-commands go.source-change
+          app.reopen-sites app.reduce-motion view.show-commands go.source-change
           site.snapshots site.snapshot-details plan.compare plan.show-history plan.staging plan.render plan.note
           extensions.disable extensions.manage
           language.use-default-engine language.restart language.disconnect engine.keep-waiting language.trust language.forget-trust edit.format-document go.hover
@@ -248,6 +249,8 @@ class WorkspaceAvailabilityTest {
           review.close-unchanged
           checkpoint.recover operation.verify view.reveal-selection view.restore-reveal
           view.inspector-follow annotations.frame file.dismiss-move-notice
+          element.open-in-editor element.copy-name file.close-other-tabs file.close-tabs-right
+          finding.open-selected finding.copy run.open-result run.copy-command plan.copy-id
           """);
 
   private static final Set<String> DEMO_ENABLED =
@@ -282,6 +285,8 @@ class WorkspaceAvailabilityTest {
           demo.ready demo.paused demo.reloading demo.stopped
           window.reset-layout window.resize-panes help.keymap help.view-controls help.findings help.engine help.about
           view.pin-inspector agent.about-turns agent.show-sent
+          element.open-in-editor element.copy-name file.show-in-site-tree file.close-other-tabs
+          finding.open-selected finding.copy run.copy-command plan.copy-id
           """);
 
   private static final Set<String> DEMO_DISABLED =
@@ -292,7 +297,7 @@ class WorkspaceAvailabilityTest {
           file.open-recent-site file.retry-recent-site file.remove-missing-sites file.compare-with-disk file.reload-from-disk file.keep-my-version
           file.toggle-missing-sites file.remove-missing-site
           site.snapshots site.snapshot-details
-          app.reopen-sites view.show-commands go.source-change
+          app.reopen-sites app.reduce-motion view.show-commands go.source-change
           file.locate-recent-site engine.change-snapshot engine.change-block-list engine.output view.tasks
           extensions.disable extensions.manage
           edit.undo-workspace-edit edit.redo-workspace-edit inspector.addSetting inspector.adoptSetting inspector.removeSetting inspector.removeRow
@@ -344,6 +349,7 @@ class WorkspaceAvailabilityTest {
           review.close-unchanged
           checkpoint.recover
             annotations.frame file.dismiss-move-notice view.inspector-follow
+          file.close-tabs-right run.open-result
           """);
 
   @Test
