@@ -85,6 +85,22 @@ final class CaptureScenarios {
           addTerrainTools(stage);
           stage.run("view.findings");
         });
+    add(
+        "palette-fit",
+        "The site after Fit to site, framed in the room beside the drawing tools",
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          addTerrainTools(stage);
+          stage.run("view.zoom-reset");
+        });
+    add(
+        "palette-frame",
+        "The selected element after Frame selection, framed beside the drawing tools",
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          addTerrainTools(stage);
+          frameSelection(stage);
+        });
   }
 
   /// The titles, icons and order that Earthworks declares, so the strip is as full as it gets.
@@ -277,6 +293,44 @@ final class CaptureScenarios {
           stage.secondaryClick(tabs[0], at[0]);
         });
     add("layout-menu", "The layout menu", List.of(LAPTOP), stage -> stage.run("studio.layouts"));
+    add(
+        "canvas-menu",
+        "The 3D view's menu on an element, led by the element's name",
+        SiteKind.PAVILION,
+        List.of(LAPTOP),
+        stage -> {
+          select(stage, "ridge");
+          frameSelection(stage);
+          // Frame selection centers the ridge in the view, so the middle of the canvas is on it.
+          rightClickCanvas(stage, 0.5, 0.5);
+        });
+    add(
+        "canvas-menu-empty",
+        "The 3D view's menu on empty space, with the view's commands alone",
+        SiteKind.PAVILION,
+        List.of(LAPTOP),
+        // Sky near the top of the canvas, clear of the controls and of the pavilion.
+        stage -> rightClickCanvas(stage, 0.55, 0.12));
+  }
+
+  /// Slides the selection out of the 3D view and brings it back with Frame selection, which the app
+  /// offers only while the selection is out of view or covered.
+  private static void frameSelection(CaptureStage stage) throws Exception {
+    var pane = WorkspaceParts.preview(stage.workspace());
+    stage.edt(() -> pane.pan(2.0 * pane.getWidth(), 0));
+    stage.run("view.show-selection");
+  }
+
+  /// Right-clicks the 3D view at a fraction of its width and height, once its frame is current, so
+  /// the click picks what the builder would see there.
+  private static void rightClickCanvas(CaptureStage stage, double across, double down)
+      throws Exception {
+    stage.capture(1);
+    var pane = WorkspaceParts.preview(stage.workspace());
+    var at = new Point[1];
+    stage.edt(
+        () -> at[0] = new Point((int) (pane.getWidth() * across), (int) (pane.getHeight() * down)));
+    stage.secondaryClick(pane, at[0]);
   }
 
   private static FileTabs fileTabs(Container root) {

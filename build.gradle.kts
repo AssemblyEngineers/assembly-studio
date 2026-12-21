@@ -116,6 +116,36 @@ captureTask("screenshots", "screenshots", "Writes PNGs of the workspace's scenar
 captureTask("baselineScreenshots", "screenshots-baseline",
     "Writes the same PNGs to build/screenshots-baseline, to compare a later change against.")
 
+// Drives the four people of docs/ux-review.md through the running workspace and records motion.
+// Not part of check: it needs a desktop session and takes minutes. -Pwalk=mina,motion narrows it.
+// The home directory, the temporary folder and HOME for any engine it starts all point under
+// build/tmp, so a walk never reads or writes the builder's own preferences.
+val walkHome = layout.buildDirectory.dir("tmp/walkthrough-home")
+tasks.register<JavaExec>("walkthrough") {
+    group = "verification"
+    description = "Writes walkthrough and motion PNGs to build/visual-review."
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "org.assemblyengine.studio.capture.Walkthroughs"
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    jvmArgs(
+        "--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED",
+        "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED",
+        "--enable-native-access=ALL-UNNAMED",
+        "-XX:MaxDirectMemorySize=1g",
+    )
+    val home = walkHome.get().asFile
+    systemProperty("java.awt.headless", "false")
+    systemProperty("apple.laf.useScreenMenuBar", "true")
+    systemProperty("user.home", home.absolutePath)
+    systemProperty("java.io.tmpdir", home.resolve("tmp").absolutePath)
+    systemProperty("studio.capture.root", projectDir.absolutePath)
+    providers.gradleProperty("walk").orNull?.let { systemProperty("studio.walk.only", it) }
+    environment("HOME", home.absolutePath)
+    environment("PATH", "/usr/bin:/bin")
+    doFirst { home.run { deleteRecursively(); resolve("tmp").mkdirs() } }
+    outputs.upToDateWhen { false }
+}
+
 spotless {
     java {
         target("src/**/*.java", "fixtures/**/*.java")

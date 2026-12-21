@@ -207,6 +207,18 @@ final class CaptureStage {
     });
   }
 
+  /// Paints the window as it is now, without waiting for the 3D view. A walkthrough step that
+  /// leaves the view still loading is worth seeing as it is. Paints the window as it is this
+  /// instant, without waiting for queued work, for frames taken during a transition.
+  BufferedImage paintFrame() throws Exception {
+    return ask(() -> paint(frame.getRootPane(), 1));
+  }
+
+  BufferedImage paintNow() throws Exception {
+    settle();
+    return ask(() -> paint(frame.getRootPane(), 1));
+  }
+
   private static boolean ready(View3dPane preview) {
     return PreviewReadiness.current(preview);
   }
