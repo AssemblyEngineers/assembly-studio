@@ -9,6 +9,7 @@ import javax.swing.JLabel;
 import javax.swing.JTextArea;
 import org.assemblyengine.studio.capture.CaptureScenario.SiteKind;
 import org.assemblyengine.studio.capture.CaptureScenario.Steps;
+import org.assemblyengine.studio.view3d.PreviewPoints;
 import org.assemblyengine.studio.workspace.WorkspaceParts;
 import org.assemblyengine.studio.workspace.editor.FileTabs;
 
@@ -245,7 +246,10 @@ final class CaptureScenarios {
         stage -> {
           var pane = WorkspaceParts.preview(stage.workspace());
           stage.capture(1);
-          stage.hover(pane, new Point(pane.getWidth() / 2, pane.getHeight() / 2));
+          // The middle of the platform's box, wherever the opening camera has put it.
+          var over = new Point[1];
+          stage.edt(() -> over[0] = PreviewPoints.over(pane, 128, 65, -36));
+          stage.hover(pane, over[0]);
         });
   }
 
