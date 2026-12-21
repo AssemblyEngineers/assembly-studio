@@ -1,7 +1,7 @@
 package org.assemblyengine.studio.forms;
 
-import static org.assemblyengine.studio.forms.FormGuidance.besideDescription;
 import static org.assemblyengine.studio.forms.FormGuidance.note;
+import static org.assemblyengine.studio.forms.FormGuidance.rowHelp;
 import static org.assemblyengine.studio.forms.MemberInputs.suffix;
 
 import java.awt.BorderLayout;
@@ -87,6 +87,13 @@ public final class MemberForm extends StudioPanel {
     void write(
         Map<String, MemberValue> values, BooleanSupplier inputCurrent, Consumer<Submission> done);
   }
+
+  /// The client property of a block field that holds the reason the whole form is read-only, which
+  /// the pane already shows once above the settings.
+  public static final String PANE_READ_ONLY = "memberForm.paneReadOnly";
+
+  /// The token a shape row fills with for its current state, or none.
+  private static final String ROW_FILL = "inspector.rowFill";
 
   public record Submission(boolean applied, String inlineError) {
     public static final Submission APPLIED = new Submission(true, null);
@@ -632,6 +639,7 @@ public final class MemberForm extends StudioPanel {
     placeAddSetting(rows, set);
     if (setup.staging()) rows.add(setup.actions(this::onFormAction));
     var page = Ui.column(StudioTheme.px("space-2"), rows.toArray(Component[]::new));
+    QuietFields.apply(page);
     bindSetupCancel(page);
     body.add(page, BorderLayout.NORTH);
     // Bound to this render's lifetime, not whichever render is current later.
@@ -698,7 +706,10 @@ public final class MemberForm extends StudioPanel {
 
   private void addSettingControls(List<Component> rows, List<Member> unset, List<Member> set) {
     if (!editable()) {
-      rows.add(note(readOnly));
+      var reason = note(readOnly);
+      // The rows below pack close together. This is about all of them, so it stands apart.
+      reason.setBorder(Ui.pad(0, 0, StudioTheme.px("space-8"), 0));
+      rows.add(reason);
       if (readOnlyAction != null) rows.add(Ui.row(0, readOnlyAction));
     }
     if (setup.staging())
@@ -799,16 +810,64 @@ public final class MemberForm extends StudioPanel {
     };
   }
 
+  /// A titled group is one rounded group. Without a title, a shape, list or block setting gets a
+  /// group of its own and the plain settings between them share one, so each group still reads as
+  /// one thing.
   private JComponent group(String title, List<Member> entries) {
-    var rows = new ArrayList<Component>();
     var grid = new FormLine.Grid();
-    if (title != null) rows.add(groupTitle(title));
-    for (var m : entries) rows.add(memberRow(m, grid));
-    var column = Ui.column(StudioTheme.px("space-2"), rows.toArray(Component[]::new));
+    JComponent column;
+    if (title != null) {
+      var rows = new ArrayList<Component>();
+      for (var m : entries) rows.add(memberRow(m, grid));
+      column = new InspectorGroup(groupTitle(title), insetBody(rows));
+    } else {
+      column = untitledGroups(entries, grid);
+    }
     var formRows = new ArrayList<FormRow>();
     collectFormRows(column, formRows);
     FormRow.alignLabels(formRows);
     return column;
+  }
+
+  private JComponent untitledGroups(List<Member> entries, FormLine.Grid grid) {
+    var groups = new ArrayList<Component>();
+    var plain = new ArrayList<Component>();
+    for (var m : entries) {
+      var row = memberRow(m, grid);
+      if (standsAlone(m)) {
+        closePlainGroup(groups, plain);
+        groups.add(grouped(row) ? row : new InspectorGroup(null, insetBody(List.of(row))));
+      } else {
+        plain.add(row);
+      }
+    }
+    closePlainGroup(groups, plain);
+    return Ui.column(StudioTheme.px("space-8"), groups.toArray(Component[]::new));
+  }
+
+  private static void closePlainGroup(List<Component> groups, List<Component> plain) {
+    if (plain.isEmpty()) return;
+    groups.add(new InspectorGroup(null, insetBody(plain)));
+    plain.clear();
+  }
+
+  /// Member rows place themselves on the group's edge, so their column is not inset again.
+  private static JComponent insetBody(List<Component> rows) {
+    var body = Ui.column(StudioTheme.px("space-2"), rows.toArray(Component[]::new));
+    body.putClientProperty(InspectorGroup.FLUSH, Boolean.TRUE);
+    return body;
+  }
+
+  private boolean standsAlone(Member m) {
+    return !FormValues.scalar(m.type()) || cellBlock(m);
+  }
+
+  /// A cell control may supply its own group, as the block does, so it is not grouped twice.
+  private static boolean grouped(Component row) {
+    return row instanceof InspectorGroup
+        || row instanceof Container container
+            && container.getComponentCount() > 0
+            && container.getComponent(0) instanceof InspectorGroup;
   }
 
   private static void collectFormRows(Component component, List<FormRow> rows) {
@@ -821,9 +880,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private static JLabel groupTitle(String title) {
-    var label = Ui.title(Html.literal(title));
-    label.setBorder(Ui.pad(StudioTheme.px("space-4"), 0, 0, 0));
-    return label;
+    return Ui.title(Html.literal(title));
   }
 
   private static JPanel line(Component... children) {
@@ -837,7 +894,19 @@ public final class MemberForm extends StudioPanel {
         && !member.required();
   }
 
+  /// A member's rows, each on the group's text edge except shape rows, which inset themselves so
+  /// their hover and focus states can span the group.
   private JComponent memberRow(Member m, FormLine.Grid grid) {
+    var content = memberContent(m, grid);
+    if (content.getClientProperty(InspectorGroup.FLUSH) == null) {
+      InspectorGroup.inset(content);
+      return content;
+    }
+    for (var row : content.getComponents()) InspectorGroup.inset(row);
+    return content;
+  }
+
+  private JComponent memberContent(Member m, FormLine.Grid grid) {
     var p = p(m);
     var defaultValue = values.siteDefault(m);
     var value = value(m);
@@ -860,9 +929,11 @@ public final class MemberForm extends StudioPanel {
     } else {
       scalarRows(rows, m, p, value, defaultValue, inactive);
     }
-    FormGuidance.description(p, m.name()).ifPresent(rows::add);
     if (!refusals.has(memberAddress)) rows.add(refusals.row(memberAddress, false));
-    return Ui.column(0, rows.toArray(Component[]::new));
+    var column = Ui.column(0, rows.toArray(Component[]::new));
+    // Each row of this column is placed on the group's edge by memberRow.
+    column.putClientProperty(InspectorGroup.FLUSH, Boolean.TRUE);
+    return column;
   }
 
   private void referenceRows(
@@ -888,10 +959,7 @@ public final class MemberForm extends StudioPanel {
     add.setName("set-required-" + m.name());
     onRowAction(add, new ShapeId(m.name(), -1, null), "inspector.addRow");
     controls.putFocus(m.name(), add);
-    var label = line(add, Ui.small("Required", "text-secondary"));
-    return FormGuidance.description(p, m.name())
-        .map(description -> Ui.column(0, label, description))
-        .orElse(label);
+    return line(add, Ui.small("Required", "text-secondary"));
   }
 
   private JComponent inactiveCollection(
@@ -906,7 +974,6 @@ public final class MemberForm extends StudioPanel {
     }
     rows.add(note(inactive));
     rows.add(refusals.row(memberAddress, false));
-    FormGuidance.description(p, m.name()).ifPresent(rows::add);
     return Ui.column(0, rows.toArray(Component[]::new));
   }
 
@@ -957,10 +1024,7 @@ public final class MemberForm extends StudioPanel {
     if (field.type() == MemberType.BOX || field.type() == MemberType.POSITIONS) {
       recordGeometryField(rows, m, p, record, index, field, inactiveField);
     } else if (!hasShape) {
-      fieldRows(rows::add, m, index, field, record.get(field.name()), inactiveField, true);
-    } else {
-      FormGuidance.addFieldDescription(
-          rows::add, p.field(field.name()), new ShapeId(m.name(), index, field.name()));
+      fieldRows(rows::add, m, index, field, record.get(field.name()), inactiveField);
     }
   }
 
@@ -1023,7 +1087,7 @@ public final class MemberForm extends StudioPanel {
     parts.add(editor);
     controls.putFocus(m.name(), target);
     controls.putAddress(address, target);
-    track(target, m, -1, null, besideDescription(p));
+    track(target, m, -1, null, rowHelp(p));
     if (!(editor instanceof NumberField))
       p.unit().ifPresent(u -> parts.add(Ui.small(Html.literal(u), "text-secondary")));
     if (defaultValue.isPresent()) parts.add(Ui.small("Default", "text-muted"));
@@ -1092,6 +1156,7 @@ public final class MemberForm extends StudioPanel {
       ChoiceRepair repair,
       ShapeId address) {
     if (cellBlock(m) && editor instanceof JTextField field && parts.size() == 2 && repair == null) {
+      if (readOnly != null) field.putClientProperty(PANE_READ_ONLY, readOnly);
       rows.add(cellControls.block(field, () -> blockText(m)));
       rows.add(refusals.row(address, false));
       return true;
@@ -1126,7 +1191,7 @@ public final class MemberForm extends StudioPanel {
     // Tiles need the Inspector's full width, so the label sits above them as for a list.
     var heading = Ui.small(Html.literal(p.label()), "text-secondary");
     heading.setLabelFor(target);
-    track(heading, m, -1, null, besideDescription(p));
+    track(heading, m, -1, null, rowHelp(p));
     rows.add(reset != null ? line(heading, reset) : line(heading));
     if (reset != null) picker.onClear(() -> reset.doClick(0));
     rows.add(picker);
@@ -1153,10 +1218,10 @@ public final class MemberForm extends StudioPanel {
               StudioTheme.px("space-4"), parts.subList(2, parts.size()).toArray(Component[]::new)));
     if (reset != null) {
       scalar.setFocusable(true);
-      track(scalar, m, -1, null, besideDescription(p));
+      track(scalar, m, -1, null, rowHelp(p));
       bind(scalar, "DELETE", removeSettingAction(m), () -> reset.doClick(0));
     }
-    track(scalar.label(), m, -1, null, besideDescription(p));
+    track(scalar.label(), m, -1, null, rowHelp(p));
     rows.add(scalar);
     rows.add(refusals.row(address, false));
     addLevelNote(rows::add, editor, field, false);
@@ -1247,8 +1312,7 @@ public final class MemberForm extends StudioPanel {
       int index,
       Member.Field field,
       MemberValue value,
-      String inactive,
-      boolean showDescriptionHere) {
+      String inactive) {
     var fp = p(m).field(field.name());
     var binding = MemberInputs.Field.record(m, index, field, fp, value, inactive == null);
     var address = binding.address();
@@ -1259,7 +1323,7 @@ public final class MemberForm extends StudioPanel {
     var target = MemberInputs.focusTarget(control);
     controls.putAddress(address, target);
     target.putClientProperty("address", address);
-    String hint = besideDescription(fp);
+    String hint = rowHelp(fp);
     track(target, m, index, addresses.shapeOf(m, index), hint);
     var inheritance = FormValues.inherited(fp, value);
     if (inheritance.isPresent() && !(control instanceof NumberField))
@@ -1287,7 +1351,6 @@ public final class MemberForm extends StudioPanel {
     add.accept(row);
     add.accept(refusals.row(address, false));
     addLevelNote(add, control, binding, false);
-    if (showDescriptionHere) FormGuidance.addFieldDescription(add, fp, address);
   }
 
   private void addLevelNote(
@@ -1304,7 +1367,7 @@ public final class MemberForm extends StudioPanel {
         field.member(),
         row,
         addresses.shapeOf(field.member(), row),
-        besideDescription(field.presentation()));
+        rowHelp(field.presentation()));
     inputs.references.trackTarget(reference, reference);
   }
 
@@ -1348,14 +1411,14 @@ public final class MemberForm extends StudioPanel {
 
   private JPanel recordHeader(Member m, int index) {
     var name = Ui.small(Html.literal(p(m).rowName(index)), "text-primary");
-    track(name, m, index, null, besideDescription(p(m)));
+    track(name, m, index, null, rowHelp(p(m)));
     return canEditValues() ? line(name, remove(m, index)) : line(name);
   }
 
   private JPanel listHeading(Member m) {
     var parts = new ArrayList<Component>();
     var title = Ui.small(Html.literal(p(m).label()), "text-secondary");
-    track(title, m, -1, null, besideDescription(p(m)));
+    track(title, m, -1, null, rowHelp(p(m)));
     parts.add(title);
     if (canEditValues()) {
       parts.add(listAdd(m));
@@ -1375,7 +1438,7 @@ public final class MemberForm extends StudioPanel {
         button, new ShapeId(m.name(), -1, null), draw ? "inspector.addShape" : "inspector.addRow");
     if (draw) drawGates.add(() -> gate(button, drawing.addReason(m.name()), label));
     controls.putFocusIfAbsent(m.name(), button);
-    track(button, m, -1, null, besideDescription(p(m)));
+    track(button, m, -1, null, rowHelp(p(m)));
     return button;
   }
 
@@ -1399,7 +1462,7 @@ public final class MemberForm extends StudioPanel {
     button.setName("remove-" + m.name() + "-" + index);
     var shape = addresses.shapeOf(m, index);
     onRowAction(button, shape == null ? new ShapeId(m.name(), index, null) : shape, id);
-    track(button, m, index, shape, besideDescription(p(m)));
+    track(button, m, index, shape, rowHelp(p(m)));
     bind(button, "DELETE", id, () -> button.doClick(0));
     return button;
   }
@@ -1436,31 +1499,16 @@ public final class MemberForm extends StudioPanel {
       header.add(slot, BorderLayout.LINE_END);
     }
     header.setName("shape-actions-" + id.member() + "-" + id.row());
-    var row =
-        new StudioPanel() {
-          @Override
-          public Dimension getMaximumSize() {
-            return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
-          }
-
-          @Override
-          protected void paintBorder(Graphics g) {
-            super.paintBorder(g);
-            boolean focused = id.equals(focusedShape);
-            if (!focused && !shapes.hovered().filter(id::equals).isPresent()) return;
-            g.setColor(StudioTheme.color(focused ? "focus-ring" : "border-strong"));
-            int w = StudioTheme.px(focused ? "stroke-focus" : "stroke-hairline");
-            for (int i = 0; i < w; i++)
-              g.drawRect(i, i, getWidth() - 2 * i - 1, getHeight() - 2 * i - 1);
-          }
-        };
+    var row = new ShapeRowPanel(id);
     row.setFocusable(true);
     row.getAccessibleContext().setAccessibleName(name);
+    row.putClientProperty(InspectorGroup.FLUSH, Boolean.TRUE);
+    row.setOpaque(false);
     row.setLayout(new BoxLayout(row, BoxLayout.Y_AXIS));
     // The ring is drawn inside the row, so its last line (often a refusal) keeps clear of it. The
-    // row shows as a card when current or hovered, so its labels and range hints keep the
-    // compact row inset from its edges.
-    int inset = StudioTheme.px("space-6");
+    // row fills when current or hovered, so its labels and range hints keep the group's text
+    // inset from its edges.
+    int inset = InspectorGroup.textInset();
     row.setBorder(
         Ui.pad(0, inset, StudioTheme.px("stroke-focus") + StudioTheme.px("space-2"), inset));
     header.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -1482,11 +1530,44 @@ public final class MemberForm extends StudioPanel {
     inputs.trackEdits(editor, m);
     row.add(editor);
     row.add(refusals.row(id, true));
-    trackTree(row, m, id.row(), id, besideDescription(presentation));
+    trackTree(row, m, id.row(), id, rowHelp(presentation));
     addShapeRecordFields(row, m, id, record);
     controls.putShapeRow(id, row);
     controls.putAddress(id, row);
     return row;
+  }
+
+  /// A shape's row paints its state as a rounded fill and edge inside its Inspector group.
+  private final class ShapeRowPanel extends StudioPanel {
+    private final ShapeId id;
+
+    ShapeRowPanel(ShapeId id) {
+      this.id = id;
+    }
+
+    @Override
+    public Dimension getMaximumSize() {
+      return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+    }
+
+    @Override
+    protected void paintComponent(Graphics g) {
+      if (getClientProperty(ROW_FILL) instanceof String fill)
+        InspectorGroup.paintRounded(g, this, StudioTheme.color(fill), null, 0);
+    }
+
+    @Override
+    protected void paintBorder(Graphics g) {
+      super.paintBorder(g);
+      boolean focused = id.equals(focusedShape);
+      if (!focused && !shapes.hovered().filter(id::equals).isPresent()) return;
+      InspectorGroup.paintRounded(
+          g,
+          this,
+          null,
+          StudioTheme.color(focused ? "focus-ring" : "border-strong"),
+          StudioTheme.px(focused ? "stroke-focus" : "stroke-hairline"));
+    }
   }
 
   private void addShapeRecordFields(
@@ -1501,7 +1582,7 @@ public final class MemberForm extends StudioPanel {
           || (!canEditValues()
               && !record.containsKey(field.name())
               && FormValues.inherited(p(member).field(field.name()), null).isEmpty())) continue;
-      fieldRows(row::add, member, shape.row(), field, record.get(field.name()), inactive, false);
+      fieldRows(row::add, member, shape.row(), field, record.get(field.name()), inactive);
     }
   }
 
@@ -1772,13 +1853,16 @@ public final class MemberForm extends StudioPanel {
     var geometry = addresses.geometryAt(shapes.current().orElse(null));
     var selected = geometry == null ? null : geometry.id();
     var hover = shapes.hovered().orElse(null);
+    // With one shape, the shape is the element, which the selection already marks. A fill there
+    // only read as a slab behind the rows.
+    boolean several = shapes.shapes().size() > 1;
     controls.forEachShapeRow((id, row) -> {
       boolean current = id.equals(selected);
       boolean hovered = id.equals(hover);
-      StudioTheme.bg(row, current ? "surface-selected" : "surface-hover");
       var remove = controls.shapeRemove(id);
       if (remove != null) remove.setVisible(current || hovered || id.equals(focusedShape));
-      row.setOpaque(current || hovered);
+      row.putClientProperty(
+          ROW_FILL, hovered ? "surface-hover" : current && several ? "surface-selected" : null);
       row.repaint();
     });
   }

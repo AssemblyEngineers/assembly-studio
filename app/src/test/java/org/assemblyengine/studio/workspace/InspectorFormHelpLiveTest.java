@@ -114,11 +114,12 @@ final class InspectorFormHelpLiveTest {
           var inspector = view.elementInspector();
           var field = field(inspector, FIRST_X);
           var row = assertInstanceOf(JComponent.class, named(inspector, "shape-points--1-null"));
-          var note = assertSingleDescription(inspector, facts(inspector, "points"));
+          var description = assertNoRowDescription(inspector, facts(inspector, "points"));
           var viewport =
               assertInstanceOf(
                   JViewport.class, SwingUtilities.getAncestorOfClass(JViewport.class, field));
-          var tracked = List.of(viewport, viewport.getView(), row, field, note, help(inspector));
+          // The footer keeps room for the form's longest help, so showing one moves nothing.
+          var tracked = List.of(viewport, viewport.getView(), row, field, help(inspector));
           var before = new ArrayList<Rectangle>();
           var capture =
               ReviewScreenshotTest.capture(
@@ -126,27 +127,26 @@ final class InspectorFormHelpLiveTest {
                   size,
                   () -> {
                     assertEquals("inspector", view.dockHost().selectedTaskPane());
-                    revealHelp(field, note);
+                    field.scrollRectToVisible(new Rectangle(field.getSize()));
                     before.addAll(tracked.stream().map(Component::getBounds).toList());
                     interaction.run();
                   });
           assertEquals(before, tracked.stream().map(Component::getBounds).toList(), state);
-          assertPointHelp(inspector, field, note);
+          assertPointHelp(inspector, field, description);
           return capture;
         });
     String mode = size.equals(COMPACT) ? "compact" : "normal";
     ReviewScreenshotTest.writeCapture("inspector-form-help-" + mode + "-" + state, theme, image);
   }
 
-  private static void assertPointHelp(ElementInspector inspector, JTextField field, Prose note) {
+  private static void assertPointHelp(
+      ElementInspector inspector, JTextField field, String description) {
     assertFullyVisible(field);
-    assertReadable(note);
+    assertFooterDescription(inspector, description);
     assertTrue(field.isFocusable() && field.isEnabled());
     assertEquals(FIRST_X, field.getAccessibleContext().getAccessibleName());
-    assertTrue(field.getAccessibleContext().getAccessibleDescription().startsWith(note.getText()));
-    assertTrue(field.getToolTipText().replace("<br>", " ").contains(note.getText()));
-    assertTrue(help(inspector).getText().isBlank());
-    assertNull(help(inspector).getToolTipText());
+    assertTrue(field.getAccessibleContext().getAccessibleDescription().startsWith(description));
+    assertTrue(field.getToolTipText().replace("<br>", " ").contains(description));
     var y = assertInstanceOf(Prose.class, named(inspector, "source-y-points-0"));
     assertTrue(y.getToolTipText().contains("Y stays as written."));
     assertEquals(y.getToolTipText(), y.getAccessibleContext().getAccessibleDescription());
@@ -169,17 +169,16 @@ final class InspectorFormHelpLiveTest {
         COMPACT,
         () -> {
           view.dockHost().showPane("inspector");
-          var note =
-              assertSingleDescription(inspector, facts(inspector, "pads").fields().get("level"));
+          var description =
+              assertNoRowDescription(inspector, facts(inspector, "pads").fields().get("level"));
           level.scrollRectToVisible(new Rectangle(level.getSize()));
           hover(level);
           focus(level);
           assertEquals(new ShapeId("pads", 0, "level"), inspector.currentAddress());
-          revealHelp(level, note);
+          level.scrollRectToVisible(new Rectangle(level.getSize()));
           assertFullyVisible(level);
-          assertReadable(note);
-          assertTrue(
-              level.getAccessibleContext().getAccessibleDescription().contains(note.getText()));
+          assertFooterDescription(inspector, description);
+          assertTrue(level.getAccessibleContext().getAccessibleDescription().contains(description));
           assertTrue(level.getAccessibleContext().getAccessibleDescription().contains("blocks"));
         });
     var source = onEdt(() -> ExtensionUiFixture.currentEditor(view.editorPanel()));
@@ -210,15 +209,18 @@ final class InspectorFormHelpLiveTest {
         view,
         COMPACT,
         () -> {
-          var note = assertInstanceOf(Prose.class, named(site, "description-cut_slope"));
-          revealHelp(slope, note);
+          // Site settings has no help footer, so a description lives in the field's tooltip and
+          // accessible description rather than under its row.
+          assertNull(named(site, "description-cut_slope"));
+          slope.scrollRectToVisible(new Rectangle(slope.getSize()));
           hover(slope);
           focus(slope);
           assertFullyVisible(slope);
-          assertReadable(note);
           assertEquals("Cut slope", slope.getAccessibleContext().getAccessibleName());
-          assertTrue(
-              slope.getAccessibleContext().getAccessibleDescription().contains(note.getText()));
+          var described = slope.getAccessibleContext().getAccessibleDescription();
+          assertTrue(described != null && !described.isBlank(), "The slope keeps its description");
+          var tip = slope.getToolTipText();
+          assertTrue(tip != null && !tip.isBlank(), "The slope keeps its tooltip");
           assertFalse(help(inspector).isVisible());
           assertEquals("1/2", slope.getText());
         });
@@ -261,33 +263,33 @@ final class InspectorFormHelpLiveTest {
     return inspector.currentMembers().members().presentation().get(name);
   }
 
-  private static Prose assertSingleDescription(
+  /// A description is not printed under its row. The footer may still show it from an earlier
+  /// hover, so only the footer may carry it.
+  private static String assertNoRowDescription(
       ElementInspector inspector, WorkspaceClient.MemberFacts facts) {
     var description = facts.description().orElseThrow();
     var notes = new ArrayList<Prose>();
     collectNotes(inspector, description, notes);
-    assertEquals(1, notes.size());
-    assertFalse(help(inspector).getText().contains(description), help(inspector)::getText);
-    var note = notes.getFirst();
-    assertEquals(description, note.getAccessibleContext().getAccessibleName());
-    return note;
+    notes.remove(help(inspector));
+    assertEquals(List.of(), notes, description);
+    return description;
+  }
+
+  /// Hover or focus shows the row's description once, in the Inspector's footer, whole.
+  private static void assertFooterDescription(ElementInspector inspector, String description) {
+    var help = help(inspector);
+    var notes = new ArrayList<Prose>();
+    collectNotes(inspector, description, notes);
+    assertEquals(List.of(help), notes, help::getText);
+    assertEquals(help.getText().indexOf(description), help.getText().lastIndexOf(description));
+    assertReadable(help);
   }
 
   private static void collectNotes(Component component, String description, List<Prose> notes) {
     if (!component.isVisible()) return;
-    if (component instanceof Prose prose && prose.getText().equals(description)) notes.add(prose);
+    if (component instanceof Prose prose && prose.getText().contains(description)) notes.add(prose);
     if (component instanceof Container parent)
       for (var child : parent.getComponents()) collectNotes(child, description, notes);
-  }
-
-  private static void revealHelp(JComponent input, Prose note) {
-    var viewport =
-        assertInstanceOf(
-            JViewport.class, SwingUtilities.getAncestorOfClass(JViewport.class, input));
-    var page = assertInstanceOf(JComponent.class, viewport.getView());
-    var field = SwingUtilities.convertRectangle(input, new Rectangle(input.getSize()), page);
-    var paragraph = SwingUtilities.convertRectangle(note, new Rectangle(note.getSize()), page);
-    page.scrollRectToVisible(field.union(paragraph));
   }
 
   private static void layout(Component component) {

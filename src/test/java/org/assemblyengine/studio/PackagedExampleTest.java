@@ -20,6 +20,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -502,12 +503,23 @@ class PackagedExampleTest {
           });
       await(() ->
           onEdt(() -> {
+            // A failed or pending block list read keeps its own line under the Block field.
             var notice =
                 (JTextComponent)
                     find(workspace, component -> "blockListMessage".equals(component.getName()));
-            require(notice != null, "The Inspector must show the block list status");
-            require(!notice.getText().contains("couldn’t read"), notice.getText());
-            return opened.isDone() && notice.getText().contains("read-only");
+            if (notice != null)
+              require(!notice.getText().contains("couldn’t read"), notice.getText());
+            // Once the list is read, the pane states once above the settings that the form is
+            // read-only, and the block field carries the same reason for its tooltip and for a
+            // screen reader rather than repeating it under the field.
+            var field = blockField(workspace);
+            var reason = field.getAccessibleContext().getAccessibleDescription();
+            return opened.isDone()
+                && notice == null
+                && reason != null
+                && reason.contains("read-only")
+                && field.getToolTipText().contains("read-only")
+                && readOnlyNoteShows(workspace);
           }));
       onEdt(() -> {
         var picker = opened.join();
@@ -527,6 +539,24 @@ class PackagedExampleTest {
             sourceEditor(workspace, source) != null, "Browsing must leave the editor text intact");
         return null;
       });
+    }
+
+    /// The read-only reason the Inspector shows in place, as text, rather than only in a tooltip.
+    private static boolean readOnlyNoteShows(WorkspaceView workspace) {
+      return find(
+              workspace,
+              component ->
+                  component instanceof JTextComponent text
+                      && !(component instanceof JTextField)
+                      && visibleWithin(component, workspace)
+                      && text.getText().toLowerCase(Locale.ROOT).contains("read-only"))
+          != null;
+    }
+
+    private static boolean visibleWithin(Component component, Component root) {
+      for (var at = component; at != null && at != root; at = at.getParent())
+        if (!at.isVisible()) return false;
+      return true;
     }
 
     private static JTextField blockField(WorkspaceView workspace) {

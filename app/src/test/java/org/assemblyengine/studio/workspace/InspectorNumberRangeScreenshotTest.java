@@ -15,8 +15,10 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Rectangle;
+import java.awt.event.MouseEvent;
 import java.nio.file.Path;
 import java.util.List;
+import javax.swing.JComponent;
 import javax.swing.JFormattedTextField;
 import javax.swing.JLabel;
 import javax.swing.JScrollPane;
@@ -96,7 +98,8 @@ final class InspectorNumberRangeScreenshotTest {
     }
     var helpText = facts.description().orElseThrow();
     assertTrue(helpText.contains("Only X and Z are used."));
-    assertHelpFits(inspector, helpText);
+    var firstX = WorkspaceTestSupport.component(pointRow(inspector, 0), CoordinateField.class);
+    assertHelpFits(inspector, firstX.axis(0).input(), helpText);
   }
 
   private static void assertPointRow(ElementInspector inspector, int index, Point written) {
@@ -106,8 +109,7 @@ final class InspectorNumberRangeScreenshotTest {
     assertFalse(sourceY.isFocusable());
     assertTrue(sourceY.getToolTipText().contains("Y stays as written."));
     assertFitsInDock(sourceY);
-    var row =
-        assertInstanceOf(FormRow.class, SwingUtilities.getAncestorOfClass(FormRow.class, sourceY));
+    var row = pointRow(inspector, index);
     var point = WorkspaceTestSupport.component(row, CoordinateField.class);
     assertNull(point.axis(1).getParent());
     for (int axis : List.of(0, 2)) {
@@ -120,6 +122,12 @@ final class InspectorNumberRangeScreenshotTest {
       assertTrue(input.getWidth() >= input.getPreferredSize().width, input.getName());
       assertFitsInDock(input);
     }
+  }
+
+  private static FormRow pointRow(ElementInspector inspector, int index) {
+    var sourceY = named(inspector, "source-y-points-" + index);
+    return assertInstanceOf(
+        FormRow.class, SwingUtilities.getAncestorOfClass(FormRow.class, sourceY));
   }
 
   private static void assertFitsInDock(Component component) {
@@ -152,7 +160,7 @@ final class InspectorNumberRangeScreenshotTest {
     assertFitsInDock(hint);
     assertRefusalMatchesHint(input);
     var height = inspector.currentMembers().members().presentation().get("height");
-    assertHelpFits(inspector, height.description().orElseThrow());
+    assertHelpFits(inspector, input, height.description().orElseThrow());
   }
 
   /// The hint names only the real bound, so the refusal must not name the storage limit instead.
@@ -173,10 +181,22 @@ final class InspectorNumberRangeScreenshotTest {
     assertNull(number.invalidMessage());
   }
 
-  private static void assertHelpFits(ElementInspector inspector, String text) {
-    var help = assertInstanceOf(Prose.class, findText(inspector, text));
+  /// A description is not printed under its row. Hovering the row shows it in the Inspector's
+  /// footer, which wraps it within the dock's minimum width.
+  private static void assertHelpFits(ElementInspector inspector, JComponent control, String text) {
+    assertNull(findText(inspector, text), text);
+    control.dispatchEvent(new MouseEvent(control, MouseEvent.MOUSE_ENTERED, 0, 0, 1, 1, 0, false));
+    var help = assertInstanceOf(Prose.class, named(inspector, "inspectorSettingHelp"));
+    assertTrue(help.isVisible());
+    assertTrue(help.getText().startsWith(text), help::getText);
+    assertTrue(control.getAccessibleContext().getAccessibleDescription().contains(text), text);
+    inspector.validate();
     assertTrue(help.getHeight() >= help.getPreferredSize().height, text);
-    assertFitsInDock(help);
+    assertTrue(
+        new Rectangle(inspector.getSize())
+            .contains(
+                SwingUtilities.convertRectangle(help.getParent(), help.getBounds(), inspector)),
+        () -> text + " fits in the Inspector");
   }
 
   private static Component findText(Component component, String text) {

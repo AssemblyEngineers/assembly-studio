@@ -272,7 +272,8 @@ class RealInspectorRefreshTest {
     var unit =
         assertInstanceOf(JLabel.class, depth.getClientProperty("JTextField.trailingComponent"));
     assertEquals("blocks", unit.getText());
-    var note = assertInstanceOf(Prose.class, named(form, "description-supports-0-depth"));
+    assertNull(
+        named(form, "description-supports-0-depth"), "The description waits for hover or focus");
     var footer = assertInstanceOf(Prose.class, named(inspector, "inspectorSettingHelp"));
     return ReviewScreenshotTest.capture(
         inspector,
@@ -287,12 +288,12 @@ class RealInspectorRefreshTest {
                       false,
                       null,
                       FocusEvent.Cause.TRAVERSAL_FORWARD));
-          revealDepth(depth, note);
+          revealDepth(depth);
           assertEquals(new ShapeId("supports", 0, "depth"), inspector.currentAddress());
-          assertEquals(DEPTH_DESCRIPTION, note.getText());
-          assertEquals(DEPTH_DESCRIPTION, note.getAccessibleContext().getAccessibleName());
-          assertEquals(DEPTH_DEFAULT, footer.getText());
-          assertEquals(DEPTH_DEFAULT, footer.getToolTipText());
+          // The footer shows the description with the default while the field has focus.
+          String footerHelp = DEPTH_DESCRIPTION + " " + DEPTH_DEFAULT;
+          assertEquals(footerHelp, footer.getText());
+          assertEquals(footerHelp, footer.getToolTipText());
           assertEquals("Footing depth", depth.getAccessibleContext().getAccessibleName());
           String guidance = DEPTH_DESCRIPTION + "  " + DEPTH_DEFAULT;
           assertEquals(
@@ -305,8 +306,7 @@ class RealInspectorRefreshTest {
           assertEquals(
               guidance + " Unit: blocks. Allowed range: 0 to 12.",
               depth.getAccessibleContext().getAccessibleDescription());
-          assertReadable(note, size.width == 260);
-          assertReadable(footer, false);
+          assertReadable(footer, size.width == 260);
           assertNull(SwingUtilities.getAncestorOfClass(JViewport.class, footer));
           var footerBounds =
               SwingUtilities.convertRectangle(footer.getParent(), footer.getBounds(), inspector);
@@ -324,18 +324,15 @@ class RealInspectorRefreshTest {
     assertEquals(List.of("At ground level", "In a tunnel", "On a bridge"), choiceLabels(choice));
   }
 
-  private static void revealDepth(JTextField depth, Prose note) {
+  private static void revealDepth(JTextField depth) {
     var viewport =
         assertInstanceOf(
             JViewport.class, SwingUtilities.getAncestorOfClass(JViewport.class, depth));
     var page = assertInstanceOf(JComponent.class, viewport.getView());
     var field = SwingUtilities.convertRectangle(depth, new Rectangle(depth.getSize()), page);
-    var description = SwingUtilities.convertRectangle(note, new Rectangle(note.getSize()), page);
     assertTrue(depth.isVisible() && field.width > 0 && field.height > 0);
-    assertTrue(field.y + field.height <= description.y, "The description follows its field.");
-    page.scrollRectToVisible(field.union(description));
-    assertTrue(
-        viewport.getViewRect().contains(field.union(description)), "Both fit in the viewport.");
+    page.scrollRectToVisible(field);
+    assertTrue(viewport.getViewRect().contains(field), "The field fits in the viewport.");
   }
 
   private static void assertReadable(Prose prose, boolean wraps) {

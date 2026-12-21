@@ -81,7 +81,7 @@ class MemberFormTest {
   }
 
   @Test
-  void elementFormsShowDescriptionsForMembersAndRecordFields() throws Exception {
+  void elementFormsOfferDescriptionsForMembersAndRecordFieldsOnHoverAndFocus() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var fixture = new EarthworkFixture(false);
@@ -95,13 +95,25 @@ class MemberFormTest {
               fixture,
               null,
               null);
-      assertNotNull(prose(form, "Rise for each block of run when cutting."));
-      assertNotNull(prose(form, "Flat ground at a fixed level."));
-      var levelDescription = prose(form, "Elevation of the finished pad.");
-      assertNotNull(levelDescription);
-      var pad = named(form, "shape-pads-0-box", JComponent.class);
-      assertNotNull(pad);
-      assertFalse(SwingUtilities.isDescendingFrom(levelDescription, pad));
+      // Descriptions are not printed under their rows. The footer shows them on hover or focus,
+      // and the controls carry them as tooltips and accessible descriptions.
+      for (var description :
+          List.of(
+              "Rise for each block of run when cutting.",
+              "Flat ground at a fixed level.",
+              "Elevation of the finished pad.")) {
+        assertNull(prose(form, description), description);
+        assertTrue(
+            form.helpTexts().stream().anyMatch(help -> help.contains(description)), description);
+      }
+      var level = named(form, "field-pads-0-level", JComponent.class);
+      assertNotNull(level);
+      assertTrue(
+          level
+              .getAccessibleContext()
+              .getAccessibleDescription()
+              .contains("Elevation of the finished pad."));
+      assertTrue(level.getToolTipText().contains("Elevation of the finished pad."));
       form.dispose();
     });
   }
@@ -580,14 +592,15 @@ class MemberFormTest {
       assertNotNull(named(form, "Pad 2 Min X", JTextField.class));
       var second = new ElementShapes.ShapeId("pads", 1, "box");
       var row = named(form, "shape-pads-1-box", JPanel.class);
-      assertFalse(row.isOpaque());
+      assertNull(row.getClientProperty("inspector.rowFill"));
       var enter = new MouseEvent(row, MouseEvent.MOUSE_ENTERED, 0, 0, 0, 0, 0, false);
       for (var l : row.getMouseListeners()) l.mouseEntered(enter);
       assertEquals(Optional.of(second), shapes.hovered());
       shapes.hover(null, new Object());
       shapes.select(second, new Object());
       assertFalse(selectionStrips.getLast());
-      assertTrue(row.isOpaque());
+      // With two pads, the current one fills so it stands apart from the other.
+      assertEquals("surface-selected", row.getClientProperty("inspector.rowFill"));
       for (var corner : List.of("Min", "Max"))
         for (var axis : List.of("X", "Y", "Z"))
           assertNotNull(named(form, "Pad 2 " + corner + " " + axis, JTextField.class));

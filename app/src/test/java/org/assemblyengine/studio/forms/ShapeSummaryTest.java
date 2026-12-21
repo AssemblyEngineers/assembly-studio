@@ -23,7 +23,7 @@ class ShapeSummaryTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
       var box = new MemberValue.BoxValue(new Span(new Point(4, -64, 4), new Point(10, -56, 10)));
-      var summary = new ShapeSummary(0, 0, 0);
+      var summary = new ShapeSummary(0, 0, 0, 1);
       var width = new AtomicInteger();
       var row = summary.line("Area 1", 1, ShapeNumbers.parts(box), null, width::get);
       var title = (JComponent) row.getComponent(0);

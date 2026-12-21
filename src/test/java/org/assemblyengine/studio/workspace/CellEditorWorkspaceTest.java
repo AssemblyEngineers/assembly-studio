@@ -118,7 +118,13 @@ class CellEditorWorkspaceTest {
         assertFalse(surface.view().hasPlanInputs());
         assertNull(surface.view().commandLine(CHOOSE));
         assertFalse(surface.block().isEditable());
-        assertTrue(surface.notice().contains("read-only"));
+        // The pane says once that the demo is read-only, so the block field carries its own
+        // reason in its tooltip and accessible description rather than a second line.
+        assertEquals("", surface.notice());
+        var reason = "This demo block setting is read-only.";
+        assertTrue(surface.block().getToolTipText().contains(reason));
+        assertTrue(
+            surface.block().getAccessibleContext().getAccessibleDescription().contains(reason));
         assertEquals("Browse blocks…", surface.choose().getText());
         checkRecordedCells(surface, source);
         paint(surface.view().elementInspector(), "demo-block-inspector-" + theme.id());

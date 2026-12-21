@@ -76,10 +76,15 @@ final class GroupColumns extends StudioPanel {
     return tallest;
   }
 
+  /// Each container between the column and a row takes its padding out of the row's width, so a row
+  /// inside an Inspector group wraps its note at the width it is given.
   private static void setFieldWidthHints(Component component, int width) {
     if (component instanceof FormRow row) row.setFieldWidthHint(width);
-    if (component instanceof Container container)
-      for (var child : container.getComponents()) setFieldWidthHints(child, width);
+    if (component instanceof Container container) {
+      var padding = container.getInsets();
+      int inner = Math.max(1, width - padding.left - padding.right);
+      for (var child : container.getComponents()) setFieldWidthHints(child, inner);
+    }
   }
 
   @Override

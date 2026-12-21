@@ -17,7 +17,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
 /// The outline sample shares the preview's stroke. Numbers and origins get consistent starts.
-record ShapeSummary(int nameWidth, int sizeWidth, int startWidth) {
+record ShapeSummary(int nameWidth, int sizeWidth, int startWidth, int members) {
   static ShapeSummary measure(Component host, List<Shape> shapes) {
     var title = host.getFontMetrics(StudioTheme.font("ui-title"));
     var numeric = host.getFontMetrics(StudioTheme.font("numeric"));
@@ -29,10 +29,10 @@ record ShapeSummary(int nameWidth, int sizeWidth, int startWidth) {
       start = Math.max(start, numeric.stringWidth(compact(summary.start())));
     }
     return new ShapeSummary(
-        name + StudioTheme.px("icon-md") + StudioTheme.px("space-8"), size, start);
+        name + StudioTheme.px("icon-md") + StudioTheme.px("space-8"), size, start, shapes.size());
   }
 
-  private static JComponent title(Prose label, int role) {
+  private static JComponent title(Prose label, int role, String ink) {
     var stroke = ShapeStroke.forRole(role, true);
     int swatch = StudioTheme.px("icon-md");
     var sample =
@@ -46,7 +46,7 @@ record ShapeSummary(int nameWidth, int sizeWidth, int startWidth) {
           protected void paintComponent(Graphics source) {
             var g = (Graphics2D) source.create();
             try {
-              g.setColor(StudioTheme.color("cad-role-" + role));
+              g.setColor(StudioTheme.color(ink));
               g.setStroke(stroke);
               g.drawLine(0, getHeight() / 2, getWidth() - 1, getHeight() / 2);
             } finally {
@@ -90,7 +90,8 @@ record ShapeSummary(int nameWidth, int sizeWidth, int startWidth) {
             ? List.of(size(parts), start(parts))
             : List.of(size(parts), start(parts), level);
     facts.getFirst().setName("shape-summary-details");
-    return new SummaryLine(label, role, facts, width, nameWidth);
+    return new SummaryLine(
+        title(label, role, ShapeStroke.ink(role, members)), label, facts, width, nameWidth);
   }
 
   private static final class SummaryLine extends StudioPanel {
@@ -104,10 +105,14 @@ record ShapeSummary(int nameWidth, int sizeWidth, int startWidth) {
     private final int nameWidth;
 
     SummaryLine(
-        Prose label, int role, List<JComponent> facts, IntSupplier widthHint, int nameWidth) {
+        JComponent title,
+        Prose label,
+        List<JComponent> facts,
+        IntSupplier widthHint,
+        int nameWidth) {
       super(null);
       this.label = label;
-      this.title = title(label, role);
+      this.title = title;
       this.facts = facts;
       this.widthHint = widthHint;
       this.nameWidth = nameWidth;

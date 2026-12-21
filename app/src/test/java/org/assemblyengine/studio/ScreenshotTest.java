@@ -38,11 +38,13 @@ import javax.swing.JLabel;
 import javax.swing.JLayeredPane;
 import javax.swing.JList;
 import javax.swing.JScrollPane;
+import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.JViewport;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.plaf.basic.BasicSplitPaneDivider;
 import javax.swing.text.BadLocationException;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.HelpDialogs;
@@ -227,17 +229,22 @@ class ScreenshotTest {
     var pointX = assertInstanceOf(JTextField.class, named(row, "Points Point 3 X"));
     var pointZ = assertInstanceOf(JTextField.class, named(row, "Points Point 3 Z"));
     assertNull(named(row, "Points Point 3 Y"), "A landform keeps Y as written");
-    var note = assertInstanceOf(Prose.class, named(panel, "description-points"));
+    assertNull(named(panel, "description-points"), "The description waits for hover or focus");
     var footer = assertInstanceOf(Prose.class, named(panel, "inspectorSettingHelp"));
     var viewport =
         assertInstanceOf(JViewport.class, SwingUtilities.getAncestorOfClass(JViewport.class, row));
     var summary = assertInstanceOf(JComponent.class, named(row, "shape-facts-points--1"));
     for (int pass = 0; pass < 6; pass++) layout(panel);
-    var tracked = List.of(viewport, row, summary, pointX, pointZ, note, footer);
+    var tracked = List.of(viewport, row, summary, pointX, pointZ, footer);
     var bounds = tracked.stream().map(Component::getBounds).toList();
 
     var visible = SwingUtilities.convertRectangle(pointZ, new Rectangle(pointZ.getSize()), pointX);
-    pointX.scrollRectToVisible(new Rectangle(pointX.getSize()).union(visible));
+    // A text field's own scrollRectToVisible only scrolls its text, so the request starts at
+    // the field's parent, which passes it on to the Inspector's viewport.
+    var holder = (JComponent) pointX.getParent();
+    holder.scrollRectToVisible(
+        SwingUtilities.convertRectangle(
+            pointX, new Rectangle(pointX.getSize()).union(visible), holder));
     assertEquals(new Rectangle(pointX.getSize()), pointX.getVisibleRect());
     assertEquals(new Rectangle(pointZ.getSize()), pointZ.getVisibleRect());
     assertTrue(pointX.getWidth() >= pointX.getMinimumSize().width);
@@ -257,38 +264,20 @@ class ScreenshotTest {
     assertEquals(help, row.getAccessibleContext().getAccessibleDescription());
     assertTrue(pointX.getAccessibleContext().getAccessibleDescription().startsWith(help));
     assertTrue(pointX.getToolTipText().replace("<br>", " ").contains(help));
-    assertTrue(footer.getText().isBlank(), "The inline description is shown only once");
-    assertNull(footer.getToolTipText());
-    var page = assertInstanceOf(JComponent.class, viewport.getView());
-    var paragraph = SwingUtilities.convertRectangle(note, new Rectangle(note.getSize()), page);
-    page.scrollRectToVisible(paragraph);
-    assertTrue(
-        viewport.getViewRect().contains(paragraph),
-        () ->
-            paragraph
-                + " fits in the scrollable Inspector at "
-                + viewport.getViewRect()
-                + " (page "
-                + page.getSize()
-                + ", preferred "
-                + page.getPreferredSize()
-                + ")");
-    assertPointDescriptionFits(note);
+    assertTrue(footer.getText().startsWith(help), footer.getText());
+    assertPointDescriptionFits(footer);
     assertEquals(new Rectangle(pointX.getSize()), pointX.getVisibleRect());
     assertEquals(new Rectangle(pointZ.getSize()), pointZ.getVisibleRect());
   }
 
-  private static void assertPointDescriptionFits(Prose note) {
-    assertEquals(EarthworkFixture.POINTS_HELP, note.getText());
-    assertEquals(note.getText(), note.getAccessibleContext().getAccessibleName());
-    assertTrue(note.getWidth() > 0 && note.getHeight() > 0);
-    assertEquals(
-        new Rectangle(note.getSize()), note.getVisibleRect(), "The note can scroll into view");
+  /// The footer shows the whole description, with room reserved for it before any hover.
+  private static void assertPointDescriptionFits(Prose footer) {
+    assertTrue(footer.getWidth() > 0 && footer.getHeight() > 0);
     try {
-      var end = note.modelToView2D(note.getText().length());
+      var end = footer.modelToView2D(footer.getText().length());
       assertTrue(
-          end.getMaxX() <= note.getWidth() && end.getMaxY() <= note.getHeight(),
-          "The final word fits inside the note");
+          end.getMaxX() <= footer.getWidth() && end.getMaxY() <= footer.getHeight(),
+          "The final word fits inside the footer");
     } catch (BadLocationException impossible) {
       throw new AssertionError(impossible);
     }
@@ -1382,6 +1371,10 @@ class ScreenshotTest {
       for (int next = index + 1; next < children.length; next++) {
         var sibling = children[next];
         if (!sibling.isVisible()) continue;
+        // A divider is a hairline whose grip reaches over the panes beside it on purpose.
+        if (parent instanceof JSplitPane
+            && (child instanceof BasicSplitPaneDivider || sibling instanceof BasicSplitPaneDivider))
+          continue;
         if (parent instanceof JLayeredPane layers
             && layers.getLayer(child) != layers.getLayer(sibling)) continue;
         assertFalse(

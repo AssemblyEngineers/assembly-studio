@@ -344,20 +344,13 @@ class EditorAndInspectorLiveTest {
     assertTrue(text(row).contains("Bowl floor not set"), text(row));
     var shape = assertInstanceOf(DescribedMenu.class, named(inspector, "field-shape"));
     var target = shape.combo();
-    var note = assertInstanceOf(Prose.class, named(inspector, "description-shape"));
+    assertNull(named(inspector, "description-shape"), "The description waits for hover or focus");
     var footer = assertInstanceOf(Prose.class, named(inspector, "inspectorSettingHelp"));
     String description =
         "Choose whether to raise or lower the ground along a line or inside an outline.";
-    assertEquals(description, note.getText());
-    assertEquals(description, note.getAccessibleContext().getAccessibleName());
-    var inspectorText = text(inspector);
-    assertTrue(inspectorText.contains(description));
-    assertEquals(inspectorText.indexOf(description), inspectorText.lastIndexOf(description));
+    target.scrollRectToVisible(new Rectangle(target.getSize()));
     target.dispatchEvent(new MouseEvent(target, MouseEvent.MOUSE_ENTERED, 1, 0, 2, 2, 0, false));
-    assertEquals("", footer.getText());
-    assertNull(footer.getToolTipText());
-    var visibleHelp = SwingUtilities.convertRectangle(note, new Rectangle(note.getSize()), target);
-    target.scrollRectToVisible(new Rectangle(target.getSize()).union(visibleHelp));
+    assertEquals(description, footer.getText());
     row.dispatchEvent(new MouseEvent(row, MouseEvent.MOUSE_ENTERED, 1, 0, 2, 2, 0, false));
     assertEquals(new ShapeId("points", -1, null), view.shapesForTest().hovered().orElseThrow());
     assertTrue(target.isFocusable() && target.isEnabled());
@@ -367,28 +360,24 @@ class EditorAndInspectorLiveTest {
             new FocusEvent(
                 target, FocusEvent.FOCUS_GAINED, false, null, FocusEvent.Cause.TRAVERSAL_FORWARD));
     assertTrue(view.shapesForTest().hovered().isEmpty(), "Keyboard focus has reached the menu.");
-    assertEquals("", footer.getText());
+    assertEquals(description, footer.getText());
     assertEquals("Landform shape", target.getAccessibleContext().getAccessibleName());
     assertEquals(description, target.getToolTipText());
     assertEquals(
         description
             + " Lower ground inside an outline, with the deepest cut farthest from its edge.",
         target.getAccessibleContext().getAccessibleDescription());
-    assertBowlHelpFits(target, note);
-    var center = SwingUtilities.convertPoint(note, note.getWidth() / 2, note.getHeight() / 2, view);
-    assertEquals(note, SwingUtilities.getDeepestComponentAt(view, center.x, center.y));
+    assertBowlHelpFits(target, footer);
   }
 
-  private static void assertBowlHelpFits(JComponent target, Prose note) {
+  /// The footer below the scroll area shows the whole description, wrapped to the dock.
+  private static void assertBowlHelpFits(JComponent target, Prose footer) {
     assertEquals(new Rectangle(target.getSize()), target.getVisibleRect(), "The menu fits.");
-    assertTrue(note.isVisible());
-    assertTrue(note.getWidth() > 0 && note.getWidth() <= note.getParent().getWidth());
-    var metrics = note.getFontMetrics(note.getFont());
-    assertTrue(metrics.stringWidth(note.getText()) > note.getWidth(), "The dock needs wrapping.");
-    assertTrue(note.getHeight() >= 2 * metrics.getHeight(), "The note wraps: " + note.getBounds());
-    assertTrue(note.getHeight() >= note.getPreferredSize().height, "All lines fit.");
-    assertEquals(
-        new Rectangle(note.getSize()), note.getVisibleRect(), "The whole note is visible.");
+    assertTrue(footer.isVisible());
+    assertTrue(footer.getWidth() > 0 && footer.getWidth() <= footer.getParent().getWidth());
+    var metrics = footer.getFontMetrics(footer.getFont());
+    assertTrue(footer.getHeight() >= footer.getPreferredSize().height, "All lines fit.");
+    assertTrue(footer.getHeight() >= metrics.getHeight(), "The footer shows a line.");
   }
 
   private static Rectangle rect(JTextComponent source, int offset) {

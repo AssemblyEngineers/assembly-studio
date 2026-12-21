@@ -4,20 +4,18 @@ import java.awt.Component;
 import java.awt.Container;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import org.assemblyengine.studio.serve.MemberValue;
-import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.kit.DescribedMenu;
 import org.assemblyengine.studio.ui.kit.NumberField;
 
-/// Presents persistent notes and the supplementary help shared by hover and keyboard focus.
+/// Presents persistent notes and the help that hover and keyboard focus share.
 final class FormGuidance {
   private final Set<String> hints = new LinkedHashSet<>();
   private final JLabel strip = Ui.small(" ", "text-secondary");
@@ -59,22 +57,6 @@ final class FormGuidance {
     return note;
   }
 
-  static Optional<Prose> description(MemberPresentation presentation, String field) {
-    return presentation
-        .description()
-        .filter(text -> !text.isBlank())
-        .map(text -> {
-          var description = note(text);
-          description.setName("description-" + field);
-          return description;
-        });
-  }
-
-  static void addFieldDescription(
-      Consumer<JComponent> add, MemberPresentation presentation, ShapeId field) {
-    description(presentation, MemberInputs.suffix(field)).ifPresent(add);
-  }
-
   /// The same declaration help is available when exploring the form or focusing its editor.
   static void describeControl(JComponent control, MemberPresentation presentation) {
     String help = presentation.help();
@@ -99,9 +81,17 @@ final class FormGuidance {
     }
   }
 
-  /// A row with a persistent description only adds its declared default to the footer.
-  static String besideDescription(MemberPresentation presentation) {
-    return presentation.defaultValue().map(value -> defaultHint(presentation, value)).orElse("");
+  /// What hovering or focusing a row shows in the footer: its description, then its default.
+  ///
+  /// A description is not printed under its row. The label names the setting, and a sentence under
+  /// every row made the pane read as documentation, so the description waits for the pointer or
+  /// focus, and stays in the control's tooltip and accessible description.
+  static String rowHelp(MemberPresentation presentation) {
+    var description = presentation.description().filter(text -> !text.isBlank()).orElse("");
+    var defaultHint =
+        presentation.defaultValue().map(value -> defaultHint(presentation, value)).orElse("");
+    if (description.isEmpty() || defaultHint.isEmpty()) return description + defaultHint;
+    return description + " " + defaultHint;
   }
 
   private static String defaultHint(MemberPresentation presentation, MemberValue value) {

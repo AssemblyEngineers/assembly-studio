@@ -31,6 +31,7 @@ final class MemberFormGuidanceTest {
   private static final String RESOURCE_DESCRIPTION = "Choose a resource for this marker.";
   private static final String BOUNDARY_DESCRIPTION = "Mark the boundary around this marker.";
   private static final String COUNT_DEFAULT = "Default 2.";
+  private static final String MARKERS_DESCRIPTION = "Place markers around the site.";
 
   @Test
   void contextualHelpKeepsDefaultsAndHelpForAnUnsetRecordField() throws Exception {
@@ -40,19 +41,23 @@ final class MemberFormGuidanceTest {
       try {
         var hint = new AtomicReference<String>();
         form.onHelp(hint::set);
-        assertEquals(List.of(COUNT_DEFAULT, BOUNDARY_DESCRIPTION), form.helpTexts());
+        String countHelp = COUNT_DESCRIPTION + " " + COUNT_DEFAULT;
+        assertEquals(
+            List.of(countHelp, MARKERS_DESCRIPTION, RESOURCE_DESCRIPTION, BOUNDARY_DESCRIPTION),
+            form.helpTexts());
 
+        // A description waits for hover or focus in the footer rather than sitting under its row.
         var count = input(form, "field-count");
         hover(count);
-        assertEquals(COUNT_DEFAULT, hint.get());
+        assertEquals(countHelp, hint.get());
         focus(count);
-        assertEquals(COUNT_DEFAULT, hint.get());
-        assertNote(form, COUNT_DESCRIPTION);
+        assertEquals(countHelp, hint.get());
+        assertNoNote(form, COUNT_DESCRIPTION);
 
         var resource = input(form, "field-markers-0-resource");
         focus(resource);
-        assertEquals("", hint.get());
-        assertNote(form, RESOURCE_DESCRIPTION);
+        assertEquals(RESOURCE_DESCRIPTION, hint.get());
+        assertNoNote(form, RESOURCE_DESCRIPTION);
         assertEquals("Resource", resource.getAccessibleContext().getAccessibleName());
         assertEquals(
             RESOURCE_DESCRIPTION, resource.getAccessibleContext().getAccessibleDescription());
@@ -106,7 +111,7 @@ final class MemberFormGuidanceTest {
             "markers",
                 presentation(
                     "Markers",
-                    "Place markers around the site.",
+                    MARKERS_DESCRIPTION,
                     null,
                     Map.of(
                         "resource", presentation("Resource", RESOURCE_DESCRIPTION, null, Map.of()),
@@ -144,15 +149,13 @@ final class MemberFormGuidanceTest {
         Optional.empty());
   }
 
-  private static void assertNote(MemberForm form, String description) {
-    var notes =
+  private static void assertNoNote(MemberForm form, String description) {
+    assertTrue(
         descendants(form)
             .filter(Prose.class::isInstance)
             .map(Prose.class::cast)
-            .filter(note -> note.getText().equals(description))
-            .toList();
-    assertEquals(1, notes.size());
-    assertEquals(description, notes.getFirst().getAccessibleContext().getAccessibleName());
+            .noneMatch(note -> note.getText().equals(description)),
+        description + " is not printed under its row");
   }
 
   private static JTextField input(MemberForm form, String name) {

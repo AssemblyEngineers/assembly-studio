@@ -35,6 +35,7 @@ import javax.swing.event.ListDataListener;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.artifacts.BlockCatalog;
+import org.assemblyengine.studio.forms.InspectorGroup;
 import org.assemblyengine.studio.forms.MemberForm;
 import org.assemblyengine.studio.forms.ValueControl;
 import org.assemblyengine.studio.lifecycle.BackgroundRead;
@@ -44,6 +45,7 @@ import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.ui.QuickPicker.Choice;
+import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.BlockSwatches;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
@@ -166,21 +168,21 @@ final class CellEditor implements MemberForm.CellControls {
   @Override
   public JComponent block(JTextField field, Supplier<String> written) {
     invalidateBrowse();
-    var group = StudioKit.surface(new BorderLayout(0, px("space-6")), "surface-panel");
-    int pad = px("space-8");
-    group.setBorder(Ui.pad(pad, 0, pad, 0));
     var title = Ui.title("Block");
     title.setLabelFor(field);
     var browse = StudioKit.command(owner, CHOOSE, browseLabel, "block-pack");
-    var feedback = StudioKit.surface(new BorderLayout(), "surface-panel");
+    var feedback = new StudioPanel(new BorderLayout());
+    feedback.setOpaque(false);
     feedback.setVisible(false);
     var draftNote = StudioKit.copy("Unsaved block. Press Enter to apply or Escape to discard.");
     draftNote.setName("blockDraft");
     draftNote.setVisible(false);
     var block = new BlockField(field, browse, feedback, written, draftNote);
     current = block;
-    group.add(Ui.row(0, title, Box.createHorizontalGlue(), browse), BorderLayout.NORTH);
-    group.add(Ui.stack(px("space-6"), field, feedback, draftNote));
+    var group =
+        new InspectorGroup(
+            Ui.row(0, title, Box.createHorizontalGlue(), browse),
+            Ui.stack(px("space-6"), field, feedback, draftNote));
     ValueControl.requireExplicitCommit(field);
     bindDraft(block);
     showNotice(block, Notice.READY);
@@ -273,25 +275,19 @@ final class CellEditor implements MemberForm.CellControls {
         adopted
             ? "Remove the adoption setting from this element."
             : "Set adoption to in place for this element.");
-    return section(
-        Ui.stack(
-            px("space-4"),
-            Ui.title("Existing blocks"),
-            adoptionNote(adopted, true),
-            Ui.row(0, toggle)));
+    return section(Ui.stack(px("space-4"), adoptionNote(adopted, true), Ui.row(0, toggle)));
   }
 
   @Override
   public JComponent adoptionStatus(boolean adopted) {
-    return section(
-        Ui.stack(px("space-4"), Ui.title("Existing blocks"), adoptionNote(adopted, false)));
+    return section(adoptionNote(adopted, false));
   }
 
-  /// Existing blocks is a section of its own, as Block is, so it takes the same space above it.
-  private static JComponent section(JComponent stack) {
-    int pad = px("space-8");
-    stack.setBorder(Ui.pad(pad, 0, pad, 0));
-    return stack;
+  /// Existing blocks is a group of its own, as Block is, so it takes the same space above it.
+  private static JComponent section(JComponent body) {
+    var holder = Ui.column(0, new InspectorGroup(Ui.title("Existing blocks"), body));
+    holder.setBorder(Ui.pad(px("space-8"), 0, 0, 0));
+    return holder;
   }
 
   private static Prose adoptionNote(boolean adopted, boolean canAdopt) {
@@ -475,6 +471,7 @@ final class CellEditor implements MemberForm.CellControls {
 
   private String noticeText(BlockField field, boolean canEdit) {
     if (notice == Notice.READY) {
+      if (!canEdit && paneExplains(field)) return null;
       if (!canEdit) return readOnlyMessage(field);
       return owner.demo() ? "Only recorded block changes are available in this demo." : null;
     }
@@ -482,6 +479,28 @@ final class CellEditor implements MemberForm.CellControls {
     var problem = owner.demo() ? "Studio couldn’t read the demo block list." : notice.message;
     var hint = canEdit ? "You can also type a block ID." : readOnlyMessage(field);
     return problem + " " + hint;
+  }
+
+  /// The pane states once that the whole form is read-only, so the block does not repeat it under
+  /// its field. Hovering the field, or a screen reader landing on it, still gives the reason.
+  private boolean paneExplains(BlockField field) {
+    var input = field.input();
+    if (input.getClientProperty(MemberForm.PANE_READ_ONLY) == null) return false;
+    var reason = readOnlyMessage(field);
+    var context = input.getAccessibleContext();
+    context.setAccessibleDescription(withReason(context.getAccessibleDescription(), reason));
+    var tip = input.getToolTipText();
+    // A tooltip written as HTML keeps the reason inside its body.
+    if (tip != null && tip.endsWith("</html>") && !tip.contains(reason))
+      input.setToolTipText(
+          tip.substring(0, tip.length() - "</html>".length()) + "<br>" + reason + "</html>");
+    else input.setToolTipText(withReason(tip, reason));
+    return true;
+  }
+
+  private static String withReason(String text, String reason) {
+    if (text == null || text.isBlank()) return reason;
+    return text.contains(reason) ? text : text + " " + reason;
   }
 
   private void renderNotice(BlockField field) {
