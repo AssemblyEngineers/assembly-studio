@@ -33,6 +33,12 @@ public final class MeasurementModel {
     public boolean typing() {
       return typedText != null;
     }
+
+    /// The unit after the value shown, which reads "1 block" and "2 blocks". A typed value is
+    /// counted as typed, before the tool accepts it.
+    public String unit() {
+      return "1".equals(displayValue().strip()) ? "block" : "blocks";
+    }
   }
 
   private final ToolSession session;

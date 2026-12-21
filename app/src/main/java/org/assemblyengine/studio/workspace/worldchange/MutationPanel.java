@@ -706,8 +706,11 @@ public final class MutationPanel extends DialogScaffold {
     acknowledge.setVisible(confirming);
     acknowledge.setSelected(reviewed != null && reviewed.acknowledged());
     acknowledge.setEnabled(admission.review() == null);
-    say(buttonReason, blocker == null ? "" : blocker);
-    buttonReason.setVisible(blocker != null);
+    // The receipt field says why the receipt store stops Roll back, so the line beside the
+    // buttons leaves it out. The Review change tooltip still gives it.
+    boolean saidAtField = inputs && blocker != null && blocker.equals(this.inputs.storeProblem());
+    say(buttonReason, blocker == null || saidAtField ? "" : blocker);
+    buttonReason.setVisible(blocker != null && !saidAtField);
     var button = confirming ? submit : inputs ? review : null;
     if (primaryButton() != button) primary(button);
   }

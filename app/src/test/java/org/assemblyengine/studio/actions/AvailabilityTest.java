@@ -36,6 +36,27 @@ class AvailabilityTest {
     assertInstanceOf(Availability.Hidden.class, Availability.of(new Window(true, BLOCKED), DESIGN));
   }
 
+  /// Apply on the sample once answered "This command is not available in this site." when asked for
+  /// from a row listed earlier. The command's own reason says what to do instead.
+  @Test
+  void anActionLeftOutOfThisSiteReportsItsOwnReasonWhenAskedFor() {
+    var reason = "Open a local site to apply a plan.";
+    var window = new Window(true, reason);
+
+    MenuBars.dispatch(window, DESIGN);
+
+    assertEquals(List.of(), window.ran);
+    assertEquals(reason, window.status);
+    assertEquals(new Availability.Hidden(reason), Availability.of(window, DESIGN));
+  }
+
+  @Test
+  void anActionLeftOutOfThisSiteWithNoReasonOfItsOwnKeepsTheGeneralOne() {
+    assertEquals(
+        "This command is not available in this site.",
+        Availability.of(new Window(true, null), DESIGN).reason());
+  }
+
   @Test
   void aRetiredActionIsHidden() {
     assertInstanceOf(

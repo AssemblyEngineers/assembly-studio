@@ -211,6 +211,11 @@ public final class PlanStanding {
     return PlanSource.PLAN_NEEDS_ENGINE.equals(blocked) ? blocked : "";
   }
 
+  /// Whether the Plan pane shows a plan, which the toolbar's Apply does not have to use.
+  public boolean showsPlan() {
+    return detail.displayedPlan() != null;
+  }
+
   private PlanProvenance displayedPlan(String id) {
     var displayed = detail.displayedPlan();
     return displayed != null && displayed.id().equals(id) ? displayed : null;

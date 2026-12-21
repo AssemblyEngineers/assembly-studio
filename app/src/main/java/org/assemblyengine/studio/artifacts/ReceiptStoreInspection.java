@@ -102,6 +102,13 @@ public final class ReceiptStoreInspection {
       return switch (status) {
         case RECORDED -> null;
         case ABSENT -> "The receipt store is missing.";
+        // The engine writes a receipt's files one at a time, so a missing one may still be on its
+        // way. Studio can't tell a running command from one that stopped.
+        case PARTIAL ->
+            "Roll back is unavailable. "
+                + reason
+                + ". A command may still be writing it. Wait for it to finish, or choose Inspect"
+                + " saved command results if it stopped.";
         default -> "Roll back is unavailable. " + reason + ".";
       };
     }

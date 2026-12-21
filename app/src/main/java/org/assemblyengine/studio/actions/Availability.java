@@ -35,9 +35,19 @@ public sealed interface Availability {
   /// a command that can never run here does not suggest a step that would not help.
   static Availability of(ActionContext context, String id) {
     var hidden = hidden(context, id);
-    if (hidden != null) return hidden;
+    if (hidden != null) return explained(context, id, hidden);
     var reason = context.unavailableReason(id);
     return reason == null ? READY : new Blocked(reason);
+  }
+
+  /// A command left out of this kind of site can still be asked for, from a Find action row listed
+  /// before the site changed or a button that names it. Its own reason says what would make it
+  /// useful, such as opening a local site, which the general sentence does not, so dispatch reports
+  /// that one. A retired action has no binding to ask.
+  private static Hidden explained(ActionContext context, String id, Hidden hidden) {
+    if (!Actions.has(id)) return hidden;
+    var reason = context.unavailableReason(id);
+    return reason == null ? hidden : new Hidden(reason);
   }
 
   /// Answers only whether a surface offers the action at all. A list of every action asks this

@@ -208,6 +208,7 @@ public final class DrawingPrompt extends StudioPanel {
           .setAccessibleName(state.label() + " in blocks");
       if (state.typedText() == null) measurementField.setDraftValue(state.value());
       else measurementField.setDraftText(state.typedText());
+      measurementField.setUnit(state.unit());
       measurementField.setDraftInvalidMessage(state.error());
       measurementField.setDisabledReason(busy ? "Wait for the tool operation to finish." : null);
     }

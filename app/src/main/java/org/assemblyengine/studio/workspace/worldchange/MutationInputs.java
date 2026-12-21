@@ -328,10 +328,15 @@ final class MutationInputs {
     // With no plan or receipt to choose, the line beside the buttons says so, next to the button
     // for the step before. Saying it under the empty field as well would be the same sentence
     // twice.
-    var reason =
-        noPlans() || missingReceipts() || storeProblem() != null ? null : artifactProblem();
+    // A receipt store Roll back can't use is said here, under the field it leaves empty, and not
+    // beside the buttons. It is not the field's fault, so the field keeps its usual outline.
+    var store = storeProblem();
+    var reason = store != null ? store : noPlans() || missingReceipts() ? null : artifactProblem();
     LocalCommandPanel.inputHint(
-        artifactHint, artifact, reason, reason != null && !artifact.getText().isBlank());
+        artifactHint,
+        artifact,
+        reason,
+        store == null && reason != null && !artifact.getText().isBlank());
     // The same holds when the field itself is what blocks the review. The field keeps its outline
     // and its description, and the line beside the buttons, set before this, says the sentence.
     if (shownReason != null && shownReason.equals(reason)) artifactHint.setVisible(false);

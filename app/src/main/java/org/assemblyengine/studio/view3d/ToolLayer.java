@@ -1259,7 +1259,7 @@ public final class ToolLayer {
     int gap = StudioTheme.px("space-4");
     String label = state.label();
     String value = state.displayValue();
-    String unit = "blocks";
+    String unit = state.unit();
     int contentHeight =
         Math.max(
             labelMetrics.getHeight(), Math.max(valueMetrics.getHeight(), unitMetrics.getHeight()));

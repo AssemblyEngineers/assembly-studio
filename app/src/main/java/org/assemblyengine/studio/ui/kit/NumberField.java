@@ -267,6 +267,13 @@ public final class NumberField extends StudioPanel {
     return input;
   }
 
+  /// Changes the unit shown after the value, such as "block" for one and "blocks" for more. A field
+  /// built without a unit has no place for one, so it keeps none.
+  public void setUnit(String suffix) {
+    if (unit.getText().isEmpty() || suffix == null || suffix.isEmpty()) return;
+    unit.setText(suffix);
+  }
+
   public void setAxis(String axis) {
     var label =
         StudioTheme.fg(new JLabel(axis), "cad-axis-" + axis.toLowerCase(java.util.Locale.ROOT));

@@ -52,6 +52,8 @@ public record PlanEvidence(
 
   static final String NO_CELLS = "This plan has no cells to apply.";
 
+  public static final String FINDINGS = "This plan records findings that prevent Apply.";
+
   /// An empty plan of a design with no element, which is not one whose cells are already placed.
   static final String NO_ELEMENTS =
       "This plan has no cells because the design has no elements yet. Add a design file or the"
@@ -132,7 +134,7 @@ public record PlanEvidence(
       return new Decision(readProblem, retryRead ? Recovery.RETRY_READ : Recovery.CREATE_PLAN);
     }
     if (blocking) {
-      return new Decision("This plan records findings that prevent Apply.", Recovery.FINDINGS);
+      return new Decision(FINDINGS, Recovery.FINDINGS);
     }
     // Releasing an element changes ownership even when there are no block writes.
     if (releases) return Decision.AVAILABLE;

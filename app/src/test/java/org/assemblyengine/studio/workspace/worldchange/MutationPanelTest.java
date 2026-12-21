@@ -1412,6 +1412,48 @@ class MutationPanelTest {
     SwingUtilities.invokeAndWait(panel[0]::close);
   }
 
+  /// A receipt store Roll back can't use was said under the buttons, away from the empty receipt
+  /// field it explains. It is said under that field, once, and Review change still gives it.
+  @Test
+  void aReceiptStoreProblemIsSaidUnderTheReceiptField(@TempDir Path temporary) throws Exception {
+    Path temp = temporary.toRealPath(), site = Files.createDirectory(temp.resolve("site"));
+    Path config = temp.resolve("servers.json");
+    Files.writeString(
+        config,
+        "{\"sandbox\":{\"key\":\"fixture-only\",\"port\":1,\"sandbox\":true,\"sites\":[\"/site\"]}}");
+    Path engine = temp.resolve("ae");
+    Files.writeString(engine, "#!/bin/sh\n");
+    assertTrue(engine.toFile().setExecutable(true));
+    var problem =
+        "Roll back is unavailable. Receipt r-000000000002 has no request file. A command may"
+            + " still be writing it. Wait for it to finish, or choose Inspect saved command"
+            + " results if it stopped.";
+    SwingUtilities.invokeAndWait(() -> {
+      var p =
+          new MutationPanel(
+              site,
+              new MutationRuns(),
+              MutationReview.Mode.ROLLBACK,
+              WorkspaceEngine.fixed(new Engine(engine)),
+              MutationReview::capture);
+      p.refreshDefaults(
+          new CommandFixture(site)
+              .receipts(List.of("r-000000000001"), "r-000000000001")
+              .receiptStoreProblem(problem)
+              .servers(config, List.of("sandbox"), "sandbox")
+              .build());
+      p.setSize(compact(), 640);
+      layoutAll(p);
+      assertTrue(showsText(named(p, "mutationArtifactHint"), problem));
+      assertFalse(named(p, "mutationRunReason").isVisible(), "not under the buttons as well");
+      assertEquals(1, timesShown(p, problem));
+      var review = (JButton) named(p, "mutationReview");
+      assertFalse(review.isEnabled());
+      assertEquals(problem, review.getToolTipText());
+      p.close();
+    });
+  }
+
   /// The line beside the buttons names what blocks the review. When that is the receipt field, the
   /// hint under the field would be the same sentence a second time, so the field keeps its outline
   /// and its description and the sentence is said once.

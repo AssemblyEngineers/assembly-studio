@@ -41,7 +41,7 @@ record ReceiptStoreEntry(
       throws IOException, Failure {
     if (file == null) {
       if (receipt.containsKey("request"))
-        throw new Failure(Status.PARTIAL, "Receipt request publication incomplete");
+        throw new Failure(Status.PARTIAL, "Receipt " + id + " has no request file");
       return null;
     }
     if (!receipt.containsKey("request")) throw malformed("Unexpected receipt request");

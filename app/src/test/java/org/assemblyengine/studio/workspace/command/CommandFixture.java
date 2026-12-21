@@ -22,6 +22,7 @@ public final class CommandFixture {
   private Choices plans = Choices.from(List.of());
   private Choices receipts = Choices.from(List.of());
   private List<String> rollback = List.of();
+  private String receiptStoreProblem;
   private Map<String, RecordedStatus> receiptStatuses = Map.of();
   private Map<String, List<String>> views = Map.of();
   private Map<String, List<SavedRender>> renders = Map.of();
@@ -78,6 +79,12 @@ public final class CommandFixture {
 
   public CommandFixture rollback(List<String> ids) {
     rollback = ids;
+    return this;
+  }
+
+  /// Why Roll back can't use the site's receipt store, as the store inspection words it.
+  public CommandFixture receiptStoreProblem(String problem) {
+    receiptStoreProblem = problem;
     return this;
   }
 
@@ -140,7 +147,7 @@ public final class CommandFixture {
         registries,
         plans,
         new PlanDetails(views, renders, Map.of()),
-        new ReceiptChoices(receipts, rollback, receiptStatuses),
+        new ReceiptChoices(receipts, rollback, receiptStatuses, receiptStoreProblem),
         server,
         regions,
         new CommandDefaults.LocalFiles(

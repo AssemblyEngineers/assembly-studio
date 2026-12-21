@@ -17,6 +17,13 @@ import org.assemblyengine.studio.workspace.worldchange.RecoveryPanel;
 /// request brings the open one forward, and once closed it opens no window again, so a late request
 /// cannot leave one behind for a site that has gone.
 public final class WorldChangeCommands {
+  /// What Apply and Roll back say in a recorded sample, which replays a world and cannot change it.
+  public static final String APPLY_IN_SAMPLE =
+      "The sample can’t change a world. Open a local site to apply a plan.";
+
+  public static final String ROLLBACK_IN_SAMPLE =
+      "The sample can’t change a world. Open a local site to roll back a receipt.";
+
   private final CommandTargetCapture targets;
   private final PlanStanding standing;
   private final WorldChangeReview review;
@@ -108,7 +115,7 @@ public final class WorldChangeCommands {
   }
 
   private String worldChangeReason(MutationReview.Mode mode) {
-    if (demo) return "Reviewing a world change requires a local site.";
+    if (demo) return mode == MutationReview.Mode.ROLLBACK ? ROLLBACK_IN_SAMPLE : APPLY_IN_SAMPLE;
     if (engines.current().isPresent()) return null;
     if (engines.searching()) return "Studio is still looking for the engine.";
     return mode == MutationReview.Mode.ROLLBACK

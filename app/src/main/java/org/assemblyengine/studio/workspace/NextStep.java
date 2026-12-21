@@ -4,8 +4,10 @@ import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.command.PlanEvidence;
 import org.assemblyengine.studio.workspace.engine.SiteInputs;
 import org.assemblyengine.studio.workspace.plan.PlanFreshness;
 import org.assemblyengine.studio.workspace.plan.PlanSource;
@@ -84,9 +86,28 @@ final class NextStep {
   /// supplied the toolbar's choice.
   String planCommandRefusal(String id, PlanFreshness freshness, String commandReason) {
     if (!id.equals(CommandFlow.APPLY)) return commandReason;
-    return standing
-        .get()
-        .catalogApplyReason(freshness, freshness.facts().newestPlan(), commandReason);
+    var plans = standing.get();
+    var newest = freshness.facts().newestPlan();
+    var reason = plans.catalogApplyReason(freshness, newest, commandReason);
+    return newestPlanRefusal(reason, commandReason, newest, plans.showsPlan());
+  }
+
+  /// The toolbar and menu Apply take the newest saved plan, whatever the Plan pane shows. A reason
+  /// about that plan says "This plan", which named nothing when no plan was open, so it first says
+  /// which plan it means. A reason that holds for every plan, such as a missing engine, is left as
+  /// it is.
+  static String newestPlanRefusal(
+      String reason, String commandReason, String newest, boolean planOpen) {
+    if (reason == null || reason.equals(commandReason) || newest == null || newest.isBlank())
+      return reason;
+    var lead = planOpen ? "" : "No plan is open. ";
+    var next = PlanEvidence.FINDINGS.equals(reason) ? " Select it in Plans to see them." : "";
+    return lead
+        + "Apply uses the newest saved plan, "
+        + CommandDefaults.shortId(newest)
+        + ". "
+        + reason
+        + next;
   }
 
   /// The form the toolbar's Render or Apply opens.

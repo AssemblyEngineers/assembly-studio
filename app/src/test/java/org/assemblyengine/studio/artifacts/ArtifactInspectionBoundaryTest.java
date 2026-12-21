@@ -53,7 +53,13 @@ class ArtifactInspectionBoundaryTest {
     Files.writeString(later.resolve("receipt.json"), prepared.replace(FIRST, SECOND));
     var partial = ReceiptStoreInspection.inspect(root);
     assertEquals(ReceiptStoreInspection.Status.PARTIAL, partial.status());
-    assertEquals("Receipt request publication incomplete", partial.reason());
+    assertEquals("Receipt " + SECOND + " has no request file", partial.reason());
+    // The form says what is missing and what to do, without claiming the command has stopped.
+    assertEquals(
+        "Roll back is unavailable. Receipt r-000000000002 has no request file. A command may still"
+            + " be writing it. Wait for it to finish, or choose Inspect saved command results if it"
+            + " stopped.",
+        partial.rollbackStoreProblem());
     assertTrue(partial.receipts().isEmpty());
     assertTrue(partial.acceptedReceipts().isEmpty());
     var lookup = ReceiptStoreInspection.appliedReceipt(root, "floor");
