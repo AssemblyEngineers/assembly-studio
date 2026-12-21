@@ -6,7 +6,6 @@ import java.awt.Graphics;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
-import java.io.File;
 import java.nio.file.Path;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -16,6 +15,7 @@ import javax.swing.border.AbstractBorder;
 import javax.swing.border.Border;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.DisplayPath;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
@@ -29,8 +29,6 @@ final class RecentColumns {
   private static final int SPACE_8 = StudioTheme.px("space-8");
   private static final int SPACE_12 = StudioTheme.px("space-12");
   private static final int FOCUS_STROKE = StudioTheme.px("stroke-focus");
-  private static final Path HOME =
-      Path.of(System.getProperty("user.home")).toAbsolutePath().normalize();
 
   /// The widest status, date and action cells any row may need, so rows do not shift as they
   /// change.
@@ -40,8 +38,7 @@ final class RecentColumns {
 
   /// The path with the home folder written as `~`, which keeps most paths short and recognizable.
   static String shortPath(Path path) {
-    if (path.equals(HOME)) return "~";
-    return path.startsWith(HOME) ? "~" + File.separator + HOME.relativize(path) : path.toString();
+    return DisplayPath.of(path);
   }
 
   static JPanel columns() {

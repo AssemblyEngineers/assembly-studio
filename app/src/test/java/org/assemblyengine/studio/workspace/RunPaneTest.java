@@ -22,6 +22,7 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -34,6 +35,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -558,6 +560,52 @@ class RunPaneTest {
         pane.close();
       }
     });
+  }
+
+  @Test
+  void aWorkingDirectoryUnderTheHomeFolderIsShownFromTheTildeAndKeptExactInTheRun()
+      throws Exception {
+    onEventThread(() -> {
+      var pane = new RunPane(log);
+      var home = System.getProperty("user.home");
+      var site = Path.of(home, "sites", "harbor").toString();
+      var command =
+          "Executable: \"/usr/local/bin/ae\"\nWorking directory: \""
+              + site
+              + "\"\nArguments:\n\"--json\"";
+      var run = log.start("Fetch snapshot", command, () -> {});
+      pane.setSize(720, 250);
+      try {
+        RunTestHooks.flush(pane);
+        layout(pane);
+        layout(pane);
+        var shown = ((JTextArea) find(pane, "runCommand")).getText();
+        var shortened = "Working directory: \"~" + site.substring(home.length()) + "\"";
+        assertTrue(shown.contains(shortened), shown);
+        assertFalse(shown.contains(home), shown);
+        // Copy command and the receipt read the run, which keeps what was executed.
+        assertEquals(command, run.command());
+        write(pane, "run-pane-home-path");
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  private static void write(Component pane, String name) {
+    var image = new BufferedImage(pane.getWidth(), pane.getHeight(), BufferedImage.TYPE_INT_RGB);
+    var graphics = image.createGraphics();
+    try {
+      pane.printAll(graphics);
+    } finally {
+      graphics.dispose();
+    }
+    try {
+      var output = Files.createDirectories(Path.of(System.getProperty("studio.screenshots")));
+      ImageIO.write(image, "png", output.resolve(name + ".png").toFile());
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
   }
 
   @Test

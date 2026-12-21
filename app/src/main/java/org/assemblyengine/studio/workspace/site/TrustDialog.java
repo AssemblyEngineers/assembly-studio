@@ -4,7 +4,7 @@ import java.awt.Component;
 import java.nio.file.Path;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
-import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.ui.PathText;
 
 /// The question Studio asks before it starts a site's Engine or loads its approved extensions. A
 /// site that New site from a server made and finished is not asked about: the wizard records trust
@@ -31,7 +31,9 @@ public final class TrustDialog {
             + "and can run code from this site’s extensions. Studio can also load extensions "
             + "you’ve already approved. Trust only sites you know.");
     scaffold.introText().getAccessibleContext().setAccessibleName("What trusting this site allows");
-    var path = Prose.mono(site.toString(), "text-primary");
+    // One line with the home folder as ~: a wrapped absolute path took three lines and showed the
+    // account name. The full path stays in the tooltip, the accessible description and Copy.
+    var path = PathText.of(site, "text-primary");
     path.setName("trustSitePath");
     path.getAccessibleContext().setAccessibleName("Site path");
     scaffold.body(FormLayout.form().field("Site", path));

@@ -630,7 +630,8 @@ public final class RunPane extends ToolWindow {
       Buttons.cancelPress(cancel);
       Buttons.cancelPress(recover);
       shown = run;
-      detail.setCommand(run == null ? "" : run.command());
+      // Display only: the run keeps the exact command, which Copy command copies.
+      detail.setCommand(run == null ? "" : RunCommandText.forDisplay(run.command()));
     }
     var local = run == null ? null : run.localEntry();
     followProgress(run != null && run.state() == RunLog.State.RUNNING ? local : null);
