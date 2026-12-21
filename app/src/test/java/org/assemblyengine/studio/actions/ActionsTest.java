@@ -242,4 +242,22 @@ class ActionsTest {
     assertEquals(null, Actions.get("proposal.reject").mac());
     assertEquals(null, Actions.get("proposal.reject").other());
   }
+
+  @Test
+  void framingTheSelectionAndOpeningTheShortcutListHaveKeysOnEveryPlatform() {
+    // A walkthrough found both reachable only by pointer or the palette.
+    assertEquals("shift meta F", Actions.get("view.show-selection").mac());
+    assertEquals("ctrl alt shift F", Actions.get("view.show-selection").other());
+    assertEquals("shift meta K", Actions.get("help.keymap").mac());
+    assertEquals("ctrl shift K", Actions.get("help.keymap").other());
+    for (String id : new String[] {"view.show-selection", "help.keymap"}) {
+      var action = Actions.get(id);
+      long sharing =
+          Actions.all().stream()
+              .filter(
+                  other -> action.mac().equals(other.mac()) || action.other().equals(other.other()))
+              .count();
+      assertEquals(1, sharing, id + " shares its keystroke");
+    }
+  }
 }

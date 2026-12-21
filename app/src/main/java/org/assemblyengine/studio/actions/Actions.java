@@ -237,7 +237,16 @@ public final class Actions {
     addKeyedLocal("view.zoom-reset", "Fit to site", "meta 0", "ctrl 0");
     addLocal("view.nearest-design-layer", "Show nearest design layer");
     addLocal("view.nearest-changed-layer", "Show nearest changed layer");
-    addLocal("view.show-selection", "Frame selection", "show in view zoom to element");
+    // Frame selection had no keyboard path, so a builder who selected from the tree had to reach
+    // for the pointer to bring the element into view. Shift is added to Find's keystroke because
+    // plain letters type in the editor. Elsewhere Control+Shift+F floats the focused pane, so
+    // Alt joins it there.
+    addKeyedLocal(
+        "view.show-selection",
+        "Frame selection",
+        "shift meta F",
+        "ctrl alt shift F",
+        "show in view zoom to element");
     // Show in view names a cutaway or hidden layer that keeps the selection out of sight; these
     // two lift it and put it back, with the camera, without the builder hunting for each setting.
     addLocal("view.reveal-selection", "Reveal selection");
@@ -593,7 +602,8 @@ public final class Actions {
     // Open resize mode from the palette or Window menu. Once active, it handles Tab, the arrows,
     // Return and Escape directly.
     addLocal("window.resize-panes", "Resize panes…");
-    addLocal("help.keymap", "Keyboard shortcuts…");
+    addKeyedLocal(
+        "help.keymap", "Keyboard shortcuts…", "shift meta K", "ctrl shift K", "keymap keys");
     addLocal(
         "help.view-controls",
         "Mouse and trackpad controls…",

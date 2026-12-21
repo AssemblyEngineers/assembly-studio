@@ -233,7 +233,8 @@ record ShapeSummary(int nameWidth, int sizeWidth, int startWidth, int members) {
   private static JComponent number(String text, int width) {
     var label = Ui.small(compact(text), "text-secondary");
     label.setFont(StudioTheme.font("numeric"));
-    label.setToolTipText(text);
+    // No tooltip: the label is never clipped, so one only repeated it with wider spacing and
+    // covered the Min row of the box fields beneath it. Screen readers get the spaced text.
     label.getAccessibleContext().setAccessibleName(text);
     return width(label, Math.max(width, label.getPreferredSize().width));
   }

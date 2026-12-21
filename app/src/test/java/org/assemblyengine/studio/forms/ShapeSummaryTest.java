@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.forms;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -49,6 +50,9 @@ class ShapeSummaryTest {
       assertEquals(row.getHeight(), origin.getY() + origin.getHeight());
       assertEquals("7 × 9 × 7", size.getAccessibleContext().getAccessibleName());
       assertEquals("from 4, -64, 4", origin.getAccessibleContext().getAccessibleName());
+      // The numbers are never clipped, so a tooltip would only repeat them over the fields below.
+      assertNull(size.getToolTipText());
+      assertNull(origin.getToolTipText());
     });
   }
 
