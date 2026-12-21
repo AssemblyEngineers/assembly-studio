@@ -217,11 +217,13 @@ class LayersScreenshotTest {
           View3dPaneTest.awaitFrames(pane[0], before + 1);
           var image = View3dPaneTest.paint(pane[0]);
           var bounds = pinBounds(image, fill, height);
+          // The frame is multisampled, so the pin's outermost pixel on each side blends with what
+          // lies behind it and is no longer the exact fill: one pixel more each way than before.
           assertTrue(
-              bounds.width >= 2 * (radius - stroke) - 2,
+              bounds.width >= 2 * (radius - stroke) - 4,
               "the pin has a clearly visible width at distance " + distance + ": " + bounds);
           assertTrue(
-              bounds.height >= height - 3 * stroke - 2,
+              bounds.height >= height - 3 * stroke - 4,
               "the pin has a clearly visible height at distance " + distance + ": " + bounds);
           assertTrue(
               bounds.width <= 2 * radius + 2 && bounds.height <= height + 2,

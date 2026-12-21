@@ -510,7 +510,8 @@ final class RenderThread implements AutoCloseable {
         markRgb(p),
         see,
         2f * p.scale() / p.width(),
-        2f * p.scale() / p.height());
+        2f * p.scale() / p.height(),
+        stage(p));
     drawNanos = System.nanoTime() - drawBegun;
 
     long readBegun = System.nanoTime();
@@ -542,6 +543,17 @@ final class RenderThread implements AutoCloseable {
     var listener = sink;
     if (listener != null) listener.frame(frame);
     else release(frame);
+  }
+
+  /// Fog toward the canvas, and the ground grid unless the camera walks inside the world, where a
+  /// floor under everything would only show through the gaps.
+  private static GlScene.Stage stage(Params p) {
+    var camera = p.camera();
+    return new GlScene.Stage(
+        new float[] {p.red(), p.green(), p.blue()},
+        new double[] {camera.x(), camera.y(), camera.z()},
+        camera.distance(),
+        !p.walking());
   }
 
   /// The mark colors as the shader reads them: three floats for each mark from 0, which has none.

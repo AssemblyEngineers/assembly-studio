@@ -30,7 +30,6 @@ class CutRegionScreenshotTest {
   private static final int[] NEAR_TOWER_TOP = {325, 240};
   private static final int[] FAR_TOWER_TOP = {458, 178};
   private static final int[] RED_CUBE = {293, 348};
-  private static final int[] SKY = {700, 100};
   private static final Rectangle FAR_TOWER = new Rectangle(430, 165, 60, 75);
 
   @ParameterizedTest
@@ -46,16 +45,23 @@ class CutRegionScreenshotTest {
     try {
       View3dPaneTest.awaitFrame(pane[0]);
       var none = shoot(pane[0], "cut-region-none-" + theme.id());
-      assertNotEquals(sky(none), at(none, NEAR_TOWER_TOP), "the nearer tower reaches its top");
-      assertNotEquals(sky(none), at(none, FAR_TOWER_TOP), "the farther tower reaches its top");
-      assertNotEquals(sky(none), at(none, RED_CUBE), "the red cube shows");
       assertTower(pane[0], scene, NEAR_TOWER_TOP, true);
       assertTower(pane[0], scene, FAR_TOWER_TOP, true);
+      // What shows where no cell is: the canvas and the ground grid, which a cut never takes, so a
+      // pixel of a cut tower is compared with the same pixel of a frame with every cell cut.
+      cut(pane[0], CutRegion.above(-1000));
+      var stage = shoot(pane[0], "cut-region-stage-" + theme.id());
+      assertNotEquals(at(stage, NEAR_TOWER_TOP), at(none, NEAR_TOWER_TOP), "the nearer tower");
+      assertNotEquals(at(stage, FAR_TOWER_TOP), at(none, FAR_TOWER_TOP), "the farther tower");
+      assertNotEquals(at(stage, RED_CUBE), at(none, RED_CUBE), "the red cube shows");
 
       // The nearer tower stands at x 8 to 9 and z 8 to 9. Cut it from level 4.
       cut(pane[0], CutRegion.over(8, 9, 4, 8, 9));
       var region = shoot(pane[0], "cut-region-tower-" + theme.id());
-      assertEquals(sky(region), at(region, NEAR_TOWER_TOP), "the cut tower lost its upper part");
+      assertEquals(
+          at(stage, NEAR_TOWER_TOP),
+          at(region, NEAR_TOWER_TOP),
+          "the cut tower lost its upper part");
       assertEquals(
           crop(none, FAR_TOWER), crop(region, FAR_TOWER), "the tower beside it is untouched");
       assertEquals(at(none, RED_CUBE), at(region, RED_CUBE), "so is the red cube");
@@ -65,19 +71,21 @@ class CutRegionScreenshotTest {
       // The old cutaway height cuts both towers, and so does a region as wide as the scene.
       cut(pane[0], CutRegion.above(3));
       var height = shoot(pane[0], "cut-region-height-" + theme.id());
-      assertEquals(sky(height), at(height, NEAR_TOWER_TOP));
-      assertEquals(sky(height), at(height, FAR_TOWER_TOP), "the farther tower is cut too");
+      assertEquals(at(stage, NEAR_TOWER_TOP), at(height, NEAR_TOWER_TOP));
+      assertEquals(
+          at(stage, FAR_TOWER_TOP), at(height, FAR_TOWER_TOP), "the farther tower is cut too");
       assertNotEquals(crop(none, FAR_TOWER), crop(height, FAR_TOWER));
       assertEquals(at(none, RED_CUBE), at(height, RED_CUBE), "the cube is below the height");
       assertTower(pane[0], scene, FAR_TOWER_TOP, false);
       cut(pane[0], CutRegion.over(-1000, 1000, 4, -1000, 1000));
       var wide = shoot(pane[0], "cut-region-wide-" + theme.id());
-      assertEquals(sky(wide), at(wide, FAR_TOWER_TOP));
+      assertEquals(at(stage, FAR_TOWER_TOP), at(wide, FAR_TOWER_TOP));
       assertEquals(
           crop(height, FAR_TOWER), crop(wide, FAR_TOWER), "a height is a region open on x and z");
 
       // The section takes the side of the scene nearest the camera, from z 9 on.
-      SwingUtilities.invokeAndWait(() -> pane[0].cutRegion(null));
+      // Clearing the cut draws a frame of its own, which must not be taken for the section's.
+      cut(pane[0], null);
       long frames = pane[0].framesDrawn();
       SwingUtilities.invokeAndWait(() -> pane[0].cutSection());
       View3dPaneTest.awaitFrames(pane[0], frames + 1);
@@ -123,10 +131,6 @@ class CutRegionScreenshotTest {
 
   private static int at(BufferedImage image, int[] pixel) {
     return image.getRGB(pixel[0], pixel[1]);
-  }
-
-  private static int sky(BufferedImage image) {
-    return at(image, SKY);
   }
 
   private static int crop(BufferedImage image, Rectangle area) {

@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.DefaultKeyboardFocusManager;
@@ -143,6 +144,16 @@ public class InspectorViewTest {
     });
   }
 
+  private static BufferedImage paintedAlone(Component hint, Color background) {
+    var alone = new BufferedImage(hint.getWidth(), hint.getHeight(), BufferedImage.TYPE_INT_RGB);
+    var g = alone.createGraphics();
+    g.setColor(background);
+    g.fillRect(0, 0, alone.getWidth(), alone.getHeight());
+    hint.paint(g);
+    g.dispose();
+    return alone;
+  }
+
   /// The grip hint floats over the scene, so the selection's outline and grips stop at its edge
   /// rather than crossing its text.
   @ParameterizedTest
@@ -172,15 +183,22 @@ public class InspectorViewTest {
         }
         var bounds =
             SwingUtilities.convertRectangle(hint.getParent(), hint.getBounds(), fixture.pane);
-        // The hint is opaque, so in the pane it must look exactly as it does painted alone.
-        var alone = new BufferedImage(bounds.width, bounds.height, BufferedImage.TYPE_INT_RGB);
-        var g = alone.createGraphics();
-        hint.paint(g);
-        g.dispose();
+        // The hint is a pill whose rounded corners let the scene through. Wherever the pill covers
+        // the scene fully, which is where it paints the same over black and over white, the pane
+        // must show exactly what the hint paints alone.
+        var overBlack = paintedAlone(hint, Color.BLACK);
+        var overWhite = paintedAlone(hint, Color.WHITE);
+        int covered = 0;
         int differing = 0;
         for (int y = 0; y < bounds.height; y++)
-          for (int x = 0; x < bounds.width; x++)
-            if (alone.getRGB(x, y) != image.getRGB(bounds.x + x, bounds.y + y)) differing++;
+          for (int x = 0; x < bounds.width; x++) {
+            if (overBlack.getRGB(x, y) != overWhite.getRGB(x, y)) continue;
+            covered++;
+            if (overBlack.getRGB(x, y) != image.getRGB(bounds.x + x, bounds.y + y)) differing++;
+          }
+        assertTrue(
+            covered > bounds.width * bounds.height * 9 / 10,
+            "the pill covers nearly all of its bounds");
         assertEquals(0, differing, "pixels of the outline or grips painted over the hint");
       });
     } finally {

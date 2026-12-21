@@ -393,10 +393,21 @@ class RealZoomOutTest {
         for (int x = 0; x < image.getWidth(); x++) {
           if (outside[y][x] || !region.isCanvas(x, y)) continue;
           if (floor == canvas && rgb(dark, x, y) == darkFloor) continue;
+          if (besideFloor(image, x, y, floor)) continue;
           if (comesDownInside(x, y, image.getWidth(), image.getHeight())) holes++;
         }
       }
       return holes;
+    }
+
+    /// Whether a pixel touches the floor under a tile. The frame is multisampled, so an edge pixel
+    /// between that floor and a dark texel can resolve to the canvas color by chance, a pixel of
+    /// what is drawn and not a hole. A real hole is wider and still counts inside.
+    private static boolean besideFloor(BufferedImage image, int x, int y, int floor) {
+      return x > 0 && rgb(image, x - 1, y) == floor
+          || x + 1 < image.getWidth() && rgb(image, x + 1, y) == floor
+          || y > 0 && rgb(image, x, y - 1) == floor
+          || y + 1 < image.getHeight() && rgb(image, x, y + 1) == floor;
     }
 
     /// Whether the line of sight of a pixel is at the bottom of the world inside the snapshot.

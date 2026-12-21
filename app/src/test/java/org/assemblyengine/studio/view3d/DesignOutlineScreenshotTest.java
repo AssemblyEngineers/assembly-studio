@@ -219,7 +219,9 @@ class DesignOutlineScreenshotTest {
     if (mode != ViewMode.SCENE) return;
     int selection = StudioTheme.color("cad-selection").getRGB();
     int labelSurface = StudioTheme.color("surface-raised").getRGB();
-    int radius = StudioTheme.px("space-2");
+    // The current shape's label leads with a dot of selection ink inside the chip, so ink up to the
+    // dot's width from the chip's surface is the label's own.
+    int radius = StudioTheme.px("space-6");
     for (int y = image.getHeight() / 4; y < 3 * image.getHeight() / 4; y++)
       for (int x = image.getWidth() / 4; x < 3 * image.getWidth() / 4; x++)
         if (image.getRGB(x, y) == selection)

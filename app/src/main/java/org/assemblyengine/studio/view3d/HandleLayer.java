@@ -32,6 +32,7 @@ import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.shapes.ElementShapes;
+import org.assemblyengine.studio.theme.ShapeStroke;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.view3d.GripInspection.Match;
 
@@ -1411,7 +1412,7 @@ public final class HandleLayer {
     float[] matrix = projectionMatrix();
     int radius = StudioTheme.px("cad-handle") / 2;
     int ring = StudioTheme.px("stroke-focus");
-    String role = "cad-role-" + active.role();
+    String role = ShapeStroke.ink(active.role(), shapes.shapes().size());
     paintMovingWire(g, matrix);
     // Draw the focused grip last so it stays legible over coincident marks.
     for (int index = 0; index < gripCount(); index++) {

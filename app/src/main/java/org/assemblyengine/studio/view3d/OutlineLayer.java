@@ -112,6 +112,10 @@ final class OutlineLayer {
   private ShapeId hoveredWire;
   java.util.function.BooleanSupplier redrawing = () -> false;
   java.util.function.Supplier<List<Rectangle>> labelObstacles = List::of;
+  // Captions are placed within this part of the drawing, which keeps them out from under controls
+  // that float over its edge. Wires still trace the whole drawing.
+  java.util.function.UnaryOperator<Rectangle> labelRoom =
+      java.util.function.UnaryOperator.identity();
   Runnable focusCanvas = () -> {};
   private final java.awt.Rectangle paintedBounds = new java.awt.Rectangle();
 
@@ -457,6 +461,16 @@ final class OutlineLayer {
     bounds.include(enclosing.min());
     bounds.include(enclosing.max());
     return bounds.extent();
+  }
+
+  /// Where the current shape's caption was last painted, in the painted surface's coordinates, or
+  /// null when it has none.
+  java.awt.Rectangle currentLabel() {
+    var current = currentShapeId();
+    if (!visible() || current == null) return null;
+    for (var hit : hits)
+      if (current.equals(hit.shape.id()) && hit.label != null) return new Rectangle(hit.label);
+    return null;
   }
 
   /// The painted current shape, not the overall extent or neighbouring declarations.
@@ -845,7 +859,7 @@ final class OutlineLayer {
         if (current && redrawing.getAsBoolean()) continue;
         boolean hover = shapeHovered(shape);
         boolean pickHover = Objects.equals(hoveredElement, declaration.name());
-        var ink = StudioTheme.color("cad-role-" + shape.role());
+        var ink = StudioTheme.color(ShapeStroke.ink(shape.role(), declaration.values().size()));
         g.setColor(pickHover ? StudioTheme.color("cad-hover") : hover ? ink.brighter() : ink);
         boolean emphasized = current || hover || pickHover;
         g.setStroke(
@@ -876,6 +890,7 @@ final class OutlineLayer {
             measurement(shape),
             hit.lines,
             clip,
+            labelRoom.apply(clip),
             current && !pickHover,
             hover || pickHover,
             occupied,
@@ -895,37 +910,42 @@ final class OutlineLayer {
       java.awt.Color ink,
       boolean current,
       List<java.awt.Rectangle> occupied) {
-    return label(g, name, "", lines, clip, current, false, occupied, 0);
+    return label(g, name, "", lines, clip, clip, current, false, occupied, 0);
   }
 
+  /// @param clip the drawing, where the wires' anchor is looked for
+  /// @param space the part of the drawing the caption may cover
   private static java.awt.Rectangle label(
       Graphics2D g,
       String name,
       String measurement,
       List<Line2D.Double> lines,
       java.awt.Rectangle clip,
+      java.awt.Rectangle space,
       boolean current,
       boolean hover,
       List<java.awt.Rectangle> occupied,
       double sectionCell) {
     int pad = StudioTheme.px("space-4");
-    var room = new Rectangle(clip);
-    // The stroke extends past its rectangle. Keep it away from the drawing's hard clip.
+    var room = new Rectangle(space);
+    // Keep the chip away from the drawing's hard clip.
     int edge = StudioTheme.px("space-4");
     room.grow(-edge, -edge);
-    var caption = Caption.fit(g, name, measurement, room.width - 2 * pad, room.height - 2 * pad);
+    var dot = current ? "cad-selection" : hover ? "cad-hover" : null;
+    int across = Caption.across(dot);
+    var caption = Caption.fit(g, name, measurement, room.width - across, room.height - 2 * pad);
     if (caption == null) return null;
     var box =
         placeLabel(
             g,
             labelAnchor(lines, clip),
-            caption.width() + 2 * pad,
+            caption.width() + across,
             caption.height() + 2 * pad,
             room,
             occupied,
             pad,
             sectionCell);
-    if (box != null) caption.paint(g, box, pad, current, hover);
+    if (box != null) caption.paint(g, box, pad, dot);
     return box;
   }
 
@@ -967,17 +987,33 @@ final class OutlineLayer {
       return line.getAscent() + line.getDescent() + line.getLeading();
     }
 
-    void paint(Graphics2D g, Rectangle box, int pad, boolean current, boolean hover) {
-      int radius = StudioTheme.px("radius-sm");
+    /// The chip's width beyond its text: the side insets, and the dot with its gap when it has one.
+    static int across(String dot) {
+      int lead = dot == null ? 0 : StudioTheme.px("space-6") + StudioTheme.px("space-6");
+      return 2 * StudioTheme.px("space-8") + lead;
+    }
+
+    /// A filled chip with no outline, so it reads as a quiet note on the scene and not as one more
+    /// wire. A selected or hovered shape's chip leads with a dot of that state's color, which ties
+    /// it to the wire without boxing the text in the same strong ink.
+    void paint(Graphics2D g, Rectangle box, int pad, String dot) {
+      int arc = 2 * StudioTheme.px("radius-md");
       g.setColor(StudioTheme.color("surface-raised"));
-      g.fillRoundRect(box.x, box.y, box.width, box.height, radius, radius);
-      g.setColor(
-          StudioTheme.color(current ? "cad-selection" : hover ? "cad-hover" : "border-subtle"));
+      g.fillRoundRect(box.x, box.y, box.width, box.height, arc, arc);
+      // A neutral hairline keeps the chip's edge where the canvas is nearly its color, as in Light.
+      g.setColor(StudioTheme.color("border-subtle"));
       g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
-      g.drawRoundRect(box.x, box.y, box.width - 1, box.height - 1, radius, radius);
+      g.drawRoundRect(box.x, box.y, box.width - 1, box.height - 1, arc, arc);
+      int x = box.x + StudioTheme.px("space-8");
+      if (dot != null) {
+        int size = StudioTheme.px("space-6");
+        g.setColor(StudioTheme.color(dot));
+        g.fillOval(x, box.y + (box.height - size) / 2, size, size);
+        x += 2 * size;
+      }
       float y = box.y + pad;
       for (var line : lines) {
-        line.draw(g, box.x + pad, y + line.getAscent());
+        line.draw(g, x, y + line.getAscent());
         y += lineHeight(line);
       }
     }

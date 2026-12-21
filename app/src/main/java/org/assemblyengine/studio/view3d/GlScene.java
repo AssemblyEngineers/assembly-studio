@@ -248,7 +248,9 @@ final class GlScene {
       uniform vec2 uAnnotationPixels;
       out vec3 vWorld;
       out vec3 vLocal;
-      out vec2 vUv;
+      // Centroid, because the frame is multisampled: a pixel on a face's edge is shaded at a point
+      // inside the face, where the pixel's center would read the atlas past the face's own texture.
+      centroid out vec2 vUv;
       flat out uint vFlags;
       out vec4 vTint;
       void main() {
@@ -274,7 +276,7 @@ final class GlScene {
       // The position within the tile. It stays small whatever the tile's place in the world, so
       // its screen derivatives keep their precision where those of vWorld, a large float, vanish.
       in vec3 vLocal;
-      in vec2 vUv;
+      centroid in vec2 vUv;
       flat in uint vFlags;
       in vec4 vTint;
       uniform vec3 uOrigin;
@@ -283,13 +285,18 @@ final class GlScene {
       uniform vec3 uCutLow;
       uniform vec3 uCutHigh;
       // The color of each mark, by mark. Mark 0 is not used.
-      uniform vec3 uMark[13];
+      uniform vec3 uMark[15];
       // Scales a layer quad's opacity, to draw a finding marker faintly where it is hidden.
       uniform float uGhost;
       // The see-through sphere: its center and radius in blocks, and which part of the world a draw
       // is of: 0 the whole of it, 1 what lies outside the sphere, 2 what lies inside.
       uniform vec4 uSee;
       uniform int uSeePass;
+      // Distance fog toward the canvas: the eye, the canvas color, and where the fog begins, where
+      // it is thickest and how thick it gets there. A thickness of zero turns it off.
+      uniform vec3 uEye;
+      uniform vec3 uFogColor;
+      uniform vec3 uFog;
       out vec4 color;
 
       // How far a marked cell is pulled toward its mark's color, by mark: written, in place, held
@@ -386,6 +393,19 @@ final class GlScene {
           rgb = mix(rgb, uMark[mark], strength);
         }
         if ((vFlags & 1u) != 0u) rgb *= float((vFlags >> 8) & 255u) / 255.0;
+        // Far cells sink toward the canvas so the near ones read in front of them. A marked cell
+        // keeps its color whatever its distance, since the color is what it says, and so does the
+        // floor under a tile, which is one dark in every theme.
+        if (mark == 0u && (vFlags & 128u) == 0u && uFog.z > 0.0) {
+          // A cell fogged into the canvas's own color would read as a hole in the world, and so
+          // would an edge pixel the multisample resolve averages from it and the canvas. So the
+          // fog stops while the cell still differs from the canvas by six levels in some channel,
+          // which keeps even a pixel a quarter covered a level and a half off the canvas.
+          float gap = max(max(abs(rgb.r - uFogColor.r), abs(rgb.g - uFogColor.g)),
+              abs(rgb.b - uFogColor.b));
+          float most = clamp(1.0 - (6.0 / 255.0) / max(gap, 1e-6), 0.0, uFog.z);
+          rgb = mix(rgb, uFogColor, most * smoothstep(uFog.x, uFog.y, distance(vWorld, uEye)));
+        }
         color = vec4(rgb, see * opacity);
       }
       """;
@@ -405,6 +425,30 @@ final class GlScene {
   private final int seePass;
   private final int annotation;
   private final int annotationPixels;
+  private final int eyeUniform;
+  private final int fogColorUniform;
+  private final int fogUniform;
+  private final GroundGrid grid;
+
+  /// How thick the fog gets at its far end, as a share of the canvas color.
+  private static final float FOG_THICKEST = 0.5f;
+
+  /// The nearest the fog begins and the least depth it thickens over, in blocks, so a camera close
+  /// to its target, as a walking one is, does not drown the cells a few blocks off.
+  private static final double FOG_MIN_START = 12;
+
+  private static final double FOG_MIN_DEPTH = 64;
+
+  /// What surrounds the scene: the canvas the far cells fade toward and the ground grid's place.
+  ///
+  /// @param canvasRgb the canvas color, each channel from 0 to 1, or null for no fog
+  /// @param target the point the camera orbits, in blocks
+  /// @param distance the camera's distance from its target, in blocks
+  /// @param grid whether to draw the ground grid
+  record Stage(float[] canvasRgb, double[] target, double distance, boolean grid) {
+    /// The scene alone, with no fog and no grid, in the exact colors of its cells.
+    static final Stage NONE = new Stage(null, new double[3], 0, false);
+  }
 
   /// Where the time and the work of the last frame went, for the timing seam. The CPU times are of
   /// this frame's calls. The GPU times are of a frame or two before, since a query's answer is not
@@ -480,11 +524,15 @@ final class GlScene {
     seePass = glGetUniformLocation(program, "uSeePass");
     annotation = glGetUniformLocation(program, "uAnnotation");
     annotationPixels = glGetUniformLocation(program, "uAnnotationPixels");
+    eyeUniform = glGetUniformLocation(program, "uEye");
+    fogColorUniform = glGetUniformLocation(program, "uFogColor");
+    fogUniform = glGetUniformLocation(program, "uFog");
+    grid = new GroundGrid();
     skins = new SkinArena(origin);
     atlasTexture = createAtlasTexture();
   }
 
-  private static int link(String vertexSource, String fragmentSource) {
+  static int link(String vertexSource, String fragmentSource) {
     int vertex = compile(GL_VERTEX_SHADER, vertexSource);
     int fragment = compile(GL_FRAGMENT_SHADER, fragmentSource);
     int program = glCreateProgram();
@@ -991,6 +1039,20 @@ final class GlScene {
       SeeThrough see,
       float pixelX,
       float pixelY) {
+    draw(matrix, eye, cutRegion, markRgb, see, pixelX, pixelY, Stage.NONE);
+  }
+
+  /// Draws the visible scene as [#draw(float[], double[], CutRegion, float[], SeeThrough, float,
+  /// float)] does, with the fog and the ground grid `stage` asks for.
+  void draw(
+      float[] matrix,
+      double[] eye,
+      CutRegion cutRegion,
+      float[] markRgb,
+      SeeThrough see,
+      float pixelX,
+      float pixelY,
+      Stage stage) {
     frustum = new Frustum(matrix);
     // The nearest tiles first, so the depth test turns away what the far ones draw behind them.
     var byDistance = new ArrayList<>(tiles.values());
@@ -1013,6 +1075,7 @@ final class GlScene {
     glUniform1f(ghost, 1f);
     glUniform1i(annotation, 0);
     glUniform2f(annotationPixels, pixelX, pixelY);
+    useFog(eye, stage);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, atlasTexture);
     glBeginQuery(TIME_ELAPSED, timers[2 * timerSet]);
@@ -1023,6 +1086,7 @@ final class GlScene {
     drawPass(Pass.DESIGN);
     glDisable(GL_POLYGON_OFFSET_FILL);
     glEndQuery(TIME_ELAPSED);
+    drawGrid(matrix, markRgb, stage);
 
     glBeginQuery(TIME_ELAPSED, timers[2 * timerSet + 1]);
     drawTranslucent(eye, see);
@@ -1054,6 +1118,40 @@ final class GlScene {
     glDepthMask(true);
     glDisable(GL_BLEND);
     glDisable(GL_POLYGON_OFFSET_FILL);
+  }
+
+  private void useFog(double[] eye, Stage stage) {
+    float[] canvas = stage.canvasRgb();
+    glUniform3f(eyeUniform, (float) eye[0], (float) eye[1], (float) eye[2]);
+    if (canvas == null) {
+      glUniform3f(fogUniform, 0, 0, 0);
+      return;
+    }
+    // The fog starts a little past the target, so what the camera looks at keeps its color and
+    // only what lies beyond it recedes.
+    double start = Math.max(FOG_MIN_START, 1.1 * stage.distance());
+    double depth = Math.max(FOG_MIN_DEPTH, 2.5 * stage.distance());
+    glUniform3f(fogColorUniform, canvas[0], canvas[1], canvas[2]);
+    glUniform3f(fogUniform, (float) start, (float) (start + depth), FOG_THICKEST);
+  }
+
+  // The grid goes after the opaque scene, which hides it, and before the water, which tints it.
+  // It switches programs, so this one is made current again for the passes after it.
+  private void drawGrid(float[] matrix, float[] markRgb, Stage stage) {
+    if (!stage.grid()) return;
+    int floor = Integer.MAX_VALUE;
+    for (GpuTile tile : tiles.values())
+      if (tile.pass() == Pass.WORLD || tile.pass() == Pass.DESIGN)
+        floor = Math.min(floor, tile.bounds().minY());
+    if (floor == Integer.MAX_VALUE) return;
+    int first = 3 * MarkStyle.GRID;
+    grid.draw(
+        matrix,
+        stage.target(),
+        stage.distance(),
+        floor,
+        Arrays.copyOfRange(markRgb, first, first + 6));
+    glUseProgram(program);
   }
 
   // Draw opaque terrain outside the sphere first so it can still occlude terrain inside. Blend
@@ -1258,6 +1356,7 @@ final class GlScene {
     glDeleteTextures(atlasTexture);
     if (indexBuffer != 0) glDeleteBuffers(indexBuffer);
     glDeleteProgram(program);
+    grid.release();
     indexBuffer = 0;
     atlasFingerprint = null;
     indexedQuads = 0;

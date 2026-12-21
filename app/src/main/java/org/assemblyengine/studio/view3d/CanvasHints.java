@@ -1,7 +1,11 @@
 package org.assemblyengine.studio.view3d;
 
 import java.awt.Component;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
 import java.awt.Rectangle;
+import java.awt.RenderingHints;
+import java.awt.geom.RoundRectangle2D;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
@@ -131,16 +135,30 @@ final class CanvasHints {
       setLineWrap(true);
       setWrapStyleWord(true);
       setFont(StudioTheme.font("ui-small"));
-      StudioTheme.fg(this, "text-primary");
+      StudioTheme.fg(this, "text-secondary");
       setBorder(
           Ui.pad(
               StudioTheme.px("space-4"),
               StudioTheme.px("space-8"),
               StudioTheme.px("space-4"),
               StudioTheme.px("space-8")));
-      StudioTheme.bg(this, "surface-header");
-      setOpaque(true);
+      // A pill like the outline's label, so everything that floats over the scene is one family.
+      setOpaque(false);
       setVisible(false);
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+      var g = (Graphics2D) graphics.create();
+      g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+      float arc = Math.min(getHeight(), StudioTheme.px("radius-pane") * 2f);
+      var pill = new RoundRectangle2D.Float(0, 0, getWidth() - 1, getHeight() - 1, arc, arc);
+      g.setColor(StudioTheme.color("surface-raised"));
+      g.fill(pill);
+      g.setColor(StudioTheme.color("border-subtle"));
+      g.draw(pill);
+      g.dispose();
+      super.paintComponent(graphics);
     }
 
     @Override

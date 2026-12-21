@@ -13,8 +13,8 @@ final class MarkStyle {
   private MarkStyle() {}
 
   /// The token of each color from 1, in the order of [VertexLayout]'s marks, then the highlight,
-  /// then the finding severities as the finding list colors them, the annotation colors and the
-  /// dark of the floor under a tile.
+  /// then the finding severities as the finding list colors them, the annotation colors, the dark
+  /// of the floor under a tile and the ground grid's block and chunk lines.
   static final List<String> TOKENS =
       List.of(
           "cad-plan-write",
@@ -28,7 +28,9 @@ final class MarkStyle {
           "accent-text",
           "text-muted",
           "text-primary",
-          "brand-ink");
+          "brand-ink",
+          "cad-ground-grid",
+          "cad-ground-grid-chunk");
 
   /// The swatch of the plan's written cells, which is the design's written mark.
   static final int WRITE = 1;
@@ -50,6 +52,10 @@ final class MarkStyle {
 
   /// The swatch of the floor under a tile: the dark that a cave's mouth shows, in every theme.
   static final int FLOOR = 12;
+
+  /// The color of the ground grid's block lines. The chunk lines' color follows it. Neither is a
+  /// swatch a mesh names: the grid reads them from the same list so they follow the theme too.
+  static final int GRID = 13;
 
   /// The swatch of a finding marker by severity: error, warning, info and unspecified.
   static int severitySwatch(String severity) {

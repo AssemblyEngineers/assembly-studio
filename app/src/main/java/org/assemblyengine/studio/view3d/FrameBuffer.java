@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.view3d;
 
+import static org.lwjgl.opengl.GL11C.GL_COLOR_BUFFER_BIT;
+import static org.lwjgl.opengl.GL11C.GL_NEAREST;
 import static org.lwjgl.opengl.GL11C.GL_PACK_ALIGNMENT;
 import static org.lwjgl.opengl.GL11C.GL_RGBA;
 import static org.lwjgl.opengl.GL11C.GL_RGBA8;
@@ -9,9 +11,11 @@ import static org.lwjgl.opengl.GL11C.glFinish;
 import static org.lwjgl.opengl.GL30C.GL_COLOR_ATTACHMENT0;
 import static org.lwjgl.opengl.GL30C.GL_DEPTH_ATTACHMENT;
 import static org.lwjgl.opengl.GL30C.GL_DEPTH_COMPONENT24;
+import static org.lwjgl.opengl.GL30C.GL_DRAW_FRAMEBUFFER;
 import static org.lwjgl.opengl.GL30C.GL_FRAMEBUFFER;
 import static org.lwjgl.opengl.GL30C.GL_FRAMEBUFFER_COMPLETE;
 import static org.lwjgl.opengl.GL30C.GL_MAP_READ_BIT;
+import static org.lwjgl.opengl.GL30C.GL_MAX_SAMPLES;
 import static org.lwjgl.opengl.GL30C.GL_PIXEL_PACK_BUFFER;
 import static org.lwjgl.opengl.GL30C.GL_READ_FRAMEBUFFER;
 import static org.lwjgl.opengl.GL30C.GL_RENDERBUFFER;
@@ -20,6 +24,7 @@ import static org.lwjgl.opengl.GL30C.glBindBuffer;
 import static org.lwjgl.opengl.GL30C.glBindFramebuffer;
 import static org.lwjgl.opengl.GL30C.glBindRenderbuffer;
 import static org.lwjgl.opengl.GL30C.glBindTexture;
+import static org.lwjgl.opengl.GL30C.glBlitFramebuffer;
 import static org.lwjgl.opengl.GL30C.glBufferData;
 import static org.lwjgl.opengl.GL30C.glCheckFramebufferStatus;
 import static org.lwjgl.opengl.GL30C.glDeleteBuffers;
@@ -33,10 +38,12 @@ import static org.lwjgl.opengl.GL30C.glGenBuffers;
 import static org.lwjgl.opengl.GL30C.glGenFramebuffers;
 import static org.lwjgl.opengl.GL30C.glGenRenderbuffers;
 import static org.lwjgl.opengl.GL30C.glGenTextures;
+import static org.lwjgl.opengl.GL30C.glGetInteger;
 import static org.lwjgl.opengl.GL30C.glMapBufferRange;
 import static org.lwjgl.opengl.GL30C.glPixelStorei;
 import static org.lwjgl.opengl.GL30C.glReadPixels;
 import static org.lwjgl.opengl.GL30C.glRenderbufferStorage;
+import static org.lwjgl.opengl.GL30C.glRenderbufferStorageMultisample;
 import static org.lwjgl.opengl.GL30C.glTexImage2D;
 import static org.lwjgl.opengl.GL30C.glUnmapBuffer;
 import static org.lwjgl.opengl.GL30C.glViewport;
@@ -49,7 +56,9 @@ import org.lwjgl.opengl.GL32C;
 
 /// The offscreen surface a frame is drawn into, and the readback that turns it into an image.
 ///
-/// A color texture and a depth renderbuffer sit in one framebuffer object, sized to the pane.
+/// A color texture and a depth renderbuffer sit in one framebuffer object, sized to the pane. Where
+/// the driver offers it, the frame is drawn into a second, multisampled framebuffer and resolved
+/// into the first before it is read, so block edges are smooth instead of stepped.
 ///
 /// A frame is read back without waiting for the GPU. [#issue] asks for the pixels into a pixel
 /// buffer object and puts a fence behind the request, and returns at once. [#newest] says whether
@@ -63,6 +72,10 @@ final class FrameBuffer {
   /// The frames that may be in flight at once. When all are, the oldest is given up for the new
   /// one, which supersedes it.
   private static final int RING = 3;
+
+  /// The samples a pixel of the multisampled surface takes. Four smooths a block edge to the eye,
+  /// and more costs memory and fill for little a viewer can see.
+  private static final int SAMPLES = 4;
 
   /// A frame asked for and not yet delivered.
   static final class Readback {
@@ -123,6 +136,10 @@ final class FrameBuffer {
   private int framebuffer;
   private int color;
   private int depth;
+  // The multisampled surface a frame is drawn into, or 0 where the driver offers too few samples.
+  private int multisample;
+  private int multisampleColor;
+  private int multisampleDepth;
   private int width;
   private int height;
   private final int[] buffers = new int[RING];
@@ -157,6 +174,7 @@ final class FrameBuffer {
     }
     width = newWidth;
     height = newHeight;
+    createMultisample();
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     long bytes = 4L * newWidth * newHeight;
     for (int i = 0; i < RING; i++) {
@@ -167,9 +185,40 @@ final class FrameBuffer {
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
   }
 
+  // A driver that cannot make the multisampled surface still draws, without the smoothing, so the
+  // view never fails over its looks.
+  private void createMultisample() {
+    int samples = Math.min(SAMPLES, glGetInteger(GL_MAX_SAMPLES));
+    if (samples < 2) return;
+    multisample = glGenFramebuffers();
+    multisampleColor = glGenRenderbuffers();
+    glBindRenderbuffer(GL_RENDERBUFFER, multisampleColor);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, width, height);
+    multisampleDepth = glGenRenderbuffers();
+    glBindRenderbuffer(GL_RENDERBUFFER, multisampleDepth);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24, width, height);
+    glBindFramebuffer(GL_FRAMEBUFFER, multisample);
+    glFramebufferRenderbuffer(
+        GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, multisampleColor);
+    glFramebufferRenderbuffer(
+        GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, multisampleDepth);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) releaseMultisample();
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+  }
+
+  private void releaseMultisample() {
+    if (multisample == 0) return;
+    glDeleteFramebuffers(multisample);
+    glDeleteRenderbuffers(multisampleColor);
+    glDeleteRenderbuffers(multisampleDepth);
+    multisample = 0;
+    multisampleColor = 0;
+    multisampleDepth = 0;
+  }
+
   /// Binds the surface and sets the viewport to cover it.
   void bind() {
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, multisample != 0 ? multisample : framebuffer);
     glViewport(0, 0, width, height);
   }
 
@@ -192,6 +241,12 @@ final class FrameBuffer {
   /// Carries the draw parameters through the GPU fence, even if the pane changes in the meantime.
   void issue(boolean empty, long started, RenderThread.Params params) {
     int slot = freeSlot();
+    if (multisample != 0) {
+      // Resolve the samples into the single-sample surface, which is the one read back.
+      glBindFramebuffer(GL_READ_FRAMEBUFFER, multisample);
+      glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
+      glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    }
     glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, buffers[slot]);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -199,6 +254,9 @@ final class FrameBuffer {
     // that can crash when multiple previews resize or close at once.
     glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, 0L);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    // The resolve bound the single-sample surface for drawing. Put the surface that is drawn into
+    // back, so a caller that draws again without binding does not draw where the resolve writes.
+    if (multisample != 0) glBindFramebuffer(GL_DRAW_FRAMEBUFFER, multisample);
     long fence = GL32C.glFenceSync(GL32C.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
     // The fence is only reached once the commands before it are on their way to the GPU.
     glFlush();
@@ -273,6 +331,7 @@ final class FrameBuffer {
       glDeleteFramebuffers(framebuffer);
       glDeleteTextures(color);
       glDeleteRenderbuffers(depth);
+      releaseMultisample();
       framebuffer = 0;
     }
     width = 0;
