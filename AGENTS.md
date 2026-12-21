@@ -36,8 +36,13 @@ checked result. Use the normal app workflow when checking a change.
   run `./gradlew :test :app:shellScreenshots -PstudioDisplay --rerun-tasks`. Without those
   variables the gated tests in root `:test` skip, but `:app:shellScreenshots` counts a skipped
   test as a failure.
-- Look at the screenshots in `app/build/screenshots/` after a visual change, in all three
-  themes.
+- Before a visual change, read `docs/design-system.md` and run `./gradlew baselineScreenshots`.
+  Afterwards run `./gradlew screenshots -Ptheme=dark,light,hc`. Open the images at full size,
+  compare them with the baseline, and fix what you see and capture again before you finish.
+  `-Pscenario=` and `-Psize=` narrow a run. `docs/visual-review.md` has the details.
+- Name the images you opened. Do not describe one you have not looked at.
+- The full display run also writes to `app/build/screenshots/`. Look at those after changing a
+  surface that the workspace scenarios do not reach.
 - Commit messages are plain and imperative. No tool attribution trailers.
 
 ## Writing

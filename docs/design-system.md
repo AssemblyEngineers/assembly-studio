@@ -1,0 +1,208 @@
+# Design system
+
+Studio's look comes from three places: values in
+[`tokens.json`](../app/src/main/resources/org/assemblyengine/studio/theme/tokens.json), the FlatLaf
+defaults that `StudioTheme` builds from them, and the components in `studio/ui` and `studio/ui/kit`.
+Each token carries a usage note. This page covers the decisions that a single note cannot.
+
+## Principles
+
+1. The design leads. The 3D view and the source get the space, and everything else makes room.
+2. Source and space are two views of one thing. Selecting an element marks it in both.
+3. One mark has one meaning. If two states look alike, one of them is wrong.
+4. Each pane has one header row. Commands for a pane sit in its header, and its state sits on the
+   canvas or in its footer.
+5. Regions are cards on the base, and panes inside a region meet at a hairline. Tools and notes
+   over the canvas float without a shadow. Only popups cast one.
+6. A command that cannot run says why. A command with no use in this site is left out.
+
+## Color
+
+| Meaning | Token | Where |
+|---|---|---|
+| Selected element | `cad-selection` | Site tree icon, bar beside the source lines, 3D outline and the dot on its size label, Inspector swatch |
+| Element under the pointer | `cad-hover` | 3D outline and the dot on its size label |
+| Several shapes in one element | `cad-role-1` to `cad-role-6` | Outline and matching Inspector swatch, only when there are two or more |
+| Open tab in a pane, chosen view | `accent` | 2 px underline (`stroke-selection`) |
+| Open file | `surface-selected`, `surface-hover` under the pointer | Capsule behind the file tab, no underline |
+| Caret's line | `editor-current-line`, with the caret's line number in `text-primary` | Editor. Other line numbers are `editor-line-number` |
+| Open pane in the rail, toggled button | `surface-selected` with an `accent-text` icon | Rail and toolbar |
+| Selected row | `surface-selected`, or `surface-selected-focus` when the list has focus | Trees, lists |
+| Hovered, pressed | `surface-hover`, `surface-pressed` | Rows and quiet buttons |
+| Keyboard focus | `focus-ring` | 2 px ring, never a fill |
+| Next step | `accent-fill` | At most one filled button in a pane |
+| Severity | `danger-*`, `warning-*`, `success-*` | Always with an icon or a word |
+
+Magenta belongs to the selected element and blue to the interface. Do not use either for the other.
+`ShapeStroke.ink` chooses between the selection color and the shape colors, so ask it rather than
+naming a role.
+
+## Type
+
+The interface uses the system face, and `ui-body` is the default. Titles use a real medium face where
+the system has one (`UiFaces`), because a synthesized bold is too heavy at 13 px. Use JetBrains Mono
+for source, element and file names, coordinates, hashes and commands. Do not use it for sentences.
+
+Hierarchy comes from weight and from `text-primary`, `text-secondary` and `text-muted`, before size.
+`ui-display` is for Welcome only.
+
+## Spacing and size
+
+Spacing steps are 2, 4, 6, 8, 12, 16, 24 and 32 px. A pane insets its content by `space-12`, and its
+title, text and commands share that left edge.
+
+- `pane-gap` (6 px) is the strip of `surface-base` between regions and at the window's right
+  edge. `pane-line` (1 px) is the hairline between panes of one region. `pane-grab` (8 px) is the
+  area that takes the drag, centred on the divider. `Splitter` lays it over the panes' edges, so
+  layout counts only the gap or the hairline. A plain `JSplitPane` has no such overlay, so its
+  divider is `pane-grab` wide.
+- `radius-pane` (10 px) rounds the pane cards and the canvas's tool palette. `radius-group` (8 px)
+  rounds an Inspector group and the state fills of its rows.
+- `toolbar-height` is 40 px and `header-height` is 32 px. Neighboring headers line up.
+- Read sizes with `StudioTheme.px`. FlatLaf applies the display scale.
+
+## Components
+
+| Need | Use |
+|---|---|
+| Icon command in the rail or toolbar | `Buttons` workspace button, with an accessible name |
+| A region of the workspace | `PaneCard`, or `Splitter.card()` for a split that is a whole region |
+| Resizable panes | `Splitter` between regions, `Splitter.region` between panes of one region |
+| A piece of site state beside the site's name | `TitleCapsule` |
+| Wrapped text | `Prose` |
+| 3D, Top, Side and Render | `ModeBar`, which also holds the view's commands |
+| Extension tools for the canvas | The tool palette, which floats over the canvas's leading edge. It is filled from the extension's toolbar group, names each tool when the canvas is wide enough and hides when Select is the only tool |
+| A group of Inspector settings | `InspectorGroup`, with `QuietFields` on its value fields |
+| Right-click menu of a row | `ContextMenus.build`, with `ContextMenus.installKeys` for Shift+F10 and the Context Menu key |
+| Where the preview came from | `ProvenanceNote` |
+| Vertical groups that hide parts | `Ui.stack`, which leaves no gap for a hidden child |
+| Empty or blocked pane | `EmptyState`: title, one sentence and the next action |
+
+Every control needs resting, hovered, pressed, focused and disabled states, and a selected one where
+it applies. Icons are 16 px SVGs in `icons/` with one stroke weight, tinted from tokens. Give an icon
+button a tooltip with its shortcut. Do not put a card inside a card, or an accent bar on a rounded box.
+An Inspector group is a fill inside its pane card, with no visible edge outside high contrast.
+
+## Workspace shell
+
+The window is `surface-base` with three regions on it, each a rounded card on `surface-panel`: the
+task pane on the left, the work card in the middle and the pinned pane on the right. The rail and
+the top bar sit on the base. `pane-gap` separates the regions. Inside the work card, source,
+preview and drawer meet at `pane-line` hairlines, since panes of one region belong together.
+
+`PaneCard` keeps its children square and paints the base over its own corners after them, so the
+curve stays smooth. `pane-outline` is clear in Dark and Light, where the card already differs from
+the base, and draws the edge in high contrast, where both are black. A divider shows no line at
+rest between regions, and a hairline inside one is `border-subtle`. Under the pointer any divider
+draws a `border-control` line, and `accent` while it is dragged. A double click restores its default
+place.
+
+The top bar reads as the window's title. The site's name is a quiet button in `ui-title` and
+`text-primary`, and `TitleCapsule` holds the state beside it: the world snapshot chip, a Sample
+capsule when the site is the recorded demo, then Back and Forward, then the Solve capsule. A capsule
+is fully rounded, filled with `surface-panel` and edged with `border-subtle` (`border-control` in
+high contrast). The next steps sit at the right end, followed by the command palette and Settings.
+
+## Editor and preview
+
+The open file is a filled capsule `control-height-compact` tall with `radius-md` corners, and the
+other tabs stay on the bare row. High contrast adds a `border-strong` outline. A tab's close mark
+keeps its room on every tab and shows only on the open file and the tab under the pointer. The
+breadcrumb above the source draws the part the caret is in, the element or else the file's name, in
+`text-primary` and the rest in `text-muted`. The scroll bars are `editor-scrollbar-width` wide, a
+pill thumb on a track the color of the source.
+
+Everything that floats over the canvas is one family: `surface-raised` with a `border-subtle` edge.
+
+- The tool palette sits at the leading edge with `radius-pane` corners. Notices and hints keep clear
+  of it, and the scene keeps the whole canvas under it.
+- An element's size label is a neutral pill: its name in `text-primary`, its measurement in
+  `text-secondary`, led by a dot of `cad-selection` or `cad-hover` when it is selected or under the
+  pointer.
+- The grip hint and the camera hint are pills at the bottom of the canvas. At most one shows.
+
+The 3D frame is drawn with 4x multisampling where the driver offers it. Far cells fade toward the
+canvas color, at most halfway, and a marked cell keeps its color at any distance. The ground grid
+lies under the scene's lowest cells, in `cad-ground-grid` every block and `cad-ground-grid-chunk`
+every chunk, and fades with distance from the point the camera orbits.
+
+## Inspector
+
+Each group of settings, such as a shape, the block or an extension's section, is an `InspectorGroup`:
+an `inspector-group` fill with `radius-group` corners and an `inspector-group-edge` that matches
+the fill except in high contrast. The fill shows which rows belong together, so rows inside need no
+dividers.
+
+A value field rests as a recess, an `inspector-field` fill with an `inspector-field-edge`.
+`border-strong` outlines it on hover and `focus-ring` on focus. A read-only value has no edge at
+rest. A setting's description is not printed under its row. Hovering or focusing the row shows the
+description and its default in the help line below the groups, and both stay in the control's
+tooltip and accessible description.
+
+## Menus
+
+A row's right-click menu lists its commands in one group order: the row's primary command, other
+places it can be seen, edits, copies, then creation and housekeeping. A line separates groups, and
+an empty group leaves none. A command that never applies here is left out, and one that cannot run
+now stays and says why. A context menu never offers a command that changes a world: Apply and Roll
+back stay in the Plans pane. The 3D view has its own menu (show selection and reset zoom, add a
+note, then the Inspector and the editor), which Shift+F10 and the Context Menu key also open.
+
+The View menu lists the panes, a Run submenu, then a Preview submenu for everything that acts on the
+preview, a Layout submenu (`MenuBars.LAYOUT_MENU`) and a Theme submenu. Layout holds only actions
+that windows and extensions place there, so it hides while it is empty, and it is the one submenu an
+action can name as its place.
+
+## Interaction
+
+- Every command has an action id, a palette entry and a keyboard path.
+- The preview header expands the preview, and the same command restores the layout. The toolbar
+  offers the way back too.
+- Dragging, double-clicking and the keyboard all resize panes. A layout never shrinks source or
+  preview below its minimum. It moves to a switcher instead.
+- A tree folder is named by its path from the nearest folder that holds files, so the part that
+  tells two folders apart stays visible. Assistive technology still gets the full path.
+- Motion shows that work continues, or that a control answered. Hover and press fills ease over
+  `motion-fast`, a popup fades in over `motion-fast`, and a selection slides within its own control
+  over `motion-standard`, all on `motion-ease-out` through `ui.Motion`. Nothing that holds content
+  moves, and nothing moves for decoration. Motion is off until `StudioMain` turns it on, so tests
+  and captures paint the end state of every change. In a running Studio, Reduce motion in Settings,
+  Appearance (`app.reduce-motion`) turns it off, and so does `-Dstudio.reducedMotion=true`.
+
+## Why the workspace is arranged this way
+
+An audit of the earlier captures found these problems, in order of cost:
+
+1. The 3D canvas had about a quarter of a 1440x900 window. Five stacked rows and a tool strip
+   holding one tool took the rest of its pane.
+2. The selected element was magenta in the tree and on its size label, but orange in 3D, and had
+   no mark in the source.
+3. A filled blue block meant open pane, pressed toggle and keyboard focus alike.
+4. Dark 6 px gutters were the strongest lines in the window.
+5. Pane titles sat at different heights and repeated the rail's icons.
+6. Deep folders repeated their whole path and lost the end of it.
+
+Three arrangements were prototyped from rendered panes and judged against five kinds of user.
+
+| | Bench | Stage | Deck |
+|---|---|---|---|
+| Arrangement | Flush panes, slim rail, preview leads | Full-window scene, floating panels | Source and views as tabs in one area |
+| Newcomer | Sees source and result together | Sees the scene, but source looks optional | Has to find the view |
+| Developer | Source stays full height | Source is a small floating box | Source gets full width |
+| Spatial designer | Large canvas, expands with one command | Largest canvas, partly covered | Full canvas, no source |
+| Agent-first user | Conversation beside the result | Conversation covers the scene | Conversation beside one half |
+| Power user | Predictable, keyboard driven | Panels to manage | Fast switching |
+
+Studio uses Bench. Stage covers the cells being worked on, and Deck hides one half of the link between
+source and space. Bench borrows one header per view from Deck and canvas overlays from Stage.
+
+A later pass kept Bench's arrangement and changed its surface. Its flush panes became the three
+cards described under Workspace shell, with hairlines only inside the work card, and the canvas
+tools moved from a strip beside the scene to a palette over it. `build/screenshots-flat` keeps the
+look before that pass (see [Visual review](visual-review.md)).
+
+## Related documents
+
+- [Visual review](visual-review.md): capturing and comparing the workspace before and after a change.
+- [UX review by persona](ux-review.md): task flows and information architecture, followed through
+  four kinds of user.
