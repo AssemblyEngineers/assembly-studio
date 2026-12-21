@@ -17,7 +17,7 @@ import org.assemblyengine.studio.view3d.RecordedScene;
 ///
 /// The recorded requests are the ones this class makes, so it asks for exactly the regions, details
 /// and snapshot the recordings answer. The demo design lies inside the area the tiles cover, and
-/// the camera starts framed on it.
+/// the camera starts on it and the tower north of it.
 public final class DemoScene {
   private DemoScene() {}
 
@@ -86,17 +86,22 @@ public final class DemoScene {
     return new RecordedScene(new SceneClient(serve), serve.siteRoot(), requests, archive);
   }
 
-  /// A camera that sees the whole design from the south, with east on the right and the terrain the
-  /// tiles hold in front of it.
+  /// A camera that sees the whole design and the tower behind it from the south, with east on the
+  /// right and the terrain the tiles hold in front of them.
+  ///
+  /// A camera framed on the design alone leaves the tower, which stands north-east of it, past the
+  /// right edge of a pane narrower than it is tall. The recorded-home fit cannot bring it back,
+  /// since it measures only the design's outlines and the tower is terrain. So the target sits
+  /// between the design and the tower, and the camera looks a little east of north, which puts the
+  /// tower above the platform deck instead of beside it. The distance also takes in the meadow the
+  /// tower stands on, the top of its tile, so that the east edge of that block is not cut off. All
+  /// of it shows whole as recorded in a pane about three quarters as wide as it is tall. A narrower
+  /// pane backs the camera away from the same target, which keeps the design inside.
   public static Camera home() {
-    return Camera.framing(corner(DESIGN.min()), corner(DESIGN.max()), YAW, PITCH);
+    return new Camera(136, 72, -60, YAW, PITCH, 116);
   }
 
-  // Looking north from the south and a little east, down at about a third of a right angle.
-  private static final double YAW = Math.toRadians(160);
-  private static final double PITCH = Math.toRadians(42);
-
-  private static double[] corner(Point point) {
-    return new double[] {point.x(), point.y(), point.z()};
-  }
+  // From the south and a little west, looking down at a little under half a right angle.
+  private static final double YAW = Math.toRadians(190);
+  private static final double PITCH = Math.toRadians(40);
 }

@@ -23,6 +23,7 @@ import org.assemblyengine.studio.RealTerrainFixture;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.SceneClient;
 import org.assemblyengine.studio.serve.SceneTile;
+import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.RecordedScene;
 import org.assemblyengine.studio.view3d.TileMesh;
@@ -291,31 +292,42 @@ class DemoSceneTest {
   }
 
   @Test
-  void theHomeCameraLooksAtTheMiddleOfTheDesignAndSeesAllOfIt() {
+  void theHomeCameraSeesTheDesignTheTowerAndItsMeadowWholeInATallPane() {
     var home = DemoScene.home();
-    var min = DemoScene.DESIGN.min();
-    var max = DemoScene.DESIGN.max();
-
-    assertEquals((min.x() + max.x() + 1) / 2.0, home.x(), 1e-9);
-    assertEquals((min.y() + max.y() + 1) / 2.0, home.y(), 1e-9);
-    assertEquals((min.z() + max.z() + 1) / 2.0, home.z(), 1e-9);
     assertTrue(home.distance() > 20 && home.distance() < 200, "distance " + home.distance());
     // The eye is south of the design, in the region the recorded terrain covers.
-    assertTrue(home.eye()[2] > max.z());
+    assertTrue(home.eye()[2] > DemoScene.DESIGN.max().z());
 
-    for (double aspect : new double[] {1.0, 1.6}) {
-      for (double[] corner : corners(min, max)) {
-        double[] ndc = project(home, aspect, corner);
-        assertTrue(
-            Math.abs(ndc[0]) <= 1 && Math.abs(ndc[1]) <= 1 && ndc[2] <= 1,
-            "corner "
-                + java.util.Arrays.toString(corner)
-                + " projects to "
-                + ndc[0]
-                + ", "
-                + ndc[1]);
+    // 0.75 is the 3D view of a 1440 by 900 workspace with the site tree open, the narrowest pane
+    // that shows the recorded camera unchanged. The tower stood past its right edge when the
+    // camera framed the design alone, and the recorded-home fit cannot see terrain to correct that.
+    for (double aspect : new double[] {0.75, 1.0, 1.8}) {
+      for (var box : List.of(DemoScene.DESIGN, DemoScene.TOWER, meadow())) {
+        for (double[] corner : corners(box.min(), box.max())) {
+          double[] ndc = project(home, aspect, corner);
+          assertTrue(
+              Math.abs(ndc[0]) <= 1 && Math.abs(ndc[1]) <= 1 && ndc[2] <= 1,
+              "corner "
+                  + java.util.Arrays.toString(corner)
+                  + " at aspect "
+                  + aspect
+                  + " projects to "
+                  + ndc[0]
+                  + ", "
+                  + ndc[1]);
+        }
       }
     }
+  }
+
+  // The top of the tower tile, at the height of the tower's lowest floor. Its east edge was cut
+  // off by the pane when only the design and the tower were measured.
+  private static Span meadow() {
+    var tile = DemoScene.TOWER_TILE;
+    long floor = DemoScene.TOWER.min().y();
+    return new Span(
+        new Point(tile.min().x(), floor, tile.min().z()),
+        new Point(tile.max().x(), floor, tile.max().z()));
   }
 
   private static List<double[]> corners(Point min, Point max) {
