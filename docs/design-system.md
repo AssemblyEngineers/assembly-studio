@@ -141,7 +141,10 @@ so a pane that was narrow for a moment while it opened does not leave the site s
 The 3D frame is drawn with 4x multisampling where the driver offers it. Far cells fade toward the
 canvas color, at most halfway, and a marked cell keeps its color at any distance. The ground grid
 lies under the scene's lowest cells, in `cad-ground-grid` every block and `cad-ground-grid-chunk`
-every chunk, and fades with distance from the point the camera orbits.
+every chunk, and fades with distance from the point the camera orbits. Over captured terrain
+deeper than 16 blocks (`GroundGrid.SHALLOW`) the grid sits at the top of the lowest world tile and
+is drawn behind the scene, so it fills the empty canvas around the terrain and never crosses
+ground or water.
 
 ## Inspector
 
@@ -215,8 +218,11 @@ pass over it. The top bar's Layout menu hangs from the right edge of its button 
 from the window's edges. High contrast keeps its `shadow-popup` outline in place of the hairline.
 `StudioTheme` sets the FlatLaf keys and `PopupSurface` paints the edge, so a new menu needs no
 styling of its own. A sheet such as Trust site is a `radius-pane` card with a `border-subtle` edge
-and the `shadow-dialog` shadow (the outline in high contrast). Settings opens as an ordinary
-window, so macOS draws its corners, edge and shadow. Inside, it sits on `surface-base`: the page
+and the `shadow-dialog` shadow (the outline in high contrast). Settings is the same card, centred
+over its window, but a window of its own that blocks nothing (`DialogScaffold.showCard`). It has no
+title bar, so its heading says Settings, with a quiet line under it, and dragging the heading moves
+it. Where the screen cannot show a see-through window it opens as an ordinary titled window instead.
+Inside, it sits on `surface-base`: the page
 list is a `PaneCard` in the sidebar's style, and the page is a `PaneCard` of `InspectorGroup` cards
 (`SettingsGroup`), each with its help as quiet text under its controls.
 

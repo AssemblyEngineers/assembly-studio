@@ -319,14 +319,17 @@ What the confirmations showed, ranked. None is fixed yet.
 The step by step notes for every walkthrough image are in
 `build/visual-review/walkthrough/notes.md` after a run.
 
-What the last full capture showed, by eye, in the three themes. None is fixed yet.
+What the last full capture showed, by eye, in the three themes. Items 2 and 3 say what has
+been fixed since. The rest is open.
 
 1. The site tree's file and element menus have no title and open over the row they belong to, so
    the row's name is hidden while its menu is up. Size: small.
-2. Settings is an ordinary window whose edge macOS should draw. In the capture it is a square
-   block with no shadow, and Reduce motion is disabled there. Size: small.
-3. The neotrains sample has no ground grid, and its tower is cut by the right edge at the recorded
-   camera. Size: medium, since it needs the sample's box to reach the 3D view.
+2. Fixed: Settings opens as a rounded card with its own heading, and a capture attaches its
+   temporary preferences, so Reduce motion is enabled there. Still open: on the dark theme the
+   card's shadow is hard to see against the dark canvas. Size: small.
+3. Fixed: the neotrains sample draws the ground grid on the empty canvas around its terrain.
+   Still open: its tower is cut by the right edge at the recorded camera. Size: medium, since it
+   needs the sample's box to reach the 3D view.
 4. With the tool palette open and a framed element, the road finding's bar runs under the palette.
    Size: small.
 5. In Side, the size label sits over the element's handles. Size: small.

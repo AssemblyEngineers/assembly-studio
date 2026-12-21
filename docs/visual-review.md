@@ -44,8 +44,8 @@ dialogs are windows.
 
 - Each capture opens a new window with its own preferences in a temporary home folder. It never
   reads your sites, layouts or settings. Local sites are written to that folder.
-- It waits for the site, the 3D frame and the state the scenario asks for. It does not sleep for a
-  guessed time.
+- It waits for the site, the 3D frame, the terrain images of a Top or Side view and the state
+  the scenario asks for. It does not sleep for a guessed time.
 - A capture fails when its state never arrives, when the 3D view is blank or its frame is out of
   date, or when any thread throws. The old image is deleted first, so it cannot pass for a new one.
 - The run finishes the other captures, names each failure and exits with 1.
