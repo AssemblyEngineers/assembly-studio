@@ -500,7 +500,8 @@ public class InspectorViewTest {
                 image.getRGB(grip.x + dxGrip, grip.y + dyGrip),
                 "Legend must not cover the lower right grip");
         var topLeft = SwingUtilities.convertPoint(view, drawing.x, drawing.y, fixture.pane);
-        int panel = StudioTheme.color("surface-panel").getRGB();
+        // The legend is a floating card in the hint's surface.
+        int panel = StudioTheme.color("surface-raised").getRGB();
         int leftLegendPixels = 0;
         // Either left corner is far from the grip in the lower right.
         for (int py = topLeft.y; py < topLeft.y + drawing.height; py++)

@@ -1820,7 +1820,9 @@ public class View3dPaneTest {
     pane.setSize(narrow);
     layoutAll(pane);
     int line = hint.getFontMetrics(hint.getFont()).getHeight();
-    assertTrue(hint.getHeight() >= 2 * line, "it wraps: " + hint.getBounds());
+    // A narrow canvas takes a shorter form of the hint on one line, not a wrapped pill.
+    assertTrue(hint.getHeight() < 2 * line, "it keeps to one line: " + hint.getBounds());
+    assertNotEquals(ViewControls.sceneHint(), hint.getText());
     assertCameraHintFits(pane);
     int chrome = pane.getHeight() - pane.editBounds().height;
     pane.setSize(narrow.width, chrome + line);

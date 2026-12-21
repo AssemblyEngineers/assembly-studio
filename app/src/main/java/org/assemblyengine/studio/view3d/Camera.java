@@ -81,6 +81,30 @@ public record Camera(double x, double y, double z, double yaw, double pitch, dou
     return new Camera(middle[0], middle[1], middle[2], yaw, pitch, distance);
   }
 
+  /// The radius of the sphere that [#framing] fitted this camera's distance to, which is all a
+  /// recorded camera says of its subject.
+  double framedRadius() {
+    return distance * Math.sin(FIELD_OF_VIEW / 2) / FRAMING_MARGIN;
+  }
+
+  /// The radius of the subject a recorded camera shows whole: its framed sphere less the framing
+  /// margin. A bounding sphere overshoots its box in most directions, so a view that cuts into the
+  /// sphere's outer part usually still shows the subject.
+  double subjectRadius() {
+    return framedRadius() / FRAMING_MARGIN;
+  }
+
+  /// The tangent of half the vertical field of view, which turns a direction's slope into its share
+  /// of the view's half height.
+  static double halfFieldTangent() {
+    return Math.tan(FIELD_OF_VIEW / 2);
+  }
+
+  /// The same orientation and target seen from `other` blocks away.
+  Camera atDistance(double other) {
+    return new Camera(x, y, z, yaw, pitch, other);
+  }
+
   /// Fits this orientation to the actual visible window, not a sphere constrained by its shorter
   /// axis. A tall or wide design can use the room the viewport has on that axis. View width and
   /// height are the usable dimensions relative to full viewport height.

@@ -25,6 +25,11 @@ record SceneProjection(
   // only corners nearer than the target slide farther than the target does.
   private static final int SHIFT_ATTEMPTS = 12;
 
+  // The farthest a recorded camera backs away, as a multiple of its own distance, and the
+  // halvings that find the distance between. Forty halvings of that range land well under a block.
+  private static final double RECORDED_FARTHEST = 50;
+  private static final int RECORDED_STEPS = 40;
+
   SceneProjection(Camera camera, int width, int height, Rectangle area, boolean walking) {
     this(camera, width, height, area, walking, Integer.MIN_VALUE);
   }
@@ -145,6 +150,59 @@ record SceneProjection(
     if (roomX <= minimum || roomY <= minimum) return null;
     var fitted = camera.frame(box, roomX / y, roomY / y);
     return obscured() ? shiftedInto(fitted, box, padded) : fitted;
+  }
+
+  /// Fits a recorded camera's subject into the scene area, keeping its orientation. `subject` is
+  /// the box it shows, or null where none is known: then the sphere that `framed` was made to show
+  /// by [Camera#framing] stands in for it. Returns null where the recorded camera stands as it was
+  /// made: with its subject already inside the padded clear area, or with no room.
+  Camera frameRecorded(Camera framed, Extent subject, int padding) {
+    if (!hasRoom()) return null;
+    var box = subject == null ? null : withinSphere(subject, framed);
+    if (box == null) return frameRecordedSphere(framed, padding);
+    var padded = paddedArea(padding);
+    // A subject that already shows whole keeps the camera its author chose.
+    if (withCamera(framed).contains(box, padded)) return null;
+    // Beside a floating palette the target slides so the subject's middle sits in the clear area.
+    double slide = obscured() ? -(padded.getCenterX() - width / 2.0) / height : 0;
+    if (withCamera(framed.pan(slide, 0)).contains(box, padded)) return framed.pan(slide, 0);
+    double near = framed.distance();
+    double far = near * RECORDED_FARTHEST;
+    if (!withCamera(framed.atDistance(far).pan(slide, 0)).contains(box, padded)) return null;
+    // Back away only as far as the corners need, so a larger pane never shows the subject smaller.
+    for (int step = 0; step < RECORDED_STEPS; step++) {
+      double middle = (near + far) / 2;
+      if (withCamera(framed.atDistance(middle).pan(slide, 0)).contains(box, padded)) far = middle;
+      else near = middle;
+    }
+    return framed.atDistance(far).pan(slide, 0);
+  }
+
+  /// The part of `subject` inside the cube around the sphere `framed` was made to show, or null
+  /// when they miss. An authored element far from the recorded view cannot widen the fit.
+  private static Extent withinSphere(Extent subject, Camera framed) {
+    double radius = framed.framedRadius();
+    var clipped =
+        new Extent(
+            Math.max(subject.minX(), (int) Math.floor(framed.x() - radius)),
+            Math.max(subject.minY(), (int) Math.floor(framed.y() - radius)),
+            Math.max(subject.minZ(), (int) Math.floor(framed.z() - radius)),
+            Math.min(subject.maxX(), (int) Math.ceil(framed.x() + radius)),
+            Math.min(subject.maxY(), (int) Math.ceil(framed.y() + radius)),
+            Math.min(subject.maxZ(), (int) Math.ceil(framed.z() + radius)));
+    boolean empty =
+        clipped.minX() > clipped.maxX()
+            || clipped.minY() > clipped.maxY()
+            || clipped.minZ() > clipped.maxZ();
+    return empty ? null : clipped;
+  }
+
+  /// Fits the whole sphere a recorded camera was framed to, margin included, when its subject, the
+  /// sphere less that margin, does not show whole in the clear area.
+  private Camera frameRecordedSphere(Camera framed, int padding) {
+    var sphere = new SphereFit(width, height);
+    if (sphere.shows(framed.distance(), framed.subjectRadius(), clearArea())) return null;
+    return sphere.fitInto(framed, framed.framedRadius(), paddedArea(padding), obscured());
   }
 
   /// Slides a fit centered on the lens so the box's middle sits at the middle of `padded`, and

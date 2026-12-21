@@ -13,6 +13,7 @@ import java.awt.font.TextLayout;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Path2D;
 import java.awt.geom.Rectangle2D;
+import java.awt.geom.RoundRectangle2D;
 import java.text.AttributedString;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -601,12 +602,22 @@ final class ExtensionOverlayLayer {
     }
   }
 
+  /// The key floats over the canvas, so it takes the camera hint's rounded surface and edge: one
+  /// family for everything over the scene. The edge stays inside the key's bounds, which the
+  /// repaint of a moved key relies on.
   private static void paintKeyBase(Graphics2D g, int x, int y, int width, int height) {
-    int border = StudioTheme.px("stroke-hairline");
-    g.setColor(StudioTheme.color("border-control"));
-    g.fillRect(x, y, width, height);
-    g.setColor(StudioTheme.color("surface-panel"));
-    g.fillRect(x + border, y + border, width - 2 * border, height - 2 * border);
+    var base = (Graphics2D) g.create();
+    try {
+      base.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+      float arc = Math.min(height, StudioTheme.px("radius-pane") * 2f);
+      var card = new RoundRectangle2D.Float(x, y, width - 1, height - 1, arc, arc);
+      base.setColor(StudioTheme.color("surface-raised"));
+      base.fill(card);
+      base.setColor(StudioTheme.color("border-subtle"));
+      base.draw(card);
+    } finally {
+      base.dispose();
+    }
   }
 
   private static void paintSwatch(Graphics2D g, String token, int x, int y, int size) {

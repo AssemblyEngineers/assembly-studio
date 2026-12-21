@@ -180,6 +180,66 @@ class SceneFramingTest {
     assertEquals(48.5, pose.y());
   }
 
+  @Test
+  void aRecordedHomeIsFittedToThePaneUntilTheBuilderMoves() {
+    var recorded =
+        Camera.framing(new double[] {92, 60, -42}, new double[] {147, 67, -28}, 2.8, 0.7);
+    pose = recorded;
+    var sample =
+        new SceneFraming(
+            recorded,
+            true,
+            next -> {
+              pose = next;
+              placements.add(next);
+            },
+            () -> {});
+    var beside = besidePalette();
+
+    sample.layout(() -> null, beside, true);
+    assertEquals(1, placements.size());
+    var fitted = placements.get(0);
+    assertTrue(fitted.distance() > recorded.distance(), "the narrow pane is fitted, not cropped");
+    assertEquals(recorded.yaw(), fitted.yaw());
+    assertEquals(fitted, sample.reset());
+
+    sample.builderMoved();
+    pose = pose.orbit(0.2, 0);
+    sample.layout(() -> null, besidePalette(), true);
+    assertEquals(1, placements.size(), "a camera the builder moved stays where it is");
+    sample.refitRecordedHome(besidePalette(), null);
+    assertEquals(fitted, sample.reset(), "the same pane fits the same home");
+    sample.refitRecordedHome(scene(), null);
+    assertEquals(recorded, sample.reset(), "with the palette closed the recorded camera returns");
+  }
+
+  @Test
+  void aSiteFrameComesNearerWhenThePaneGrowsAfterANarrowMoment() {
+    var site = new Extent(0, 0, 0, 15, 8, 15);
+    framing.worldArrived(new Camera(8, 4, 8, 2.6, 0.45, 25), 1.0, false, site, null, sized(240));
+    var narrow = pose;
+
+    framing.layout(() -> null, sized(560), true);
+    var wide = pose;
+    assertTrue(wide.distance() < narrow.distance(), "the wider pane shows the site larger");
+    assertEquals(sized(560).fit(site), wide, "the same fit a pane this size starts with");
+
+    framing.layout(() -> null, sized(548), true);
+    assertEquals(wide, pose, "a frame that still fits does not move for a small change");
+    framing.layout(() -> null, sized(300), true);
+    assertTrue(pose.distance() > wide.distance(), "a frame that no longer fits backs away");
+  }
+
+  private SceneFraming.View sized(int width) {
+    var projection = new SceneProjection(pose, width, 500, new Rectangle(0, 0, width, 500));
+    return new SceneFraming.View(ViewMode.SCENE, projection, 8);
+  }
+
+  private SceneFraming.View besidePalette() {
+    var projection = new SceneProjection(pose, 470, 680, new Rectangle(0, 0, 470, 680), false, 124);
+    return new SceneFraming.View(ViewMode.SCENE, projection, 8);
+  }
+
   private SceneFraming.View scene() {
     return view(ViewMode.SCENE);
   }

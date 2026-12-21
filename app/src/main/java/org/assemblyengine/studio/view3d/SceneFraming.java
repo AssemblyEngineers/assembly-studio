@@ -15,6 +15,10 @@ import org.assemblyengine.studio.view3d.SliceSource.Extent;
 final class SceneFraming {
   /// The persistent scene area excludes chrome that also has to fit around the reset pose.
   record View(ViewMode mode, SceneProjection projection, int padding) {
+    Camera fitRecorded(Camera recorded, Extent subject) {
+      return mode == ViewMode.SCENE ? projection.frameRecorded(recorded, subject, padding) : null;
+    }
+
     Camera fit(Extent extent) {
       return fitFrom(projection.camera(), extent);
     }
@@ -30,6 +34,10 @@ final class SceneFraming {
   }
 
   private record DesignFrame(Camera pose, Extent extent) {}
+
+  // A fit that still holds moves to a nearer one only when it is at least this much nearer, so a
+  // pane that settles by a pixel or two does not nudge the camera.
+  private static final double NEARER_FIT = 0.98;
 
   private final Consumer<Camera> place;
   private Camera home;
@@ -54,6 +62,9 @@ final class SceneFraming {
   private boolean extentFitted;
   private Camera heldSuggestion;
   private final Timer outlineDeadline;
+  // The camera a recorded sample opened with, framed for no window in particular, while no fitted
+  // or suggested home has replaced it. Layout and Fit to site fit its subject to the pane.
+  private Camera recorded;
 
   /// @param outlineDeadlinePassed runs on the event thread when a held first frame has waited for
   ///   outlines as long as it may
@@ -61,6 +72,7 @@ final class SceneFraming {
       Camera home, boolean homeReady, Consumer<Camera> place, Runnable outlineDeadlinePassed) {
     this.home = home;
     this.homeReady = homeReady;
+    recorded = homeReady ? home : null;
     this.framed = homeReady;
     this.place = place;
     // Long enough for a check on a busy machine; only a check that never comes waits it out.
@@ -117,6 +129,7 @@ final class SceneFraming {
   }
 
   private boolean recordHome(Camera pose, boolean placeAutomatically, boolean provisional) {
+    recorded = null;
     home = pose;
     homeReady = true;
     homeProvisional = provisional;
@@ -224,6 +237,9 @@ final class SceneFraming {
   }
 
   void outlinesPublished(Extent authored, Extent grounded, boolean declarationsPresent, View view) {
+    // The outlines are the first box a recorded sample's fit can measure; until now its sphere
+    // stood in, which is larger than the subject it holds.
+    if (!moved && view.mode() == ViewMode.SCENE) followRecordedHome(authored, view);
     firstGroundedExtent = grounded;
     var extent = SlicePane.union(authored, firstGroundedExtent);
     if (extent != null) {
@@ -297,9 +313,29 @@ final class SceneFraming {
     return view.fit(extent == null ? terrainOrCells : extent);
   }
 
+  /// Fits a recorded sample's home to the pane when its subject would run past the canvas or under
+  /// the floating palette, so Reset and Fit to site show it whole, and returns to the recorded
+  /// camera once it fits as made. Does nothing once another home replaced the recorded one.
+  ///
+  /// A recorded camera brings no box, so `authored` (the design's outlines) stands for its subject
+  /// once they have arrived.
+  void refitRecordedHome(View view, Extent authored) {
+    if (recorded == null) return;
+    var fitted = view.fitRecorded(recorded, authored);
+    home = fitted != null ? fitted : recorded;
+  }
+
+  /// Refits a recorded home the pane still shows, or an earlier fit of it, and places the result.
+  private void followRecordedHome(Extent authored, View view) {
+    if (recorded == null || !home.equals(view.projection().camera())) return;
+    refitRecordedHome(view, authored);
+    if (!home.equals(view.projection().camera())) place.accept(home);
+  }
+
   void layout(Supplier<Extent> authored, View view, boolean allowRefit) {
     if (moved || view.mode() != ViewMode.SCENE) return;
     if (allowRefit) {
+      followRecordedHome(authored.get(), view);
       refitDesign(authored, view);
       refitExtent(view);
     }
@@ -337,9 +373,13 @@ final class SceneFraming {
     if (designFrame != null
         || extentFrame == null
         || !extentFrame.equals(view.projection().camera())) return;
-    // A rough frame still needs its first fit. An actual fit stays put while it fits the pane.
-    if (extentFitted && view.fits(terrainOrCells)) return;
+    // A rough frame still needs its first fit. An actual fit that still fits the pane never backs
+    // away, but it comes nearer once the pane has grown since: a pane that was narrow for a moment
+    // while it opened would otherwise leave the site small in the wider pane that follows.
     var fitted = view.fit(terrainOrCells);
-    if (fitted != null) recordExtentFrame(fitted, true);
+    if (fitted == null) return;
+    boolean holds = extentFitted && view.fits(terrainOrCells);
+    if (holds && fitted.distance() >= extentFrame.distance() * NEARER_FIT) return;
+    recordExtentFrame(fitted, true);
   }
 }

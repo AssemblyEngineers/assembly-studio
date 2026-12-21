@@ -6,6 +6,7 @@ import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
@@ -24,9 +25,19 @@ import org.assemblyengine.studio.ui.Ui;
 /// is the pane's decision. This class owns their look, their place and the camera hint's question
 /// of whether the builder still needs it.
 final class CanvasHints {
-  private final JTextArea grip =
-      new Hint("Drag a grip, or press Tab to edit with keys", "previewGripHint");
-  private final JTextArea camera = new Hint(ViewControls.sceneHint(), "previewCameraHint");
+  // Each hint has shorter forms for a canvas too narrow for its whole line. They drop the
+  // alternatives first, which the Help dialog lists, then the move a builder finds by trying.
+  private static final List<String> GRIP =
+      List.of("Drag a grip, or press Tab to edit with keys", "Drag a grip, or press Tab");
+  private static final List<String> SCENE_SHORT =
+      List.of(
+          "Drag to pan. Right-drag to orbit. Scroll to zoom.",
+          "Right-drag to orbit. Scroll to zoom.");
+  private static final List<String> WALK_SHORT =
+      List.of("Drag to look. Scroll to move. Escape to stop.", "Scroll to move. Escape to stop.");
+
+  private final Hint grip = new Hint(GRIP, "previewGripHint");
+  private final Hint camera = new Hint(sceneForms(), "previewCameraHint");
   private BooleanSupplier cameraWanted = () -> false;
   private Runnable cameraUsed = () -> {};
 
@@ -44,7 +55,22 @@ final class CanvasHints {
 
   /// Words the camera hint for walking or for orbiting.
   void walking(boolean on) {
-    camera.setText(on ? ViewControls.walkHint() : ViewControls.sceneHint());
+    camera.forms(on ? walkForms() : sceneForms());
+  }
+
+  private static List<String> sceneForms() {
+    return withShortForms(ViewControls.sceneHint(), SCENE_SHORT);
+  }
+
+  private static List<String> walkForms() {
+    return withShortForms(ViewControls.walkHint(), WALK_SHORT);
+  }
+
+  private static List<String> withShortForms(String whole, List<String> shorter) {
+    var forms = new ArrayList<String>();
+    forms.add(whole);
+    forms.addAll(shorter);
+    return forms;
   }
 
   boolean cameraWanted() {
@@ -77,32 +103,28 @@ final class CanvasHints {
     return true;
   }
 
-  private JTextArea visible() {
+  private Hint visible() {
     if (grip.isVisible()) return grip;
     return camera.isVisible() ? camera : null;
   }
 
-  /// Places the visible hint centered below `top`, to the right of `left`, above the canvas floor.
+  /// Places the visible hint centered below `top` in the room right of `left`, above the canvas
+  /// floor. A pill that wrapped read as a notice and drifted off the room's middle, so a narrow
+  /// room takes the hint's shorter form on one line. A room too narrow for every one-line form,
+  /// such as a narrow pane beside a labeled tool rail, wraps the shortest form rather than losing
+  /// the hint, and a room narrower than that form's longest word shows none.
   ///
   /// @param floorReserve height at the bottom of the canvas that a slice's notice takes
   void layout(JLayeredPane canvas, int left, int top, int gap, int floorReserve) {
     var hint = visible();
     if (hint == null) return;
-    var insets = hint.getInsets();
     int room = canvas.getWidth() - left - 2 * gap;
     int bottom = canvas.getHeight() - gap - floorReserve;
-    if (room <= insets.left + insets.right) {
+    int width = hint.fit(room);
+    if (width <= 0) {
       hint.setBounds(0, 0, 0, 0);
       return;
     }
-    var metrics = hint.getFontMetrics(hint.getFont());
-    int width =
-        Math.min(
-            room,
-            metrics.stringWidth(hint.getText())
-                + insets.left
-                + insets.right
-                + StudioTheme.px("space-4"));
     hint.setSize(width, Short.MAX_VALUE);
     int height = hint.getPreferredSize().height;
     // A short canvas can have room for the controls but nowhere to show the whole hint.
@@ -127,8 +149,11 @@ final class CanvasHints {
   }
 
   private static final class Hint extends JTextArea {
-    Hint(String text, String name) {
-      super(text);
+    private List<String> forms;
+
+    Hint(List<String> forms, String name) {
+      super(forms.getFirst());
+      this.forms = List.copyOf(forms);
       setName(name);
       setEditable(false);
       setFocusable(false);
@@ -145,6 +170,48 @@ final class CanvasHints {
       // A pill like the outline's label, so everything that floats over the scene is one family.
       setOpaque(false);
       setVisible(false);
+      // A text area's accessible context reads the area's place on screen when it is created. Made
+      // during layout, while the canvas is joining or leaving a window, that read can fail inside
+      // AWT, so the context is made here, before the hint is ever shown.
+      getAccessibleContext();
+    }
+
+    /// Words the hint with `next`, longest first, starting from the whole form.
+    void forms(List<String> next) {
+      forms = List.copyOf(next);
+      setText(forms.getFirst());
+      // A shortened hint still offers every control to a screen reader.
+      getAccessibleContext().setAccessibleDescription(null);
+    }
+
+    /// Takes the longest form that fits `room` on one line, or else the shortest form wrapped to
+    /// `room`, and returns the pill's width. Returns 0 when even a word of the shortest form does
+    /// not fit.
+    int fit(int room) {
+      var metrics = getFontMetrics(getFont());
+      int frame = frame();
+      for (var form : forms) {
+        int width = metrics.stringWidth(form) + frame;
+        if (width <= room) return use(form, width);
+      }
+      var shortest = forms.getLast();
+      int word = 0;
+      for (var part : shortest.split(" ")) word = Math.max(word, metrics.stringWidth(part));
+      return word + frame <= room ? use(shortest, room) : 0;
+    }
+
+    /// The pill's width beyond its text. The text area lays a line out a little wider than the
+    /// string, so it would wrap at the string's exact width.
+    private int frame() {
+      var insets = getInsets();
+      return insets.left + insets.right + StudioTheme.px("space-4");
+    }
+
+    private int use(String form, int width) {
+      if (!form.equals(getText())) setText(form);
+      getAccessibleContext()
+          .setAccessibleDescription(form.equals(forms.getFirst()) ? null : forms.getFirst());
+      return width;
     }
 
     @Override

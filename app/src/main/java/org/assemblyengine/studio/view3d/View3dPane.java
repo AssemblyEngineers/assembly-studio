@@ -2254,6 +2254,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Returns to the site's framed pose, including a frame that is still loading.
   public void resetCamera() {
+    // A recorded sample's home is first fitted to the pane as it is now, so Reset and Fit to site
+    // return to one pose that shows its subject whole.
+    if (mode == ViewMode.SCENE && comparison == null)
+      framing.refitRecordedHome(framingView(), outlines.authoredFramingExtent());
     navigation.resetCamera();
   }
 

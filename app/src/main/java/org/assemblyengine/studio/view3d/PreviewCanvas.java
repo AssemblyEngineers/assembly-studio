@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 import javax.swing.JComponent;
+import javax.swing.JLayer;
 import javax.swing.JLayeredPane;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -52,6 +53,8 @@ final class PreviewCanvas {
   private DrawingPrompt prompt;
   private JComponent inset;
   private JComponent palette;
+  // What the canvas holds for the palette: the palette under the edge that a short canvas needs.
+  private JLayer<JComponent> paletteLayer;
   private AnnotationBar annotationBar;
   private AnnotationPopover annotationPopover;
   private Supplier<Rectangle> annotationPopoverAnchor;
@@ -142,15 +145,19 @@ final class PreviewCanvas {
   /// which notices and hints stay clear of it. The scene keeps the whole canvas under it, and only
   /// framing keeps its subject clear of it, through [#paletteClearEdge].
   private int layOutPalette(int bottomReserve, int gap) {
-    if (palette == null || !palette.isVisible()) return 0;
+    if (palette == null) return 0;
     var size = palette.getPreferredSize();
-    if (size.width <= 0 || size.height <= 0) {
-      palette.setBounds(0, 0, 0, 0);
+    if (!palette.isVisible() || size.width <= 0 || size.height <= 0) {
+      paletteLayer.setBounds(0, 0, 0, 0);
       return 0;
     }
     int top = layout.contentTop() + gap;
-    int height = Math.min(size.height, Math.max(0, canvas.getHeight() - top - gap - bottomReserve));
-    palette.setBounds(gap, top, size.width, height);
+    int room = Math.min(size.height, Math.max(0, canvas.getHeight() - top - gap - bottomReserve));
+    int height = PaletteEdge.rowHeight(palette, room);
+    paletteLayer.setBounds(gap, top, size.width, height);
+    // The layer gives the palette its whole area. Laid out now, the palette's own children know
+    // their size before the canvas paints.
+    paletteLayer.doLayout();
     return gap + size.width;
   }
 
@@ -168,15 +175,16 @@ final class PreviewCanvas {
 
   /// The floating palette's bounds on the canvas, or null while it is hidden or has no size.
   Rectangle paletteBounds() {
-    if (palette == null || !palette.isVisible() || palette.getBounds().isEmpty()) return null;
-    return palette.getBounds();
+    if (palette == null || !palette.isVisible() || paletteLayer.getBounds().isEmpty()) return null;
+    return paletteLayer.getBounds();
   }
 
   /// Floats the drawing tools over the canvas, in place of an earlier palette.
   void palette(JComponent tools) {
-    if (palette != null) canvas.remove(palette);
+    if (paletteLayer != null) canvas.remove(paletteLayer);
     palette = tools;
-    canvas.add(tools, JLayeredPane.PALETTE_LAYER);
+    paletteLayer = PaletteEdge.around(tools);
+    canvas.add(paletteLayer, JLayeredPane.PALETTE_LAYER);
     canvas.revalidate();
   }
 

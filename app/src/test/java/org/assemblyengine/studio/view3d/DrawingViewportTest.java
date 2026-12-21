@@ -125,8 +125,10 @@ class DrawingViewportTest {
   void clippedPixelsCannotPlaceAPointAfterResize() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.LIGHT);
-      try (var drawing = new Drawing(new Camera(6, 0, 6, 2.5, .5, 18))) {
-        drawing.pane.moveTo(drawing.pane.camera());
+      var camera = new Camera(6, 0, 6, 2.5, .5, 18);
+      try (var drawing = new Drawing(camera)) {
+        // Placed by hand, so the drawing palette does not refit it as a recorded home.
+        drawing.pane.moveTo(camera);
         drawing.begin();
         drawing.resize(COMPACT);
         var area = drawing.pane.editBounds();
