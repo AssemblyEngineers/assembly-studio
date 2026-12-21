@@ -287,7 +287,7 @@ final class GlScene {
       uniform vec3 uCutLow;
       uniform vec3 uCutHigh;
       // The color of each mark, by mark. Mark 0 is not used.
-      uniform vec3 uMark[15];
+      uniform vec3 uMark[16];
       // Scales a layer quad's opacity, to draw a finding marker faintly where it is hidden.
       uniform float uGhost;
       // The see-through sphere: its center and radius in blocks, and which part of the world a draw
@@ -431,6 +431,7 @@ final class GlScene {
   private final int fogColorUniform;
   private final int fogUniform;
   private final GroundGrid grid;
+  private final Backdrop backdrop;
 
   /// How thick the fog gets at its far end, as a share of the canvas color.
   private static final float FOG_THICKEST = 0.5f;
@@ -534,6 +535,7 @@ final class GlScene {
     fogColorUniform = glGetUniformLocation(program, "uFogColor");
     fogUniform = glGetUniformLocation(program, "uFog");
     grid = new GroundGrid();
+    backdrop = new Backdrop();
     skins = new SkinArena(origin);
     atlasTexture = createAtlasTexture();
   }
@@ -1068,6 +1070,7 @@ final class GlScene {
     sortUntil = System.nanoTime() + SORT_NANOS_PER_FRAME;
     eyeNow = eye;
     readTimers();
+    drawBackdrop(markRgb, stage, pixelX, pixelY);
     glEnable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     glUseProgram(program);
@@ -1124,6 +1127,15 @@ final class GlScene {
     glDepthMask(true);
     glDisable(GL_BLEND);
     glDisable(GL_POLYGON_OFFSET_FILL);
+  }
+
+  // Only behind a scene: an empty one stays the flat canvas, which is what tells a frame with
+  // nothing drawn from a drawn one. pixelY over pixelX is the width over the height.
+  private void drawBackdrop(float[] markRgb, Stage stage, float pixelX, float pixelY) {
+    if (stage.canvasRgb() == null || isEmpty()) return;
+    int first = 3 * MarkStyle.GLOW;
+    backdrop.draw(
+        stage.canvasRgb(), Arrays.copyOfRange(markRgb, first, first + 3), pixelY / pixelX);
   }
 
   private void useFog(double[] eye, Stage stage) {
@@ -1383,6 +1395,7 @@ final class GlScene {
     if (indexBuffer != 0) glDeleteBuffers(indexBuffer);
     glDeleteProgram(program);
     grid.release();
+    backdrop.release();
     indexBuffer = 0;
     atlasFingerprint = null;
     indexedQuads = 0;
