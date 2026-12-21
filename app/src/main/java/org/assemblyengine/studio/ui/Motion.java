@@ -6,6 +6,7 @@ import java.awt.Graphics2D;
 import java.awt.Shape;
 import java.awt.event.HierarchyEvent;
 import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
 import javax.swing.AbstractButton;
 import javax.swing.JComponent;
 import javax.swing.Timer;
@@ -135,7 +136,9 @@ public final class Motion {
     private final JComponent owner;
     private final int millis;
     private final BooleanSupplier live;
+    private final LongSupplier clock;
     private final Timer timer;
+    private Runnable ticked = () -> {};
     private float from;
     private float to;
     private float value;
@@ -147,9 +150,15 @@ public final class Motion {
     }
 
     Value(JComponent owner, int millis, float initial, BooleanSupplier live) {
+      this(owner, millis, initial, live, System::nanoTime);
+    }
+
+    /// A value read against `clock`, in nanoseconds, so a test can step time itself.
+    Value(JComponent owner, int millis, float initial, BooleanSupplier live, LongSupplier clock) {
       this.owner = owner;
       this.millis = millis;
       this.live = live;
+      this.clock = clock;
       from = to = value = initial;
       timer = new Timer(FRAME_MILLIS, event -> tick());
       timer.setCoalesce(true);
@@ -183,8 +192,14 @@ public final class Motion {
       }
       from = value;
       to = target;
-      start = System.nanoTime();
+      start = clock.getAsLong();
       if (!timer.isRunning()) timer.start();
+    }
+
+    /// Runs `listener` after each step of a movement, for an owner that must lay out again rather
+    /// than only repaint. A jump does not run it, since the code that jumps already knows.
+    void whenTicked(Runnable listener) {
+      ticked = listener;
     }
 
     /// Sets the value at once and stops any movement.
@@ -195,12 +210,13 @@ public final class Motion {
       if (changed) owner.repaint();
     }
 
-    private void tick() {
+    /// One step of a movement. The timer calls it every frame; a test with its own clock may too.
+    void tick() {
       if (!live.getAsBoolean()) {
         jump(to);
         return;
       }
-      float linear = (System.nanoTime() - start) / 1_000_000f / millis;
+      float linear = (clock.getAsLong() - start) / 1_000_000f / millis;
       if (linear >= 1f) {
         timer.stop();
         value = to;
@@ -208,6 +224,7 @@ public final class Motion {
         value = from + (to - from) * ease(linear);
       }
       owner.repaint();
+      ticked.run();
     }
   }
 }

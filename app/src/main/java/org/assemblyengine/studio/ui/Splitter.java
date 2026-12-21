@@ -5,6 +5,8 @@ import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
 import javax.swing.JComponent;
 import javax.swing.JSplitPane;
 import javax.swing.SwingUtilities;
@@ -23,6 +25,7 @@ public final class Splitter extends JSplitPane {
   // Read by updateUI, which the superclass constructor calls before this class is initialized.
   private boolean region;
   private boolean card;
+  private DividerGlide glide;
   public static final String DEFAULT_LOCATION = "studio.resetSplit";
   private static final Dimension MINIMUM = new Dimension(160, 90);
 
@@ -37,6 +40,7 @@ public final class Splitter extends JSplitPane {
     b.setMinimumSize(MINIMUM);
     setResizeWeight(weight);
     setBorder(null);
+    glide = new DividerGlide(this);
   }
 
   /// Splits two panes of one region with a hairline.
@@ -55,6 +59,72 @@ public final class Splitter extends JSplitPane {
     return StudioTheme.px(region ? "pane-line" : "pane-gap");
   }
 
+  /// Lays the split out with its divider at `distance` when both panes show, and with the gap
+  /// closed when only one does. Call it on each layout of the split's owner, after changing which
+  /// panes show.
+  ///
+  /// When a pane has just appeared or disappeared and motion is on, the divider glides there
+  /// instead, as [DividerGlide] describes, and later layouts continue the glide until it lands on
+  /// exactly what this method would have placed at once.
+  public void place(int distance) {
+    if (!isVisible()) {
+      glide.forget();
+      return;
+    }
+    boolean first = shows(getLeftComponent());
+    boolean second = shows(getRightComponent());
+    if (glide.prepare(first, second, distance)) {
+      // The gap stays open while the panes move, and closes with the last step.
+      if (getDividerSize() != rest()) setDividerSize(rest());
+      doLayout();
+      return;
+    }
+    boolean both = first && second;
+    int gap = both ? rest() : 0;
+    if (getDividerSize() != gap) setDividerSize(gap);
+    if (both && getDividerLocation() != distance) setDividerLocation(distance);
+    doLayout();
+    // After its first paint, BasicSplitPaneUI can apply the resize weight before the requested
+    // location. Correct only that case, once its new axis length has been recorded.
+    if (both && getWidth() > 0 && getHeight() > 0 && getUI().getDividerLocation(this) != distance) {
+      setDividerLocation(distance);
+      doLayout();
+    }
+    glide.settle(first, second);
+  }
+
+  private static boolean shows(Component pane) {
+    return pane != null && pane.isVisible();
+  }
+
+  /// Keeps a picture of `pane` for a glide to slide out, when the caller is about to hide it
+  /// together with content inside it. Call it before hiding anything inside the pane.
+  public void holdPicture(Component pane) {
+    if (pane.isVisible() && (pane == getLeftComponent() || pane == getRightComponent()))
+      glide.hold(pane == getLeftComponent());
+  }
+
+  /// Whether the divider is gliding after a pane appeared or disappeared.
+  public boolean gliding() {
+    return glide.gliding();
+  }
+
+  /// How much larger the second pane is now than it will be once a glide ends, so a split inside it
+  /// can keep its own panes where they settle. Zero at rest.
+  public int secondLag() {
+    return glide.secondLag();
+  }
+
+  /// Replaces the glide's clock and its test for being on screen, for tests.
+  void glideWith(int millis, BooleanSupplier live, LongSupplier clock) {
+    glide = new DividerGlide(this, millis, live, clock);
+  }
+
+  /// Takes one step of a glide against its clock, for tests.
+  void stepGlide() {
+    glide.step();
+  }
+
   /// Draws the split as one rounded card on the base surface, for the outermost split of a region.
   public Splitter card() {
     card = true;
@@ -71,6 +141,7 @@ public final class Splitter extends JSplitPane {
   @Override
   public void paint(Graphics graphics) {
     super.paint(graphics);
+    if (glide != null) glide.paint(graphics);
     if (card) PaneCard.paintCorners(this, graphics);
   }
 
@@ -93,7 +164,9 @@ public final class Splitter extends JSplitPane {
 
   @Override
   public void doLayout() {
-    super.doLayout();
+    // The superclass constructor can lay out before the glide exists.
+    if (glide != null && glide.gliding()) glide.layout();
+    else super.doLayout();
     if (getUI() instanceof LineUI ui) ui.widen();
   }
 

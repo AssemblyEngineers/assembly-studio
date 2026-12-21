@@ -841,6 +841,7 @@ public final class StudioDesk extends StudioPanel
     String previousDrawer = shown == null ? null : shown.drawer();
     shown = visible;
     var main = visible.surfaces();
+    holdLeavingPictures(visible);
     surfaces.setVisible(main.switcher());
     editHere.setSelected(main.switcher() && main.source());
     previewHere.setSelected(main.switcher() && main.preview());
@@ -857,6 +858,18 @@ public final class StudioDesk extends StudioPanel
     tools.setVisible(work.isVisible() || right.isVisible());
     showRestore(visible.restoreLabel());
     return true;
+  }
+
+  /// Lets each split keep a picture of a pane it is about to lose, taken before the decks inside
+  /// that pane are hidden as well, so the pane slides out with its content.
+  private void holdLeavingPictures(VisiblePanes visible) {
+    var main = visible.surfaces();
+    boolean pairShown = main.source() || main.preview();
+    boolean workShown = pairShown || visible.drawer() != null;
+    boolean toolsShown = workShown || visible.pinned() != null;
+    if (!toolsShown) body.holdPicture(tools);
+    if (!workShown) tools.holdPicture(work);
+    if (!pairShown) work.holdPicture(pair);
   }
 
   private void showDrawerResize(String id, DrawerMode mode) {
@@ -1561,24 +1574,6 @@ public final class StudioDesk extends StudioPanel
             split == work ? 1 - share : saved.bottom());
   }
 
-  private void place(Splitter split, int distance) {
-    if (!split.isVisible()) return;
-    boolean both = split.getLeftComponent().isVisible() && split.getRightComponent().isVisible();
-    int gap = both ? split.rest() : 0;
-    if (split.getDividerSize() != gap) split.setDividerSize(gap);
-    if (both && split.getDividerLocation() != distance) split.setDividerLocation(distance);
-    split.doLayout();
-    // After its first paint, BasicSplitPaneUI can apply the resize weight before the requested
-    // location. Correct only that case, once its new axis length has been recorded.
-    if (both
-        && split.getWidth() > 0
-        && split.getHeight() > 0
-        && split.getUI().getDividerLocation(split) != distance) {
-      split.setDividerLocation(distance);
-      split.doLayout();
-    }
-  }
-
   @Override
   public void doLayout() {
     var previousDrawerMode = shown == null ? DrawerMode.CLOSED : shown.drawerMode();
@@ -1588,21 +1583,22 @@ public final class StudioDesk extends StudioPanel
       var fit = fit();
       if (applyVisibility(fit.panes())) updateRailSelection();
       placeFrame(fit);
-      place(body, fit.columns().task());
+      body.place(fit.columns().task());
       int centerWidth = fit.columns().work();
-      place(tools, centerWidth);
+      // While a column glides, the work card takes up the change and the right column keeps the
+      // width it settles at.
+      tools.place(centerWidth + body.secondLag());
       int height = fit.bodyHeight();
-      place(
-          work,
+      work.place(
           drawer.isVisible() && pair.isVisible()
               ? height - px("pane-line") - drawerHeight(height)
               : 0);
       var main = fit.panes().surfaces();
-      place(
-          pair,
+      int pairWidth = body.gliding() || tools.gliding() ? pair.getWidth() : centerWidth;
+      pair.place(
           main.source() && main.preview()
               ? PaneLayout.deskEditorWidth(
-                  centerWidth, getWidth(), saved.editor(), owner.editorPanel().comparing())
+                  pairWidth, getWidth(), saved.editor(), owner.editorPanel().comparing())
               : 0);
     } finally {
       placing = false;
