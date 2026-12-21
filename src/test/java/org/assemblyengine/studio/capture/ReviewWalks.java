@@ -4,19 +4,15 @@ import java.awt.Component;
 import java.awt.Point;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.regex.Pattern;
 import javax.swing.AbstractButton;
 import javax.swing.JComponent;
 import javax.swing.JFrame;
-import javax.swing.JLabel;
 import javax.swing.JList;
-import javax.swing.JTextArea;
-import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
-import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.workspace.WorkspaceFrame;
 
 /// Priya's terrain walk and Sam's review walk.
@@ -91,9 +87,22 @@ final class ReviewWalks {
         () -> {
           var area = toolButton(walk, "Area");
           walk.note("  picked from " + where(area));
+          var id =
+              String.valueOf(CaptureStage.ask(() -> area.getClientProperty("studio.actionId")));
+          // The palette draws Area as ready while the extension is still loading its drawing
+          // tools, and a click then does nothing, so the walk waits for the command to accept.
+          walk.note("  " + id + " when the palette shows: " + walk.refusal(id));
+          walk.stage().await("the drawing tools to load", () -> walk.refusal(id) == null);
           walk.click(area);
           walk.stage().await("the drawing guide", () -> guide(walk) != null);
-          walk.note("  guide: " + guide(walk).getText().replace('\n', ' '));
+          // The guide first says the tool is starting, then names the first step. The image is
+          // of the first step when it comes; a tool that stays on starting is captured as it is.
+          try {
+            walk.stage().await("the first drawing step", () -> !starting(guide(walk)));
+          } catch (IllegalStateException stillStarting) {
+            walk.note("  the guide still says the tool is starting");
+          }
+          walk.note("  guide: " + guide(walk));
         });
     walk.step(
         "canvas-click",
@@ -104,7 +113,7 @@ final class ReviewWalks {
           var size = Walk.centre(target);
           walk.click(target, new Point(size.x - 60, size.y - 40));
           var guide = guide(walk);
-          walk.note("  guide: " + (guide == null ? "gone" : guide.getText().replace('\n', ' ')));
+          walk.note("  guide: " + (guide == null ? "gone" : guide));
         });
     walk.step("coordinate-entry", () -> walk.shortcutOrAction("tools.draw"));
     walk.step("cancel", () -> walk.key("ESCAPE"));
@@ -129,28 +138,18 @@ final class ReviewWalks {
                 && !"explore".equals(button.getName()));
   }
 
-  /// Whether a window opens within two seconds of a command, which a dialog does on its next turn.
-  private static boolean opensWindow(Walk walk) throws Exception {
-    for (int tries = 0; tries < 20; tries++) {
-      if (walk.newestWindow() != null) return true;
-      Thread.sleep(100);
-    }
-    return false;
+  /// The drawing guide's step and instruction, or null while no guide is showing. The guide is the
+  /// strip [DrawingPrompt] draws over the preview; it names no child, so the walk reads the strip's
+  /// own summary of what it shows rather than one of its text areas.
+  private static boolean starting(String guide) {
+    return guide == null || guide.startsWith("Starting ");
   }
 
-  /// The text the status bar shows now, which holds a command's refusal for a few seconds.
-  private static String statusText(Walk walk) throws Exception {
-    var lines = new ArrayList<String>();
-    for (var label :
-        walk.all(
-            JLabel.class,
-            label -> SwingUtilities.getAncestorOfClass(StatusBar.class, label) != null))
-      if (label.getText() != null && !label.getText().isBlank()) lines.add(label.getText());
-    return lines.isEmpty() ? "nothing" : String.join(" | ", lines);
-  }
-
-  private static JTextArea guide(Walk walk) throws Exception {
-    return walk.first(JTextArea.class, text -> "drawingGuide".equals(text.getName()));
+  private static String guide(Walk walk) throws Exception {
+    var prompt = walk.first(DrawingPrompt.class, shown -> true);
+    if (prompt == null) return null;
+    var text = CaptureStage.ask(prompt::guidance);
+    return text == null || text.isBlank() ? null : text.replace('\n', ' ');
   }
 
   /// The surface a button lives on, named by its nearest named ancestor.
@@ -188,7 +187,7 @@ final class ReviewWalks {
     try {
       walk.step("workspace", () -> walk.focusOn(walk.frame().getRootPane()));
       samReads(walk);
-      samChecksWorldCommands(walk);
+      WorldCommandWalk.check(walk);
     } finally {
       Walkthroughs.close(frame);
     }
@@ -198,14 +197,17 @@ final class ReviewWalks {
   /// Sam opens a copy of the railway sample as a local site, because the sample refuses world
   /// commands, and goes as far toward Apply and Roll back as the window allows. The copy lives in
   /// the walk's home and the engine is the pinned runtime named by `AE_TEST_RUNTIME`, when set, so
-  /// the walk records what a review shows before anything runs. It presses no Apply, Roll back or
-  /// Dry run button, so no command reaches a server.
+  /// the walk records what a review shows before anything runs. A servers file with one sandbox
+  /// server is written to the walk's preferences folder so the forms have a server to show. The
+  /// walk presses no Apply, Roll back or Dry run button, so no command reaches a server.
   private static void samOpensLocalCopy(Walkthroughs walks, WalkFocus focus) throws Exception {
     var preferences = walks.preferences();
     var site = walks.copy(walks.checkout().resolve("demo/sites/neotrains-east"), "neotrains-east");
+    LocalCopyRepair.repair(site);
     var runtime = System.getenv("AE_TEST_RUNTIME");
     if (runtime != null) preferences.setEnginePath(Path.of(runtime, "ae").toAbsolutePath());
     preferences.setSiteTrust(site, true);
+    var servers = WorldCommandWalk.serversFile(preferences.directory(), site);
     JFrame frame =
         CaptureStage.ask(() ->
             new WorkspaceFrame(
@@ -219,9 +221,10 @@ final class ReviewWalks {
     try {
       walk.note(
           "  engine: " + (runtime == null ? "none chosen (AE_TEST_RUNTIME unset)" : "pinned"));
+      walk.note("  servers file: " + servers + " (one sandbox server, written by the walk)");
       walk.step("local-workspace", () -> walk.focusOn(walk.frame().getRootPane()));
       walk.step("local-plan", () -> walk.shortcut("view.plan"));
-      samChecksWorldCommands(walk);
+      WorldCommandWalk.check(walk);
     } finally {
       Walkthroughs.close(frame);
     }
@@ -259,40 +262,5 @@ final class ReviewWalks {
           walk.closeMenus();
           walk.shortcut("view.review");
         });
-  }
-
-  /// Opens each command that changes a world, or records why it is unavailable, and cancels.
-  private static void samChecksWorldCommands(Walk walk) throws Exception {
-    for (var id : new String[] {"server.apply", "server.rollback"}) {
-      walk.step(
-          id.replace("server.", "world-"),
-          () -> {
-            walk.note("  " + id + " key: " + walk.keyText(id));
-            walk.note("  " + id + " command: " + walk.workspace().commandLine(id));
-            var refusal = walk.refusal(id);
-            if (refusal != null) {
-              walk.note("  " + id + " unavailable: " + refusal);
-              return;
-            }
-            walk.action(id);
-            // A refusal for the particular plan or receipt shows only briefly in the status bar,
-            // so it is read before the image is taken rather than waited out.
-            if (!opensWindow(walk)) {
-              walk.note("  " + id + " opened nothing; the status bar says: " + statusText(walk));
-              return;
-            }
-            var window = walk.awaitWindow(id + " confirmation");
-            walk.note("  " + id + " asks: " + walk.text(window));
-          });
-      walk.step(id.replace("server.", "world-") + "-cancelled", walk::closeWindows);
-    }
-    walk.step(
-        "world-commands-in-palette",
-        () -> {
-          walk.focusOn(walk.frame().getRootPane());
-          walk.shortcut("app.palette");
-          Personas.typeInPalette(walk, "apply");
-        });
-    walk.step("palette-closed", walk::closeWindows);
   }
 }

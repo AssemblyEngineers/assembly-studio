@@ -42,6 +42,8 @@ final class Walk {
   private final WalkFocus focus;
   private CaptureStage stage;
   private int step;
+  // The component the last hover entered, which a later leave() exits. Read on the EDT.
+  private Component hovered;
 
   Walk(Path folder, WalkFocus focus, CaptureStage stage) throws IOException {
     this.folder = Files.createDirectories(folder);
@@ -254,14 +256,21 @@ final class Walk {
       var local = SwingUtilities.convertPoint(target, at, deepest);
       send(deepest, MouseEvent.MOUSE_ENTERED, local, 0, MouseEvent.NOBUTTON, 0);
       send(deepest, MouseEvent.MOUSE_MOVED, local, 0, MouseEvent.NOBUTTON, 0);
+      hovered = deepest;
       return null;
     });
     CaptureStage.settle();
   }
 
-  void leave(Component target) throws Exception {
+  /// Moves the pointer off the component the last hover entered, as a real pointer leaving it
+  /// would. The exit goes to that component, because its tooltip listens there: an exit sent to an
+  /// ancestor leaves the tooltip up, and Swing's tooltip key listener then spends the next Escape
+  /// on hiding it.
+  void leave() throws Exception {
     CaptureStage.ask(() -> {
-      send(target, MouseEvent.MOUSE_EXITED, new Point(-1, -1), 0, MouseEvent.NOBUTTON, 0);
+      if (hovered != null)
+        send(hovered, MouseEvent.MOUSE_EXITED, new Point(-1, -1), 0, MouseEvent.NOBUTTON, 0);
+      hovered = null;
       return null;
     });
     CaptureStage.settle();

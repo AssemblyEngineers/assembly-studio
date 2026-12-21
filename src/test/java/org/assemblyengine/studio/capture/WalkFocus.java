@@ -40,8 +40,7 @@ final class WalkFocus extends DefaultKeyboardFocusManager
     moveTo(target);
   }
 
-  /// Presses and releases a key on the focus owner. Call on the event dispatch thread. The classes
-  /// of the key event dispatchers installed now, for a note when a key goes missing.
+  /// The classes of the key event dispatchers installed now, for a note when a key goes missing.
   String dispatchers() {
     var names = new StringBuilder();
     var installed = getKeyEventDispatchers();
@@ -50,6 +49,7 @@ final class WalkFocus extends DefaultKeyboardFocusManager
     return names.toString().strip();
   }
 
+  /// Presses and releases a key on the focus owner. Call on the event dispatch thread.
   void press(KeyStroke key) {
     var owner = getFocusOwner();
     if (owner == null) throw new IllegalStateException("Nothing has keyboard focus.");

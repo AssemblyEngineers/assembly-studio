@@ -165,6 +165,18 @@ final class CaptureScenarios {
         "Saved plans and receipts",
         List.of(LAPTOP),
         stage -> stage.run("studio.plan-history"));
+    add(
+        "material",
+        "The current design's plan materials",
+        List.of(LAPTOP),
+        stage -> {
+          stage.run("studio.plan-current");
+          stage.run("view.material");
+          // The count runs off the event thread, and the pane says nothing of it until it starts,
+          // so wait for a total rather than for the progress line to go.
+          stage.await(
+              "the material count", () -> CaptureStage.mentions(stage.frame(), "Cells to write"));
+        });
     add("explore", "Tools and extensions", List.of(LAPTOP), stage -> stage.run("studio.explore"));
     add(
         "inspector",

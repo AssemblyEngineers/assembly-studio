@@ -59,7 +59,7 @@ final class MotionBursts {
           "hover-fill",
           around(layout, root, 6),
           () -> walk.hover(layout, Walk.centre(layout)));
-      burst(walks, stage, "hover-leave", around(layout, root, 6), () -> walk.leave(layout));
+      burst(walks, stage, "hover-leave", around(layout, root, 6), () -> walk.leave());
       walk.action("app.reduce-motion");
       walk.note("motion enabled after Reduce motion: " + CaptureStage.ask(Motion::enabled));
       burst(

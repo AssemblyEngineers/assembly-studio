@@ -20,6 +20,7 @@ import javax.swing.JLabel;
 import javax.swing.JTree;
 import javax.swing.RootPaneContainer;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.view3d.PreviewReadiness;
 import org.assemblyengine.studio.view3d.View3dPane;
@@ -85,7 +86,21 @@ final class CaptureStage {
     settle();
   }
 
-  /// Whether a visible label below `root` says `text`.
+  /// Whether a visible label below `root` says `text`. Whether a visible label or text component
+  /// under `root` contains `text`. Text that wraps or carries several lines is found by a part of
+  /// it.
+  static boolean mentions(Container root, String text) {
+    for (var child : root.getComponents()) {
+      if (!child.isVisible()) continue;
+      if (child instanceof JLabel label
+          && label.getText() != null
+          && label.getText().contains(text)) return true;
+      if (child instanceof JTextComponent field && field.getText().contains(text)) return true;
+      if (child instanceof Container nested && mentions(nested, text)) return true;
+    }
+    return false;
+  }
+
   static boolean says(Container root, String text) {
     for (var child : root.getComponents()) {
       if (!child.isVisible()) continue;

@@ -60,7 +60,7 @@ final class Personas {
     walk.step(
         "palette",
         () -> {
-          walk.leave(walk.frame().getRootPane());
+          walk.leave();
           walk.shortcut("app.palette");
         });
     walk.step("palette-search", () -> typeInPalette(walk, "frame"));
@@ -68,10 +68,11 @@ final class Personas {
         "palette-closed",
         () -> {
           walk.key("ESCAPE");
-          if (walk.newestWindow() != walk.frame()) {
-            walk.note("  Escape left the palette open under synthetic keys; closing its window.");
-            walk.closeWindows();
-          }
+          // The frame owns the palette, so no owned window showing means Escape closed it. The
+          // frame itself is never among its owned windows, which an earlier check compared with.
+          var open = walk.newestWindow();
+          walk.note("  after Escape the palette is " + (open == null ? "closed" : "still open"));
+          if (open != null) walk.closeWindows();
         });
     walk.step(
         "shortcuts-search",
