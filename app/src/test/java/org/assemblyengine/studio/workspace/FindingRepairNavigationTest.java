@@ -187,9 +187,16 @@ class FindingRepairNavigationTest {
       assertEquals(new Point(2, -1, 2), hit.cell());
     });
     var image = View3dPaneTest.paint(pane);
-    int ground = image.getRGB(image.getWidth() / 2, image.getHeight() / 2);
+    int ground = image.getRGB(floorX(pane), image.getHeight() / 2);
     assertNotEquals(StudioTheme.color("surface-canvas").getRGB(), ground, "the floor is drawn");
     return ground;
+  }
+
+  /// The floor is sampled left of the middle of the pane. The selected box's size label floats to
+  /// the right of the box and reaches the middle of a narrow pane, so the middle is not always
+  /// floor.
+  private static int floorX(JComponent pane) {
+    return pane.getWidth() / 4;
   }
 
   private static void captureWarning(WorkspaceView view, JComponent bar, int ground, String name)
@@ -198,8 +205,7 @@ class FindingRepairNavigationTest {
     View3dPaneTest.awaitCurrentSceneFrame(pane);
     var image = capture(view, name);
     SwingUtilities.invokeAndWait(() -> {
-      var center =
-          SwingUtilities.convertPoint(pane, pane.getWidth() / 2, pane.getHeight() / 2, view);
+      var center = SwingUtilities.convertPoint(pane, floorX(pane), pane.getHeight() / 2, view);
       assertEquals(ground, image.getRGB(center.x, center.y), "the snapshot floor remains visible");
       var padding = SwingUtilities.convertPoint(bar, bar.getWidth() / 2, bar.getHeight() - 1, view);
       assertEquals(bar.getBackground().getRGB(), image.getRGB(padding.x, padding.y));
