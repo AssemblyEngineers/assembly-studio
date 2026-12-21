@@ -17,6 +17,8 @@ import java.awt.Dimension;
 import java.awt.EventQueue;
 import java.awt.GraphicsEnvironment;
 import java.awt.KeyboardFocusManager;
+import java.awt.Point;
+import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.event.MouseEvent;
 import java.beans.PropertyChangeEvent;
@@ -40,7 +42,6 @@ import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
-import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.KeyStroke;
@@ -49,6 +50,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.plaf.basic.BasicSplitPaneDivider;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.Availability;
+import org.assemblyengine.studio.actions.ContextMenus;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SiteActions;
@@ -1387,7 +1389,7 @@ public final class StudioDesk extends StudioPanel
   }
 
   private void chooseLayout() {
-    var menu = new JPopupMenu();
+    var menu = ContextMenus.popup("Layout");
     var commands = new LinkedHashMap<String, String>();
     commands.put("studio.source", "Source");
     commands.put("studio.inspect", "Inspect");
@@ -1409,7 +1411,27 @@ public final class StudioDesk extends StudioPanel
       item.addActionListener(event -> MenuBars.dispatch(owner, id));
       menu.add(item);
     }
-    if (layoutButton.isShowing()) menu.show(layoutButton, 0, layoutButton.getHeight());
+    if (!layoutButton.isShowing()) return;
+    var root = SwingUtilities.getRootPane(layoutButton);
+    var button =
+        SwingUtilities.convertRectangle(layoutButton.getParent(), layoutButton.getBounds(), root);
+    var at =
+        layoutMenuOrigin(
+            button, menu.getPreferredSize().width, root.getWidth(), StudioTheme.px("pane-gap"));
+    menu.show(layoutButton, at.x, at.y);
+  }
+
+  /// Where the Layout menu's top left corner goes, in the Layout button's coordinates. The button
+  /// sits near the right end of the top bar, so a menu hung from its left edge ran past the window.
+  /// The menu hangs from the button's right edge instead and keeps `pane-gap` from each side of the
+  /// window, the room the panes keep from its edge.
+  ///
+  /// @param button the button's bounds in the root pane's coordinates
+  static Point layoutMenuOrigin(Rectangle button, int menuWidth, int windowWidth, int margin) {
+    int x = button.x + button.width - menuWidth;
+    x = Math.min(x, windowWidth - margin - menuWidth);
+    x = Math.max(x, margin);
+    return new Point(x - button.x, button.height);
   }
 
   @Override

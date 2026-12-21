@@ -1,22 +1,31 @@
 package org.assemblyengine.studio.actions;
 
 import com.formdev.flatlaf.FlatClientProperties;
+import com.formdev.flatlaf.util.UIScale;
 import java.awt.Component;
+import java.awt.Dimension;
+import java.awt.Font;
 import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 import javax.swing.AbstractAction;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JMenu;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
 import javax.swing.JRadioButtonMenuItem;
 import javax.swing.KeyStroke;
+import javax.swing.UIManager;
+import javax.swing.border.EmptyBorder;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.StudioPanel;
 
 /// Builds the right-click menu of a row from groups of action ids.
 ///
@@ -31,8 +40,21 @@ import org.assemblyengine.studio.theme.Theme;
 /// one stray click from running it, so [#build] refuses one with an exception rather than leave the
 /// rule to each caller.
 public final class ContextMenus {
-  /// The client property that marks a menu's header row, which names what the menu acts on.
+  /// The client property of a menu's header row, which holds the name of what the menu acts on.
   public static final String HEADER = "studio.menuHeader";
+
+  /// What a menu acts on: its name, such as an element's, and optional quiet detail, such as the
+  /// element's kind or size.
+  public record Header(String name, String detail) {
+    public Header {
+      if (name == null || name.isBlank()) throw new IllegalArgumentException("a header has a name");
+    }
+
+    /// A header of `name` alone, or null when there is no name.
+    public static Header of(String name) {
+      return name == null ? null : new Header(name, null);
+    }
+  }
 
   /// A submenu of a context menu, such as the preview's Show. An id of `-` separates two groups.
   public record Submenu(String title, List<String> ids) {
@@ -59,14 +81,27 @@ public final class ContextMenus {
   /// A menu of `groups` and then `submenus` for `target`, led by `header` when it is not null, or
   /// null when no group or submenu offers any row. The header alone is not a menu.
   ///
-  /// @param header what the menu acts on, such as an element's name, shown as a row that cannot be
-  ///   chosen
+  /// @param header what the menu acts on, such as an element's name, shown as a title that cannot
+  ///   be chosen
   /// @throws IllegalArgumentException if any id names a command that changes a world
   public static JPopupMenu build(
       String name,
       ActionContext context,
       JComponent target,
       String header,
+      List<List<String>> groups,
+      List<Submenu> submenus) {
+    return titled(name, context, target, Header.of(header), groups, submenus);
+  }
+
+  /// A menu as [#build(String, ActionContext, JComponent, String, List, List)] builds it, led by a
+  /// header that may carry detail beside the name. It has its own name so that a literal null
+  /// header still picks one method.
+  public static JPopupMenu titled(
+      String name,
+      ActionContext context,
+      JComponent target,
+      Header header,
       List<List<String>> groups,
       List<Submenu> submenus) {
     for (var group : groups) refuseWorldChanges(context, group);
@@ -113,8 +148,11 @@ public final class ContextMenus {
         .toList();
   }
 
-  private static JPopupMenu popup(String name) {
-    var menu = new JPopupMenu();
+  /// An empty menu card named `name` for a screen reader, with the corners, shadow and least width
+  /// every context menu shares. The Layout menu uses it too, so a dropdown and a right-click menu
+  /// read as the same card.
+  public static JPopupMenu popup(String name) {
+    var menu = new MenuCard();
     menu.putClientProperty(
         FlatClientProperties.POPUP_BORDER_CORNER_RADIUS, StudioTheme.px("radius-lg"));
     menu.putClientProperty(
@@ -141,24 +179,55 @@ public final class ContextMenus {
     return menu.getMenuComponentCount() == 0 ? null : menu;
   }
 
-  /// The name of what the menu acts on, in the face used for names, as a row a pointer or the arrow
-  /// keys pass over. A separator sets it apart from the commands.
-  private static void addHeader(JPopupMenu menu, String header) {
-    var row = new JMenuItem(header);
-    row.setEnabled(false);
-    row.setFont(StudioTheme.font("code"));
-    row.putClientProperty(HEADER, Boolean.TRUE);
-    row.getAccessibleContext().setAccessibleName(header);
+  /// The name of what the menu acts on as the menu's title: the face used for names at title weight
+  /// in primary text, its detail quiet beside it, and a separator below. The row is a plain panel
+  /// rather than a disabled menu item, so it reads as a title instead of a command that cannot run,
+  /// and the arrow keys and the pointer pass over it, since a popup moves only between its menu
+  /// elements. Its text starts where the rows' labels start.
+  private static void addHeader(JPopupMenu menu, Header header) {
+    var row = new StudioPanel();
+    row.setLayout(new BoxLayout(row, BoxLayout.X_AXIS));
+    row.setOpaque(false);
+    row.setFocusable(false);
+    var name = StudioTheme.fg(new JLabel(header.name()), "text-primary");
+    name.setFont(StudioTheme.font("code").deriveFont(Font.BOLD));
+    row.add(name);
+    String spoken = header.name();
+    if (header.detail() != null && !header.detail().isBlank()) {
+      row.add(Box.createHorizontalStrut(UIScale.scale(StudioTheme.px("space-8"))));
+      var detail = StudioTheme.fg(new JLabel(header.detail()), "text-secondary");
+      detail.setFont(StudioTheme.font("ui-small"));
+      row.add(detail);
+      spoken = header.name() + ", " + header.detail();
+    }
+    row.add(Box.createHorizontalGlue());
+    row.setBorder(headerInsets());
+    row.setAlignmentX(Component.LEFT_ALIGNMENT);
+    row.putClientProperty(HEADER, header.name());
+    row.getAccessibleContext().setAccessibleName(spoken);
     menu.insert(row, 0);
     menu.insert(new JPopupMenu.Separator(), 1);
   }
 
-  /// The header row's text, or null when the menu has none.
+  /// Room around the header that lines its text up with the labels of the rows below. FlatLaf keeps
+  /// an icon column at the start of every row, whether or not a row has an icon, so the labels
+  /// start after the row's margin, that column and the gap after it.
+  private static EmptyBorder headerInsets() {
+    var margin = new JMenuItem().getInsets();
+    var icon = UIManager.getDimension("MenuItem.minimumIconSize");
+    int column = icon == null ? 0 : UIScale.scale(icon.width);
+    int gap = UIScale.scale(UIManager.getInt("MenuItem.iconTextGap"));
+    int room = UIScale.scale(StudioTheme.px("space-4"));
+    return new EmptyBorder(
+        margin.top + room, margin.left + column + gap, margin.bottom + room, margin.right);
+  }
+
+  /// The name in a menu's header, or null when the menu has none.
   public static String header(JPopupMenu menu) {
     if (menu == null || menu.getComponentCount() == 0) return null;
-    return menu.getComponent(0) instanceof JMenuItem row
-            && Boolean.TRUE.equals(row.getClientProperty(HEADER))
-        ? row.getText()
+    return menu.getComponent(0) instanceof JComponent row
+            && row.getClientProperty(HEADER) instanceof String name
+        ? name
         : null;
   }
 
@@ -220,5 +289,18 @@ public final class ContextMenus {
   @FunctionalInterface
   public interface MenuOpener {
     void open(int x, int y);
+  }
+
+  /// A menu at least `menu-min-width` wide. A menu of two short rows is otherwise a narrow strip
+  /// beside the others, and its rows' highlights read as buttons rather than menu rows.
+  private static final class MenuCard extends JPopupMenu {
+    @Override
+    public Dimension getPreferredSize() {
+      var size = super.getPreferredSize();
+      if (!isPreferredSizeSet()) {
+        size.width = Math.max(size.width, UIScale.scale(StudioTheme.px("menu-min-width")));
+      }
+      return size;
+    }
   }
 }

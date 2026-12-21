@@ -2,14 +2,21 @@ package org.assemblyengine.studio.actions;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.formdev.flatlaf.util.UIScale;
+import java.util.ArrayList;
 import java.util.List;
 import javax.swing.DefaultButtonModel;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.JRadioButtonMenuItem;
+import javax.swing.MenuElement;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -68,6 +75,50 @@ class ContextMenusTest {
     });
   }
 
+  /// The header once was a disabled menu item, which drew the name in the disabled color like a
+  /// command that could not run. It is a title: primary text, quiet detail, and no stop for the
+  /// arrow keys.
+  @Test
+  void theHeaderIsATitleTheKeysPassOver() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var menu =
+          ContextMenus.titled(
+              "Actions for ridge",
+              CONTEXT,
+              new JPanel(),
+              new ContextMenus.Header("ridge", "Cells 6 × 1 × 2"),
+              List.of(List.of("view.zoom-reset")),
+              List.of());
+      var row = (JComponent) menu.getComponent(0);
+      assertTrue(menu.getComponent(1) instanceof JPopupMenu.Separator, "a line sets it apart");
+      var labels = new ArrayList<JLabel>();
+      for (var part : row.getComponents()) if (part instanceof JLabel label) labels.add(label);
+      assertEquals("ridge", labels.get(0).getText());
+      assertEquals(StudioTheme.color("text-primary"), labels.get(0).getForeground());
+      assertTrue(labels.get(0).getFont().isBold(), "the name has title weight");
+      assertEquals("Cells 6 × 1 × 2", labels.get(1).getText());
+      assertEquals(StudioTheme.color("text-secondary"), labels.get(1).getForeground());
+      assertFalse(row.isFocusable());
+      for (var element : menu.getSubElements()) assertNotSame(row, element);
+      assertEquals("ridge, Cells 6 × 1 × 2", row.getAccessibleContext().getAccessibleName());
+      assertEquals(List.of("view.zoom-reset"), ContextMenus.ids(menu));
+    });
+  }
+
+  /// A menu of two short rows was a narrow strip beside the others.
+  @Test
+  void aShortMenuIsAsWideAsTheLeastMenuWidth() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var menu =
+          ContextMenus.build("Row", CONTEXT, new JPanel(), List.of(List.of("view.zoom-reset")));
+      assertTrue(
+          menu.getPreferredSize().width >= UIScale.scale(StudioTheme.px("menu-min-width")),
+          String.valueOf(menu.getPreferredSize()));
+    });
+  }
+
   @Test
   void aHeaderNamesTheSubjectAndASubmenuFollowsTheGroups() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
@@ -81,7 +132,7 @@ class ContextMenusTest {
               List.of(List.of("scene.mode-3d", "scene.mode-plan"), List.of("view.zoom-reset")),
               List.of(new ContextMenus.Submenu("Show", MenuBars.SHOW_LAYERS)));
       assertEquals("platform", ContextMenus.header(menu));
-      assertFalse(menu.getComponent(0).isEnabled(), "the header is not a command");
+      assertFalse(menu.getComponent(0) instanceof MenuElement, "the header is not a command");
       assertEquals(
           List.of("scene.mode-3d", "scene.mode-plan", "-", "view.zoom-reset", "-", "Show:"),
           ContextMenus.ids(menu));
