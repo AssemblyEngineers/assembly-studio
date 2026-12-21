@@ -3,6 +3,7 @@ package org.assemblyengine.studio.view3d;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -11,6 +12,7 @@ import java.awt.AlphaComposite;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Container;
+import java.awt.Dimension;
 import java.awt.Toolkit;
 import java.awt.image.BufferedImage;
 import java.util.List;
@@ -30,6 +32,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ExtensionOverlayTest {
   @ParameterizedTest
@@ -178,6 +181,49 @@ class ExtensionOverlayTest {
       }
     });
     View3dPaneTest.write(shot.get(), "prompt-single-fill-key-" + theme.id());
+  }
+
+  /// The Fill key once painted over the tool palette's Select button: with the coordinate row shown
+  /// and the selected area toward the lower right, the key took the top-left corner, under the
+  /// palette. Sizes come from the 1440x900 and 1280x800 windows the walkthrough captured, in the
+  /// pane's coordinates.
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1})
+  void theLegendLaysOutBesideTheToolPalette(int compact) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var size = compact == 1 ? new Dimension(500, 620) : new Dimension(632, 704);
+      var layer = new ExtensionOverlayLayer(() -> {}, ignored -> {});
+      var image = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_ARGB);
+      var g = image.createGraphics();
+      try {
+        var drawing = new java.awt.Rectangle(0, 32, size.width, size.height - 32 - 120);
+        var palette = new java.awt.Rectangle(8, 40, 108, Math.min(535, drawing.height - 8));
+        var shape =
+            new java.awt.Rectangle(
+                size.width * 2 / 5, 180, size.width * 3 / 5 - 50, drawing.height - 160);
+        var entries = List.of(new Viewport.LegendEntry("Fill", "earth-fill"));
+        var empty = new java.awt.Rectangle();
+        g.setClip(new java.awt.Rectangle(size));
+        layer.paintChrome(
+            g,
+            ExtensionOverlayLayer.besideRail(drawing, palette),
+            shape,
+            List.of(),
+            empty,
+            size,
+            entries,
+            true,
+            false,
+            ignored -> {});
+        var key = layer.paintedKeyBounds();
+        assertNotNull(key, "the key shows over the view");
+        assertFalse(key.intersects(palette), "the key " + key + " covers the palette " + palette);
+        assertTrue(drawing.contains(key), "the key stays inside the drawing");
+      } finally {
+        g.dispose();
+      }
+    });
   }
 
   private static void paintLegendFrame(java.awt.Graphics2D g, java.awt.Rectangle clip) {

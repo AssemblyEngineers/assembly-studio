@@ -139,7 +139,8 @@ final class PreviewCanvas {
   }
 
   /// Places the tool palette at the canvas's leading edge, over the scene, and gives the edge past
-  /// which notices and hints stay clear of it. The scene keeps the whole canvas under it.
+  /// which notices and hints stay clear of it. The scene keeps the whole canvas under it, and only
+  /// framing keeps its subject clear of it, through [#paletteClearEdge].
   private int layOutPalette(int bottomReserve, int gap) {
     if (palette == null || !palette.isVisible()) return 0;
     var size = palette.getPreferredSize();
@@ -151,6 +152,18 @@ final class PreviewCanvas {
     int height = Math.min(size.height, Math.max(0, canvas.getHeight() - top - gap - bottomReserve));
     palette.setBounds(gap, top, size.width, height);
     return gap + size.width;
+  }
+
+  /// The x on the canvas from which the scene is clear of the floating palette, with a margin of
+  /// `space-8` past its trailing edge, or 0 while the palette is hidden or has no size. It reads
+  /// the palette's preferred width, which is where the next layout puts it, so the pane's own
+  /// layout can frame the scene before the canvas has laid the palette out.
+  int paletteClearEdge() {
+    if (palette == null || !palette.isVisible()) return 0;
+    var size = palette.getPreferredSize();
+    if (size.width <= 0 || size.height <= 0) return 0;
+    int gap = StudioTheme.px("space-8");
+    return gap + size.width + gap;
   }
 
   /// The floating palette's bounds on the canvas, or null while it is hidden or has no size.

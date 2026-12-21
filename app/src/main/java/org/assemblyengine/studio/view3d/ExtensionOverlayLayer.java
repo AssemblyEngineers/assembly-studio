@@ -305,6 +305,25 @@ final class ExtensionOverlayLayer {
     return legendNote;
   }
 
+  /// Where the last pass painted the keys, in the surface's coordinates, or null when it painted
+  /// none.
+  Rectangle paintedKeyBounds() {
+    return paintedKey == null ? null : new Rectangle(paintedKey);
+  }
+
+  /// The part of `drawing` past the trailing edge of `rail`, the tool palette that floats over the
+  /// drawing's leading edge. The legend takes the corner furthest from the selected shape, so with
+  /// the palette only an obstacle a shape toward the lower right sent the key to the top-left
+  /// corner, over the palette's first button. Starting the drawing past the palette keeps every
+  /// corner in the room beside it, where the hints and outline labels already start.
+  static Rectangle besideRail(Rectangle drawing, Rectangle rail) {
+    if (rail.isEmpty() || !rail.intersects(drawing)) return drawing;
+    int left = rail.x + rail.width;
+    if (left <= drawing.x) return drawing;
+    int right = drawing.x + drawing.width;
+    return new Rectangle(left, drawing.y, Math.max(0, right - left), drawing.height);
+  }
+
   /// Paints keys after every affordance, or returns the size to reserve beside the status line.
   Dimension paintChrome(
       Graphics2D graphics,

@@ -202,7 +202,7 @@ final class ViewNavigation {
     var area = viewport.editBounds();
     if (area.isEmpty()) area = new Rectangle(0, 0, w, h);
     var fitted =
-        new SceneProjection(pose.camera(), w, h, area)
+        new SceneProjection(pose.camera(), w, h, area, false, viewport.paletteClearEdge())
             .frameCentered(ViewSelection.withContext(bounds), StudioTheme.px("space-8"));
     if (fitted != null) goToPlace(fitted);
   }

@@ -303,6 +303,9 @@ class SelectionRevealTest {
                   && !view.sceneLayers().designMeshes().isEmpty(),
           "the saved ground face and the selected design face");
       SwingUtilities.invokeAndWait(() -> {
+        // Framing beside the floating tool palette slides the face off the center ray this test
+        // follows, so the palette is hidden and the face is framed on the lens's center.
+        view.workspaceToolbar().previewTools().setVisible(false);
         view.run("scene.toggle-design");
         assertFalse(view.localScene().designShown());
         assertNull(pane.cutRegion());

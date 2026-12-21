@@ -21,8 +21,7 @@ final class SceneFraming {
 
     Camera fitFrom(Camera from, Extent extent) {
       if (mode != ViewMode.SCENE || extent == null) return null;
-      return new SceneProjection(from, projection.width(), projection.height(), projection.area())
-          .frameCentered(extent, padding);
+      return projection.withCamera(from).frameCentered(extent, padding);
     }
 
     boolean fits(Extent extent) {

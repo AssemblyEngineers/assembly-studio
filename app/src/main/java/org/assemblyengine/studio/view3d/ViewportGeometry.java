@@ -73,14 +73,23 @@ final class ViewportGeometry {
     return bounds;
   }
 
-  /// The projection over the visible scene.
+  /// The projection over the visible scene, with the floating palette's edge for framing to clear.
   SceneProjection sceneProjection() {
-    return new SceneProjection(pose.camera(), width(), height(), editBounds(), pose.walking());
+    return new SceneProjection(
+        pose.camera(), width(), height(), editBounds(), pose.walking(), paletteClearEdge());
   }
 
-  /// The projection over the scene below the header, which framing fits into.
+  /// The projection over the scene below the header, which framing fits into clear of the palette.
   SceneProjection framingProjection() {
-    return new SceneProjection(pose.framingCamera(), width(), height(), sceneBounds());
+    return new SceneProjection(
+        pose.framingCamera(), width(), height(), sceneBounds(), false, paletteClearEdge());
+  }
+
+  /// The x in surface coordinates from which the scene is clear of the floating tool palette, or
+  /// [Integer#MIN_VALUE] while there is none, which leaves framing as it was without one.
+  int paletteClearEdge() {
+    int edge = canvas.paletteClearEdge();
+    return edge <= 0 ? Integer.MIN_VALUE : canvas.component().getX() + edge;
   }
 
   Ray rayAt(int x, int y) {

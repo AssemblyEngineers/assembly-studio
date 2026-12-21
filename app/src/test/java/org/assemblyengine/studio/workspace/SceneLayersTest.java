@@ -61,6 +61,12 @@ class SceneLayersTest {
     SwingUtilities.invokeAndWait(view::dispose);
   }
 
+  /// Framing slides its subject clear of the floating tool palette, off the lens's center, which
+  /// SceneProjectionTest covers. Hiding the palette checks the camera lands on the subject itself.
+  private void hideToolPalette() {
+    view.workspaceToolbar().previewTools().setVisible(false);
+  }
+
   private void flush() throws Exception {
     SwingUtilities.invokeAndWait(() -> {});
   }
@@ -307,6 +313,7 @@ class SceneLayersTest {
     SwingUtilities.invokeAndWait(() -> {
       for (var finding : Findings.of(site, Findings.Source.LIVE_AND_PLAN))
         if (!finding.cells().isEmpty()) withCells[0] = finding;
+      hideToolPalette();
       view.allFindings().select(withCells[0]);
       view.view3dPane().resetCamera();
     });
@@ -350,6 +357,7 @@ class SceneLayersTest {
       var finding = Findings.fromEngine(List.of(engine)).getFirst();
       assertEquals(engine.message(), FindingCopy.title(finding));
       SwingUtilities.invokeAndWait(() -> {
+        hideToolPalette();
         var marks = new SceneMarks(view.view3dPane(), view.sceneLayers());
         marks.findingsShown(List.of(finding));
         assertTrue(marks.showFinding(finding, ignored -> {}));

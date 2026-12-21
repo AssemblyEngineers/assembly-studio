@@ -56,6 +56,7 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.ContextMenus;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.ViewControls;
@@ -1319,31 +1320,74 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     else fallback.run();
   }
 
-  /// The commands that act on the view or on what was clicked, in the order they are reached for.
+  /// The commands for the element the menu names, in the site tree's group order: its source, then
+  /// other places it can be seen, then copies. Rename and findings stay with the tree's row. There
+  /// is no Select row: the right click that opens the menu has already selected the element.
+  private static final List<List<String>> ELEMENT_MENU =
+      List.of(
+          List.of("element.open-in-editor"),
+          List.of("view.show-selection", "view.inspector"),
+          List.of("element.copy-name", "view.copy-position"));
+
+  /// The commands that act on the view itself, which every canvas menu ends with.
   private static final List<List<String>> SCENE_MENU =
       List.of(
-          List.of("view.show-selection", "view.zoom-reset"),
-          List.of("annotations.add-by-click"),
-          List.of("view.inspector", "view.editor"));
+          List.of(
+              "scene.mode-3d",
+              "scene.mode-plan",
+              "scene.mode-elevation",
+              "scene.mode-render",
+              "scene.mode-profile"),
+          List.of("view.zoom-reset", "camera.reset"),
+          List.of("annotations.add-by-click"));
+
+  private static final ContextMenus.Submenu SHOW_MENU =
+      new ContextMenus.Submenu("Show", MenuBars.SHOW_LAYERS);
 
   private static final String OPEN_MENU = "studio.scene-menu";
 
-  /// Opens the scene's menu where the pointer clicked. The click selects what is under it first, as
-  /// a primary click would, so the commands act on the thing the menu was asked for.
-  @Override
-  public void menu(int x, int y) {
-    if (actions == null || mode != ViewMode.SCENE || hasToolSession() || isPickingElement()) return;
-    click(x, y);
-    var menu = new JPopupMenu();
-    menu.getAccessibleContext().setAccessibleName("Preview actions");
-    for (var group : SCENE_MENU) {
-      if (menu.getComponentCount() > 0) menu.addSeparator();
-      for (var id : group) menu.add(MenuBars.contextItem(id, actions, this));
-    }
-    menu.show(this, x, y);
+  /// Shows a canvas menu at a point of the pane. A test has no screen to show one on.
+  interface MenuDisplay {
+    void show(JPopupMenu menu, int x, int y);
   }
 
-  /// The menu's keyboard path, for a view that has focus and no pointer over it.
+  private MenuDisplay menuDisplay = (menu, x, y) -> menu.show(this, x, y);
+
+  void menuDisplayForTest(MenuDisplay display) {
+    menuDisplay = display;
+  }
+
+  /// Opens the canvas menu where the pointer clicked. The click selects what is under it first, as
+  /// a primary click and a right click in the site tree do, and empty space clears the selection,
+  /// so the menu names the element its commands act on or offers only the scene's commands.
+  @Override
+  public void menu(int x, int y) {
+    if (!sceneMenuAllowed()) return;
+    click(x, y);
+    showSceneMenu(x, y);
+  }
+
+  private boolean sceneMenuAllowed() {
+    return actions != null && mode == ViewMode.SCENE && !hasToolSession() && !isPickingElement();
+  }
+
+  private void showSceneMenu(int x, int y) {
+    var menu = sceneMenu(selection.elementName());
+    if (menu != null) menuDisplay.show(menu, x, y);
+  }
+
+  /// The canvas menu for `element`, led by its name and its commands, or the scene's commands alone
+  /// for null.
+  JPopupMenu sceneMenu(String element) {
+    var groups = new ArrayList<List<String>>();
+    if (element != null) groups.addAll(ELEMENT_MENU);
+    groups.addAll(SCENE_MENU);
+    var name = element == null ? "Preview actions" : "Actions for " + element;
+    return ContextMenus.build(name, actions, this, element, groups, List.of(SHOW_MENU));
+  }
+
+  /// The menu's keyboard path, for a view that has focus and no pointer over it. It acts on the
+  /// current selection and selects nothing, since there is no pointer to say what to select.
   private void bindSceneMenuKey() {
     var keys = getInputMap(WHEN_FOCUSED);
     keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_F10, InputEvent.SHIFT_DOWN_MASK), OPEN_MENU);
@@ -1354,7 +1398,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             new AbstractAction() {
               @Override
               public void actionPerformed(ActionEvent event) {
-                menu(getWidth() / 2, getHeight() / 2);
+                if (sceneMenuAllowed()) showSceneMenu(getWidth() / 2, getHeight() / 2);
               }
             });
   }
@@ -3435,6 +3479,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     }
   }
 
+  java.util.List<Rectangle> obstructionsForTest() {
+    return layers.obstructions(this);
+  }
+
   private Dimension paintLegend(
       Graphics2D graphics, boolean scene, boolean slice, List<Viewport.LegendEntry> key) {
     var drawing = scene ? editBounds() : sliceView().drawingBounds();
@@ -3446,6 +3494,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       drawing = SwingUtilities.convertRectangle(sliceView(), drawing, this);
       shape = SwingUtilities.convertRectangle(sliceView(), shape, this);
     }
+    var palette = layers.paletteBounds();
+    if (palette != null)
+      drawing =
+          ExtensionOverlayLayer.besideRail(
+              drawing, SwingUtilities.convertRectangle(canvas, palette, this));
     var floating = layers.obstructions(this);
     var shelf = new java.awt.Rectangle();
     if (legendShelf.shelf().isVisible() && readoutRow.getParent().isVisible())

@@ -640,21 +640,23 @@ public final class MenuBars {
         });
   }
 
+  /// The layers the preview's Show submenu turns on and off, in the menu bar and on the canvas,
+  /// with `-` for a separator.
+  public static final List<String> SHOW_LAYERS =
+      List.of(
+          "scene.toggle-world",
+          "scene.toggle-design",
+          "scene.toggle-plan",
+          "scene.toggle-findings",
+          "scene.toggle-outlines",
+          // The pin toggles report no state, so they keep their names and sit apart from the
+          // checks.
+          SEPARATOR,
+          "scene.toggle-annotations",
+          "annotations.toggle-through-terrain");
+
   private static JMenu showMenu(ActionContext context, Surface surface) {
-    return menu(
-        "Show",
-        'S',
-        context,
-        surface,
-        "scene.toggle-world",
-        "scene.toggle-design",
-        "scene.toggle-plan",
-        "scene.toggle-findings",
-        "scene.toggle-outlines",
-        // The pin toggles report no state, so they keep their names and sit apart from the checks.
-        SEPARATOR,
-        "scene.toggle-annotations",
-        "annotations.toggle-through-terrain");
+    return menu("Show", 'S', context, surface, SHOW_LAYERS.toArray(String[]::new));
   }
 
   private static JMenu renderCameraMenu(ActionContext context, Surface surface) {

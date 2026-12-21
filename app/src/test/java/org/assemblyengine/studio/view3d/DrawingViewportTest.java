@@ -33,6 +33,7 @@ class DrawingViewportTest {
   private static final Dimension WIDE = new Dimension(518, 776);
   private static final Dimension COMPACT = new Dimension(540, 478);
   private static final int TOOL_COLUMN = 106;
+  private static final int TOOL_RAIL_HEIGHT = 240;
   private static final String INCOMPLETE =
       "Enter whole numbers for X, Y and Z within the coordinate range.";
 
@@ -140,10 +141,45 @@ class DrawingViewportTest {
   }
 
   /// A canvas a divider squeezed until the room on each side of the optical center is no wider than
-  /// the framing padding. The tool palette floats over the canvas, so it no longer narrows the
-  /// scene and the sliver is measured on the canvas alone.
+  /// the framing padding. The tool palette floats over the canvas and leaves the GL viewport the
+  /// whole of it. Framing keeps its subject clear of the palette, so a sliver this narrow has no
+  /// clear room at all and keeps the pose it had.
   private static Dimension sliver() {
     return new Dimension(4 * StudioTheme.px("space-8"), WIDE.height);
+  }
+
+  /// Fit to site and the opening frame fit the site into the part of the canvas the floating tool
+  /// palette leaves clear, while the projection still spans the whole canvas. Before, both centered
+  /// the site on the whole canvas and the palette covered its left side.
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1})
+  void framingKeepsTheSiteClearOfTheToolPalette(int compact) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      try (var drawing = new Drawing(new Camera(6, 3, 6, 2.5, .5, 18))) {
+        var pane = drawing.pane;
+        drawing.resize(compact == 1 ? COMPACT : WIDE);
+        showDesign(pane);
+        View3dPaneTest.layoutAfresh(pane);
+        assertClearOfPalette(drawing, "the opening frame");
+        pane.moveTo(pane.camera().pan(-.3, 0));
+        pane.zoomFit();
+        assertClearOfPalette(drawing, "Fit to site");
+      }
+    });
+  }
+
+  private static void assertClearOfPalette(Drawing drawing, String framing) {
+    var pane = drawing.pane;
+    var palette =
+        SwingUtilities.convertRectangle(drawing.tools.getParent(), drawing.tools.getBounds(), pane);
+    assertFalse(palette.isEmpty(), "the palette floats over the canvas");
+    var whole = new Rectangle(0, 0, pane.getWidth(), pane.getHeight());
+    var site =
+        new SceneProjection(pane.camera(), pane.getWidth(), pane.getHeight(), whole)
+            .screenBounds(pane.outlinesExtent());
+    assertFalse(site.intersects(palette), framing + " puts " + site + " under " + palette);
+    assertTrue(whole.contains(site), framing + " keeps the site on the canvas");
   }
 
   private static void showDesign(View3dPane pane) {
@@ -209,6 +245,7 @@ class DrawingViewportTest {
   private static final class Drawing implements AutoCloseable {
     private final View3dPane pane;
     private final ToolSession session = ToolLayerTest.overlaySession(List.of());
+    private final JPanel tools = new JPanel();
 
     Drawing(Camera camera) {
       pane = new View3dPane(new TestScene(), ignored -> {}, camera);
@@ -225,8 +262,8 @@ class DrawingViewportTest {
             @Override
             public void status(String text) {}
           });
-      var tools = new JPanel();
-      tools.setPreferredSize(new Dimension(TOOL_COLUMN, 0));
+      // A palette with a height, as the tool rail has, so framing has something to clear.
+      tools.setPreferredSize(new Dimension(TOOL_COLUMN, TOOL_RAIL_HEIGHT));
       pane.previewTools(tools);
       var layer = new ToolLayer(pane, session);
       layer.title("Area");
