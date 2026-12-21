@@ -652,14 +652,6 @@ final class WelcomePanelTest {
         layout(panel);
         var scroll = named(panel, JScrollPane.class, "recentSitesScroll");
         var viewport = scroll.getViewport();
-        for (var c : ((javax.swing.JComponent) scroll.getParent().getParent()).getComponents())
-          System.out.println(
-              "DBG "
-                  + c.getClass().getSimpleName()
-                  + " "
-                  + c.getBounds()
-                  + " vis="
-                  + c.isVisible());
         assertEquals(4, rows(panel).size());
         for (var row : rows(panel)) {
           assertTrue(new Rectangle(viewport.getExtentSize()).contains(bounds(row, viewport)));
