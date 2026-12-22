@@ -50,7 +50,8 @@ class ExtensionlessWindowTest {
       assertNull(edt(view::extensionPresentation));
       var extensions = edt(view::extensions);
       var address = new Jobs.Subject("pad", "solution", OptionalInt.empty(), Optional.empty());
-      assertEquals(Optional.empty(), edt(() -> extensions.pictures("cells", "solution")));
+      assertEquals(
+          Optional.empty(), edt(() -> extensions.pictures("earthworks", "cells", "solution")));
       assertEquals(Map.of(), edt(() -> extensions.cellRoleNames("fixture.test")));
       assertNull(edt(() -> extensions.levelReach("fixture.test", address)));
       assertEquals(List.of(), edt(() -> extensions.stopsFor("pad")));

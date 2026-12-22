@@ -59,7 +59,10 @@ public interface StudioContext extends AutoCloseable {
     return () -> {};
   }
 
-  /// Installs or replaces this module's picture provider for element pickers.
+  /// Installs or replaces this module's picture provider for element pickers. When more than one
+  /// module pictures a setting, Studio asks the module of the component that declares the element's
+  /// kind, and failing that the first in module order: a required module before the one that
+  /// requires it, then by component id.
   ///
   /// @param pictures the source of tiles for the settings the module chooses to illustrate
   /// @return a registration that removes this source if it is still installed

@@ -65,8 +65,8 @@ final class ElementSettingsForm {
   private Span siteBounds;
   private Supplier<String> gripFocusReason;
   private BiFunction<Consumer<String>, Runnable, Registration> pickReference;
-  private Function<String, MemberForm.SettingPictures> pictures =
-      kind -> MemberForm.SettingPictures.NONE;
+  private Function<Form, MemberForm.SettingPictures> pictures =
+      form -> MemberForm.SettingPictures.NONE;
   private Consumer<JComponent> focusRequest;
   private ElementShapes shapes;
   private ShapeDrawing drawing;
@@ -110,7 +110,7 @@ final class ElementSettingsForm {
         new MemberForm.References(
             binding.elements(),
             DesignNames.references(lsp.elements()),
-            pictures.apply(owner.kind()),
+            pictures.apply(owner),
             pickReference);
     var form =
         MemberForm.elementSettings(
@@ -211,9 +211,9 @@ final class ElementSettingsForm {
   }
 
   /// @param current the installed form's state, or null when none is installed
-  void pictures(Function<String, MemberForm.SettingPictures> source, Form current) {
+  void pictures(Function<Form, MemberForm.SettingPictures> source, Form current) {
     pictures = source;
-    if (live != null && current != null) live.pictures(source.apply(current.kind()));
+    if (live != null && current != null) live.pictures(source.apply(current));
   }
 
   void choiceRepair(MemberForm.ChoiceRepair repair) {

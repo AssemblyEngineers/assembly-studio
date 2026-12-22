@@ -1121,18 +1121,21 @@ public final class ElementInspector extends ToolWindow {
     };
   }
 
-  /// Finds the extension pictures for the setting `member` of a `kind` element.
+  /// Finds the extension pictures for the setting `member` of a `kind` element of `component`.
   @FunctionalInterface
   public interface SettingPictureSource {
-    Optional<Function<String, Optional<Picture>>> find(String kind, String member);
+    Optional<Function<String, Optional<Picture>>> find(
+        String component, String kind, String member);
   }
 
   /// Reads extension pictures for element settings in the forms built from now on.
   public void elementPictures(SettingPictureSource source) {
     Objects.requireNonNull(source);
     settingsForm.pictures(
-        kind ->
-            kind == null ? MemberForm.SettingPictures.NONE : member -> source.find(kind, member),
+        form ->
+            form.kind() == null
+                ? MemberForm.SettingPictures.NONE
+                : member -> source.find(form.component(), form.kind(), member),
         formState.form());
   }
 

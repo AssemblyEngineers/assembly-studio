@@ -117,6 +117,11 @@ final class ElementFormState {
       return declaration.element().kind();
     }
 
+    /// The component that declares the element's kind, and so its settings.
+    String component() {
+      return declaration.element().component();
+    }
+
     Binding binding() {
       return binding;
     }

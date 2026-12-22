@@ -14,9 +14,10 @@ import org.assemblyengine.studio.workspace.inspector.ReportedStop;
 /// from the modules and their jobs alone, so they are "none" before a module loads and in a window
 /// that hosts no extensions.
 interface ElementExtensions {
-  /// The pictures of the first loaded module that pictures the setting `member` of a `kind`
-  /// element, or empty when none does.
-  Optional<Function<String, Optional<Contributions.Picture>>> pictures(String kind, String member);
+  /// The pictures for the setting `member` of a `kind` element of `component`: the ones of that
+  /// component's module, else of the first loaded module that pictures the setting, else empty.
+  Optional<Function<String, Optional<Contributions.Picture>>> pictures(
+      String component, String kind, String member);
 
   /// The names the module `component` gives the cell roles, or none.
   Map<Viewport.CellRole, String> cellRoleNames(String component);
