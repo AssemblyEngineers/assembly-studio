@@ -70,6 +70,7 @@ import javax.swing.RepaintManager;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.Availability;
 import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.artifacts.BlockCatalog;
@@ -1726,6 +1727,12 @@ class StudioDeskTest {
               .filter(id -> id.startsWith("extension." + component + "."))
               .toList();
       assertFalse(registered.isEmpty());
+      // The extension's tools wait for the engine or a selected earthwork. The closed fold may hide
+      // a blocked tool, but never one that can run now.
+      for (var id : registered)
+        if (Availability.of(owner, id).equals(Availability.READY))
+          assertNotNull(find(explore, JButton.class, id), id);
+      ExploreGuidanceTest.showUnavailable(explore);
       for (var id : registered) assertNotNull(find(explore, JButton.class, id), id);
       if (component.equals("earthworks")) {
         var search = find(explore, JTextField.class, null);
