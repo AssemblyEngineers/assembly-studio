@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.capture;
 
+import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Point;
@@ -8,8 +9,11 @@ import java.util.List;
 import java.util.Set;
 import javax.swing.JLabel;
 import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.capture.CaptureScenario.SiteKind;
 import org.assemblyengine.studio.capture.CaptureScenario.Steps;
+import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.PreviewPoints;
 import org.assemblyengine.studio.workspace.WorkspaceParts;
@@ -35,6 +39,7 @@ final class CaptureScenarios {
     preview();
     overlays();
     extensionOverlays();
+    profilePanel();
     solves();
     otherSites();
   }
@@ -329,6 +334,85 @@ final class CaptureScenarios {
           stage.paintNow();
           stage.open("view.pick-overlay-item");
         });
+  }
+
+  /// The test extension's bridge profile: a deck over a ground band with a support in each marker
+  /// state.
+  private void profilePanel() {
+    // The same site as the overlays, so it needs the same pinned Engine.
+    if (System.getenv("AE_TEST_RUNTIME") == null) return;
+    var sizes = List.of(SMALL, LAPTOP);
+    add(
+        "profile-panel",
+        "An extension's profile docked below the 3D view",
+        SiteKind.EXTENSION,
+        sizes,
+        CaptureScenarios::showProfilePanel);
+    add(
+        "profile-picked",
+        "A support picked from the keyboard, framed in 3D and marked on the profile",
+        SiteKind.EXTENSION,
+        sizes,
+        stage -> {
+          showProfilePanel(stage);
+          pickProfileMarker(stage, "P4");
+        });
+    add(
+        "profile-hover",
+        "The pointer over the profile, with its station and height",
+        SiteKind.EXTENSION,
+        sizes,
+        stage -> {
+          showProfilePanel(stage);
+          stage.paintNow();
+          var chart = stage.named(Component.class, "profileChart");
+          stage.hover(chart, new Point(chart.getWidth() / 3, chart.getHeight() / 3));
+        });
+    add(
+        "profile-picker",
+        "The picker that reaches a profile marker from the keyboard",
+        SiteKind.EXTENSION,
+        sizes,
+        stage -> {
+          showProfilePanel(stage);
+          stage.open("view.pick-profile-marker");
+        });
+    add(
+        "profile-mode",
+        "The same profile as the preview's view",
+        SiteKind.EXTENSION,
+        sizes,
+        stage -> {
+          var pane = WorkspaceParts.preview(stage.workspace());
+          stage.await("the extension's profile", pane::hasProfiles);
+          stage.await("the design's outlines", () -> pane.outlinesExtent() != null);
+          stage.run("scene.mode-profile");
+        });
+  }
+
+  private static void showProfilePanel(CaptureStage stage) throws Exception {
+    var pane = WorkspaceParts.preview(stage.workspace());
+    stage.await("the extension's profile", pane::hasProfiles);
+    stage.await("the design's outlines", () -> pane.outlinesExtent() != null);
+    stage.await("the extension's layers", () -> pane.overlayLayersUnavailableReason() == null);
+    stage.run("view.profile-panel");
+    stage.run("scene.mode-3d");
+    stage.edt(
+        () -> pane.moveTo(new Camera(6, 4.5, 6, Math.toRadians(205), Math.toRadians(24), 17)));
+  }
+
+  private static void pickProfileMarker(CaptureStage stage, String label) throws Exception {
+    stage.open("view.pick-profile-marker");
+    stage.edt(() -> {
+      for (var window : stage.frame().getOwnedWindows()) {
+        if (!window.isShowing()) continue;
+        var search = CaptureStage.named(window, JTextField.class, "profileMarkerSearch");
+        if (search == null) continue;
+        search.setText(label);
+        ((QuickPicker<?>) SwingUtilities.getAncestorOfClass(QuickPicker.class, search))
+            .chooseSelected();
+      }
+    });
   }
 
   // A narrow window holds the preview behind the source until a view command asks for it.

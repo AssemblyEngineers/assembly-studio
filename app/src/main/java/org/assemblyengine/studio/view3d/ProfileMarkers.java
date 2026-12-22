@@ -47,7 +47,9 @@ final class ProfileMarkers {
     return HEAD / 2 + GAP + metrics.getHeight();
   }
 
-  static List<Hit> paint(Graphics2D g, ProfilePlot plot, int width, List<ProfileData> drawn) {
+  /// @param selected the columns of the selection lines, which labels interrupt
+  static List<Hit> paint(
+      Graphics2D g, ProfilePlot plot, int width, List<ProfileData> drawn, List<Integer> selected) {
     var hits = new ArrayList<Hit>();
     for (var data : drawn) {
       for (var marker : data.markers()) {
@@ -61,7 +63,7 @@ final class ProfileMarkers {
     }
     // Heads go over every stem, so no neighbor's stem crosses one.
     for (var hit : hits) paintHead(g, hit.marker().state(), hit.x(), hit.y());
-    return paintLabels(g, width, hits);
+    return paintLabels(g, width, hits, selected);
   }
 
   static String color(MarkerState state) {
@@ -124,7 +126,8 @@ final class ProfileMarkers {
   }
 
   /// Draws each label over its head unless it would cover another label or any marker's head.
-  private static List<Hit> paintLabels(Graphics2D g, int width, List<Hit> hits) {
+  private static List<Hit> paintLabels(
+      Graphics2D g, int width, List<Hit> hits, List<Integer> selected) {
     var metrics = g.getFontMetrics();
     var taken = new ArrayList<Rectangle>(hits.size() * 2);
     int head = HEAD + 2 * GAP;
@@ -146,6 +149,11 @@ final class ProfileMarkers {
       if (taken.stream().anyMatch(box::intersects)) continue;
       // A little air on both sides, so that two labels never read as one.
       taken.add(new Rectangle(left - REACH, top, across + 2 * REACH, metrics.getHeight()));
+      // A selection line through the letters would make them hard to read, so it breaks here.
+      if (selected.stream().anyMatch(column -> box.contains(column, box.y))) {
+        g.setColor(StudioTheme.color("surface-canvas"));
+        g.fill(box);
+      }
       g.setColor(StudioTheme.color(color(hit.marker().state())));
       g.drawString(text, left, top + metrics.getAscent());
       placed.set(i, new Hit(hit.source(), hit.marker(), hit.x(), hit.y(), hit.reach(), box));

@@ -135,6 +135,11 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `overlay-layer-off` | One layer switched off, its row still in the key |
 | `overlay-layers-menu` | The layer switches as `view.overlay-layers` opens them |
 | `overlay-items` | The picker that reaches a pickable overlay item from the keyboard |
+| `profile-panel` | An extension's profile docked below the 3D view |
+| `profile-picked` | A support picked from the keyboard, framed in 3D and marked on the profile |
+| `profile-hover` | The pointer over the profile, with its station and height |
+| `profile-picker` | The picker that reaches a profile marker from the keyboard |
+| `profile-mode` | The same profile as the preview's view |
 | `palette` | The command palette |
 | `settings` | Settings |
 | `site-menu` | The context menu of a design file |
@@ -152,8 +157,8 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `trust` | The question a new site asks before its engine runs |
 | `welcome` | The window shown with no site open |
 
-The `overlay-` scenarios open a copy of the test extension's site on the pinned Engine runtime, so
-they are listed only when `AE_TEST_RUNTIME` names that runtime's directory, as `AGENTS.md`
+The `overlay-` and `profile-` scenarios open a copy of the test extension's site on the pinned
+Engine runtime, so they are listed only when `AE_TEST_RUNTIME` names that runtime's directory, as `AGENTS.md`
 describes. Without it a run leaves them out and still exits with 0, so set it when a change touches
 what extensions draw.
 

@@ -208,6 +208,39 @@ an outline around each group. The marks blend over the blocks and never replace 
 cleared cells are hatched as well, so they differ without color. A site with no textures gets plain
 cubes in place of its blocks.
 
+## Profile chart
+
+The Profile view and the Profile panel below the preview draw one chart from the same sources, so
+opening one does not close the other. From the back it draws the grid, the bands, the lines, the
+selected distance, the markers and what is under the pointer.
+
+- Bands stand for ground, cover and water. Each is filled at the alpha of `dock-overlay`, so a band
+  under a band still shows, and its legend swatch is edged in the band's color. A line or band that
+  names no color takes the next of the chart's drawing tokens.
+- A marker is a stem from its low to its high height with a foot, a head and a label. Shape and line
+  style tell the states apart, so they read in high contrast.
+
+| State | Head | Stem | Token |
+|---|---|---|---|
+| Normal | Square | Solid | `cad-dimension` |
+| Moved | Diamond | Solid | `cad-role-2` |
+| Skipped | Cross | Dashed | `text-muted` |
+| Warning | Triangle | Solid | `warning-text` |
+
+- A label that would cover another label or a marker's head is left out, never the marker. Warnings
+  are placed first, then moved, skipped and normal marks. The pointer and the picker still give the
+  label.
+- The selected distance is a `cad-selection` line at `stroke-selection` across the plot. It breaks
+  at a label it would cross.
+- Under the pointer a hairline follows the distance, or a `cad-hover` ring goes round a marker, and
+  a readout card (`surface-raised`, `border-subtle`) gives the station and height in the code face.
+  A station is kilometers and meters, one block to a meter, such as `1+042.5`.
+- A click picks the marker under the pointer, or else the distance. `view.pick-profile-marker` lists
+  the markers along the section, for the keyboard. Picking a marker that has cells frames them in
+  3D.
+- A source that names an element shows while that element is selected, and stays while nothing else
+  with a profile is.
+
 ## Inspector
 
 Each group of settings, such as a shape, the block or an extension's section, is an `InspectorGroup`:

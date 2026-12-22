@@ -225,6 +225,31 @@ class ProfileChartTest {
   }
 
   @Test
+  void theSelectionLineBreaksAtALabelItWouldCross() throws Exception {
+    onEdt(
+        Theme.DARK,
+        () -> {
+          var view =
+              view(
+                  new Sheet()
+                      .lines(line("Deck", 60))
+                      .markers(marker("p1", 40, MarkerState.NORMAL))
+                      .at(40)
+                      .data(pick -> {}));
+          var shot = paint(view);
+          var layout = view.chart().layoutPainted();
+          var label = layout.markers().getFirst().label();
+          int column = (int) Math.round(layout.plot().x(40));
+          assertFalse(
+              has(shot, rgb("cad-selection"), column, label.y, label.y + label.height - 1),
+              "the letters are clear of the line");
+          assertTrue(
+              has(shot, rgb("cad-selection"), column, layout.plot().top(), label.y - 1),
+              "which goes on above them");
+        });
+  }
+
+  @Test
   void aClickPicksAMarkerForItsSourceAndADistanceForEverySource() throws Exception {
     onEdt(
         Theme.DARK,

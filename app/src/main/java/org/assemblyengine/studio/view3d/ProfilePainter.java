@@ -77,8 +77,8 @@ final class ProfilePainter {
     g.drawRect(plot.left(), plot.top(), plot.width(), plot.height());
     paintFills(g, plot, fills);
     paintRuns(g, plot, lines);
-    paintSelection(g, plot, drawn);
-    return new Layout(plot, ProfileMarkers.paint(g, plot, width, drawn));
+    var selected = paintSelection(g, plot, drawn);
+    return new Layout(plot, ProfileMarkers.paint(g, plot, width, drawn, selected));
   }
 
   /// The bands of each source, one entry per label, in the order given. A label's color is its
@@ -158,7 +158,11 @@ final class ProfilePainter {
   }
 
   /// A line where each source says the current selection is, up to the end of the section.
-  private static void paintSelection(Graphics2D g, ProfilePlot plot, List<ProfileData> drawn) {
+  ///
+  /// @return the columns of the lines drawn
+  private static List<Integer> paintSelection(
+      Graphics2D g, ProfilePlot plot, List<ProfileData> drawn) {
+    var columns = new ArrayList<Integer>();
     g.setColor(StudioTheme.color("cad-selection"));
     g.setStroke(new BasicStroke(StudioTheme.px("stroke-selection")));
     for (var data : drawn) {
@@ -166,7 +170,9 @@ final class ProfilePainter {
       if (at.isEmpty() || at.getAsDouble() > plot.longest()) continue;
       int x = (int) Math.round(plot.x(at.getAsDouble()));
       g.drawLine(x, plot.top(), x, plot.bottom());
+      columns.add(x);
     }
+    return columns;
   }
 
   private static void paintDistanceGrid(
