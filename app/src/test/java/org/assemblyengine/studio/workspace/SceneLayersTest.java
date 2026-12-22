@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import javax.swing.JButton;
@@ -299,6 +300,39 @@ class SceneLayersTest {
 
     SwingUtilities.invokeAndWait(() -> view.run("scene.toggle-plan"));
     assertNotNull(view.unavailableReason("scene.next-change"));
+  }
+
+  private static List<JButton> elementRows(Component part) {
+    var found = new ArrayList<JButton>();
+    if (part instanceof JButton button && "planElementChange".equals(button.getName()))
+      found.add(button);
+    if (part instanceof Container container)
+      for (var child : container.getComponents()) found.addAll(elementRows(child));
+    return found;
+  }
+
+  /// The plan is not in the 3D view before the row is chosen, and a plan that opens there is framed
+  /// as a whole. The row has the last word.
+  @Test
+  void anElementOfThePlanPaneOpensThePlanAtThatElement() throws Exception {
+    until(() -> !elementRows(view.planPane()).isEmpty());
+    SwingUtilities.invokeAndWait(() -> {
+      hideToolPalette();
+      elementRows(view.planPane()).getLast().doClick();
+    });
+    until(() -> view.sceneLayers().comparison() != SceneComparison.NONE);
+    var plan = view.sceneLayers().plan().state();
+    var last = plan.changes().groups().getLast();
+    var one =
+        plan.changes().groups().stream()
+            .filter(group -> Objects.equals(group.element(), last.element()))
+            .toList();
+    assertEquals(1, one.size(), "the element is one group in the demo");
+    var extent = one.getFirst().extent();
+    until(() -> view.view3dPane().cameraMoved());
+    flush();
+    assertEquals((extent.minX() + extent.maxX() + 1) / 2.0, view.view3dPane().camera().x(), 1.0);
+    assertNotEquals(plan.extent(), extent);
   }
 
   @Test

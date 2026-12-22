@@ -272,9 +272,9 @@ class StudioDeskFloatingPaneTest {
       view.run("view.findings");
       var dialog = floatPane("findings");
       var keys = dialog.getRootPane().getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
-      var shortcut = KeyStroke.getKeyStroke("F9");
+      var shortcut = KeyStroke.getKeyStroke("F5");
       var action =
-          SiteAction.of("fixture.inspect", "Inspect example", () -> {}).withKeys("F9", "F9");
+          SiteAction.of("fixture.inspect", "Inspect example", () -> {}).withKeys("F5", "F5");
       var actions = view.siteActions();
       actions.register(action);
       assertEquals(action.id(), keys.get(shortcut));
