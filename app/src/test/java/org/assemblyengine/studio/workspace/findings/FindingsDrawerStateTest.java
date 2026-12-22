@@ -83,6 +83,24 @@ class FindingsDrawerStateTest {
     assertTrue(words.contains("engine is not running"), words);
   }
 
+  /// The sample's findings come from its recording, so the filter's Live must not suggest that an
+  /// edit is checked. A local site is checked as it is edited and needs no such line.
+  @Test
+  void theSampleSaysItsFindingsAreRecordedAndALocalSiteDoesNot(@TempDir Path directory)
+      throws Exception {
+    Files.writeString(directory.resolve("site.ae"), "site = {}\n");
+    var local = DemoSite.openLocal(directory);
+    var sample = site();
+    SwingUtilities.invokeAndWait(() -> {
+      var drawer = drawer(sample);
+      var note = (JLabel) ExtensionUiFixture.named(drawer.cards(), "findingsRecorded");
+      assertEquals(AllFindings.RECORDED, note.getText());
+      var filter = WorkspaceTestSupport.component(drawer.cards(), JComboBox.class);
+      assertSame(filter.getParent(), note.getParent(), "the line sits in the filter bar");
+      assertNull(ExtensionUiFixture.named(drawer(local).cards(), "findingsRecorded"));
+    });
+  }
+
   /// The edit that clears the last finding empties the list before the engine has checked it.
   @Test
   void anEmptyListDuringACheckSaysTheEngineIsStillChecking(@TempDir Path directory)

@@ -199,6 +199,10 @@ public final class AllFindings {
   private final JLabel emptyMessage = new JLabel();
   private JComponent docBody;
   private final JComponent heading = Ui.heading("Findings");
+  // The filter offers Live, but a recorded site's findings come from its recording and an edit
+  // adds none. Without this line a typo that produces no finding reads as a clean design.
+  static final String RECORDED =
+      "Findings in the sample are recorded. They do not change as you edit.";
 
   public AllFindings(
       DemoSite site,
@@ -238,7 +242,14 @@ public final class AllFindings {
     fixActions.add(reviewFixes, "review");
     fixActions.add(closeFixes, "close");
     fixActions.setVisible(false);
-    return new WrapRow(gap, heading, query, filter, fixActions, counts);
+    var bar = new WrapRow(gap, heading, query, filter, fixActions, counts);
+    // Last in the bar, and fixed for the site, so it never moves the list once the pane is shown.
+    if (site.isDemo()) {
+      var recorded = Ui.small(RECORDED, "text-muted");
+      recorded.setName("findingsRecorded");
+      bar.add(recorded);
+    }
+    return bar;
   }
 
   void reviewActions(Consumer<String> run, Runnable changed, BooleanSupplier comparing) {
