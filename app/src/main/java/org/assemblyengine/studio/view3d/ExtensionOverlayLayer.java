@@ -136,14 +136,15 @@ final class ExtensionOverlayLayer {
     return () -> remove(entry);
   }
 
-  // Before the layers of later modules. Studio's own overlays go last, as they are added.
+  // A module's layer goes before the layers of later modules and before Studio's own overlays,
+  // which stay on top. Studio's go last, as they are added.
   private int placeFor(Entry entry) {
-    if (entry.component != null)
-      for (int at = 0; at < entries.size(); at++) {
-        var other = entries.get(at);
-        if (other.component != null && other.order > entry.order) return at;
-      }
-    return entries.size();
+    if (entry.component == null) return entries.size();
+    int at = 0;
+    while (at < entries.size()
+        && entries.get(at).component != null
+        && entries.get(at).order <= entry.order) at++;
+    return at;
   }
 
   // `work-limit` reads Work limit.
