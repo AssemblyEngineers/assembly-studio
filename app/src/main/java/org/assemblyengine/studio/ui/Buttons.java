@@ -10,11 +10,13 @@ import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Insets;
+import java.awt.Point;
 import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
 import java.awt.font.TextAttribute;
 import java.awt.geom.RoundRectangle2D;
 import java.util.Map;
@@ -407,6 +409,12 @@ public final class Buttons {
 
     PushButton(String text) {
       super(text);
+    }
+
+    /// Under the pointer unless the button asked for a side with [AnchorPlacement#tipOn].
+    @Override
+    public Point getToolTipLocation(MouseEvent event) {
+      return AnchorPlacement.tip(this, event);
     }
 
     @Override

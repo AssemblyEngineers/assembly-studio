@@ -1,12 +1,11 @@
 package org.assemblyengine.studio.actions;
 
 import java.awt.Component;
-import java.awt.GraphicsConfiguration;
 import java.awt.Point;
 import java.awt.Rectangle;
-import java.awt.Toolkit;
 import javax.swing.JPopupMenu;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.ui.AnchorPlacement;
 
 /// Where the menu of a row or a tab opens: at the pointer's horizontal position, but with its top
 /// on the row's bottom edge, so the menu never covers the name of what it acts on.
@@ -34,7 +33,7 @@ public final class RowMenuPlacement {
   /// The point in `invoker` for the menu's top left corner, as [#show] uses it. An invoker that is
   /// not on screen has no screen to fit, so the menu goes below the row.
   public static Point at(JPopupMenu menu, Component invoker, Rectangle row, int x) {
-    var screen = usableScreen(invoker);
+    var screen = AnchorPlacement.usableScreen(invoker);
     if (screen == null) return new Point(x, row.y + row.height);
     var rowOnScreen = new Point(0, row.y);
     SwingUtilities.convertPointToScreen(rowOnScreen, invoker);
@@ -50,25 +49,7 @@ public final class RowMenuPlacement {
   /// @param rowScreenTop the screen position of the row's top edge
   /// @param screen the part of the screen a menu may cover, without the task bar or menu bar
   static int top(Rectangle row, int menuHeight, int rowScreenTop, Rectangle screen) {
-    int below = row.y + row.height;
-    if (rowScreenTop + row.height + menuHeight <= screen.y + screen.height) return below;
-    if (rowScreenTop - menuHeight >= screen.y) return row.y - menuHeight;
-    return below;
-  }
-
-  /// The screen of `invoker` less its task bar and menu bar, or null when the invoker is not on a
-  /// screen. JPopupMenu keeps a menu off those bars too, so a menu that fits here stays where it is
-  /// put.
-  private static Rectangle usableScreen(Component invoker) {
-    if (invoker == null || !invoker.isShowing()) return null;
-    GraphicsConfiguration config = invoker.getGraphicsConfiguration();
-    if (config == null) return null;
-    var screen = new Rectangle(config.getBounds());
-    var insets = Toolkit.getDefaultToolkit().getScreenInsets(config);
-    screen.x += insets.left;
-    screen.y += insets.top;
-    screen.width -= insets.left + insets.right;
-    screen.height -= insets.top + insets.bottom;
-    return screen;
+    return AnchorPlacement.after(
+        row.y, row.height, menuHeight, rowScreenTop, screen.y, screen.height);
   }
 }

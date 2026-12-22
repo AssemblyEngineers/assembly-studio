@@ -2,10 +2,12 @@ package org.assemblyengine.studio.forms;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.event.MouseEvent;
 import java.util.List;
 import javax.accessibility.AccessibleExtendedText;
 import javax.accessibility.AccessibleText;
@@ -53,6 +55,11 @@ class ValueControlAccessibilityTest {
         assertEquals("6", range.getTextRange(0, text.getCharCount()));
         assertEquals("6", text.getAtIndex(AccessibleText.CHARACTER, 0));
         assertEquals(List.of(), AccessibleTreeProbe.unvalued(field));
+        // Its help opens under the field, not under the pointer on top of the value.
+        field.setToolTipText("Blocks between benches.");
+        field.setSize(field.getPreferredSize());
+        var hover = new MouseEvent(field, MouseEvent.MOUSE_MOVED, 0, 0, 4, 4, 0, false);
+        assertTrue(field.getToolTipLocation(hover).y >= field.getHeight());
         var source = named(form, "source-bench_every--1-null", ValueSource.class);
         assertEquals(ValueSource.Source.SITE, source.source());
       } finally {

@@ -17,6 +17,7 @@ import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.GridLayout;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -113,6 +114,10 @@ class WorkspaceToolbarTest {
     var site = button(bar, "workspaceSite");
     assertEquals(siteName, site.getToolTipText());
     assertTrue(site.getText().endsWith("…"));
+    // The full name opens beside the button, on the bar, not under the pointer over the view tabs.
+    var hover = new MouseEvent(site, MouseEvent.MOUSE_MOVED, 0, 0, 4, 4, 0, false);
+    var tip = site.getToolTipLocation(hover);
+    assertTrue(tip.x >= site.getWidth() && tip.y < site.getHeight(), tip.toString());
     var visible = new ArrayList<String>();
     for (var child : topBarControls(bar))
       if (child instanceof JButton button && button.isVisible()) {

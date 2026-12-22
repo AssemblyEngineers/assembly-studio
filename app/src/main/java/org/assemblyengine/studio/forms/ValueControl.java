@@ -1,12 +1,15 @@
 package org.assemblyengine.studio.forms;
 
+import java.awt.Point;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
+import java.awt.event.MouseEvent;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.swing.AbstractAction;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JTextField;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -15,8 +18,8 @@ import org.assemblyengine.studio.serve.ExactNumber;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.AnchorPlacement;
 import org.assemblyengine.studio.ui.Html;
-import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.kit.NumberField;
 
 /// Parsing and edit bindings for member text fields.
@@ -62,8 +65,10 @@ public final class ValueControl {
     JComponent control;
     if (mode == Mode.DISPLAY) {
       control =
-          Ui.label(
-              value == null ? "Not set" : Html.literal(p.display(type, value)), "text-primary");
+          StudioTheme.fg(
+              shownValue(value == null ? "Not set" : Html.literal(p.display(type, value))),
+              "text-primary");
+      AnchorPlacement.tipOn(control, AnchorPlacement.Side.BELOW);
     } else {
       var field = new ValueField(text, Math.clamp(text.length(), 10, 22));
       field.setFont(StudioTheme.font("code-small"));
@@ -85,6 +90,16 @@ public final class ValueControl {
     control.setToolTipText(Html.literal(help.isEmpty() ? p.label() : help));
     control.setMaximumSize(control.getPreferredSize());
     return control;
+  }
+
+  /// A read-only value whose help opens under it, as an editable field's does, instead of on it.
+  private static JLabel shownValue(String text) {
+    return new JLabel(text) {
+      @Override
+      public Point getToolTipLocation(MouseEvent event) {
+        return AnchorPlacement.tip(this, event);
+      }
+    };
   }
 
   /// The text a member's field shows for its value, which is empty when the member is not set.

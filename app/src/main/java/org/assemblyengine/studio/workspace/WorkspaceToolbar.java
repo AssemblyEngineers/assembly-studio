@@ -52,6 +52,7 @@ import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.api.Contributions.SolveStanding;
 import org.assemblyengine.studio.api.Contributions.SolveStatus;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.AnchorPlacement;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.FocusReturn;
@@ -190,6 +191,9 @@ final class WorkspaceToolbar extends StudioPanel {
     StudioTheme.fg(button, "text-primary");
     button.setName("workspaceSite");
     button.setToolTipText(siteName);
+    // Under the pointer, the full name covered the view tabs below the bar. Beside the button it
+    // stays on the bar, where it only passes over controls the person is not reading.
+    AnchorPlacement.tipOn(button, AnchorPlacement.Side.BESIDE);
     button.getAccessibleContext().setAccessibleName("Sites: " + siteName);
     bind(button, "file.choose-recent-site");
     return button;

@@ -1,7 +1,10 @@
 package org.assemblyengine.studio.forms;
 
+import java.awt.Point;
+import java.awt.event.MouseEvent;
 import javax.accessibility.AccessibleContext;
 import javax.swing.JTextField;
+import org.assemblyengine.studio.ui.AnchorPlacement;
 
 /// A value field of the Inspector, and any other field whose placeholder says what it holds.
 ///
@@ -9,11 +12,19 @@ import javax.swing.JTextField;
 /// text. A text field's accessible text is its document, which is empty then, so a screen reader
 /// would read an empty field next to a value a sighted builder sees. While the field is empty, its
 /// accessible text is what shows in it.
+///
+/// Its help opens under it rather than under the pointer, which would put it on the field.
 public final class ValueField extends JTextField {
   static final String PLACEHOLDER = "JTextField.placeholderText";
 
   public ValueField(String text, int columns) {
     super(text, columns);
+    AnchorPlacement.tipOn(this, AnchorPlacement.Side.BELOW);
+  }
+
+  @Override
+  public Point getToolTipLocation(MouseEvent event) {
+    return AnchorPlacement.tip(this, event);
   }
 
   /// What the field shows: its text, or the placeholder while it has none.

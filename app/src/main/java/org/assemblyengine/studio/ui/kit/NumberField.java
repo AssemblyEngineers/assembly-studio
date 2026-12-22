@@ -3,6 +3,7 @@ package org.assemblyengine.studio.ui.kit;
 import java.awt.BorderLayout;
 import java.awt.Cursor;
 import java.awt.Graphics;
+import java.awt.Point;
 import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
@@ -26,12 +27,20 @@ import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.serve.ExactNumber;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Tokens;
+import org.assemblyengine.studio.ui.AnchorPlacement;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.StudioPanel;
 
 /// An exact number editor. The owner accepts a submitted value or reports a refusal.
 public final class NumberField extends StudioPanel {
-  private final JFormattedTextField input = new JFormattedTextField();
+  // Its help opens under the field rather than under the pointer, which would put it on the value.
+  private final JFormattedTextField input =
+      new JFormattedTextField() {
+        @Override
+        public Point getToolTipLocation(MouseEvent event) {
+          return AnchorPlacement.tip(this, event);
+        }
+      };
   private final JLabel unit = new JLabel();
   private final Timer timer;
   private LongConsumer commit = value -> {};
@@ -86,6 +95,7 @@ public final class NumberField extends StudioPanel {
     accepted = value;
     input.setText(Long.toString(value));
     input.setColumns(5);
+    AnchorPlacement.tipOn(input, AnchorPlacement.Side.BELOW);
     input.setFont(StudioTheme.font("numeric"));
     input.getAccessibleContext().setAccessibleName(name);
     unit.setText(suffix == null ? "" : suffix);
