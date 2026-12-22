@@ -46,6 +46,8 @@ public final class FakeStudioContext implements StudioContext {
   private final Listeners<Workspace.Selected> selections = new Listeners<>();
   private final Map<String, Listeners<Viewport.Finished>> finished = new LinkedHashMap<>();
   private final Listeners<Workspace.CameraPlace> cameras = new Listeners<>();
+  // Keyed by identity, so closing one of two requests for an element leaves the other.
+  private final Map<Object, String> seeThrough = new LinkedHashMap<>();
   private final Map<String, String> files;
   private final Map<String, byte[]> binaryFiles = new LinkedHashMap<>();
   private final Map<String, String> buffers = new ConcurrentHashMap<>();
@@ -136,6 +138,13 @@ public final class FakeStudioContext implements StudioContext {
   public List<String> openedReceipts() {
     requireOpen();
     return List.copyOf(openedReceipts);
+  }
+
+  /// {@return the elements of the open see-through requests, oldest first} The fake shows nothing
+  /// and applies none of the host's rules about which request wins.
+  public List<String> seeThroughRequests() {
+    requireOpen();
+    return List.copyOf(seeThrough.values());
   }
 
   /// Use after module shutdown and before closing the fake to detect unreleased resources.
@@ -549,6 +558,15 @@ public final class FakeStudioContext implements StudioContext {
         requireOpen();
         place = value;
         cameras.publish(value);
+      }
+
+      @Override
+      public Registration seeThrough(String element) {
+        requireOpen();
+        Objects.requireNonNull(element);
+        var request = new Object();
+        seeThrough.put(request, element);
+        return register("see-through request", () -> seeThrough.remove(request));
       }
     };
   }

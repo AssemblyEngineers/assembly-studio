@@ -191,6 +191,30 @@ class ApiContractTest {
   }
 
   @Test
+  void aCameraBuiltBeforeSeeThroughIgnoresARequestForIt() {
+    var camera =
+        new Workspace.Camera() {
+          @Override
+          public Workspace.CameraPlace current() {
+            return null;
+          }
+
+          @Override
+          public Registration listen(java.util.function.Consumer<Workspace.CameraPlace> listener) {
+            return () -> {};
+          }
+
+          @Override
+          public void requestMove(Workspace.CameraPlace place) {}
+        };
+    var request = camera.seeThrough("tunnel");
+    request.close();
+    request.close();
+    org.junit.jupiter.api.Assertions.assertThrows(
+        NullPointerException.class, () -> camera.seeThrough(null));
+  }
+
+  @Test
   void amendedApiKeepsExistingOverloads() throws Exception {
     assertEquals(
         String.class, SiteFiles.class.getMethod("readDesignText", String.class).getReturnType());
