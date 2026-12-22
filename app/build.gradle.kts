@@ -168,6 +168,7 @@ val displayTests = listOf(
     "*QuitExitTest.quitActionLetsASecondStudioCreateItsOwnWindow",
     "*StartupDrawingKeysTest",
     "*FocusAfterChangeWindowTest",
+    "*OverlayCommandsWindowTest",
     "*DialogFocusWindowTest",
     "*WelcomeActionsTest.reopeningAnOpenEarthworksSiteRaisesItsOriginalWindow",
 )
