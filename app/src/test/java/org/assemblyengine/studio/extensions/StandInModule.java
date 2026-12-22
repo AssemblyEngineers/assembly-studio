@@ -76,4 +76,15 @@ public final class StandInModule implements StudioModule, ProfileSource {
 
   @Override
   public void close() {}
+
+  /// A module that loads and then fails to start.
+  public static final class Broken implements StudioModule {
+    @Override
+    public void start(StudioContext context) {
+      throw new IllegalStateException("The stand-in does not start");
+    }
+
+    @Override
+    public void close() {}
+  }
 }

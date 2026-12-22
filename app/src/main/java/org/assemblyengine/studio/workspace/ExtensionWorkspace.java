@@ -222,7 +222,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
 
     @Override
     public void started(ExtensionSession.LoadedModule module) {
-      presentation.mount(module.name(), module.context());
+      presentation.mount(module.name(), module.place(), module.context());
     }
 
     @Override
