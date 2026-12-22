@@ -325,6 +325,14 @@ public final class DesignLayer implements SliceSource, AutoCloseable {
     }
   }
 
+  /// The elements with cells to draw. While a new compile is read this is still the older one's, as
+  /// the tiles on show are.
+  public Set<String> drawn() {
+    synchronized (lock) {
+      return closed ? Set.of() : index.names();
+    }
+  }
+
   @Override
   public boolean loading() {
     return !idle();

@@ -10,6 +10,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
@@ -379,6 +380,8 @@ public final class LocalScene implements AutoCloseable {
           }
         });
     pane.addPropertyChangeListener("graphicsConfiguration", event -> driveSoon());
+    pane.drawnElements(
+        () -> active == null || !designShown ? Set.of() : active.streamer.design().drawn());
     pane.elementPickSource(
         () -> active == null || !designShown ? List.of() : active.streamer.design().elements(),
         ray ->

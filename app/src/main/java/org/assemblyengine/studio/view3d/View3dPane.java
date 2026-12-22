@@ -3166,6 +3166,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return pointed.element() == null ? "" : "Design cell of " + pointed.element();
   }
 
+  /// Supplies the names of the elements whose blocks the 3D scene draws, asked for as it paints.
+  public void drawnElements(Supplier<Set<String>> names) {
+    outlines.drawnElements(names);
+  }
+
   /// Supplies the design names and the cell under a 3D ray for temporary reference picking.
   public void elementPickSource(
       Supplier<List<String>> names, Function<Ray, Optional<DesignLayer.Picked>> atRay) {

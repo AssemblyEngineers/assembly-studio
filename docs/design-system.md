@@ -171,6 +171,12 @@ the middle of the view and lets it fall back to `surface-canvas` at the corners,
 levels between them show no rings. In high contrast the two tokens are equal and the canvas stays
 flat. A site with nothing to draw keeps the flat canvas.
 
+The design's blocks are drawn as the blocks they are, with no color over them, so the preview shows
+what will be built. Only cells that will not be a block keep a mark: held out, cleared and in
+conflict. An element whose blocks are drawn has no outline in the 3D view until it is selected or
+under the pointer. One with no blocks yet keeps its outline, since nothing else shows where it is.
+Top and Side color the cells by what the design does to them and outline every element.
+
 The cells a comparison changes (`ComparedCells`) are drawn as blocks with the site's textures, and
 marked over them: a faint tint in the kind of change's color and an outline around each group. The
 marks blend over the blocks and never replace them. Removed and cleared cells are hatched as well,
@@ -186,13 +192,14 @@ readout says so. A face that only a removal uncovers is drawn plain in `text-mut
 world's tiles do not say which block it belongs to.
 
 While a plan is open, `PlanChangesBar` floats at the top of the 3D view: Before, After and Split, the
-way through the plan's groups of changes with a count, and whether the rest of the world is faded. The
-bar is a `surface-raised` card like the drawing tools, and the chosen side takes `text-primary` where
-the other takes `text-muted`. Changing sides never moves the camera. Flip between before and after
+way through the plan's groups of changes with a count, and Highlight changes. The bar is a
+`surface-raised` card like the drawing tools, and the chosen side takes `text-primary` where the
+other takes `text-muted`. Changing sides never moves the camera. Flip between before and after
 changes sides when its key is tapped, and shows the other side only while the key is down when it is
 held. A faded cell loses half its color and a fifth of its contrast against `surface-canvas`, and a
-changed cell never fades. A narrow view drops the fade switch and then the count, which stay in the
-Preview menu. Pointing at a changed cell names both blocks in the readout.
+changed cell never fades. Turning Highlight changes off takes away the marks and the fade together,
+so Before and After each look as the world would. A narrow view drops that switch and then the count,
+which stay in the Preview menu. Pointing at a changed cell names both blocks in the readout.
 
 Split shows Before to the left of a line and After to its right, in one view with one camera.
 `SplitDivider` is that line: `text-primary` with an edge in `surface-canvas`, or `focus-ring` with

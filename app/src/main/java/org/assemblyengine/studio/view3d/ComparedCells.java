@@ -27,9 +27,10 @@ final class ComparedCells {
   private static final int TINT_MARGIN = 3;
   private static final int HELD = 3;
   // Plain cubes take no texture, so they draw before a scene has any, and without a scene at all.
-  private static final BlockMeshes PLAIN = AtlasBuilder.flat("plain", AtlasBuilder.RGB).blocks();
+  static final BlockMeshes PLAIN = AtlasBuilder.flat("plain", AtlasBuilder.RGB).blocks();
   private static final String BLOCKS = "compared:blocks";
   private static final String MARKS = "compared:marks";
+  private static final String CHANGES = "compared:changes";
 
   private ComparedCells() {}
 
@@ -76,6 +77,11 @@ final class ComparedCells {
     }
   }
 
+  /// Whether the mesh called `key` marks a change, and is not one of the cells themselves.
+  static boolean marksChange(String key) {
+    return key.contains(CHANGES);
+  }
+
   /// How changed cells are marked: by the kind of change, and hatched where they hold no block or
   /// lose it.
   private record Mark(ReviewLayer.Kind kind, boolean hatched) {
@@ -89,7 +95,7 @@ final class ComparedCells {
   }
 
   private static void addMarks(List<TileMesh> out, String side, Mark mark, List<Run> cells) {
-    var name = side + MARKS + ":" + mark.kind() + ":" + mark.hatched();
+    var name = side + CHANGES + ":" + mark.kind() + ":" + mark.hatched();
     int opacity = mark.hatched() ? HATCH_OPACITY : TINT_OPACITY;
     var tint = HighlightMesh.Look.layer(mark.swatch(), opacity, mark.hatched(), TINT_MARGIN);
     var edge = HighlightMesh.Look.layer(mark.swatch(), EDGE_OPACITY, false, 0);

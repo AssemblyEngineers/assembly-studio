@@ -104,6 +104,20 @@ class DesignIndexTest {
   }
 
   @Test
+  void theNamesFollowTheColumnsHeld() {
+    var index = new DesignIndex();
+    assertEquals(java.util.Set.of(), index.names());
+    index.add(file(owned("floor", 2, 1, 3, 5), conflict(70, 2, 8, 2, "wall", "yard")));
+    assertEquals(java.util.Set.of("floor", "wall", "yard"), index.names());
+    index.retain(10, 10, 1);
+    assertEquals(java.util.Set.of("floor"), index.names());
+    var ready = new DesignIndex();
+    ready.add(file(conflict(70, 2, 8, 2, "wall", "yard")));
+    index.mergePrepared(ready);
+    assertEquals(java.util.Set.of("floor", "wall", "yard"), index.names());
+  }
+
+  @Test
   void aCutHidesTheCellsAboveItFromPicking() {
     var index = new DesignIndex();
     index.add(file(owned("floor", 2, 1, 3, 5), owned("roof", 2, 5, 3, 5)));

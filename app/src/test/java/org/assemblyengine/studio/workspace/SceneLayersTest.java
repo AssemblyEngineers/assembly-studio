@@ -290,8 +290,8 @@ class SceneLayersTest {
       assertTrue(view.isActionSelected("scene.show-before"));
       view.run("scene.flip-plan");
       assertTrue(view.isActionSelected("scene.show-after"));
-      view.run("scene.toggle-fade");
-      assertFalse(view.isActionSelected("scene.toggle-fade"));
+      view.run("scene.toggle-highlight");
+      assertFalse(view.isActionSelected("scene.toggle-highlight"));
       assertEquals(home, view.view3dPane().camera(), "only going to a change moves the camera");
       view.run("scene.next-change");
       assertNotEquals(home, view.view3dPane().camera());

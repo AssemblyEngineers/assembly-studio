@@ -701,7 +701,7 @@ final class MenuBarsTest {
             "scene.next-change",
             "scene.previous-change",
             "-",
-            "scene.toggle-fade"),
+            "scene.toggle-highlight"),
         structure(submenu(preview, "Plan changes")));
   }
 

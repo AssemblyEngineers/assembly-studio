@@ -697,7 +697,7 @@ public final class MenuBars {
               "scene.next-change",
               "scene.previous-change",
               SEPARATOR,
-              "scene.toggle-fade");
+              "scene.toggle-highlight");
         });
   }
 
@@ -1444,7 +1444,7 @@ public final class MenuBars {
           "view.show-commands",
           "view.pin-inspector",
           "view.inspector-follow",
-          "scene.toggle-fade" ->
+          "scene.toggle-highlight" ->
           new JCheckBoxMenuItem(action.name());
       default -> new JMenuItem(action.name());
     };

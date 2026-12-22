@@ -331,6 +331,7 @@ final class ReviewCanvas extends StudioPanel implements SceneSource, AutoCloseab
 
   /// Outlines each side's shapes within its own part of the view.
   private void paintOutlines(Graphics2D graphics) {
+    if (!changes.highlighted()) return;
     int divider = (int) Math.round(changes.look().split() * getWidth());
     paintOutlines(graphics, true, 0, divider);
     paintOutlines(graphics, false, divider, getWidth());

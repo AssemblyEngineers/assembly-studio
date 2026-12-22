@@ -248,7 +248,7 @@ final class GlScene {
   private boolean worldIsBefore;
   // The share of the frame's width, from the left, that shows Before.
   private double split;
-  private boolean faded;
+  private boolean highlighted;
   private int width;
   private int height;
 
@@ -333,7 +333,8 @@ final class GlScene {
 
       // How far a marked cell is pulled toward its mark's color, by mark: written, in place, held
       // out, cleared, conflict.
-      const float STRENGTH[6] = float[6](0.0, 0.4, 0.45, 0.45, 0.6, 0.85);
+      // A cell the design writes, or already has in place, looks like the block it is.
+      const float STRENGTH[6] = float[6](0.0, 0.0, 0.0, 0.45, 0.6, 0.85);
       // The share of the highlight's color over what lies under it.
       const float SELECTED_ALPHA = 0.45;
       // The opacity of the world at the middle of the see-through sphere, which rises to full at its
@@ -455,7 +456,7 @@ final class GlScene {
           rgb = texel.rgb;
           if ((vFlags & 2u) != 0u) rgb *= vTint.rgb;
         }
-        if (mark >= 1u && mark <= 5u) {
+        if (mark >= 3u && mark <= 5u) {
           float strength = STRENGTH[mark];
           // Cells held out and cleared are hatched, so they do not read as cells that are built.
           float hatch = fract((vWorld.x + vWorld.y + vWorld.z) * 2.0);
@@ -471,7 +472,7 @@ final class GlScene {
         // Far cells sink toward the canvas so the near ones read in front of them. A marked cell
         // keeps its color whatever its distance, since the color is what it says, and so does the
         // floor under a tile, which is one dark in every theme.
-        if (mark == 0u && (vFlags & 128u) == 0u && uFog.z > 0.0) {
+        if (mark <= 2u && (vFlags & 128u) == 0u && uFog.z > 0.0) {
           // A cell fogged into the canvas's own color would read as a hole in the world, and so
           // would an edge pixel the multisample resolve averages from it and the canvas. So the
           // fog stops while the cell still differs from the canvas by six levels in some channel,
@@ -1157,7 +1158,7 @@ final class GlScene {
   /// Says how the next frames, of `width` by `height` pixels, show a comparison.
   void compareAs(ComparisonLook look, int width, int height) {
     split = look.split();
-    faded = look.faded();
+    highlighted = look.highlighted();
     this.width = width;
     this.height = height;
   }
@@ -1394,7 +1395,7 @@ final class GlScene {
   private void hideFor(Pass pass) {
     if (pass == Pass.WORLD) hidden.from(worldIsBefore ? divider() : 0);
     else hidden.off();
-    glUniform1i(fadeUniform, pass == Pass.WORLD && comparing && faded ? 1 : 0);
+    glUniform1i(fadeUniform, pass == Pass.WORLD && comparing && highlighted ? 1 : 0);
   }
 
   // The opaque quads of the pass's tiles, which are the first of each mesh.
@@ -1402,6 +1403,7 @@ final class GlScene {
     hideFor(pass);
     for (GpuTile tile : nearToFar) {
       if (tile.pass() != pass || tile.inArena()) continue;
+      if (!highlighted && ComparedCells.marksChange(tile.source().key())) continue;
       Bounds bounds = tile.bounds();
       if (inCut(bounds)) continue;
       if (culled(tile, pass)) continue;

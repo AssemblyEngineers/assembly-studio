@@ -11,8 +11,8 @@ import org.assemblyengine.studio.artifacts.PlanCellFiles.Change;
 import org.assemblyengine.studio.artifacts.PlanCellFiles.Kind;
 import org.assemblyengine.studio.serve.Point;
 
-/// How a 3D view looks at an open plan or review: which side of it shows, whether the rest of the
-/// world is faded, and which group of changes the builder last went to.
+/// How a 3D view looks at an open plan or review: which side of it shows, whether the changes are
+/// highlighted, and which group of changes the builder last went to.
 ///
 /// Changing the side never moves the camera, so the two sides can be compared by eye. Only going to
 /// a change moves it. Everything here runs on the event thread, but for the picks it returns.
@@ -58,7 +58,7 @@ public final class PlanChangesView {
   private boolean visible;
   private boolean sceneShown = true;
   private Side side;
-  private boolean faded = true;
+  private boolean highlighted = true;
   private double split = 0.5;
   // Where to go once the plan now being read is drawn, or null.
   private Runnable pending;
@@ -168,12 +168,12 @@ public final class PlanChangesView {
     refresh();
   }
 
-  public boolean faded() {
-    return faded;
+  public boolean highlighted() {
+    return highlighted;
   }
 
-  public void toggleFaded() {
-    faded = !faded;
+  public void toggleHighlight() {
+    highlighted = !highlighted;
     refresh();
   }
 
@@ -184,7 +184,7 @@ public final class PlanChangesView {
           case AFTER -> 0;
           case SPLIT -> split;
         },
-        faded);
+        highlighted);
   }
 
   List<PlanChangeIndex.Group> groups() {

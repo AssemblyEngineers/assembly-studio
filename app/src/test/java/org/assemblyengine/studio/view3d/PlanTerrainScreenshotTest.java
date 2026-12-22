@@ -121,6 +121,11 @@ class PlanTerrainScreenshotTest {
       });
       var opened = changedFrom(pane[0], after);
       View3dPaneTest.write(opened, name("opened", theme));
+      SwingUtilities.invokeAndWait(() -> pane[0].planChanges().toggleHighlight());
+      var plain = changedFrom(pane[0], opened);
+      View3dPaneTest.write(plain, name("plain", theme));
+      SwingUtilities.invokeAndWait(() -> pane[0].planChanges().toggleHighlight());
+      View3dPaneTest.awaitCurrentSceneFrame(pane[0]);
       SwingUtilities.invokeAndWait(() -> pane[0].planChanges().flip());
       var flipped = changedFrom(pane[0], opened);
       View3dPaneTest.write(flipped, name("flipped", theme));

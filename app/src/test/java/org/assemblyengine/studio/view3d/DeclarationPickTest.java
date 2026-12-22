@@ -49,6 +49,18 @@ class DeclarationPickTest {
   }
 
   @Test
+  void anElementWhoseBlocksAreDrawnIsNotPickedByAnOutlineNobodySees() {
+    var wall = box("design.ae", "wall", new Point(0, 64, 12), new Point(0, 68, 12));
+    var layer = new OutlineLayer();
+    layer.use(List.of(wall));
+    var pixel = project(CAMERA, 0.5, 66.5, 12.5);
+    layer.drawnElements(() -> java.util.Set.of("wall"));
+    assertNull(pick(layer, pixel, SCENE, id -> true));
+    layer.drawnElements(() -> java.util.Set.of("roof"));
+    assertEquals(wall.identity(), pick(layer, pixel, SCENE, id -> true));
+  }
+
+  @Test
   void clippedGeometryAndTheHiddenLayerCannotBePicked() {
     var near = box("design.ae", "near", new Point(0, 64, -8), new Point(0, 68, -7));
     var beyond = box("design.ae", "far", new Point(0, 50, 9000), new Point(5, 80, 9001));

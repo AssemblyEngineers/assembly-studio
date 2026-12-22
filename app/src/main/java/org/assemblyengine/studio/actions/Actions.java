@@ -399,11 +399,11 @@ public final class Actions {
         "alt shift F7",
         "plan diff");
     addKeyedLocal(
-        "scene.toggle-fade",
-        "Fade what the plan leaves alone",
+        "scene.toggle-highlight",
+        "Highlight changes in 3D",
         "alt shift 4",
         "alt shift 4",
-        "dim world");
+        "diff marks fade dim world");
     addKeyedLocal(
         "scene.toggle-findings", "Show or hide finding markers", "alt meta 4", "ctrl alt 4");
     addKeyedLocal("scene.show-finding", "Go to finding in 3D", "alt meta 5", "ctrl alt 5");

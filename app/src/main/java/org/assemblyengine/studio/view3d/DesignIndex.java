@@ -1,11 +1,14 @@
 package org.assemblyengine.studio.view3d;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 import org.assemblyengine.studio.serve.DesignCellsFile;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
 
@@ -46,6 +49,8 @@ final class DesignIndex {
   private static final double ENTRY_STEP = 1e-6;
 
   private final Map<Long, Column> columns = new HashMap<>();
+  // Null until asked for after the columns change.
+  private Set<String> names;
 
   private static long key(long tx, long tz) {
     return (tx << 32) ^ (tz & 0xffffffffL);
@@ -63,6 +68,7 @@ final class DesignIndex {
   /// Adds the tiles whose columns the file's region covers whole. A tile already held is kept as it
   /// is: the same compile gives the same cells.
   void add(DesignCellsFile file) {
+    names = null;
     var min = file.region().min();
     var max = file.region().max();
     long txMin = Math.floorDiv(min.x() + TILE - 1, (long) TILE);
@@ -122,12 +128,14 @@ final class DesignIndex {
 
   /// Merges already built columns without clipping or scanning their runs under the caller's lock.
   void mergePrepared(DesignIndex ready) {
+    names = null;
     ready.columns.forEach(columns::putIfAbsent);
   }
 
   /// Drops the tiles farthest from the camera until at most `keep` remain.
   void retain(double cameraX, double cameraZ, int keep) {
     if (columns.size() <= keep) return;
+    names = null;
     var order = new ArrayList<>(columns.values());
     order.sort(
         Comparator.comparingDouble(
@@ -287,8 +295,16 @@ final class DesignIndex {
 
   /// The distinct elements whose cells are held, in stable name order.
   List<String> elements() {
-    var names = new java.util.TreeSet<String>();
-    for (var column : columns.values()) for (var run : column.runs()) names.addAll(run.elements());
-    return List.copyOf(names);
+    return List.copyOf(names());
+  }
+
+  /// The same names to look one up in. They are kept until the columns change, since the 3D view
+  /// asks each time it paints.
+  Set<String> names() {
+    if (names != null) return names;
+    var found = new TreeSet<String>();
+    for (var column : columns.values()) for (var run : column.runs()) found.addAll(run.elements());
+    names = Collections.unmodifiableSet(found);
+    return names;
   }
 }

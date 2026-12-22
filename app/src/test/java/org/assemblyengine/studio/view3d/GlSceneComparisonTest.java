@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.view3d;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.lwjgl.opengl.GL11C.GL_COLOR_BUFFER_BIT;
@@ -31,9 +32,13 @@ class GlSceneComparisonTest {
   /// One quad over the tops of `length` cells of the row at the tile's corner, as an engine that
   /// merges faces would give it.
   private static TileMesh tops(String key, int tileX, int first, int length, int rgb) {
+    return tops(key, tileX, first, length, rgb, 0);
+  }
+
+  private static TileMesh tops(String key, int tileX, int first, int length, int rgb, int mark) {
     var vertices =
         ByteBuffer.allocateDirect(VertexLayout.BYTES_PER_QUAD).order(ByteOrder.LITTLE_ENDIAN);
-    int flags = VertexLayout.flags(VertexLayout.FLAG_UNTEXTURED, 0, 255);
+    int flags = VertexLayout.flags(VertexLayout.FLAG_UNTEXTURED, mark, 255);
     int[][] corners = {{first, 0}, {first, 1}, {first + length, 1}, {first + length, 0}};
     for (var c : corners)
       vertices
@@ -99,6 +104,17 @@ class GlSceneComparisonTest {
     var world = List.of(tops("world", tileX, 0, CELLS, RED));
     for (int i = 0; i < 4; i++)
       scene.sync(null, world, NONE, NONE, NONE, NONE, NONE, false, comparison);
+    return drawn(scene, surface, tileX, look);
+  }
+
+  private static List<Integer> design(GlScene scene, FrameBuffer surface, List<TileMesh> design) {
+    for (int i = 0; i < 4; i++)
+      scene.sync(null, NONE, design, NONE, NONE, NONE, NONE, false, SceneComparison.NONE);
+    return drawn(scene, surface, 0, ComparisonLook.AFTER);
+  }
+
+  private static List<Integer> drawn(
+      GlScene scene, FrameBuffer surface, int tileX, ComparisonLook look) {
     glClearColor(0, 0, 1, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     scene.compareAs(look, SIZE, SIZE);
@@ -191,6 +207,41 @@ class GlSceneComparisonTest {
           java.util.Collections.nCopies(CELLS, RED),
           cells(scene, surface, 0, SceneComparison.NONE, new ComparisonLook(0, true)),
           "with no plan there is nothing to fade behind");
+    });
+  }
+
+  @Test
+  void withoutTheHighlightASideHasNoMarksAndNothingIsFaded() {
+    withScene((scene, surface) -> {
+      var run = HiddenCellsTest.run(2, 0, 0, 2);
+      var after = List.of(tops("after", 0, 2, 2, GREEN));
+      var box = new ReviewLayer.Box("roof", -1, ReviewLayer.Kind.ADDED, 2, 0, 0, 2, 1);
+      var marks =
+          ComparedCells.draw("after:", List.of(run), List.of(box), ComparedCells.PLAIN).marks();
+      assertFalse(marks.isEmpty());
+      var comparison =
+          new SceneComparison(true, NONE, NONE, after, marks, HiddenCells.of(List.of(run)));
+
+      var highlighted = cells(scene, surface, 0, comparison, new ComparisonLook(0, true));
+      assertNotEquals(GREEN, highlighted.get(2), "the mark tints the changed cell");
+      assertEquals(
+          List.of(RED, RED, GREEN, GREEN, RED, RED, RED, RED),
+          cells(scene, surface, 0, comparison, new ComparisonLook(0, false)));
+    });
+  }
+
+  /// The numbers are the marks a tile gives its cells: written, in place, then held out.
+  @Test
+  void aBlockOfTheDesignIsDrawnInItsOwnColor() {
+    withScene((scene, surface) -> {
+      var design =
+          List.of(
+              tops("written", 0, 0, 2, GREEN, 1),
+              tops("in-place", 0, 2, 2, GREEN, 2),
+              tops("held", 0, 4, 2, GREEN, 3));
+      var row = design(scene, surface, design);
+      assertEquals(List.of(GREEN, GREEN, GREEN, GREEN), row.subList(0, 4));
+      assertNotEquals(GREEN, row.get(4), "a cell that will not be a block keeps its mark");
     });
   }
 

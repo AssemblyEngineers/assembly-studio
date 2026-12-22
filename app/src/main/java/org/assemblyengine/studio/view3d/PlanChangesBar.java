@@ -25,9 +25,9 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.PlanChangesView.Side;
 
 /// The bar that floats over the 3D view while a plan or a review is open: the side that shows, the
-/// steps through its changes and whether the rest is faded.
+/// steps through its changes and whether they are highlighted.
 ///
-/// In a narrow view it lets go of the fade switch first and then the count. Both stay in the
+/// In a narrow view it lets go of the highlight switch first and then the count. Both stay in the
 /// Preview menu and the command palette.
 final class PlanChangesBar extends StudioPanel {
   private final PlanChangesView view;
@@ -35,7 +35,8 @@ final class PlanChangesBar extends StudioPanel {
   private final JButton previous;
   private final JButton next;
   private final JLabel count = Ui.small("", "text-secondary");
-  private final JToggleButton fade = Buttons.quietToggle("Fade the rest", Buttons.Height.COMPACT);
+  private final JToggleButton highlight =
+      Buttons.quietToggle("Highlight changes", Buttons.Height.COMPACT);
 
   PlanChangesBar(PlanChangesView view) {
     super(new BorderLayout(StudioTheme.px("space-12"), 0));
@@ -59,11 +60,11 @@ final class PlanChangesBar extends StudioPanel {
     previous = step("chevron-left", "scene.previous-change", view::previous);
     next = step("chevron-right", "scene.next-change", view::next);
     count.setName("planChangesCount");
-    names(fade, "scene.toggle-fade");
-    fade.addActionListener(event -> view.toggleFaded());
+    names(highlight, "scene.toggle-highlight");
+    highlight.addActionListener(event -> view.toggleHighlight());
     add(shown, BorderLayout.WEST);
     add(Ui.row(StudioTheme.px("space-4"), previous, count, next), BorderLayout.CENTER);
-    add(fade, BorderLayout.EAST);
+    add(highlight, BorderLayout.EAST);
     // Without a listener of its own a press between the buttons would reach the scene below.
     addMouseListener(new MouseAdapter() {});
   }
@@ -102,7 +103,7 @@ final class PlanChangesBar extends StudioPanel {
   void refresh() {
     setVisible(view.barShown());
     sides.forEach((side, button) -> on(button, side == view.side()));
-    on(fade, view.faded());
+    on(highlight, view.highlighted());
     int groups = view.groups().size();
     // A review can wait for its cells, and "0 changes" would then say more than is known.
     for (var part : List.of(previous, count, next)) part.setVisible(groups > 0);
@@ -123,9 +124,9 @@ final class PlanChangesBar extends StudioPanel {
 
   /// Leaves out what does not fit `room`, and returns the bar's size.
   Dimension fit(int room) {
-    fade.setVisible(true);
+    highlight.setVisible(true);
     count.setVisible(!view.groups().isEmpty());
-    for (var part : List.of(fade, count)) {
+    for (var part : List.of(highlight, count)) {
       if (getPreferredSize().width <= room) break;
       part.setVisible(false);
     }

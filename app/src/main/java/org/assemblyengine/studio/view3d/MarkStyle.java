@@ -7,8 +7,9 @@ import org.assemblyengine.studio.theme.StudioTheme;
 /// tokens, so they follow the theme and the world's own colors stay with its textures.
 ///
 /// A mark says why a cell is in the design: written, in place, held out, cleared or in conflict.
-/// The shader pulls a marked cell toward its color, and hatches the held out and cleared ones so
-/// they are told apart by pattern as well as by hue.
+/// The 3D shader leaves a written or in-place cell looking like its block. It pulls the others
+/// toward their colors, and hatches the held out and cleared ones so they are told apart by pattern
+/// as well as by hue. Top and Side color every mark.
 final class MarkStyle {
   private MarkStyle() {}
 

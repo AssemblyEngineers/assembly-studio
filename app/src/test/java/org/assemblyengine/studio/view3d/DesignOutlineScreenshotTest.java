@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import javax.swing.AbstractButton;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
@@ -94,6 +95,12 @@ class DesignOutlineScreenshotTest {
       var scene = View3dPaneTest.paint(pane[0]);
       assertTrue(outlinePixels(scene) > 100, "the 3D wire box reaches the canvas without cells");
       View3dPaneTest.write(scene, "preview-outlines-finding-3d-" + theme.id());
+      SwingUtilities.invokeAndWait(
+          () -> pane[0].drawnElements(() -> Set.of("earthwork_1", "landform_1")));
+      assertEquals(
+          0, outlinePixels(View3dPaneTest.paint(pane[0])), "blocks on show need no outline");
+      SwingUtilities.invokeAndWait(() -> pane[0].drawnElements(() -> Set.of("another")));
+      assertTrue(outlinePixels(View3dPaneTest.paint(pane[0])) > 100);
       SwingUtilities.invokeAndWait(() -> {
         pane[0].setMode(ViewMode.PLAN);
         layout(pane[0]);

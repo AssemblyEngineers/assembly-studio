@@ -22,7 +22,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
@@ -56,6 +58,7 @@ final class OutlineLayer {
     return new Declaration(file, members.element().name(), shapes.shapes());
   }
 
+  private Supplier<Set<String>> drawnElements = Set::of;
   private List<Declaration> declarations = List.of();
   private List<Declaration> reported = List.of();
   private ElementShapes shapes;
@@ -609,6 +612,12 @@ final class OutlineLayer {
     return false;
   }
 
+  /// Supplies the elements whose blocks the scene draws. Those speak for themselves, so the scene
+  /// outlines one, and lets its outline be clicked, only while it is selected or hovered.
+  void drawnElements(Supplier<Set<String>> names) {
+    drawnElements = Objects.requireNonNull(names);
+  }
+
   Identity pickScene(
       double x,
       double y,
@@ -621,7 +630,7 @@ final class OutlineLayer {
     if (!hasSceneGeometry() || !clip.contains(x, y)) return null;
     var probe = new WireProbe(x, y, clip);
     var projection = new SceneProjection(matrix, width, height, probe);
-    return pick(projection, probe, ray, addressable);
+    return pick(projection, probe, ray, addressable, drawnElements.get());
   }
 
   Identity pickSlice(
@@ -634,16 +643,21 @@ final class OutlineLayer {
       Predicate<Identity> addressable) {
     if (!visible() || !clip.contains(x, y)) return null;
     var probe = new WireProbe(x + 0.5, y + 0.5, clip);
-    return pick(new SliceProjection(affine, plane, at, probe), probe, null, addressable);
+    return pick(new SliceProjection(affine, plane, at, probe), probe, null, addressable, Set.of());
   }
 
   private Identity pick(
-      Projection projection, WireProbe probe, Ray ray, Predicate<Identity> addressable) {
+      Projection projection,
+      WireProbe probe,
+      Ray ray,
+      Predicate<Identity> addressable,
+      Set<String> drawn) {
     Candidate best = null;
     var hiddenShape = redrawing.getAsBoolean() ? currentShapeId() : null;
     for (var declaration : declarations) {
       var identity = declaration.identity();
       if (identity == null || !addressable.test(identity)) continue;
+      if (drawn.contains(declaration.name()) && !isSelected(declaration)) continue;
       for (var shape : declaration.values()) {
         if (shape.id().equals(hiddenShape) && isSelected(declaration)) continue;
         var score = score(shape, projection, probe, ray);
@@ -750,7 +764,11 @@ final class OutlineLayer {
   void paintScene(
       Graphics2D graphics, float[] matrix, int width, int height, java.awt.Rectangle canvas) {
     if (!hasSceneGeometry() || width < 1 || height < 1) return;
-    paint(graphics, new SceneProjection(graphics, matrix, width, height), canvas);
+    paint(
+        graphics,
+        new SceneProjection(graphics, matrix, width, height),
+        canvas,
+        drawnElements.get());
   }
 
   /// Marks the accepted design cell under the pointer without changing the selected element.
@@ -771,7 +789,7 @@ final class OutlineLayer {
       int at,
       java.awt.Rectangle canvas) {
     if (!visible()) return;
-    paint(g, new SliceProjection(g, affine, plane, at), canvas);
+    paint(g, new SliceProjection(g, affine, plane, at), canvas, Set.of());
   }
 
   void paintStop(Graphics2D g, Span stop, float[] matrix, int width, int height) {
@@ -815,7 +833,8 @@ final class OutlineLayer {
     projection.box(stop);
   }
 
-  private void paint(Graphics2D g, Projection projection, java.awt.Rectangle clip) {
+  private void paint(
+      Graphics2D g, Projection projection, java.awt.Rectangle clip, Set<String> drawn) {
     hits.clear();
     paintedBounds.setBounds(clip);
     g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
@@ -823,6 +842,7 @@ final class OutlineLayer {
     for (var declaration : declarations) {
       if (isSelected(declaration)) continue;
       boolean hovered = Objects.equals(declaration.name(), hoveredElement);
+      if (!hovered && drawn.contains(declaration.name())) continue;
       g.setColor(StudioTheme.color(hovered ? "cad-hover" : "cad-dimension"));
       for (var shape : declaration.values()) {
         g.setStroke(

@@ -149,7 +149,7 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
             "scene.show-after", changes -> changes.choose(PlanChangesView.Side.AFTER),
             "scene.show-split", changes -> changes.choose(PlanChangesView.Side.SPLIT),
             "scene.flip-plan", PlanChangesView::flip,
-            "scene.toggle-fade", PlanChangesView::toggleFaded);
+            "scene.toggle-highlight", PlanChangesView::toggleHighlight);
     bindings.forEach((id, run) -> bindChanges(commands, id, run, PlanChangesView::unavailable));
     bindChanges(
         commands, "scene.next-change", PlanChangesView::next, PlanChangesView::stepUnavailable);
