@@ -7,7 +7,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -279,35 +278,7 @@ final class ExtensionPresentation implements AutoCloseable {
     private Registration profile(String id, ProfileSource source) {
       return places
           .profiles()
-          .add(
-              componentId + "/" + id,
-              new ProfileSource() {
-                @Override
-                public List<Line> lines() {
-                  return ExtensionCalls.call(
-                      componentId, "profile " + id, () -> List.copyOf(source.lines()), List::of);
-                }
-
-                @Override
-                public boolean sideOn() {
-                  return ExtensionCalls.call(
-                      componentId, "profile " + id, source::sideOn, () -> false);
-                }
-
-                @Override
-                public Registration listen(Runnable changed) {
-                  var subscription =
-                      ExtensionCalls.call(
-                          componentId,
-                          "subscribe to profile " + id,
-                          () -> Objects.requireNonNull(source.listen(changed)),
-                          () -> null);
-                  return () -> {
-                    if (subscription != null)
-                      ExtensionCalls.run(componentId, "close profile " + id, subscription::close);
-                  };
-                }
-              });
+          .add(componentId + "/" + id, new GuardedProfile(componentId, id, source));
     }
 
     private Registration action(Contributions.Action action) {

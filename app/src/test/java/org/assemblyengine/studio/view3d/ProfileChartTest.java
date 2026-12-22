@@ -1,0 +1,451 @@
+package org.assemblyengine.studio.view3d;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.event.InputEvent;
+import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Optional;
+import java.util.OptionalDouble;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.api.Jobs;
+import org.assemblyengine.studio.api.ProfileSource;
+import org.assemblyengine.studio.api.ProfileSource.Band;
+import org.assemblyengine.studio.api.ProfileSource.Line;
+import org.assemblyengine.studio.api.ProfileSource.Marker;
+import org.assemblyengine.studio.api.ProfileSource.MarkerState;
+import org.assemblyengine.studio.api.ProfileSource.Pick;
+import org.assemblyengine.studio.api.ProfileSource.Point;
+import org.assemblyengine.studio.api.Registration;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+/// Bands, markers, the selection line and the pointer on the profile chart.
+class ProfileChartTest {
+  private static final int WIDTH = 800;
+  private static final int HEIGHT = 360;
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void bandsAreTranslucentAndLieUnderEachOtherAndTheLines(Theme theme) throws Exception {
+    onEdt(
+        theme,
+        () -> {
+          var ground = band("Ground", 60, 0, "earth-fill");
+          var water = band("Water", 30, 0, "cad-axis-z");
+          var view =
+              view(new Sheet().bands(ground, water).lines(line("Deck", 20)).data(pick -> {}));
+          var shot = paint(view);
+          var plot = view.chart().layoutPainted().plot();
+          int x = (int) plot.x(52);
+          int canvas = StudioTheme.color("surface-canvas").getRGB();
+          int groundOnly = shot.getRGB(x, (int) plot.y(45));
+          int both = shot.getRGB(x, (int) plot.y(10));
+          assertNotEquals(canvas, groundOnly, "the band is filled");
+          assertNotEquals(
+              StudioTheme.color("earth-fill").getRGB(), groundOnly, "and lets the canvas through");
+          assertNotEquals(groundOnly, both, "a band over a band can be told apart");
+          assertNotEquals(StudioTheme.color("cad-axis-z").getRGB(), both);
+          int deck = (int) Math.floor(plot.y(20));
+          assertTrue(
+              has(shot, rgb("accent-text"), x, deck - 1, deck + 1),
+              "a line is drawn over the bands in its full color");
+          assertEquals("1 profile line, 2 bands.", view.summary());
+          assertEquals(
+              "Deck, Ground, Water", view.getAccessibleContext().getAccessibleDescription());
+        });
+  }
+
+  @Test
+  void aBandIsFilledWhereBothItsRunsHaveAValue() {
+    var run = List.of(new Point(0, 0), new Point(10, 10), new Point(10, 20), new Point(30, 20));
+    assertEquals(
+        List.of(new Point(5, 5), new Point(10, 10), new Point(10, 20), new Point(20, 20)),
+        ProfilePainter.clip(run, 5, 20));
+    assertEquals(List.of(new Point(2, 2), new Point(4, 4)), ProfilePainter.clip(run, 2, 4));
+    assertEquals(run, ProfilePainter.clip(run, 0, 30));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void eachMarkerStateHasItsOwnShape(Theme theme) throws Exception {
+    onEdt(
+        theme,
+        () -> {
+          var shapes = new ArrayList<boolean[]>();
+          for (var state : MarkerState.values()) {
+            var view = view(new Sheet().markers(marker("m", 50, state)).data(pick -> {}));
+            var shot = paint(view);
+            var hit = view.chart().layoutPainted().markers().getFirst();
+            shapes.add(mask(shot, hit.x(), hit.y(), 9));
+            var stem = new ArrayList<Boolean>();
+            var plot = view.chart().layoutPainted().plot();
+            for (int y = hit.y() + 12; y < (int) plot.y(10) - 4; y++)
+              stem.add(
+                  shot.getRGB(hit.x(), y)
+                      == StudioTheme.color(ProfileMarkers.color(state)).getRGB());
+            assertEquals(
+                state == MarkerState.SKIPPED,
+                stem.contains(false),
+                "only a skipped marker's stem is dashed: " + state);
+            assertTrue(stem.contains(true), "the stem is drawn: " + state);
+          }
+          for (int i = 0; i < shapes.size(); i++)
+            for (int j = i + 1; j < shapes.size(); j++)
+              assertFalse(
+                  Arrays.equals(shapes.get(i), shapes.get(j)),
+                  "shapes " + MarkerState.values()[i] + " and " + MarkerState.values()[j]);
+        });
+  }
+
+  @Test
+  void aLabelThatWouldCoverAnotherIsLeftOutAndTheReadoutKeepsIt() throws Exception {
+    onEdt(
+        Theme.DARK,
+        () -> {
+          var view =
+              view(
+                  new Sheet()
+                      .markers(
+                          marker("a", 50, MarkerState.NORMAL),
+                          marker("b", 51, MarkerState.WARNING),
+                          marker("c", 90, MarkerState.NORMAL))
+                      .data(pick -> {}));
+          paint(view);
+          var hits = view.chart().layoutPainted().markers();
+          assertEquals(3, hits.size(), "no marker is left out");
+          assertTrue(hits.get(0).label() == null, "the plain label gives way to the warning's");
+          assertTrue(hits.get(1).label() != null);
+          assertTrue(hits.get(2).label() != null);
+          var plot = view.chart().layoutPainted().plot();
+          assertEquals(
+              List.of("Label a", "0+050.0 · Y 10 to 40"),
+              view.chart().readout(hits.get(0).x() - 3, (int) plot.y(20)));
+          assertEquals(
+              "Label b · Warning",
+              view.chart().readout(hits.get(1).x() + 3, (int) plot.y(20)).getFirst());
+        });
+  }
+
+  @Test
+  void theReadoutGivesTheStationAndTheHeightUnderThePointer() throws Exception {
+    assertEquals("0+000.0", ProfileChart.station(0));
+    assertEquals("0+042.5", ProfileChart.station(42.5));
+    assertEquals("1+234.5", ProfileChart.station(1234.5));
+    assertEquals("1+000.0", ProfileChart.station(999.97));
+    onEdt(
+        Theme.DARK,
+        () -> {
+          var view = view(new Sheet().lines(line("Deck", 20), line("Ground", 0)).data(pick -> {}));
+          paint(view);
+          var chart = view.chart();
+          var plot = chart.layoutPainted().plot();
+          int x = (int) plot.x(25);
+          int y = (int) plot.y(10);
+          var expected =
+              ProfileChart.station(plot.distanceAt(x))
+                  + " · Y "
+                  + String.format(java.util.Locale.ROOT, "%.1f", plot.heightAt(y));
+          assertEquals(List.of(expected), chart.readout(x, y));
+          assertEquals(25, plot.distanceAt(x), 0.2);
+          assertEquals(10, plot.heightAt(y), 0.2);
+          assertEquals(List.of(), chart.readout(2, 2), "nothing to read outside the plot");
+        });
+  }
+
+  @Test
+  void movingThePointerDrawsOnlyTheReadoutAndNewDataDrawsAgain() throws Exception {
+    onEdt(
+        Theme.DARK,
+        () -> {
+          var view = view(new Sheet().lines(line("Deck", 20), line("Ground", 0)).data(pick -> {}));
+          var before = paint(view);
+          var chart = view.chart();
+          assertEquals(1, chart.renders());
+          var plot = chart.layoutPainted().plot();
+          for (int i = 0; i < 20; i++) {
+            move(chart, (int) plot.x(10 + i), (int) plot.y(10));
+            paint(view);
+          }
+          assertEquals(1, chart.renders(), "hover copies what is already drawn");
+          var hovered = paint(view);
+          assertNotEquals(
+              before.getRGB((int) plot.x(29), (int) plot.y(5)),
+              hovered.getRGB((int) plot.x(29), (int) plot.y(5)),
+              "the crosshair follows the pointer");
+          exit(chart);
+          var after = paint(view);
+          assertArrayEquals(pixels(before), pixels(after), "and goes with it");
+
+          view.show(List.of(new Sheet().lines(line("Deck", 25)).data(pick -> {})));
+          paint(view);
+          assertEquals(2, chart.renders(), "new data is drawn again");
+          view.setSize(WIDTH - 40, HEIGHT);
+          paint(view);
+          assertEquals(3, chart.renders(), "a new size is drawn again");
+          StudioTheme.install(Theme.LIGHT);
+          paint(view);
+          assertEquals(4, chart.renders(), "a new theme is drawn again");
+        });
+  }
+
+  @Test
+  void theSelectedDistanceIsMarkedUpToTheEndOfTheSection() throws Exception {
+    onEdt(
+        Theme.DARK,
+        () -> {
+          int color = StudioTheme.color("cad-selection").getRGB();
+          var view =
+              view(new Sheet().lines(line("Deck", 20), line("Ground", 0)).at(40).data(pick -> {}));
+          var shot = paint(view);
+          var plot = view.chart().layoutPainted().plot();
+          assertEquals(color, shot.getRGB((int) Math.round(plot.x(40)), (int) plot.y(10)));
+
+          view.show(
+              List.of(
+                  new Sheet().lines(line("Deck", 20), line("Ground", 0)).at(400).data(pick -> {})));
+          shot = paint(view);
+          for (int x = 0; x < WIDTH; x++)
+            assertNotEquals(color, shot.getRGB(x, (int) plot.y(10)), "past the end, at " + x);
+        });
+  }
+
+  @Test
+  void aClickPicksAMarkerForItsSourceAndADistanceForEverySource() throws Exception {
+    onEdt(
+        Theme.DARK,
+        () -> {
+          var events = new ArrayList<String>();
+          var cells = new Jobs.Box(new Jobs.Cell(1, 2, 3), new Jobs.Cell(4, 5, 6));
+          var support = new Marker("s1", 50, 10, 40, "P1", MarkerState.NORMAL, Optional.of(cells));
+          var view =
+              view(
+                  new Sheet().markers(support).data(pick -> events.add("bridge " + pick)),
+                  new Sheet().lines(line("Ground", 0)).data(pick -> events.add("ground " + pick)));
+          view.onFrame(box -> events.add("frame " + box));
+          paint(view);
+          var chart = view.chart();
+          var plot = chart.layoutPainted().plot();
+          click(chart, (int) plot.x(50), (int) plot.y(20));
+          assertEquals(
+              List.of("frame " + cells, "bridge " + new Pick(50, Optional.of("s1"))),
+              events,
+              "the box is framed first, so a source's own camera request wins");
+
+          events.clear();
+          int x = (int) plot.x(80);
+          click(chart, x, (int) plot.y(20));
+          var at = new Pick(plot.distanceAt(x), Optional.empty());
+          assertEquals(List.of("bridge " + at, "ground " + at), events);
+
+          events.clear();
+          press(chart, x, (int) plot.y(20), MouseEvent.BUTTON1);
+          release(chart, x + 30, (int) plot.y(20), MouseEvent.BUTTON1);
+          press(chart, x, (int) plot.y(20), MouseEvent.BUTTON3);
+          release(chart, x, (int) plot.y(20), MouseEvent.BUTTON3);
+          click(chart, 2, 2);
+          assertEquals(List.of(), events, "a drag, another button and the margin pick nothing");
+        });
+  }
+
+  @Test
+  void aPaneReadsEveryPartAndHandsAPickBackWhileTheSourceIsThere() throws Exception {
+    var picks = new ArrayList<Pick>();
+    var support = marker("s1", 50, MarkerState.MOVED);
+    var source =
+        new ProfileSource() {
+          @Override
+          public List<Line> lines() {
+            return List.of();
+          }
+
+          @Override
+          public List<Marker> markers() {
+            return List.of(support);
+          }
+
+          @Override
+          public OptionalDouble selectedAt() {
+            return OptionalDouble.of(50);
+          }
+
+          @Override
+          public void picked(Pick pick) {
+            picks.add(pick);
+          }
+
+          @Override
+          public Registration listen(Runnable changed) {
+            return () -> {};
+          }
+        };
+    onEdt(Theme.DARK, () -> {
+      var pane = new View3dPane(new TestScene(), text -> {});
+      try {
+        var registration = pane.extensionProfile("bridge", source);
+        var view = pane.profileView();
+        assertFalse(view.showsEmpty(), "markers alone are a chart");
+        assertEquals("1 marker.", view.summary());
+        var data = view.shown().getFirst();
+        assertEquals(List.of(support), data.markers());
+        assertEquals(OptionalDouble.of(50), data.selectedAt());
+        view.pickMarker(data, support);
+        assertEquals(List.of(new Pick(50, Optional.of("s1"))), picks);
+
+        registration.close();
+        assertTrue(view.showsEmpty());
+        view.pickMarker(data, support);
+        assertEquals(1, picks.size(), "a pick from before the source went reaches nothing");
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  private static ProfileView view(ProfileData... data) {
+    var view = new ProfileView();
+    view.show(List.of(data));
+    view.setSize(WIDTH, HEIGHT);
+    return view;
+  }
+
+  private static BufferedImage paint(ProfileView view) {
+    layout(view);
+    var shot = new BufferedImage(view.getWidth(), view.getHeight(), BufferedImage.TYPE_INT_RGB);
+    var g = shot.createGraphics();
+    try {
+      view.paint(g);
+    } finally {
+      g.dispose();
+    }
+    return shot;
+  }
+
+  private static void layout(Component component) {
+    component.doLayout();
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) layout(child);
+  }
+
+  private static int[] pixels(BufferedImage image) {
+    return image.getRGB(0, 0, image.getWidth(), image.getHeight(), null, 0, image.getWidth());
+  }
+
+  /// Which pixels around a point differ from the canvas and the grid.
+  private static boolean[] mask(BufferedImage shot, int x, int y, int reach) {
+    var mask = new boolean[(2 * reach + 1) * (2 * reach + 1)];
+    var empty = List.of(rgb("surface-canvas"), rgb("cad-grid-minor"), rgb("cad-grid-major"));
+    int i = 0;
+    for (int dy = -reach; dy <= reach; dy++)
+      for (int dx = -reach; dx <= reach; dx++) {
+        var color = new Color(shot.getRGB(x + dx, y + dy));
+        mask[i++] = !empty.contains(color.getRGB());
+      }
+    return mask;
+  }
+
+  private static boolean has(BufferedImage shot, int color, int x, int from, int to) {
+    for (int y = from; y <= to; y++) if (shot.getRGB(x, y) == color) return true;
+    return false;
+  }
+
+  private static int rgb(String token) {
+    return StudioTheme.color(token).getRGB();
+  }
+
+  static void move(Component target, int x, int y) {
+    send(target, MouseEvent.MOUSE_MOVED, x, y, MouseEvent.NOBUTTON);
+  }
+
+  private static void exit(Component target) {
+    send(target, MouseEvent.MOUSE_EXITED, -1, -1, MouseEvent.NOBUTTON);
+  }
+
+  static void click(Component target, int x, int y) {
+    press(target, x, y, MouseEvent.BUTTON1);
+    release(target, x, y, MouseEvent.BUTTON1);
+  }
+
+  private static void press(Component target, int x, int y, int button) {
+    send(target, MouseEvent.MOUSE_PRESSED, x, y, button);
+  }
+
+  private static void release(Component target, int x, int y, int button) {
+    send(target, MouseEvent.MOUSE_RELEASED, x, y, button);
+  }
+
+  private static void send(Component target, int id, int x, int y, int button) {
+    int down = button == MouseEvent.BUTTON1 ? InputEvent.BUTTON1_DOWN_MASK : 0;
+    target.dispatchEvent(
+        new MouseEvent(target, id, System.currentTimeMillis(), down, x, y, 1, false, button));
+  }
+
+  private static Line line(String label, double height) {
+    return new Line(label, List.of(new Point(0, height), new Point(100, height)));
+  }
+
+  private static Band band(String label, double upper, double lower, String color) {
+    return new Band(
+        label,
+        List.of(new Point(0, upper), new Point(100, upper)),
+        List.of(new Point(0, lower), new Point(100, lower)),
+        color);
+  }
+
+  private static Marker marker(String id, double distance, MarkerState state) {
+    return new Marker(id, distance, 10, 40, "Label " + id, state);
+  }
+
+  private static void onEdt(Theme theme, Runnable test) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      test.run();
+    });
+  }
+
+  /// One source's snapshot. Markers alone span no distance, so those tests set the end at 100.
+  private static final class Sheet {
+    private List<Line> lines = List.of();
+    private List<Band> bands = List.of();
+    private List<Marker> markers = List.of();
+    private OptionalDouble at = OptionalDouble.empty();
+
+    Sheet lines(Line... next) {
+      lines = List.of(next);
+      return this;
+    }
+
+    Sheet bands(Band... next) {
+      bands = List.of(next);
+      return this;
+    }
+
+    Sheet markers(Marker... next) {
+      markers = List.of(next);
+      return this;
+    }
+
+    Sheet at(double distance) {
+      at = OptionalDouble.of(distance);
+      return this;
+    }
+
+    ProfileData data(java.util.function.Consumer<ProfileSource.Pick> picked) {
+      return new ProfileData(
+          ProfileView.Series.group(lines), bands, markers, false, Optional.empty(), at, picked);
+    }
+  }
+}

@@ -1744,7 +1744,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     extensionOverlays.close();
     design.close();
     profileFeeds.close();
-    profile.setSeries(List.of());
+    profile.show(List.of());
     if (handles != null) handles.close();
     annotationCanvas.close();
     unsubscribeTheme.run();
@@ -2664,7 +2664,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void syncProfileTab() {
     header.profileTab(
         !profile.showsEmpty() && mode == ViewMode.PROFILE
-            || profileFeeds.hasPublishedExtensionLines());
+            || profileFeeds.hasPublishedExtensionContent());
   }
 
   private void chooseMode(ViewMode next) {
@@ -3240,7 +3240,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void refreshProfile() {
-    profile.setSeries(profileFeeds.series());
+    profile.show(profileFeeds.data());
     syncProfileTab();
     header.revalidate();
     header.repaint();
@@ -4152,13 +4152,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             pointed);
       }
       case RENDER -> notes.render();
-      case PROFILE -> {
-        int lineCount = profile.series().size();
-        yield notes.profile(
-            profile.showsEmpty()
-                ? "No profile lines."
-                : lineCount == 1 ? "1 profile line." : lineCount + " profile lines.");
-      }
+      case PROFILE -> notes.profile(profile.summary());
     };
   }
 
