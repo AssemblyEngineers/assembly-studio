@@ -118,9 +118,15 @@ public record PaneLayout(
   /// scaled pixels. A NaN share (none chosen yet) stays NaN. The result is for this width only and
   /// never replaces the saved share.
   static double editorShare(double share, int available, boolean stacked, boolean selectedShape) {
-    if (stacked || available <= 0 || Double.isNaN(share)) return share;
-    double editor = DockOverlay.px("dock-editor-min-width");
-    double preview = minimumPreview(selectedShape);
+    if (stacked) return share;
+    return withinMinimums(
+        share, available, DockOverlay.px("dock-editor-min-width"), minimumPreview(selectedShape));
+  }
+
+  /// Keeps a share of `available` pixels at or above `editor` pixels for the first pane and
+  /// `preview` pixels for the second.
+  static double withinMinimums(double share, int available, double editor, double preview) {
+    if (available <= 0 || Double.isNaN(share)) return share;
     // With no room for both minimums, putting either pane first would squeeze the other to nothing
     // as the pair narrows, so both give way in proportion to their minimums.
     if (available < editor + preview) return editor / (editor + preview);
