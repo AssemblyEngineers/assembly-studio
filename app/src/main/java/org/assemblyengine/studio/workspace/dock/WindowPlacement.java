@@ -68,6 +68,13 @@ public final class WindowPlacement {
     return null;
   }
 
+  /// Where a window goes back to when only its bounds were kept, as a floating pane's are: on the
+  /// screen that holds most of them, moved and shrunk as [#restored] does. Null when no screen
+  /// holds any of them, for the default placement.
+  public static Rectangle returned(Rectangle window, List<Screen> screens) {
+    return restored(remembered(window, screens), screens);
+  }
+
   private static Rectangle within(Rectangle window, Rectangle usable) {
     int width = Math.min(window.width, usable.width);
     int height = Math.min(window.height, usable.height);

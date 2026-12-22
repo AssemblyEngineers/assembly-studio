@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.KeyboardFocusManager;
+import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.Window;
 import java.io.IOException;
@@ -174,6 +175,30 @@ class StudioDeskProfileWindowTest {
       assertFalse(desk.isFloating("profile"), "no window of its own after reopening");
       assertEquals("profile", desk.selectedDrawerPane());
       for (var window : frame.getOwnedWindows()) assertFalse(window.isShowing());
+      return null;
+    });
+  }
+
+  @Test
+  void aFloatingProfileWhoseScreenIsGoneComesBackOverTheWorkspace() throws Exception {
+    openWorkspace(false);
+    var chart = edt(() -> view.view3dPane().profilePanel());
+    edt(() -> {
+      desk.floatPane("profile");
+      var window = SwingUtilities.getWindowAncestor(chart);
+      // The system keeps a window that is showing on a screen, so it is moved while it is not.
+      window.setVisible(false);
+      window.setBounds(-30_000, -30_000, 520, 300);
+      registration.close();
+      registration = view.view3dPane().extensionProfile("section", bridge);
+      return null;
+    });
+    until("float again", () -> desk.isFloating("profile") && chart.isShowing());
+
+    edt(() -> {
+      var window = SwingUtilities.getWindowAncestor(chart).getBounds();
+      var middle = new Point((int) window.getCenterX(), (int) window.getCenterY());
+      assertTrue(frame.getBounds().contains(middle), () -> "placed at " + window);
       return null;
     });
   }
