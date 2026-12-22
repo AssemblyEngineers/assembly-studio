@@ -223,6 +223,9 @@ an empty group leaves none. A command that never applies here is left out, and o
 now stays and says why. A context menu never offers a command that changes a world: Apply and Roll
 back stay in the Plans pane. The 3D view has its own menu (show selection and reset zoom, add a
 note, then the Inspector and the editor), which Shift+F10 and the Context Menu key also open.
+Render's menu offers Render…, Reset camera and the other views, and Profile's the other views; both
+open at the pointer. A transcript row's menu opens under the row: a message offers Copy message and
+a shell call Copy agent command.
 
 The View menu lists the panes, a Run submenu, the Inspector's options and an Inspector submenu for
 the commands that act on what it shows, then a Preview submenu for everything that acts on the

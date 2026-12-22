@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -14,6 +15,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JComponent;
 import javax.swing.JPopupMenu;
+import javax.swing.JScrollPane;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -121,6 +123,51 @@ class SceneMenuTest {
         assertEquals("platform", ContextMenus.header(shown.getLast()));
         assertEquals("element.open-in-editor", ContextMenus.ids(shown.getLast()).getFirst());
         assertEquals(List.of(), picks, "the keys pick nothing at the middle of the view");
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::close);
+    }
+  }
+
+  /// Render and Profile have menus of their own. Render offers Render…, its camera reset and the
+  /// other views, and Profile the other views. A right click on the render image and the menu key
+  /// on its viewport both open Render's menu.
+  @Test
+  void renderAndProfileOfferTheirOwnCommandsAndTheOtherViews() throws Exception {
+    var view = open();
+    var shown = new ArrayList<JPopupMenu>();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        listen(view, shown);
+        var modes = SCENE.subList(0, 5);
+        var render = new ArrayList<String>(List.of("plan.render", "-", "render.reset-camera", "-"));
+        render.addAll(modes);
+        assertEquals(render, ContextMenus.ids(view.renderMenu()));
+        assertEquals(
+            "Render actions", view.renderMenu().getAccessibleContext().getAccessibleName());
+        assertEquals(modes, ContextMenus.ids(view.profileMenu()));
+        assertNoWorldChange(view, view.renderMenu());
+        assertNoWorldChange(view, view.profileMenu());
+
+        var viewport = (JScrollPane) view.renders().cameraKeyTarget();
+        var image = viewport.getViewport().getView();
+        image.dispatchEvent(
+            new MouseEvent(
+                image, MouseEvent.MOUSE_PRESSED, 0, 0, 3, 3, 1, true, MouseEvent.BUTTON3));
+        assertEquals(1, shown.size(), "a right click on the image opens the menu");
+        assertEquals(render, ContextMenus.ids(shown.getLast()));
+
+        var key =
+            viewport
+                .getInputMap(JComponent.WHEN_FOCUSED)
+                .get(KeyStroke.getKeyStroke(KeyEvent.VK_F10, KeyEvent.SHIFT_DOWN_MASK));
+        assertNotNull(key, "Shift+F10 opens the render menu");
+        viewport
+            .getActionMap()
+            .get(key)
+            .actionPerformed(new ActionEvent(viewport, ActionEvent.ACTION_PERFORMED, "menu"));
+        assertEquals(2, shown.size());
+        assertEquals(render, ContextMenus.ids(shown.getLast()));
       });
     } finally {
       SwingUtilities.invokeAndWait(view::close);

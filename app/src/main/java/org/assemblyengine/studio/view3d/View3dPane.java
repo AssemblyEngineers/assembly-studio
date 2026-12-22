@@ -7,6 +7,7 @@ import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
@@ -19,6 +20,7 @@ import java.awt.event.ComponentEvent;
 import java.awt.event.HierarchyEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
 import java.awt.geom.Area;
@@ -1250,6 +1252,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     center.add(sliceCard, SLICES_CARD);
     center.add(profile, PROFILE_CARD);
     center.add(renders, RENDER_CARD);
+    installPreviewMenu(renders.cameraKeyTarget(), "Render actions", RENDER_MENU);
+    installPreviewMenu(profile, "Profile actions", PROFILE_MENU);
     canvas.add(center, JLayeredPane.DEFAULT_LAYER);
     hints.mountOn(canvas);
     legendShelf.mountTooltipOn(canvas);
@@ -1348,17 +1352,29 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           List.of("view.show-selection", "view.inspector"),
           List.of("element.copy-name", "view.copy-position"));
 
+  /// The views the pane can show, which every menu of the pane offers.
+  private static final List<String> MODE_MENU =
+      List.of(
+          "scene.mode-3d",
+          "scene.mode-plan",
+          "scene.mode-elevation",
+          "scene.mode-render",
+          "scene.mode-profile");
+
   /// The commands that act on the view itself, which every canvas menu ends with.
   private static final List<List<String>> SCENE_MENU =
       List.of(
-          List.of(
-              "scene.mode-3d",
-              "scene.mode-plan",
-              "scene.mode-elevation",
-              "scene.mode-render",
-              "scene.mode-profile"),
+          MODE_MENU,
           List.of("view.zoom-reset", "camera.reset"),
           List.of("annotations.add-by-click"));
+
+  /// The saved render's own commands, then the other views. Fit to site and Reset camera of the 3D
+  /// view are left out: in Render they move the 3D camera, which the image does not show.
+  private static final List<List<String>> RENDER_MENU =
+      List.of(List.of("plan.render"), List.of("render.reset-camera"), MODE_MENU);
+
+  /// The profile has no command of its own, so its menu offers the other views.
+  private static final List<List<String>> PROFILE_MENU = List.of(MODE_MENU);
 
   private static final ContextMenus.Submenu SHOW_MENU =
       new ContextMenus.Submenu("Show", MenuBars.SHOW_LAYERS);
@@ -1384,6 +1400,66 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (!sceneMenuAllowed()) return;
     click(x, y);
     showSceneMenu(x, y);
+  }
+
+  /// Lets a right click anywhere on `surface`, and Shift+F10 or the Context Menu key while it has
+  /// the focus, open the menu of `groups` at the pointer, or at the middle of the surface from the
+  /// keyboard. The listener goes on every part, since Swing gives a click to the innermost part
+  /// that listens and the render image listens for drags.
+  private void installPreviewMenu(JComponent surface, String name, List<List<String>> groups) {
+    var mouse =
+        new MouseAdapter() {
+          @Override
+          public void mousePressed(MouseEvent event) {
+            menuAt(event);
+          }
+
+          @Override
+          public void mouseReleased(MouseEvent event) {
+            menuAt(event);
+          }
+
+          private void menuAt(MouseEvent event) {
+            if (!event.isPopupTrigger()) return;
+            var at = SwingUtilities.convertPoint(event.getComponent(), event.getPoint(), surface);
+            showPreviewMenu(surface, name, groups, at.x, at.y);
+          }
+        };
+    listenForMenu(surface, mouse);
+    ContextMenus.installKeys(
+        surface,
+        () -> new Rectangle(surface.getWidth() / 2, surface.getHeight() / 2, 0, 0),
+        (x, y) -> showPreviewMenu(surface, name, groups, x, y));
+  }
+
+  private static void listenForMenu(Component part, MouseAdapter mouse) {
+    part.addMouseListener(mouse);
+    if (part instanceof Container container)
+      for (var child : container.getComponents()) listenForMenu(child, mouse);
+  }
+
+  /// Shows a preview's menu at a point of `surface`, through the same display as the canvas menu so
+  /// a test can see it.
+  private void showPreviewMenu(
+      JComponent surface, String name, List<List<String>> groups, int x, int y) {
+    var menu = previewMenu(surface, name, groups);
+    if (menu == null) return;
+    var at = SwingUtilities.convertPoint(surface, x, y, this);
+    menuDisplay.show(menu, at.x, at.y);
+  }
+
+  private JPopupMenu previewMenu(JComponent surface, String name, List<List<String>> groups) {
+    return actions == null ? null : ContextMenus.build(name, actions, surface, groups);
+  }
+
+  /// The Render view's menu, for tests.
+  JPopupMenu renderMenu() {
+    return previewMenu(renders.cameraKeyTarget(), "Render actions", RENDER_MENU);
+  }
+
+  /// The Profile view's menu, for tests.
+  JPopupMenu profileMenu() {
+    return previewMenu(profile, "Profile actions", PROFILE_MENU);
   }
 
   private boolean sceneMenuAllowed() {

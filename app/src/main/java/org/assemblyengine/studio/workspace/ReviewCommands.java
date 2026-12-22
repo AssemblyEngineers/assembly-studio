@@ -34,7 +34,9 @@ final class ReviewCommands {
         "agent.allow-always",
         "agent.reject",
         "agent.previous-message",
-        "agent.next-message");
+        "agent.next-message",
+        "agent.copy-message",
+        "agent.copy-command");
     commands.delegate(
         proposals::run,
         proposals::unavailableReason,

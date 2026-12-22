@@ -32,6 +32,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextArea;
 import javax.swing.JToggleButton;
+import javax.swing.SwingUtilities;
 import javax.swing.border.Border;
 import javax.swing.text.View;
 import org.assemblyengine.studio.agent.AgentFields;
@@ -64,6 +65,7 @@ final class AgentThread extends StudioPanel {
       "This turn has many parts. The rest of what the agent says in it is together here.";
 
   private final JPanel rows = Ui.column(0);
+  private final TranscriptMenu menu = new TranscriptMenu();
   private final Map<String, CallRow> calls = new LinkedHashMap<>();
   private final Consumer<RuntimeException> failure;
   private final Supplier<Path> site;
@@ -184,7 +186,7 @@ final class AgentThread extends StudioPanel {
     label.setName("builderSpeaker");
     var turn = Ui.column(StudioTheme.px("space-2"), label, plain);
     turn.setBorder(Ui.pad(StudioTheme.px("space-12"), 0, StudioTheme.px("space-4"), 0));
-    addRow(new MessageRow(role, turn));
+    addRow(new MessageRow(role, turn, plain));
     message.append(words);
   }
 
@@ -204,7 +206,7 @@ final class AgentThread extends StudioPanel {
       pane.setName("agentReply");
       pane.setSlantStrong(true);
       reply = new AgentMarkdown(pane, failure, changed);
-      var step = new Reply(runOn ? "Agent" : role);
+      var step = new Reply(runOn ? "Agent" : role, pane);
       step.dot();
       // Words that are not the agent's plain reply say so above them: its thinking, and what it
       // sent as if the builder had written it.
@@ -258,11 +260,59 @@ final class AgentThread extends StudioPanel {
     return at == messages.size() - 1 ? "This is the last message." : null;
   }
 
+  /// Lets the pane open the menu of a row, which a right click or the keyboard asks for.
+  void onRowMenu(TranscriptMenu.Opener opener) {
+    menu.onOpen(opener);
+  }
+
+  /// The row the transcript's commands act on, or null when none is named or it has folded away.
+  private JComponent target() {
+    var row = menu.target();
+    return row != null && row.getParent() == rows ? row : null;
+  }
+
+  /// The words of a message row, as it shows them, or null for a row that is not a message. The
+  /// agent's words are the Markdown it sent, with its hidden characters written as their codes.
+  static String messageText(Component row) {
+    if (row instanceof MessageRow message) return message.words.getText();
+    if (row instanceof Reply reply) return reply.words.markdown();
+    return null;
+  }
+
+  /// The command a call row shows, or null for a row that ran no command.
+  static String commandText(Component row) {
+    return row instanceof CallRow call ? call.commandText() : null;
+  }
+
+  /// The message the transcript's commands act on, or null.
+  String targetMessage() {
+    return messageText(target());
+  }
+
+  /// The command the transcript's commands act on, or null.
+  String targetCommand() {
+    return commandText(target());
+  }
+
+  String copyMessageReason() {
+    return targetMessage() == null ? "Choose a message in the transcript first." : null;
+  }
+
+  String copyCommandReason() {
+    if (targetCommand() != null) return null;
+    return target() instanceof CallRow
+        ? "This call ran no command."
+        : "Choose a command in the transcript first.";
+  }
+
   /// One message of the conversation, which a keyboard can reach and which shows a ring while it
   /// has focus.
   private static final class MessageRow extends StudioPanel {
-    MessageRow(String role, JComponent content) {
+    final JTextArea words;
+
+    MessageRow(String role, JComponent content, JTextArea words) {
       super(new BorderLayout());
+      this.words = words;
       setOpaque(false);
       add(content);
       setFocusable(true);
@@ -300,7 +350,10 @@ final class AgentThread extends StudioPanel {
   /// One thing the agent said, a step with an accent dot that the keyboard can reach and that shows
   /// a ring while it has focus.
   private static final class Reply extends AgentStep {
-    Reply(String role) {
+    final MarkdownPane words;
+
+    Reply(String role, MarkdownPane words) {
+      this.words = words;
       focusable("Message from " + role);
     }
   }
@@ -579,6 +632,8 @@ final class AgentThread extends StudioPanel {
     if (place < 0 && row != state && state.getParent() == rows)
       place = Arrays.asList(rows.getComponents()).indexOf(state);
     rows.add(row, place);
+    if (row instanceof MessageRow || row instanceof Reply) menu.arm(row, row);
+    else if (row instanceof CallRow call) menu.arm(call, call.toggle);
     hint.setVisible(false);
     fold();
     rows.revalidate();
@@ -761,7 +816,8 @@ final class AgentThread extends StudioPanel {
           new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent event) {
-              toggle.doClick();
+              // A right click opens the row's menu and leaves the details as they are.
+              if (SwingUtilities.isLeftMouseButton(event)) toggle.doClick();
             }
           });
       command.setVisible(false);
@@ -806,6 +862,14 @@ final class AgentThread extends StudioPanel {
         raw.copy();
       });
       return Ui.column(StudioTheme.px("space-4"), raw, Ui.row(0, copy));
+    }
+
+    /// The command of a shell call as the row shows it, in code mode so a character that draws as
+    /// nothing is written as its code and cannot ride along in a paste. Null for any other call and
+    /// for a call whose long texts were given up.
+    String commandText() {
+      if (!AgentToolText.command(fields)) return null;
+      return AgentToolText.subject(fields, site.get()).map(AgentSaid::code).orElse(null);
     }
 
     /// How many characters of the agent's this call holds, shown and held.

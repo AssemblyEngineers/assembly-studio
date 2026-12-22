@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.event.MouseEvent;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -277,5 +278,67 @@ class AgentThreadTest {
       assertEquals(20, last.changes.files().size());
       thread.close();
     });
+  }
+
+  /// A right click on a message or on a shell call opens that row's menu and names the row that
+  /// Copy message and Copy agent command act on. A call that ran no command has nothing to copy.
+  @Test
+  void aRightClickNamesTheRowTheCopyCommandsActOn() throws Exception {
+    var thread = thread();
+    SwingUtilities.invokeAndWait(() -> {
+      var opened = new ArrayList<Component>();
+      thread.onRowMenu((row, shown, x) -> opened.add(row));
+      assertNotNull(thread.copyMessageReason(), "no row is named before a click");
+      assertNotNull(thread.copyCommandReason());
+
+      thread.settle();
+      rightClick(named(thread, "builderWords").getFirst());
+      assertEquals(1, opened.size());
+      assertEquals("Go", thread.targetMessage());
+      assertNull(thread.copyMessageReason());
+      assertEquals("Choose a command in the transcript first.", thread.copyCommandReason());
+
+      thread.text("Agent", AgentSaid.of("Done **now**"));
+      thread.settle();
+      rightClick(named(thread, "agentReply").getFirst());
+      assertEquals("Done **now**", thread.targetMessage(), "the reply is copied as its Markdown");
+
+      var shell =
+          thread.call(
+              ToolCall.of(
+                  Map.of(
+                      "toolCallId",
+                      "shell",
+                      "kind",
+                      "execute",
+                      "rawInput",
+                      Map.of("command", "ae plan east.ae"))));
+      rightClick(shell);
+      assertSame(shell, opened.getLast());
+      assertEquals("ae plan east.ae", thread.targetCommand());
+      assertNull(thread.copyCommandReason());
+      assertNotNull(thread.copyMessageReason());
+
+      var read =
+          thread.call(ToolCall.of(Map.of("toolCallId", "read", "kind", "read", "title", "x")));
+      rightClick(read);
+      assertNull(thread.targetCommand());
+      assertEquals("This call ran no command.", thread.copyCommandReason());
+      thread.close();
+    });
+  }
+
+  private static void rightClick(Component part) {
+    part.dispatchEvent(
+        new MouseEvent(
+            part,
+            MouseEvent.MOUSE_PRESSED,
+            System.currentTimeMillis(),
+            0,
+            2,
+            2,
+            1,
+            true,
+            MouseEvent.BUTTON3));
   }
 }

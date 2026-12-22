@@ -6,9 +6,12 @@ import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.GridBagConstraints;
+import java.awt.HeadlessException;
 import java.awt.Insets;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
+import java.awt.Toolkit;
+import java.awt.datatransfer.StringSelection;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.io.IOException;
@@ -26,6 +29,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextArea;
@@ -35,6 +39,8 @@ import javax.swing.SwingUtilities;
 import javax.swing.text.DefaultCaret;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Availability;
+import org.assemblyengine.studio.actions.ContextMenus;
+import org.assemblyengine.studio.actions.RowMenuPlacement;
 import org.assemblyengine.studio.agent.AgentClient;
 import org.assemblyengine.studio.agent.AgentDiscovery;
 import org.assemblyengine.studio.agent.AgentLimits;
@@ -104,6 +110,9 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   private final JTextArea location = note("", "text-secondary");
   private final JTextArea state = note("Not connected", "text-secondary");
   private final JTextArea transcript = style(new Log(), "text-primary");
+  static final String COPY_MESSAGE = "agent.copy-message";
+  static final String COPY_COMMAND = "agent.copy-command";
+
   private final AgentThread thread =
       new AgentThread(this::displayFailure, this::site, () -> this.changed.run());
   // What a screen reader is told a running turn is doing, between the turn's other events.
@@ -328,6 +337,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
             context,
             this::scheduleRefresh);
     composer = draft.field();
+    thread.onRowMenu(this::showRowMenu);
     configureConnectionLabels();
     var gap = StudioTheme.px("space-6");
     configureComposerAndReceiptNotice();
@@ -776,6 +786,9 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     if (disposed) return "This site is closed.";
     // These two only show words, so a recorded session has them too.
     if (id.equals("agent.about-turns") || id.equals("agent.show-sent")) return null;
+    // Copying only reads the transcript, so a recorded session has these too.
+    if (id.equals(COPY_MESSAGE)) return thread.copyMessageReason();
+    if (id.equals(COPY_COMMAND)) return thread.copyCommandReason();
     if (demo) return "The recorded agent session is read-only.";
     return switch (id) {
       case "agent.start", "agent.configure" ->
@@ -867,6 +880,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       case "agent.check-receipts" -> turns.retryReceipts();
       case "agent.previous-message" -> thread.moveMessage(-1);
       case "agent.next-message" -> thread.moveMessage(1);
+      case COPY_MESSAGE -> copy(thread.targetMessage(), "Message copied.");
+      case COPY_COMMAND -> copy(thread.targetCommand(), "Command copied.");
       case "agent.choose-model", "agent.choose-thinking", "agent.choose-mode" ->
           optionChips.open(agentOptions.first(optionCategory(id)).orElseThrow().id());
       case "agent.allow" -> permissionCards.decide(Choice.ALLOW);
@@ -1647,6 +1662,30 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
         .getAccessibleContext()
         .setAccessibleName(turns.saving() ? "Preparing…" : "Send");
     draft.lock(turns.saving());
+  }
+
+  /// Opens the menu of a transcript row under the part of it in view. A message offers Copy message
+  /// and a shell call offers Copy agent command. Any other call has nothing to copy, so it has no
+  /// menu.
+  private void showRowMenu(JComponent row, Rectangle shown, int x) {
+    if (actions == null) return;
+    String id = null;
+    if (AgentThread.messageText(row) != null) id = COPY_MESSAGE;
+    else if (AgentThread.commandText(row) != null) id = COPY_COMMAND;
+    if (id == null) return;
+    var name = id.equals(COPY_MESSAGE) ? "Actions for message" : "Actions for command";
+    var menu = ContextMenus.build(name, actions, row, List.of(List.of(id)));
+    if (menu != null) RowMenuPlacement.show(menu, row, shown, x);
+  }
+
+  private void copy(String text, String done) {
+    if (text == null) return;
+    try {
+      Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
+      if (actions != null) actions.status(done);
+    } catch (HeadlessException | IllegalStateException unavailable) {
+      if (actions != null) actions.status("The clipboard is unavailable.");
+    }
   }
 
   /// Whether `id` can run, answered as every surface does: first whether the window offers the

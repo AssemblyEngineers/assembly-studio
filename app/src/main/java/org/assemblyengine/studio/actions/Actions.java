@@ -550,6 +550,11 @@ public final class Actions {
     // are. Allow has none, so nothing the agent may do to the files is one stroke away.
     addKeyedLocal("agent.previous-message", "Previous message", "alt meta UP", "alt shift PAGE_UP");
     addKeyedLocal("agent.next-message", "Next message", "alt meta DOWN", "alt shift PAGE_DOWN");
+    // The transcript row's menu offers these, and the palette reaches them for the row last
+    // chosen. They only fill the clipboard. The command is named as the agent's, since the Run
+    // pane's Copy command copies another one.
+    addLocal("agent.copy-message", "Copy message", "agent transcript reply words clipboard");
+    addLocal("agent.copy-command", "Copy agent command", "agent transcript tool call shell");
     // Choosing a model, thinking level or mode only changes how the agent answers the next
     // message. It changes no file and no world, so each may have a chord.
     addKeyedLocal("agent.choose-model", "Choose agent model…", "alt meta P", "ctrl alt P");
