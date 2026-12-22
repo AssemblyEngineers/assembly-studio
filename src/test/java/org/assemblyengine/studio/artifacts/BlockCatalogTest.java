@@ -9,6 +9,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
 import org.assemblyengine.studio.json.Json;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -49,6 +51,28 @@ class BlockCatalogTest {
       var file = writeDigestNamed(data.getBytes(StandardCharsets.ISO_8859_1));
       assertThrows(IOException.class, () -> BlockCatalog.load(file));
     }
+  }
+
+  @Test
+  void aBlocksPropertiesKeepTheListsOrderOfValues() throws Exception {
+    var list =
+        """
+        {"game":"1.20.1","mods":{"minecraft":"1.20.1"},"blocks":{
+          "minecraft:oak_door":{"mod":"minecraft","states":{
+            "default":{"facing":"north","open":"false"},
+            "properties":{"facing":["north","south","west","east"],"open":["true","false"]}},
+          "traits":{"block_entity":false}},
+          "minecraft:air":{"mod":"minecraft","states":{"default":{},"properties":{}},
+          "traits":{"block_entity":false}}
+        }}
+        """;
+    var file = writeDigestNamed(list.getBytes(StandardCharsets.UTF_8));
+    var blocks = BlockCatalog.properties(file);
+    assertEquals(BlockCatalog.load(file), List.copyOf(blocks.keySet()));
+    var door = blocks.get("minecraft:oak_door");
+    assertEquals(List.of("north", "south", "west", "east"), door.values().get("facing"));
+    assertEquals(Map.of("facing", "north", "open", "false"), door.defaults());
+    assertEquals(Map.of(), blocks.get("minecraft:air").values());
   }
 
   private Path writeDigestNamed(byte[] content) throws Exception {

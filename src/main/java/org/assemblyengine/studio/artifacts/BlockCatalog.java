@@ -8,8 +8,12 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Collections;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.SortedMap;
+import java.util.TreeMap;
 import org.assemblyengine.studio.json.Json;
 
 public final class BlockCatalog {
@@ -19,15 +23,38 @@ public final class BlockCatalog {
 
   /// Reads the block IDs from a digest-named Engine block list and validates its schema.
   public static List<String> load(Path file) throws IOException {
+    return List.copyOf(properties(file).keySet());
+  }
+
+  /// Reads each block's state properties from a digest-named Engine block list, by block ID in
+  /// order, and validates its schema.
+  public static SortedMap<String, BlockProperties> properties(Path file) throws IOException {
     var bytes = verifiedBytes(file);
     try {
       var root =
           Json.parse(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString());
       RegistrySchema.validate(root);
-      return Json.object(Json.object(root).get("blocks")).keySet().stream().sorted().toList();
+      var blocks = new TreeMap<String, BlockProperties>();
+      Json.object(Json.object(root).get("blocks"))
+          .forEach((id, family) -> blocks.put(id, states(Json.object(family).get("states"))));
+      return Collections.unmodifiableSortedMap(blocks);
     } catch (IllegalArgumentException failure) {
       throw new IOException("Cannot read this block list.", failure);
     }
+  }
+
+  private static BlockProperties states(Object states) {
+    var values = new LinkedHashMap<String, List<String>>();
+    Json.object(Json.object(states).get("properties"))
+        .forEach((name, allowed) -> values.put(name, strings((List<?>) allowed)));
+    var defaults = new LinkedHashMap<String, String>();
+    Json.object(Json.object(states).get("default"))
+        .forEach((name, value) -> defaults.put(name, (String) value));
+    return new BlockProperties(values, defaults);
+  }
+
+  private static List<String> strings(List<?> values) {
+    return values.stream().map(String.class::cast).toList();
   }
 
   /// Checks that a previously validated list is still present under the same content digest.

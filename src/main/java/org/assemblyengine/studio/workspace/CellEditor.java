@@ -14,6 +14,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
 import java.util.function.Predicate;
@@ -35,6 +36,7 @@ import javax.swing.event.ListDataListener;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.artifacts.BlockCatalog;
+import org.assemblyengine.studio.artifacts.BlockProperties;
 import org.assemblyengine.studio.forms.MemberForm;
 import org.assemblyengine.studio.forms.ValueControl;
 import org.assemblyengine.studio.lifecycle.BackgroundRead;
@@ -68,6 +70,7 @@ final class CellEditor implements MemberForm.CellControls {
   private JDialog dialog;
   private boolean disposed;
   private CatalogRead loading;
+  private KnownProperties known;
   private BackgroundRead<String> verifying;
   private BiFunction<QuickPicker<String>, JButton, JDialog> showPicker = QuickPicker::show;
   private final Map<String, Icon> swatches = new HashMap<>();
@@ -92,7 +95,15 @@ final class CellEditor implements MemberForm.CellControls {
     }
   }
 
-  private record Catalog(Path file, List<String> blocks) {}
+  private record Catalog(Path file, Map<String, BlockProperties> properties) {
+    List<String> blocks() {
+      return List.copyOf(properties.keySet());
+    }
+  }
+
+  /// The properties of the blocks in one source. A block list is named by its content, so they hold
+  /// for as long as the source is the same. A source that could not be read has none.
+  private record KnownProperties(Path source, Map<String, BlockProperties> blocks) {}
 
   private record CatalogRead(Path source, BackgroundRead<Catalog> read) {}
 
@@ -192,6 +203,8 @@ final class CellEditor implements MemberForm.CellControls {
         };
     field.addPropertyChangeListener("editable", update);
     field.addPropertyChangeListener("enabled", update);
+    // Reading the list with the block has it ready by the time its properties are shown or added.
+    properties(written.get(), () -> {});
     return group;
   }
 
@@ -258,6 +271,25 @@ final class CellEditor implements MemberForm.CellControls {
     if (written.equals(text)) drafts.remove(subject);
     else drafts.put(subject, new Draft(version(selection, written), text));
     block.draftNote().setVisible(!written.equals(text));
+  }
+
+  @Override
+  public Optional<BlockProperties> properties(String block, Runnable ready) {
+    var source = catalogSource();
+    if (disposed || source == null) return Optional.empty();
+    if (known != null && known.source().equals(source))
+      return Optional.ofNullable(known.blocks().get(block));
+    readCatalog(source)
+        .whenCompleteAsync(
+            (catalog, error) -> propertiesRead(source, catalog, ready),
+            SwingUtilities::invokeLater);
+    return Optional.empty();
+  }
+
+  private void propertiesRead(Path source, Catalog catalog, Runnable ready) {
+    if (disposed || !source.equals(catalogSource())) return;
+    known = new KnownProperties(source, catalog == null ? Map.of() : catalog.properties());
+    if (catalog != null) ready.run();
   }
 
   @Override
@@ -340,7 +372,7 @@ final class CellEditor implements MemberForm.CellControls {
 
   private Catalog load(Path source) throws IOException {
     var file = owner.demo() ? demoCatalogFile(source) : source;
-    return new Catalog(file, BlockCatalog.load(file));
+    return new Catalog(file, BlockCatalog.properties(file));
   }
 
   private static Path demoCatalogFile(Path source) throws IOException {
@@ -390,6 +422,7 @@ final class CellEditor implements MemberForm.CellControls {
       return;
     }
     showNotice(target.field(), Notice.READY);
+    known = new KnownProperties(target.source(), catalog.properties());
     var scene = owner.localScene();
     var assets = scene == null ? null : scene.selectedArchive().orElse(null);
     if (!Objects.equals(archive, assets)) {
@@ -638,6 +671,7 @@ final class CellEditor implements MemberForm.CellControls {
     invalidateBrowse();
     if (loading != null) loading.read().cancel();
     loading = null;
+    known = null;
     current = null;
     drafts.clear();
     swatches.clear();

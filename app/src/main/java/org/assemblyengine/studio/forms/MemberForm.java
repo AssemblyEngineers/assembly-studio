@@ -32,6 +32,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.swing.AbstractAction;
+import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
@@ -43,6 +44,7 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Registration;
+import org.assemblyengine.studio.artifacts.BlockProperties;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberType;
@@ -538,6 +540,12 @@ public final class MemberForm extends StudioPanel {
 
     default void blockSaved(JTextField field) {}
 
+    /// What the block list says of a block's state properties, or empty when it is not read yet or
+    /// has no such block. `ready` runs on the event thread if a read that this starts answers.
+    default Optional<BlockProperties> properties(String block, Runnable ready) {
+      return Optional.empty();
+    }
+
     JComponent adoption(JButton toggle, boolean adopted);
 
     default JComponent adoptionStatus(boolean adopted) {
@@ -860,7 +868,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private boolean standsAlone(Member m) {
-    return !FormValues.scalar(m.type()) || cellBlock(m);
+    return !FormValues.scalar(m.type()) || cellBlock(m) || blockProperties(m);
   }
 
   /// A cell control may supply its own group, as the block does, so it is not grouped twice.
@@ -1070,6 +1078,10 @@ public final class MemberForm extends StudioPanel {
       MemberValue value,
       Optional<MemberValue> defaultValue,
       String inactive) {
+    if (blockProperties(m) && inactive == null) {
+      blockPropertyRows(rows, m, p, value);
+      return;
+    }
     var parts = new ArrayList<Component>();
     var address = new ShapeId(m.name(), -1, null);
     var title = Ui.label(Html.literal(p.label()), "text-primary");
@@ -1119,6 +1131,84 @@ public final class MemberForm extends StudioPanel {
     return cellControls != null
         && member.name().equals("block")
         && member.type() == MemberType.RESOURCE_ID;
+  }
+
+  private boolean blockProperties(Member member) {
+    return cellControls != null
+        && member.type() == MemberType.PROPERTIES
+        && p(member).inherits().isEmpty()
+        && !setup.staging();
+  }
+
+  /// The block's state properties, in a group of their own as the block is.
+  private void blockPropertyRows(
+      List<Component> rows, Member m, MemberPresentation p, MemberValue value) {
+    var address = new ShapeId(m.name(), -1, null);
+    var editor = propertiesEditor(m, p, value);
+    var target = MemberInputs.focusTarget(editor);
+    var title = groupTitle(p.label());
+    title.setLabelFor(target);
+    controls.putFocus(m.name(), target);
+    controls.putAddress(address, target);
+    trackTree(editor, m, -1, null, rowHelp(p));
+    var reset = scalarReset(m, value);
+    var header =
+        reset == null ? Ui.row(0, title) : Ui.row(0, title, Box.createHorizontalGlue(), reset);
+    // The group pads its body, and a text field would paint that padding as part of itself.
+    var content =
+        editor instanceof BlockPropertyRows shown && shown.isEmpty()
+            ? note("This block has no properties.")
+            : Ui.stack(0, editor);
+    rows.add(new InspectorGroup(header, content));
+    rows.add(refusals.row(address, false));
+  }
+
+  private JComponent propertiesEditor(Member m, MemberPresentation p, MemberValue value) {
+    Supplier<Map<String, String>> written =
+        () -> value(m) instanceof MemberValue.PropertiesValue set ? set.entries() : Map.of();
+    if (setUnavailable(m) != null) return new BlockPropertyRows(written.get());
+    var lifetime = inputs;
+    var text = new JTextField[1];
+    var known =
+        members.stream()
+            .filter(this::cellBlock)
+            .findFirst()
+            .flatMap(block ->
+                cellControls.properties(
+                    blockText(block), () -> propertiesKnown(m, lifetime, text[0])));
+    if (known.isEmpty()) {
+      var field = MemberInputs.Field.scalar(m, p, value, Optional.empty(), true);
+      var editor = scalarEditor(field, null);
+      if (editor instanceof JTextField typed) text[0] = typed;
+      return editor;
+    }
+    var rows = new BlockPropertyRows[1];
+    rows[0] =
+        new BlockPropertyRows(
+            known.get(),
+            written,
+            next -> {
+              if (!lifetime.isOpen()) return;
+              var address = new ShapeId(m.name(), -1, null);
+              submissions.submit(
+                  m, new MemberInputs.Edit(address, null, rows[0], next, false), true);
+            });
+    inputs.trackEdits(rows[0], m);
+    return rows[0];
+  }
+
+  /// Replaces the text field with a row for each property once the block list is read. Text being
+  /// typed stays until it is saved, and the rows then come with the next render.
+  private void propertiesKnown(Member m, MemberInputs lifetime, JTextField field) {
+    if (disposed || !lifetime.isOpen() || picker != null || write.pending() || field == null)
+      return;
+    if (!field.getText().equals(ValueControl.text(value(m)))) return;
+    var focus = captureStructuralFocus();
+    var displaced = DisplacedFocus.before(focus.owner(), body);
+    render(null, focus.inheritedInput());
+    var matching = structuralFocusDestination(m, false, focus.control());
+    var target = focus.owner() == field ? controls.focus(m.name()) : matching;
+    restoreFocus(focus.control(), displaced, matching, target);
   }
 
   private String blockText(Member member) {

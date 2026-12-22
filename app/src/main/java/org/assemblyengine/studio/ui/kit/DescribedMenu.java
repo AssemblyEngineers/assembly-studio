@@ -232,6 +232,7 @@ public final class DescribedMenu<T> extends StudioPanel {
 
   private void setDescription(String text) {
     description.setText(text);
+    description.setVisible(!text.isEmpty());
     description.getAccessibleContext().setAccessibleName(text);
     updateAccessibleDescription();
   }
@@ -345,12 +346,8 @@ public final class DescribedMenu<T> extends StudioPanel {
         text =
             "<html>"
                 + PopupText.wrap(label, list.getFontMetrics(StudioTheme.font("ui-body")), textWidth)
-                + "<br><font color=\""
-                + StudioTheme.hex(selected ? "text-secondary" : "text-muted")
-                + "\">"
-                + PopupText.wrap(
-                    value.description(), list.getFontMetrics(list.getFont()), textWidth)
-                + "</font></html>";
+                + (value.description().isEmpty() ? "" : describe(list, value, selected))
+                + "</html>";
       }
       var component = renderer.getListCellRendererComponent(list, text, index, selected, focus);
       if (index >= 0 && selected) {
@@ -362,6 +359,14 @@ public final class DescribedMenu<T> extends StudioPanel {
           .getAccessibleContext()
           .setAccessibleDescription(value == null ? null : value.description());
       return component;
+    }
+
+    private String describe(JList<? extends Option<T>> list, Option<T> value, boolean selected) {
+      return "<br><font color=\""
+          + StudioTheme.hex(selected ? "text-secondary" : "text-muted")
+          + "\">"
+          + PopupText.wrap(value.description(), list.getFontMetrics(list.getFont()), textWidth)
+          + "</font>";
     }
   }
 }

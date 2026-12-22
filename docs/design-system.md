@@ -190,6 +190,12 @@ rest. A setting's description is not printed under its row. Hovering or focusing
 description and its default in the help line below the groups, and both stay in the control's
 tooltip and accessible description.
 
+A cells element's block properties are one menu each (`BlockPropertyRows`), with the values the
+block list allows. The first choice leaves the property out of the design and names the value the
+block starts with, as in Not set (North), in `text-secondary`. A property or value the block does
+not have keeps its row with an error under it, since that row is where it is removed. Until a block
+list that has the block is read, one text field across the group takes `name=value` entries.
+
 ## Plan pane
 
 The Plan pane groups its rows in the same `InspectorGroup` cards. Summary leads with the plan's

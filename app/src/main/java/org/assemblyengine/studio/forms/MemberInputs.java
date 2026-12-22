@@ -330,12 +330,18 @@ final class MemberInputs {
     return "field-" + (address.field() == null ? address.member() : suffix(address));
   }
 
+  /// The name of the control for one block property of a cells element.
+  static String fieldName(String property) {
+    return "field-properties-" + property;
+  }
+
   static JComponent focusTarget(JComponent field) {
     if (field instanceof NumberField number) return number.input();
     if (field instanceof DescribedMenu<?> menu) return menu.combo();
     if (field instanceof SegmentedChoice<?> choice) return choice.focusTarget();
     if (field instanceof ReferenceList references) return references.focusTarget();
     if (field instanceof PicturePicker picker) return picker.focusTarget();
+    if (field instanceof BlockPropertyRows rows) return rows.focusTarget();
     return field;
   }
 
@@ -344,6 +350,7 @@ final class MemberInputs {
     else if (field instanceof DescribedMenu<?> menu) menu.setPending(pending);
     else if (field instanceof ReferenceList references) references.setPending(pending);
     else if (field instanceof PicturePicker picker) picker.setPending(pending);
+    else if (field instanceof BlockPropertyRows rows) rows.setPending(pending);
   }
 
   final class Binding {
