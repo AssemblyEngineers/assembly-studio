@@ -4294,8 +4294,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public boolean loadsModule(String name, String fingerprint) {
-      return dialogs.decideLoadModule(name, fingerprint);
+    public boolean loadsModule(String name, String fingerprint, Consumer<Boolean> reply) {
+      return dialogs.decideLoadModule(name, fingerprint, reply);
     }
 
     @Override

@@ -19,7 +19,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Registration;
@@ -40,8 +39,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /// Several windows with the same question about an extension, and a question that waits in one
-/// window. A question stays open the way a modal dialog does, so a later one opens inside it, and
-/// an earlier one cannot return before the later ones have.
+/// window. A question stays open the way a modal dialog does: a later one opens inside it, and the
+/// earlier call cannot return before the later ones have closed. Its choice still counts when it is
+/// made, so it does not wait for that.
 ///
 /// A window that pins [#SAVED] after the extensions in question shows how far it has got: that one
 /// needs no question and is looked up last, so once it has loaded the window has handed every
@@ -77,8 +77,9 @@ class ExtensionSharedQuestionTest {
   private static final class Question {
     private final HeldQuestion held = new HeldQuestion();
     // Only the EDT touches the rest.
-    private boolean reply = true;
-    private Runnable beforeReply = () -> {};
+    private Consumer<Boolean> reply;
+    private boolean returns = true;
+    private Runnable beforeReturn = () -> {};
     private boolean returned;
   }
 
@@ -110,13 +111,13 @@ class ExtensionSharedQuestionTest {
     awaitLoaded(one, SAVED);
     var two = open("two", YEW);
     awaitAsked("two " + YEW);
-    answer("two " + YEW, true);
+    click("two " + YEW, true);
     finish(two);
     awaitLoaded(one, YEW);
     assertFalse(one.session().ready().isDone(), "the first question is still open");
     assertEquals(List.of(YEW), loaded(two));
 
-    answer("one " + ASH, true);
+    click("one " + ASH, true);
     finish(one);
     assertEquals(List.of(ASH, YEW, SAVED), loaded(one));
     assertEquals(List.of("one ash", "two yew"), asked());
@@ -132,11 +133,11 @@ class ExtensionSharedQuestionTest {
     awaitAsked("two " + BIRCH);
     awaitLoaded(two, SAVED);
 
-    answer("two " + BIRCH, true);
+    click("two " + BIRCH, true);
     awaitAsked("two " + YEW);
-    answer("two " + YEW, true);
+    click("two " + YEW, true);
     finish(two);
-    answer("one " + ASH, true);
+    click("one " + ASH, true);
     finish(one);
 
     assertEquals(List.of("one ash", "two birch", "two yew"), asked());
@@ -157,11 +158,11 @@ class ExtensionSharedQuestionTest {
     awaitLoaded(two, SAVED);
 
     leave(one, departure);
-    answer("two " + BIRCH, true);
+    click("two " + BIRCH, true);
     awaitAsked("two " + YEW);
-    answer("two " + YEW, true);
+    click("two " + YEW, true);
     finish(two);
-    answer("one " + ASH, true);
+    click("one " + ASH, true);
     awaitReturned("one " + ASH);
 
     assertEquals(List.of("one ash", "two birch", "two yew"), asked());
@@ -182,10 +183,10 @@ class ExtensionSharedQuestionTest {
 
     leave(one, departure);
     awaitAsked("two " + YEW);
-    answer("two " + YEW, false);
+    click("two " + YEW, false);
     finish(two);
     // The window that left allows it afterwards, which must not count.
-    answer("one " + YEW, true);
+    click("one " + YEW, true);
     awaitReturned("one " + YEW);
 
     assertEquals(List.of("one yew", "two yew"), asked());
@@ -203,16 +204,16 @@ class ExtensionSharedQuestionTest {
     awaitAsked("two " + ASH);
     awaitLoaded(two, SAVED);
 
-    answer("two " + ASH, true);
+    click("two " + ASH, true);
     awaitAsked("two " + YUCCA);
     assertEquals(List.of("one yew", "two ash", "two yucca"), asked());
 
     leave(one, Departure.CLOSE);
     assertEquals(
         List.of("one yew", "two ash", "two yucca"), asked(), "a window asks one at a time");
-    answer("two " + YUCCA, true);
+    click("two " + YUCCA, true);
     awaitAsked("two " + YEW);
-    answer("two " + YEW, true);
+    click("two " + YEW, true);
     finish(two);
 
     assertEquals(List.of("one yew", "two ash", "two yucca", "two yew"), asked());
@@ -232,7 +233,7 @@ class ExtensionSharedQuestionTest {
     leave(one, Departure.CLOSE);
     awaitAsked("two " + YEW);
     assertEquals(List.of("one yew", "two yew"), asked());
-    answer("two " + YEW, true);
+    click("two " + YEW, true);
     finish(two);
     finish(three);
 
@@ -254,7 +255,7 @@ class ExtensionSharedQuestionTest {
     leave(two, Departure.CLOSE);
     leave(one, Departure.CLOSE);
     awaitAsked("three " + YEW);
-    answer("three " + YEW, true);
+    click("three " + YEW, true);
     finish(three);
 
     assertEquals(List.of("one yew", "three yew"), asked());
@@ -273,10 +274,10 @@ class ExtensionSharedQuestionTest {
 
     var three = open("three", YEW);
     awaitAsked("three " + YEW);
-    answer("three " + YEW, true);
+    click("three " + YEW, true);
     finish(three);
-    answer("two " + YEW, false);
-    answer("one " + YEW, false);
+    click("two " + YEW, false);
+    click("one " + YEW, false);
     awaitReturned("one " + YEW);
 
     assertEquals(List.of("one yew", "two yew", "three yew"), asked());
@@ -291,15 +292,15 @@ class ExtensionSharedQuestionTest {
     awaitAsked("one " + YEW);
     var two = open("two", YEW, SAVED);
     awaitLoaded(two, SAVED);
+
     edt(() -> {
-      question("one " + YEW).beforeReply = one.session()::close;
+      one.session().close();
       return null;
     });
-
-    answer("one " + YEW, false);
+    click("one " + YEW, false);
     awaitAsked("two " + YEW);
     assertEquals(Map.of(SAVED, true), saved());
-    answer("two " + YEW, true);
+    click("two " + YEW, true);
     finish(two);
 
     assertEquals(List.of("one yew", "two yew"), asked());
@@ -312,14 +313,14 @@ class ExtensionSharedQuestionTest {
   @ValueSource(booleans = {true, false})
   void anAnswerGivenBeforeItsWindowClosesIsFinalForAll(boolean allowed) throws Exception {
     var tasks = new LinkedBlockingQueue<Runnable>();
-    var gated = new ExtensionConsent(state().resolve("extension-consent"), tasks::add);
+    var gated = gated(tasks);
     var one = open("one", gated, YEW);
     next(tasks).run();
     awaitAsked("one " + YEW);
     var two = open("two", YEW, SAVED);
     awaitLoaded(two, SAVED);
 
-    answer("one " + YEW, allowed);
+    click("one " + YEW, allowed);
     awaitReturned("one " + YEW);
     var save = next(tasks);
     leave(one, Departure.CLOSE);
@@ -335,11 +336,11 @@ class ExtensionSharedQuestionTest {
   @Test
   void aWindowThatJoinsAfterTheAnswerAndClosesDoesNotCancelIt() throws Exception {
     var tasks = new LinkedBlockingQueue<Runnable>();
-    var gated = new ExtensionConsent(state().resolve("extension-consent"), tasks::add);
+    var gated = gated(tasks);
     var one = open("one", gated, YEW);
     next(tasks).run();
     awaitAsked("one " + YEW);
-    answer("one " + YEW, true);
+    click("one " + YEW, true);
     awaitReturned("one " + YEW);
     var save = next(tasks);
 
@@ -361,14 +362,14 @@ class ExtensionSharedQuestionTest {
     var two = open("two", YEW, SAVED);
     awaitLoaded(two, SAVED);
     edt(() -> {
-      question("one " + YEW).beforeReply =
+      question("one " + YEW).beforeReturn =
           () -> {
             throw new IllegalStateException("Could not show the question");
           };
       return null;
     });
 
-    answer("one " + YEW, true);
+    closeWithoutReply("one " + YEW, true);
     finish(one);
     finish(two);
 
@@ -380,7 +381,7 @@ class ExtensionSharedQuestionTest {
     assertEquals(Map.of(SAVED, true), saved());
     var three = open("three", YEW);
     awaitAsked("three " + YEW);
-    answer("three " + YEW, true);
+    click("three " + YEW, true);
     finish(three);
     assertEquals(List.of(YEW), loaded(three));
   }
@@ -416,7 +417,7 @@ class ExtensionSharedQuestionTest {
     }
     // A window that goes has finished already. Forget leaves the first question to be answered.
     assertEquals(withdrawal != Withdrawal.FORGET, one.session().ready().isDone());
-    answer("one " + ASH, true);
+    click("one " + ASH, true);
     awaitReturned("one " + ASH);
     finish(one);
 
@@ -429,6 +430,94 @@ class ExtensionSharedQuestionTest {
       assertEquals(List.of(), loaded(one));
       assertEquals(Map.of(SAVED, true), saved());
     }
+    assertNoNotices(one);
+  }
+
+  @Test
+  void aChoiceCountsAtOnceUnderAQuestionThatAnotherWindowOpenedLater() throws Exception {
+    var one = open("one", ASH, YEW, SAVED);
+    awaitAsked("one " + ASH);
+    awaitLoaded(one, SAVED);
+    var two = open("two", ASH, YEW, SAVED);
+    awaitAsked("two " + YEW);
+
+    click("one " + ASH, true);
+    awaitLoaded(one, ASH);
+    awaitLoaded(two, ASH);
+    assertEquals(true, saved().get(ASH));
+    assertFalse(returned("one " + ASH), "the later question still holds the call");
+
+    click("two " + YEW, true);
+    finish(one);
+    finish(two);
+    assertEquals(List.of("one ash", "two yew"), asked());
+    assertEquals(List.of(ASH, YEW, SAVED), loaded(one));
+    assertEquals(List.of(ASH, YEW, SAVED), loaded(two));
+    assertNoNotices(one, two);
+  }
+
+  @Test
+  void aRefusalUnderAnotherQuestionStandsAfterItsWindowCloses() throws Exception {
+    var one = open("one", YEW);
+    awaitAsked("one " + YEW);
+    var two = open("two", ASH, YEW, SAVED);
+    awaitAsked("two " + ASH);
+    awaitLoaded(two, SAVED);
+
+    click("one " + YEW, false);
+    await("the refusal was not saved", () -> Boolean.FALSE.equals(saved().get(YEW)));
+    leave(one, Departure.CLOSE);
+    click("two " + ASH, true);
+    finish(two);
+    awaitReturned("one " + YEW);
+
+    assertEquals(List.of("one yew", "two ash"), asked());
+    assertEquals(Map.of(ASH, true, YEW, false, SAVED, true), saved());
+    assertEquals(List.of(ASH, SAVED), loaded(two));
+    assertEquals(unavailable(YEW, Recovery.FORGET_DECISION), unavailable(two));
+    assertNoNotices(one, two);
+  }
+
+  @Test
+  void aStaleQuestionOnScreenDoesNotHoldBackAChoiceMadeUnderIt() throws Exception {
+    var one = open("one", ASH, YEW, SAVED);
+    awaitAsked("one " + ASH);
+    awaitLoaded(one, SAVED);
+    var two = open("two", YEW);
+    awaitAsked("two " + YEW);
+    leave(two, Departure.LOCK_CHANGE);
+
+    click("one " + ASH, true);
+    awaitLoaded(one, ASH);
+    assertEquals(true, saved().get(ASH));
+    assertFalse(returned("two " + YEW), "the stale question is still on screen");
+
+    // Its choice is not used. The window asks about yew once its own call has returned.
+    click("two " + YEW, true);
+    awaitAsked("one " + YEW);
+    click("one " + YEW, false);
+    finish(one);
+    assertEquals(List.of("one ash", "two yew", "one yew"), asked());
+    assertEquals(Map.of(ASH, true, YEW, false, SAVED, true), saved());
+    assertNoNotices(one, two);
+  }
+
+  @Test
+  void aPromptThatFailsAfterItsChoiceDoesNotUndoIt() throws Exception {
+    var one = open("one", YEW);
+    awaitAsked("one " + YEW);
+    edt(() -> {
+      question("one " + YEW).beforeReturn =
+          () -> {
+            throw new IllegalStateException("Could not close the question");
+          };
+      return null;
+    });
+
+    click("one " + YEW, true);
+    finish(one);
+    assertEquals(List.of(YEW), loaded(one));
+    assertEquals(Map.of(YEW, true), saved());
     assertNoNotices(one);
   }
 
@@ -463,15 +552,16 @@ class ExtensionSharedQuestionTest {
     return temporary.resolve("state");
   }
 
-  private BiPredicate<String, String> prompt(String title) {
-    return (name, fingerprint) -> {
+  private LoadPrompt prompt(String title) {
+    return (name, fingerprint, reply) -> {
       String key = title + " " + name;
       asked.add(key);
       var question = question(key);
+      question.reply = reply;
       question.held.ask();
-      question.beforeReply.run();
+      question.beforeReturn.run();
       question.returned = true;
-      return question.reply;
+      return question.returns;
     };
   }
 
@@ -483,18 +573,35 @@ class ExtensionSharedQuestionTest {
     question(key).held.awaitOpen();
   }
 
-  private void answer(String key, boolean allowed) throws Exception {
+  /// Chooses as the dialog's buttons do: the choice is replied, then the dialog closes. The call
+  /// then returns the opposite, which shows wherever a late return still counts.
+  private void click(String key, boolean allowed) throws Exception {
     edt(() -> {
-      question(key).reply = allowed;
+      var question = question(key);
+      question.returns = !allowed;
+      question.reply.accept(allowed);
       return null;
     });
     question(key).held.answer();
   }
 
-  // Whatever the window does with a reply before it next asks has happened by the time this
+  /// Closes a dialog that replied nothing, so that `allowed` is what its call returns.
+  private void closeWithoutReply(String key, boolean allowed) throws Exception {
+    edt(() -> {
+      question(key).returns = allowed;
+      return null;
+    });
+    question(key).held.answer();
+  }
+
+  // Whatever the window does with a return before it next asks has happened by the time this
   // returns.
   private void awaitReturned(String key) throws Exception {
     await(key + " did not return", () -> question(key).returned);
+  }
+
+  private boolean returned(String key) throws Exception {
+    return edt(() -> question(key).returned);
   }
 
   private List<String> asked() throws Exception {
@@ -588,11 +695,14 @@ class ExtensionSharedQuestionTest {
     Files.writeString(library.resolve("ae.lock"), "{\"components\":{},\"libraries\":{}}");
     String digest = StandInComponent.pin(library, extension, List.of());
     digests.put(extension, digest);
-    if (extension.equals(SAVED)) {
-      var decisions = Files.createDirectories(state().resolve("extension-consent"));
-      Files.writeString(decisions.resolve(digest + ".decision"), "allowed\n");
-    }
+    if (extension.equals(SAVED)) remember(extension);
     return digest;
+  }
+
+  /// Saves an earlier choice to load this extension.
+  private void remember(String extension) throws Exception {
+    var decisions = Files.createDirectories(state().resolve("extension-consent"));
+    Files.writeString(decisions.resolve(pack(extension) + ".decision"), "allowed\n");
   }
 
   private static ExtensionSession.Host host(Path site, Consumer<Notice> notices) {
@@ -634,6 +744,10 @@ class ExtensionSharedQuestionTest {
         messages.forEach(notices);
       }
     };
+  }
+
+  private ExtensionConsent gated(LinkedBlockingQueue<Runnable> tasks) {
+    return new ExtensionConsent(state().resolve("extension-consent"), tasks::add);
   }
 
   private static Runnable next(LinkedBlockingQueue<Runnable> tasks) throws Exception {

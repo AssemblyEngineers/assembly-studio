@@ -154,7 +154,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
         new ExtensionSession(
             site,
             preferencesDirectory,
-            (name, fingerprint) -> host.loadsModule(name, fingerprint),
+            (name, fingerprint, reply) -> host.loadsModule(name, fingerprint, reply),
             this::report,
             problem -> showLoadNotices(List.of(problem)));
     session.recoveryCopies(EditorPanel::allRecoverySnapshots);
@@ -967,20 +967,29 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     camera.close();
   }
 
-  static boolean ask(Component owner, String name, String fingerprint) {
+  static boolean ask(Component owner, String name, String fingerprint, Consumer<Boolean> reply) {
     if (GraphicsEnvironment.isHeadless() || !owner.isShowing()) {
       throw new IllegalStateException("Extension consent requires a visible Studio window");
     }
     var scaffold = loadConfirmation(name, fingerprint);
+    var load = replyOnChoice(scaffold, reply);
+    scaffold.showModal(owner, "Load extension");
+    return load.getAsBoolean();
+  }
+
+  /// Gives `reply` the choice as it is made, and answers what it was. Every way out of the dialog
+  /// is a dismissal, and only one by the primary button loads. The reply cannot wait for
+  /// `showModal` to return, which a dialog opened later in another window holds back.
+  static BooleanSupplier replyOnChoice(DialogScaffold scaffold, Consumer<Boolean> reply) {
     var load = new boolean[1];
+    scaffold.onDismiss(() -> reply.accept(load[0]));
     scaffold
         .primaryButton()
         .addActionListener(event -> {
           load[0] = true;
           scaffold.dismiss();
         });
-    scaffold.showModal(owner, "Load extension");
-    return load[0];
+    return () -> load[0];
   }
 
   static DialogScaffold loadConfirmation(String name, String fingerprint) {
