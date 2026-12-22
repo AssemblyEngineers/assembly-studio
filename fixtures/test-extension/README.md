@@ -1,6 +1,6 @@
 # Test extension
 
-`fixture.test` exercises Inspector fields, settings, tool sessions and solvers. Its Studio module contributes a pane, toolbar, action, inspector section and overlay. The pane reports module start, action invocations and close. A second toolbar item asks Studio to solve everything out of date. The checked-in component declares Studio API 1.9.0, since it calls that method. A copy built against 1.6.0 is kept in `app/src/test/resources/extensions/` so that the tests still load a module built against an earlier contract.
+`fixture.test` exercises Inspector fields, settings, tool sessions and solvers. Its Studio module contributes a pane, toolbar, action, inspector section and two overlays. The `clearance` overlay has a dashed line with a height label, a box outline and a support marker that moves the camera when picked. The pane reports module start, action invocations, a picked support and close. A second toolbar item asks Studio to solve everything out of date. The checked-in component declares Studio API 1.9.0, since it calls that method. A copy built against 1.6.0 is kept in `app/src/test/resources/extensions/` so that the tests still load a module built against an earlier contract.
 
 From the repository root, run `./gradlew :studio-testkit:check` to check the Studio module. To rebuild and relock, install the Engine runtime specified by `runtime.json` and run `./gradlew :app:testExtensionFixture`. Use `-PtestExtensionRuntime=/path/to/runtime` or set `AE_TEST_RUNTIME` to select the installation.
 

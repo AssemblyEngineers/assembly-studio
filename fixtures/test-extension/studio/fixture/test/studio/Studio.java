@@ -104,9 +104,61 @@ public final class Studio implements StudioModule, ProfileSource {
             new Contributions.InspectorSection(
                 "details", "Test extension details", () -> inspector)));
     registrations.add(context.overlay("guide", () -> guide));
+    var clearance = clearance();
+    registrations.add(context.overlay("clearance", () -> clearance));
     registrations.add(context.checkpointStore(".ae/fixture-test"));
     registrations.add(context.profile("terrain-section", this));
     registrations.add(context.tokens().listen(this::applyTheme));
+  }
+
+  /// A dashed clearance line with its height, the box of an opening and a support to pick.
+  private Viewport.Overlay clearance() {
+    var dimension = "cad-dimension";
+    var stroke = "stroke-selection";
+    var top = new Workspace.Point(7.5, 5.5, 6.5);
+    var support = new Workspace.Point(10, 5, 6);
+    var corner = new Workspace.Point(11, 6, 7);
+    return new Viewport.Overlay(
+        List.of(
+            new Viewport.Line(
+                new Workspace.Point(1, 5.5, 6.5),
+                new Workspace.Point(10, 5.5, 6.5),
+                dimension,
+                stroke,
+                Viewport.LineStyle.DASHED),
+            new Viewport.Line(
+                new Workspace.Point(7.5, 3, 6.5),
+                top,
+                dimension,
+                stroke,
+                Viewport.LineStyle.DASHED),
+            new Viewport.Label(top, "2.5 blocks clear", dimension, "ui-caption"),
+            new Viewport.Outline(
+                new Workspace.Point(2, 4, 5),
+                new Workspace.Point(5, 7, 8),
+                "cad-protection",
+                stroke,
+                Viewport.LineStyle.SOLID),
+            new Viewport.Pickable(
+                List.of(
+                    new Viewport.ShadedColumn(support, corner, "cad-snap"),
+                    new Viewport.Outline(
+                        support, corner, "cad-snap", stroke, Viewport.LineStyle.SOLID)),
+                "Show the support",
+                this::showSupport)),
+        List.of(
+            new Viewport.LegendEntry("Clearance", dimension),
+            new Viewport.LegendEntry("Opening", "cad-protection"),
+            new Viewport.LegendEntry("Support", "cad-snap")),
+        "");
+  }
+
+  private void showSupport() {
+    status.setText("Support picked");
+    var target = new Workspace.Point(10.5, 5.5, 6.5);
+    context
+        .camera()
+        .requestMove(new Workspace.CameraPlace(new Workspace.Point(17, 11, 16), target));
   }
 
   private void showSolveState(Workspace.Selected selected) {
