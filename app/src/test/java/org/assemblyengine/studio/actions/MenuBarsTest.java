@@ -105,6 +105,16 @@ final class MenuBarsTest {
     assertEquals("Go", paths.get("go.newest-receipt"));
     assertEquals("Go", paths.get("go.source-change"));
     assertEquals("View", paths.get("view.soft-wrap-source"));
+    // The Inspector's commands act on the pane, so they live with the panes and not in Edit.
+    for (var id :
+        List.of(
+            "inspector.addShape",
+            "inspector.addSiteSetting",
+            "inspector.removeSiteSetting",
+            "inspector.saveRequiredSiteSettings",
+            "inspector.cancelRequiredSiteSettings")) {
+      assertEquals("View › Inspector", paths.get(id), id);
+    }
     assertTrue(
         realItems.stream()
             .filter(i -> ownerOf(realBar, i).getText().equals("View"))
@@ -604,6 +614,7 @@ final class MenuBarsTest {
             "-",
             "view.pin-inspector",
             "view.inspector-follow",
+            "› Inspector",
             "-",
             "› Preview",
             "› Layout",
@@ -713,7 +724,7 @@ final class MenuBarsTest {
           topMenu(bar, "Plan"), "plan.render", List.of("solve.out-of-date", "job.preview-result"));
       assertGroup(
           topMenu(bar, "Edit"),
-          "inspector.cancelRequiredSiteSettings",
+          "edit.rename-element",
           List.of("annotations.add-by-click", "annotations.add-box", "annotations.add-at"));
 
       // A demo window hides every agent command, so it has no Agent menu, and keeps the moved

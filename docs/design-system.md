@@ -224,7 +224,8 @@ now stays and says why. A context menu never offers a command that changes a wor
 back stay in the Plans pane. The 3D view has its own menu (show selection and reset zoom, add a
 note, then the Inspector and the editor), which Shift+F10 and the Context Menu key also open.
 
-The View menu lists the panes, a Run submenu, then a Preview submenu for everything that acts on the
+The View menu lists the panes, a Run submenu, the Inspector's options and an Inspector submenu for
+the commands that act on what it shows, then a Preview submenu for everything that acts on the
 preview, a Layout submenu (`MenuBars.LAYOUT_MENU`) and a Theme submenu. Layout holds only actions
 that windows and extensions place there, so it hides while it is empty, and it is the one submenu an
 action can name as its place.

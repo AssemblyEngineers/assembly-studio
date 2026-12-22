@@ -484,12 +484,6 @@ public final class MenuBars {
             "edit.replace",
             "edit.rename-element",
             SEPARATOR,
-            "inspector.addShape",
-            "inspector.addSiteSetting",
-            "inspector.removeSiteSetting",
-            "inspector.saveRequiredSiteSettings",
-            "inspector.cancelRequiredSiteSettings",
-            SEPARATOR,
             "annotations.add-by-click",
             "annotations.add-box",
             "annotations.add-at",
@@ -546,6 +540,9 @@ public final class MenuBars {
               SEPARATOR,
               "view.pin-inspector",
               "view.inspector-follow");
+          // The Inspector's own commands act on the pane, not on the focused text, so they sit
+          // with the pane's options rather than in Edit.
+          addSubmenu(view, inspectorMenu(context, surface));
           separate(view);
           addSubmenu(view, previewMenu(context, surface));
           // Layout holds only layer actions, which can arrive after the bar is built, so it is
@@ -566,6 +563,21 @@ public final class MenuBars {
           addSubmenu(view, themes);
           addItems(view, context, surface, TOGGLE_FULL_SCREEN);
         });
+  }
+
+  /// The commands that change the element or site settings the Inspector shows.
+  private static JMenu inspectorMenu(ActionContext context, Surface surface) {
+    return menu(
+        "Inspector",
+        'I',
+        context,
+        surface,
+        "inspector.addShape",
+        "inspector.addSiteSetting",
+        "inspector.removeSiteSetting",
+        SEPARATOR,
+        "inspector.saveRequiredSiteSettings",
+        "inspector.cancelRequiredSiteSettings");
   }
 
   /// The panes in [#PANE_ORDER], then any other pane the window registers, in its order. A pane
