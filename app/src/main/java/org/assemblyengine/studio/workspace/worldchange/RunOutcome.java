@@ -248,7 +248,7 @@ sealed interface RunOutcome {
     String retry =
         live.map(text -> " " + text)
             .orElse(
-                " Check completed operation reads the world again and never sends the command"
+                " Verify last operation reads the world again and never sends the command"
                     + " again.");
     return switch (why) {
       case LATER, NOT_RECORDED ->
@@ -283,7 +283,7 @@ sealed interface RunOutcome {
               + " affected region.";
       case CHECK_NOT_POSSIBLE ->
           "The command finished and the world was read, but Studio can’t check the receipts"
-              + " itself. Open Check a receipt to do it.";
+              + " itself. Open Check receipt against world to do it.";
     };
   }
 }

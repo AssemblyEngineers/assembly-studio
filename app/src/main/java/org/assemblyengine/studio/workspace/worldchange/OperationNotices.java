@@ -85,7 +85,7 @@ public final class OperationNotices {
           status.message(
               text,
               action,
-              state.phase() == Phase.DIFFERENCES ? "Open Run" : "Check completed operation",
+              state.phase() == Phase.DIFFERENCES ? "Open Run" : "Verify last operation",
               () -> run.accept(action));
         }
       }

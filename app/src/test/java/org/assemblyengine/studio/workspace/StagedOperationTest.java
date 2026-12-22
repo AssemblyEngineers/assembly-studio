@@ -137,7 +137,7 @@ class StagedOperationTest {
         var historical = summary.getText();
         assertTrue(text(panel, "mutationArguments").getText().contains(FIRST));
         assertTrue(historical.contains("You chose to read the world later."), historical);
-        assertFalse(historical.contains("Check completed operation"), historical);
+        assertFalse(historical.contains("Verify last operation"), historical);
         assertFalse(historical.contains("Verification is pending"), historical);
         assertNoCheckButton(panel);
         assertLatestApplyRead(view);
@@ -218,7 +218,7 @@ class StagedOperationTest {
           return true;
         });
         offered.doClick(0);
-        assertEquals("Check completed operation", view.statusBar().actionLabel("operation.verify"));
+        assertEquals("Verify last operation", view.statusBar().actionLabel("operation.verify"));
         assertNoCheckButton(panel);
         deliverClick(offered);
         assertEquals(1, confirmations.get());
@@ -309,7 +309,7 @@ class StagedOperationTest {
 
   private static JButton checkButton(MutationPanel panel) {
     var button = button(panel, "mutationVerify");
-    assertEquals("Check completed operation", button.getText());
+    assertEquals("Verify last operation", button.getText());
     assertEquals("operation.verify", button.getClientProperty("studio.actionId"));
     return button;
   }
@@ -362,7 +362,7 @@ class StagedOperationTest {
       SwingUtilities.invokeAndWait(() -> {
         var details = text(recovery, "recoveryRunDetails").getText();
         assertTrue(details.contains("You chose to read the world later."), details);
-        assertFalse(details.contains("Check completed operation"), details);
+        assertFalse(details.contains("Verify last operation"), details);
       });
       ReviewScreenshotTest.shootEveryTheme(
           "recovery-apply-deferred", recovery, onEdt(recovery::getPreferredSize));
@@ -454,7 +454,7 @@ class StagedOperationTest {
       confirmation.set(command);
       return false;
     });
-    assertEquals("Check completed operation", view.statusBar().actionLabel("operation.verify"));
+    assertEquals("Verify last operation", view.statusBar().actionLabel("operation.verify"));
     view.statusBar().runAction("operation.verify");
     assertReviewedLatestRead(confirmation.get());
   }
@@ -944,7 +944,7 @@ class StagedOperationTest {
         reviewed.set(command);
         return false;
       });
-      assertEquals("Check completed operation", view.statusBar().actionLabel("operation.verify"));
+      assertEquals("Verify last operation", view.statusBar().actionLabel("operation.verify"));
       view.statusBar().runAction("operation.verify");
     });
     assertTrue(reviewed.get().contains("They change nothing in the world."));

@@ -203,7 +203,7 @@ final class InitialReadRetryTest {
 
   private void assertRetry(WorkspaceView view, Operation operation) throws Exception {
     assertNull(onEdt(() -> view.unavailableReason(VERIFY)));
-    assertEquals("Check completed operation", onEdt(() -> view.statusBar().actionLabel(VERIFY)));
+    assertEquals("Verify last operation", onEdt(() -> view.statusBar().actionLabel(VERIFY)));
     var state = saved();
     assertNotNull(state, "The reviewed read must remain on disk");
     assertEquals(Phase.READ_FAILED, state.phase());

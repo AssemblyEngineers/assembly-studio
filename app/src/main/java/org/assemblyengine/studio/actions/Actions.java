@@ -496,10 +496,10 @@ public final class Actions {
         "Roll back a receipt…",
         "ae rollback {receipt} --servers {servers} --server {server}");
     addNonWorldCommand(
-        "server.check", "Check a receipt…", "ae check {receipt} --snapshot {snapshot}");
+        "server.check", "Check receipt against world…", "ae check {receipt} --snapshot {snapshot}");
     // Runs only the reads shown with the Apply or Roll back that finished, or the local checks
     // that followed them, so it has no chord of its own and never starts a write.
-    addLocal("operation.verify", "Check completed operation");
+    addLocal("operation.verify", "Verify last operation");
     addLocal("server.recovery", "Inspect saved command results");
     addLocal("server.servers", "Servers…");
     addLocal("servers.add-server", "Add server…");

@@ -29,7 +29,7 @@ final class OperationStatusText {
   static String deferred(Operation operation) {
     return finished(operation)
         + (operation.apply() ? " Verification is pending." : " Snapshot refresh is pending.")
-        + " Check completed operation shows the reads for review.";
+        + " Verify last operation shows the reads for review.";
   }
 
   static String readFailed(Operation operation, boolean snapshotSaved) {
@@ -40,7 +40,7 @@ final class OperationStatusText {
             ? " Snapshot saved. " + pending + " Retry the block list read."
             : " Studio couldn’t refresh the world. "
                 + pending
-                + " Check completed operation reviews both the world snapshot and block list reads again.");
+                + " Verify last operation reviews both the world snapshot and block list reads again.");
   }
 
   static String restored(Operation operation) {
@@ -54,11 +54,11 @@ final class OperationStatusText {
         + (!operation.apply() && operation.reversals().isEmpty()
             ? " The saved rollback receipt details are incomplete."
             : "")
-        + " Check completed operation shows what it runs.";
+        + " Verify last operation shows what it runs.";
   }
 
   static String checkNeedsReview(State saved) {
-    return "Open Check a receipt. Use saved snapshot "
+    return "Open Check receipt against world. Use saved snapshot "
         + saved.snapshot()
         + (saved.unchecked().size() == 1 ? " and receipt " : " and receipts ")
         + String.join(", ", saved.unchecked())
@@ -186,7 +186,7 @@ final class OperationStatusText {
           .append(read)
           .append(". Open the check in Run for the reason.");
       if (phase == Phase.CHECK_FAILED)
-        text.append(" Check completed operation retries the outstanding checks.");
+        text.append(" Verify last operation retries the outstanding checks.");
     }
     return text.toString();
   }

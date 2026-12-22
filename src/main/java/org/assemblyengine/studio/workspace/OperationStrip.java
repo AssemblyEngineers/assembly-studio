@@ -39,7 +39,7 @@ final class OperationStrip extends StudioPanel {
     actions.register(
         SiteAction.of("studio.dismiss-result", "Hide operation result", () -> setVisible(false))
             .availableWhen(() -> isVisible() ? null : "The result is hidden."));
-    retry = command(owner, "operation.verify", "Check completed operation", "go-to");
+    retry = command(owner, "operation.verify", "Verify last operation", "go-to");
     details = command(owner, "studio.results", "Results", "receipt");
     var hide = command(owner, "studio.dismiss-result", "Hide", "close");
     var links =

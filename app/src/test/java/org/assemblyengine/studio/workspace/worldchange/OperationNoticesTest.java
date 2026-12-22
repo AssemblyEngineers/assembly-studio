@@ -46,7 +46,7 @@ class OperationNoticesTest {
         case DIFFERENCES -> assertEquals("Open Run", bar.status.actionLabel("view.runs"));
         case REFRESHING, VERIFYING -> assertFalse(bar.status.hasAction(VERIFY));
         default -> {
-          assertEquals("Check completed operation", bar.status.actionLabel(VERIFY));
+          assertEquals("Verify last operation", bar.status.actionLabel(VERIFY));
           bar.status.runAction(VERIFY);
           assertEquals(List.of(VERIFY), bar.ran);
         }
@@ -59,7 +59,7 @@ class OperationNoticesTest {
     SwingUtilities.invokeAndWait(() -> {
       var bar = new Bar();
       bar.notices.changed(new State(null, Phase.READ_FAILED, null, List.of(), TEXT));
-      assertEquals("Check completed operation", bar.status.actionLabel(VERIFY));
+      assertEquals("Verify last operation", bar.status.actionLabel(VERIFY));
       bar.notices.changed(new State(null, Phase.COMPARISON_FAILED, null, List.of(), TEXT));
       assertEquals("Retry rollback comparison", bar.status.actionLabel(VERIFY));
       assertFalse(bar.status.hasAction(StatusBar.DISMISS));

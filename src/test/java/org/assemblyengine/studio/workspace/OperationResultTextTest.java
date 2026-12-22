@@ -157,7 +157,7 @@ class OperationResultTextTest {
             SNAPSHOT,
             List.of(),
             WorldChangeTestHooks.comparisonFailed(operation, "TIMEOUT"));
-    assertUnverified(deferred, "Check completed operation", false);
+    assertUnverified(deferred, "Verify last operation", false);
     assertUnverified(blockList, "Retry the block list read.", true);
     assertUnverified(retry, "same saved snapshot", true);
   }

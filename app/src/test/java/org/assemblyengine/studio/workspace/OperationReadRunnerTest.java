@@ -185,7 +185,7 @@ final class OperationReadRunnerTest {
     assertEquals(restored, onEdt(() -> WorldChangeTestHooks.state(reopened)));
     var guidance = onEdt(() -> WorldChangeTestHooks.unavailableReason(command));
     assertEquals(restored.text(), guidance);
-    assertTrue(guidance.startsWith("Open Check a receipt."));
+    assertTrue(guidance.startsWith("Open Check receipt against world."));
     assertTrue(guidance.contains(SNAPSHOT));
     for (var receipt : unchecked) assertTrue(guidance.contains(receipt));
     var saved = readCheckpoint(file, site);
@@ -655,7 +655,7 @@ final class OperationReadRunnerTest {
     finishCheck(fixture, receipt, refresh);
     SwingUtilities.invokeAndWait(() -> {
       standIns(view).followUpRead.set(prompt -> fail("A local Check should need no server read."));
-      assertEquals("Check completed operation", view.statusBar().actionLabel(VERIFY));
+      assertEquals("Verify last operation", view.statusBar().actionLabel(VERIFY));
       view.statusBar().runAction(VERIFY);
     });
     awaitState(

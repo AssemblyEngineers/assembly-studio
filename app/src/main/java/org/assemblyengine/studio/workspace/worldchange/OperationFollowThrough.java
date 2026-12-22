@@ -162,7 +162,7 @@ public final class OperationFollowThrough {
     public String retryLabel() {
       return phase == Phase.COMPARISON_FAILED
           ? "Retry rollback comparison"
-          : "Check completed operation";
+          : "Verify last operation";
     }
 
     public State {
@@ -332,7 +332,7 @@ public final class OperationFollowThrough {
     String retry =
         refreshing.waitingForRegistry()
             ? " The snapshot is saved. Restore access and retry the block list read."
-            : " Restore access, then use Check completed operation to review the reads again.";
+            : " Restore access, then use Verify last operation to review the reads again.";
     set(
         operation,
         Phase.READ_FAILED,

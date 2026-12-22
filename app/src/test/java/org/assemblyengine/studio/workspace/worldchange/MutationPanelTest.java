@@ -1582,7 +1582,7 @@ class MutationPanelTest {
       SwingUtilities.invokeAndWait(() -> {
         var details = ((JTextArea) named(panel, "recoveryRunDetails")).getText();
         assertTrue(details.contains("You chose to read the world after the command finished."));
-        assertFalse(details.contains("Check completed operation"));
+        assertFalse(details.contains("Verify last operation"));
         assertTrue(details.contains("The engine reported 0 cells requested for reversal."));
         assertTrue(details.contains("The engine reported 3 cells left in place."));
         assertTrue(

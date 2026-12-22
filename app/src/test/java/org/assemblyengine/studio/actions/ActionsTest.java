@@ -17,6 +17,15 @@ class ActionsTest {
     assertDoesNotThrow(Actions::all);
   }
 
+  /// Three commands were all called some form of "Check", so the palette could not tell a format
+  /// check from a receipt check or the reads after an Apply. Each now says what it checks.
+  @Test
+  void eachCheckCommandSaysWhatItChecks() {
+    assertEquals("Check formatting…", Actions.get("edit.check-format").name());
+    assertEquals("Check receipt against world…", Actions.get("server.check").name());
+    assertEquals("Verify last operation", Actions.get("operation.verify").name());
+  }
+
   @Test
   void previewReplacesTheSchematicPaneAndEngineSettingsReplacesConnection() {
     assertThrows(IllegalArgumentException.class, () -> Actions.get("view.schematic"));
