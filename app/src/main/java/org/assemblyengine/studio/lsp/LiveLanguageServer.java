@@ -1334,7 +1334,7 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   @Override
-  public synchronized void saveDocument(Path file, String savedText) {
+  public void saveDocument(Path file, String savedText) {
     written.remember(site.resolve(path(file)), savedText);
     publishDocumentSave(file, savedText);
   }
@@ -1345,10 +1345,18 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   @Override
-  public synchronized void publishDocumentSave(Path file, String text) {
+  public void publishDocumentSave(Path file, String text) {
     Path p = path(file);
+    // Only an open document has a didSave. The save's write record makes the watcher drop these
+    // bytes, so any other file is reported here or the engine never hears of it. Reported outside
+    // the lock, because a saved lock is a source edit and listeners are told of it.
+    if (!publishOpenSave(p)) filesWritten(List.of(p));
+  }
+
+  private synchronized boolean publishOpenSave(Path p) {
     markStale();
-    if (initialized && documents.buffer(p) != null)
+    if (documents.buffer(p) == null) return false;
+    if (initialized)
       queueDocument(
           p,
           false,
@@ -1356,6 +1364,7 @@ public final class LiveLanguageServer implements LanguageServer {
               ServeTransport.notificationBody(
                   "textDocument/didSave", Map.of("textDocument", Map.of("uri", uri(p)))));
     refreshForDesignCheck();
+    return true;
   }
 
   @Override
