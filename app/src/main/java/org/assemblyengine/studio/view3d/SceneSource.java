@@ -25,6 +25,12 @@ public interface SceneSource {
     return List.of();
   }
 
+  /// Builds cells as blocks with the textures of [#atlas], or null while there are none. The object
+  /// changes when the textures do, and meshes made with the one before no longer match them.
+  default BlockMeshes blocks() {
+    return null;
+  }
+
   enum DesignCells {
     NONE,
     CURRENT,

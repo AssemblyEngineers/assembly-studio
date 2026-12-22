@@ -88,6 +88,11 @@ public final class LayeredScene implements SceneSource, AutoCloseable {
   }
 
   @Override
+  public BlockMeshes blocks() {
+    return base.blocks();
+  }
+
+  @Override
   public DesignCells designCells() {
     return designHidden ? DesignCells.NONE : base.designCells();
   }

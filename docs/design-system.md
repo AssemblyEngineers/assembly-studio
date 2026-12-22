@@ -171,6 +171,12 @@ the middle of the view and lets it fall back to `surface-canvas` at the corners,
 levels between them show no rings. In high contrast the two tokens are equal and the canvas stays
 flat. A site with nothing to draw keeps the flat canvas.
 
+Review's Before and after panes draw the blocks each side sets (`ComparedCells`), with the site's
+textures, and mark the cells that changed over them: a faint tint in the kind of change's color and
+an outline around each group. The marks blend over the blocks and never replace them. Removed and
+cleared cells are hatched as well, so they differ without color. A site with no textures gets plain
+cubes in place of its blocks.
+
 ## Inspector
 
 Each group of settings, such as a shape, the block or an extension's section, is an `InspectorGroup`:

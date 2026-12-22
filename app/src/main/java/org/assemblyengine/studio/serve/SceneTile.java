@@ -8,6 +8,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
@@ -40,6 +41,8 @@ public record SceneTile(
       Pattern.compile("\\.ae/scene/tiles/[0-9a-f]{64}\\.json");
   static final ContractSchema SCHEMA = ContractSchema.named("scene-tile");
   static final int VERTEX_NUMBERS = 20;
+  // A vertex position is in sixty-fourths of a block.
+  private static final int CELL_UNITS = 64;
 
   public SceneTile {
     textures = List.copyOf(textures);
@@ -139,6 +142,41 @@ public record SceneTile(
     public int vertex(int quad, int number) {
       if (number < 0 || number >= VERTEX_NUMBERS) throw new IndexOutOfBoundsException(number);
       return vertices.get(VERTEX_NUMBERS * quad + number);
+    }
+  }
+
+  /// Collects quads Studio works out itself, in the numbers a tile file has, so they are drawn by
+  /// the same code as the engine's.
+  public static final class QuadsBuilder {
+    /// The most quads one tile holds, which is the contract's own bound.
+    public static final int MOST_QUADS = 1 << 20;
+
+    private final IntColumn marks = new IntColumn(MOST_QUADS);
+    private final IntColumn shades = new IntColumn(MOST_QUADS);
+    private final IntColumn textures = new IntColumn(MOST_QUADS);
+    private final IntColumn tints = new IntColumn(MOST_QUADS);
+    private final IntColumn vertices = new IntColumn(MOST_QUADS * VERTEX_NUMBERS);
+
+    /// Adds an unmarked quad of the cell at `x`, `y` and `z`.
+    ///
+    /// @param numbers the quad's twenty vertex numbers, measured from the cell's corner
+    public void add(int x, int y, int z, boolean shade, int texture, int tint, int[] numbers) {
+      Objects.checkIndex(VERTEX_NUMBERS - 1, numbers.length);
+      marks.add(0);
+      shades.add(shade ? 1 : 0);
+      textures.add(texture);
+      tints.add(tint);
+      for (int vertex = 0; vertex < VERTEX_NUMBERS; vertex += 5) {
+        vertices.add(CELL_UNITS * x + numbers[vertex]);
+        vertices.add(CELL_UNITS * y + numbers[vertex + 1]);
+        vertices.add(CELL_UNITS * z + numbers[vertex + 2]);
+        vertices.add(numbers[vertex + 3]);
+        vertices.add(numbers[vertex + 4]);
+      }
+    }
+
+    public Quads build() {
+      return new Quads(marks, shades, textures, tints, null, vertices);
     }
   }
 

@@ -211,6 +211,16 @@ final class HighlightMesh {
     return List.copyOf(meshes);
   }
 
+  /// Writes the six faces of a box, each drawn from both sides, and returns how many quads that is.
+  static int box(ByteBuffer out, Look look, int x0, int y0, int z0, int x1, int y1, int z1) {
+    return quad(out, look, x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1)
+        + quad(out, look, x0, y0, z0, x0, y0, z1, x1, y0, z1, x1, y0, z0)
+        + quad(out, look, x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0)
+        + quad(out, look, x0, y0, z1, x0, y1, z1, x1, y1, z1, x1, y0, z1)
+        + quad(out, look, x0, y0, z0, x0, y1, z0, x0, y1, z1, x0, y0, z1)
+        + quad(out, look, x1, y0, z0, x1, y0, z1, x1, y1, z1, x1, y1, z0);
+  }
+
   private record FillFaces(Look top, Look side) {}
 
   // The part of the box in one tile, with the faces that lie on the box's own sides. A side on a

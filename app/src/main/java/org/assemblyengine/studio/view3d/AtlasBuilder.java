@@ -89,6 +89,7 @@ final class AtlasBuilder {
   private int next = 2;
   private int missing;
   private volatile TextureAtlas published;
+  private BlockMeshes blocks;
   private int publishedSlots;
 
   /// An atlas for the archive at `archive`, or for none, whose textures are all the fallback.
@@ -155,6 +156,13 @@ final class AtlasBuilder {
 
   int side() {
     return grid * cell;
+  }
+
+  /// Builds blocks from the models of this atlas's archive, with this atlas's textures. The same
+  /// object for as long as the atlas lives. An atlas of no archive has no models.
+  synchronized BlockMeshes blocks() {
+    if (blocks == null) blocks = new BlockMeshes(this, archive);
+    return blocks;
   }
 
   /// The textures that were named and are not in the archive or could not be read.

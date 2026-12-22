@@ -506,16 +506,19 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
   }
 
   /// The design cells drawn on the view of the checkpoint, for tests.
-  List<ReviewLayer.Box> beforeCells() {
-    return before.cells.boxes();
+  List<DesignCellsFile.Run> beforeCells() {
+    return before.cells.runs();
   }
 
   /// The design cells drawn on the view of the proposal, for tests.
-  List<ReviewLayer.Box> afterCells() {
-    return after.cells.boxes();
+  List<DesignCellsFile.Run> afterCells() {
+    return after.cells.runs();
   }
 
   void worldChanged() {
+    // Textures can arrive or change after the cells were drawn.
+    before.cells.worldChanged();
+    after.cells.worldChanged();
     before.wake();
     after.wake();
   }
@@ -533,7 +536,7 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
   }
 
   final class Side extends StudioPanel implements SceneSource {
-    final ReviewLayer cells = new ReviewLayer(this::wake), marks = new ReviewLayer(this::wake);
+    final ComparedCells cells = new ComparedCells(world, this::wake);
     private final java.util.List<Runnable> listeners =
         new java.util.concurrent.CopyOnWriteArrayList<>();
     final Prose explanation = Prose.small("", "text-secondary");
@@ -624,11 +627,9 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
           file.isPresent()
               ? Optional.empty()
               : unread.filter(u -> !u.detail().isBlank() && !u.detail().equals(u.reason())));
-      if (file.isPresent()) cells.showCells(file.get().runs());
-      else cells.clear();
       // The marks draw whether or not the cells are known: where a shape was and is does not
       // wait for the engine to check the design.
-      marks.showChanges(boxes);
+      cells.show(file.map(DesignCellsFile::runs).orElse(List.of()), boxes);
       repaint();
     }
 
@@ -647,11 +648,12 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
     }
 
     public List<TileMesh> designMeshes() {
-      return cells.meshes();
+      return cells.blocks();
     }
 
-    public List<TileMesh> findingMeshes() {
-      return marks.meshes();
+    // The design's pass draws without blending, so a mark drawn there would cover the blocks.
+    public List<TileMesh> planMeshes() {
+      return cells.marks();
     }
 
     public void onChange(Runnable listener) {
@@ -754,7 +756,6 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
     void closeSide() {
       closeFrames();
       cells.close();
-      marks.close();
       stopRenderer();
     }
 

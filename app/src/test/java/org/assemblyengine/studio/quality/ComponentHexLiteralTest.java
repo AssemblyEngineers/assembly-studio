@@ -73,6 +73,16 @@ class ComponentHexLiteralTest {
                   "| ((png[at + 1] & 0xffL) << 16)",
                   "| ((png[at + 2] & 0xffL) << 8)",
                   "| (png[at + 3] & 0xffL);")),
+          entry(
+              "view3d/BlockModels.java",
+              Set.of(
+                  "private static final int GRASS = 0x91BD59;",
+                  "private static final int FOLIAGE = 0x77AB2F;",
+                  "Map.entry(\"minecraft:spruce_leaves\", 0x619961),",
+                  "Map.entry(\"minecraft:birch_leaves\", 0x80A755),",
+                  "Map.entry(\"minecraft:lily_pad\", 0x208030),",
+                  "Map.entry(\"minecraft:redstone_wire\", 0x4C0000));",
+                  "private static final int NO_MODEL = 0xFF00FF;")),
           entry("view3d/DesignIndex.java", Set.of("return (tx << 32) ^ (tz & 0xffffffffL);")),
           entry("view3d/DesignLayer.java", Set.of("return (tx << 32) ^ (tz & 0xffffffffL);")),
           entry(

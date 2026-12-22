@@ -647,6 +647,12 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   }
 
   @Override
+  public BlockMeshes blocks() {
+    var current = atlas;
+    return current == null ? null : current.blocks();
+  }
+
+  @Override
   public DesignCells designCells() {
     return shown.cells();
   }

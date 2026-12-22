@@ -71,6 +71,11 @@ public final class SwitchingScene implements SceneSource {
   }
 
   @Override
+  public BlockMeshes blocks() {
+    return current.blocks();
+  }
+
+  @Override
   public DesignCells designCells() {
     return current.designCells();
   }

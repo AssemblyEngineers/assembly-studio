@@ -256,6 +256,12 @@ public final class RecordedScene implements SceneSource, AutoCloseable {
   }
 
   @Override
+  public BlockMeshes blocks() {
+    var current = content.atlas();
+    return current == null ? null : current.blocks();
+  }
+
+  @Override
   public void onChange(Runnable listener) {
     listeners.add(listener);
     // A view that subscribes after the tiles came in would otherwise never hear of them.

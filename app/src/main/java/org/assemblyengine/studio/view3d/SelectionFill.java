@@ -127,6 +127,11 @@ final class SelectionFill implements SceneSource {
   }
 
   @Override
+  public BlockMeshes blocks() {
+    return scene.blocks();
+  }
+
+  @Override
   public DesignCells designCells() {
     return scene.designCells();
   }
