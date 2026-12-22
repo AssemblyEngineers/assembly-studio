@@ -3,7 +3,6 @@ package org.assemblyengine.studio.workspace.worldchange;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.Locale;
-import java.util.OptionalLong;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.cli.MutationOutcome;
 import org.assemblyengine.studio.cli.StagePresentation;
@@ -25,11 +24,9 @@ public final class RollbackReport {
     return cells(count) + " requested for reversal";
   }
 
-  static String reviewRequest(OptionalLong originalCells) {
-    if (originalCells.isPresent() && originalCells.getAsLong() == 0)
-      return requested(0)
-          + ". The original Apply made no cell request. This rollback is for the ownership records.";
-    return "The engine determines the request during rollback. It may leave cells in place if "
+  /// What a rollback may leave as it is, said before it runs. The engine decides cell by cell.
+  static String reviewLeft() {
+    return "The engine leaves a cell in place if "
         + reason(Cause.CHANGED)
         + ", "
         + reason(Cause.SUPPORT)

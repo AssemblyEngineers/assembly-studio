@@ -79,12 +79,9 @@ class MutationAuthorizationTest {
     site = Files.createDirectory(root.resolve("site"));
     copyFixture(
         Path.of("src/test/resources/contracts/plan-directory/one-box/.ae"), site.resolve(".ae"));
-    config =
-        Files.writeString(
-            root.resolve("servers.json"),
-            """
-            {"sandbox":{"key":"fixture-only","port":1,"sandbox":true,"sites":["/site"]}}
-            """);
+    config = root.resolve("servers.json");
+    // Only a server that is not a sandbox asks for the acknowledgement, which most of these need.
+    writeServer(false);
     var executable = Files.writeString(root.resolve("ae"), "#!/bin/sh\nexit 1\n");
     assertTrue(executable.toFile().setExecutable(true));
     engines = WorkspaceEngine.fixed(new Engine(executable));
@@ -100,6 +97,15 @@ class MutationAuthorizationTest {
       memory = SiteMemory.open(saved, 1000, (failure, retry) -> {});
       memory.update(state -> state.withRegion(REGION));
     });
+  }
+
+  private void writeServer(boolean sandbox) throws Exception {
+    Files.writeString(
+        config,
+        """
+        {"sandbox":{"key":"fixture-only","port":1,"sandbox":%s,"sites":["/site"]}}
+        """
+            .formatted(sandbox));
   }
 
   @AfterEach
@@ -204,8 +210,11 @@ class MutationAuthorizationTest {
       names = {"APPLY", "ROLLBACK"})
   void aSavedRegionChangeJustBeforeAWriteRequiresAnotherReview(MutationReview.Mode mode)
       throws Exception {
-    if (mode == MutationReview.Mode.ROLLBACK)
+    if (mode == MutationReview.Mode.ROLLBACK) {
       copyFixture(Path.of("src/test/resources/ownership-index/merged-claim"), site);
+      // A roll back is reviewed only for a sandbox.
+      writeServer(true);
+    }
     SwingUtilities.invokeAndWait(() -> {
       open(mode, MutationReview::capture);
       button("mutationReview").doClick();
@@ -213,7 +222,8 @@ class MutationAuthorizationTest {
     awaitReview();
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(mode == MutationReview.Mode.APPLY, button("mutationDryRun").isEnabled());
-      acknowledgement().doClick();
+      if (mode == MutationReview.Mode.APPLY) acknowledgement().doClick();
+      else assertFalse(acknowledgement().isVisible());
       assertTrue(button("mutationSubmit").isEnabled());
       memory.update(state -> state.withRegion(OTHER_REGION));
       dispatch(button("mutationSubmit"));
@@ -623,7 +633,7 @@ class MutationAuthorizationTest {
       var write = button("mutationSubmit");
       var followUp = named(panel, "mutationFollowUp", JCheckBox.class);
       assertTrue(followUp.isVisible() && followUp.isSelected());
-      assertEquals("Apply and verify", write.getText());
+      assertEquals("Apply and check", write.getText());
       acknowledgement().doClick();
       assertTrue(write.isEnabled());
       followUp.setSelected(false);
@@ -635,6 +645,23 @@ class MutationAuthorizationTest {
       assertNoSubmission();
       acknowledgement().doClick();
       assertTrue(write.isEnabled());
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void onlyALiveServerAsksForAcknowledgementBeforeTheWrite(boolean sandbox) throws Exception {
+    writeServer(sandbox);
+    prepare();
+    SwingUtilities.invokeAndWait(() -> {
+      var write = button("mutationSubmit");
+      assertEquals(!sandbox, acknowledgement().isVisible());
+      assertEquals(sandbox, write.isEnabled());
+      if (!sandbox) {
+        acknowledgement().doClick();
+        assertTrue(write.isEnabled());
+      }
+      assertNoSubmission();
     });
   }
 
@@ -705,7 +732,11 @@ class MutationAuthorizationTest {
   }
 
   private void awaitReview() throws Exception {
-    SwingTestSignals.awaitEnabled(SwingTestSignals.onEdt(this::acknowledgement));
+    SwingTestSignals.awaitState(
+        () ->
+            acknowledgement().isVisible() && acknowledgement().isEnabled()
+                || button("mutationSubmit").isEnabled(),
+        "the review to be ready");
   }
 
   private JButton button(String name) {

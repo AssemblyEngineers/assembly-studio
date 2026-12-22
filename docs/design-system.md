@@ -246,6 +246,27 @@ another, with the table's column names as the card's header and the caveat as qu
 both. Apply and Render stay in the pane's header. When the next step is
 Roll back it is as quiet as Show in preview and only opens its review.
 
+Once an Apply or Roll back of the plan on show ends, a banner above the counts says how it went, in
+the words of the command's own window: Applied and checked, Applied, but 3 cells differ, or Studio
+can’t tell if this finished. It carries one next step at most (`WorldChangeResult`), and another
+plan does not show it.
+
+## Apply and Roll back
+
+The review opens with what will happen: the plan or applied change and the server in the heading,
+then how many cells change, in which dimension, and the site folder that gets the record. The rows
+under it are what to weigh first: whether the server is marked as a sandbox, how old the world
+snapshot is, which stage comes next, and whether this can be rolled back. Full IDs, paths, the port
+and each exact command are behind one Details toggle, with the commands already open inside it, so
+none is more than a click away. A row with nothing to say, such as no earlier Apply, is left out.
+
+On a sandbox the button under the review is the confirmation. Any other server also asks for a
+checkbox that says Studio can’t roll the change back. The review starts on Cancel, and Return never
+sends the command.
+
+The result replaces the review in the same window. The banner uses the same words as the Plan pane,
+one next step follows, and Details keeps the command, its output and the applied change.
+
 ## Welcome
 
 Welcome follows the theme like the workspace. Its window is `surface-base`, and one column sits

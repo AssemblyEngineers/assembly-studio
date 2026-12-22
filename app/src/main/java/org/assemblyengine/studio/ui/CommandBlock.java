@@ -7,6 +7,7 @@ import java.awt.Graphics;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.FocusEvent;
+import java.util.Locale;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.BorderFactory;
@@ -62,6 +63,7 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
   private final JLabel placeholder = Ui.small("", "text-secondary");
   private boolean unfolded;
   private boolean reviewed;
+  private boolean pinned;
   private String foldLabel = "command";
   private String foldName;
   private int position = 1;
@@ -165,8 +167,9 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
   private void applyFold() {
     boolean command = !exact.isBlank();
     boolean full = scroll.maxLines == Integer.MAX_VALUE;
-    fold.setVisible(command);
-    placeholder.setVisible(!command && !placeholder.getText().isEmpty());
+    fold.setVisible(command && !pinned);
+    if (pinned && command) placeholder.setText(title());
+    placeholder.setVisible((pinned || !command) && !placeholder.getText().isEmpty());
     scroll.setVisible(unfolded && command);
     expand.setVisible(unfolded && command && reviewed);
     boolean detailed = disclosure != null && unfolded && command && (!reviewed || full);
@@ -174,11 +177,32 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
       detailGap.setVisible(detailed);
       disclosure.setVisible(detailed);
     }
+    nameFold();
+  }
+
+  private void nameFold() {
     String verb = unfolded ? "Hide" : "Show";
     fold.setText(verb + " " + foldText());
     fold.getAccessibleContext()
         .setAccessibleName(verb + " " + (foldName == null ? foldLabel : foldName));
     fold.setToolTipText(heading.getText());
+  }
+
+  /// Keeps the command open under its name, for a block already behind a disclosure of its own: the
+  /// exact command stays one click away, not two.
+  ///
+  /// @return the block, for chaining
+  public CommandBlock pinned() {
+    pinned = true;
+    unfolded = true;
+    applyFold();
+    return this;
+  }
+
+  private String title() {
+    var name = foldName == null ? foldLabel : foldName;
+    if (name.startsWith("the ")) name = name.substring("the ".length());
+    return name.substring(0, 1).toUpperCase(Locale.ROOT) + name.substring(1);
   }
 
   /// What the toggle says it shows, after Show or Hide.

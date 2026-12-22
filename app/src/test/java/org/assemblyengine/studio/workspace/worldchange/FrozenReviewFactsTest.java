@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.worldchange;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Container;
@@ -32,23 +33,24 @@ class FrozenReviewFactsTest {
     var review = review(root, site, MutationReview.Mode.ROLLBACK_STAGED, "r-000000000001");
 
     SwingUtilities.invokeAndWait(() -> {
-      var rows = rowsFor(review);
+      var facts = factsFor(review);
+      assertEquals("Roll back 2 stages on sandbox?", FrozenReviewFacts.heading(review));
+      assertTrue(effect(facts).contains("replaced in minecraft:overworld: up to 3 cells."));
       assertEquals(
           List.of(
-              "Original Apply scope", "3 cells across 2 stages",
-              "Stage 2", "r-2 · 1 cell",
-              "Stage 1", "r-1 · 2 cells"),
-          rows.subList(0, 6));
-      assertEquals("Reversal request", rows.get(6));
-      assertTrue(rows.get(7).startsWith("The engine determines the request during rollback."));
-      assertEquals("World read", rows.get(8));
-      assertTrue(
-          rows.get(9)
-              .contains(
-                  "The optional world read lets Results compare cells requested for reversal"));
-      assertTrue(rows.get(9).contains("original block states recorded by the rollback"));
-      assertTrue(rows.get(9).contains("Cells left alone have a separate count."));
-      assertTrue(rows.get(11).contains("starts with the last stage"));
+              "Server",
+              "sandbox, marked as a sandbox",
+              "Stages",
+              "2, last stage first.",
+              "Left alone"),
+          rowText(facts).subList(0, 5));
+      var exact = rowText(facts.details());
+      assertEquals(
+          List.of("Stage 2", "r-2 · 1 cell", "Stage 1", "r-1 · 2 cells"),
+          exact.subList(exact.indexOf("Stage 2"), exact.indexOf("Stage 2") + 4));
+      var read = exact.get(exact.indexOf("World read") + 1);
+      assertTrue(read.contains("original block states recorded by the rollback"));
+      assertTrue(read.contains("Cells left alone have a separate count."));
     });
   }
 
@@ -63,18 +65,16 @@ class FrozenReviewFactsTest {
     copyTree(FIXTURE.resolve("index/merged-index-only/index"), site.resolve("index"));
     var review = review(root, site, MutationReview.Mode.ROLLBACK, "r-000000000003");
     SwingUtilities.invokeAndWait(() -> {
-      var rows = rowsFor(review);
-      assertEquals("Roll back the Apply on sandbox.", FrozenReviewFacts.heading(review));
+      var facts = factsFor(review);
+      assertEquals("Roll back applied change r-3 on sandbox?", FrozenReviewFacts.heading(review));
       assertEquals(
-          "Studio will ask sandbox to put back the blocks replaced by applied change r-000000000003.",
-          FrozenReviewFacts.effect(review));
-      // The lead names the receipt as the row under it does, by the id the command takes.
-      assertEquals("r-000000000003", rows.get(rows.indexOf("Applied change") + 1));
-      assertEquals(List.of("Original Apply scope", "0 cells"), rows.subList(0, 2));
-      var request = rows.get(rows.indexOf("Reversal request") + 1);
-      assertTrue(request.startsWith("0 cells requested for reversal."));
-      assertTrue(request.contains("The original Apply made no cell request."));
-      assertTrue(request.contains("ownership records"));
+          "The original Apply made no cell request. This rollback is for the ownership records."
+              + " The engine saves a record in the site site folder.",
+          effect(facts));
+      // The heading names the change as the rest of Studio does, and Details by the ID the command
+      // takes.
+      var exact = rowText(facts.details());
+      assertEquals("r-000000000003", exact.get(exact.indexOf("Applied change") + 1));
     });
   }
 
@@ -87,10 +87,11 @@ class FrozenReviewFactsTest {
     var review = review(root, site, MutationReview.Mode.ROLLBACK, "r-000000000002");
     assertTrue(review.receiptMetadata().orElseThrow().clearedCells().orElseThrow() > 0);
     SwingUtilities.invokeAndWait(() -> {
-      var rows = rowsFor(review);
-      assertEquals(List.of("Original Apply scope", "1 cell"), rows.subList(0, 2));
+      var facts = factsFor(review);
+      assertTrue(effect(facts).contains("up to 1 cell."));
+      var rows = rowText(facts);
       assertTrue(rows.stream().noneMatch(text -> text.equals("Writes") || text.equals("Clears")));
-      assertTrue(rows.get(rows.indexOf("Reversal request") + 1).contains("during rollback"));
+      assertTrue(rows.get(rows.indexOf("Left alone") + 1).startsWith("The engine leaves a cell"));
     });
   }
 
@@ -105,13 +106,36 @@ class FrozenReviewFactsTest {
     return MutationReview.capture(mode, executable, site, config, "sandbox", receipt);
   }
 
-  private static List<String> rowsFor(MutationReview review) {
+  /// Paths and IDs a builder does not weigh stay out of what the review opens with.
+  @Test
+  void theFactsOnShowLeaveOutPathsPortsAndFullIds(@TempDir Path temporary) throws Exception {
+    Path root = temporary.toRealPath();
+    Path site = root.resolve("site");
+    copyTree(FIXTURE.resolve("receipt/applied-staged/receipts"), site.resolve("receipts"));
+    copyTree(FIXTURE.resolve("index/merged-staged/index"), site.resolve("index"));
+    var review = review(root, site, MutationReview.Mode.ROLLBACK, "r-000000000002");
+    SwingUtilities.invokeAndWait(() -> {
+      var facts = factsFor(review);
+      var shown = String.join(" ", rowText(facts)) + effect(facts);
+      for (var exact : List.of(root.toString(), "r-000000000002", "Loopback port")) {
+        assertFalse(shown.contains(exact), exact);
+        assertTrue(String.join(" ", rowText(facts.details())).contains(exact), exact);
+      }
+    });
+  }
+
+  private static FrozenReviewFacts factsFor(MutationReview review) {
     StudioTheme.install(Theme.LIGHT);
     var facts = new FrozenReviewFacts();
-    facts.showReview(review, "", "", "", "File modified recorded", "", "", new JButton(), null);
-    var effect = Prose.class.cast(find(facts, "mutationEffect"));
-    assertEquals(FrozenReviewFacts.effect(review), effect.getText(), "the effect leads the review");
-    return rowText((Container) facts.getComponent(0));
+    facts.showReview(
+        review,
+        new FrozenReviewFacts.Said(null, "", "", "", "File modified recorded", "", "", null),
+        new JButton());
+    return facts;
+  }
+
+  private static String effect(FrozenReviewFacts facts) {
+    return ((Prose) find(facts, "mutationEffect")).getText();
   }
 
   private static java.awt.Component find(Container root, String name) {
@@ -123,11 +147,13 @@ class FrozenReviewFactsTest {
     return null;
   }
 
-  private static List<String> rowText(Container rows) {
+  private static List<String> rowText(Container root) {
     var text = new ArrayList<String>();
-    for (var component : rows.getComponents()) {
+    for (var component : root.getComponents()) {
       if (component instanceof JLabel label) text.add(label.getText());
-      else if (component instanceof Prose value) text.add(value.getText());
+      else if (component instanceof Prose value && value.getName() == null)
+        text.add(value.getText());
+      else if (component instanceof Container nested) text.addAll(rowText(nested));
     }
     return text;
   }

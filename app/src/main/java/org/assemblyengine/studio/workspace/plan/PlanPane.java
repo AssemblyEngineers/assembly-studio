@@ -36,6 +36,7 @@ import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Banner;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Chip;
 import org.assemblyengine.studio.ui.Disclosure;
@@ -57,6 +58,7 @@ import org.assemblyengine.studio.workspace.command.PlanEvidence;
 import org.assemblyengine.studio.workspace.command.PlanHistory;
 import org.assemblyengine.studio.workspace.inspector.MaterialPanel;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.assemblyengine.studio.workspace.worldchange.WorldChangeResult;
 
 /// The plan on show and what Apply would change, with what was applied before behind History.
 public final class PlanPane extends StudioPanel implements PlanStanding.Evidence {
@@ -104,6 +106,8 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   private final JPanel viewCards = new StudioPanel(views);
   private boolean historyShowing;
   private final PlanLead lead = new PlanLead();
+  private final ResultRow resultRow = new ResultRow();
+  private WorldChangeResult result;
   private final Prose snapshotLine = Prose.small("", "text-secondary");
   // Said beside the counts, which stay those of the plan: they do not show the undo.
   private final Prose rolledBackLine = Prose.of("", "text-primary");
@@ -349,6 +353,20 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     showPlanCreation();
   }
 
+  /// Says above the counts how the last Apply or Roll back ended, while the pane shows the plan it
+  /// was about.
+  ///
+  /// @param last the result, or null when there is none to tell
+  public void result(WorldChangeResult last) {
+    result = last;
+    showResult();
+  }
+
+  private void showResult() {
+    boolean shown = result != null && !receiptShowing && result.plan().equals(selectedPlan);
+    resultRow.show(shown ? result : null, actions);
+  }
+
   /// Titles the header for what is on show and whether it is the plan the current design would
   /// apply. An earlier plan says whether its own design has moved on, in place of the current
   /// design's sentence, since that one is about another plan.
@@ -369,6 +387,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     exactText(title, name, full == null ? name : full);
     showChip(receiptShowing || selectedPlan == null ? null : stateLabel);
     planTabs.setEnabledAt(MATERIAL_TAB, !receiptShowing);
+    showResult();
   }
 
   /// Shows the applied-state chip for `label`, or none when null. A receipt or no plan has none.
@@ -399,6 +418,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   private void installSummary() {
     var summaryBody =
         new SummaryBody(
+            resultRow,
             countsCard,
             elementsCard,
             snapshotLine,
@@ -1035,6 +1055,51 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   }
 
   /// The entire summary scrolls as one piece; the render has no fixed-height slot to letterbox it.
+  /// The result of the last world command, with its one next step.
+  private static final class ResultRow extends StudioPanel {
+    private WorldChangeResult shown;
+    private int widthHint;
+
+    ResultRow() {
+      super(new BorderLayout());
+      setOpaque(false);
+      setName("selectedPlanResult");
+      setVisible(false);
+    }
+
+    void show(WorldChangeResult result, ActionContext actions) {
+      if (Objects.equals(result, shown)) return;
+      shown = result;
+      removeAll();
+      setVisible(result != null);
+      if (result != null)
+        add(new Banner(result.kind(), result.headline(), "", result.detail(), null, step(actions)));
+      revalidate();
+      repaint();
+    }
+
+    private JComponent[] step(ActionContext actions) {
+      if (shown.action() == null || actions == null) return new JComponent[0];
+      var id = shown.action();
+      var button = Buttons.secondary(shown.actionLabel(), Buttons.Height.COMPACT);
+      button.setName("selectedPlanResultStep");
+      button.putClientProperty("studio.actionId", id);
+      button.addActionListener(event -> MenuBars.dispatch(actions, id));
+      return new JComponent[] {button};
+    }
+
+    void setWidthHint(int width) {
+      widthHint = width;
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      return widthHint > 0 && getComponentCount() > 0
+          ? ((Banner) getComponent(0)).preferredSizeForWidth(widthHint)
+          : super.getPreferredSize();
+    }
+  }
+
   private final class SummaryBody extends StudioPanel implements Scrollable {
     private final int gap = StudioTheme.px("space-6");
     private int viewportWidth;
@@ -1057,6 +1122,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
       inspectionRecord.setWidthHint(inCard);
       details.setWidthHint(inCard);
       design.setWidthHint(inCard);
+      resultRow.setWidthHint(width);
       disclosure.content().invalidate();
       disclosure.invalidate();
       revalidate();

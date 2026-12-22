@@ -78,6 +78,12 @@ record MutationAdmission(Refusal review, Refusal dryRun, Refusal write) {
         null, dryRunRefusal(command, activity), writeRefusal(command, activity, acknowledged));
   }
 
+  /// A sandbox is there to be changed, so pressing the button under the review confirms it. Any
+  /// other server asks for one more deliberate step.
+  static boolean needsAcknowledgement(MutationReview command) {
+    return !command.server().sandbox();
+  }
+
   private static MutationAdmission blocked(Refusal refusal) {
     return new MutationAdmission(refusal, refusal, refusal);
   }
@@ -95,7 +101,7 @@ record MutationAdmission(Refusal review, Refusal dryRun, Refusal write) {
         && command.rollbackScope().map(scope -> !scope.complete()).orElse(true))
       return Refusal.INCOMPLETE_SCOPE;
     if (activity == Activity.COMMAND) return Refusal.EARLIER_COMMAND;
-    return acknowledged ? null : Refusal.ACKNOWLEDGEMENT;
+    return acknowledged || !needsAcknowledgement(command) ? null : Refusal.ACKNOWLEDGEMENT;
   }
 
   boolean expired() {

@@ -25,7 +25,6 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
-import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JTextField;
@@ -205,12 +204,12 @@ class MutationOutcomeCharacterizationTest {
             plan ->
                 new ProcessRunner.Completed(finished(plan), "", ProcessLifecycleFixtures.exited()),
             CONSISTENT);
-    assertTrue(shown.banner().contains("The engine reported completion"), shown.banner());
+    assertTrue(shown.banner().contains("Applied, not checked yet"), shown.banner());
     assertTrue(
         shown.summary().contains("This report does not prove the world’s current state."),
         shown.summary());
     assertTrue(shown.summary().contains("Record: "), shown.summary());
-    assertFalse(shown.summary().contains("Inspect the saved command results"), shown.summary());
+    assertFalse(shown.summary().contains("Inspect the records"), shown.summary());
   }
 
   @Test
@@ -222,9 +221,9 @@ class MutationOutcomeCharacterizationTest {
             plan ->
                 new ProcessRunner.Completed(finished(plan), "", ProcessLifecycleFixtures.exited()),
             UNMATCHED);
-    assertTrue(shown.banner().contains("The engine reported completion"), shown.banner());
-    assertTrue(shown.summary().contains("Inspect the saved command results"), shown.summary());
-    assertTrue(shown.summary().contains("couldn’t confirm the complete report"));
+    assertTrue(shown.banner().contains("Studio can’t tell if this finished"), shown.banner());
+    assertTrue(shown.summary().contains("Inspect the records"), shown.summary());
+    assertTrue(shown.summary().contains("couldn’t confirm it against the saved records"));
   }
 
   @Test
@@ -334,7 +333,7 @@ class MutationOutcomeCharacterizationTest {
                         true,
                         Optional.of(new CompletableFuture<Void>()))),
             CONSISTENT);
-    assertTrue(shown.banner().contains("Studio lost track of this command"), shown.banner());
+    assertTrue(shown.banner().contains("Studio can’t tell if this finished"), shown.banner());
     assertTrue(shown.summary().contains("may still be running on sandbox"), shown.summary());
   }
 
@@ -458,7 +457,6 @@ class MutationOutcomeCharacterizationTest {
     var edit = (JButton) ExtensionUiFixture.named(panel.get(), "mutationEdit");
     SwingTestSignals.awaitEnabled(edit);
     SwingUtilities.invokeAndWait(() -> {
-      ((JCheckBox) ExtensionUiFixture.named(panel.get(), "mutationAcknowledgement")).doClick();
       ((JButton) ExtensionUiFixture.named(panel.get(), "mutationSubmit")).doClick();
       panel.get().close();
     });

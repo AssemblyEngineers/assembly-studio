@@ -6,12 +6,13 @@ import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.util.ArrayList;
+import java.util.OptionalLong;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JPanel;
 import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.cli.DryRunScope;
 import org.assemblyengine.studio.cli.MutationReview;
-import org.assemblyengine.studio.cli.RollbackScope;
 import org.assemblyengine.studio.cli.StagePresentation;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.DialogScaffold;
@@ -19,91 +20,110 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.PlanEvidence;
 
-/** Consequences come before paths and arguments. Nothing here grants permission to run. */
+/// What a reviewed command will do, where, and what to weigh before running it. Paths, full IDs and
+/// what each stage holds are in [#details()], which the form keeps behind its Details toggle with
+/// the exact commands. Nothing here grants permission to run.
 final class FrozenReviewFacts extends StudioPanel {
-  private final Prose designNotice = prose("mutationPlanOutOfDate", "", "warning-text");
-
-  FrozenReviewFacts() {
-    super(new BorderLayout(0, StudioTheme.px("space-8")));
-    setOpaque(false);
-    setVisible(false);
-  }
-
-  void showReview(
-      MutationReview review,
+  /// What a review says besides what the frozen command itself holds.
+  ///
+  /// @param counts what the plan of an Apply changes, or null when its cells can't be read
+  /// @param snapshotAge the date and age of the plan's world snapshot, or empty when unknown
+  /// @param confirmation what an earlier run confirmed of the plan, or empty
+  /// @param outOfDate why the plan is out of date, or empty
+  /// @param recordDate the date of the plan's or applied change's file, or empty
+  /// @param previousApply the applied change that still holds this plan on the server, or empty
+  /// @param rolledBackApply how an earlier Apply of this plan was undone, or empty
+  /// @param serverNotice what changed about the server since it was chosen, or null
+  record Said(
+      PlanEvidence.CellCounts counts,
       String snapshotAge,
       String confirmation,
       String outOfDate,
       String recordDate,
       String previousApply,
       String rolledBackApply,
-      JButton fetch,
-      String serverNotice) {
+      String serverNotice) {}
+
+  private final Prose designNotice = prose("mutationPlanOutOfDate", "", "warning-text");
+  private final JPanel details = new StudioPanel(new BorderLayout());
+
+  FrozenReviewFacts() {
+    super(new BorderLayout(0, StudioTheme.px("space-8")));
+    setOpaque(false);
+    setVisible(false);
+    details.setOpaque(false);
+    details.setName("mutationExactFacts");
+  }
+
+  /// The exact plan, stages, server entry and files of the command.
+  JComponent details() {
+    return details;
+  }
+
+  /// @param fetch reads the world before an Apply, beside the age of the snapshot it would replace
+  void showReview(MutationReview review, Said said, JButton fetch) {
     removeAll();
+    details.removeAll();
     var facts = new Rows();
+    var exact = new Rows();
+    facts.row(
+        "Server",
+        review.server().name()
+            + (review.server().sandbox() ? ", marked as a sandbox" : ", not marked as a sandbox"));
     if (review.mode() == MutationReview.Mode.APPLY) {
-      addApplyFacts(
-          facts,
-          review,
-          snapshotAge,
-          confirmation,
-          outOfDate,
-          previousApply,
-          rolledBackApply,
-          fetch);
+      addApplyFacts(facts, review, said, fetch);
+      addPlanDetails(exact, review);
     } else {
       addRollbackFacts(facts, review);
+      addRollbackDetails(exact, review);
     }
-    addConnectionFacts(facts, review, recordDate);
+    addConnectionDetails(exact, review, said.recordDate());
     add(facts);
-    var effect = Prose.of(effect(review), "text-primary");
+    details.add(exact);
+    var effect = Prose.of(effect(review, said.counts()), "text-primary");
     effect.setName("mutationEffect");
     // Above the facts, the whole width: what the command does leads, then the one thing here the
     // person did not choose.
     var lead = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-8")));
     lead.setOpaque(false);
     lead.add(effect, BorderLayout.NORTH);
-    if (serverNotice != null)
-      lead.add(prose("mutationServerNotice", serverNotice, "warning-text"), BorderLayout.CENTER);
+    if (said.serverNotice() != null)
+      lead.add(
+          prose("mutationServerNotice", said.serverNotice(), "warning-text"), BorderLayout.CENTER);
     add(lead, BorderLayout.NORTH);
     setVisible(true);
   }
 
-  private void addApplyFacts(
-      Rows facts,
-      MutationReview review,
-      String snapshotAge,
-      String confirmation,
-      String outOfDate,
-      String previousApply,
-      String rolledBackApply,
-      JButton fetch) {
-    var plan = review.planMetadata().orElseThrow();
-    facts.exact("Recorded dimension", plan.dimension());
-    addSnapshotFacts(facts, snapshotAge, confirmation, outOfDate, fetch);
-    if (plan.staged()) addStageProgress(facts, review, plan);
-    if (!previousApply.isEmpty()) facts.exact("Earlier apply", previousApply);
-    else if (!rolledBackApply.isEmpty()) facts.row("Earlier apply", rolledBackApply);
-    else facts.row("Earlier apply", "None recorded.");
-    // The effect line already says a live server cannot be rolled back.
-    if (review.server().sandbox())
-      facts.row("Afterwards", "Roll back is available on this sandbox.");
-    facts.exact("Plan", review.artifact());
+  private void addApplyFacts(Rows facts, MutationReview review, Said said, JButton fetch) {
+    addSnapshotFacts(facts, said, fetch);
+    addNextStage(facts, review);
+    if (!said.previousApply().isEmpty())
+      facts.row(
+          "Earlier apply",
+          "Applied change " + CommandDefaults.shortId(said.previousApply()) + " holds this plan.");
+    else if (!said.rolledBackApply().isEmpty()) facts.row("Earlier apply", said.rolledBackApply());
+    facts.row(
+        "Roll back",
+        review.server().sandbox()
+            ? "Available afterwards."
+            : "Studio can’t undo this. Take a server backup first if you need a way back.");
   }
 
-  private void addSnapshotFacts(
-      Rows facts, String snapshotAge, String confirmation, String outOfDate, JButton fetch) {
+  private void addSnapshotFacts(Rows facts, Said said, JButton fetch) {
     facts.row(
         "World snapshot",
-        snapshotAge.isEmpty()
+        said.snapshotAge().isEmpty()
             ? "File date unavailable. The server may have changed since the snapshot was fetched."
-            : "File modified " + snapshotAge + ". The server may have changed since the fetch.");
+            : "File modified "
+                + said.snapshotAge()
+                + ". The server may have changed since the fetch.");
     // The date belongs to the manifest's snapshot. Confirmation and staleness can refer to a
     // different snapshot, so they have their own rows.
-    if (!confirmation.isEmpty())
-      facts.control(prose("mutationPlanConfirmation", confirmation, "text-primary"));
-    planFreshness(outOfDate);
+    if (!said.confirmation().isEmpty())
+      facts.control(prose("mutationPlanConfirmation", said.confirmation(), "text-primary"));
+    planFreshness(said.outOfDate());
     facts.control(designNotice);
     facts.control(fetch);
   }
@@ -118,84 +138,61 @@ final class FrozenReviewFacts extends StudioPanel {
     return true;
   }
 
-  private static void addStageProgress(
-      Rows facts, MutationReview review, MutationArtifactInspection.Plan plan) {
-    facts.exact("Stages", Integer.toString(plan.stageUnits().size()));
-    var scope =
-        DryRunScope.of(plan, review.artifact(), review.server().name(), review.receiptStore());
-    if (scope instanceof DryRunScope.Staged staged) {
+  /// The counts above are the whole plan's, so an Apply that goes on from a later stage says so.
+  private static void addNextStage(Rows facts, MutationReview review) {
+    var plan = review.planMetadata().orElseThrow();
+    if (!plan.staged()) return;
+    if (scope(review) instanceof DryRunScope.Staged staged)
       facts.row(
-          "Apply starts at",
-          "Stage " + StagePresentation.number(staged.pending()) + " of " + staged.stages());
-      for (int i = 0; i < staged.stages(); i++) {
-        long units = plan.stageUnits().get(i);
-        facts.row(
-            "Stage " + StagePresentation.number(i),
-            units
-                + (units == 1 ? " plan unit. " : " plan units. ")
-                + (i < staged.pending() ? "Applied." : "Pending."));
-      }
-    } else if (scope instanceof DryRunScope.Unknown) {
-      facts.control(
-          Prose.small(
-              "Studio couldn’t identify the first pending stage from the saved records.",
-              "text-secondary"));
+          "Stages",
+          staged.pending() == 0
+              ? staged.stages() + ", one after the other."
+              : "Starts at stage "
+                  + StagePresentation.number(staged.pending())
+                  + " of "
+                  + staged.stages()
+                  + ". The counts above are for every stage.");
+    else
+      facts.row(
+          "Stages",
+          plan.stageUnits().size()
+              + ". Studio couldn’t identify the first pending stage from the saved records.");
+  }
+
+  private static DryRunScope scope(MutationReview review) {
+    return DryRunScope.of(
+        review.planMetadata().orElseThrow(),
+        review.artifact(),
+        review.server().name(),
+        review.receiptStore());
+  }
+
+  private static void addPlanDetails(Rows exact, MutationReview review) {
+    var plan = review.planMetadata().orElseThrow();
+    exact.exact("Plan", review.artifact());
+    exact.exact("Recorded dimension", plan.dimension());
+    if (!plan.staged() || !(scope(review) instanceof DryRunScope.Staged staged)) return;
+    for (int i = 0; i < staged.stages(); i++) {
+      long units = plan.stageUnits().get(i);
+      exact.row(
+          "Stage " + StagePresentation.number(i),
+          units
+              + (units == 1 ? " plan unit. " : " plan units. ")
+              + (i < staged.pending() ? "Applied." : "Pending."));
     }
   }
 
   private static void addRollbackFacts(Rows facts, MutationReview review) {
     var receipt = review.receiptMetadata().orElseThrow();
-    var scope = review.rollbackScope().orElseThrow();
-    boolean staged = review.mode() == MutationReview.Mode.ROLLBACK_STAGED;
-    if (staged) addStagedRollbackFacts(facts, scope);
-    else addSingleRollbackFacts(facts, review, receipt);
-    facts.row("Reversal request", RollbackReport.reviewRequest(scope.total()));
-    facts.row(
-        "World read",
-        "The optional world read lets Results compare cells requested for reversal with the"
-            + " original block states recorded by the rollback. Cells left alone have a separate count.");
-    facts.row(
-        "Afterwards",
-        staged
-            ? "The engine starts with the last stage and records each finished stage."
-            : "The rollback is added to History.");
-    facts.exact("Applied change", review.artifact());
-    facts.exact("Original server", receipt.originalServer());
     String server = review.server().name();
     if (!server.equals(receipt.originalServer()))
-      facts.row("Rollback destination", "This command sends the rollback to " + server + ".");
-  }
-
-  private static void addStagedRollbackFacts(Rows facts, RollbackScope scope) {
-    // The selected receipt can account for only one stage. Show the whole scope up front.
-    var total = scope.total();
-    facts.row(
-        "Original Apply scope",
-        total.isPresent()
-            ? RollbackReport.cells(total.getAsLong()) + " across " + stages(scope.stages().size())
-            : "Total unknown. "
-                + (scope.complete()
-                    ? "At least one stage has no recorded cell count."
-                    : "The site’s records do not account for every completed stage, so"
-                        + " Studio cannot name everything this would roll back."));
-    for (var stage : scope.stages())
-      facts.exact(
-          stage.label(),
-          CommandDefaults.shortId(stage.receipt())
-              + " · "
-              + (stage.cells().isPresent()
-                  ? RollbackReport.cells(stage.cells().getAsLong())
-                  : "cells not recorded"));
-  }
-
-  private static void addSingleRollbackFacts(
-      Rows facts, MutationReview review, MutationArtifactInspection.Receipt receipt) {
-    facts.row(
-        "Original Apply scope",
-        receipt.cells().isPresent()
-            ? RollbackReport.cells(receipt.cells().getAsLong())
-            : "Cell count unknown.");
-    if (receipt.stage().isPresent()) {
+      facts.row(
+          "Applied on",
+          receipt.originalServer() + ". This command sends the rollback to " + server + ".");
+    if (review.mode() == MutationReview.Mode.ROLLBACK_STAGED) {
+      var scope = review.rollbackScope().orElseThrow();
+      facts.row("Stages", scope.stages().size() + ", last stage first.");
+    } else if (receipt.stage().isPresent()) {
       int known = remainingStages(review, receipt);
       facts.row(
           "Stage",
@@ -205,17 +202,35 @@ final class FrozenReviewFacts extends StudioPanel {
                   ? ". The site still records " + stages(known) + " of this plan as applied."
                   : ". Only this stage is in scope."));
     }
+    facts.row("Left alone", RollbackReport.reviewLeft());
   }
 
-  private static void addConnectionFacts(Rows facts, MutationReview review, String recordDate) {
-    var server = review.server();
+  private static void addRollbackDetails(Rows exact, MutationReview review) {
+    exact.exact("Applied change", review.artifact());
+    exact.exact("Original server", review.receiptMetadata().orElseThrow().originalServer());
+    if (review.mode() == MutationReview.Mode.ROLLBACK_STAGED)
+      for (var stage : review.rollbackScope().orElseThrow().stages())
+        exact.exact(
+            stage.label(),
+            CommandDefaults.shortId(stage.receipt())
+                + " · "
+                + (stage.cells().isPresent()
+                    ? RollbackReport.cells(stage.cells().getAsLong())
+                    : "cells not recorded"));
+    exact.row(
+        "World read",
+        "The optional world read lets Results compare cells requested for reversal with the"
+            + " original block states recorded by the rollback. Cells left alone have a separate count.");
+  }
+
+  private static void addConnectionDetails(Rows exact, MutationReview review, String recordDate) {
     if (!recordDate.isBlank())
-      facts.row(
+      exact.row(
           review.mode() == MutationReview.Mode.APPLY ? "Plan file" : "Record file", recordDate);
-    facts.row("Server type", server.sandbox() ? "Sandbox" : "Not marked as a sandbox");
-    facts.exact("Loopback port", Long.toString(server.port()));
-    facts.exact("Servers file", review.config().toString());
-    facts.exact("Engine", review.executable().toString());
+    exact.exact("Loopback port", Long.toString(review.server().port()));
+    exact.exact("Site", review.site().toString());
+    exact.exact("Servers file", review.config().toString());
+    exact.exact("Engine", review.executable().toString());
   }
 
   private static Prose prose(String name, String value, String color) {
@@ -224,69 +239,62 @@ final class FrozenReviewFacts extends StudioPanel {
     return text;
   }
 
-  /// One sentence on what the command does and to what, for a reader who will not read it.
-  ///
-  /// It names the plan or receipt by the exact id the command takes, the same text as the Plan or
-  /// Target receipt row under it, so the lead and the row never look like two different records.
-  static String effect(MutationReview review) {
-    String server = review.server().name();
+  /// What the command does to the world and to the site's own files.
+  static String effect(MutationReview review, PlanEvidence.CellCounts counts) {
     return switch (review.mode()) {
       case APPLY -> {
         var plan = review.planMetadata().orElseThrow();
-        var text =
-            "Studio will send plan "
-                + review.artifact()
-                + " to "
-                + server
-                + " and change cells in "
-                + plan.dimension()
-                + ".";
-        yield review.server().sandbox()
-            ? text
-            : text + " Studio can’t undo this. Take a server backup first if you need a way back.";
+        yield "Changes "
+            + (counts == null
+                ? RollbackReport.cells(plan.cells())
+                : RollbackReport.cells(counts.changed()))
+            + " in "
+            + plan.dimension()
+            + (counts == null || counts.changed() == 0 ? "." : ": " + counts.changeText() + ".")
+            + " The engine saves a record in the "
+            + siteName(review)
+            + " site folder.";
       }
       case ROLLBACK ->
-          "Studio will ask "
-              + server
-              + " to put back the blocks replaced by applied change "
-              + review.artifact()
-              + ".";
-      case ROLLBACK_STAGED ->
-          "Studio will ask "
-              + server
-              + " to put back the blocks of "
-              + stages(review.rollbackScope().orElseThrow().stages().size())
-              + ", last stage first.";
+          restores(review, review.receiptMetadata().orElseThrow().cells(), "this change");
+      case ROLLBACK_STAGED -> {
+        var scope = review.rollbackScope().orElseThrow();
+        yield restores(review, scope.total(), "these stages")
+            + (scope.complete()
+                ? ""
+                : " The site’s records do not account for every completed stage, so Studio cannot"
+                    + " name everything this would roll back.");
+      }
     };
   }
 
+  private static String restores(MutationReview review, OptionalLong cells, String change) {
+    String record = " The engine saves a record in the " + siteName(review) + " site folder.";
+    if (cells.isPresent() && cells.getAsLong() == 0)
+      return "The original Apply made no cell request. This rollback is for the ownership records."
+          + record;
+    return "Puts back the blocks that "
+        + change
+        + " replaced in "
+        + review.receiptMetadata().orElseThrow().dimension()
+        + (cells.isPresent()
+            ? ": up to " + RollbackReport.cells(cells.getAsLong()) + "."
+            : ". The records don’t say how many cells.")
+        + record;
+  }
+
+  private static String siteName(MutationReview review) {
+    return review.site().getFileName().toString();
+  }
+
   static String heading(MutationReview review) {
-    String server = review.server().name();
+    String server = " on " + review.server().name() + "?";
+    String id = CommandDefaults.shortId(review.artifact());
     return switch (review.mode()) {
-      case APPLY -> "Apply " + changes(review) + " to " + server + ".";
-      case ROLLBACK_STAGED -> {
-        var scope = review.rollbackScope().orElseThrow();
-        var total = scope.total();
-        yield total.isPresent()
-            ? "Roll back "
-                + RollbackReport.cells(total.getAsLong())
-                + " across "
-                + stages(scope.stages().size())
-                + " on "
-                + server
-                + "."
-            : "Roll back completed stages on " + server + ". The total is unknown.";
-      }
-      case ROLLBACK -> {
-        var cells = review.receiptMetadata().orElseThrow().cells();
-        if (cells.isPresent() && cells.getAsLong() == 0)
-          yield "Roll back the Apply on " + server + ".";
-        yield "Roll back "
-            + (cells.isPresent() ? RollbackReport.cells(cells.getAsLong()) : "the recorded Apply")
-            + " on "
-            + server
-            + ".";
-      }
+      case APPLY -> "Apply plan " + id + " to " + review.server().name() + "?";
+      case ROLLBACK -> "Roll back applied change " + id + server;
+      case ROLLBACK_STAGED ->
+          "Roll back " + stages(review.rollbackScope().orElseThrow().stages().size()) + server;
     };
   }
 

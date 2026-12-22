@@ -843,6 +843,10 @@ class MutationPanelTest {
   void reviewRequiresFreshAcknowledgementAndEditingInvalidates(@TempDir Path temporary)
       throws Exception {
     var fixture = reviewFixture(temporary);
+    // Only a server that is not a sandbox asks for the acknowledgement.
+    Files.writeString(
+        fixture.config(),
+        Files.readString(fixture.config()).replace("\"sandbox\":true", "\"sandbox\":false"));
     Path site = fixture.site(), exe = fixture.exe();
     var focusRequests = new ArrayList<JButton>();
     var captured = new CountDownLatch(1);
@@ -889,12 +893,11 @@ class MutationPanelTest {
       Thread.sleep(10);
     }
     screenshots(panel[0], "review");
-    // The same review with both commands open, so the expanded state stays covered.
-    var toggles = List.of("mutationDryRunCommandToggle", "mutationToggle");
-    SwingUtilities.invokeAndWait(() -> toggles.forEach(name -> unfold(panel[0], name)));
+    // The same review with the exact facts and commands open, so that state stays covered.
+    SwingUtilities.invokeAndWait(() -> unfold(panel[0], "mutationExact"));
     screenshots(panel[0], "review-command-open");
-    SwingUtilities.invokeAndWait(() ->
-        toggles.forEach(name -> ((javax.swing.JToggleButton) named(panel[0], name)).doClick()));
+    SwingUtilities.invokeAndWait(
+        () -> ((AbstractButton) named(panel[0], "mutationExact")).doClick());
     SwingUtilities.invokeAndWait(() -> {
       assertFrozenReviewLayout(panel[0], exe, focusRequests);
       assertFalse(((JButton) named(panel[0], "mutationSubmit")).isEnabled());
@@ -925,20 +928,22 @@ class MutationPanelTest {
     assertFalse(details.getText().contains("mutation-panel-secret-token"));
     var disclosure = (AbstractButton) named(panel, "mutationDetails");
     assertFalse(disclosure.isSelected());
+    // ASS-113: the review says what happens before it shows a command, and the command waits.
+    assertEquals("Apply plan p-49bcd844 to sandbox?", panel.headingText());
+    var effect = (JTextComponent) named(panel, "mutationEffect");
+    assertTrue(effect.getText().startsWith("Changes "), effect.getText());
+    assertTrue(effect.getText().contains(" in minecraft:overworld"), effect.getText());
+    var commandArea = named(panel, "mutationPreview");
+    assertFalse(visibleIn(panel, commandArea), "the command starts folded");
+    var exact = (AbstractButton) named(panel, "mutationExact");
+    assertFalse(exact.isSelected());
+    exact.doClick();
+    assertTrue(visibleIn(panel, commandArea), "one toggle shows the exact command");
+    assertFalse(named(panel, "mutationToggle").isVisible());
     var dimension = findLabel(panel, "Recorded dimension");
     assertNotNull(dimension);
     assertEquals("minecraft:overworld", ((JTextArea) dimension.getLabelFor()).getText());
-    assertTrue(dimension.isVisible() && dimension.getWidth() > 0);
-    // ASS-113: the review says what happens before it shows a command, and the command waits.
-    var effect = (JTextComponent) named(panel, "mutationEffect");
-    assertTrue(
-        effect.getText().startsWith("Studio will send plan p-49bcd844612d72ac to "),
-        "the lead uses the plan id the Plan row shows: " + effect.getText());
-    var commandArea = named(panel, "mutationPreview");
-    assertFalse(commandArea.getParent().getParent().isVisible(), "the command starts folded");
-    assertEquals(
-        "Show the Apply command", ((AbstractButton) named(panel, "mutationToggle")).getText());
-    unfold(panel, "mutationToggle");
+    assertTrue(visibleIn(panel, dimension));
     ((JButton) named(panel, "mutationFullCommand")).doClick();
     disclosure.doClick();
     var preview = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, details);
@@ -949,6 +954,7 @@ class MutationPanelTest {
     for (var size : List.of(new Dimension(compact(), 800), new Dimension(compact(), 640))) {
       panel.setSize(size);
       layoutAll(panel);
+      assertTrue(dimension.getWidth() > 0);
       assertTrue(
           preview.getHeight()
               >= Math.min(8, details.getLineCount())
@@ -1202,7 +1208,6 @@ class MutationPanelTest {
             if (AccessibleContext.ACCESSIBLE_NAME_PROPERTY.equals(e.getPropertyName())
                 && failOnce.getAndSet(false)) throw new IllegalStateException("display failed");
           });
-      ((JCheckBox) named(panel[0], "mutationAcknowledgement")).doClick();
       try {
         ((JButton) named(panel[0], "mutationSubmit")).doClick();
       } catch (IllegalStateException expected) {
@@ -1261,7 +1266,6 @@ class MutationPanelTest {
     }
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(((JButton) named(panel[0], "mutationEdit")).isEnabled());
-      ((JCheckBox) named(panel[0], "mutationAcknowledgement")).doClick();
       ((JButton) named(panel[0], "mutationSubmit")).doClick();
       panel[0].close();
     });
@@ -1307,7 +1311,7 @@ class MutationPanelTest {
       assertFalse(text.contains("private credential"));
       assertTrue(details.getLineWrap());
       assertEquals(0, details.getCaretPosition());
-      unfold(panel, "mutationToggle");
+      unfold(panel, "mutationExact");
       ((JButton) named(panel, "mutationFullCommand")).doClick();
       ((AbstractButton) named(panel, "mutationDetails")).doClick();
       ((AbstractButton) named(panel, "mutationEarlierRuns")).doClick();
@@ -1333,8 +1337,8 @@ class MutationPanelTest {
           ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER,
           detailsScroll.getHorizontalScrollBarPolicy());
       assertTrue(details.getWidth() <= details.getParent().getWidth());
-      var ack = named(panel, "mutationAcknowledgement");
-      var bounds = SwingUtilities.convertRectangle(ack.getParent(), ack.getBounds(), panel);
+      var close = panel.closeButton();
+      var bounds = SwingUtilities.convertRectangle(close.getParent(), close.getBounds(), panel);
       assertTrue(bounds.x >= 0 && bounds.y >= 0);
       assertTrue(bounds.x + bounds.width <= panel.getWidth());
       assertTrue(bounds.y + bounds.height <= panel.getHeight());
@@ -1609,25 +1613,19 @@ class MutationPanelTest {
       var reads = (JTextComponent) named(p, "mutationFollowCommandPreview");
       assertTrue(reads.getText().contains("fetch snapshot"), reads.getText());
       assertTrue(reads.getText().contains("fetch registry"), reads.getText());
-      assertEquals(
-          "Show the reads that follow",
-          ((AbstractButton) named(p, "mutationFollowCommandToggle")).getText());
-      var acknowledge = (JCheckBox) named(p, "mutationAcknowledgement");
+      assertFalse(named(p, "mutationFollowCommandToggle").isVisible());
+      // A sandbox asks for no acknowledgement, so the confirming button is ready for the keyboard.
+      assertFalse(named(p, "mutationAcknowledgement").isVisible());
       var submit = (JButton) named(p, "mutationSubmit");
-      assertTrue(acknowledge.isFocusable());
-      assertFalse(submit.isEnabled());
-      assertNull(p.defaultButton());
-      for (var key : List.of("pressed SPACE", "released SPACE")) {
-        var binding =
-            acknowledge.getInputMap(JComponent.WHEN_FOCUSED).get(KeyStroke.getKeyStroke(key));
-        var action = acknowledge.getActionMap().get(binding);
-        assertNotNull(action, key);
-        action.actionPerformed(new ActionEvent(acknowledge, ActionEvent.ACTION_PERFORMED, key));
-      }
-      assertTrue(acknowledge.isSelected());
+      assertTrue(submit.isFocusable());
       assertTrue(submit.isEnabled());
       assertNull(p.defaultButton());
-      submit.doClick();
+      for (var key : List.of("pressed SPACE", "released SPACE")) {
+        var binding = submit.getInputMap(JComponent.WHEN_FOCUSED).get(KeyStroke.getKeyStroke(key));
+        var action = submit.getActionMap().get(binding);
+        assertNotNull(action, key);
+        action.actionPerformed(new ActionEvent(submit, ActionEvent.ACTION_PERFORMED, key));
+      }
     });
   }
 
@@ -1654,9 +1652,9 @@ class MutationPanelTest {
       var details = ((JTextArea) named(p, "mutationArguments")).getText();
       assertTrue(details.contains("The engine reported 3 cells left in place."));
       assertTrue(details.contains("(3, -1, 1), (3, 1, 1)"));
-      assertTrue(summary.getText().contains("Inspect the saved command results"));
-      assertTrue(showsText(p, "The engine reported completion"));
-      assertEquals("Run 1 · Roll back change · r-1", p.headingText());
+      assertTrue(summary.getText().contains("Inspect the records before trying again."));
+      assertTrue(showsText(p, "Studio can’t tell if this finished"));
+      assertEquals("Roll back change r-1 on sandbox", p.headingText());
       assertEquals("Close", p.closeButton().getText());
       assertFalse(named(p, "mutationReview").isVisible());
     });
@@ -2204,7 +2202,7 @@ class MutationPanelTest {
           continue;
         }
         screenshots(panel, apply ? "staged-apply" : "frozen-rollback");
-        SwingUtilities.invokeAndWait(() -> assertTogglesNameTheirCommands(panel, apply));
+        SwingUtilities.invokeAndWait(() -> assertCommandsAreNamed(panel, apply));
         if (apply) {
           verifyDryRun(panel, captured);
           verifyStagedRun(panel, release);
@@ -2215,17 +2213,15 @@ class MutationPanelTest {
     }
   }
 
-  /// Each folded row names what it runs, so Apply's two rows are not "command 1 of 2" and "2 of 2"
-  /// and Roll back's row is not a bare "Show command".
-  private void assertTogglesNameTheirCommands(MutationPanel panel, boolean apply) {
-    var command = (AbstractButton) named(panel, "mutationToggle");
-    assertEquals(
-        apply ? "Show the Apply command" : "Show the Roll back command", command.getText());
-    assertEquals(command.getText(), command.getAccessibleContext().getAccessibleName());
-    if (apply)
-      assertEquals(
-          "Show the dry run command",
-          ((AbstractButton) named(panel, "mutationDryRunCommandToggle")).getText());
+  /// Each block is headed by what it runs and needs no toggle of its own.
+  private void assertCommandsAreNamed(MutationPanel panel, boolean apply) {
+    assertFalse(named(panel, "mutationToggle").isVisible());
+    var command = commandBlock(panel, "mutationPreview");
+    assertTrue(showsText(command, apply ? "Apply command" : "Roll back command"));
+    if (apply) {
+      assertFalse(named(panel, "mutationDryRunCommandToggle").isVisible());
+      assertTrue(showsText(commandBlock(panel, "mutationDryRunCommandPreview"), "Dry run command"));
+    }
   }
 
   private MutationPanel openCommandReview(
@@ -2294,8 +2290,7 @@ class MutationPanelTest {
               CommandConfirmation.commands(List.of(captured.dryRunInvocation())),
               CommandConfirmation.commands(List.of(captured.invocation()))),
           copied);
-      unfold(p, "mutationDryRunCommandToggle");
-      unfold(p, "mutationToggle");
+      unfold(p, "mutationExact");
       assertTrue(named(p, "mutationDryRunCommandFullCommand").isVisible());
       assertTrue(named(p, "mutationFullCommand").isVisible());
       var button = (JButton) named(p, "mutationDryRun");
@@ -2322,7 +2317,8 @@ class MutationPanelTest {
       assertEquals("Command details", details.getAccessibleContext().getAccessibleName());
       assertTrue(details.getText().contains("The command finished."), details.getText());
       assertFalse(details.getText().contains("child processes"), details.getText());
-      assertFalse(((JButton) named(panel, "mutationSubmit")).isEnabled());
+      assertTrue(((JButton) named(panel, "mutationSubmit")).isEnabled());
+      assertFalse(named(panel, "mutationAcknowledgement").isVisible());
     });
     screenshots(panel, "dry-run-result");
   }
@@ -2344,7 +2340,6 @@ class MutationPanelTest {
           e -> {
             if (Boolean.FALSE.equals(e.getNewValue())) complete.countDown();
           });
-      ((JCheckBox) named(p, "mutationAcknowledgement")).doClick();
       ((JButton) named(p, "mutationSubmit")).doClick();
     });
     try {
@@ -2384,7 +2379,7 @@ class MutationPanelTest {
                 MutationReview::capture);
         setReviewInputs(panel, Path.of("/config"));
         assertFalse(((AbstractButton) named(panel, "mutationDetails")).isSelected());
-        unfold(panel, "mutationToggle");
+        unfold(panel, "mutationExact");
         ((JButton) named(panel, "mutationFullCommand")).doClick();
         ((AbstractButton) named(panel, "mutationDetails")).doClick();
         image[0] = paint(panel);
@@ -2434,6 +2429,13 @@ class MutationPanelTest {
         }
       }
     });
+  }
+
+  /// Whether a component and everything between it and the panel is set to show.
+  private static boolean visibleIn(Container panel, Component component) {
+    for (var at = component; at != panel; at = at.getParent())
+      if (at == null || !at.isVisible()) return false;
+    return true;
   }
 
   private CommandBlock commandBlock(MutationPanel panel, String name) {

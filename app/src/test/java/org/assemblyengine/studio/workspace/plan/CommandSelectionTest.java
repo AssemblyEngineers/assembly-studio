@@ -354,9 +354,9 @@ class CommandSelectionTest {
     var panel = onEdt(() -> openMutation(mode, runs, selection, MutationReview::capture));
     try {
       var review = onEdt(() -> button(panel, "mutationReview"));
-      var acknowledgement = onEdt(() -> named(panel, "mutationAcknowledgement", JCheckBox.class));
-      awaitState(() -> review.isEnabled() || acknowledgement.isVisible(), "review outcome");
-      assertFalse(onEdt(acknowledgement::isVisible), "A replacement reached confirmation");
+      var submit = onEdt(() -> WorldChangeTestHooks.button(panel, "mutationSubmit"));
+      awaitState(() -> review.isEnabled() || submit.isVisible(), "review outcome");
+      assertFalse(onEdt(submit::isVisible), "A replacement reached confirmation");
       var details = onEdt(() -> named(panel, "mutationArguments", JTextArea.class).getText());
       assertTrue(
           details.contains(apply ? "plan changed" : "recording this change was modified"), details);
@@ -365,7 +365,7 @@ class CommandSelectionTest {
         choose(panel, "mutationArtifactPicker", id);
         review.doClick();
       });
-      awaitState(acknowledgement::isVisible, "confirmation after choosing the replacement");
+      awaitState(submit::isVisible, "confirmation after choosing the replacement");
       assertTrue(runs.history(site).isEmpty());
     } finally {
       SwingUtilities.invokeAndWait(panel::close);
@@ -392,9 +392,9 @@ class CommandSelectionTest {
                 }));
     try {
       var review = onEdt(() -> button(panel, "mutationReview"));
-      var acknowledgement = onEdt(() -> named(panel, "mutationAcknowledgement", JCheckBox.class));
-      awaitState(() -> review.isEnabled() || acknowledgement.isVisible(), "review outcome");
-      assertFalse(onEdt(acknowledgement::isVisible), "A replacement reached confirmation");
+      var submit = onEdt(() -> WorldChangeTestHooks.button(panel, "mutationSubmit"));
+      awaitState(() -> review.isEnabled() || submit.isVisible(), "review outcome");
+      assertFalse(onEdt(submit::isVisible), "A replacement reached confirmation");
       var details = onEdt(() -> named(panel, "mutationArguments", JTextArea.class).getText());
       assertTrue(details.contains("A file changed while Studio was preparing"), details);
     } finally {

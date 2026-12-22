@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.worldchange;
 
 import java.util.Optional;
+import java.util.OptionalLong;
 import org.assemblyengine.studio.cli.MutationOutcome;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns.ReadChoice;
@@ -24,6 +25,16 @@ sealed interface RunOutcome {
       boolean apply = review.mode() == MutationReview.Mode.APPLY;
       return new Subject(apply ? "Apply" : "Roll back", review.server().name(), apply);
     }
+
+    static Subject of(OperationFollowThrough.Operation operation) {
+      return new Subject(
+          operation.apply() ? "Apply" : "Roll back", operation.server(), operation.apply());
+    }
+
+    /// What the command did, once the engine and the saved records both say it finished.
+    String done() {
+      return apply ? "Applied" : "Rolled back";
+    }
   }
 
   /// How the banner of a result is toned.
@@ -31,6 +42,16 @@ sealed interface RunOutcome {
     INFO,
     WARN,
     ERROR
+  }
+
+  /// The one thing to do after a result, as a registered command.
+  record Step(String action, String label) {
+    static final Step VERIFY = new Step(OperationVerificationCommand.ID, "Verify last operation");
+    static final Step COMPARE =
+        new Step(OperationVerificationCommand.ID, "Retry rollback comparison");
+    static final Step FETCH = new Step("server.fetch-world", "Fetch world…");
+    static final Step RUN = new Step("view.runs", "Open Run");
+    static final Step INSPECT = new Step("server.recovery", "Inspect records");
   }
 
   /// The engine reported completion, the saved receipts agree, and the world read afterwards
@@ -42,7 +63,9 @@ sealed interface RunOutcome {
   record VerificationPending(Pending why) implements RunOutcome {}
 
   /// The world was read again, and some of what was checked does not match.
-  record DoneWithDifferences() implements RunOutcome {}
+  ///
+  /// @param cells how many cells differ, or empty when the check did not count cells
+  record DoneWithDifferences(OptionalLong cells) implements RunOutcome {}
 
   /// Studio never started the command, because the review failed its last check. Nothing was sent.
   record FailedNothingChanged() implements RunOutcome {}
@@ -111,6 +134,11 @@ sealed interface RunOutcome {
     return completed(run.readChoice(), verification);
   }
 
+  /// The outcome of an operation an earlier session finished, which left no run to read.
+  static RunOutcome of(State verification) {
+    return completed(ReadChoice.AFTER_COMMAND, verification);
+  }
+
   private static Cause causeOf(MutationOutcome.Status status) {
     return switch (status) {
       case REPORTED_REFUSAL -> Cause.ENGINE_REFUSED;
@@ -133,7 +161,7 @@ sealed interface RunOutcome {
           });
     return switch (verification.phase()) {
       case MATCH -> new Verified();
-      case DIFFERENCES -> new DoneWithDifferences();
+      case DIFFERENCES -> new DoneWithDifferences(verification.differingCells());
       case ROLLED_BACK -> rolledBack(verification);
       case DEFERRED -> new VerificationPending(Pending.LATER);
       case REFRESHING, VERIFYING -> new VerificationPending(Pending.IN_PROGRESS);
@@ -151,7 +179,7 @@ sealed interface RunOutcome {
   private static RunOutcome rolledBack(State verification) {
     return switch (verification.restoration().orElse(null)) {
       case RollbackComparison.Compared compared when compared.different() > 0 ->
-          new DoneWithDifferences();
+          new DoneWithDifferences(OptionalLong.of(compared.different()));
       case RollbackComparison.Compared compared ->
           OperationStatusText.fullMatch(compared)
               ? new Verified()
@@ -183,20 +211,48 @@ sealed interface RunOutcome {
   /// The banner's one line.
   default String headline(Subject subject) {
     return switch (this) {
-      case Verified _ -> subject.command() + " finished and the world matched";
-      case VerificationPending _ -> "The engine reported completion";
-      case DoneWithDifferences _ -> "The engine reported completion, but the world differs";
+      case Verified _ -> subject.done() + " and checked";
+      case VerificationPending(var why) when why == Pending.IN_PROGRESS ->
+          subject.done() + ", checking the world now";
+      case VerificationPending(var why) when why == Pending.NOT_FULLY_COMPARED ->
+          subject.done() + ", partly checked";
+      case VerificationPending _ -> subject.done() + ", not checked yet";
+      case DoneWithDifferences(var cells) ->
+          subject.done()
+              + ", but "
+              + (cells.isEmpty()
+                  ? "the world differs"
+                  : RollbackReport.cells(cells.getAsLong())
+                      + (cells.getAsLong() == 1 ? " differs" : " differ"));
       case CanceledBeforeStart _ -> subject.command() + " was cancelled before it started";
       case FailedNothingChanged _ -> subject.command() + " did not start";
       case WorldUnknown u ->
           switch (u.cause()) {
-            case STILL_RUNNING -> "Studio lost track of this command";
-            case STOPPED_UNCONFIRMED -> "The command stopped. Its outcome is unknown.";
-            case TOO_MANY_PROCESSES ->
-                "Studio stopped the command because it started too many processes. Its outcome"
-                    + " is unknown.";
-            case RECORDS_DISAGREE -> "The engine reported completion";
+            case STILL_RUNNING, STOPPED_UNCONFIRMED, RECORDS_DISAGREE, TOO_MANY_PROCESSES ->
+                "Studio can’t tell if this finished";
             default -> subject.command() + " stopped before it finished";
+          };
+    };
+  }
+
+  /// The one next step, or null when there is nothing to do or the way on is to review the command
+  /// again.
+  ///
+  /// @param live why a check cannot run right now, or empty
+  default Step step(Optional<String> live) {
+    return switch (this) {
+      case Verified _, CanceledBeforeStart _, FailedNothingChanged _ -> null;
+      case DoneWithDifferences _ -> Step.RUN;
+      case WorldUnknown u ->
+          u.recovery().available() || u.cause() == Cause.STILL_RUNNING ? Step.INSPECT : Step.FETCH;
+      case VerificationPending(var why) ->
+          switch (why) {
+            case IN_PROGRESS -> null;
+            case NOT_FULLY_COMPARED -> Step.RUN;
+            case NOT_REVIEWED, COMPARISON_UNAVAILABLE, CHECK_NOT_POSSIBLE -> Step.FETCH;
+            case COMPARISON_FAILED -> live.isEmpty() ? Step.COMPARE : Step.FETCH;
+            case LATER, NOT_RECORDED, REFRESH_FAILED, CHECK_FAILED ->
+                live.isEmpty() ? Step.VERIFY : Step.FETCH;
           };
     };
   }
@@ -234,10 +290,19 @@ sealed interface RunOutcome {
           + subject.server()
           + ". Check and stop the command and its child processes before trying again. Its output"
           + " does not prove what changed in the world.";
+    if (outcome.cause() == Cause.RECORDS_DISAGREE)
+      return "The engine reported completion, but Studio couldn’t confirm it against the saved"
+          + " records. Inspect the records before trying again.";
+    var stopped =
+        outcome.cause() == Cause.TOO_MANY_PROCESSES
+            ? "Studio stopped the command because it started too many processes. "
+            : "";
     if (outcome.recovery().available())
-      return "Inspect the saved command results before trying again. Studio couldn’t"
+      return stopped
+          + "Inspect the saved command results before trying again. Studio couldn’t"
           + " confirm the complete report against the saved records.";
-    return "Some cells may already have changed on "
+    return stopped
+        + "Some cells may already have changed on "
         + subject.server()
         + ". Nothing here proves what the world holds now.";
   }

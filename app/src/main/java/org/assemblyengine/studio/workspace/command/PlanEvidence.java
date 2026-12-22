@@ -232,8 +232,13 @@ public record PlanEvidence(
       return new CellCounts(changes[0], changes[1], changes[2], inPlace, conflicts);
     }
 
+    /// The cells whose block changes.
+    public long changed() {
+      return added + replaced + removed;
+    }
+
     CellState state() {
-      if (added > 0 || replaced > 0 || removed > 0) return CellState.CHANGES;
+      if (changed() > 0) return CellState.CHANGES;
       if (inPlace > 0 || conflicts > 0) return CellState.NO_BLOCK_CHANGES;
       return CellState.EMPTY;
     }
@@ -242,10 +247,18 @@ public record PlanEvidence(
     public String text() {
       return changes(added, replaced, removed)
           + (inPlace == 0 ? "" : String.format(Locale.ROOT, ", %,d already in place", inPlace))
-          + (conflicts == 0
-              ? ""
-              : String.format(
-                  Locale.ROOT, ", %,d %s", conflicts, conflicts == 1 ? "conflict" : "conflicts"));
+          + conflictText();
+    }
+
+    /// The same sentence without the cells that stay as they are.
+    public String changeText() {
+      return changes(added, replaced, removed) + conflictText();
+    }
+
+    private String conflictText() {
+      if (conflicts == 0) return "";
+      return String.format(
+          Locale.ROOT, ", %,d %s", conflicts, conflicts == 1 ? "conflict" : "conflicts");
     }
   }
 }

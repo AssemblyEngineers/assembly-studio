@@ -19,6 +19,7 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.CommandTarget;
+import org.assemblyengine.studio.workspace.command.PlanEvidence;
 import org.assemblyengine.studio.workspace.command.ServerChoices;
 import org.assemblyengine.studio.workspace.command.ServerFileLocation;
 import org.assemblyengine.studio.workspace.command.SnapshotAge;
@@ -77,8 +78,11 @@ final class ReviewPreparation {
   }
 
   /// File-derived facts travel with the frozen command so a discarded worker cannot update the UI.
+  ///
+  /// @param counts what the plan of an Apply changes, or null when its cells can't be read
   record PreparedReview(
       MutationReview command,
+      PlanEvidence.CellCounts counts,
       String serverNotice,
       String snapshotAge,
       String recordDate,
@@ -201,6 +205,7 @@ final class ReviewPreparation {
             : site.resolve("receipts").resolve(id).resolve("receipt.json");
     return new PreparedReview(
         frozen,
+        applying ? PlanEvidence.counts(PlanInspection.inspect(site, id).cells()) : null,
         serverNotice,
         snapshotAge,
         CommandDefaults.modified(record),

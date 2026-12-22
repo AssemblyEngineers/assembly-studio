@@ -55,7 +55,7 @@ final class ReviewDryRun {
     this.runs = Objects.requireNonNull(runs);
     this.changed = Objects.requireNonNull(changed);
     this.stillShown = Objects.requireNonNull(stillShown);
-    command.withDetails("Full arguments and environment");
+    command.pinned().withDetails("Full arguments and environment");
     effect.setName("mutationDryRunEffect");
     button.setName("mutationDryRun");
     button.putClientProperty("studio.actionId", "server.apply-dry-run");
@@ -178,7 +178,7 @@ final class ReviewDryRun {
     effect.setVisible(visible);
     button.setVisible(visible);
     button.setEnabled(refusal == null);
-    button.setToolTipText(refusal == null ? null : refusal.reason());
+    button.setToolTipText(refusal == null ? effect.getText() : refusal.reason());
     result.setVisible(visible && !result.getText().isEmpty());
     details.setVisible(result.isVisible() && details.getComponentCount() > 0);
     progress.setVisible(running());

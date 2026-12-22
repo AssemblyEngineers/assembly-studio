@@ -17,6 +17,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
@@ -34,6 +35,7 @@ import org.assemblyengine.studio.ui.Banner;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.Disclosure;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Progress;
 import org.assemblyengine.studio.ui.Prose;
@@ -109,12 +111,16 @@ public final class MutationPanel extends DialogScaffold {
 
   private final JCheckBox followUp =
       new JCheckBox("Read the world again and check the result when it finishes", true);
+  // Why no read follows. What Studio does with the result of one is a detail.
   private final Prose followNote = Prose.small("", "text-secondary");
+  private final Prose comparisonNote = Prose.small("", "text-secondary");
   private Completed completed = (operation, refresh, settlement) -> {};
   // Unrelated availability changes can skip parsing engine output when this suffix stays the same.
   private Optional<String> displayedVerification = Optional.empty();
   private OperationFollowThrough.State displayedState;
   private Runnable unsubscribeAvailability = () -> {};
+  // Exact IDs, paths and commands stay one click away in every step of the form.
+  private final Disclosure details;
   private final Prose buttonReason = Prose.small("", "text-secondary");
   private final Prose summary = Prose.of("", "text-primary");
   private final FormLayout.Form inputFields;
@@ -131,6 +137,8 @@ public final class MutationPanel extends DialogScaffold {
   private MutationRuns.Run stopping;
   private ActionContext actions;
   private final JButton next = Buttons.secondary("Plan");
+  // The one thing to do after the result on show, or null.
+  private RunOutcome.Step step;
   private String nextAction = "plan.again";
   private boolean inspectionNeeded;
   private MutationRuns.Run shown;
@@ -226,6 +234,7 @@ public final class MutationPanel extends DialogScaffold {
     inputFields = inputs.form();
     serverInputs = inputs.serverInputs();
     configureCommands();
+    details = new Disclosure("Details", "mutationExact", exactParts());
     layoutReview();
     configureDryRun();
     bindRelatedCommands();
@@ -263,8 +272,8 @@ public final class MutationPanel extends DialogScaffold {
     summary.setVisible(false);
     acknowledge.setVisible(false);
     buttonReason.setName("mutationRunReason");
-    commandBlock.withDetails("Full arguments, environment and result", engineLine);
-    followCommand.withDetails("Full arguments and environment");
+    commandBlock.pinned().withDetails("Full arguments, environment and result", engineLine);
+    followCommand.pinned().withDetails("Full arguments and environment");
     followCommand.setVisible(false);
     followUp.setName("mutationFollowUp");
     if (mode != MutationReview.Mode.APPLY) followUp.setText("Read the world again after rollback");
@@ -278,6 +287,20 @@ public final class MutationPanel extends DialogScaffold {
     followUp.setVisible(false);
     followNote.setName("mutationFollowNote");
     followNote.setVisible(false);
+    comparisonNote.setName("mutationComparisonNote");
+    comparisonNote.setVisible(false);
+  }
+
+  /// What the form keeps behind Details: the exact facts, then each command in the order it runs.
+  private JComponent exactParts() {
+    return FormLayout.form()
+        .full(facts.details())
+        .full(receiptButton)
+        .full(dryRun.effect())
+        .full(dryRun.command())
+        .full(commandBlock)
+        .full(followCommand)
+        .full(comparisonNote);
   }
 
   private void layoutReview() {
@@ -293,23 +316,22 @@ public final class MutationPanel extends DialogScaffold {
             .full(stageProgress)
             .full(output)
             .full(progress)
-            .full(receiptButton)
-            .full(dryRun.effect())
-            .full(dryRun.command())
             .full(dryRun.result())
             .full(dryRun.details())
             .full(dryRun.progress())
-            .full(commandBlock)
-            .full(followCommand)
             .full(followUp)
             .full(followNote)
+            .full(details)
             .full(history.disclosure()));
     acknowledgement(acknowledge);
     buttonNote(buttonReason);
   }
 
   private void configureDryRun() {
-    output.addActionListener(e -> commandBlock.showDetails());
+    output.addActionListener(e -> {
+      details.setExpanded(true);
+      commandBlock.showDetails();
+    });
     stageProgress.setName("mutationStageProgress");
     dryRun.button().addActionListener(e -> startDryRun());
   }
@@ -334,7 +356,11 @@ public final class MutationPanel extends DialogScaffold {
     });
     next.setName("mutationNext");
     next.setVisible(false);
-    next.addActionListener(e -> MenuBars.dispatch(actions, nextAction));
+    next.addActionListener(e -> {
+      // The Run pane is behind this window.
+      if (RunOutcome.Step.RUN.action().equals(nextAction)) dismiss();
+      MenuBars.dispatch(actions, nextAction);
+    });
   }
 
   private void configureButtons() {
@@ -702,10 +728,7 @@ public final class MutationPanel extends DialogScaffold {
     submit.setEnabled(admission.write() == null);
     submit.setToolTipText(confirming ? blocker : null);
     submit.setText(submitLabel());
-    var reviewed = lifetime.current();
-    acknowledge.setVisible(confirming);
-    acknowledge.setSelected(reviewed != null && reviewed.acknowledged());
-    acknowledge.setEnabled(admission.review() == null);
+    updateAcknowledgement(admission);
     // The receipt field says why the receipt store stops Roll back, so the line beside the
     // buttons leaves it out. The Review change tooltip still gives it.
     boolean saidAtField = inputs && blocker != null && blocker.equals(this.inputs.storeProblem());
@@ -715,9 +738,17 @@ public final class MutationPanel extends DialogScaffold {
     if (primaryButton() != button) primary(button);
   }
 
+  private void updateAcknowledgement(MutationAdmission admission) {
+    var reviewed = lifetime.current();
+    acknowledge.setVisible(
+        reviewed != null && MutationAdmission.needsAcknowledgement(reviewed.command()));
+    acknowledge.setSelected(reviewed != null && reviewed.acknowledged());
+    acknowledge.setEnabled(admission.review() == null);
+  }
+
   private String submitLabel() {
     boolean readAfter = hasFollowReads() && followUp.isSelected();
-    if (mode == MutationReview.Mode.APPLY) return readAfter ? "Apply and verify" : "Apply";
+    if (mode == MutationReview.Mode.APPLY) return readAfter ? "Apply and check" : "Apply";
     return readAfter ? "Roll back and read world" : "Roll back";
   }
 
@@ -729,13 +760,15 @@ public final class MutationPanel extends DialogScaffold {
       inputs.updateArtifactHint(buttonReason.isVisible() ? buttonReason.getText() : null);
       inputs.updatePlanNotice(planNotice);
     }
-    commandBlock.setVisible(
+    details.setVisible(
         !inputFields.isVisible() || (!serverInputs.blocked() && inputs.problem() == null));
     facts.setVisible(confirming);
+    facts.details().setVisible(confirming);
     boolean hasFollowUp = hasFollowReads();
     followCommand.setVisible(hasFollowUp);
     followUp.setVisible(hasFollowUp);
-    followNote.setVisible(confirming && !followNote.getText().isEmpty());
+    followNote.setVisible(confirming && !hasFollowUp && !followNote.getText().isEmpty());
+    comparisonNote.setVisible(hasFollowUp && !comparisonNote.getText().isEmpty());
     fetchFirst.setVisible(confirming && mode == MutationReview.Mode.APPLY && actions != null);
     fetchFirst.setEnabled(!drying);
   }
@@ -765,10 +798,14 @@ public final class MutationPanel extends DialogScaffold {
   private void updateNextStep(boolean busy, boolean active) {
     boolean inspect =
         inspectionNeeded || (needsRecovery(shown) && !inputFields.isVisible()) || (busy && !active);
+    boolean openRun = showingRun() && !active && step == RunOutcome.Step.RUN;
     boolean missingPlans = inputs.missingPlans();
     if (inspect) {
       nextAction = "server.recovery";
       next.setText("Inspect records");
+    } else if (openRun) {
+      nextAction = step.action();
+      next.setText(step.label());
     } else if (missingPlans) {
       nextAction = "plan.again";
       next.setText("Create plan…");
@@ -776,12 +813,14 @@ public final class MutationPanel extends DialogScaffold {
       nextAction = "server.apply";
       next.setText(APPLY_A_PLAN);
     }
-    boolean missingInput =
-        inputFields.isVisible()
-            && !serverInputs.blocked()
-            && inputs.storeProblem() == null
-            && (missingPlans || inputs.missingReceipts());
-    next.setVisible(canSuggestNextStep() && (inspect || missingInput));
+    next.setVisible(canSuggestNextStep() && (inspect || openRun || missingInput()));
+  }
+
+  private boolean missingInput() {
+    return inputFields.isVisible()
+        && !serverInputs.blocked()
+        && inputs.storeProblem() == null
+        && (inputs.missingPlans() || inputs.missingReceipts());
   }
 
   private boolean canSuggestNextStep() {
@@ -791,11 +830,7 @@ public final class MutationPanel extends DialogScaffold {
   private void updateResult(boolean result) {
     outcomeBanner.setVisible(result && outcomeBanner.getComponentCount() > 0);
     runCheck.present(result && !closed && hasReviewedReads(shown) ? shown : null);
-    fetch.setVisible(
-        result
-            && actions != null
-            && !needsRecovery(shown)
-            && shown.readChoice() != ReadChoice.LATER);
+    fetch.setVisible(result && actions != null && step == RunOutcome.Step.FETCH);
     fetch.setText("Fetch world…");
     output.setVisible(result && shown.terminationWasUnconfirmed());
     receiptButton.setVisible(result && reportedReceipt != null && openReceipt != null);
@@ -976,7 +1011,9 @@ public final class MutationPanel extends DialogScaffold {
               .map(Invocation::preview)
               .collect(Collectors.joining("\n\n")));
     }
-    say(followNote, reads.note());
+    boolean follows = !reads.invocations().isEmpty();
+    say(followNote, follows ? "" : reads.note());
+    say(comparisonNote, follows ? reads.note() : "");
   }
 
   private void presentReview(ReviewPreparation.PreparedReview review) {
@@ -986,24 +1023,25 @@ public final class MutationPanel extends DialogScaffold {
     var prior = review.priorApply();
     facts.showReview(
         frozen,
-        review.snapshotAge(),
-        target.map(planConfirmation).orElse(""),
-        target.map(planNotice).orElse(""),
-        review.recordDate(),
-        prior.activeReceipt(),
-        prior.reversed() == null ? "" : prior.reversed().describe(receiptDate),
-        fetchFirst,
-        review.serverNotice());
+        new FrozenReviewFacts.Said(
+            review.counts(),
+            review.snapshotAge(),
+            target.map(planConfirmation).orElse(""),
+            target.map(planNotice).orElse(""),
+            review.recordDate(),
+            prior.activeReceipt(),
+            prior.reversed() == null ? "" : prior.reversed().describe(receiptDate),
+            review.serverNotice()),
+        fetchFirst);
     summary.setVisible(false);
     nameCommand(frozen.mode(), apply ? 2 : 1);
     commandBlock.show(CommandConfirmation.commands(List.of(frozen.invocation())));
     if (apply) dryRun.show(frozen);
+    details.setExpanded(false);
     acknowledge.setText(
         "<html>I understand this changes the world on "
             + frozen.server().name()
-            + "."
-            + (!frozen.server().sandbox() ? "<br>Studio can’t roll it back." : "")
-            + "</html>");
+            + ".<br>Studio can’t roll it back.</html>");
   }
 
   /// Heads the world command's block and names its toggle by the command, so the row reads as Apply
@@ -1127,6 +1165,7 @@ public final class MutationPanel extends DialogScaffold {
     commandBlock.show(CommandConfirmation.commands(List.of(review.invocation())));
     setDetails(MutationRunText.savedRunDetails(run, history.evictionNotice()));
     reportedReceipt = null;
+    step = null;
     outcomeBanner.removeAll();
     if (run.running()) say(summary, MutationRunText.runningSummary(review));
     else showCompletedRun(run);
@@ -1139,14 +1178,11 @@ public final class MutationPanel extends DialogScaffold {
     var outcome = RunOutcome.of(run, runCheck.verification(run));
     outcomeBanner.add(
         Banner.inline(
-            switch (outcome.tone()) {
-              case INFO -> Banner.Kind.INFO;
-              case WARN -> Banner.Kind.WARN;
-              case ERROR -> Banner.Kind.ERROR;
-            },
+            WorldChangeResult.kind(outcome),
             outcome.headline(RunOutcome.Subject.of(run)),
             null,
             null));
+    step = outcome.step(liveVerificationGuidance(run));
     showCompletedGuidance(run, result, outcome, liveVerificationGuidance(run));
   }
 

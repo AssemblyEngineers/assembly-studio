@@ -44,21 +44,21 @@ public final class StagedReviewControls {
         "review preparation");
   }
 
-  public static void whenAcknowledgementEnabled(MutationPanel panel, Consumer<JCheckBox> confirm)
+  public static void whenSubmitEnabled(MutationPanel panel, Consumer<JButton> confirm)
       throws Exception {
-    var ack = onEdt(() -> acknowledge(panel));
+    var submit = onEdt(() -> panel.button("mutationSubmit"));
     var attempted = new AtomicBoolean();
     awaitState(
         () -> {
           if (attempted.get()) return true;
-          if (!ack.isEnabled()) return false;
+          if (!submit.isEnabled()) return false;
           // File notifications can disable the review on the next EDT turn. Mark the action
           // before running it because the timer can poll again before it stops.
           attempted.set(true);
-          confirm.accept(ack);
+          confirm.accept(submit);
           return true;
         },
-        "the review to allow acknowledgement");
+        "the review to allow the command");
   }
 
   public static List<String> stageRows(Container panel) {

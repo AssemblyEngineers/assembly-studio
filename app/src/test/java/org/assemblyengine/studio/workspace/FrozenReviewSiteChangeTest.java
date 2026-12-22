@@ -21,7 +21,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import javax.swing.JButton;
-import javax.swing.JCheckBox;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -178,7 +177,6 @@ class FrozenReviewSiteChangeTest {
     var gate = new java.util.concurrent.Semaphore(0);
     try {
       SwingUtilities.invokeAndWait(() -> {
-        ((JCheckBox) find(panel, "mutationAcknowledgement")).doClick();
         WorldChangeTestHooks.inputCheckForTest(
             panel,
             frozen -> {
@@ -356,7 +354,6 @@ class FrozenReviewSiteChangeTest {
         assertTrue(reviewing(panel));
         assertActionsBlocked(panel);
         // Exercise the handlers even if an action event was already queued.
-        ((JCheckBox) find(panel, "mutationAcknowledgement")).setSelected(true);
         dispatch((JButton) find(panel, "mutationSubmit"));
         dispatch((JButton) find(panel, "mutationDryRun"));
         assertTrue(runs.history(site).isEmpty());

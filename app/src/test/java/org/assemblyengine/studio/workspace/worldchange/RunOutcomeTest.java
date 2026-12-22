@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.worldchange;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,6 +15,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -406,6 +408,66 @@ class RunOutcomeTest {
         Optional.of(counts));
   }
 
+  private static State differing(OptionalLong cells) {
+    var base = state(Phase.DIFFERENCES, "a".repeat(64), List.of());
+    return new State(
+        base.operation(),
+        Phase.DIFFERENCES,
+        base.snapshot(),
+        List.of(),
+        List.of("r-000000000001"),
+        "text",
+        Optional.empty(),
+        cells);
+  }
+
+  private static String headline(MutationRuns.Run run, State state) {
+    return RunOutcome.of(run, state).headline(RunOutcome.Subject.of(run));
+  }
+
+  private static RunOutcome.Step step(MutationRuns.Run run, State state) {
+    return RunOutcome.of(run, state).step(Optional.empty());
+  }
+
+  @Test
+  void aFinishedApplySaysPlainlyHowItWentAndOffersOneStep(@TempDir Path temporary)
+      throws Exception {
+    var run = completedWrite(temporary, ReadChoice.AFTER_COMMAND);
+    var match = state(Phase.MATCH, "a".repeat(64), List.of());
+    assertEquals("Applied and checked", headline(run, match));
+    assertNull(step(run, match));
+
+    assertEquals("Applied, but 3 cells differ", headline(run, differing(OptionalLong.of(3))));
+    assertEquals("Applied, but 1 cell differs", headline(run, differing(OptionalLong.of(1))));
+    assertEquals("Applied, but the world differs", headline(run, differing(OptionalLong.empty())));
+    assertEquals(RunOutcome.Step.RUN, step(run, differing(OptionalLong.of(3))));
+
+    var reading = state(Phase.REFRESHING, null, List.of("r-000000000001"));
+    assertEquals("Applied, checking the world now", headline(run, reading));
+    assertNull(step(run, reading));
+
+    var failed = state(Phase.READ_FAILED, null, List.of("r-000000000001"));
+    assertEquals("Applied, not checked yet", headline(run, failed));
+    assertEquals(RunOutcome.Step.VERIFY, step(run, failed));
+    assertEquals(
+        RunOutcome.Step.FETCH,
+        RunOutcome.of(run, failed).step(Optional.of("Another command is running.")),
+        "a check that can't run now is not the step");
+  }
+
+  /// The engine says it finished and the saved records don't. Neither is taken over the other.
+  @Test
+  void aCompletionTheRecordsDoNotConfirmIsNotCalledApplied(@TempDir Path temporary)
+      throws Exception {
+    var run = settled(temporary, plan -> exited(finished(plan)), DISAGREE);
+    assertEquals("Studio can’t tell if this finished", headline(run, null));
+    assertEquals(RunOutcome.Step.INSPECT, step(run, null));
+    var words =
+        RunOutcome.of(run, null)
+            .guidance(RunOutcome.Subject.of(run), ReadChoice.NONE, Optional.empty());
+    assertTrue(words.startsWith("The engine reported completion, but"), words);
+  }
+
   /// Positions a rollback leaves alone on purpose are not differences.
   @Test
   void positionsTheRollbackLeftAloneAreNeitherADifferenceNorAMatch(@TempDir Path temporary)
@@ -481,8 +543,28 @@ class RunOutcomeTest {
 
     var unknown = assertInstanceOf(RunOutcome.WorldUnknown.class, outcome);
     assertEquals(Cause.TOO_MANY_PROCESSES, unknown.cause());
-    assertEquals(
-        "Studio stopped the command because it started too many processes. Its outcome is unknown.",
-        outcome.headline(RunOutcome.Subject.of(run)));
+    assertEquals("Studio can’t tell if this finished", headline(run, null));
+    var words = outcome.guidance(RunOutcome.Subject.of(run), ReadChoice.NONE, Optional.empty());
+    assertTrue(
+        words.startsWith("Studio stopped the command because it started too many processes. "),
+        words);
+  }
+
+  @Test
+  void aStagedApplyStoppedForTooManyProcessesStillSaysWhy(@TempDir Path temporary)
+      throws Exception {
+    var run =
+        settled(
+            temporary,
+            plan ->
+                new ProcessRunner.TooManyProcesses(
+                    256, cutOff(stage(plan)), ProcessLifecycleFixtures.exited()),
+            AGREE);
+    var outcome = RunOutcome.of(run, null);
+
+    assertTrue(outcome.recoveryAvailable());
+    var words = outcome.guidance(RunOutcome.Subject.of(run), ReadChoice.NONE, Optional.empty());
+    assertTrue(words.startsWith("Studio stopped the command because it started too many"), words);
+    assertTrue(words.contains("Inspect the saved command results"), words);
   }
 }

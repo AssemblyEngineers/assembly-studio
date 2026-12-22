@@ -101,6 +101,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 class StagedOperationTest {
   private static final String RECEIPT_GAP = "Roll back is unavailable. Receipt sequence has a gap.";
+  private static final String SINGLE_HEADING = "Roll back applied change r-3 on sandbox?";
+  private static final String AGGREGATE_HEADING = "Roll back 3 stages on sandbox?";
   @TempDir Path temporary;
   private StagedOperationFixture fixture;
   private final StandIns standIns = new StandIns();
@@ -125,7 +127,7 @@ class StagedOperationTest {
       awaitDeferredApply(panel, runs, FIRST, 1);
       var summary = onEdt(() -> text(panel, "mutationSummary"));
       var firstCheck = onEdt(() -> checkButton(panel));
-      assertTrue(onEdt(panel::headingText).contains(first.id()));
+      assertTrue(onEdt(panel::headingText).contains(CommandDefaults.shortId(first.id())));
       SwingUtilities.invokeAndWait(() -> button(panel, "mutationEdit").doClick(0));
       deferApply(panel, second.id(), 0);
       awaitDeferredApply(panel, runs, SECOND, 2);
@@ -428,7 +430,6 @@ class StagedOperationTest {
       var follow = named(panel, JCheckBox.class, box -> "mutationFollowUp".equals(box.getName()));
       assertTrue(follow.isVisible() && follow.isSelected());
       follow.doClick(0);
-      acknowledge(panel).doClick(0);
       assertTrue(WorldChangeTestHooks.button(panel, "mutationSubmit").isEnabled());
       WorldChangeTestHooks.button(panel, "mutationSubmit").doClick(0);
     });
@@ -561,14 +562,14 @@ class StagedOperationTest {
           value -> value.endsWith(expected),
           () -> {
             assertPreview(panel, "mutationDryRunCommandPreview", arguments);
-            assertFalse(WorldChangeTestHooks.button(panel, "mutationSubmit").isEnabled());
+            assertTrue(WorldChangeTestHooks.button(panel, "mutationSubmit").isEnabled());
             assertTrue(fixtureArgumentsEmpty());
             button(panel, "mutationDryRun").doClick(0);
             assertEquals("Dry run: asking the server…", result.getText());
             assertFalse(WorldChangeTestHooks.button(panel, "mutationSubmit").isEnabled());
           },
           expected);
-      assertFalse(onEdt(() -> WorldChangeTestHooks.button(panel, "mutationSubmit").isEnabled()));
+      assertTrue(onEdt(() -> WorldChangeTestHooks.button(panel, "mutationSubmit").isEnabled()));
       assertEquals(arguments, fixture.arguments());
       assertEquals(receipts, receiptIds());
       assertEquals(versions, receiptVersions(receipts));
@@ -634,23 +635,23 @@ class StagedOperationTest {
   }
 
   @Test
-  void rollbackScopeSwitchRenewsAcknowledgementAndMissingStageBlocksAggregate() throws Exception {
+  void rollbackScopeSwitchNeedsAnotherReviewAndMissingStageBlocksAggregate() throws Exception {
     var plan = fixture.savePlan(27, 10, 10, 7);
     var other = fixture.savePlan(7, 7);
     fixture.saveApplied(plan, 10, 10, 7);
     var panel = rollbackPanel(THIRD, new MutationRuns(), false, null);
     try {
       review(panel);
-      assertRollbackReview(panel, "Roll back 7 cells on sandbox.", THIRD, false);
+      assertRollbackReview(panel, SINGLE_HEADING, 7, THIRD, false);
       changeScope(panel, true);
-      assertRollbackReview(panel, "Roll back 27 cells across 3 stages on sandbox.", THIRD, true);
+      assertRollbackReview(panel, AGGREGATE_HEADING, 27, THIRD, true);
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(
             List.of("Stage 3: r-3 · 7 cells", "Stage 2: r-2 · 10 cells", "Stage 1: r-1 · 10 cells"),
             stageRows(panel));
       });
       changeScope(panel, false);
-      assertRollbackReview(panel, "Roll back 7 cells on sandbox.", THIRD, false);
+      assertRollbackReview(panel, SINGLE_HEADING, 7, THIRD, false);
       assertTrue(fixture.arguments().isEmpty());
 
       // Distinguish an invalid receipt sequence from a readable store missing one plan stage.
@@ -692,9 +693,10 @@ class StagedOperationTest {
       SwingUtilities.invokeAndWait(() -> panel.refreshDefaults(recorded));
       review(panel);
       SwingUtilities.invokeAndWait(() -> {
-        assertEquals(
-            "Roll back completed stages on sandbox. The total is unknown.", panel.headingText());
-        acknowledge(panel).doClick(0);
+        assertEquals("Roll back 2 stages on sandbox?", panel.headingText());
+        var effect = text(panel, "mutationEffect").getText();
+        assertTrue(effect.contains("do not account for every completed stage"), effect);
+        assertFalse(acknowledge(panel).isVisible());
         assertEquals(
             "Studio can’t name every stage this would roll back. Roll back one applied change instead.",
             WorldChangeTestHooks.button(panel, "mutationSubmit").getToolTipText());
@@ -802,7 +804,7 @@ class StagedOperationTest {
     var panel = rollbackPanel(THIRD, runs, false, null);
     try {
       review(panel);
-      assertRollbackReview(panel, "Roll back 7 cells on sandbox.", THIRD, false);
+      assertRollbackReview(panel, SINGLE_HEADING, 7, THIRD, false);
       assertTrue(fixture.arguments().isEmpty());
       var summary = onEdt(() -> text(panel, "mutationSummary"));
       awaitText(
@@ -890,13 +892,13 @@ class StagedOperationTest {
     try {
       SwingUtilities.invokeAndWait(() -> panel.onCompleted(view::operationCompleted));
       review(panel);
-      assertRollbackReview(panel, "Roll back 27 cells across 3 stages on sandbox.", THIRD, true);
+      assertRollbackReview(panel, AGGREGATE_HEADING, 27, THIRD, true);
       var summary = onEdt(() -> text(panel, "mutationSummary"));
       awaitText(
           summary,
           value -> value.contains("You chose to read the world after the command finished."),
           () -> {
-            var note = text(panel, "mutationFollowNote").getText();
+            var note = text(panel, "mutationComparisonNote").getText();
             assertTrue(note.contains("saved block samples"));
             assertTrue(note.contains("uses local files"));
             assertTrue(
@@ -1248,6 +1250,7 @@ class StagedOperationTest {
   private static void changeScopeInput(MutationPanel panel, boolean all) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       WorldChangeTestHooks.button(panel, "mutationEdit").doClick(0);
+      assertFalse(WorldChangeTestHooks.button(panel, "mutationSubmit").isEnabled());
       var scope = stagedRollback(panel);
       assertTrue(scope.isEnabled());
       scope.doClick(0);
@@ -1256,14 +1259,15 @@ class StagedOperationTest {
   }
 
   private void assertRollbackReview(
-      MutationPanel panel, String heading, String receipt, boolean all) throws Exception {
+      MutationPanel panel, String heading, int cells, String receipt, boolean all)
+      throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(heading, panel.headingText());
+      var effect = text(panel, "mutationEffect").getText();
+      assertTrue(effect.contains("up to " + cells + " cells."), effect);
       assertPreview(panel, "mutationPreview", fixture.rollbackArguments(receipt, all));
       var submit = WorldChangeTestHooks.button(panel, "mutationSubmit");
-      assertFalse(acknowledge(panel).isSelected());
-      assertFalse(submit.isEnabled());
-      acknowledge(panel).doClick(0);
+      assertFalse(acknowledge(panel).isVisible());
       assertTrue(submit.isEnabled(), submit.getToolTipText());
     });
   }

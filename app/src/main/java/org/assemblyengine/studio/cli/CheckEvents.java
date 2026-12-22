@@ -10,6 +10,7 @@ import static org.assemblyengine.studio.cli.EventFields.string;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.Set;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.json.Json;
@@ -39,7 +40,12 @@ public final class CheckEvents {
     }
   }
 
-  public record Differs(String planId, String measure, long count) implements Result {}
+  public record Differs(String planId, String measure, long count) implements Result {
+    /// How many cells differ, or empty when the engine counted physical findings instead.
+    public OptionalLong cells() {
+      return "cells_differing".equals(measure) ? OptionalLong.of(count) : OptionalLong.empty();
+    }
+  }
 
   public record NotChecked(List<EngineFinding> findings) implements Result {
     public NotChecked {

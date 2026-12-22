@@ -20,7 +20,7 @@ import static org.assemblyengine.studio.workspace.worldchange.StagedReviewContro
 import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.stageRows;
 import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.stagedRollback;
 import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.text;
-import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.whenAcknowledgementEnabled;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.whenSubmitEnabled;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -188,7 +188,9 @@ class StagedOperationChainTest {
             "--server",
             SERVER);
     SwingUtilities.invokeAndWait(() -> {
-      assertEquals("Apply 27 writes and 0 clears to sandbox.", panel.headingText());
+      assertEquals(
+          "Apply plan " + CommandDefaults.shortId(plan.id()) + " to sandbox?", panel.headingText());
+      assertTrue(text(panel, "mutationEffect").getText().startsWith("Changes 27 cells in "));
       assertEquals(
           List.of(
               "Stage 1: 10 plan units. Pending.",
@@ -228,15 +230,20 @@ class StagedOperationChainTest {
       review(panel);
     }
     var cells = stages.stream().mapToLong(Stage::cells).sum();
-    var scope = aggregate ? " across " + stages.size() + " stages" : "";
+    var heading =
+        aggregate
+            ? "Roll back " + stages.size() + " stages on sandbox?"
+            : "Roll back applied change " + CommandDefaults.shortId(receipt) + " on sandbox?";
     SwingUtilities.invokeAndWait(() -> {
-      assertEquals("Roll back " + cells + " cells" + scope + " on sandbox.", panel.headingText());
+      assertEquals(heading, panel.headingText());
+      var effect = text(panel, "mutationEffect").getText();
+      assertTrue(effect.contains("up to " + cells + " cells."), effect);
       assertEquals(
           aggregate ? stages.stream().map(Stage::row).toList() : List.of(), stageRows(panel));
       if (stages.equals(REMAINING)) {
         // A file notification can arrive between reviewing the remaining stages and confirming.
         panel.siteFilesMayHaveChanged(List.of());
-        assertFalse(acknowledge(panel).isEnabled());
+        assertFalse(WorldChangeTestHooks.button(panel, "mutationSubmit").isEnabled());
       }
     });
     var command = fixture.rollbackArguments(receipt, aggregate);
@@ -324,22 +331,16 @@ class StagedOperationChainTest {
 
   private void submit(MutationPanel panel, List<String> command) throws Exception {
     int before = runs.history(fixture.site).size();
-    whenAcknowledgementEnabled(
+    whenSubmitEnabled(
         panel,
-        ack -> {
+        submit -> {
           assertEquals(preview(List.of(command)), text(panel, "mutationPreview").getText());
           assertEquals(
               preview(fetchArguments()), text(panel, "mutationFollowCommandPreview").getText());
           var follow =
               named(panel, JCheckBox.class, check -> "mutationFollowUp".equals(check.getName()));
           assertTrue(follow.isVisible() && follow.isSelected());
-          var submit = WorldChangeTestHooks.button(panel, "mutationSubmit");
-          assertFalse(ack.isSelected());
-          assertFalse(submit.isEnabled());
-          submit.doClick(0);
-          assertEquals(before, runs.history(fixture.site).size());
-          ack.doClick(0);
-          assertTrue(submit.isEnabled(), submit.getToolTipText());
+          assertFalse(acknowledge(panel).isVisible());
           assertEquals(before, runs.history(fixture.site).size());
           submit.doClick(0);
           assertFalse(submit.isEnabled());

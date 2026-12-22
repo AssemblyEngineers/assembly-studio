@@ -40,6 +40,12 @@ public final class CommandRunFollowing {
     /// A run may have written the site's saved files.
     void savedFilesMayHaveChanged();
 
+    /// An Apply or Roll back is under way. Can be reported more than once for a command.
+    void worldCommandRunning();
+
+    /// An Apply or Roll back ended, or one Studio had lost track of was seen to stop.
+    void worldCommandFinished(MutationRuns.Run run);
+
     /// Which command holds the site changed.
     ///
     /// @param worldCommandActive whether a world command still holds the site
@@ -126,6 +132,7 @@ public final class CommandRunFollowing {
       return;
     }
     if (closed) return;
+    updates.worldCommandFinished(run);
     ownershipChanged();
     if (run.savedFilesMayHaveChanged()) updates.savedFilesMayHaveChanged();
   }
@@ -136,6 +143,9 @@ public final class CommandRunFollowing {
       return;
     }
     if (closed) return;
+    // A settled command can still hold the site while its process is not known to have stopped.
+    if (world.historyForCanonical(root).stream().anyMatch(MutationRuns.Run::running))
+      updates.worldCommandRunning();
     updates.ownershipChanged(world.active(root));
   }
 }

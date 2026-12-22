@@ -27,7 +27,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import javax.swing.JButton;
-import javax.swing.JCheckBox;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JTextArea;
@@ -503,12 +502,9 @@ public class RecoveryPanelTest {
           return review;
         });
     try {
-      var acknowledge = onEdt(() -> (JCheckBox) named(panel, "mutationAcknowledgement"));
-      SwingTestSignals.awaitEnabled(acknowledge);
-      SwingUtilities.invokeAndWait(() -> {
-        acknowledge.doClick();
-        ((JButton) named(panel, "mutationSubmit")).doClick();
-      });
+      var submit = onEdt(() -> WorldChangeTestHooks.button(panel, "mutationSubmit"));
+      SwingTestSignals.awaitEnabled(submit);
+      SwingUtilities.invokeAndWait(submit::doClick);
       var run = completed.poll(5, TimeUnit.SECONDS);
       assertNotNull(run, "The confirmed Apply did not finish");
       SwingTestSignals.awaitState(() -> !runs.awaitingHandoff(fixture.site), "result delivery");

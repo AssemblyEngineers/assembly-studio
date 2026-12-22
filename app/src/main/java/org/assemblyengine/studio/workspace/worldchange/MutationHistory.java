@@ -18,6 +18,7 @@ import javax.swing.ListCellRenderer;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import org.assemblyengine.studio.cli.MutationEvidence;
+import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.MutationRuns.Run;
 import org.assemblyengine.studio.ui.Buttons;
@@ -29,7 +30,10 @@ import org.assemblyengine.studio.workspace.command.CommandDefaults;
 
 /// Presents the retained runs without deriving identity from their mutable position or status.
 final class MutationHistory {
-  private record Entry(long number, String label, String dayAndTime, String fullTime) {
+  /// @param label tells the run apart in the list of them, by its number
+  /// @param command what it did and where, for the heading of a result on its own
+  private record Entry(
+      long number, String label, String command, String dayAndTime, String fullTime) {
     static Entry of(long number, Run run) {
       var review = run.review();
       var mode =
@@ -48,6 +52,11 @@ final class MutationHistory {
       return new Entry(
           number,
           "Run " + number + " · " + mode + " · " + target,
+          mode
+              + " "
+              + CommandDefaults.shortId(id)
+              + (review.mode() == MutationReview.Mode.APPLY ? " to " : " on ")
+              + review.server().name(),
           seen == null ? "" : "Seen " + Dates.dayAndTime(seen),
           seen == null ? "" : "Result seen by Studio on " + Dates.format(seen) + ".");
     }
@@ -221,8 +230,10 @@ final class MutationHistory {
     return false;
   }
 
+  /// Names a run on show, by its number only beside the list it was chosen from.
   String title(Run run) {
-    return entry(run).label();
+    var entry = entry(run);
+    return disclosure.toggle().isSelected() ? entry.label() : entry.command();
   }
 
   void describe(Run run) {

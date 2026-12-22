@@ -61,7 +61,7 @@ final class MutationRunText {
   static String runningSummary(MutationReview review) {
     boolean applying = review.mode() == MutationReview.Mode.APPLY;
     return (applying
-            ? "Applying " + FrozenReviewFacts.changes(review) + " to "
+            ? "Applying plan " + CommandDefaults.shortId(review.artifact()) + " to "
             : "Rolling back cells on ")
         + review.server().name()
         + review
@@ -88,7 +88,7 @@ final class MutationRunText {
     if (events == null) return new ReportedResult(null, "");
     var terminal = events.reportedTerminal();
     String receipt = terminal == null ? null : terminal.receiptId();
-    var text = new StringBuilder(terminalText(terminal, result.status(), review.server().name()));
+    var text = new StringBuilder(terminalText(terminal, result.status()));
     if (review.mode() != MutationReview.Mode.APPLY)
       RollbackReport.appendProcess(text, result, false);
     var stages = events.reportedStages();
@@ -104,21 +104,15 @@ final class MutationRunText {
   }
 
   private static String terminalText(
-      MutationEvents.Terminal terminal, MutationOutcome.Status status, String server) {
+      MutationEvents.Terminal terminal, MutationOutcome.Status status) {
     if (terminal == null) return "";
     if (!terminal.findings().isEmpty())
       return "\nEngine output: " + terminal.findings().getFirst().message();
     if (terminal.faultMessage() != null) return "\nEngine output: " + terminal.faultMessage();
     if (status != MutationOutcome.Status.REPORTED_SUCCESS) return "";
-    String text = "\nServer: " + server;
-    if (terminal.receiptId() != null)
-      text += "\nRecord: " + CommandDefaults.shortId(terminal.receiptId());
-    if (terminal.rollsBack() == null && terminal.cells() != null)
-      text +=
-          "\nThe engine reported "
-              + RollbackReport.cells(terminal.cells())
-              + " in the Apply request.";
-    return text;
+    return terminal.receiptId() == null
+        ? ""
+        : "\nRecord: " + CommandDefaults.shortId(terminal.receiptId());
   }
 
   /// The server, and the plan or receipt with what its record says, as the review read them.

@@ -2,10 +2,13 @@ package org.assemblyengine.studio.workspace.worldchange;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -128,6 +131,7 @@ public final class OperationFollowThrough {
   /// @param unchecked the Apply receipts still to be checked against it
   /// @param text the sentence the status and the Run drawer give
   /// @param restoration the compared counts or explicit unavailability for a rollback
+  /// @param differingCells how many cells the checks found different, or empty when no check said
   public record State(
       Operation operation,
       Phase phase,
@@ -135,7 +139,27 @@ public final class OperationFollowThrough {
       List<String> unchecked,
       List<String> differences,
       String text,
-      Optional<RollbackComparison> restoration) {
+      Optional<RollbackComparison> restoration,
+      OptionalLong differingCells) {
+    public State(
+        Operation operation,
+        Phase phase,
+        String snapshot,
+        List<String> unchecked,
+        List<String> differences,
+        String text,
+        Optional<RollbackComparison> restoration) {
+      this(
+          operation,
+          phase,
+          snapshot,
+          unchecked,
+          differences,
+          text,
+          restoration,
+          OptionalLong.empty());
+    }
+
     State(
         Operation operation,
         Phase phase,
@@ -169,6 +193,7 @@ public final class OperationFollowThrough {
       unchecked = List.copyOf(unchecked);
       differences = List.copyOf(differences);
       Objects.requireNonNull(restoration);
+      Objects.requireNonNull(differingCells);
     }
   }
 
@@ -211,6 +236,9 @@ public final class OperationFollowThrough {
   private final BooleanSupplier open;
   private final Consumer<State> changed;
   private State state;
+  // The cells each check of this operation found different, by applied change. A check from an
+  // earlier session left only its verdict, so a total needs every one of them.
+  private final Map<String, Long> differing = new HashMap<>();
 
   OperationFollowThrough(Runner runner, Consumer<State> changed) {
     this(runner, () -> true, changed);
@@ -231,6 +259,7 @@ public final class OperationFollowThrough {
   /// @param refresh whether the review's reads are to run now
   void completed(Operation operation, boolean refresh) {
     if (!open.getAsBoolean()) return;
+    differing.clear();
     if (operation.reads().isEmpty()) {
       set(
           operation,
@@ -535,8 +564,10 @@ public final class OperationFollowThrough {
                 case CheckEvents.NotChecked ignored -> false;
                 case null, default -> true;
               };
-          if (!didFail && result instanceof CheckEvents.Differs) differences.add(id);
-          else if (didFail
+          if (!didFail && result instanceof CheckEvents.Differs differs) {
+            differences.add(id);
+            differs.cells().ifPresent(cells -> differing.put(id, cells));
+          } else if (didFail
               || !(result instanceof CheckEvents.Landed landed
                   && landed.coverage() == CheckEvents.Coverage.FULL)) unchecked.add(id);
           verify(operation, snapshot, receipts, at + 1, unchecked, differences, failed || didFail);
@@ -560,12 +591,21 @@ public final class OperationFollowThrough {
                 ? Phase.INCOMPLETE
                 : !differences.isEmpty() ? Phase.DIFFERENCES : Phase.MATCH;
     set(
-        operation,
-        phase,
-        snapshot,
-        unchecked,
-        differences,
-        OperationStatusText.checked(operation, snapshot, unchecked, differences, phase));
+        new State(
+            operation,
+            phase,
+            snapshot,
+            unchecked,
+            differences,
+            OperationStatusText.checked(operation, snapshot, unchecked, differences, phase),
+            Optional.empty(),
+            differingCells(differences)));
+  }
+
+  private OptionalLong differingCells(List<String> differences) {
+    if (differences.isEmpty() || !differing.keySet().containsAll(differences))
+      return OptionalLong.empty();
+    return OptionalLong.of(differences.stream().mapToLong(differing::get).sum());
   }
 
   /// Whether there is unfinished work to keep for the next time the site opens. An earlier Apply

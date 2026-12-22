@@ -28,7 +28,7 @@ final class WorldCommandWalk {
   // The labels the confirming button takes (MutationPanel#submitLabel), used only to report
   // whether the confirmation is showing.
   private static final Set<String> CONFIRMING =
-      Set.of("Apply", "Apply and verify", "Roll back", "Roll back and read world");
+      Set.of("Apply", "Apply and check", "Roll back", "Roll back and read world");
   private static final String REVIEW = "Review change";
   private static final String PREPARING = "Preparing the review";
 

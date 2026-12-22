@@ -215,6 +215,7 @@ import org.assemblyengine.studio.workspace.site.SiteDiskChange;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
+import org.assemblyengine.studio.workspace.worldchange.LastWorldChange;
 import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough;
 import org.assemblyengine.studio.workspace.worldchange.OperationNotices;
@@ -2886,6 +2887,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       SiteOperationVerification verification,
       OperationVerificationCommand check,
       OperationNotices notices,
+      LastWorldChange last,
       CommandRunFollowing following) {
     /// Drops what a check or a run history reports from now on.
     void close() {
@@ -2900,7 +2902,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var notices = new OperationNotices(status, verification, siteActions, this::run);
     var following =
         new CommandRunFollowing(site.root(), localCommandRuns, mutationRuns, new RunUpdates());
-    return new Runs(verification, check, notices, following);
+    var last = new LastWorldChange(check, result -> planPane.result(result));
+    return new Runs(verification, check, notices, last, following);
   }
 
   /// What the window updates as the site's runs change.
@@ -2936,6 +2939,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     @Override
     public void savedFilesMayHaveChanged() {
       files.commandFinished(WorkspaceView.this::refreshArtifacts);
+    }
+
+    @Override
+    public void worldCommandRunning() {
+      runs.last().running();
+    }
+
+    @Override
+    public void worldCommandFinished(MutationRuns.Run run) {
+      runs.last().finished(run);
     }
 
     @Override
@@ -2985,6 +2998,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (dock instanceof DeskHooks desk) desk.operationChanged(state);
     if (!runs.verification().isCurrent(state)) return;
     runs.notices().changed(state);
+    runs.last().checked(state);
     refreshCommandAvailability();
   }
 

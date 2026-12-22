@@ -34,6 +34,7 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JTextField;
+import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.cli.CommandReport;
@@ -838,6 +839,7 @@ class SiteServersTest {
       await("the review", () -> find(panel.get(), "mutationEdit").isEnabled());
       onEdt(() -> {
         // The file nobody typed is named in full before anything can run.
+        ((JToggleButton) find(panel.get(), "mutationExact")).doClick();
         assertEquals(file.toString(), fact(panel.get(), "Servers file"));
         var command = ((JTextComponent) find(panel.get(), "mutationArguments")).getText();
         assertTrue(command.contains("--servers"), command);
@@ -845,7 +847,7 @@ class SiteServersTest {
         assertTrue(command.contains("main"), command);
         assertFalse(command.contains(KEY), command);
         assertNull(memory.state().serversFile(), "a review alone remembers nothing");
-        ((JCheckBox) find(panel.get(), "mutationAcknowledgement")).doClick();
+        assertFalse(find(panel.get(), "mutationAcknowledgement").isVisible());
         ((JButton) find(panel.get(), "mutationSubmit")).doClick();
       });
       // Remembered once the run has checked the review again, which it does off this thread.
@@ -1016,7 +1018,6 @@ class SiteServersTest {
     if (dryRun) {
       ((JButton) find(panel, "mutationDryRun")).doClick();
     } else {
-      ((JCheckBox) find(panel, "mutationAcknowledgement")).doClick();
       ((JButton) find(panel, "mutationSubmit")).doClick();
     }
   }
@@ -1184,7 +1185,6 @@ class SiteServersTest {
       await("the dry run to end", () -> find(panel, "mutationSubmit").isVisible());
       onEdt(() -> {
         assertNull(memory.state().serversFile(), "a refused dry run remembers nothing");
-        ((JCheckBox) find(panel, "mutationAcknowledgement")).doClick();
         ((JButton) find(panel, "mutationSubmit")).doClick();
       });
       await(
