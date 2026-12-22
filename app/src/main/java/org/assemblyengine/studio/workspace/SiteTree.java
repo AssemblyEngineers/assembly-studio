@@ -1308,10 +1308,13 @@ final class SiteTree extends ToolWindow {
     }
   }
 
+  /// The least space between an element's name and its extent, so the two read as two columns.
+  private static final int EXTENT_CLEARANCE = StudioTheme.px("space-8");
+
   /// Whether an element's extent leaves its whole name in `room`. The name is what a reader looks
   /// for, so the extent gives way first; the row's tooltip and the Inspector still say it.
   static boolean extentFits(String name, FontMetrics metrics, int room, int extentWidth) {
-    return metrics.stringWidth(name) + extentWidth <= room;
+    return metrics.stringWidth(name) + EXTENT_CLEARANCE + extentWidth <= room;
   }
 
   /// `text` shortened by its middle to fit `room`, an equal share of each end, or unchanged when it

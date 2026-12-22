@@ -158,7 +158,7 @@ class StudioDeskTest {
           new ReferenceFit(
               1440, 900, 264, 0, 221, new WorkWidths(496, 596), new WorkWidths(496, 626)),
           new ReferenceFit(
-              1920, 983, 240, 340, 241, new WorkWidths(512, 738), new WorkWidths(512, 768)));
+              1920, 983, 264, 340, 241, new WorkWidths(512, 714), new WorkWidths(512, 744)));
 
   @AfterEach
   void finishWorkspaceWrites() throws Exception {

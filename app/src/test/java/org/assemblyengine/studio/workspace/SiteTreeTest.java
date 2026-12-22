@@ -528,7 +528,19 @@ class SiteTreeTest {
     var metrics = new JLabel().getFontMetrics(StudioTheme.font("code-small"));
     int name = metrics.stringWidth("platform_deck");
     int extent = metrics.stringWidth("32 × 1 × 9");
-    assertTrue(SiteTree.extentFits("platform_deck", metrics, name + extent, extent));
-    assertFalse(SiteTree.extentFits("platform_deck", metrics, name + extent - 1, extent));
+    int clearance = StudioTheme.px("space-8");
+    assertTrue(SiteTree.extentFits("platform_deck", metrics, name + clearance + extent, extent));
+    assertFalse(
+        SiteTree.extentFits("platform_deck", metrics, name + clearance + extent - 1, extent));
+  }
+
+  /// A name that only touches its size note reads as one run of text, so the note gives way until
+  /// the gap between them is a full step of spacing.
+  @Test
+  void anElementsExtentKeepsAGapFromItsName() {
+    var metrics = new JLabel().getFontMetrics(StudioTheme.font("code-small"));
+    int name = metrics.stringWidth("platform_deck");
+    int extent = metrics.stringWidth("32 × 1 × 9");
+    assertFalse(SiteTree.extentFits("platform_deck", metrics, name + extent, extent));
   }
 }
