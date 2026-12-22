@@ -81,6 +81,7 @@ import org.assemblyengine.studio.workspace.dock.PaneRegistry;
 import org.assemblyengine.studio.workspace.dock.PaneResize;
 import org.assemblyengine.studio.workspace.dock.PaneSpec;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
+import org.assemblyengine.studio.workspace.dock.WindowPlacement;
 import org.assemblyengine.studio.workspace.dock.WorkspaceFit;
 import org.assemblyengine.studio.workspace.dock.WorkspacePanes;
 import org.assemblyengine.studio.workspace.plan.PlanFreshness;
@@ -1291,8 +1292,8 @@ public final class StudioDesk extends StudioPanel
     floatPane(id, null, true);
   }
 
-  /// Moves a pane into its own window, at `bounds` when they are known. The window takes the
-  /// keyboard only when `focus` is set.
+  /// Moves a pane into its own window, at `bounds` when they are known and a screen still shows
+  /// them. The window takes the keyboard only when `focus` is set.
   private void floatPane(String id, Rectangle bounds, boolean focus) {
     var pane = registry.find(id);
     if (pane == null
@@ -1309,7 +1310,9 @@ public final class StudioDesk extends StudioPanel
     closed.remove(id);
     floating.put(id, detached);
     page.detachInto(dialog);
-    if (bounds != null) dialog.setBounds(bounds);
+    // The screen the bounds were on may be gone.
+    var back = WindowPlacement.returned(bounds, WindowPlacement.screens());
+    if (back != null) dialog.setBounds(back);
     else {
       dialog.setSize(
           Math.max(px("dock-properties-width"), size.width),
