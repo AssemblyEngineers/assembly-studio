@@ -1,16 +1,19 @@
 package org.assemblyengine.studio.view3d;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.Registration;
 
 /// The sources of the sections the profile chart draws: the demo's, then each extension's in the
 /// order it registered.
+///
+/// The chart follows the selection: it shows the sources of the last selected element that a source
+/// names, and every source that names none.
 ///
 /// A feed reads its source when it starts and again, on the event thread, each time the source says
 /// it changed; many changes before that read make one. A change that arrives after its feed or the
@@ -20,6 +23,10 @@ final class ProfileFeeds {
   private final Runnable linesChanged;
   private final LinkedHashMap<String, Feed> extensions = new LinkedHashMap<>();
   private Feed demo;
+  // The element selected now, which a source may name only later.
+  private String selected;
+  // The element whose sources the chart shows.
+  private String followed;
   private volatile boolean closed;
 
   /// @param linesChanged runs on the event thread after any feed is read or closed, until [#close]
@@ -65,12 +72,42 @@ final class ProfileFeeds {
     return false;
   }
 
-  /// What every feed last read, the demo's first.
+  /// Follows the selection to its element's sources. A selection that no source names, or none at
+  /// all, leaves the chart as it was.
+  void select(String element) {
+    requireEdt();
+    selected = element;
+    if (!closed && follow()) linesChanged.run();
+  }
+
+  private boolean follow() {
+    if (selected == null || selected.equals(followed)) return false;
+    if (all().noneMatch(data -> data.element().filter(selected::equals).isPresent())) return false;
+    followed = selected;
+    return true;
+  }
+
+  private void changed() {
+    follow();
+    linesChanged.run();
+  }
+
+  private Stream<ProfileData> all() {
+    return Stream.concat(Stream.ofNullable(demo), extensions.values().stream())
+        .map(feed -> feed.data);
+  }
+
+  /// What the chart shows of what each feed last read, the demo's first.
   List<ProfileData> data() {
-    var all = new ArrayList<ProfileData>();
-    if (demo != null) all.add(demo.data);
-    for (var feed : extensions.values()) all.add(feed.data);
-    return List.copyOf(all);
+    return all()
+        .filter(data -> data.element().map(element -> element.equals(followed)).orElse(true))
+        .toList();
+  }
+
+  /// Whether sources have something to draw and none of it shows until one of their elements is
+  /// selected.
+  boolean awaitsSelection() {
+    return data().stream().noneMatch(ProfileData::draws) && all().anyMatch(ProfileData::draws);
   }
 
   /// Closes every feed without announcing what they take away.
@@ -153,7 +190,7 @@ final class ProfileFeeds {
               this::picked);
       if (!active) return;
       data = next;
-      linesChanged.run();
+      ProfileFeeds.this.changed();
     }
 
     /// A pick can arrive after the source went, from a list opened while it was there.
@@ -173,7 +210,7 @@ final class ProfileFeeds {
         if (listener != null) listener.close();
       } finally {
         listener = null;
-        if (!closed) linesChanged.run();
+        if (!closed) ProfileFeeds.this.changed();
       }
     }
   }

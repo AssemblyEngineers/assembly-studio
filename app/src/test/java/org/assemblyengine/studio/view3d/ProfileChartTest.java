@@ -292,27 +292,141 @@ class ProfileChartTest {
             return () -> {};
           }
         };
-    onEdt(Theme.DARK, () -> {
-      var pane = new View3dPane(new TestScene(), text -> {});
-      try {
-        var registration = pane.extensionProfile("bridge", source);
-        var view = pane.profileView();
-        assertFalse(view.showsEmpty(), "markers alone are a chart");
-        assertEquals("1 marker.", view.summary());
-        var data = view.shown().getFirst();
-        assertEquals(List.of(support), data.markers());
-        assertEquals(OptionalDouble.of(50), data.selectedAt());
-        view.pickMarker(data, support);
-        assertEquals(List.of(new Pick(50, Optional.of("s1"))), picks);
+    onEdt(
+        Theme.DARK,
+        () -> {
+          var pane = new View3dPane(new TestScene(), text -> {});
+          try {
+            var registration = pane.extensionProfile("bridge", source);
+            var view = pane.profileView();
+            assertFalse(view.showsEmpty(), "markers alone are a chart");
+            assertEquals("1 marker.", view.summary());
+            var data = view.shown().getFirst();
+            assertEquals(List.of(support), data.markers());
+            assertEquals(OptionalDouble.of(50), data.selectedAt());
+            view.pickMarker(data, support);
+            assertEquals(List.of(new Pick(50, Optional.of("s1"))), picks);
 
-        registration.close();
-        assertTrue(view.showsEmpty());
-        view.pickMarker(data, support);
-        assertEquals(1, picks.size(), "a pick from before the source went reaches nothing");
-      } finally {
-        pane.close();
-      }
-    });
+            registration.close();
+            assertTrue(view.showsEmpty());
+            view.pickMarker(data, support);
+            assertEquals(1, picks.size(), "a pick from before the source went reaches nothing");
+          } finally {
+            pane.close();
+          }
+        });
+  }
+
+  @Test
+  void theChartFollowsTheSelectedElementAndKeepsTheLastOne() throws Exception {
+    var bridge = new Tied("bridge", "Deck");
+    var tunnel = new Tied("tunnel", "Cover");
+    var ground = new Tied(null, "Ground");
+    onEdt(
+        Theme.DARK,
+        () -> {
+          var pane = new View3dPane(new TestScene(), text -> {});
+          try {
+            pane.extensionProfile("bridge", bridge);
+            var view = pane.profileView();
+            assertTrue(view.showsEmpty(), "nothing is selected yet");
+            assertEquals("Select an element that has a profile.", view.summary());
+
+            pane.selectElement("tunnel");
+            assertTrue(view.showsEmpty(), "no source names the tunnel yet");
+            pane.extensionProfile("tunnel", tunnel);
+            assertEquals(List.of("Cover"), labels(view), "the selected element's source arrived");
+
+            pane.extensionProfile("ground", ground);
+            assertEquals(List.of("Cover", "Ground"), labels(view));
+            pane.selectElement("bridge");
+            assertEquals(List.of("Deck", "Ground"), labels(view));
+            pane.selectElement("chimney");
+            assertEquals(List.of("Deck", "Ground"), labels(view), "no source names it");
+            pane.selectElement(null);
+            assertEquals(List.of("Deck", "Ground"), labels(view), "nothing is selected");
+            pane.selectElement("tunnel");
+            assertEquals(List.of("Cover", "Ground"), labels(view));
+          } finally {
+            pane.close();
+          }
+        });
+  }
+
+  @Test
+  void pickingAMarkerFramesItsCellsInTheSceneAndThenTellsTheSource() throws Exception {
+    var box = new Jobs.Box(new Jobs.Cell(200, 10, 300), new Jobs.Cell(203, 14, 303));
+    var support = new Marker("s1", 50, 10, 40, "P1", MarkerState.NORMAL, Optional.of(box));
+    var seen = new ArrayList<ViewMode>();
+    var holder = new View3dPane[1];
+    var source =
+        new Tied(null, "Deck") {
+          @Override
+          public List<Marker> markers() {
+            return List.of(support);
+          }
+
+          @Override
+          public void picked(Pick pick) {
+            seen.add(holder[0].mode());
+          }
+        };
+    onEdt(
+        Theme.DARK,
+        () -> {
+          var pane = new View3dPane(new TestScene(), text -> {});
+          holder[0] = pane;
+          try {
+            pane.extensionProfile("bridge", source);
+            pane.setMode(ViewMode.PROFILE);
+            pane.setSize(WIDTH, 600);
+            layout(pane);
+            var view = pane.profileView();
+            paint(view);
+            var before = pane.camera();
+            var hit = view.chart().layoutPainted().markers().getFirst();
+            click(view.chart(), hit.x(), hit.y());
+            assertEquals(ViewMode.SCENE, pane.mode());
+            assertEquals(List.of(ViewMode.SCENE), seen, "the source hears of it after the framing");
+            var after = pane.camera();
+            assertNotEquals(before, after);
+            pane.moveTo(before);
+            pane.frameFinding(new SliceSource.Extent(200, 10, 300, 203, 14, 303));
+            assertEquals(pane.camera(), after, "the marker's cells were framed");
+          } finally {
+            pane.close();
+          }
+        });
+  }
+
+  private static List<String> labels(ProfileView view) {
+    return view.series().stream().map(ProfileView.Series::label).toList();
+  }
+
+  /// A source of one line that may name an element.
+  private static class Tied implements ProfileSource {
+    private final String element;
+    private final String label;
+
+    Tied(String element, String label) {
+      this.element = element;
+      this.label = label;
+    }
+
+    @Override
+    public List<Line> lines() {
+      return List.of(line(label, 20));
+    }
+
+    @Override
+    public Optional<String> element() {
+      return Optional.ofNullable(element);
+    }
+
+    @Override
+    public Registration listen(Runnable changed) {
+      return () -> {};
+    }
   }
 
   private static ProfileView view(ProfileData... data) {
