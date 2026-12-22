@@ -446,3 +446,23 @@ Open, most valuable first:
 6. Fixed: menus and the shortcuts dialog spell Page Up, Page Down, Home and End. The macOS
    screen menu bar draws its own glyphs and may still show them.
 7. Fixed: the Mouse and trackpad controls dialog shows every row whole.
+
+## Seen in the final capture review
+
+Opening the last capture set and walkthrough turned up four things that are not fixed. Ranked by
+how much they show.
+
+1. In high contrast the Apply confirmation is taller than a 1440x900 window and leaves an empty band
+   between "Read the world again" and the acknowledgement
+   (`walkthrough/sam-local/05-world-apply-confirmation-hc.png`). Dark and light fit. The sheet
+   should take its height from its content in every theme and scroll its facts when the window is
+   short. Size: small.
+2. The tooltip on an element's name in the Inspector opens over the Min row and has no edge on
+   Dark, so it reads as broken layout (`walkthrough/mina/06-field-help.png`). It should open
+   beside the pane or above the name, and tooltips need the card edge that sheets got. Size: small.
+3. In Side view a one block high element has its name tag, its finding code and its outline drawn
+   on top of each other (`view-side-1440x900.png`, all themes). The finding code should move
+   outside the outline when the element is thinner than the label. Size: small.
+4. In Top view the recorded terrain tile is drawn soft, scaled up from its samples, next to crisp
+   cell hatching (`view-top-1440x900.png`). Nearest-neighbour scaling would match the blocks.
+   Size: small.

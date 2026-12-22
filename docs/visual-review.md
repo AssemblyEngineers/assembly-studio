@@ -158,6 +158,9 @@ site, its sizes and the steps that reach the state. Drive the app through action
 - The panel shown while a site opens. The app's `ScreenshotTest` covers it.
 - The macOS title bar, which the capture removes so that sizes are exact.
 - Motion. Captures never turn it on, so each image is the end state of a change.
+- A change of display scale. The 3D view is drawn at the scale of the main display, so a set
+  captured at 1x differs from one captured at 2x along every block edge and grid line. After the
+  display changes, a pixel comparison with an older set says nothing. Open the whole set again.
 
 ## Walk a task and see motion
 
