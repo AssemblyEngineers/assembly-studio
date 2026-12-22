@@ -146,6 +146,11 @@ Everything that floats over the canvas is one family: `surface-raised` with a `b
   bottom into `surface-raised` over `space-24` while more tools lie below.
 - The legend in Top and Side is a rounded card like the hint.
 
+With more than one extension, what they add stands in the order of their modules: a required module
+before the one that requires it, then by component id. Tools in the palette, Inspector sections,
+overlay layers and panes keep that order whenever each was added. A setting's pictures come from the
+extension that declares the element's kind, and failing that from the first in that order.
+
 What an extension draws over the view is painted over the blocks in 3D, and in Top and Side where
 it crosses the layer or section shown. A slice covers one block, from its number up to the next,
 and shows the part of a line, shape or box outline inside it, seen along the slice's axis. What has
