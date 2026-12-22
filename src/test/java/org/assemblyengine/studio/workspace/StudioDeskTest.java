@@ -6,6 +6,7 @@ import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposa
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -674,6 +675,22 @@ class StudioDeskTest {
     assertNull(failure.get());
   }
 
+  @Test
+  void anAbsentProfilePanelGivesUpItsPlaceWhenTheDeskMovesOn() throws Exception {
+    var failure = new AtomicReference<Throwable>();
+    SwingUtilities.invokeAndWait(() -> {
+      var owner = open(Theme.DARK);
+      try {
+        verifyProfileForgetting(owner);
+      } catch (IOException e) {
+        failure.set(e);
+      } finally {
+        owner.dispose();
+      }
+    });
+    assertNull(failure.get());
+  }
+
   private static void verifyProfilePlaces(WorkspaceView owner) throws IOException {
     var view = owner.view3dPane();
     var desk = owner.dockHost();
@@ -729,6 +746,37 @@ class StudioDeskTest {
     var places = DeskLayouts.decode(desk.captureLayout());
     assertEquals("profile", places.get("pinned"));
     assertEquals(PaneRegion.RIGHT.name(), ((Map<?, ?>) places.get("locations")).get("profile"));
+  }
+
+  private static void verifyProfileForgetting(WorkspaceView owner) throws IOException {
+    var view = owner.view3dPane();
+    var desk = owner.dockHost();
+    view.useProfile(null);
+    var source = new org.assemblyengine.studio.view3d.TestProfile();
+    var registration = view.extensionProfile("section", source);
+
+    // In place of the task panes, it comes back there.
+    desk.movePane("profile", PaneRegion.LEFT);
+    registration.close();
+    assertNotEquals("profile", desk.selectedTaskPane());
+    registration = view.extensionProfile("section", source);
+    assertEquals("profile", desk.selectedTaskPane());
+
+    // Closing another pane of its region gives up its claim to the front.
+    desk.movePane("profile", PaneRegion.BOTTOM);
+    registration.close();
+    desk.closePane("findings");
+    registration = view.extensionProfile("section", source);
+    assertNull(desk.selectedDrawerPane());
+
+    // Reset layout forgets where an absent panel was.
+    desk.movePane("profile", PaneRegion.RIGHT);
+    registration.close();
+    desk.resetLayout();
+    view.extensionProfile("section", source);
+    var places = DeskLayouts.decode(desk.captureLayout());
+    assertNotEquals("profile", places.get("pinned"));
+    assertNull(((Map<?, ?>) places.get("locations")).get("profile"));
   }
 
   private static WorkspaceView workspaceThatFailsOnShow(
