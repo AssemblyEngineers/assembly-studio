@@ -5,11 +5,12 @@ import java.util.List;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.Workspace;
+import org.assemblyengine.studio.extensions.AttributedCamera;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.View3dPane;
 
 /// Adapts the workspace's current preview camera for all contexts of the same site, on the EDT.
-public final class ExtensionCamera implements Workspace.Camera, AutoCloseable {
+public final class ExtensionCamera implements AttributedCamera, AutoCloseable {
   private final View3dPane view;
   private final List<Consumer<Workspace.CameraPlace>> listeners = new ArrayList<>();
 
@@ -32,6 +33,11 @@ public final class ExtensionCamera implements Workspace.Camera, AutoCloseable {
   @Override
   public void requestMove(Workspace.CameraPlace requested) {
     view.moveTo(cameraFor(requested));
+  }
+
+  @Override
+  public Registration seeThrough(String element, String extension) {
+    return view.requestSeeThrough(element, extension);
   }
 
   @Override

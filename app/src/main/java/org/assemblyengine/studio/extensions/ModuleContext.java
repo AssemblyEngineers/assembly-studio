@@ -172,6 +172,18 @@ public final class ModuleContext implements StudioContext {
           requireActiveEdt();
           cameraSource.requestMove(Objects.requireNonNull(place));
         }
+
+        @Override
+        public Registration seeThrough(String element) {
+          requireActiveEdt();
+          Objects.requireNonNull(element);
+          var request =
+              cameraSource instanceof AttributedCamera source
+                  ? source.seeThrough(element, componentId)
+                  : cameraSource.seeThrough(element);
+          // Owned here, so that unloading the module withdraws it.
+          return new CleanupRegistration(request::close);
+        }
       };
 
   private final Tokens tokens =
