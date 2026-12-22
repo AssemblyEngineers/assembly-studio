@@ -171,11 +171,12 @@ the middle of the view and lets it fall back to `surface-canvas` at the corners,
 levels between them show no rings. In high contrast the two tokens are equal and the canvas stays
 flat. A site with nothing to draw keeps the flat canvas.
 
-Review's Before and after panes draw the blocks each side sets (`ComparedCells`), with the site's
-textures, and mark the cells that changed over them: a faint tint in the kind of change's color and
-an outline around each group. The marks blend over the blocks and never replace them. Removed and
-cleared cells are hatched as well, so they differ without color. A site with no textures gets plain
-cubes in place of its blocks.
+The cells a comparison changes (`ComparedCells`) are drawn as blocks with the site's textures, and
+marked over them: a faint tint in the kind of change's color and an outline around each group. The
+marks blend over the blocks and never replace them. Removed and cleared cells are hatched as well,
+so they differ without color. A site with no textures gets plain cubes in place of its blocks.
+`ChangeColors` names the color of each kind of change: `cad-plan-write` for added, `warning-text`
+for replaced and `danger-text` for removed. Top, Side and the Plan pane's counts take the same ones.
 
 An open plan is drawn in the 3D view itself (`PlanLayer`, `SceneComparison`). The world leaves out
 the cells the plan changes and the view draws what the plan puts there, in the same textures and
@@ -197,6 +198,12 @@ Split shows Before to the left of a line and After to its right, in one view wit
 `SplitDivider` is that line: `text-primary` with an edge in `surface-canvas`, or `focus-ring` with
 focus, a round grip halfway down and the name of each side near its top. It is dragged, or moved
 with Left and Right.
+
+Review draws the checkpoint and the proposed files in one view of its own (`ReviewCanvas`) under the
+same bar, and opens on Split. The world keeps its blocks and the design is drawn over them, since
+neither side says what the world holds. Where a changed shape was is a dashed outline in `accent` on
+the Before side, and where it is a solid one on the After side. What there is to say about the cells
+of a side, such as why they are missing, stands above the view (`ReviewSideNote`).
 
 ## Inspector
 

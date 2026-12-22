@@ -1,27 +1,19 @@
 package org.assemblyengine.studio.view3d;
 
-import java.awt.BasicStroke;
 import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.Component;
-import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
-import java.awt.GridLayout;
-import java.awt.Rectangle;
-import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.function.Consumer;
 import javax.swing.Icon;
 import javax.swing.JButton;
-import javax.swing.JComponent;
 import javax.swing.JLabel;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.review.DesignChanges;
-import org.assemblyengine.studio.schematic.MacGestures;
 import org.assemblyengine.studio.serve.DesignCellsFile;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.shapes.AddressChanges.Change;
@@ -29,30 +21,18 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.PaneContent;
-import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
 
-/// Both sides share the loaded world and camera, never the current editor's design meshes.
+/// A review in the 3D view: one view of the checkpoint and the proposed files (see [ReviewCanvas]),
+/// what there is to say about the cells of either above it, and a key with the counts below.
+///
+/// It draws the loaded world and never the current editor's design meshes.
 final class ReviewComparison extends StudioPanel implements AutoCloseable {
-  // Blocks of ground the views show around the marked shapes.
+  // Blocks of ground the view shows around the marked shapes.
   private static final int SURROUND = 6;
-
-  /// The stroke of a mark of a shape: where it was is dashed, where it is is solid, so the two are
-  /// told apart by their pattern whatever the viewer's color vision.
-  static BasicStroke markStroke(boolean was) {
-    int width = StudioTheme.px("stroke-selection");
-    if (!was) return new BasicStroke(width);
-    return new BasicStroke(
-        width,
-        BasicStroke.CAP_BUTT,
-        BasicStroke.JOIN_MITER,
-        10f,
-        new float[] {StudioTheme.px("space-6"), StudioTheme.px("space-4")},
-        0f);
-  }
 
   private static JLabel key(String word, boolean was) {
     var label = Ui.small(word, "text-secondary");
@@ -83,7 +63,7 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
       var g2 = (Graphics2D) g.create();
       try {
         g2.setColor(StudioTheme.color("accent"));
-        g2.setStroke(markStroke(was));
+        g2.setStroke(ReviewCanvas.markStroke(was));
         g2.drawLine(x, y + getIconHeight() / 2, x + getIconWidth(), y + getIconHeight() / 2);
       } finally {
         g2.dispose();
@@ -91,13 +71,16 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
     }
   }
 
-  private final Side before, after;
+  private final ReviewCanvas canvas;
+  private final ReviewSideNote before = new ReviewSideNote("Before · checkpoint", "reviewBefore");
+  private final ReviewSideNote after = new ReviewSideNote("After · proposed files", "reviewAfter");
+  private final Prose graphicsNotice =
+      Prose.small("3D view unavailable. Leave Review and return to try again.", "warning-text");
   private final JLabel removed = Ui.small("", "danger-text"),
       added = Ui.small("", "success-text"),
       changed = Ui.small("", "warning-text"),
-      unknown = Ui.small("", "text-secondary");
-  private final SceneSource world;
-  private Camera camera;
+      unknown = Ui.small("", "text-secondary"),
+      pointed = Ui.small("", "text-primary");
   private Review review;
   private Change selectedAddress;
   private boolean cellsPending;
@@ -108,20 +91,16 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
   // Reads today's cells again after they could not be read; hidden until then.
   private final JButton retry = Buttons.quiet("Retry", Buttons.Height.COMPACT);
   private Runnable retryRead;
-  // The cells the shared camera frames, fitted to the room each side has once it is laid out.
-  private double[] framedLow, framedHigh;
-  private Dimension fittedTo;
-  // Whether the reviewer has moved the camera since the last framing, which a resize keeps.
-  private boolean cameraMoved;
-  private volatile boolean closed;
 
   ReviewComparison(SceneSource world, Camera camera) {
     super(new BorderLayout());
-    this.world = world;
-    this.camera = camera;
-    before = new Side("Before · checkpoint", true);
-    after = new Side("After · proposed files", false);
+    canvas = new ReviewCanvas(world, camera, this::graphicsFailed, this::showPointed);
+    graphicsNotice.setName("reviewGraphicsNotice");
+    graphicsNotice.setBorder(Ui.pad(0, StudioTheme.px("space-12"), StudioTheme.px("space-8"), 0));
+    graphicsNotice.setVisible(false);
     unknown.setName("reviewCellResult");
+    pointed.setName("reviewPointed");
+    pointed.setVisible(false);
     retry.setName("reviewCellsRetry");
     retry.putClientProperty("studio.actionId", "proposal.refresh");
     retry.getAccessibleContext().setAccessibleDescription(Review.CELLS_UNREAD);
@@ -130,22 +109,10 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
     retry.addActionListener(event -> {
       if (retryRead != null) retryRead.run();
     });
-    add(Ui.toolHeader("Before and after"), BorderLayout.NORTH);
-    var pair = new StudioPanel(new GridLayout(1, 2, StudioTheme.px("pane-gap"), 0));
-    StudioTheme.bg(pair, "surface-base");
-    pair.add(before);
-    pair.add(after);
-    // Both views answer the pointer as the 3D view does, and move the camera they share, so they
-    // stay in step.
-    var mouse = new CameraMouse(new SharedCamera());
-    for (var side : List.of(before, after)) {
-      side.addMouseListener(mouse);
-      side.addMouseMotionListener(mouse);
-      side.addMouseWheelListener(mouse);
-      side.setFocusable(true);
-      MacGestures.onMagnify(side, magnification -> moveCamera(camera.zoom(1 + magnification)));
-    }
-    add(pair);
+    add(
+        Ui.stack(0, Ui.toolHeader("Before and after"), graphicsNotice, before, after),
+        BorderLayout.NORTH);
+    add(canvas);
     // The key wraps to a second line before it cuts a word off in a narrow pane.
     add(
         PaneContent.bar(
@@ -157,8 +124,25 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
                 added,
                 changed,
                 unknown,
-                retry)),
+                retry,
+                pointed)),
         BorderLayout.SOUTH);
+  }
+
+  private void graphicsFailed(Throwable cause) {
+    graphicsNotice.setToolTipText(cause.toString());
+    graphicsNotice.setVisible(true);
+    revalidate();
+  }
+
+  private void showPointed(String change) {
+    pointed.setText(change == null ? "" : change);
+    pointed.setVisible(change != null);
+  }
+
+  /// Which side of the review shows and the steps through its changes.
+  PlanChangesView changes() {
+    return canvas.changes();
   }
 
   /// What Retry does when cells could not be read: read them again.
@@ -175,8 +159,7 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
     boolean framingChanged = review == null || !boxes.equals(changes) || !marks.equals(drawn);
     if (!Objects.equals(selectedAddress, selected)) {
       selectedAddress = selected;
-      before.selectAddress(selected);
-      after.selectAddress(selected);
+      canvas.selectAddress(selected);
     }
     if (!framingChanged && sameCellComparison(next, pending)) return;
     review = next;
@@ -184,18 +167,21 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
     marks = drawn;
     cellsPending = pending;
     // Until something is framed, the cells of today stand in for changes that cannot be measured
-    // yet, so the views never stay on a place that holds none of the design.
-    if (framingChanged || framedLow == null) frameChanges(changes, drawn, next.after());
-    // The same layers on both sides: the world, the design cells and the marks. A caution about
-    // the cells never hides them, it is said under the side's title.
-    var beforeBoxes = changes.stream().filter(b -> b.kind() != ReviewLayer.Kind.ADDED).toList();
-    var afterBoxes = changes.stream().filter(b -> b.kind() != ReviewLayer.Kind.REMOVED).toList();
+    // yet, so the view never stays on a place that holds none of the design.
+    if (framingChanged || !canvas.isFramed()) frameChanges(changes, drawn, next.after());
+    // A caution about the cells never hides them, it is said above the view. The marks draw whether
+    // or not the cells are known: where a shape was and is does not wait for the engine.
+    canvas.cells().show(runs(next.before()), runs(next.after()), changes);
     var again = next.beforeAgain();
-    showCheckpointCells(next, beforeBoxes, again);
-    boolean unread = showProposedCells(next, afterBoxes, pending);
+    noteCheckpointCells(next, again);
+    boolean unread = noteProposedCells(next, pending);
     retry.setVisible((unread || again.map(Review.Again::retry).orElse(false)) && retryRead != null);
     showOutlines(drawn);
     showCellCounts(next, pending);
+  }
+
+  private static List<DesignCellsFile.Run> runs(Optional<DesignCellsFile> cells) {
+    return cells.map(DesignCellsFile::runs).orElse(List.of());
   }
 
   private boolean sameCellComparison(Review next, boolean pending) {
@@ -210,16 +196,14 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
         && cellsPending == pending;
   }
 
-  private void showCheckpointCells(
-      Review next, List<ReviewLayer.Box> beforeBoxes, Optional<Review.Again> again) {
+  private void noteCheckpointCells(Review next, Optional<Review.Again> again) {
     // A checkpoint keeps the cells read when it was saved. When none could be read then, they are
     // read again from its files once the inputs allow, and Before then says how that read stands
     // rather than why the checkpoint kept none, which is no longer the whole story.
     // Why cells are missing is said with the sentence that they are, and the exact answer behind
     // it is under Details, as other problems give it.
-    before.showCells(
-        next.before(),
-        beforeBoxes,
+    before.show(
+        next.before().isPresent(),
         again
             .map(Review.Again::says)
             .orElseGet(() ->
@@ -234,13 +218,11 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
             : next.beforeUnread());
   }
 
-  private boolean showProposedCells(
-      Review next, List<ReviewLayer.Box> afterBoxes, boolean pending) {
+  private boolean noteProposedCells(Review next, boolean pending) {
     boolean unread =
         !pending && next.after().isEmpty() && Review.CELLS_UNREAD.equals(next.designNote());
-    after.showCells(
-        next.after(),
-        afterBoxes,
+    after.show(
+        next.after().isPresent(),
         pending
             ? "Cells pending a solve."
             : next.designNote().isBlank()
@@ -252,12 +234,9 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
   }
 
   private void showOutlines(ReviewMarks drawn) {
-    before.outlines = drawn.before();
-    after.outlines = drawn.after();
-    beforeKey.setVisible(!before.outlines.isEmpty());
-    afterKey.setVisible(!after.outlines.isEmpty());
-    before.repaint();
-    after.repaint();
+    canvas.outline(drawn);
+    beforeKey.setVisible(!drawn.before().isEmpty());
+    afterKey.setVisible(!drawn.after().isEmpty());
   }
 
   private void showCellCounts(Review next, boolean pending) {
@@ -301,7 +280,7 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
 
   private void frameChanges(
       List<ReviewLayer.Box> changes, ReviewMarks drawn, Optional<DesignCellsFile> today) {
-    var runs = today.map(DesignCellsFile::runs).orElse(List.of());
+    var runs = runs(today);
     if (drawn.isEmpty() && changes.isEmpty() && runs.isEmpty()) return;
     double[] low = {Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY},
         high = {Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY};
@@ -362,64 +341,15 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
     return true;
   }
 
-  /// Moves the camera both views share, as the reviewer asked.
-  void moveCamera(Camera next) {
-    camera = next;
-    cameraMoved = true;
-    before.repaint();
-    after.repaint();
-  }
-
-  /// What the pointer on either view does to the camera they share.
-  private final class SharedCamera implements CameraMouse.Target {
-    @Override
-    public void pan(double dx, double dy) {
-      double height = Math.max(1, before.getHeight());
-      moveCamera(camera.pan(-dx / height, dy / height));
-    }
-
-    @Override
-    public void orbit(double yaw, double pitch) {
-      moveCamera(camera.orbit(yaw, pitch));
-    }
-
-    @Override
-    public void zoom(double factor) {
-      moveCamera(camera.zoom(factor));
-    }
-
-    @Override
-    public void focus() {}
-
-    @Override
-    public void click(int x, int y) {}
-  }
-
   private void frameBox(double[] low, double[] high) {
-    cameraMoved = false;
-    framedLow = low.clone();
-    framedHigh = high.clone();
-    fittedTo = null;
-    camera = Camera.framing(low, high, camera.yaw(), camera.pitch());
-  }
-
-  /// Fits the framed cells to the room a side has. A sphere fit assumes the view is as wide as it
-  /// is tall, so a narrow side cut off both ends of a wide shape. Kept centred and clear of the
-  /// caption above it, which takes the same room at the bottom.
-  private void fit(int width, int height, int top) {
-    if (framedLow == null || cameraMoved || width <= 0 || height <= 2 * top) return;
-    var room = new Dimension(width, height);
-    if (room.equals(fittedTo)) return;
-    fittedTo = room;
-    var box =
+    canvas.frame(
         new SliceSource.Extent(
-            (int) Math.floor(framedLow[0]),
-            (int) Math.floor(framedLow[1]),
-            (int) Math.floor(framedLow[2]),
-            (int) Math.ceil(framedHigh[0]),
-            (int) Math.ceil(framedHigh[1]),
-            (int) Math.ceil(framedHigh[2]));
-    camera = camera.frame(box, (double) width / height, (height - 2.0 * top) / height);
+            (int) Math.floor(low[0]),
+            (int) Math.floor(low[1]),
+            (int) Math.floor(low[2]),
+            (int) Math.ceil(high[0]),
+            (int) Math.ceil(high[1]),
+            (int) Math.ceil(high[2])));
   }
 
   private static void include(double[] low, double[] high, List<Span> spans) {
@@ -440,335 +370,70 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
     high[2] = Math.max(high[2], z);
   }
 
-  /// One view's outlines painted alone on black, fitted to that size as the view paints, for tests.
-  java.awt.image.BufferedImage outlinesForTest(boolean was, int width, int height) {
-    var side = was ? before : after;
-    side.setSize(width, height);
-    fit(width, height, side.caption.getHeight());
-    var image =
-        new java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_RGB);
-    var g = image.createGraphics();
-    try {
-      g.setColor(Color.BLACK);
-      g.fillRect(0, 0, width, height);
-      side.paintOutlines(g);
-    } finally {
-      g.dispose();
-    }
-    return image;
+  /// One side's outlines painted alone on black, for tests.
+  BufferedImage outlinesForTest(boolean was, int width, int height) {
+    return canvas.outlinesForTest(was, width, height);
   }
 
-  /// Moves both views to the cells from `low` to `high` inclusive.
+  /// Moves the view to the cells from `low` to `high` inclusive.
   void frame(double[] low, double[] high) {
     frameBox(low, high);
-    before.repaint();
-    after.repaint();
   }
 
-  /// The camera both views share, for tests.
   Camera camera() {
-    return camera;
+    return canvas.camera();
   }
 
-  /// The boxes marked on the view of the checkpoint, for tests.
+  /// The boxes outlined on the side of the checkpoint, for tests.
   List<Span> beforeMarks() {
     return marks.before();
   }
 
-  /// The boxes marked on the view of the proposal, for tests.
+  /// The boxes outlined on the side of the proposal, for tests.
   List<Span> afterMarks() {
     return marks.after();
   }
 
-  /// The checkpoint's cell explanation, for tests.
+  /// What is said of the checkpoint's cells, for tests.
   String beforeSays() {
-    return before.explanation.isVisible() ? before.explanation.getText() : "";
+    return before.says();
   }
 
-  /// The exact answer under the checkpoint's view's Details, for tests.
+  /// The exact answer under the checkpoint's Details, for tests.
   String beforeDetails() {
     return before.detailsText();
   }
 
-  /// The exact answer under the proposal's view's Details, for tests.
+  /// What is said of the proposal's cells, for tests.
+  String afterSays() {
+    return after.says();
+  }
+
+  /// The exact answer under the proposal's Details, for tests.
   String afterDetails() {
     return after.detailsText();
   }
 
-  /// The proposal's cell explanation, for tests.
-  String afterSays() {
-    return after.explanation.isVisible() ? after.explanation.getText() : "";
-  }
-
-  /// Whether both sides have received the comparison, even when cells are missing.
-  boolean bothAvailable() {
-    return before.available && after.available;
-  }
-
-  /// The design cells drawn on the view of the checkpoint, for tests.
+  /// The design cells drawn for the checkpoint, for tests.
   List<DesignCellsFile.Run> beforeCells() {
-    return before.cells.runs();
+    return canvas.cells().before();
   }
 
-  /// The design cells drawn on the view of the proposal, for tests.
+  /// The design cells drawn for the proposal, for tests.
   List<DesignCellsFile.Run> afterCells() {
-    return after.cells.runs();
+    return canvas.cells().after();
   }
 
   void worldChanged() {
-    // Textures can arrive or change after the cells were drawn.
-    before.cells.worldChanged();
-    after.cells.worldChanged();
-    before.wake();
-    after.wake();
+    canvas.worldChanged();
   }
 
   boolean drawn() {
-    return before.drawn() && after.drawn();
+    return canvas.drawn();
   }
 
-  /// Closes each side on the event thread so shutdown cannot interleave with presentation.
   @Override
   public void close() {
-    closed = true;
-    before.closeSide();
-    after.closeSide();
-  }
-
-  final class Side extends StudioPanel implements SceneSource {
-    final ComparedCells cells = new ComparedCells(world, this::wake);
-    private final java.util.List<Runnable> listeners =
-        new java.util.concurrent.CopyOnWriteArrayList<>();
-    final Prose explanation = Prose.small("", "text-secondary");
-    private final Prose graphicsNotice =
-        Prose.small("3D view unavailable. Leave Review and return to try again.", "warning-text");
-    // The exact answer behind missing cells, under Details; empty while there is none.
-    final StudioPanel details = new StudioPanel(new BorderLayout());
-    private Optional<Review.Unread> shownUnread = Optional.empty();
-    private final JComponent caption;
-    private final FrameMailbox frameMailbox =
-        new FrameMailbox(this::presentLatestFrame, this::showGraphicsFailure);
-    private volatile RenderThread renderer;
-    private boolean graphicsFailed;
-    RenderThread.Frame frame;
-    RenderThread.Params lastParams;
-    boolean available;
-    // The boxes of the changed shapes on this side, which paint as outlines and not as cells.
-    List<Span> outlines = List.of();
-    private Span selectedSpan;
-    private String addressName;
-    Color lastBackground;
-
-    // Whether this side shows where the shapes were, which its outlines draw dashed.
-    private final boolean was;
-
-    Side(String title, boolean was) {
-      super(new BorderLayout());
-      this.was = was;
-      StudioTheme.bg(this, "surface-canvas");
-      graphicsNotice.setName(was ? "reviewBeforeGraphicsNotice" : "reviewAfterGraphicsNotice");
-      graphicsNotice.setVisible(false);
-      explanation.setVisible(false);
-      details.setOpaque(false);
-      details.setVisible(false);
-      caption =
-          PaneContent.header(
-              Ui.stack(
-                  StudioTheme.px("space-4"),
-                  Ui.title(title),
-                  graphicsNotice,
-                  explanation,
-                  details));
-      // A presented frame can outlive its theme. The caption covers it with the current surface.
-      StudioTheme.bg(caption, "surface-header");
-      setName(was ? "reviewBeforeCanvas" : "reviewAfterCanvas");
-      add(caption, BorderLayout.NORTH);
-      getAccessibleContext().setAccessibleName(title);
-    }
-
-    private void showDetails(Optional<Review.Unread> unread) {
-      if (unread.equals(shownUnread)) return;
-      shownUnread = unread;
-      details.removeAll();
-      unread.ifPresent(u ->
-          details.add(
-              ProblemDetails.prose(
-                  was ? "reviewBeforeCellsDetails" : "reviewAfterCellsDetails", u.detail())));
-      details.setVisible(unread.isPresent());
-      details.revalidate();
-    }
-
-    /// The exact answer under Details, or empty when the side shows none.
-    String detailsText() {
-      return shownUnread.map(Review.Unread::detail).orElse("");
-    }
-
-    void selectAddress(Change selected) {
-      selectedSpan =
-          selected == null ? null : (was ? selected.before() : selected.after()).orElse(null);
-      addressName = selectedSpan == null ? null : selected.address();
-      getAccessibleContext().setAccessibleDescription(addressName);
-      repaint();
-    }
-
-    void showCells(
-        Optional<DesignCellsFile> file,
-        List<ReviewLayer.Box> boxes,
-        String missing,
-        String caution,
-        Optional<Review.Unread> unread) {
-      // Missing cells have their own explanation. The world and marks can still be drawn.
-      available = true;
-      var say = file.isPresent() ? caution : missing;
-      explanation.setText(say);
-      explanation.setToolTipText(say.isBlank() ? null : say);
-      explanation.setVisible(!say.isBlank());
-      showDetails(
-          file.isPresent()
-              ? Optional.empty()
-              : unread.filter(u -> !u.detail().isBlank() && !u.detail().equals(u.reason())));
-      // The marks draw whether or not the cells are known: where a shape was and is does not
-      // wait for the engine to check the design.
-      cells.show(file.map(DesignCellsFile::runs).orElse(List.of()), boxes);
-      repaint();
-    }
-
-    void wake() {
-      var r = renderer;
-      if (!closed && r != null) r.sceneChanged();
-      if (!closed) for (var changed : listeners) changed.run();
-    }
-
-    public TextureAtlas atlas() {
-      return world.atlas();
-    }
-
-    public List<TileMesh> meshes() {
-      return world.meshes();
-    }
-
-    public List<TileMesh> designMeshes() {
-      return cells.blocks();
-    }
-
-    // The design's pass draws without blending, so a mark drawn there would cover the blocks.
-    public List<TileMesh> planMeshes() {
-      return cells.marks();
-    }
-
-    public void onChange(Runnable listener) {
-      listeners.add(listener);
-    }
-
-    public void removeChangeListener(Runnable listener) {
-      listeners.remove(listener);
-    }
-
-    RenderThread.Sink attachFrameSink(Consumer<RenderThread.Frame> recycle) {
-      return frameMailbox.attach(recycle);
-    }
-
-    private void presentLatestFrame() {
-      var latest = frameMailbox.take();
-      if (latest == null) return;
-      frameMailbox.recycle(frame);
-      frame = latest;
-      repaint();
-    }
-
-    boolean drawn() {
-      return frame != null && !frame.isEmpty();
-    }
-
-    private void showGraphicsFailure(Throwable cause) {
-      if (closed || graphicsFailed) return;
-      // Only a new comparison can attach another renderer. Seal this mailbox before a late
-      // readback can appear under outlines from a subsequent cell refresh.
-      graphicsFailed = true;
-      closeFrames();
-      stopRenderer();
-      graphicsNotice.setToolTipText(cause.toString());
-      graphicsNotice.setVisible(true);
-      revalidate();
-      repaint();
-    }
-
-    @Override
-    protected void paintComponent(Graphics graphics) {
-      super.paintComponent(graphics);
-      if (closed || !available || getWidth() <= 0 || getHeight() <= 0) return;
-      fit(getWidth(), getHeight(), caption.getHeight());
-      if (!graphicsFailed) updateRenderer();
-      if (frame != null) graphics.drawImage(frame.image(), 0, 0, getWidth(), getHeight(), null);
-      paintOutlines((Graphics2D) graphics);
-    }
-
-    private void updateRenderer() {
-      var bg = getBackground();
-      if (lastParams == null
-          || lastParams.width() != getWidth()
-          || lastParams.height() != getHeight()
-          || lastParams.camera() != camera
-          || bg != lastBackground) {
-        lastBackground = bg;
-        lastParams =
-            new RenderThread.Params(
-                camera,
-                null,
-                getWidth(),
-                getHeight(),
-                1f,
-                bg.getRed() / 255f,
-                bg.getGreen() / 255f,
-                bg.getBlue() / 255f,
-                0,
-                MarkStyle.fromTheme());
-        if (renderer == null)
-          renderer = RenderThread.start(this, lastParams, this::attachFrameSink);
-        else renderer.update(lastParams);
-      }
-    }
-
-    /// Draws the outlines of the changed shapes over the view, on this side's own mark: the dashed
-    /// one where the shape was, the solid one where it is. Both are the accent color.
-    void paintOutlines(Graphics2D graphics) {
-      if (outlines.isEmpty() || getWidth() < 1 || getHeight() < 1) return;
-      var g = (Graphics2D) graphics.create();
-      try {
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g.setColor(StudioTheme.color("accent"));
-        g.setStroke(markStroke(was));
-        int top = caption.getHeight();
-        OutlineLayer.reviewOutlines(
-            g,
-            outlines,
-            selectedSpan,
-            addressName,
-            camera,
-            getWidth(),
-            getHeight(),
-            new Rectangle(0, top, getWidth(), Math.max(0, getHeight() - top)));
-      } finally {
-        g.dispose();
-      }
-    }
-
-    void closeSide() {
-      closeFrames();
-      cells.close();
-      stopRenderer();
-    }
-
-    private void closeFrames() {
-      var shown = frame;
-      frame = null;
-      frameMailbox.close(shown);
-    }
-
-    private void stopRenderer() {
-      var old = renderer;
-      renderer = null;
-      if (old != null) old.requestStop();
-    }
+    canvas.close();
   }
 }

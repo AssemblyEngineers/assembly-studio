@@ -9,8 +9,11 @@ import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import org.assemblyengine.studio.artifacts.PlanCellFiles.Kind;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
 import org.assemblyengine.studio.schematic.SchematicView.Mark;
 import org.assemblyengine.studio.schematic.SchematicView.Mode;
@@ -45,8 +48,10 @@ final class SchematicPainter {
   /// @param selectionMarks the selected element's frame edges with their corner handles, and its
   ///   name tag, as drawn in the view's coordinates. A caption drawn over the schematic keeps clear
   ///   of them, since the painter cannot see what is drawn after it.
-  record Painted(int roles, List<Rectangle> selectionMarks) {
+  /// @param changes the ways the drawn cells of a saved plan change the world
+  record Painted(int roles, Set<Kind> changes, List<Rectangle> selectionMarks) {
     Painted {
+      changes = Set.copyOf(changes);
       selectionMarks = List.copyOf(selectionMarks);
     }
   }
@@ -152,6 +157,19 @@ final class SchematicPainter {
     if (viewport.mode() == Mode.PLAN && scene.layerBelow()) {
       layerBelow(content, scene.cells());
     }
+    var changes = EnumSet.noneOf(Kind.class);
+    int roles = marks(content, scene, drawing, changes);
+    sectionLine(content, drawing);
+    var selectionMarks = selection(content, scene);
+    conflictRing(content, scene);
+    hover(content, scene.hover());
+    content.dispose();
+    return new Painted(roles, changes, selectionMarks);
+  }
+
+  /// Draws the marks, adds the ways they change the world to `changes` and returns the bits of the
+  /// roles drawn.
+  private int marks(Graphics2D content, Scene scene, Drawing drawing, Set<Kind> changes) {
     int roles = 0;
     // Cells an element lost are drawn over the later element that took them, whose own mark
     // would otherwise hide them. Hit testing keeps the scene's order.
@@ -159,16 +177,16 @@ final class SchematicPainter {
       for (var mark : scene.marks()) {
         if ((mark.role() == Role.TAKEN) != taken) continue;
         if (paintMark(
-            content, mark, viewport.project(mark.run(), drawing.cell(), ox, oy), drawing.cell()))
+            content,
+            mark,
+            viewport.project(mark.run(), drawing.cell(), drawing.x(), drawing.y()),
+            drawing.cell())) {
           roles |= 1 << mark.role().ordinal();
+          if (mark.change() != null) changes.add(mark.change());
+        }
       }
     }
-    sectionLine(content, drawing);
-    var selectionMarks = selection(content, scene);
-    conflictRing(content, scene);
-    hover(content, scene.hover());
-    content.dispose();
-    return new Painted(roles, selectionMarks);
+    return roles;
   }
 
   private Drawing drawing() {
@@ -313,7 +331,9 @@ final class SchematicPainter {
     if (clip == null) return false;
     Rectangle visible = r.clipped(clip);
     if (visible.isEmpty()) return false;
-    var write = StudioTheme.color("cad-plan-write");
+    // A design's own marks say what it asks for. A saved plan says what happens to the world.
+    var change = mark.change();
+    var write = StudioTheme.color(change == null ? "cad-plan-write" : ChangeColors.token(change));
     switch (mark.role()) {
       case WRITE -> {
         g.setColor(withAlpha(write, WRITE_FILL_ALPHA));
@@ -331,7 +351,12 @@ final class SchematicPainter {
         g.setColor(write);
         outline(g, r, 0);
       }
-      case CLEAR -> hatch(g, r, visible, StudioTheme.color("cad-plan-clear"));
+      case CLEAR ->
+          hatch(
+              g,
+              r,
+              visible,
+              StudioTheme.color(change == null ? "cad-plan-clear" : ChangeColors.token(change)));
       case HELD -> hatch(g, r, visible, StudioTheme.color("cad-plan-held"));
       case TAKEN -> {
         var taken = StudioTheme.color("cad-plan-taken");

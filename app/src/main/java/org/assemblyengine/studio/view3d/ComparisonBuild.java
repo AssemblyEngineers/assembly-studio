@@ -25,9 +25,21 @@ final class ComparisonBuild implements AutoCloseable {
   /// @param after the blocks of the changed cells after it
   /// @param changes the changed cells, by how they change
   /// @param worldIsBefore whether the world as drawn already shows `before`
+  /// @param overWorld whether both sides are drawn over the world's own blocks, as when neither
+  ///   says what the world holds. Otherwise the world leaves the changed cells out.
   record Compared(
-      List<Run> before, List<Run> after, List<ReviewLayer.Box> changes, boolean worldIsBefore) {
+      List<Run> before,
+      List<Run> after,
+      List<ReviewLayer.Box> changes,
+      boolean worldIsBefore,
+      boolean overWorld) {
+    private boolean isEmpty() {
+      return before.isEmpty() && after.isEmpty() && changes.isEmpty();
+    }
+
+    /// The cells the world leaves out.
     HiddenCells cells() {
+      if (overWorld) return HiddenCells.NONE;
       return HiddenCells.of(
           changes.stream().map(box -> ComparedCells.cells(box, 0, box.length())).toList());
     }
@@ -80,6 +92,20 @@ final class ComparisonBuild implements AutoCloseable {
   void show(Runnable dropped, Supplier<Work> read) {
     long mine = drop(dropped);
     if (mine < 0) return;
+    read(mine, read);
+  }
+
+  /// Draws what `read` gives, as [#show] does, and keeps drawing the last comparison until then.
+  void replace(Supplier<Work> read) {
+    long mine;
+    synchronized (lock) {
+      if (closed) return;
+      mine = ++generation;
+    }
+    read(mine, read);
+  }
+
+  private void read(long mine, Supplier<Work> read) {
     submit(() -> {
       if (superseded(mine)) return;
       var work = read.get();
@@ -149,12 +175,15 @@ final class ComparisonBuild implements AutoCloseable {
     var blocks = ComparedCells.blocksOf(world);
     var cells = last == null ? compared.cells() : last.scene().hidden();
     var tiles = tiles(cells);
-    if (compared.changes().isEmpty())
+    if (compared.isEmpty())
       return new Built(compared, blocks, tiles, List.of(), SceneComparison.NONE);
+    // Only a cell the world leaves out can uncover the blocks around it.
     var uncovered =
-        blocks.plainFaces(
-            AFTER + "uncovered",
-            UncoveredFaces.find(compared.before(), compared.after(), cells, tiles, blocks));
+        cells.isEmpty()
+            ? List.<TileMesh>of()
+            : blocks.plainFaces(
+                AFTER + "uncovered",
+                UncoveredFaces.find(compared.before(), compared.after(), cells, tiles, blocks));
     if (last != null && last.blocks() == blocks) {
       var drawn = last.scene();
       var kept = drawn.afterBlocks().stream().filter(m -> !last.uncovered().contains(m)).toList();

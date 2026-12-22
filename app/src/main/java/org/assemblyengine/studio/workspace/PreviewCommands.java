@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.workspace;
 
 import java.util.Map;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import org.assemblyengine.studio.serve.SceneTile.Layer;
 import org.assemblyengine.studio.ui.CameraActions;
 import org.assemblyengine.studio.view3d.PlanChangesView;
@@ -141,24 +143,36 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
   }
 
   private void bindPlanChanges(CommandBindings commands) {
-    var plan = view.planChanges();
     var bindings =
-        Map.<String, Runnable>of(
-            "scene.show-before", () -> plan.choose(PlanChangesView.Side.BEFORE),
-            "scene.show-after", () -> plan.choose(PlanChangesView.Side.AFTER),
-            "scene.show-split", () -> plan.choose(PlanChangesView.Side.SPLIT),
-            "scene.flip-plan", plan::flip,
-            "scene.next-change", plan::next,
-            "scene.previous-change", plan::previous,
-            "scene.toggle-fade", plan::toggleFaded);
-    bindings.forEach((id, run) ->
-        commands.bind(
-            id,
-            moving(() -> {
-              view.setMode(ViewMode.SCENE);
-              run.run();
-            }),
-            plan::unavailable));
+        Map.<String, Consumer<PlanChangesView>>of(
+            "scene.show-before", changes -> changes.choose(PlanChangesView.Side.BEFORE),
+            "scene.show-after", changes -> changes.choose(PlanChangesView.Side.AFTER),
+            "scene.show-split", changes -> changes.choose(PlanChangesView.Side.SPLIT),
+            "scene.flip-plan", PlanChangesView::flip,
+            "scene.toggle-fade", PlanChangesView::toggleFaded);
+    bindings.forEach((id, run) -> bindChanges(commands, id, run, PlanChangesView::unavailable));
+    bindChanges(
+        commands, "scene.next-change", PlanChangesView::next, PlanChangesView::stepUnavailable);
+    bindChanges(
+        commands,
+        "scene.previous-change",
+        PlanChangesView::previous,
+        PlanChangesView::stepUnavailable);
+  }
+
+  private void bindChanges(
+      CommandBindings commands,
+      String id,
+      Consumer<PlanChangesView> run,
+      Function<PlanChangesView, String> unavailable) {
+    commands.bind(
+        id,
+        moving(() -> {
+          // A review covers the whole preview, whichever mode is under it.
+          if (!view.comparisonShowing()) view.setMode(ViewMode.SCENE);
+          run.accept(view.comparedChanges());
+        }),
+        () -> unavailable.apply(view.comparedChanges()));
   }
 
   void bindTerrain(CommandBindings commands, LocalScene scene) {

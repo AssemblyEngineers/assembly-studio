@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
@@ -26,6 +27,7 @@ import javax.swing.KeyStroke;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.ContextMenus;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.artifacts.PlanCellFiles;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.lsp.LanguageServer.Box;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
@@ -279,6 +281,13 @@ public final class SchematicView extends JComponent {
   public record Mark(String element, Role role, Run run, PlanCells.Cell planCell) {
     public Mark(String element, Role role, Run run) {
       this(element, role, run, null);
+    }
+
+    /// How a saved plan changes the cell, or null for a mark that changes nothing or has no plan.
+    PlanCellFiles.Kind change() {
+      return planCell == null || role != Role.WRITE && role != Role.CLEAR
+          ? null
+          : PlanCellFiles.kindOf(planCell.from(), planCell.to());
     }
   }
 
@@ -1214,6 +1223,13 @@ public final class SchematicView extends JComponent {
     return paintedRoles;
   }
 
+  private Set<PlanCellFiles.Kind> paintedChanges = Set.of();
+
+  /// The ways the saved plan's cells in the drawn slice change the world.
+  public Set<PlanCellFiles.Kind> paintedChanges() {
+    return paintedChanges;
+  }
+
   /// The selected element's frame edges with their corner handles, and its name tag, as last
   /// painted in this view's coordinates. Captions painted over the schematic read this to keep
   /// clear of them, so it is current while [#paintComponent] paints the outlines.
@@ -1234,6 +1250,7 @@ public final class SchematicView extends JComponent {
             hover == null || hoverFilter.test(hover.element()) ? hover : null);
     var painted = painter.paint(g, scene);
     paintedRoles = painted.roles();
+    paintedChanges = painted.changes();
     selectionMarks = painted.selectionMarks();
     g.clip(drawingBounds());
     if (outlinePainter != null && planMarks == null) paintOutlines(g);

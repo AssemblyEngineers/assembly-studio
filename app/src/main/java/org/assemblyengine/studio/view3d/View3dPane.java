@@ -232,7 +232,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   // Every change of the selection or its shapes reaches publishSelectionVisibility, so the fill is
-  // kept in step there. A review shows its own two views in place of the scene, so it has none.
+  // kept in step there. A review shows its own view in place of the scene, so it has none.
   // A hidden design layer has none either: its cells are missing because the builder hid them,
   // and a fill would put the design back in another color.
   private void syncSelectionFill() {
@@ -394,7 +394,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           });
   private final JLayeredPane canvas = layers.component();
   private final PlanChangesView planChanges =
-      new PlanChangesView(this::planLookChanged, this::frameChange);
+      new PlanChangesView(PlanChangesView.Subject.PLAN, this::planLookChanged, this::frameChange);
   private org.assemblyengine.studio.serve.Point drawingPointer;
   private boolean drawingActive;
   private final ModeBar header;
@@ -1665,8 +1665,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     publishSelectionVisibility();
   }
 
-  /// Frames the cells from `low` to `high` inclusive in the review's two views, which share one
-  /// camera, or in the 3D view when no comparison is showing.
+  /// Frames the cells from `low` to `high` inclusive in the review, which has its own camera, or in
+  /// the 3D view when no comparison is showing.
   public void frameReview(double[] low, double[] high) {
     var pair = comparison;
     if (pair != null) pair.frame(low, high);
@@ -1679,7 +1679,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return comparison != null && comparison.drawn();
   }
 
-  /// Whether the review's two views are showing in place of the scene.
+  /// Whether a review is showing in place of the scene.
   public boolean comparisonShowing() {
     return comparison != null;
   }
@@ -1696,7 +1696,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return pair == null ? "" : was ? pair.beforeSays() : pair.afterSays();
   }
 
-  /// The camera the review's two views share, or null when no comparison shows, for tests.
+  /// The camera the review has, or null when no comparison shows, for tests.
   public Camera reviewCameraForTest() {
     var pair = comparison;
     return pair == null ? null : pair.camera();
@@ -2175,6 +2175,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// How the view looks at the open plan.
   public PlanChangesView planChanges() {
     return planChanges;
+  }
+
+  /// What the before and after commands act on: the review while one shows, or else the open plan.
+  public PlanChangesView comparedChanges() {
+    var review = comparison;
+    return review == null ? planChanges : review.changes();
   }
 
   private void frameChange(SliceSource.Extent bounds) {
@@ -3066,8 +3072,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     slices.select(element);
     outlines.select(element, file);
     refreshSelectionBounds();
-    // The review's two views stand in for the scene while they show, and they are there to look
-    // at what changed, so a selection there is brought into view in both.
+    // The review's view stands in for the scene while it shows, and it is there to look at what
+    // changed, so a selection there is brought into view.
     // An element the change removed has no place today, so it is framed where it was.
     if (comparison != null) {
       if (selection.reportedBounds() != null) frameReviewExtent(selection.reportedBounds());
@@ -3577,8 +3583,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   @Override
   protected void paintChildren(Graphics graphics) {
     super.paintChildren(graphics);
-    // The review's two views are the whole preview: the selected element's outline, grips and the
-    // legend belong to the one scene, and drawn across two views they read as a single scene.
+    // The review's view is the whole preview: the selected element's outline, grips and the legend
+    // belong to the scene it stands in for.
     if (comparison != null) {
       extensionOverlays.clearChrome((Graphics2D) graphics, getSize(), this::repaint);
       return;

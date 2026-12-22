@@ -33,7 +33,7 @@ class PlanChangesViewTest {
   void openView() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      view = new PlanChangesView(() -> {}, visited::add);
+      view = new PlanChangesView(PlanChangesView.Subject.PLAN, () -> {}, visited::add);
     });
   }
 

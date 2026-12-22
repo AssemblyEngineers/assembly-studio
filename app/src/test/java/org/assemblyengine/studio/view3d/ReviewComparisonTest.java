@@ -1,20 +1,19 @@
 package org.assemblyengine.studio.view3d;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
-import java.awt.Rectangle;
 import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
@@ -26,9 +25,9 @@ import java.util.Optional;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import javax.swing.JButton;
 import javax.swing.JLabel;
-import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.review.DesignChanges;
@@ -47,8 +46,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 /// The two views of a review show the same thing: the same camera, framed on what changed, and the
 /// same layers, whether or not the engine has the cells yet.
 class ReviewComparisonTest {
-  private static final int SIDE_WIDTH = 300;
-  private static final int SIDE_HEIGHT = 320;
+  private static final int WIDTH = 300;
+  private static final int HEIGHT = 320;
   private static final Path CHANGES =
       Path.of(System.getProperty("studio.root", "."), "demo/changes/neotrains-east");
 
@@ -74,126 +73,8 @@ class ReviewComparisonTest {
         1, Instant.EPOCH, List.of(), Optional.empty(), note, before, after, List.of());
   }
 
-  @ParameterizedTest
-  @EnumSource(Theme.class)
-  void captionsCoverStaleFramesAcrossThemeChanges(Theme theme) throws Exception {
-    var comparison = openComparison(theme.isDark() ? Theme.LIGHT : Theme.DARK);
-    try {
-      var before = FramePublisher.attach(comparison, "reviewBeforeCanvas");
-      var after = FramePublisher.attach(comparison, "reviewAfterCanvas");
-      var darkFrame = terrainFrame(Color.BLACK);
-      var lightFrame = terrainFrame(Color.WHITE);
-      before.sink().frame(darkFrame);
-      after.sink().frame(lightFrame);
-      SwingUtilities.invokeAndWait(() -> {
-        comparison.showReview(
-            review(Review.CELLS_UNREAD, Optional.empty(), Optional.empty())
-                .withUnread(
-                    Optional.empty(),
-                    Optional.of(new Review.Unread("No block list is chosen.", "No block list."))),
-            List.of(),
-            ReviewMarks.NONE,
-            null,
-            false);
-        openCaptionDetails(after.side());
-        layoutSide(before.side());
-        layoutSide(after.side());
-        var beforeBounds = caption(before.side()).getBounds();
-        var afterBounds = caption(after.side()).getBounds();
-
-        StudioTheme.switchTo(theme);
-        StudioTheme.refreshTree(comparison);
-
-        var camera = comparison.camera();
-        assertEquals(beforeBounds, assertFramedCaption(before.side(), darkFrame, camera));
-        assertEquals(afterBounds, assertFramedCaption(after.side(), lightFrame, camera));
-        assertSame(camera, comparison.camera());
-      });
-    } finally {
-      SwingUtilities.invokeAndWait(comparison::close);
-    }
-  }
-
-  private static Frame terrainFrame(Color ground) throws ReflectiveOperationException {
-    var image = new BufferedImage(SIDE_WIDTH, SIDE_HEIGHT, BufferedImage.TYPE_INT_RGB);
-    var graphics = image.createGraphics();
-    try {
-      graphics.setColor(ground);
-      graphics.fillRect(0, 0, SIDE_WIDTH, SIDE_HEIGHT);
-      graphics.setColor(Color.GREEN);
-      graphics.fillPolygon(new int[] {20, 108, 280, 156}, new int[] {245, 5, 250, 295}, 4);
-    } finally {
-      graphics.dispose();
-    }
-    // A readback with exact pixels lets this test exercise Swing without a graphics driver.
-    var frame = new Frame();
-    var pixels = Frame.class.getDeclaredField("image");
-    pixels.setAccessible(true);
-    pixels.set(frame, image);
-    return frame;
-  }
-
-  private static void openCaptionDetails(ReviewComparison.Side side) {
-    var details = assertInstanceOf(JToggleButton.class, named(side, "reviewAfterCellsDetails"));
-    layoutSide(side);
-    var point =
-        SwingUtilities.convertPoint(details, details.getWidth() / 2, details.getHeight() / 2, side);
-    assertSame(details, SwingUtilities.getDeepestComponentAt(side, point.x, point.y));
-    assertTrue(details.isFocusable());
-    details.doClick(0);
-    assertTrue(details.isSelected());
-  }
-
-  private static Rectangle assertFramedCaption(
-      ReviewComparison.Side side, Frame frame, Camera camera) {
-    assertSame(frame, side.frame, "the original frame is still being presented");
-    // The synthetic producer owns the mailbox. Record the paint request it represents so this
-    // paint cannot start a second producer.
-    side.lastBackground = side.getBackground();
-    side.lastParams =
-        new RenderThread.Params(camera, null, SIDE_WIDTH, SIDE_HEIGHT, 1, 0, 0, 0, 0, List.of());
-    var image = paintSide(side);
-    var caption = caption(side);
-    var bounds = caption.getBounds();
-    assertEquals(
-        StudioTheme.color("surface-header").getRGB(),
-        image.getRGB(bounds.x, bounds.y),
-        "the caption uses the current theme even when the frame still shows the previous one");
-    assertArrayEquals(
-        pixels(paintWithoutFrame(side), bounds),
-        pixels(image, bounds),
-        "the complete caption paints the same with or without terrain underneath");
-    var stack = (Container) caption.getComponent(0);
-    var title = assertInstanceOf(JLabel.class, stack.getComponent(0));
-    assertEquals(side.getAccessibleContext().getAccessibleName(), title.getText());
-    assertPaintedContrast(side, image, title);
-    assertPaintedContrast(side, image, side.explanation);
-    if (side.details.isVisible()) {
-      for (var suffix : List.of("", "Output", "Copy")) {
-        assertPaintedContrast(side, image, named(side, "reviewAfterCellsDetails" + suffix));
-      }
-    }
-    int bottom = bounds.y + bounds.height;
-    var visibleScene = new Rectangle(0, bottom, image.getWidth(), image.getHeight() - bottom);
-    assertArrayEquals(
-        pixels(frame.image(), visibleScene),
-        pixels(image, visibleScene),
-        "every pixel below the caption keeps its rendered position and color");
-    return bounds;
-  }
-
-  private static int[] pixels(BufferedImage image, Rectangle bounds) {
-    return image.getRGB(bounds.x, bounds.y, bounds.width, bounds.height, null, 0, bounds.width);
-  }
-
-  private static Container caption(ReviewComparison.Side side) {
-    var layout = (BorderLayout) side.getLayout();
-    return (Container) layout.getLayoutComponent(BorderLayout.NORTH);
-  }
-
-  private static void assertPaintedContrast(
-      ReviewComparison.Side side, BufferedImage image, Component text) {
-    var bounds = SwingUtilities.convertRectangle(text.getParent(), text.getBounds(), side);
+  private static void assertPaintedContrast(Component root, BufferedImage image, Component text) {
+    var bounds = SwingUtilities.convertRectangle(text.getParent(), text.getBounds(), root);
     double surface = luminance(image.getRGB(0, bounds.y));
     // Antialiasing blends glyph edges into the surface, so measure the strongest painted pixel.
     double strongest = 1;
@@ -242,7 +123,7 @@ class ReviewComparisonTest {
   }
 
   @Test
-  void bothViewsMarkTheChangedAddressAndFrameItWithoutAnyDesignCells() throws Exception {
+  void bothSidesMarkTheChangedAddressAndFrameItWithoutAnyDesignCells() throws Exception {
     onEdt(() -> {
       var comparison =
           new ReviewComparison(
@@ -255,8 +136,7 @@ class ReviewComparisonTest {
             null,
             false);
 
-        // Neither view is empty beside the other: both draw, and each says what it lacks.
-        assertTrue(comparison.bothAvailable());
+        // Neither side is empty beside the other: both are marked, and each says what it lacks.
         assertEquals(1, comparison.beforeMarks().size());
         assertEquals(96, comparison.beforeMarks().getFirst().min().x());
         assertEquals(97, comparison.afterMarks().getFirst().min().x());
@@ -264,7 +144,7 @@ class ReviewComparisonTest {
             "Studio couldn’t read the cells when this checkpoint was saved.",
             comparison.beforeSays());
         assertEquals(Review.CELLS_UNREAD, comparison.afterSays());
-        // The camera both share is on the changed area, not where the live view was.
+        // The camera is on the changed area, not where the live view was.
         assertEquals(102.5, comparison.camera().x(), 1.0);
         assertEquals(-33.5, comparison.camera().z(), 1.0);
       } finally {
@@ -274,60 +154,28 @@ class ReviewComparisonTest {
   }
 
   @Test
-  void eachSideKeepsOnlyTheNewestPendingFrameAndReturnsItsFramesOnClose() throws Exception {
+  void theViewKeepsOnlyTheNewestPendingFrameAndReturnsItsFramesOnClose() throws Exception {
     var comparison = openComparison(Theme.DARK);
-    var beforeFrames = List.of(new Frame(), new Frame(), new Frame());
-    var afterFrames = List.of(new Frame(), new Frame(), new Frame());
-    var beforePending = new Frame();
-    var afterPending = new Frame();
-    var beforeLate = new Frame();
-    var afterLate = new Frame();
+    var frames = List.of(new Frame(), new Frame(), new Frame());
+    var pending = new Frame();
+    var late = new Frame();
     try {
-      var before = FramePublisher.attach(comparison, "reviewBeforeCanvas");
-      var after = FramePublisher.attach(comparison, "reviewAfterCanvas");
+      var drawing = FramePublisher.attach(comparison);
       SwingUtilities.invokeAndWait(() -> {
-        publishWhileEdtIsBusy(() -> {
-          beforeFrames.forEach(before.sink()::frame);
-          afterFrames.forEach(after.sink()::frame);
-        });
-        assertNull(before.side().frame);
-        assertNull(after.side().frame);
-        assertEquals(beforeFrames.subList(0, 2), before.returned());
-        assertEquals(afterFrames.subList(0, 2), after.returned());
+        publishWhileEdtIsBusy(() -> frames.forEach(drawing.sink()::frame));
+        assertNull(drawing.canvas().frame);
+        assertEquals(frames.subList(0, 2), drawing.returned());
       });
       SwingUtilities.invokeAndWait(() -> {
-        assertSame(beforeFrames.getLast(), before.side().frame);
-        assertSame(afterFrames.getLast(), after.side().frame);
-        publishWhileEdtIsBusy(() -> {
-          before.sink().frame(beforePending);
-          after.sink().frame(afterPending);
-        });
+        assertSame(frames.getLast(), drawing.canvas().frame);
+        publishWhileEdtIsBusy(() -> drawing.sink().frame(pending));
         comparison.close();
-        publishWhileEdtIsBusy(() -> {
-          before.sink().frame(beforeLate);
-          after.sink().frame(afterLate);
-        });
+        publishWhileEdtIsBusy(() -> drawing.sink().frame(late));
         assertEquals(
-            List.of(
-                beforeFrames.get(0),
-                beforeFrames.get(1),
-                beforePending,
-                beforeFrames.getLast(),
-                beforeLate),
-            before.returned());
-        assertEquals(
-            List.of(
-                afterFrames.get(0),
-                afterFrames.get(1),
-                afterPending,
-                afterFrames.getLast(),
-                afterLate),
-            after.returned());
+            List.of(frames.get(0), frames.get(1), pending, frames.getLast(), late),
+            drawing.returned());
       });
-      SwingUtilities.invokeAndWait(() -> {
-        assertNull(before.side().frame);
-        assertNull(after.side().frame);
-      });
+      SwingUtilities.invokeAndWait(() -> assertNull(drawing.canvas().frame));
     } finally {
       SwingUtilities.invokeAndWait(comparison::close);
     }
@@ -335,121 +183,77 @@ class ReviewComparisonTest {
 
   @ParameterizedTest
   @EnumSource(Theme.class)
-  void graphicsFailureRetiresOnlyItsSideAndSurvivesCellRefresh(Theme theme) throws Exception {
+  void aGraphicsFailureIsSaidAndSurvivesACellRefresh(Theme theme) throws Exception {
     var file = Optional.of(DesignCellsFile.readAt(CHANGES.resolve("after.json")));
     var read = review("", file, file);
     var comparison = openComparison(theme);
     var shown = new Frame();
     var pending = new Frame();
     var late = new Frame();
-    var checkpoint = new Frame();
-    var updatedCheckpoint = new Frame();
     var failure = new IllegalStateException("Cannot draw a frame");
     try {
-      var before = FramePublisher.attach(comparison, "reviewBeforeCanvas");
-      var after = FramePublisher.attach(comparison, "reviewAfterCanvas");
+      var drawing = FramePublisher.attach(comparison);
       SwingUtilities.invokeAndWait(
           () -> comparison.showReview(read, List.of(), moved(), null, false));
-      before.sink().frame(checkpoint);
-      after.sink().frame(shown);
+      drawing.sink().frame(shown);
       SwingUtilities.invokeAndWait(() -> {
         assertTrue(comparison.drawn());
-        assertSame(shown, after.side().frame);
-        assertEquals("", comparison.afterSays(), "a clean read has no cell explanation");
         // Queue failure before the pending frame's presentation, so both frames are owned at
         // failure.
         publishWhileEdtIsBusy(() -> {
-          after.sink().failed(failure);
-          after.sink().frame(pending);
+          drawing.sink().failed(failure);
+          drawing.sink().frame(pending);
         });
       });
-      var paintRefresh =
+      var paint =
           new FutureTask<>(() -> {
-            assertNull(after.side().frame, "failure must retire the displayed frame");
-            assertEquals(List.of(pending, shown), after.returned());
-            assertSame(checkpoint, before.side().frame);
-            assertGraphicsNotice(after.side(), failure);
-            return paintDuringCellRefresh(comparison, after.side(), read, failure);
+            assertNull(drawing.canvas().frame, "failure must retire the displayed frame");
+            assertEquals(List.of(pending, shown), drawing.returned());
+            var unread =
+                review(Review.CELLS_UNREAD, read.before(), Optional.empty())
+                    .withUnread(
+                        Optional.empty(),
+                        Optional.of(
+                            new Review.Unread(
+                                "No block list is chosen.", "ae/scene/designCells: no")));
+            comparison.showReview(unread, List.of(), moved(), null, false);
+            assertEquals(Review.CELLS_UNREAD + " No block list is chosen.", comparison.afterSays());
+            assertGraphicsNotice(comparison, failure);
+            comparison.setSize(WIDTH, HEIGHT);
+            for (int pass = 0; pass < 3; pass++) layout(comparison);
+            // Painting would try to attach to the sealed mailbox if it could restart.
+            var image = paint(comparison);
+            assertPaintedContrast(comparison, image, named(comparison, "reviewGraphicsNotice"));
+            return image;
           });
-      SwingUtilities.invokeAndWait(paintRefresh);
-      var image = paintRefresh.get();
+      SwingUtilities.invokeAndWait(paint);
 
-      after.sink().frame(late);
-      before.sink().frame(updatedCheckpoint);
+      drawing.sink().frame(late);
       SwingUtilities.invokeAndWait(() -> {
-        assertNull(after.side().frame, "a late frame must not reappear after refresh");
-        assertSame(updatedCheckpoint, before.side().frame);
-        assertEquals(List.of(checkpoint), before.returned());
-        assertFalse(named(before.side(), "reviewBeforeGraphicsNotice").isVisible());
+        assertNull(drawing.canvas().frame, "a late frame must not reappear after refresh");
         comparison.close();
         comparison.close();
-        assertEquals(List.of(pending, shown, late), after.returned());
-        assertEquals(List.of(checkpoint, updatedCheckpoint), before.returned());
+        assertEquals(List.of(pending, shown, late), drawing.returned());
       });
-      View3dPaneTest.write(image, "review-graphics-failure-" + theme.id());
+      View3dPaneTest.write(paint.get(), "review-graphics-failure-" + theme.id());
     } finally {
       SwingUtilities.invokeAndWait(comparison::close);
     }
   }
 
-  private static BufferedImage paintDuringCellRefresh(
-      ReviewComparison comparison, ReviewComparison.Side after, Review read, Throwable failure) {
-    var refreshed = new ReviewMarks(List.of(span(96)), List.of(span(115)));
-    comparison.showReview(read, List.of(), refreshed, null, true);
-    assertEquals("Some cells are from the last solve.", comparison.afterSays());
-    assertGraphicsNotice(after, failure);
-
-    var unread =
-        review(Review.CELLS_UNREAD, read.before(), Optional.empty())
-            .withUnread(
-                Optional.empty(),
-                Optional.of(
-                    new Review.Unread("No block list is chosen.", "ae/scene/designCells: no")));
-    comparison.showReview(unread, List.of(), refreshed, null, false);
-    assertEquals(Review.CELLS_UNREAD + " No block list is chosen.", comparison.afterSays());
-    assertEquals("ae/scene/designCells: no", comparison.afterDetails());
-    assertGraphicsNotice(after, failure);
-    // Painting the refreshed side would try to attach to the sealed mailbox if it could restart.
-    var image = paintSide(after);
-    assertPaintedContrast(after, image, named(after, "reviewAfterGraphicsNotice"));
-
-    comparison.showReview(read, List.of(), refreshed, null, false);
-    assertEquals("", comparison.afterSays());
-    assertGraphicsNotice(after, failure);
-    return image;
-  }
-
-  private static BufferedImage paintSide(ReviewComparison.Side side) {
-    layoutSide(side);
-    var image = new BufferedImage(side.getWidth(), side.getHeight(), BufferedImage.TYPE_INT_RGB);
+  private static BufferedImage paint(Component root) {
+    var image = new BufferedImage(root.getWidth(), root.getHeight(), BufferedImage.TYPE_INT_RGB);
     var graphics = image.createGraphics();
     try {
-      side.paint(graphics);
+      root.paint(graphics);
     } finally {
       graphics.dispose();
     }
     return image;
   }
 
-  private static BufferedImage paintWithoutFrame(ReviewComparison.Side side) {
-    // Keep the same Swing paint path for both images so glyph rasterization is identical. Frame
-    // presentation and recycling cannot interleave with this reference paint on the event thread.
-    var frame = side.frame;
-    side.frame = null;
-    try {
-      return paintSide(side);
-    } finally {
-      side.frame = frame;
-    }
-  }
-
-  private static void layoutSide(ReviewComparison.Side side) {
-    side.setSize(SIDE_WIDTH, SIDE_HEIGHT);
-    for (int pass = 0; pass < 3; pass++) layout(side);
-  }
-
-  private static void assertGraphicsNotice(ReviewComparison.Side after, Throwable failure) {
-    var notice = assertInstanceOf(Prose.class, named(after, "reviewAfterGraphicsNotice"));
+  private static void assertGraphicsNotice(ReviewComparison comparison, Throwable failure) {
+    var notice = assertInstanceOf(Prose.class, named(comparison, "reviewGraphicsNotice"));
     assertTrue(notice.isVisible());
     assertEquals("3D view unavailable. Leave Review and return to try again.", notice.getText());
     assertEquals(failure.toString(), notice.getToolTipText());
@@ -459,22 +263,72 @@ class ReviewComparisonTest {
   void queuedGraphicsFailureLeavesAClosedComparisonUntouched() throws Exception {
     var comparison = openComparison(Theme.DARK);
     try {
-      var after = FramePublisher.attach(comparison, "reviewAfterCanvas");
+      var drawing = FramePublisher.attach(comparison);
       SwingUtilities.invokeAndWait(() -> {
-        comparison.showReview(
-            review(Review.CELLS_UNREAD, Optional.empty(), Optional.empty()),
-            List.of(),
-            moved(),
-            null,
-            false);
         publishWhileEdtIsBusy(
-            () -> after.sink().failed(new IllegalStateException("Renderer stopped")));
+            () -> drawing.sink().failed(new IllegalStateException("Renderer stopped")));
         comparison.close();
       });
+      SwingUtilities.invokeAndWait(
+          () -> assertFalse(named(comparison, "reviewGraphicsNotice").isVisible()));
+    } finally {
+      SwingUtilities.invokeAndWait(comparison::close);
+    }
+  }
+
+  private static void await(String what, BooleanSupplier ready) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+    while (System.nanoTime() < deadline) {
+      var now = new FutureTask<>(ready::getAsBoolean);
+      SwingUtilities.invokeAndWait(now);
+      if (now.get()) return;
+      Thread.sleep(5);
+    }
+    throw new AssertionError("Timed out waiting for " + what);
+  }
+
+  /// A review has the bar of an open plan. It opens split, since where a shape was and where it is
+  /// are outlined on their own sides.
+  @Test
+  void aReviewOpensSplitAndStepsThroughItsChanges() throws Exception {
+    var comparison = openComparison(Theme.DARK);
+    try {
+      var gone = new ReviewLayer.Box("gone", 0, ReviewLayer.Kind.REMOVED, 400, 70, 400, 9, 1);
+      var made = new ReviewLayer.Box("made", 0, ReviewLayer.Kind.ADDED, 100, 70, 100, 4, 2);
       SwingUtilities.invokeAndWait(() -> {
-        assertEquals(Review.CELLS_UNREAD, comparison.afterSays());
-        assertFalse(named(after.side(), "reviewAfterGraphicsNotice").isVisible());
+        var changes = comparison.changes();
+        assertEquals(PlanChangesView.Side.SPLIT, changes.side());
+        assertNull(changes.unavailable());
+        assertTrue(named(comparison, "planChangesBar").isVisible());
+        assertNotNull(changes.stepUnavailable(), "nothing has changed yet");
+        comparison.showReview(
+            review("", Optional.empty(), Optional.empty()),
+            List.of(gone, made),
+            ReviewMarks.NONE,
+            null,
+            false);
       });
+      await("the changed cells", () -> comparison.changes().groups().size() == 2);
+      SwingUtilities.invokeAndWait(() -> {
+        var changes = comparison.changes();
+        assertNull(changes.stepUnavailable());
+        changes.next();
+        assertEquals(404.5, comparison.camera().x(), 1.0);
+        changes.next();
+        assertEquals(102, comparison.camera().x(), 1.0);
+
+        // A check that comes in while the reviewer looks at one side leaves them there.
+        changes.choose(PlanChangesView.Side.BEFORE);
+        comparison.showReview(
+            review("", Optional.empty(), Optional.empty()),
+            List.of(made),
+            ReviewMarks.NONE,
+            null,
+            false);
+      });
+      await("the next check", () -> comparison.changes().groups().size() == 1);
+      SwingUtilities.invokeAndWait(
+          () -> assertEquals(PlanChangesView.Side.BEFORE, comparison.changes().side()));
     } finally {
       SwingUtilities.invokeAndWait(comparison::close);
     }
@@ -491,14 +345,13 @@ class ReviewComparisonTest {
     return open.get();
   }
 
-  private record FramePublisher(
-      ReviewComparison.Side side, RenderThread.Sink sink, List<Frame> returned) {
-    static FramePublisher attach(ReviewComparison comparison, String name) throws Exception {
+  private record FramePublisher(ReviewCanvas canvas, RenderThread.Sink sink, List<Frame> returned) {
+    static FramePublisher attach(ReviewComparison comparison) throws Exception {
       var attach =
           new FutureTask<>(() -> {
-            var side = (ReviewComparison.Side) named(comparison, name);
+            var canvas = (ReviewCanvas) named(comparison, "reviewCanvas");
             var returned = new ArrayList<Frame>();
-            return new FramePublisher(side, side.attachFrameSink(returned::add), returned);
+            return new FramePublisher(canvas, canvas.attachFrameSink(returned::add), returned);
           });
       SwingUtilities.invokeAndWait(attach);
       return attach.get();
@@ -547,12 +400,11 @@ class ReviewComparisonTest {
         View3dPaneTest.layoutAfresh(pane);
         sceneMouse(pane, MouseEvent.MOUSE_RELEASED);
         assertFalse(pane.canPickSceneCells());
-        for (var name : List.of("reviewBeforeCanvas", "reviewAfterCanvas")) {
-          var side = named(pane, name);
-          sceneMouse(side, MouseEvent.MOUSE_PRESSED);
-          sceneMouse(side, MouseEvent.MOUSE_RELEASED);
-        }
-        assertEquals(1, picks.size(), "the comparison sides own their mouse events");
+        var canvas = named(pane, "reviewCanvas");
+        sceneMouse(canvas, MouseEvent.MOUSE_PRESSED);
+        sceneMouse(canvas, MouseEvent.MOUSE_RELEASED);
+        assertEquals(1, picks.size(), "the review owns its mouse events");
+        assertNotSame(pane.planChanges(), pane.comparedChanges(), "commands act on the review");
 
         pane.compareReview(null, List.of(), ReviewMarks.NONE, null, false);
         View3dPaneTest.layoutAfresh(pane);
@@ -618,9 +470,9 @@ class ReviewComparisonTest {
     });
   }
 
-  /// The camera uses each side's own aspect ratio so the whole changed area fits a narrow side.
+  /// The camera uses the view's own aspect ratio so the whole changed area fits a narrow one.
   @Test
-  void aNarrowSideFramesTheWholeChangedArea() throws Exception {
+  void aNarrowViewFramesTheWholeChangedArea() throws Exception {
     onEdt(() -> {
       var comparison =
           new ReviewComparison(
@@ -697,8 +549,8 @@ class ReviewComparisonTest {
         try {
           comparison.showReview(
               review("", Optional.empty(), Optional.empty()), List.of(), same, null, false);
-          var was = ReviewComparison.markStroke(true);
-          var is = ReviewComparison.markStroke(false);
+          var was = ReviewCanvas.markStroke(true);
+          var is = ReviewCanvas.markStroke(false);
           assertTrue(was.getDashArray() != null && was.getDashArray().length >= 2);
           assertEquals(null, is.getDashArray());
           assertEquals(was.getLineWidth(), is.getLineWidth(), 0f, "one width, so pattern differs");
@@ -791,18 +643,15 @@ class ReviewComparisonTest {
                 Optional.empty(),
                 Optional.of(span(100)));
         comparison.showReview(next, List.of(), marks, null, false);
-        var beforeCanvas = named(comparison, "reviewBeforeCanvas");
-        var afterCanvas = named(comparison, "reviewAfterCanvas");
+        var canvas = named(comparison, "reviewCanvas").getAccessibleContext();
         int beforeOutlinePixels = lit(comparison.outlinesForTest(true, 480, 360));
         int afterOutlinePixels = lit(comparison.outlinesForTest(false, 480, 360));
         comparison.showReview(next, List.of(), marks, area, false);
-        assertEquals("Area 1", beforeCanvas.getAccessibleContext().getAccessibleDescription());
-        assertEquals("Area 1", afterCanvas.getAccessibleContext().getAccessibleDescription());
+        assertEquals("Area 1", canvas.getAccessibleDescription());
         assertNotEquals(beforeOutlinePixels, lit(comparison.outlinesForTest(true, 480, 360)));
         assertNotEquals(afterOutlinePixels, lit(comparison.outlinesForTest(false, 480, 360)));
         comparison.showReview(next, List.of(), marks, pad, false);
-        assertEquals(null, beforeCanvas.getAccessibleContext().getAccessibleDescription());
-        assertEquals("Pad 1", afterCanvas.getAccessibleContext().getAccessibleDescription());
+        assertEquals("Pad 1", canvas.getAccessibleDescription());
         assertEquals(beforeOutlinePixels, lit(comparison.outlinesForTest(true, 480, 360)));
       }
     });
@@ -954,8 +803,7 @@ class ReviewComparisonTest {
             ReviewMarks.NONE,
             null,
             false);
-        comparison.moveCamera(
-            Camera.framing(new double[] {0, 0, 0}, new double[] {1, 1, 1}, 0.5, 0.5));
+        comparison.frame(new double[] {0, 0, 0}, new double[] {1, 1, 1});
         assertTrue(comparison.frameElement("gone"));
         assertEquals(404.5, comparison.camera().x(), 1.0);
         assertFalse(comparison.frameElement("never"), "nothing to frame for an unknown name");
@@ -1020,10 +868,10 @@ class ReviewComparisonTest {
     });
   }
 
-  /// Both views answer the pointer as the 3D view does: a drag with the secondary button orbits, a
-  /// drag pans and the shortcut with scroll zooms. They share one camera, so they move together.
+  /// The view answers the pointer as the 3D view does: a drag with the secondary button orbits and
+  /// a drag pans, on either side of the divider.
   @Test
-  void bothViewsOrbitAndPanTheCameraTheyShare() throws Exception {
+  void eitherSideOrbitsAndPansTheOneCamera() throws Exception {
     onEdt(() -> {
       var comparison =
           new ReviewComparison(
@@ -1033,19 +881,17 @@ class ReviewComparisonTest {
         layout(comparison);
         comparison.showReview(
             review("", Optional.empty(), Optional.empty()), List.of(), moved(), null, false);
-        var after = named(comparison, "reviewAfterCanvas");
-        var before = named(comparison, "reviewBeforeCanvas");
+        var canvas = named(comparison, "reviewCanvas");
         var start = comparison.camera();
-        drag(after, InputEvent.BUTTON3_DOWN_MASK, 100, 0);
+        drag(canvas, InputEvent.BUTTON3_DOWN_MASK, 100, 0);
         var orbited = comparison.camera();
-        assertNotEquals(start.yaw(), orbited.yaw(), "a secondary drag on After orbits");
+        assertNotEquals(start.yaw(), orbited.yaw(), "a secondary drag orbits");
         assertEquals(start.distance(), orbited.distance(), 1e-9);
 
-        drag(before, InputEvent.BUTTON1_DOWN_MASK, 40, 0);
+        drag(canvas, InputEvent.BUTTON1_DOWN_MASK, 40, 0);
         var panned = comparison.camera();
-        assertNotEquals(orbited.x(), panned.x(), "a drag on Before pans the same camera");
+        assertNotEquals(orbited.x(), panned.x(), "a drag pans");
         assertEquals(orbited.yaw(), panned.yaw(), 1e-9);
-
       } finally {
         comparison.close();
       }

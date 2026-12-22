@@ -68,7 +68,11 @@ public final class PlanCellFiles {
   /// How a cell changes from `from` to `to`, which is null for a cell the plan clears.
   public static Kind kindOf(Content from, Content to) {
     if (to == null) return Kind.REMOVED;
-    return from != null && AIR.contains(from.block()) ? Kind.ADDED : Kind.REPLACED;
+    return from != null && isAir(from) ? Kind.ADDED : Kind.REPLACED;
+  }
+
+  public static boolean isAir(Content content) {
+    return AIR.contains(content.block());
   }
 
   public enum Status {

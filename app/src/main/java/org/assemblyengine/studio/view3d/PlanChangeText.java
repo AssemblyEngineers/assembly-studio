@@ -2,6 +2,7 @@ package org.assemblyengine.studio.view3d;
 
 import java.util.ArrayList;
 import java.util.TreeSet;
+import org.assemblyengine.studio.artifacts.PlanCellFiles;
 import org.assemblyengine.studio.artifacts.PlanCellFiles.Change;
 import org.assemblyengine.studio.artifacts.PlanCells.Content;
 
@@ -12,7 +13,11 @@ final class PlanChangeText {
   static String of(Change change) {
     return switch (change.kind()) {
       case ADDED -> sentence(name(change.to())) + " added";
-      case REMOVED -> sentence(name(change.from())) + " removed";
+      // A design can clear a cell without knowing of any block there.
+      case REMOVED ->
+          PlanCellFiles.isAir(change.from())
+              ? "Cell cleared"
+              : sentence(name(change.from())) + " removed";
       case REPLACED -> replaced(change.from(), change.to());
     };
   }

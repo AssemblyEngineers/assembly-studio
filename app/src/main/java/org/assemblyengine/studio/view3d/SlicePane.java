@@ -40,6 +40,7 @@ import javax.swing.Timer;
 import javax.swing.border.AbstractBorder;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.api.Viewport;
+import org.assemblyengine.studio.artifacts.PlanCellFiles;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.DesignState.Cells;
@@ -48,6 +49,7 @@ import org.assemblyengine.studio.lsp.DesignState.OutlinePreview;
 import org.assemblyengine.studio.lsp.LanguageServer.Box;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
 import org.assemblyengine.studio.lsp.LanguageServer.State;
+import org.assemblyengine.studio.schematic.ChangeColors;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.schematic.SchematicView.Mark;
 import org.assemblyengine.studio.schematic.SchematicView.Mode;
@@ -125,7 +127,9 @@ final class SlicePane extends StudioPanel {
   private final Consumer<String> note;
   private final Consumer<Mode> modeChanged;
   private Consumer<String> hoverElement = name -> {};
-  private final JLabel legendText = Ui.small("Solid: writes · Hatched: clears", "text-secondary");
+  private static final String DESIGN_LEGEND = "Solid: writes · Hatched: clears";
+  private static final String PLAN_LEGEND = "Solid: added or replaced · Hatched: removed";
+  private final JLabel legendText = Ui.small(DESIGN_LEGEND, "text-secondary");
   private final PaneContent legend;
   private Runnable noticeChanged;
   private final JButton nearestLayer =
@@ -376,8 +380,13 @@ final class SlicePane extends StudioPanel {
     int drawn = view.paintedRoles();
     if (drawn == 0) return List.of();
     var entries = new ArrayList<Viewport.LegendEntry>();
+    for (var kind : PlanCellFiles.Kind.values())
+      if (view.paintedChanges().contains(kind))
+        entries.add(new Viewport.LegendEntry(ChangeColors.label(kind), ChangeColors.token(kind)));
     for (var role : Role.values()) {
       if ((drawn & (1 << role.ordinal())) == 0) continue;
+      // The kinds of change above stand for these while a plan shows.
+      if (planShowing && (role == Role.WRITE || role == Role.CLEAR)) continue;
       String token =
           switch (role) {
             case WRITE -> "cad-plan-write";
@@ -949,6 +958,7 @@ final class SlicePane extends StudioPanel {
   /// Shows a historical plan's cells in place of the design's, as the schematic does.
   void showPlan(List<PlanCells.Cell> cells) {
     planShowing = true;
+    legendText.setText(PLAN_LEGEND);
     throttle.stop();
     conflict = null;
     installedCut = null;
@@ -984,6 +994,7 @@ final class SlicePane extends StudioPanel {
   void clearPlan() {
     if (!planShowing) return;
     planShowing = false;
+    legendText.setText(DESIGN_LEGEND);
     planLayers.clear();
     planSections.clear();
     view.restoreDesignFrame();

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.schematic;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -17,14 +18,18 @@ import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.artifacts.PlanCellFiles;
+import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanCells.Cell;
 import org.assemblyengine.studio.artifacts.PlanCells.Kind;
 import org.assemblyengine.studio.artifacts.PlanCells.Owner;
@@ -137,6 +142,39 @@ class SchematicViewTest {
     view.setPlanCells(List.of());
     assertTrue(view.visible().isEmpty());
     assertNull(view.selected());
+  }
+
+  private static Cell changed(int x, Kind kind, String from, String to) {
+    var before = new PlanCells.Content("minecraft:" + from, Map.of(), null);
+    var after = to == null ? null : new PlanCells.Content("minecraft:" + to, Map.of(), null);
+    return new Cell(x, 5, 0, kind, null, List.of(), List.of(), before, after);
+  }
+
+  /// A saved plan is colored by what happens to the world, as the 3D view outlines it. The design's
+  /// own marks say what it asks for and keep their colors.
+  @Test
+  void aSavedPlansCellsTakeTheColorOfTheirChange() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view = new SchematicView();
+      view.setSize(400, 300);
+      view.setPlanCells(
+          List.of(
+              changed(0, Kind.WRITE, "air", "stone"),
+              changed(1, Kind.WRITE, "dirt", "stone"),
+              changed(2, Kind.CONFIRM, "stone", "stone")));
+      var image = new BufferedImage(400, 300, BufferedImage.TYPE_INT_RGB);
+      var graphics = image.createGraphics();
+      view.paint(graphics);
+      graphics.dispose();
+
+      assertEquals(
+          Set.of(PlanCellFiles.Kind.ADDED, PlanCellFiles.Kind.REPLACED), view.paintedChanges());
+      var drawn = new HashSet<Integer>();
+      for (int x = 0; x < 400; x++) for (int y = 0; y < 300; y++) drawn.add(image.getRGB(x, y));
+      assertTrue(drawn.contains(StudioTheme.color("cad-plan-write").getRGB()));
+      assertTrue(drawn.contains(StudioTheme.color("warning-text").getRGB()));
+      assertFalse(drawn.contains(StudioTheme.color("danger-text").getRGB()));
+    });
   }
 
   @Test

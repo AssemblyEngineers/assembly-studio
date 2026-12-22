@@ -11,8 +11,8 @@ import org.assemblyengine.studio.artifacts.PlanCellFiles.Change;
 import org.assemblyengine.studio.artifacts.PlanCellFiles.Kind;
 import org.assemblyengine.studio.serve.Point;
 
-/// How the 3D view looks at the open plan: which side of it shows, whether the rest of the world is
-/// faded, and which group of changes the builder last went to.
+/// How a 3D view looks at an open plan or review: which side of it shows, whether the rest of the
+/// world is faded, and which group of changes the builder last went to.
 ///
 /// Changing the side never moves the camera, so the two sides can be compared by eye. Only going to
 /// a change moves it. Everything here runs on the event thread, but for the picks it returns.
@@ -28,12 +28,27 @@ public final class PlanChangesView {
     }
   }
 
+  /// What the view compares.
+  enum Subject {
+    PLAN(Side.AFTER),
+    // A review outlines where a shape was and where it is, which only a split shows together.
+    REVIEW(Side.SPLIT);
+
+    private final Side opensOn;
+
+    Subject(Side opensOn) {
+      this.opensOn = opensOn;
+    }
+  }
+
+  private static final String NO_CHANGES = "This review has no changed cells to go to.";
   private static final String NO_PLAN =
       "Open a plan that changes blocks to compare before and after.";
   private static final String HIDDEN = "Show plan changes to compare before and after.";
 
   private static final double MARGIN = 0.04;
 
+  private final Subject subject;
   private final Runnable changed;
   private final Consumer<SliceSource.Extent> goTo;
   private final PlanChangesBar bar = new PlanChangesBar(this);
@@ -42,7 +57,7 @@ public final class PlanChangesView {
   private PlanLayer.State plan;
   private boolean visible;
   private boolean sceneShown = true;
-  private Side side = Side.AFTER;
+  private Side side;
   private boolean faded = true;
   private double split = 0.5;
   // Where to go once the plan now being read is drawn, or null.
@@ -52,7 +67,9 @@ public final class PlanChangesView {
 
   /// @param changed draws the view again
   /// @param goTo moves the camera to a box of cells
-  PlanChangesView(Runnable changed, Consumer<SliceSource.Extent> goTo) {
+  PlanChangesView(Subject subject, Runnable changed, Consumer<SliceSource.Extent> goTo) {
+    this.subject = subject;
+    this.side = subject.opensOn;
     this.changed = changed;
     this.goTo = goTo;
   }
@@ -69,8 +86,9 @@ public final class PlanChangesView {
   /// plan opens on After, at its first change. The same plan read again keeps its place.
   public void show(PlanLayer.State next, boolean layerShown) {
     if (next == plan && layerShown == visible) return;
-    if (next == null || plan == null || !next.plan().equals(plan.plan())) {
-      side = Side.AFTER;
+    boolean another = next == null || plan == null || !next.plan().equals(plan.plan());
+    if (another && subject == Subject.PLAN) {
+      side = subject.opensOn;
       at = -1;
       flipKey.stop();
     }
@@ -97,10 +115,18 @@ public final class PlanChangesView {
     changed.run();
   }
 
-  /// Why the plan's commands can't run, or null when they can.
+  /// Why the commands that choose a side can't run, or null when they can. A review has both sides
+  /// from the start, since the places of its shapes do not wait for cells.
   public String unavailable() {
+    if (subject == Subject.REVIEW) return null;
     if (plan == null || plan.extent() == null) return NO_PLAN;
     return visible ? null : HIDDEN;
+  }
+
+  /// Why there is no change to go to, or null when there is.
+  public String stepUnavailable() {
+    var why = unavailable();
+    return why != null || !groups().isEmpty() ? why : NO_CHANGES;
   }
 
   boolean barShown() {
@@ -223,7 +249,7 @@ public final class PlanChangesView {
   /// @param across how far across the view the ray starts, as a share of its width from the left
   Optional<View3dPane.PointerPick> pick(
       Ray ray, double across, CutRegion cut, List<TileMesh> world) {
-    if (unavailable() != null) return Optional.empty();
+    if (plan == null || unavailable() != null) return Optional.empty();
     var changes = plan.changes();
     boolean before = across < look().split();
     // The world draws its own blocks in Before unless the plan was made from another snapshot.

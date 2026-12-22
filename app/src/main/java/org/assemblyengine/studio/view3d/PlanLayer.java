@@ -176,7 +176,8 @@ public final class PlanLayer implements AutoCloseable {
         blocks(ordered.stream().filter(cell -> cell.kind() != Kind.ADDED).toList(), Change::from),
         blocks(ordered.stream().filter(cell -> cell.kind() != Kind.REMOVED).toList(), Change::to),
         changes,
-        loaded.worldIsBefore());
+        loaded.worldIsBefore(),
+        false);
   }
 
   private static ReviewLayer.Kind marked(Kind kind) {

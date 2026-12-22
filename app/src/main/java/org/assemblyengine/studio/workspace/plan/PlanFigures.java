@@ -13,8 +13,8 @@ import javax.accessibility.AccessibleContext;
 import javax.accessibility.AccessibleRole;
 import javax.swing.JComponent;
 import org.assemblyengine.studio.artifacts.PlanCellFiles.Kind;
+import org.assemblyengine.studio.schematic.ChangeColors;
 import org.assemblyengine.studio.theme.StudioTheme;
-import org.assemblyengine.studio.view3d.ChangeColors;
 import org.assemblyengine.studio.workspace.command.PlanEvidence;
 
 /// The cell counts of a plan as a grid of figures: each number large in the numeric face with its

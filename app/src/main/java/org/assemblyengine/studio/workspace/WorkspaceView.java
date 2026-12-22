@@ -2026,10 +2026,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           localScene != null && localScene.hasScene() && localScene.designShown();
       case "scene.toggle-plan" -> marks.planVisible();
       case "scene.toggle-findings" -> marks.findingsVisible();
-      case "scene.show-before" -> view3d.planChanges().side() == PlanChangesView.Side.BEFORE;
-      case "scene.show-after" -> view3d.planChanges().side() == PlanChangesView.Side.AFTER;
-      case "scene.show-split" -> view3d.planChanges().side() == PlanChangesView.Side.SPLIT;
-      case "scene.toggle-fade" -> view3d.planChanges().faded();
+      case "scene.show-before" -> view3d.comparedChanges().side() == PlanChangesView.Side.BEFORE;
+      case "scene.show-after" -> view3d.comparedChanges().side() == PlanChangesView.Side.AFTER;
+      case "scene.show-split" -> view3d.comparedChanges().side() == PlanChangesView.Side.SPLIT;
+      case "scene.toggle-fade" -> view3d.comparedChanges().faded();
       case "scene.toggle-outlines" -> view3d.outlinesShown();
       case "scene.mode-3d" -> view3d.mode() == ViewMode.SCENE;
       case "scene.mode-plan" -> view3d.mode() == ViewMode.PLAN;

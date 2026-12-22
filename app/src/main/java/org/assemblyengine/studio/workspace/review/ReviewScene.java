@@ -93,7 +93,7 @@ public final class ReviewScene {
     return new ReviewMarks(before, after);
   }
 
-  /// Moves both views to the places a change marks, before and after.
+  /// Moves the view to the places a change marks, before and after.
   void lookAt(AddressChanges.Change change) {
     if (closed) return;
     var spans = new ArrayList<org.assemblyengine.studio.serve.Span>();

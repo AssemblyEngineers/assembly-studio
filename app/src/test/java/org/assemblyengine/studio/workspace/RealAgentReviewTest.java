@@ -204,15 +204,14 @@ class RealAgentReviewTest {
     var pane = view.view3dPane();
     await(
         () -> edt(() -> pane.comparisonShowing() && !pane.reviewMarksForTest(true).isEmpty()),
-        () -> "The review's two views carry no outlines");
+        () -> "The review carries no outlines");
     var was = edt(() -> pane.reviewMarksForTest(true));
     var is = edt(() -> pane.reviewMarksForTest(false));
     assertEquals(4, was.getFirst().min().x(), "dashed outline where the area was");
     assertEquals(5, is.getFirst().min().x(), "solid outline where the area is");
-    for (String side : List.of("reviewBeforeCanvas", "reviewAfterCanvas")) {
-      assertEquals(
-          "Area 1", edt(() -> named(pane, side).getAccessibleContext().getAccessibleDescription()));
-    }
+    assertEquals(
+        "Area 1",
+        edt(() -> named(pane, "reviewCanvas").getAccessibleContext().getAccessibleDescription()));
     assertEquals(List.of(scenario.addressChange), sentences);
   }
 

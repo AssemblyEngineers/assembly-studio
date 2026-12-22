@@ -24,14 +24,16 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.PlanChangesView.Side;
 
-/// The bar that floats over the 3D view while a plan is open: the side that shows, the steps
-/// through its changes and whether the rest is faded.
+/// The bar that floats over the 3D view while a plan or a review is open: the side that shows, the
+/// steps through its changes and whether the rest is faded.
 ///
 /// In a narrow view it lets go of the fade switch first and then the count. Both stay in the
 /// Preview menu and the command palette.
 final class PlanChangesBar extends StudioPanel {
   private final PlanChangesView view;
   private final Map<Side, JToggleButton> sides = new EnumMap<>(Side.class);
+  private final JButton previous;
+  private final JButton next;
   private final JLabel count = Ui.small("", "text-secondary");
   private final JToggleButton fade = Buttons.quietToggle("Fade the rest", Buttons.Height.COMPACT);
 
@@ -54,8 +56,8 @@ final class PlanChangesBar extends StudioPanel {
       sides.put(side, button);
       shown.add(button);
     }
-    var previous = step("chevron-left", "scene.previous-change", view::previous);
-    var next = step("chevron-right", "scene.next-change", view::next);
+    previous = step("chevron-left", "scene.previous-change", view::previous);
+    next = step("chevron-right", "scene.next-change", view::next);
     count.setName("planChangesCount");
     names(fade, "scene.toggle-fade");
     fade.addActionListener(event -> view.toggleFaded());
@@ -102,6 +104,8 @@ final class PlanChangesBar extends StudioPanel {
     sides.forEach((side, button) -> on(button, side == view.side()));
     on(fade, view.faded());
     int groups = view.groups().size();
+    // A review can wait for its cells, and "0 changes" would then say more than is known.
+    for (var part : List.of(previous, count, next)) part.setVisible(groups > 0);
     String total = String.format(Locale.ROOT, "%,d", groups);
     count.setText(
         view.at() < 0
@@ -120,7 +124,7 @@ final class PlanChangesBar extends StudioPanel {
   /// Leaves out what does not fit `room`, and returns the bar's size.
   Dimension fit(int room) {
     fade.setVisible(true);
-    count.setVisible(true);
+    count.setVisible(!view.groups().isEmpty());
     for (var part : List.of(fade, count)) {
       if (getPreferredSize().width <= room) break;
       part.setVisible(false);

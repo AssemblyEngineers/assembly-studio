@@ -3,15 +3,14 @@ package org.assemblyengine.studio.view3d;
 import java.util.List;
 import org.assemblyengine.studio.serve.Span;
 
-/// The places a review's changes by address mark on its two views: where the changed shapes were,
-/// outlined dashed on the view of the checkpoint, and where they are, outlined solid on the view of
-/// the proposal, both in the accent color. Both views frame the same places, so neither is zoomed
-/// on something the other does not show.
+/// The places a review's changes by address mark on its two sides: where the changed shapes were,
+/// outlined dashed on Before, and where they are, outlined solid on After, both in the accent
+/// color.
 ///
-/// @param before the boxes to mark on the checkpoint's view
-/// @param after the boxes to mark on the proposal's view
+/// @param before the boxes to mark on the checkpoint's side
+/// @param after the boxes to mark on the proposal's side
 public record ReviewMarks(List<Span> before, List<Span> after) {
-  /// No marks: the views frame the cells that changed, or stay where they are.
+  /// No marks: the view frames the cells that changed, or stays where it is.
   public static final ReviewMarks NONE = new ReviewMarks(List.of(), List.of());
 
   public ReviewMarks {
