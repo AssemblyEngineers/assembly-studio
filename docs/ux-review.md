@@ -379,3 +379,28 @@ been fixed since. The rest is open.
     line. Both are steady from run to run. The cause was not traced: the line may be where the
     tile of lower detail begins. Size: small to investigate.
 
+## What the last walkthrough added
+
+The four walks and the motion strips were run again on the final tree and every image was opened.
+The ranking above still holds: nothing fixed has come back, and the open items read the same in
+the images. These were seen and are not listed above. All are open, most valuable first.
+
+1. Toggle comment is enabled in the editor menu of a read-only sample file, beside entries that
+   are correctly disabled. Size: small.
+2. The Keyboard shortcuts dialog cuts its table mid-row (at "Move tab left"), with no sign that
+   it scrolls, and a lighter band shows down its right edge. Size: small.
+3. After Frame selection on a thin element (the yard fence), returning to 3D shows one bar on an
+   empty canvas with nothing to orient by. Framing should keep some surroundings in view.
+   Size: small.
+4. The editor tab menu opens over its own tab, like the site tree menus in the list above. The
+   Move tab shortcut glyphs are hard to read at menu size. Size: small.
+5. While an Earthworks site loads, the tool palette is dimmed with no reason shown, and the
+   drawing guide is crowded once a tool starts: "Esc" stands alone and "Place at least 2 points
+   first." wraps. Size: small.
+6. When the coordinate row appears while drawing, the Fill key moves from the bottom right of
+   the preview to the top left. It no longer lands on the palette, but it still moves.
+   Size: small.
+7. Escape while drawing leaves the existing area selected with grips, which was not asked for.
+   Size: small, needs a decision.
+8. At 1280 wide the deck's two markers in the railway sample draw large enough to overlap the
+   deck's outline. Size: small.
