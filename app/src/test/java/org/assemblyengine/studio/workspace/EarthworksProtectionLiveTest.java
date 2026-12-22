@@ -186,6 +186,7 @@ class EarthworksProtectionLiveTest {
 
   private static void acceptFreshSurvey(WorkspaceView view) throws Exception {
     runAvailable(view, SOLVE);
+    SolvePreviewSteps.start(view);
     awaitState(
         () -> view.proposals().isOpen() && !proposals(view.proposals()).busy(), "solve review", 60);
     runAvailable(view, ProposalController.ACCEPT);

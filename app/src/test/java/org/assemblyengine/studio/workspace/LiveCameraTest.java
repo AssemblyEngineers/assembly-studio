@@ -1884,6 +1884,7 @@ class LiveCameraTest {
     var solve = "extension.earthworks.action.solve";
     await(() -> edt(() -> view.unavailableReason(solve) == null));
     SwingUtilities.invokeAndWait(() -> view.run(solve));
+    SolvePreviewSteps.start(view);
     await(() ->
         edt(() ->
             pad.equals(inspector.currentAddress())

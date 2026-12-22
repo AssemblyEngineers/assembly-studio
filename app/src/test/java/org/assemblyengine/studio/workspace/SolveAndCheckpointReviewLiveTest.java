@@ -194,6 +194,7 @@ class SolveAndCheckpointReviewLiveTest {
   void checkpointReviewDoesNotCallAnUnsolvedGradeRemoved() throws Exception {
     open(Theme.DARK);
     runWhenAvailable(SOLVE);
+    SolvePreviewSteps.start(view);
     await(
         () -> edt(() -> view.proposals().isOpen() && !proposals(view.proposals()).busy()),
         () -> "Solve did not open Review: " + state());
@@ -467,6 +468,7 @@ class SolveAndCheckpointReviewLiveTest {
               return true;
             }),
         () -> "Solve was never available during a design check: " + state());
+    SolvePreviewSteps.start(view);
   }
 
   private javax.swing.AbstractButton solveButton() {
@@ -542,6 +544,7 @@ class SolveAndCheckpointReviewLiveTest {
         edt(() -> view.unavailableReason(ProposalController.ACCEPT)));
 
     runWhenAvailable(SOLVE);
+    SolvePreviewSteps.start(view);
     await(
         () ->
             edt(() ->
@@ -752,6 +755,7 @@ class SolveAndCheckpointReviewLiveTest {
         () -> edt(() -> view.unavailableReason(SOLVE) == null),
         () -> "Solve stayed unavailable after Reject: " + state());
     runWhenAvailable(SOLVE);
+    SolvePreviewSteps.start(view);
     await(
         () -> edt(() -> view.proposals().isOpen()),
         () -> "Solving again did not open Review: " + state());
@@ -836,6 +840,7 @@ class SolveAndCheckpointReviewLiveTest {
         () -> engine.diagnostics().stream().anyMatch(d -> SolveStanding.of(d).needed()),
         () -> "The engine did not report the edit: " + engine.diagnostics());
     runWhenAvailable(SOLVE);
+    SolvePreviewSteps.start(view);
     await(
         () -> edt(() -> view.proposals().isOpen() && !proposals(view.proposals()).busy()),
         () -> "The Review did not open: " + state());

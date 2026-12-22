@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -854,6 +855,117 @@ class ExtensionJobsTest {
       return null;
     });
     assertTrue(channel.listeners.isEmpty());
+  }
+
+  // Plant: a start that reaches the engine while the builder is still being asked.
+  @Test
+  void aSolveWaitsForTheBuilderBeforeAnythingIsAskedOfTheEngine() throws Exception {
+    open(new JobClient(channel));
+    var window = askedBy();
+    start(REQUEST);
+    answerSolverList(channel.next("ae/job/list"));
+    await(update -> update.message().equals("Waiting for you to start the solve."));
+    ui(() -> {
+      assertEquals(new ExtensionJobs.Solve(null, COMPONENT, "profile"), window.asked);
+      assertTrue(jobs.busy());
+      assertEquals("Waiting for you to start the solve", jobs.activeJob());
+      assertTrue(channel.calls.isEmpty());
+      window.start.run();
+      return null;
+    });
+    channel.next("ae/job/start");
+  }
+
+  // Plant: a cancelled question leaves the job in progress, or its preview on show.
+  @Test
+  void aSolveCancelledWhileItWaitsNeverStartsAndTakesTheQuestionDown() throws Exception {
+    open(new JobClient(channel));
+    var window = askedBy();
+    start(REQUEST);
+    answerSolverList(channel.next("ae/job/list"));
+    await(update -> update.message().equals("Waiting for you to start the solve."));
+    ui(() -> {
+      window.cancel.run();
+      assertEquals("cancelled", handle.current().state());
+      assertFalse(jobs.busy());
+      assertEquals(1, window.dismissed);
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
+
+    start(REQUEST);
+    answerSolverList(channel.next("ae/job/list"));
+    await(update -> update.message().equals("Waiting for you to start the solve."));
+    ui(() -> {
+      jobs.close();
+      assertEquals(2, window.dismissed);
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  // Plant: a second preview opened over the first, so one of the two is never answered.
+  @Test
+  void anotherSolveThatWaitsRefusesThisOneAndARefusedOutOfDateSolveSaysWhy() throws Exception {
+    open(new JobClient(channel));
+    var window = askedBy();
+    window.waiting = true;
+    ui(() -> {
+      var refusal = assertThrows(ExtensionCalls.Refusal.class, () -> jobs.start(REQUEST));
+      assertEquals(refusal.getMessage(), currentProblem.message());
+      assertFalse(jobs.busy());
+      window.refusal = "The engine is not ready.";
+      refusal = assertThrows(ExtensionCalls.Refusal.class, jobs::solveOutOfDate);
+      assertEquals("The engine is not ready.", refusal.getMessage());
+      assertEquals("The engine is not ready.", currentProblem.message());
+      window.refusal = null;
+      jobs.solveOutOfDate();
+      assertNull(currentProblem);
+      jobs.close();
+      assertThrows(IllegalStateException.class, jobs::solveOutOfDate);
+      assertEquals(2, window.outOfDate);
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  private Asked askedBy() throws Exception {
+    var window = new Asked();
+    ui(() -> {
+      jobs.window(window);
+      return null;
+    });
+    return window;
+  }
+
+  /// A window that asks the builder and keeps the answers for the test to give.
+  private static final class Asked implements ExtensionJobs.Window {
+    boolean waiting;
+    String refusal;
+    ExtensionJobs.Solve asked;
+    Runnable start;
+    Runnable cancel;
+    int dismissed;
+    int outOfDate;
+
+    @Override
+    public boolean waiting() {
+      return waiting;
+    }
+
+    @Override
+    public Runnable ask(ExtensionJobs.Solve solve, Runnable start, Runnable cancel) {
+      asked = solve;
+      this.start = start;
+      this.cancel = cancel;
+      return () -> dismissed++;
+    }
+
+    @Override
+    public Optional<String> solveOutOfDate() {
+      outOfDate++;
+      return Optional.ofNullable(refusal);
+    }
   }
 
   @Test

@@ -139,6 +139,8 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `canvas-menu-empty` | The 3D view's menu on empty space, with the view's commands alone |
 | `pavilion` | The sample as Welcome opens it |
 | `pavilion-selected` | The sample's roof ridge selected |
+| `solve-preview` | What a solve of everything out of date will run, before it runs |
+| `solve-preview-one` | What the solve of one element will run, before it runs |
 | `empty-site` | A new site with no design and no engine |
 | `deep-site` | Long names and deep folders |
 | `trust` | The question a new site asks before its engine runs |

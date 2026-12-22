@@ -25,14 +25,7 @@ public final class StaleSolve {
   public static Invocation invocation(
       Path executable, Path site, String snapshot, String registry) {
     var args = new ArrayList<>(List.of("--json", "solve", "--stale"));
-    if (snapshot != null) {
-      args.add("--snapshot");
-      args.add(digest(snapshot));
-    }
-    if (registry != null) {
-      args.add("--registry");
-      args.add(digest(registry));
-    }
+    addInputs(args, snapshot, registry);
     return new Invocation(executable, site, args);
   }
 
@@ -133,6 +126,18 @@ public final class StaleSolve {
           default -> null;
         };
     return evidence == null ? "" : " " + new String(evidence.stderr(), StandardCharsets.UTF_8);
+  }
+
+  /// Adds the flags for the selected world snapshot and block list, which every solve takes.
+  static void addInputs(List<String> args, String snapshot, String registry) {
+    if (snapshot != null) {
+      args.add("--snapshot");
+      args.add(digest(snapshot));
+    }
+    if (registry != null) {
+      args.add("--registry");
+      args.add(digest(registry));
+    }
   }
 
   private static String digest(String value) {

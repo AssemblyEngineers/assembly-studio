@@ -51,6 +51,7 @@ import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.cli.ElementSolve;
 import org.assemblyengine.studio.cli.FetchSnapshot;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
@@ -349,6 +350,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final PendingSolves pendingSolves;
   private final ElementSolveWorkflow solves;
   private final SiteCommands siteCommands;
+  private SolvePreview solvePreview;
   private final WorkspaceToolbar toolbar;
   private final AnnotationsPanel annotations;
   // The demo's scene, or null on a local site.
@@ -728,6 +730,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             () -> extensions.solving(),
             this::solveEngine,
             this::agentWriting);
+    solvePreview =
+        new SolvePreview(
+            dock.component(),
+            () -> preferences != null && preferences.skipSolvePreview(),
+            lsp::onChange,
+            this::refreshCommandAvailability);
     var solve =
         new SolveCommands(
             site,
@@ -737,7 +745,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             engines,
             proposals,
             status,
-            new SolveUpdates());
+            new SolveUpdates(),
+            solvePreview);
     var solveOptions =
         new SolveOptions(
             solves::options,
@@ -1794,7 +1803,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     FocusReturn.install(extensionNotices);
     header.add(extensionNotices, BorderLayout.SOUTH);
     add(header, BorderLayout.NORTH);
-    add(dock.component(), BorderLayout.CENTER);
+    add(solvePreview, BorderLayout.CENTER);
     status.setEngine(serverStatus.control());
     add(status, BorderLayout.SOUTH);
     fillStatus();
@@ -2017,6 +2026,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       case "app.reopen-sites" -> preferences == null || preferences.reopenSitesAtStartup();
       case "view.soft-wrap-source" -> editor.softWrap();
       case "view.show-commands" -> preferences != null && preferences.showCommands();
+      case "app.skip-solve-preview" -> preferences != null && preferences.skipSolvePreview();
       case "view.pin-inspector" -> inspectorPinOn();
       case "view.inspector-follow" -> inspector.following();
       case "scene.toggle-world" ->
@@ -2743,6 +2753,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void notifyCommandAvailability() {
+    if (solvePreview != null) solvePreview.refresh();
     for (var listener : List.copyOf(availabilityListeners)) listener.run();
   }
 
@@ -3434,6 +3445,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             preferences == null
                 ? "Studio can’t save preferences without its settings folder."
                 : null);
+    commands.bind(
+        "app.skip-solve-preview",
+        () -> preferences.setSkipSolvePreview(!preferences.skipSolvePreview()),
+        () ->
+            preferences == null
+                ? "Studio can’t save preferences without its settings folder."
+                : null);
     commands.bind("help.keymap", () -> HelpDialogs.showShortcuts(this, this));
     commands.bind("help.view-controls", () -> HelpDialogs.showViewControls(this, this));
     commands.bind("help.findings", () -> HelpDialogs.showFindingDocumentation(this));
@@ -3898,6 +3916,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             built(selectionReveal, () -> selectionReveal.close()),
             // A solver answer still on its way would otherwise reach a closed preview.
             solveOwners::close,
+            built(solvePreview, () -> solvePreview.dispose()),
             built(findingNavigation, () -> findingNavigation.close()),
             built(selections, () -> selections.addresses().close()),
             extensionManagement::close,
@@ -4264,6 +4283,42 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       solves.cancelPending();
       proposals.solveStarted();
       return started;
+    }
+
+    @Override
+    public ExtensionJobs.Window solveWindow() {
+      return new ExtensionJobs.Window() {
+        @Override
+        public boolean waiting() {
+          return solvePreview.waiting();
+        }
+
+        @Override
+        public Runnable ask(ExtensionJobs.Solve solve, Runnable start, Runnable cancel) {
+          return solvePreview.ask(() -> solveContent(solve), start, cancel);
+        }
+
+        @Override
+        public Optional<String> solveOutOfDate() {
+          var why = unavailableReason("solve.out-of-date");
+          if (why == null) WorkspaceView.this.run("solve.out-of-date");
+          return Optional.ofNullable(why);
+        }
+      };
+    }
+
+    private SolveContent solveContent(ExtensionJobs.Solve solve) {
+      var context = lsp.chosenContext().orElse(null);
+      var command =
+          solve.element() == null
+              ? ""
+              : ElementSolve.shown(
+                  solve.element(),
+                  solve.component(),
+                  solve.solver(),
+                  SolveContent.snapshot(context),
+                  SolveContent.registry(context));
+      return SolveContent.element(lsp, solve.element(), command);
     }
 
     @Override

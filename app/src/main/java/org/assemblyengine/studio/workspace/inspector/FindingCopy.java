@@ -37,9 +37,7 @@ public final class FindingCopy {
   public static String title(Finding f) {
     if (unlistedBlock(f.diagnostic())) return MISSING_BLOCK;
     var solve = solveStanding(f);
-    if (solve == SolveStanding.STALE) return "Changed since the last solve";
-    if (solve == SolveStanding.ABSENT) return "Needs solve";
-    if (solve == SolveStanding.DEPENDENCY) return "Waiting for another solve";
+    if (solve.needed()) return solveTitle(solve);
     return switch (f.code()) {
       case SYNTAX -> syntaxTitle(f);
       case "AE2500" -> "This choice is not available";
@@ -57,6 +55,18 @@ public final class FindingCopy {
       case "AE7001" ->
           "no_cells".equals(f.cause()) ? "No cells to render" : "Studio couldn’t render the plan";
       default -> f.message();
+    };
+  }
+
+  /// Why an element waits for a solve, as the findings list and the solve preview say it.
+  ///
+  /// @param standing a standing that needs a solve
+  public static String solveTitle(SolveStanding standing) {
+    return switch (standing) {
+      case STALE -> "Changed since the last solve";
+      case ABSENT -> "Needs solve";
+      case DEPENDENCY -> "Waiting for another solve";
+      case NONE -> throw new IllegalArgumentException("The element needs no solve.");
     };
   }
 

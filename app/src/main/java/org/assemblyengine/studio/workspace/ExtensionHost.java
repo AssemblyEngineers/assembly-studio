@@ -46,6 +46,9 @@ interface ExtensionHost {
   /// Starts an extension's solve, which supersedes the window's own pending solves.
   Jobs.OwnedJob startJob(ExtensionJobs jobs, Jobs.Request request);
 
+  /// What shows an extension's solve before it starts, and starts the window's own.
+  ExtensionJobs.Window solveWindow();
+
   /// Whether the engine can take a solve now.
   ExtensionWorkspace.SolveEngine solveEngine();
 

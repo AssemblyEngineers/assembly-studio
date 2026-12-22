@@ -26,6 +26,10 @@ public final class Actions {
         "view.show-commands",
         "Show exact commands in confirmations",
         "ae command terminal copy confirm");
+    addLocal(
+        "app.skip-solve-preview",
+        "Start solves without a preview",
+        "ae command solve out of date skip confirm");
     addKeyedLocal(PALETTE, "Find action…", "shift meta A", "shift ctrl A", "command palette");
     addKeyedLocal("app.quit", "Quit Assembly Studio", "meta Q", null);
 

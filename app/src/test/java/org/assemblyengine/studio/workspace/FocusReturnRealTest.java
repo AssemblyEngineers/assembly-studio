@@ -877,6 +877,7 @@ class FocusReturnRealTest {
           recordSolveFocus(live, solve, editor, activation, seen);
           return prior;
         });
+    SolvePreviewSteps.start(view);
     // The Run pane records the terminal solver result before Review finishes presenting it.
     SwingTestSignals.awaitState(
         () -> {

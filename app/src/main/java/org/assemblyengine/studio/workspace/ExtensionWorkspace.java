@@ -184,6 +184,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
               problem -> jobNotice(componentId, problem),
               host.review()::offerJob,
               refreshAvailability);
+      job.window(host.solveWindow());
       var edit =
           new ExtensionEdits(
               componentId,
@@ -238,6 +239,11 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
           throw new ExtensionCalls.Refusal(sentence);
         }
         return host.startJob(job, request);
+      }
+
+      @Override
+      public void solveOutOfDate() {
+        job.solveOutOfDate();
       }
 
       @Override

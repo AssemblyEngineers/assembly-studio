@@ -32,6 +32,7 @@ final class CaptureScenarios {
     tasks();
     preview();
     overlays();
+    solves();
     otherSites();
   }
 
@@ -356,6 +357,40 @@ final class CaptureScenarios {
       if (match != null) return match;
     }
     return null;
+  }
+
+  private void solves() {
+    var digests =
+        " --snapshot 6eb8a0c9f7f49cb351c994728667e83eb0ec3fa7ae64f79f6b62aed43e21df27"
+            + " --registry 20ced67f5287ecf35f03f5d281ac188daf997b3ad0d44ba37c5bc0a31aba90f8";
+    add(
+        "solve-preview",
+        "What a solve of everything out of date will run, before it runs",
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          stage.edt(() ->
+              WorkspaceParts.solvePreview(
+                  stage.workspace(),
+                  null,
+                  List.of(
+                      new WorkspaceParts.Waiting("grade", "stale"),
+                      new WorkspaceParts.Waiting("upper_bench", "dependency"),
+                      new WorkspaceParts.Waiting("spur", "absent")),
+                  "ae --json solve --stale" + digests));
+        });
+    add(
+        "solve-preview-one",
+        "What the solve of one element will run, before it runs",
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          select(stage, DECK);
+          stage.edt(() ->
+              WorkspaceParts.solvePreview(
+                  stage.workspace(),
+                  "grade",
+                  List.of(new WorkspaceParts.Waiting("grade", "stale")),
+                  "ae solve grade --component earthworks --solver earthwork" + digests));
+        });
   }
 
   private void otherSites() {
