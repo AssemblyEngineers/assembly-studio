@@ -3,18 +3,26 @@ package org.assemblyengine.studio.workspace;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
+import java.awt.Container;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.AbstractButton;
+import javax.swing.JLabel;
+import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.api.Jobs;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -38,7 +46,8 @@ class ModuleOutOfDateSolveTest {
   // Plants: a module start that runs without the preview, or one that skips the window's reasons.
   @Test
   void theToolbarItemShowsTheCommandAndOnlyEnterRunsIt() throws Exception {
-    view = ExtensionUiFixture.open(temporary, Theme.DARK).view();
+    var open = ExtensionUiFixture.open(temporary, Theme.DARK);
+    view = open.view();
     var refusal =
         edt(() ->
             assertThrows(
@@ -52,6 +61,7 @@ class ModuleOutOfDateSolveTest {
                         .solveOutOfDate()));
     assertEquals("The engine is not ready.", refusal.getMessage());
 
+    ScriptedSolveEngine.connect(open.site().lsp(), open.site().root(), temporary);
     edt(() -> {
       var review = proposals(view.proposals());
       review.noticeForTest(text -> {});
@@ -84,6 +94,73 @@ class ModuleOutOfDateSolveTest {
     click();
     assertTrue(edt(() -> SolvePreviewSteps.showing(view).isEmpty()));
     until(() -> runs.get() == 2);
+  }
+
+  // Plant: the notice that asks for the waiting solve to be answered stays once none waits, or a
+  // newer notice is taken down with it.
+  @Test
+  void theNoticeToAnswerTheWaitingSolveLeavesWithThePreview() throws Exception {
+    var open = ExtensionUiFixture.open(temporary, Theme.DARK);
+    view = open.view();
+    ScriptedSolveEngine.connect(open.site().lsp(), open.site().root(), temporary);
+    edt(() -> {
+      var review = proposals(view.proposals());
+      review.noticeForTest(text -> {});
+      review.confirmationForTest((plan, unsaved) -> true);
+      review.staleSolveForTest(invocation -> nothingPending());
+      return null;
+    });
+    until(() -> view.unavailableReason("solve.out-of-date") == null);
+
+    for (boolean replaced : new boolean[] {false, true}) {
+      click();
+      until(() -> SolvePreviewSteps.showing(view).isPresent());
+      edt(() -> {
+        var refusal = assertThrows(RuntimeException.class, () -> startModuleSolve());
+        assertEquals(SolveCommands.WAITING, refusal.getMessage());
+        return null;
+      });
+      until(() -> notices().contains(SolveCommands.WAITING));
+      if (replaced) {
+        ((LanguageServerSession) open.site().lsp()).disconnect();
+        edt(() -> assertThrows(RuntimeException.class, () -> startModuleSolve()));
+        until(() -> notices().contains(EngineReadiness.NOT_RUNNING));
+      }
+      SolvePreviewSteps.close(view);
+      var after = edt(this::notices);
+      assertFalse(after.contains(SolveCommands.WAITING), after.toString());
+      assertEquals(replaced, after.contains(EngineReadiness.NOT_RUNNING), after.toString());
+    }
+  }
+
+  private Jobs.OwnedJob startModuleSolve() {
+    return view.extensionSession()
+        .loadedModules()
+        .getFirst()
+        .context()
+        .jobs()
+        .start(Jobs.Request.forElement("link", "a"));
+  }
+
+  /// What the module notices on show say, or empty.
+  private String notices() {
+    var texts = new StringBuilder();
+    collect(view, texts);
+    return texts.toString();
+  }
+
+  private static void collect(Component root, StringBuilder texts) {
+    if (!root.isVisible()) return;
+    if ("extensionSolveNotice".equals(root.getName())) text(root, texts);
+    else if (root instanceof Container container)
+      for (var child : container.getComponents()) collect(child, texts);
+  }
+
+  private static void text(Component root, StringBuilder texts) {
+    if (root instanceof JTextComponent text) texts.append(text.getText()).append(' ');
+    if (root instanceof JLabel label) texts.append(label.getText()).append(' ');
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) text(child, texts);
   }
 
   private void click() throws Exception {

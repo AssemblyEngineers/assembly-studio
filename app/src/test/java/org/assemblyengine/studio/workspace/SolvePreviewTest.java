@@ -19,13 +19,17 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
+import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.CommandBlock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /// What the solve preview lists and shows, what its keys do, and when it starts nothing.
 class SolvePreviewTest {
@@ -35,6 +39,7 @@ class SolvePreviewTest {
   private final AtomicReference<SolveContent> content = new AtomicReference<>();
   private final List<String> answers = new ArrayList<>();
   private boolean skipped;
+  private LanguageServer.State engine = LanguageServer.State.READY;
   private Runnable engineChanged;
   private SolvePreview preview;
 
@@ -132,6 +137,67 @@ class SolvePreviewTest {
     assertEquals(List.of("cancel"), answers);
   }
 
+  // Plant: a disconnected engine read as one with nothing to solve, with Solve ready to press.
+  @ParameterizedTest
+  @EnumSource(
+      value = LanguageServer.State.class,
+      names = {"RELOADING", "STOPPED", "UNAVAILABLE"})
+  void withoutAnEngineTheSolveOfEverythingOutOfDateSaysSoAndWaits(LanguageServer.State state)
+      throws Exception {
+    engine = state;
+    findings.add(finding("trunk", "AE3005", "stale", "pending"));
+    SwingUtilities.invokeAndWait(() -> {
+      preview.ask(
+          () -> SolveContent.outOfDate(language(), SHOWN, null),
+          () -> answers.add("start"),
+          () -> answers.add("cancel"));
+      var card = card();
+      assertEquals(
+          "The engine isn’t connected.",
+          ((JTextComponent) find(card, "solvePreviewReason")).getText());
+      assertEquals(List.of(), labels(card, "solvePreviewElement"));
+      var listed = labels(find(card, "solvePreviewElements"), null);
+      assertEquals(
+          List.of("Studio can’t list the elements until the engine is connected."), listed);
+      press(card, KeyEvent.VK_ENTER);
+      assertTrue(preview.waiting(), "Solve is not available");
+
+      engine = LanguageServer.State.PAUSED;
+      preview.refresh();
+      assertFalse(find(card, "solvePreviewReason").isVisible());
+      assertEquals(List.of("trunk"), labels(card, "solvePreviewElement"));
+    });
+    assertEquals(List.of(), answers);
+  }
+
+  // Plants: a card that opens folded once one was folded; a fold that changes what every other
+  // command block in Studio does.
+  @Test
+  void theCommandOpensForEachSolveAndHidingItChangesNoSetting() throws Exception {
+    var written = new ArrayList<Boolean>();
+    CommandBlock.remember(() -> false, written::add);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        content.set(SolveContent.outOfDate(language(), SHOWN, null));
+        ask();
+        var area = find(card(), "solveCommandPreview").getParent().getParent();
+        assertTrue(area.isVisible());
+        preview.doLayout();
+        int open = card().getPreferredSize().height;
+        ((JToggleButton) find(card(), "solveCommandToggle")).doClick(0);
+        assertFalse(area.isVisible());
+        preview.doLayout();
+        assertTrue(card().getHeight() < open, card().getHeight() + " of " + open);
+        press(card(), KeyEvent.VK_ENTER);
+        ask();
+        assertTrue(area.isVisible(), "the next solve shows its command");
+      });
+    } finally {
+      CommandBlock.remember(() -> false, open -> {});
+    }
+    assertEquals(List.of(), written);
+  }
+
   @Test
   void theSettingLeavesTheCallerToStartAtOnce() throws Exception {
     skipped = true;
@@ -176,6 +242,7 @@ class SolvePreviewTest {
     InvocationHandler answer =
         (proxy, method, args) -> {
           if (method.getName().equals("diagnostics")) return List.copyOf(findings);
+          if (method.getName().equals("state")) return engine;
           throw new UnsupportedOperationException(method.getName());
         };
     return (LanguageServer)

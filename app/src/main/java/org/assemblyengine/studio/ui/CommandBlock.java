@@ -61,6 +61,7 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
   private final JToggleButton fold = Buttons.quietToggle("Show command", Buttons.Height.COMPACT);
   private final JLabel placeholder = Ui.small("", "text-secondary");
   private boolean unfolded;
+  private boolean remembers = true;
   private boolean reviewed;
   private String foldLabel = "command";
   private String foldName;
@@ -119,7 +120,7 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
     fold.setIconTextGap(StudioTheme.px("space-4"));
     fold.addActionListener(event -> {
       unfold(fold.isSelected());
-      rememberOpen.accept(unfolded);
+      if (remembers) rememberOpen.accept(unfolded);
     });
     placeholder.setName(name + "Placeholder");
     placeholder.setVisible(false);
@@ -209,11 +210,12 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
     return this;
   }
 
-  /// Shows the command from the start, for a surface that exists to show it. This does not change
-  /// what other blocks remember.
+  /// Shows the command from the start, for a surface that exists to show it. Neither this nor the
+  /// toggle afterwards changes what other blocks remember.
   ///
   /// @return the block, for chaining
   public CommandBlock open() {
+    remembers = false;
     unfold(true);
     return this;
   }

@@ -735,7 +735,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             dock.component(),
             () -> preferences != null && preferences.skipSolvePreview(),
             lsp::onChange,
-            this::refreshCommandAvailability);
+            this::solveWaitingChanged);
     var solve =
         new SolveCommands(
             site,
@@ -2740,6 +2740,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     refreshCommandAvailability();
   }
 
+  private void solveWaitingChanged() {
+    if (disposed) return;
+    if (!solvePreview.waiting()) extensions.solveAnswered();
+    refreshCommandAvailability();
+  }
+
   private void refreshCommandAvailability() {
     if (disposed) return;
     syncDesignState();
@@ -4281,7 +4287,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     public Jobs.OwnedJob startJob(ExtensionJobs jobs, Jobs.Request request) {
       var started = jobs.start(request);
       solves.cancelPending();
-      proposals.solveStarted();
       return started;
     }
 
@@ -4294,8 +4299,22 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         }
 
         @Override
-        public Runnable ask(ExtensionJobs.Solve solve, Runnable start, Runnable cancel) {
-          return solvePreview.ask(() -> solveContent(solve), start, cancel);
+        public BooleanSupplier typing() {
+          return solvePreview.typing();
+        }
+
+        @Override
+        public Runnable ask(
+            Supplier<ExtensionJobs.Solve> solve,
+            Runnable start,
+            Runnable cancel,
+            BooleanSupplier typed) {
+          return solvePreview.ask(() -> solveContent(solve.get()), start, cancel, typed);
+        }
+
+        @Override
+        public void starting() {
+          proposals.solveStarted();
         }
 
         @Override
@@ -4318,7 +4337,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                   solve.solver(),
                   SolveContent.snapshot(context),
                   SolveContent.registry(context));
-      return SolveContent.element(lsp, solve.element(), command);
+      return SolveContent.element(lsp, solve.element(), command, solve.unavailable());
     }
 
     @Override

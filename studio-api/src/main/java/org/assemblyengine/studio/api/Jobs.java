@@ -41,8 +41,9 @@ public interface Jobs {
     EARLIER
   }
 
-  /// Looks up a stopped solve retained for the current engine connection. A new request for the
-  /// same element clears it. Replacing an addressed value can retire that stop from the lookup.
+  /// Looks up a stopped solve retained for the current engine connection. A new solve of the same
+  /// element clears it once that solve starts, so one that is cancelled or refused first leaves it.
+  /// Replacing an addressed value can retire that stop from the lookup.
   ///
   /// @param element the exact name of the element targeted by the solve
   /// @return the age of the retained stop report, or empty if none is available

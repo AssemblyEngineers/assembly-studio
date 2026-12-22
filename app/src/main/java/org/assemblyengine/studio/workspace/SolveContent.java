@@ -7,6 +7,7 @@ import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
+import org.assemblyengine.studio.workspace.site.EngineReadiness;
 
 /// What the solve preview says about one solve, read from the engine's findings as they stand.
 ///
@@ -32,8 +33,10 @@ record SolveContent(
 
   /// The solve of everything out of date. The engine gives no solve order before it runs, so the
   /// elements stand in the order of its findings and the note says the order is the engine's.
+  /// Without a connected engine there are no findings to go by, and the solve waits.
   static SolveContent outOfDate(LanguageServer lsp, String command, String unavailable) {
-    var rows = pending(lsp);
+    boolean connected = EngineReadiness.accepts(lsp.state());
+    var rows = connected ? pending(lsp) : List.<Row>of();
     var note =
         "The engine decides the solve order. Nothing in the site changes until you accept the"
             + " results in Review.";
@@ -43,15 +46,19 @@ record SolveContent(
         "Solve everything out of date",
         note,
         rows,
-        "The engine names no element that needs a solve.",
+        connected
+            ? "The engine names no element that needs a solve."
+            : "Studio can’t list the elements until the engine is connected.",
         command,
-        unavailable);
+        connected ? unavailable : "The engine isn’t connected.");
   }
 
   /// The solve of one element.
   ///
   /// @param element the element's name, or null when the engine has not named it
-  static SolveContent element(LanguageServer lsp, String element, String command) {
+  /// @param unavailable why the solve can't start now, or null
+  static SolveContent element(
+      LanguageServer lsp, String element, String command, String unavailable) {
     var rows = new ArrayList<Row>();
     if (element != null)
       rows.add(
@@ -66,7 +73,7 @@ record SolveContent(
         rows,
         "The engine hasn’t named the element yet.",
         command,
-        null);
+        unavailable);
   }
 
   /// The elements whose findings say they wait for a solve, each once. A finding of the element's

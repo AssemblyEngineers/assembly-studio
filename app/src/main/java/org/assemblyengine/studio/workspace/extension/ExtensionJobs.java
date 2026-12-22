@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
@@ -47,8 +48,11 @@ import org.assemblyengine.studio.workspace.site.SaveFailureMessage;
 /// names. Progress is a fraction, or -1 when the worker has not supplied a usable total.
 public final class ExtensionJobs implements Jobs, AutoCloseable {
   private static final Set<String> ARGUMENTS = Set.of("path", "line", "character", "snapshot");
-  private static final String SOLVE_WAITING =
+
+  /// Why a solve is refused while another waits in the preview.
+  public static final String SOLVE_WAITING =
       "Start or cancel the solve that is waiting for you first.";
+
   private final String componentId;
   private final LanguageServer lsp;
   private final DesignDocuments editor;
@@ -73,7 +77,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   /// What one solve would run.
   ///
   /// @param element the element's name, or null when the engine has not named it
-  public record Solve(String element, String component, String solver) {}
+  /// @param unavailable why it can't start now, or null
+  public record Solve(String element, String component, String solver, String unavailable) {}
 
   /// What the window does for a module's solves before they reach the engine.
   public interface Window {
@@ -86,9 +91,18 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
           }
 
           @Override
-          public Runnable ask(Solve solve, Runnable start, Runnable cancel) {
+          public BooleanSupplier typing() {
+            return () -> false;
+          }
+
+          @Override
+          public Runnable ask(
+              Supplier<Solve> solve, Runnable start, Runnable cancel, BooleanSupplier typed) {
             return null;
           }
+
+          @Override
+          public void starting() {}
 
           @Override
           public Optional<String> solveOutOfDate() {
@@ -99,10 +113,20 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     /// Whether a solve waits for the builder to start it.
     boolean waiting();
 
+    /// Starts noting whether a key is pressed, for a question that opens later than it is asked
+    /// for. What it returns says so when asked.
+    BooleanSupplier typing();
+
     /// Shows what a solve would run and waits for the builder.
     ///
+    /// @param solve what would run, read again each time the question is looked at
+    /// @param typed what [#typing] returned when the solve was asked for
     /// @return what takes the question down, or null when solves start at once
-    Runnable ask(Solve solve, Runnable start, Runnable cancel);
+    Runnable ask(Supplier<Solve> solve, Runnable start, Runnable cancel, BooleanSupplier typed);
+
+    /// Told when a module's solve goes ahead, which is when what the window says about the last one
+    /// no longer stands.
+    void starting();
 
     /// Asks for Studio's solve of everything out of date, or returns why it can't start.
     Optional<String> solveOutOfDate();
@@ -203,7 +227,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     }
     var target = target(request);
     var element = requestedElement(request, target);
-    if (element != null) stoppedElements.remove(element);
+    var typed = window.typing();
     var handle = new Handle(element, request.stopReasonsForBuilders());
     handles.add(handle);
     active = handle;
@@ -228,7 +252,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                         JobPreviews.name(componentId) + " doesn’t provide the requested solver.",
                         "Solver: " + request.jobId() + "\nExtension: " + componentId));
               } else {
-                askThenStart(handle, request, target);
+                askThenStart(handle, request, target, typed);
               }
             }));
     changed.run();
@@ -251,19 +275,19 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     return element;
   }
 
-  private void askThenStart(Handle handle, Request request, Target target) {
+  private void askThenStart(Handle handle, Request request, Target target, BooleanSupplier typed) {
     // A solve asked for elsewhere may have reached the preview while the solvers were listed.
     if (window.waiting()) {
       handle.problem("failed", new Notice(SOLVE_WAITING, null));
       return;
     }
-    var element = handle.element != null ? handle.element : elementAt(target);
     handle.waitingForStart = true;
     var dismiss =
         window.ask(
-            new Solve(element, componentId, request.jobId()),
+            () -> solveAsItStands(request, target),
             () -> startAnswered(handle, request),
-            handle::requestCancel);
+            handle::requestCancel,
+            typed);
     if (dismiss == null) {
       handle.waitingForStart = false;
       saveAndStart(handle, request, target);
@@ -290,17 +314,41 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       handle.finish(new Update("failed", refusal.getMessage(), 0), false);
       return;
     }
+    // The preview showed the element the design has there now, which edits may have changed.
+    handle.element = requestedElement(request, target);
     handle.publish(new Update("pending", "Starting the solve.", -1));
     if (handle.stoppedBeforeStart()) return;
     saveAndStart(handle, request, target);
+  }
+
+  /// What a request would solve against the design as it is now. A request by position names no
+  /// element of its own, so the name is read again each time. While the elements Studio holds may
+  /// not match the text, that name can be another block's, and the solve waits. With no name on
+  /// show nothing is claimed, and the engine decides what is at the position.
+  private Solve solveAsItStands(Request request, Target target) {
+    var element = requestedElement(request, target);
+    var shown = element != null ? element : elementAt(target);
+    boolean fromPosition = !request.arguments().containsKey("element") && shown != null;
+    return new Solve(shown, componentId, request.jobId(), fromPosition ? positionUnknown() : null);
+  }
+
+  private String positionUnknown() {
+    if (lsp == null || lsp.designCurrent()) return null;
+    return lsp.checkingDesign()
+        ? EditorPanel.SOLVE_ADMISSION_WAIT
+        : "Studio can’t tell which element is there until the design is checked.";
   }
 
   /// The name of the element whose block holds a position, for a request that names a position.
   private String elementAt(Target target) {
     if (target == null || lsp == null) return null;
     long line = target.start().line();
+    long character = target.start().character();
     return lsp.elements().stream()
-        .filter(e -> e.path().equals(target.path()) && line >= e.first() && line <= e.last())
+        .filter(e ->
+            e.path().equals(target.path())
+                && (line > e.first() || line == e.first() && character >= e.firstCharacter())
+                && (line < e.last() || line == e.last() && character < e.endCharacter()))
         .map(LanguageServer.Element::name)
         .findFirst()
         .orElse(null);
@@ -687,7 +735,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                 });
     private long sourceRevision;
 
-    private final String element;
+    private String element;
     private final boolean builderReason;
 
     Handle(String element, boolean builderReason) {
@@ -749,6 +797,13 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
 
     private String solving() {
       return element == null ? "Solving" : "Solving " + element;
+    }
+
+    /// The solve is running, or may be. Until then the last stop of its element and what the window
+    /// says about the last solve still stand, since a solve can be cancelled or refused first.
+    private void goingAhead() {
+      stoppedElements.remove(element);
+      window.starting();
     }
 
     @Override
@@ -884,6 +939,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
               && !(cause instanceof ServeError)
               && !(cause instanceof LanguageServer.EngineRestartedException)
               && !closed) {
+            goingAhead();
             lostContact(
                 "Studio couldn’t confirm that " + solve() + " started.",
                 describe(cause),
@@ -901,6 +957,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
         cancelStarted();
         return;
       }
+      goingAhead();
       var message = solving() + ".";
       publish(new Update("running", message, -1));
       if (!released && !cancelled)

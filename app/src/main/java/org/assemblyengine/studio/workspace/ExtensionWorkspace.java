@@ -4,11 +4,13 @@ import java.awt.Component;
 import java.awt.GraphicsEnvironment;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -82,6 +84,10 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   private final Runnable unsubscribe;
   private List<JComponent> loadNotices = List.of();
   private final Map<String, JComponent> jobNotices = new LinkedHashMap<>();
+
+  /// The components whose solve notice says to answer the waiting solve first.
+  private final Set<String> toldToWait = new HashSet<>();
+
   private JComponent extensionProblem;
   private SolveOwner selectedSolveOwner;
   private final BooleanSupplier trusted;
@@ -349,6 +355,17 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   private void jobNotice(String component, Notice problem) {
     if (problem == null) jobNotices.remove(component);
     else jobNotices.put(component, noticeRow("extensionSolveNotice", problem));
+    if (problem != null && problem.message().equals(ExtensionJobs.SOLVE_WAITING))
+      toldToWait.add(component);
+    else toldToWait.remove(component);
+    syncNotices();
+  }
+
+  @Override
+  public void solveAnswered() {
+    if (toldToWait.isEmpty()) return;
+    toldToWait.forEach(jobNotices::remove);
+    toldToWait.clear();
     syncNotices();
   }
 

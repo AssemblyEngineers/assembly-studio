@@ -868,6 +868,7 @@ class NeedsSolveScreenshotTest {
     });
     await(() -> edt(() -> text(view.elementInspector(), "field-pads-0-level").endsWith("-58")));
     ReviewScreenshotTest.shoot("solve-stop-previous-attempt-workspace", theme, view, WINDOW);
+    assertCancelledSolveKeepsTheAttempt(view);
     changeText(view, "level = -58", "level = -59");
     await(() ->
         edt(() ->
@@ -965,6 +966,26 @@ class NeedsSolveScreenshotTest {
             "The live Earthworks Solve action did not become clickable: "
                 + edt(() -> view.unavailableReason("extension.earthworks.action.solve")));
     SolvePreviewSteps.start(view);
+  }
+
+  /// Asking for a solve and then cancelling it runs nothing, so the last attempt still stands.
+  private static void assertCancelledSolveKeepsTheAttempt(WorkspaceView view) throws Exception {
+    // A design check can start between a look at Solve and the run, and Solve then only explains
+    // why it cannot run. Run it in the event that finds it available.
+    String solve = "extension.earthworks.action.solve";
+    await(
+        () ->
+            edt(() -> {
+              if (view.unavailableReason(solve) != null) return false;
+              view.run(solve);
+              return true;
+            }),
+        () -> edt(() -> view.unavailableReason(solve)));
+    SolvePreviewSteps.close(view);
+    SwingUtilities.invokeAndWait(() ->
+        assertTrue(
+            text(view.elementInspector(), "designMessageText").startsWith("Last attempt: "),
+            "A cancelled solve keeps the previous attempt."));
   }
 
   private static void captureAddressedStop(WorkspaceView view, Theme theme) throws Exception {
