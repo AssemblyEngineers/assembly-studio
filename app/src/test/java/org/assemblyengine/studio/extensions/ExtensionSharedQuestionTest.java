@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.awt.Toolkit;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -19,6 +20,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Registration;
@@ -83,8 +86,13 @@ class ExtensionSharedQuestionTest {
     private boolean returned;
   }
 
+  /// @param onStop runs as each module stops, on the EDT
   private record Window(
-      Path site, ExtensionSession session, List<Notice> notices, List<Notice> invalidated) {}
+      Path site,
+      ExtensionSession session,
+      List<Notice> notices,
+      List<Notice> invalidated,
+      AtomicReference<Runnable> onStop) {}
 
   @BeforeEach
   void installTheme() throws Exception {
@@ -521,6 +529,179 @@ class ExtensionSharedQuestionTest {
     assertNoNotices(one);
   }
 
+  @Test
+  void aFailureInAWindowThatHasGoneDoesNotFailTheOthers() throws Exception {
+    var one = open("one", YEW);
+    awaitAsked("one " + YEW);
+    var two = open("two", YEW, SAVED);
+    awaitLoaded(two, SAVED);
+    edt(() -> {
+      question("one " + YEW).beforeReturn =
+          () -> {
+            one.session().close();
+            throw new IllegalStateException("The window went away");
+          };
+      return null;
+    });
+
+    closeWithoutReply("one " + YEW, true);
+    awaitAsked("two " + YEW);
+    click("two " + YEW, true);
+    finish(two);
+    assertEquals(List.of("one yew", "two yew"), asked());
+    assertEquals(List.of(YEW, SAVED), loaded(two));
+    assertNoNotices(one, two);
+  }
+
+  @Test
+  void everyWindowLeftIsOfferedTheQuestionSoThatAFreeOneAsks() throws Exception {
+    var one = open("one", YEW);
+    awaitAsked("one " + YEW);
+    var two = open("two", ASH, YEW, SAVED);
+    awaitAsked("two " + ASH);
+    awaitLoaded(two, SAVED);
+    var three = open("three", YEW, SAVED);
+    awaitLoaded(three, SAVED);
+
+    leave(one, Departure.CLOSE);
+    awaitAsked("three " + YEW);
+    click("three " + YEW, true);
+    finish(three);
+    click("two " + ASH, true);
+    finish(two);
+    assertEquals(List.of("one yew", "two ash", "three yew"), asked());
+    assertEquals(List.of(ASH, YEW, SAVED), loaded(two));
+  }
+
+  @Test
+  void aWindowsWaitingQuestionsAreAskedInModuleOrder() throws Exception {
+    var one = open("one", ASH, BIRCH, YEW, SAVED);
+    awaitAsked("one " + ASH);
+    awaitLoaded(one, SAVED);
+
+    click("one " + ASH, true);
+    await("no second question", () -> asked.size() == 2);
+    assertEquals(List.of("one ash", "one birch"), asked());
+    click("one " + BIRCH, true);
+    awaitAsked("one " + YEW);
+    click("one " + YEW, true);
+    finish(one);
+  }
+
+  @Test
+  void aWindowThatClosesDuringItsFirstLookupAsksNothing() throws Exception {
+    var tasks = new LinkedBlockingQueue<Runnable>();
+    var one = open("one", gated(tasks), ASH, YEW);
+    var lookup = next(tasks);
+
+    leave(one, Departure.CLOSE);
+    lookup.run();
+    drain(tasks);
+
+    assertEquals(List.of(), asked());
+    finish(one);
+  }
+
+  @Test
+  void aLockChangeDuringTheFirstLookupFinishesTheSessionAtOnce() throws Exception {
+    var tasks = new LinkedBlockingQueue<Runnable>();
+    var one = open("one", gated(tasks), ASH);
+    var lookup = next(tasks);
+    var seen = new ArrayList<ExtensionSession.Availability>();
+    edt(() -> {
+      one.session().onAvailabilityChanged(() -> seen.add(one.session().availability()));
+      return null;
+    });
+
+    leave(one, Departure.LOCK_CHANGE);
+
+    assertTrue(one.session().ready().isDone(), "nothing else would finish it");
+    var reopen = new UnavailableExtension(Optional.empty(), Recovery.REOPEN_SITE);
+    assertEquals(
+        List.of(new ExtensionSession.Availability(false, List.of(reopen))),
+        edt(() -> List.copyOf(seen)));
+    lookup.run();
+    drain(tasks);
+    assertEquals(List.of(), asked());
+  }
+
+  @ParameterizedTest
+  @EnumSource(Departure.class)
+  void aModuleThatPumpsEventsAsItStopsCannotOpenAQuestionInItsWindow(Departure departure)
+      throws Exception {
+    remember(ASH);
+    var tasks = new LinkedBlockingQueue<Runnable>();
+    var one = open("one", gated(tasks), ASH, YEW);
+    next(tasks).run();
+    awaitLoaded(one, ASH);
+    var lookup = next(tasks);
+    var stopped = new AtomicBoolean();
+    // The second lookup ends while the first module shuts down.
+    one.onStop()
+        .set(() -> {
+          lookup.run();
+          pump();
+          stopped.set(true);
+        });
+
+    switch (departure) {
+      case CLOSE -> SwingUtilities.invokeLater(one.session()::close);
+      case LOCK_CHANGE ->
+          Files.writeString(one.site().resolve("ae.lock"), "\n", StandardOpenOption.APPEND);
+    }
+    await("the module did not stop", () -> stopped.get() || !asked.isEmpty());
+
+    assertEquals(List.of(), asked());
+  }
+
+  @Test
+  void leavingAForgottenQuestionKeepsTheNewOneShared() throws Exception {
+    var one = open("one", YEW);
+    awaitAsked("one " + YEW);
+    forget(one, YEW);
+    var two = open("two", YEW);
+    awaitAsked("two " + YEW);
+
+    leave(one, Departure.CLOSE);
+    var three = open("three", YEW, SAVED);
+    awaitLoaded(three, SAVED);
+    assertEquals(List.of("one yew", "two yew"), asked());
+
+    click("two " + YEW, true);
+    finish(two);
+    finish(three);
+    assertEquals(List.of(YEW), loaded(two));
+    assertEquals(List.of(YEW, SAVED), loaded(three));
+  }
+
+  @Test
+  void theLateReplyToAForgottenQuestionKeepsTheNewOneShared() throws Exception {
+    var tasks = new LinkedBlockingQueue<Runnable>();
+    var one = open("one", gated(tasks), YEW);
+    next(tasks).run();
+    awaitAsked("one " + YEW);
+    // Forgotten from elsewhere, so that the write does not wait among the held tasks.
+    new ExtensionConsent(state().resolve("extension-consent"))
+        .forget("sha256:" + digests.get(YEW))
+        .get(10, TimeUnit.SECONDS);
+    var two = open("two", YEW);
+    awaitAsked("two " + YEW);
+
+    // The forgotten question ends only now, after the new one has started.
+    click("one " + YEW, false);
+    next(tasks).run();
+    var three = open("three", YEW, SAVED);
+    awaitLoaded(three, SAVED);
+    assertEquals(List.of("one yew", "two yew"), asked());
+
+    click("two " + YEW, true);
+    finish(two);
+    finish(three);
+    assertEquals(List.of(YEW), loaded(two));
+    assertEquals(List.of(YEW, SAVED), loaded(three));
+    assertEquals(true, saved().get(YEW));
+  }
+
   private Window open(String title, String... extensions) throws Exception {
     return open(title, new ExtensionConsent(state().resolve("extension-consent")), extensions);
   }
@@ -530,19 +711,20 @@ class ExtensionSharedQuestionTest {
     Path site = site(title, extensions);
     List<Notice> notices = new ArrayList<>();
     List<Notice> invalidated = new ArrayList<>();
+    var onStop = new AtomicReference<Runnable>(() -> {});
     var window =
         edt(() -> {
           var session =
               new ExtensionSession(
                   site,
                   state(),
-                  host(site, notices::add),
+                  host(site, notices::add, onStop),
                   prompt(title),
                   notices::add,
                   invalidated::add,
                   consent);
           session.start();
-          return new Window(site, session, notices, invalidated);
+          return new Window(site, session, notices, invalidated, onStop);
         });
     windows.add(window);
     return window;
@@ -705,7 +887,8 @@ class ExtensionSharedQuestionTest {
     Files.writeString(decisions.resolve(pack(extension) + ".decision"), "allowed\n");
   }
 
-  private static ExtensionSession.Host host(Path site, Consumer<Notice> notices) {
+  private static ExtensionSession.Host host(
+      Path site, Consumer<Notice> notices, AtomicReference<Runnable> onStop) {
     Workspace.Selection selection =
         new Workspace.Selection() {
           public Workspace.Selected current() {
@@ -738,7 +921,9 @@ class ExtensionSharedQuestionTest {
 
       public void started(ExtensionSession.LoadedModule module) {}
 
-      public void stopped(ExtensionSession.LoadedModule module) {}
+      public void stopped(ExtensionSession.LoadedModule module) {
+        onStop.get().run();
+      }
 
       public void loadNotices(List<Notice> messages) {
         messages.forEach(notices);
@@ -748,6 +933,22 @@ class ExtensionSharedQuestionTest {
 
   private ExtensionConsent gated(LinkedBlockingQueue<Runnable> tasks) {
     return new ExtensionConsent(state().resolve("extension-consent"), tasks::add);
+  }
+
+  /// Runs held consent work, and what it posts, until there is no more of it.
+  private static void drain(LinkedBlockingQueue<Runnable> tasks) throws Exception {
+    edt(() -> null);
+    for (var task = tasks.poll(); task != null; task = tasks.poll()) {
+      task.run();
+      edt(() -> null);
+    }
+  }
+
+  // Runs what is already queued on the EDT, as a module's shutdown can.
+  private static void pump() {
+    var loop = Toolkit.getDefaultToolkit().getSystemEventQueue().createSecondaryLoop();
+    SwingUtilities.invokeLater(() -> SwingUtilities.invokeLater(loop::exit));
+    loop.enter();
   }
 
   private static Runnable next(LinkedBlockingQueue<Runnable> tasks) throws Exception {
