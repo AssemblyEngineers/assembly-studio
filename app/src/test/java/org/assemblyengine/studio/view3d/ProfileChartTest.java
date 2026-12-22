@@ -71,13 +71,34 @@ class ProfileChartTest {
   }
 
   @Test
-  void aBandIsFilledWhereBothItsRunsHaveAValue() {
+  void aBandIsFilledWhereBothItsRunsHaveAValue() throws Exception {
     var run = List.of(new Point(0, 0), new Point(10, 10), new Point(10, 20), new Point(30, 20));
     assertEquals(
         List.of(new Point(5, 5), new Point(10, 10), new Point(10, 20), new Point(20, 20)),
         ProfilePainter.clip(run, 5, 20));
     assertEquals(List.of(new Point(2, 2), new Point(4, 4)), ProfilePainter.clip(run, 2, 4));
     assertEquals(run, ProfilePainter.clip(run, 0, 30));
+
+    // The lower run starts later and ends sooner than the upper one.
+    var upper = List.of(new Point(0, 20), new Point(100, 20));
+    var lower = List.of(new Point(40, 0), new Point(80, 0));
+    onEdt(
+        Theme.DARK,
+        () -> {
+          var view =
+              view(
+                  new Sheet()
+                      .bands(new Band("Ground", upper, lower, "earth-fill"))
+                      .data(pick -> {}));
+          var shot = paint(view);
+          var plot = view.chart().layoutPainted().plot();
+          int y = (int) plot.y(17);
+          int canvas = rgb("surface-canvas");
+          assertNotEquals(
+              canvas, shot.getRGB((int) plot.x(63), y), "filled where both have a value");
+          assertEquals(canvas, shot.getRGB((int) plot.x(23), y), "empty before the lower run");
+          assertEquals(canvas, shot.getRGB((int) plot.x(93), y), "and after it");
+        });
   }
 
   @ParameterizedTest
@@ -217,7 +238,7 @@ class ProfileChartTest {
 
           view.show(
               List.of(
-                  new Sheet().lines(line("Deck", 20), line("Ground", 0)).at(400).data(pick -> {})));
+                  new Sheet().lines(line("Deck", 20), line("Ground", 0)).at(102).data(pick -> {})));
           shot = paint(view);
           for (int x = 0; x < WIDTH; x++)
             assertNotEquals(color, shot.getRGB(x, (int) plot.y(10)), "past the end, at " + x);
