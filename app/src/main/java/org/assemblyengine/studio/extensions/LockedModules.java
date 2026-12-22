@@ -64,8 +64,8 @@ final class LockedModules {
     }
   }
 
-  /// The modules are in the order they load in, which what they contribute keeps: a required module
-  /// comes before the one that requires it, then by component id.
+  /// The modules are in their order, which what they contribute keeps: a required module comes
+  /// before the one that requires it, then by component id.
   record Snapshot(Optional<String> lockFingerprint, List<Module> modules, List<Notice> notices) {
     Snapshot {
       modules = List.copyOf(modules);
@@ -151,15 +151,26 @@ final class LockedModules {
     waiting.keySet().forEach(name -> needs.put(name, required(name, requires)));
     var ordered = new ArrayList<Module>();
     while (!waiting.isEmpty()) {
-      // Components that require each other have no first one, so the lowest id goes then.
       var next =
           waiting.keySet().stream()
               .filter(name -> Collections.disjoint(needs.get(name), waiting.keySet()))
               .findFirst()
-              .orElse(waiting.firstKey());
+              .orElseGet(() -> firstOfACycle(waiting.navigableKeySet(), needs));
       ordered.add(waiting.remove(next));
     }
     return ordered;
+  }
+
+  // Components that require each other have no first one. The lowest id goes among those whose
+  // waiting requirements all require it back, so a module that only requires a cycle waits for it.
+  private static String firstOfACycle(Set<String> waiting, Map<String, Set<String>> needs) {
+    return waiting.stream()
+        .filter(name ->
+            needs.get(name).stream()
+                .filter(waiting::contains)
+                .allMatch(other -> needs.get(other).contains(name)))
+        .findFirst()
+        .orElseThrow();
   }
 
   // A requirement can run through a component that has no Studio part.
