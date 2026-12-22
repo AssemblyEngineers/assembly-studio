@@ -63,6 +63,10 @@ final class HelpDialogsTest {
               " / ", Actions.shortcuts(action).stream().map(StudioAction::keyText).toList()),
           table.getValueAt(row, 1));
     }
+    // Move tab spells its keys rather than drawing the ⇞ and ⇟ glyphs, which read as smudges.
+    var moveTab = Actions.get("file.move-tab-left");
+    assertTrue(moveTab.keyText().endsWith("Page Up"), moveTab.keyText());
+    assertTrue(Actions.get("file.move-tab-right").keyText().endsWith("Page Down"));
     assertTrue(table.getRowSelectionAllowed());
     assertTrue(table.getAccessibleContext().getAccessibleName().contains("Keyboard shortcuts"));
     assertTrue(table.getFocusTraversalKeysEnabled());

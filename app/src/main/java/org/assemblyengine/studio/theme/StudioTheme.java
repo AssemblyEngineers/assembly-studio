@@ -148,6 +148,7 @@ public final class StudioTheme {
     // The look and feel owns the scroll bar look, so it is set after the look and feel is up.
     UIManager.put(StudioScrollBarUI.UI_KEY, StudioScrollBarUI.class.getName());
     UIManager.put("PopupMenu.border", new PopupSurface());
+    MenuKeysUI.install();
 
     // A split pane binds F8 to start resizing its divider for every component inside it, which took
     // Next finding away from a tree, a list or a docked pane. Resize panes keeps a keyboard path.

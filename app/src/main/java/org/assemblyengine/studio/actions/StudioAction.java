@@ -1,9 +1,8 @@
 package org.assemblyengine.studio.actions;
 
-import java.awt.event.InputEvent;
-import java.awt.event.KeyEvent;
 import java.util.Objects;
 import javax.swing.KeyStroke;
+import org.assemblyengine.studio.theme.KeyText;
 
 /// A command Studio offers, by its action id.
 ///
@@ -76,42 +75,6 @@ public record StudioAction(
   }
 
   static String keyText(KeyStroke keyStroke) {
-    var modifiers = keyStroke.getModifiers();
-    var text = new StringBuilder();
-    if (MAC) {
-      appendMacModifiers(text, modifiers);
-    } else {
-      appendModifiers(text, modifiers);
-    }
-    text.append(KeyEvent.getKeyText(keyStroke.getKeyCode()));
-    return text.toString();
-  }
-
-  /// Writes the modifiers in the order macOS menus do: control, option, shift, command.
-  private static void appendMacModifiers(StringBuilder text, int modifiers) {
-    if ((modifiers & InputEvent.CTRL_DOWN_MASK) != 0) {
-      text.append('⌃');
-    }
-    if ((modifiers & InputEvent.ALT_DOWN_MASK) != 0) {
-      text.append('⌥');
-    }
-    if ((modifiers & InputEvent.SHIFT_DOWN_MASK) != 0) {
-      text.append('⇧');
-    }
-    if ((modifiers & InputEvent.META_DOWN_MASK) != 0) {
-      text.append('⌘');
-    }
-  }
-
-  private static void appendModifiers(StringBuilder text, int modifiers) {
-    if ((modifiers & InputEvent.CTRL_DOWN_MASK) != 0) {
-      text.append("Ctrl+");
-    }
-    if ((modifiers & InputEvent.ALT_DOWN_MASK) != 0) {
-      text.append("Alt+");
-    }
-    if ((modifiers & InputEvent.SHIFT_DOWN_MASK) != 0) {
-      text.append("Shift+");
-    }
+    return KeyText.of(keyStroke);
   }
 }
