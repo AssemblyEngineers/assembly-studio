@@ -116,7 +116,8 @@ class FormatRewritePanelTest {
       assertTrue(
           ((JTextArea) named(panel[0], "formatRewriteEffect"))
               .getText()
-              .startsWith("Studio will rewrite the formatting of every saved design file in "));
+              .startsWith(
+                  "Studio will rewrite the formatting of every saved design and kit file in "));
       preview.set(((JTextArea) named(panel[0], "formatRewritePreview")).getText());
       ((JButton) named(panel[0], "formatRewriteRun")).doClick();
     });
