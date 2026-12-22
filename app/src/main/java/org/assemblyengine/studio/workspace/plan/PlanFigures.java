@@ -6,24 +6,29 @@ import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import javax.accessibility.AccessibleContext;
 import javax.accessibility.AccessibleRole;
 import javax.swing.JComponent;
+import org.assemblyengine.studio.artifacts.PlanCellFiles.Kind;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.view3d.ChangeColors;
 import org.assemblyengine.studio.workspace.command.PlanEvidence;
 
 /// The cell counts of a plan as a grid of figures: each number large in the numeric face with its
 /// label quiet beneath it.
 ///
 /// The figures are painted rather than built from labels, so a screen reader meets one label that
-/// reads the counts as the summary's sentence instead of eight fragments without their order. Four
-/// figures share a row when the width gives each one room for its widest label and number,
-/// otherwise they take two rows of two. The width comes from [#setWidthHint], since the row count
-/// sets the height its parent asks for before it is laid out.
+/// reads the counts as the summary's sentence instead of fragments without their order. The figures
+/// share a row when the width gives each one room for its widest label and number, otherwise they
+/// stand two to a row. A square before a label is the color the 3D view outlines those cells in.
+/// The width comes from [#setWidthHint], since the row count sets the height its parent asks for
+/// before it is laid out.
 final class PlanFigures extends JComponent {
-  record Figure(String label, long value, boolean warns) {}
+  /// @param color the token of the color the 3D view outlines these cells in, or null for none
+  record Figure(String label, long value, String color, boolean warns) {}
 
   private List<Figure> figures = List.of();
   private String sentence = "";
@@ -35,13 +40,16 @@ final class PlanFigures extends JComponent {
   }
 
   void show(PlanEvidence.CellCounts counts) {
-    figures =
-        List.of(
-            new Figure("writes", counts.writes(), false),
-            new Figure("clears", counts.clears(), false),
-            new Figure("confirmations", counts.confirms(), false),
-            // Only a conflict asks for attention, so only a nonzero count takes the warning color.
-            new Figure("conflicts", counts.conflicts(), counts.conflicts() > 0));
+    var shown = new ArrayList<Figure>();
+    shown.add(new Figure("added", counts.added(), ChangeColors.token(Kind.ADDED), false));
+    shown.add(new Figure("replaced", counts.replaced(), ChangeColors.token(Kind.REPLACED), false));
+    shown.add(new Figure("removed", counts.removed(), ChangeColors.token(Kind.REMOVED), false));
+    // A conflict asks for attention, so it is there only when there is one.
+    if (counts.conflicts() > 0)
+      shown.add(
+          new Figure(
+              counts.conflicts() == 1 ? "conflict" : "conflicts", counts.conflicts(), null, true));
+    figures = List.copyOf(shown);
     sentence = counts.text();
     revalidate();
     repaint();
@@ -67,7 +75,7 @@ final class PlanFigures extends JComponent {
     return StudioTheme.font("ui-small");
   }
 
-  /// How many figures share a row at `width`: four when each fits, otherwise two.
+  /// How many figures share a row at `width`: all of them when each fits, otherwise two.
   int columns(int width) {
     if (figures.isEmpty()) return 1;
     var number = getFontMetrics(numberFont());
@@ -75,10 +83,14 @@ final class PlanFigures extends JComponent {
     int widest = 0;
     for (var figure : figures) {
       widest = Math.max(widest, number.stringWidth(format(figure.value())));
-      widest = Math.max(widest, label.stringWidth(figure.label()));
+      widest = Math.max(widest, swatchWidth(figure) + label.stringWidth(figure.label()));
     }
     int need = widest + StudioTheme.px("space-12");
     return width >= need * figures.size() ? figures.size() : 2;
+  }
+
+  private static int swatchWidth(Figure figure) {
+    return figure.color() == null ? 0 : StudioTheme.px("space-8") + StudioTheme.px("space-4");
   }
 
   private int cellHeight() {
@@ -128,7 +140,12 @@ final class PlanFigures extends JComponent {
         g.setFont(labelFont());
         g.setColor(StudioTheme.color(figure.warns() ? "warning-text" : "text-secondary"));
         int labelTop = y + number.getHeight() + StudioTheme.px("space-2");
-        g.drawString(figure.label(), x, labelTop + label.getAscent());
+        g.drawString(figure.label(), x + swatchWidth(figure), labelTop + label.getAscent());
+        if (figure.color() != null) {
+          int side = StudioTheme.px("space-8");
+          g.setColor(StudioTheme.color(figure.color()));
+          g.fillRect(x, labelTop + (label.getHeight() - side) / 2, side, side);
+        }
       }
     } finally {
       g.dispose();

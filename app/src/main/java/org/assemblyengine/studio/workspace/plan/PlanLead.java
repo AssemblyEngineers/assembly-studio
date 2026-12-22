@@ -60,7 +60,7 @@ final class PlanLead extends StudioPanel {
   private final JButton render = Buttons.secondary("Render…", Buttons.Height.COMPACT);
   private final JButton step = Buttons.secondary("", Buttons.Height.COMPACT);
   private final Prose earlier = Prose.small("This is an earlier plan.", "text-secondary");
-  private final JButton showCurrent = Buttons.quiet("Show current plan", Buttons.Height.COMPACT);
+  private final JButton showCurrent = Buttons.link("Show current plan", Buttons.Height.COMPACT);
   private final JPanel earlierRow;
   private final JPanel actionRow;
   private ActionContext actions;

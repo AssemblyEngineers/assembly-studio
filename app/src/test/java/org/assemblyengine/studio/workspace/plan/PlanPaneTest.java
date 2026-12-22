@@ -134,7 +134,7 @@ class PlanPaneTest {
 
   private static void assertVisibleStaging(PlanPane pane) throws Exception {
     // The counts are figures that read as their sentence, and the text under them says the rest.
-    assertEquals("40 writes, 0 clears", counts(pane));
+    assertEquals("20 added, 20 replaced", counts(pane));
     var summary = (JTextArea) find(pane, "selectedPlanSummary");
     assertEquals("8 stages, up to 5 cells per stage", summary.getText());
     assertEquals(summary.getText(), summary.getAccessibleContext().getAccessibleName());
@@ -686,7 +686,7 @@ class PlanPaneTest {
     assertTrue(date.getText().contains("Nov 2026"));
     assertEquals(
         "No completed Apply recorded", ((JLabel) find(pane, "selectedPlanState")).getText());
-    assertEquals("0 writes, 1 clears", counts(pane));
+    assertEquals("1 removed", counts(pane));
     assertTrue(summary.getText().isEmpty(), "the counts say everything the summary has");
     assertEquals("Matches current design", design.getText());
     assertFalse(design.getParent().isVisible());
@@ -967,7 +967,7 @@ class PlanPaneTest {
         BlockedButtons.assertInert(apply);
         assertTrue(apply.getToolTipText().contains("no cells"));
         apply.doClick();
-        assertEquals("0 writes, 0 clears", counts(pane));
+        assertEquals("No blocks changed", counts(pane));
         return null;
       });
     } finally {

@@ -56,12 +56,25 @@ final class PreviewSelection {
   }
 
   private void showPlan() {
+    show(() -> {
+      if (!drawsPlans()) view.setMode(ViewMode.SCENE);
+      if (view.mode() == ViewMode.SCENE) view.planChanges().goToAll();
+    });
+  }
+
+  /// Goes to what the selected plan changes of `element` in the 3D view, or of no element for null.
+  void showPlanElement(String element) {
+    show(() -> {
+      view.setMode(ViewMode.SCENE);
+      view.planChanges().goToElement(element);
+    });
+  }
+
+  private void show(Runnable change) {
     Runnable showPlan =
         () -> {
           if (!previewShowing()) dock.revealPreview();
-          camera.move(() -> {
-            if (!drawsPlans()) view.setMode(ViewMode.SCENE);
-          });
+          camera.move(change);
         };
     var plan = plans.selectedPlanId();
     if (preview.isPlan(plan)) showPlan.run();
@@ -74,7 +87,10 @@ final class PreviewSelection {
     if (!preview.isPlan(plan)) return null;
     if (!preview.isPlanAvailable()) return "Studio couldn’t show this plan’s cells.";
     if (!preview.planReason().isEmpty()) return "This plan contains no cells.";
-    return previewShowing() && drawsPlans() ? "The plan is already in the preview." : null;
+    // In 3D the command goes back to the plan's changes from wherever the camera is.
+    return previewShowing() && drawsPlans() && view.mode() != ViewMode.SCENE
+        ? "The plan is already in the preview."
+        : null;
   }
 
   private String unavailableReason() {

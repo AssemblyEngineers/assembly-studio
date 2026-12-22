@@ -2,7 +2,9 @@ package org.assemblyengine.studio.view3d;
 
 import java.awt.AWTEvent;
 import java.awt.EventQueue;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.artifacts.PlanCellFiles.Change;
@@ -43,6 +45,8 @@ public final class PlanChangesView {
   private Side side = Side.AFTER;
   private boolean faded = true;
   private double split = 0.5;
+  // Where to go once the plan now being read is drawn, or null.
+  private Runnable pending;
   // The group last gone to, or -1 before the first.
   private int at = -1;
 
@@ -74,6 +78,10 @@ public final class PlanChangesView {
     visible = layerShown;
     at = Math.min(at, groups().size() - 1);
     refresh();
+    if (plan == null) return;
+    var go = pending;
+    pending = null;
+    if (go != null) go.run();
   }
 
   /// The 3D view came forward, or another took its place.
@@ -170,6 +178,35 @@ public final class PlanChangesView {
   /// Goes to the previous group of changes, or the last before the first.
   public void previous() {
     go(at < 0 ? groups().size() - 1 : at - 1);
+  }
+
+  /// Goes to everything the plan changes, once it is drawn.
+  public void goToAll() {
+    whenDrawn(() -> {
+      if (plan.extent() != null) goTo.accept(plan.extent());
+    });
+  }
+
+  /// Goes to what the plan changes of one element, or of none for null, once it is drawn. Next
+  /// change goes on from there.
+  public void goToElement(String element) {
+    whenDrawn(() -> {
+      var boxes = new ArrayList<SliceSource.Extent>();
+      var groups = groups();
+      for (int i = 0; i < groups.size(); i++) {
+        if (!Objects.equals(groups.get(i).element(), element)) continue;
+        if (boxes.isEmpty()) at = i;
+        boxes.add(groups.get(i).extent());
+      }
+      if (boxes.isEmpty()) return;
+      bar.refresh();
+      goTo.accept(PlanChangeIndex.around(boxes));
+    });
+  }
+
+  private void whenDrawn(Runnable go) {
+    if (plan == null) pending = go;
+    else go.run();
   }
 
   private void go(int group) {

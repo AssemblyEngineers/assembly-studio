@@ -61,9 +61,14 @@ public final class PlanCellFiles {
 
     /// Clearing a cell is a removal whatever it held, since the plan leaves nothing there.
     public Kind kind() {
-      if (to == null) return Kind.REMOVED;
-      return AIR.contains(from.block()) ? Kind.ADDED : Kind.REPLACED;
+      return kindOf(from, to);
     }
+  }
+
+  /// How a cell changes from `from` to `to`, which is null for a cell the plan clears.
+  public static Kind kindOf(Content from, Content to) {
+    if (to == null) return Kind.REMOVED;
+    return from != null && AIR.contains(from.block()) ? Kind.ADDED : Kind.REPLACED;
   }
 
   public enum Status {

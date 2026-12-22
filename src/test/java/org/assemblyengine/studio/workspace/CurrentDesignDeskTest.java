@@ -112,7 +112,7 @@ class CurrentDesignDeskTest {
       throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(current, view.newestPlanId());
-      assertEquals(ViewMode.PLAN, view.view3dPane().mode());
+      assertEquals(ViewMode.SCENE, view.view3dPane().mode());
       assertTrue(view.previewData().isPlan(previous));
       assertEquals(PlanTestHooks.PLAN_IS_CURRENT, view.currentDesignPlan().text());
       // The pane says the plan on show is not the current one and offers the way to it.

@@ -220,13 +220,16 @@ list that has the block is read, one text field across the group takes `name=val
 ## Plan pane
 
 The Plan pane groups its rows in the same `InspectorGroup` cards. Summary leads with the plan's
-counts as `PlanFigures`: writes, clears, confirmations and conflicts, each number in the mono face
-at the `ui-heading` size with its label in `ui-small` and `text-secondary` beneath. They share one
-row when each fits and take two rows of two in a narrow pane. Conflicts take `warning-text` only
-when there are some. The figures are one label to a screen reader, which reads the summary's
-sentence of counts. Anything else the summary says, such as stages, sits under them in the same
-card. Show in preview and the next step the plan offers are quiet buttons in a card of their own,
-and Details is a disclosure in a third. The pane always opens on the plan. History, in the pane's
+counts as `PlanFigures`: added, replaced and removed, each number in the mono face at the
+`ui-heading` size with its label in `ui-small` and `text-secondary` beneath. A square before each
+label is the color the 3D view outlines those cells in (`ChangeColors`). Conflicts join them in
+`warning-text` only when there are some. They share one row when each fits and otherwise stand two
+to a row. The figures are one label to a screen reader, which reads the summary's sentence of
+counts. Anything else the summary says, such as stages, sits under them in the same card. The next
+card lists what changes by element, the most changed first (`PlanElementChanges`), and choosing a
+row goes to that element's changes in the 3D view. It shows eight until the rest are asked for.
+Show in preview and the next step the plan offers are quiet buttons in a card of their own,
+and Details is a disclosure in the last, which also says how many cells were already in place. The pane always opens on the plan. History, in the pane's
 title bar, turns it over to what was applied to the world or rolled back, newest first, with a way
 back to the plan above the list. Each row is two lines: what happened and on which server, then the
 date. A plan that was never applied is not listed, since it changed nothing. Comparing plans is in

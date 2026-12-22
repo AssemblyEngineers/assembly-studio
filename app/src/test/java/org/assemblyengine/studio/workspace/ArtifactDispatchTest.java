@@ -228,7 +228,7 @@ class ArtifactDispatchTest {
         assertEquals(BOX, view.selectedPlanId());
         assertFalse(PlanTestHooks.readWhole(view.planPane(), STAGED));
         assertEquals(
-            "256 writes, 0 clears",
+            "255 added, 1 replaced",
             named(view.planPane(), "selectedPlanFigures", JComponent.class)
                 .getAccessibleContext()
                 .getAccessibleName());

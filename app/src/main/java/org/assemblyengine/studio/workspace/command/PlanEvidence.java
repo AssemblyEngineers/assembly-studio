@@ -1,6 +1,11 @@
 package org.assemblyengine.studio.workspace.command;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import org.assemblyengine.studio.artifacts.PlanCellFiles;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 
@@ -84,8 +89,6 @@ public record PlanEvidence(
     var cells = counts == null ? CellState.UNKNOWN : counts.state();
     var summary = new StringBuilder(counts == null ? "Change counts not available" : counts.text());
     manifest.staging().ifPresent(staging -> summary.append('\n').append(stagingText(staging)));
-    if (cells == CellState.NO_BLOCK_CHANGES)
-      summary.append("\nThis plan contains no block writes or clears.");
     if (manifest.releases()) summary.append("\nThis plan releases elements.");
     return new PlanEvidence(
         null, false, manifest.blocking(), cells, manifest.releases(), false, summary.toString());
@@ -168,37 +171,81 @@ public record PlanEvidence(
     return CellCounts.of(cells);
   }
 
-  /// How many cells of a plan write, clear, confirm or conflict.
-  public record CellCounts(long writes, long clears, long confirms, long conflicts) {
+  /// How many cells one element changes in each way.
+  ///
+  /// @param element the element, or null for cells the plan names no owner of
+  public record ElementChanges(String element, long added, long replaced, long removed) {
+    private long total() {
+      return added + replaced + removed;
+    }
+
+    /// The ways the element changes cells, leaving out those it has none of.
+    public String text() {
+      return changes(added, replaced, removed);
+    }
+  }
+
+  private static String changes(long added, long replaced, long removed) {
+    var parts = new ArrayList<String>();
+    if (added > 0) parts.add(String.format(Locale.ROOT, "%,d added", added));
+    if (replaced > 0) parts.add(String.format(Locale.ROOT, "%,d replaced", replaced));
+    if (removed > 0) parts.add(String.format(Locale.ROOT, "%,d removed", removed));
+    return parts.isEmpty() ? "No blocks changed" : String.join(", ", parts);
+  }
+
+  /// What each element changes, the most changed first, as the 3D view steps through them.
+  public static List<ElementChanges> elements(PlanCells.Result cells) {
+    if (cells.status() != PlanCells.Status.AVAILABLE) return List.of();
+    var counts = new HashMap<String, long[]>();
+    for (var cell : cells.cells()) {
+      if (cell.kind() != PlanCells.Kind.WRITE && cell.kind() != PlanCells.Kind.CLEAR) continue;
+      var element = cell.owner() == null ? null : cell.owner().element();
+      counts
+          .computeIfAbsent(element, name -> new long[PlanCellFiles.Kind.values().length])[
+          PlanCellFiles.kindOf(cell.from(), cell.to()).ordinal()]++;
+    }
+    return counts.entrySet().stream()
+        .map(entry ->
+            new ElementChanges(
+                entry.getKey(), entry.getValue()[0], entry.getValue()[1], entry.getValue()[2]))
+        .sorted(
+            Comparator.comparingLong(ElementChanges::total)
+                .reversed()
+                .thenComparing(ElementChanges::element, Comparator.nullsFirst(String::compareTo)))
+        .toList();
+  }
+
+  /// How many cells of a plan change in each way, are already as the design has them, or conflict.
+  public record CellCounts(long added, long replaced, long removed, long inPlace, long conflicts) {
     static CellCounts of(PlanCells.Result cells) {
       if (cells.status() != PlanCells.Status.AVAILABLE) return null;
-      long writes = 0;
-      long clears = 0;
-      long confirms = 0;
+      var changes = new long[PlanCellFiles.Kind.values().length];
+      long inPlace = 0;
       long conflicts = 0;
       for (var cell : cells.cells()) {
         switch (cell.kind()) {
-          case WRITE -> writes++;
-          case CLEAR -> clears++;
-          case CONFIRM -> confirms++;
+          case WRITE, CLEAR -> changes[PlanCellFiles.kindOf(cell.from(), cell.to()).ordinal()]++;
+          case CONFIRM -> inPlace++;
           case CONFLICT -> conflicts++;
         }
       }
-      return new CellCounts(writes, clears, confirms, conflicts);
+      return new CellCounts(changes[0], changes[1], changes[2], inPlace, conflicts);
     }
 
     CellState state() {
-      if (writes > 0 || clears > 0) return CellState.CHANGES;
-      if (confirms > 0 || conflicts > 0) return CellState.NO_BLOCK_CHANGES;
+      if (added > 0 || replaced > 0 || removed > 0) return CellState.CHANGES;
+      if (inPlace > 0 || conflicts > 0) return CellState.NO_BLOCK_CHANGES;
       return CellState.EMPTY;
     }
 
-    /// The counts as one sentence, which leaves out confirmations and conflicts when there are
-    /// none.
+    /// The counts as one sentence, which leaves out what there is none of.
     public String text() {
-      return String.format(Locale.ROOT, "%,d writes, %,d clears", writes, clears)
-          + (confirms == 0 ? "" : String.format(Locale.ROOT, ", %,d confirmations", confirms))
-          + (conflicts == 0 ? "" : String.format(Locale.ROOT, ", %,d conflicts", conflicts));
+      return changes(added, replaced, removed)
+          + (inPlace == 0 ? "" : String.format(Locale.ROOT, ", %,d already in place", inPlace))
+          + (conflicts == 0
+              ? ""
+              : String.format(
+                  Locale.ROOT, ", %,d %s", conflicts, conflicts == 1 ? "conflict" : "conflicts"));
     }
   }
 }

@@ -106,6 +106,40 @@ class PlanChangesViewTest {
     assertEquals("1 of 3", count());
   }
 
+  private static Change of(String element, Change change) {
+    return new Change(change.x(), change.y(), change.z(), element, change.from(), change.to());
+  }
+
+  @Test
+  void goingToAnElementShowsAllOfItAndSteppingGoesOnFromThere() {
+    // Chosen while the plan is still being read, so it waits for the plan.
+    view.goToElement("wall");
+    assertTrue(visited.isEmpty());
+    view.show(
+        plan(
+            "p-1",
+            true,
+            of("deck", PlanChanges.add(0, 0, 0)),
+            of("deck", PlanChanges.add(1, 0, 0)),
+            of("deck", PlanChanges.add(2, 0, 0)),
+            of("wall", PlanChanges.add(10, 0, 0)),
+            of("wall", PlanChanges.add(20, 0, 0))),
+        true);
+
+    assertEquals(1, visited.size());
+    assertEquals(10, visited.getFirst().minX());
+    assertEquals(20, visited.getFirst().maxX());
+    assertEquals("2 of 3", count());
+    view.next();
+    assertEquals(20, visited.getLast().minX());
+
+    view.goToElement("gone");
+    assertEquals(2, visited.size(), "an element the plan leaves alone has nowhere to go");
+    view.goToAll();
+    assertEquals(0, visited.getLast().minX());
+    assertEquals(20, visited.getLast().maxX());
+  }
+
   private KeyEvent key(int id, long when) {
     return new KeyEvent(view.bar(), id, when, 0, KeyEvent.VK_F9, KeyEvent.CHAR_UNDEFINED);
   }

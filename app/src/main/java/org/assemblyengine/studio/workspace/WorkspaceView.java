@@ -861,6 +861,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var inPreview =
         new PreviewSelection(
             selection, plans.display(), preview, view3d, dock, previewCommands, selectionReveal);
+    planPane.onShowElement(inPreview::showPlanElement);
     var addresses =
         new AddressActions(
             selection,

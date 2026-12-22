@@ -290,7 +290,7 @@ class PlanBrowserScreenshotTest {
     var text = details.getText();
     assertTrue(text.contains(selected.toAbsolutePath().normalize().toString()), text);
     assertTrue(text.contains("Saved plan " + selected.getFileName()), text);
-    assertTrue(text.contains("256 writes, 0 clears\n3 stages, up to 100 cells per stage"), text);
+    assertTrue(text.contains("255 added, 1 replaced\n3 stages, up to 100 cells per stage"), text);
     assertViewport(details);
   }
 

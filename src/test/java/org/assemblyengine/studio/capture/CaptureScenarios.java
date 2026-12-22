@@ -140,6 +140,7 @@ final class CaptureScenarios {
               "the plan's changes",
               () -> stage.workspace().unavailableReason("scene.next-change") == null);
           stage.run("scene.next-change");
+          stage.run("scene.show-split");
         });
     add(
         "plan-history",

@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -120,6 +121,8 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
           artifactFact("Engine build", engine));
   private final JPanel badge = lead.badge();
   private final PlanFigures figures = new PlanFigures();
+  private final PlanElementChanges elementChanges = new PlanElementChanges(this::showElement);
+  private Consumer<String> elementShown = element -> {};
   // What the summary says beyond the counts, such as stages and releases, or the whole summary
   // when the counts were not read.
   private final Prose summary = Prose.of("", "text-primary");
@@ -134,6 +137,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   private final Prose inspectionRecord = Prose.small("", "text-secondary");
   private final Disclosure disclosure;
   private final InspectorGroup countsCard;
+  private final InspectorGroup elementsCard;
   private final InspectorGroup actionsCard;
   private final InspectorGroup detailsCard;
   private final MaterialPanel material = new MaterialPanel();
@@ -203,6 +207,15 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   public void stoppedPartway(Function<String, String> note) {
     partway = Objects.requireNonNull(note);
     updateActions();
+  }
+
+  /// Goes to what the selected plan changes of one element, or of none for null, in the 3D view.
+  public void onShowElement(Consumer<String> show) {
+    elementShown = Objects.requireNonNull(show);
+  }
+
+  private void showElement(String element) {
+    elementShown.accept(element);
   }
 
   private String nextAction;
@@ -275,6 +288,8 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     actionsCard.setName("selectedPlanPreviewActions");
     countsCard = new InspectorGroup(null, Ui.stack(gap, figures, summary, rolledBackLine));
     countsCard.setName("selectedPlanCounts");
+    elementsCard = new InspectorGroup(null, flush(elementChanges));
+    elementsCard.setName("selectedPlanElementsCard");
 
     var detailFacts = Ui.column(gap, header, design, facts, details, inspectionRecord);
     // The toggle pads its own label, so the card holds the disclosure flush and the facts are
@@ -385,6 +400,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     var summaryBody =
         new SummaryBody(
             countsCard,
+            elementsCard,
             snapshotLine,
             againRow,
             stagingRow,
@@ -570,6 +586,9 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     contents.put(id, content);
     showCounts(evidence, PlanEvidence.counts(result.cells()));
     countsCard.setVisible(result.manifest() != null);
+    var elementsChanged = PlanEvidence.elements(result.cells());
+    elementChanges.show(elementsChanged);
+    elementsCard.setVisible(!elementsChanged.isEmpty());
     updateMetadata(metadata);
     updateManifestFacts(result);
     inspectionRecord.setVisible(false);
@@ -694,6 +713,18 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     }
   }
 
+  private static String describe(PlanEvidence.CellCounts counts) {
+    String saved = "These facts describe the saved plan, not the world now.";
+    if (counts.inPlace() == 0) return saved;
+    return String.format(
+        Locale.ROOT,
+        "%s The world snapshot already had %,d %s as the design sets %s.",
+        saved,
+        counts.inPlace(),
+        counts.inPlace() == 1 ? "cell" : "cells",
+        counts.inPlace() == 1 ? "it" : "them");
+  }
+
   private void updateManifestFacts(PlanInspection.Result result) {
     var manifest = result.manifest();
     facts.setVisible(manifest != null);
@@ -706,8 +737,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
       }
     }
     boolean cellsAvailable = result.cells().status() == PlanCells.Status.AVAILABLE;
-    details.setText(
-        cellsAvailable ? "These facts describe the saved plan, not the world now." : "");
+    details.setText(cellsAvailable ? describe(PlanEvidence.counts(result.cells())) : "");
     details.setVisible(cellsAvailable);
     disclosure.setVisible(manifest != null);
     detailsCard.setVisible(manifest != null);

@@ -42,7 +42,7 @@ class PlanEvidenceTest {
     var evidence = PlanEvidence.inspect(noCells(false, true)).withFindings(Findings.SOME_IN_PLACE);
     assertTrue(evidence.renamed());
     assertFalse(evidence.drawsNothing());
-    assertEquals("0 writes, 0 clears\nThis plan releases elements.", evidence.summary());
+    assertEquals("No blocks changed\nThis plan releases elements.", evidence.summary());
     assertNull(evidence.apply(null, CURRENT, true).reason());
     assertEquals(
         "Awaiting engine",
@@ -53,7 +53,7 @@ class PlanEvidenceTest {
   void noCellsAloneCannotProveThatTheWorldHoldsTheDesign() {
     var empty = PlanEvidence.inspect(noCells(false, false)).withFindings(Findings.SOME_IN_PLACE);
     assertTrue(empty.drawsNothing());
-    assertEquals("0 writes, 0 clears", empty.summary());
+    assertEquals("No blocks changed", empty.summary());
     assertEquals(CommandTestHooks.NO_ELEMENTS, empty.apply(null, CURRENT, true).reason());
     assertEquals(CommandTestHooks.NO_CELLS, empty.apply(null, CURRENT, false).reason());
     assertEquals(Recovery.CREATE_PLAN, empty.apply(null, CURRENT, true).recovery());
@@ -64,7 +64,7 @@ class PlanEvidenceTest {
     var staging = Optional.of(new PlanInspection.Staging(0, 1));
     var evidence =
         PlanEvidence.inspect(noCells(true, false, staging)).withFindings(Findings.ALL_IN_PLACE);
-    assertEquals("0 writes, 0 clears\n0 stages, up to 1 cell per stage", evidence.summary());
+    assertEquals("No blocks changed\n0 stages, up to 1 cell per stage", evidence.summary());
     assertEquals(Recovery.FINDINGS, evidence.apply(null, CURRENT, true).recovery());
   }
 
