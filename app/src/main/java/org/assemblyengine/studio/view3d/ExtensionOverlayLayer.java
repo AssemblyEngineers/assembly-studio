@@ -25,6 +25,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Registration;
@@ -213,10 +214,27 @@ final class ExtensionOverlayLayer {
 
   void paint(
       Graphics2D graphics, Camera camera, boolean walking, int width, int height, Rectangle scene) {
+    paint(graphics, camera, walking, width, height, scene, () -> {});
+  }
+
+  /// Draws the 3D view's overlays.
+  ///
+  /// @param design draws the design's outlines, which go under the labels
+  void paint(
+      Graphics2D graphics,
+      Camera camera,
+      boolean walking,
+      int width,
+      int height,
+      Rectangle scene,
+      Runnable design) {
     requireEdt();
-    if (width <= 0 || height <= 0) return;
+    if (width <= 0 || height <= 0) {
+      design.run();
+      return;
+    }
     painter.prepare(camera, walking, width, height);
-    paintEntries(graphics, scene, null);
+    paintEntries(graphics, scene, null, design);
   }
 
   // Only what is on screen or could be: a switched-off layer draws nothing and answers nothing.
@@ -229,19 +247,26 @@ final class ExtensionOverlayLayer {
     return parts;
   }
 
+  // A column with a corner missing is reported when it is drawn. These reads can come first.
+  private Stream<Viewport.ShadedColumn> shownColumns() {
+    return shownParts().stream()
+        .map(OverlayMarks.Part::primitive)
+        .filter(Viewport.ShadedColumn.class::isInstance)
+        .map(Viewport.ShadedColumn.class::cast)
+        .filter(column -> column.minimum() != null && column.maximum() != null);
+  }
+
   /// Whether an extension draws shaded cells anywhere, such as the last solve's ghosted ground.
   boolean hasShadedCells() {
     requireEdt();
-    return shownParts().stream()
-        .anyMatch(part -> part.primitive() instanceof Viewport.ShadedColumn);
+    return shownColumns().findAny().isPresent();
   }
 
   /// The layer or section nearest `at` that an extension's shaded cells cross, or null for none.
   Integer nearestShaded(Mode mode, int at) {
     requireEdt();
     Integer found = null;
-    for (var part : shownParts()) {
-      if (!(part.primitive() instanceof Viewport.ShadedColumn column)) continue;
+    for (var column : shownColumns().toList()) {
       double low = mode == Mode.PLAN ? column.minimum().y() : column.minimum().z();
       double high = mode == Mode.PLAN ? column.maximum().y() : column.maximum().z();
       int first = (int) Math.ceil(low - .5);
@@ -257,9 +282,7 @@ final class ExtensionOverlayLayer {
   /// A column crosses a layer or section if it covers the centre of that block.
   boolean hasSliceContent(Mode mode, int at) {
     requireEdt();
-    return shownParts().stream()
-        .anyMatch(part ->
-            part.primitive() instanceof Viewport.ShadedColumn column && crosses(column, mode, at));
+    return shownColumns().anyMatch(column -> crosses(column, mode, at));
   }
 
   private static boolean crosses(Viewport.ShadedColumn column, Mode mode, int at) {
@@ -274,12 +297,26 @@ final class ExtensionOverlayLayer {
   /// Draws what crosses the active schematic plane.
   void paintSlice(
       Graphics2D graphics, AffineTransform transform, Mode mode, int at, Rectangle scene) {
+    paintSlice(graphics, transform, mode, at, scene, () -> {});
+  }
+
+  /// @param design draws the design's outlines, which go under the labels
+  void paintSlice(
+      Graphics2D graphics,
+      AffineTransform transform,
+      Mode mode,
+      int at,
+      Rectangle scene,
+      Runnable design) {
     requireEdt();
-    if (transform == null) return;
+    if (transform == null) {
+      design.run();
+      return;
+    }
     var g = (Graphics2D) graphics.create();
     try {
       g.clip(scene);
-      paintEntries(g, scene, new OverlaySlicePainter(transform, mode, at));
+      paintEntries(g, scene, new OverlaySlicePainter(transform, mode, at), design);
     } finally {
       g.dispose();
     }
@@ -321,11 +358,16 @@ final class ExtensionOverlayLayer {
   }
 
   /// @param slice draws into a slice, or null for the 3D view
-  private void paintEntries(Graphics2D graphics, Rectangle scene, OverlaySlicePainter slice) {
+  /// @param design draws what goes over the overlays' geometry and under their labels
+  private void paintEntries(
+      Graphics2D graphics, Rectangle scene, OverlaySlicePainter slice, Runnable design) {
     keys.clear();
     var targets = slice == null ? sceneTargets : sliceTargets;
     targets.reset(shownParts().stream().anyMatch(part -> part.pickable() != null));
-    if (closed || entries.isEmpty() || scene.isEmpty()) return;
+    if (closed || entries.isEmpty() || scene.isEmpty()) {
+      design.run();
+      return;
+    }
     var shading =
         AlphaComposite.SrcOver.derive(StudioTheme.color("dock-overlay").getAlpha() / 255f);
     var drawings = new ArrayList<Drawing>(entries.size());
@@ -335,7 +377,8 @@ final class ExtensionOverlayLayer {
       drawings.add(drawing);
       paintGeometry(graphics, scene, slice, shading, targets, drawing);
     }
-    // Labels go over every overlay's geometry, so a line never crosses a figure.
+    design.run();
+    // Labels go over every overlay's geometry and the design's outlines, so no line crosses one.
     for (var drawing : drawings) paintLabels(graphics, scene, slice, targets, drawing);
     for (var entry : entries) {
       addKey(entry, drawings.stream().filter(d -> d.entry == entry).findFirst().orElse(null));
@@ -543,15 +586,20 @@ final class ExtensionOverlayLayer {
     int widest = 0;
     for (var key : keys) {
       if (key.toggle() == null) continue;
-      int content = contentWidth(metrics, key, List.of(), key.entries().size());
-      for (var word : key.caption().split("\\s+"))
-        content = Math.max(content, metrics.stringWidth(word));
-      widest =
-          Math.max(
-              widest,
-              content + switchSize() + StudioTheme.px("space-6") + 2 * StudioTheme.px("space-8"));
+      try {
+        widest = Math.max(widest, wholeWidth(metrics, key));
+      } catch (Throwable cause) {
+        paintFailed(key.owner(), cause);
+      }
     }
     return widest;
+  }
+
+  private static int wholeWidth(FontMetrics metrics, Key key) {
+    int content = contentWidth(metrics, key, List.of(), key.entries().size());
+    for (var word : key.caption().split("\\s+"))
+      content = Math.max(content, metrics.stringWidth(word));
+    return content + switchSize() + StudioTheme.px("space-6") + 2 * StudioTheme.px("space-8");
   }
 
   void clearChrome(Graphics2D g, Dimension viewport, Consumer<Rectangle> repaint) {
@@ -817,7 +865,8 @@ final class ExtensionOverlayLayer {
     }
     int labelWidth = x + width - padding - left - gap - swatch;
     for (var title : measured.lines()) {
-      g.setColor(foreground);
+      // Quieter than the name over it, so a caption does not read as part of that name.
+      g.setColor(StudioTheme.color("text-secondary"));
       title.draw(g, left, line + metrics.getAscent());
       line += row;
     }
@@ -909,9 +958,12 @@ final class ExtensionOverlayLayer {
       long started = clock.getAsLong();
       Viewport.Overlay snapshot = null;
       boolean failed = false;
+      boolean same = false;
       try {
         // ExtensionSession's heartbeat identifies a blocking callback by its extension class.
         snapshot = Objects.requireNonNull(entry.supplier.get(), "Overlay snapshot is null.");
+        // Comparing calls `equals` on the module's pick callbacks, so it is its code as well.
+        same = Objects.equals(entry.snapshot, snapshot);
       } catch (RuntimeException | LinkageError cause) {
         failed = true;
       }
@@ -924,7 +976,7 @@ final class ExtensionOverlayLayer {
         entry.disabled = true;
         report(entry, false);
         updated = true;
-      } else if (!Objects.equals(entry.snapshot, snapshot)) {
+      } else if (!same) {
         entry.snapshot = snapshot;
         updated = true;
       }

@@ -3382,7 +3382,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private OverlayTargets.Pick sliceOverlayAt(MouseEvent event) {
-    if (!takesOverlayPicks() || slices.isPlanShowing()) return null;
+    // The rulers and whatever lies over the foot of the view are not the drawing.
+    if (!takesOverlayPicks()
+        || slices.isPlanShowing()
+        || !sliceView().drawingBounds().contains(event.getPoint())) return null;
     var point = SwingUtilities.convertPoint(sliceView(), event.getPoint(), this);
     if (overKey(point.x, point.y)) return null;
     return extensionOverlays.pickAt(true, event.getX(), event.getY());
@@ -3730,9 +3733,17 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         clip.subtract(new Area(hint));
         g.setClip(clip);
       }
-      extensionOverlays.paint(g, pose.camera(), pose.walking(), getWidth(), getHeight(), scene);
-      if (!rendering.failed() && outlines.hasSceneGeometry())
-        outlines.paintScene(g, viewProjection(), getWidth(), getHeight(), scene);
+      extensionOverlays.paint(
+          g,
+          pose.camera(),
+          pose.walking(),
+          getWidth(),
+          getHeight(),
+          scene,
+          () -> {
+            if (!rendering.failed() && outlines.hasSceneGeometry())
+              outlines.paintScene(g, viewProjection(), getWidth(), getHeight(), scene);
+          });
       if (hasToolSession()) toolLayer.paint(g);
       else if (handles != null) handles.paint(g);
       annotationCanvas.paintScene(g, viewProjection(), getWidth(), getHeight());

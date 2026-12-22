@@ -17,6 +17,7 @@ import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
+import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.QuickPicker;
 
@@ -35,6 +36,11 @@ final class OverlayControls {
   private List<ExtensionOverlayLayer.SwitchRow> placed = List.of();
   private boolean placing;
   private JComponent pointing;
+  // A cursor of its own, so this hand is told apart from one a tool puts up.
+  private final Cursor hand = new Cursor(Cursor.HAND_CURSOR);
+  private Cursor cursorBefore;
+  private String tooltip;
+  private String tooltipBefore;
 
   OverlayControls(
       ExtensionOverlayLayer overlays, JComponent pane, JLayeredPane canvas, JPanel shelf) {
@@ -141,16 +147,22 @@ final class OverlayControls {
       return;
     }
     if (pointing != surface) leave();
+    // Whatever stands here that this did not put there is what leaving gives back.
+    if (pointing == null || surface.getCursor() != hand)
+      cursorBefore = surface.isCursorSet() ? surface.getCursor() : null;
+    if (pointing == null || !Objects.equals(surface.getToolTipText(), tooltip))
+      tooltipBefore = surface.getToolTipText();
     pointing = surface;
-    surface.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-    var description = pick.item().description();
-    if (!description.equals(surface.getToolTipText())) surface.setToolTipText(description);
+    surface.setCursor(hand);
+    tooltip = Html.literal(pick.item().description());
+    if (!tooltip.equals(surface.getToolTipText())) surface.setToolTipText(tooltip);
   }
 
+  // Takes back only what is still this class's own: what a tool has set since stays.
   private void leave() {
     if (pointing == null) return;
-    pointing.setCursor(null);
-    pointing.setToolTipText(null);
+    if (pointing.getCursor() == hand) pointing.setCursor(cursorBefore);
+    if (Objects.equals(pointing.getToolTipText(), tooltip)) pointing.setToolTipText(tooltipBefore);
     pointing = null;
   }
 

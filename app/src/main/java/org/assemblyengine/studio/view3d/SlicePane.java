@@ -497,16 +497,25 @@ final class SlicePane extends StudioPanel {
     toggleOutlines = toggle;
     view.outlinePainter((g, transform) -> {
       boolean top = view.mode() == Mode.PLAN;
-      if (overlays != null)
+      Runnable design =
+          () -> {
+            if (view.hasOutlineInSlice())
+              outlines.paintSlice(
+                  g,
+                  transform,
+                  top ? SliceSource.Plane.LAYER : SliceSource.Plane.SECTION,
+                  top ? view.layerY() : view.sectionZ(),
+                  view.drawingBounds());
+          };
+      if (overlays == null) design.run();
+      else
         overlays.paintSlice(
-            g, transform, view.mode(), top ? view.layerY() : view.sectionZ(), view.drawingBounds());
-      if (view.hasOutlineInSlice())
-        outlines.paintSlice(
             g,
             transform,
-            top ? SliceSource.Plane.LAYER : SliceSource.Plane.SECTION,
+            view.mode(),
             top ? view.layerY() : view.sectionZ(),
-            view.drawingBounds());
+            view.drawingBounds(),
+            design);
       if (stop != null)
         outlines.paintStop(
             g,

@@ -28,6 +28,18 @@ final class OverlayTargets {
     void run() {
       if (live.getAsBoolean()) guard.accept(item.picked());
     }
+
+    // Items are told apart by which object they are. The record's own equality would hash every
+    // part and call the module's callback, outside the boundary for calls into it.
+    @Override
+    public boolean equals(Object other) {
+      return other instanceof Pick pick && pick.item == item && pick.live == live;
+    }
+
+    @Override
+    public int hashCode() {
+      return System.identityHashCode(item);
+    }
   }
 
   // A stroke is a line with a width. Anything else is filled, and `opaque` says whether it hides
