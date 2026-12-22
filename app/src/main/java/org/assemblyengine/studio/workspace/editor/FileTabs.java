@@ -179,6 +179,16 @@ public final class FileTabs extends JTabbedPane {
     return (before.x + before.width + titleBounds(slot).x) / 2;
   }
 
+  /// The bounds a tab's menu opens against: the tab's title across the full height of the tab row,
+  /// so the menu's top sits on the strip's bottom edge and leaves the tab's name in view. Like
+  /// [#slotAt] it reads the title's bounds rather than the UI's, which would revalidate the strip.
+  Rectangle menuAnchor(int index) {
+    var title = titleBounds(index);
+    var row = tabViewport();
+    if (row == null) return title;
+    return new Rectangle(title.x, row.getY(), title.width, row.getHeight());
+  }
+
   private Rectangle titleBounds(int index) {
     var title = getTabComponentAt(index);
     return SwingUtilities.convertRectangle(title.getParent(), title.getBounds(), this);

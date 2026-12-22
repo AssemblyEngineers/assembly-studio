@@ -53,6 +53,7 @@ import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.actions.RowMenuPlacement;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -404,8 +405,11 @@ public final class EditorPanel extends ToolWindow
       if (!dirty(tab)) removeTab(tab);
     });
     openFiles.onMenuRequested((tab, at) -> {
-      var menu = actionContext == null ? null : tabMenu(openFiles.all().indexOf(tab));
-      if (menu != null && tabs.isShowing()) menu.show(tabs, at.x, at.y);
+      int index = openFiles.all().indexOf(tab);
+      var menu = actionContext == null ? null : tabMenu(index);
+      // The menu opens under the tab rather than at the pointer, so the tab's name stays readable.
+      if (menu != null && tabs.isShowing())
+        RowMenuPlacement.show(menu, tabs, tabs.menuAnchor(index), at.x);
     });
     StudioTheme.bg(this, "surface-editor");
     tabs.addChangeListener(e -> selectionChanged());

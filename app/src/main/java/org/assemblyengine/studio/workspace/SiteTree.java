@@ -14,6 +14,7 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.HeadlessException;
 import java.awt.Point;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
@@ -57,6 +58,7 @@ import javax.swing.tree.TreePath;
 import javax.swing.tree.TreeSelectionModel;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.ContextMenus;
+import org.assemblyengine.studio.actions.RowMenuPlacement;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
@@ -466,7 +468,17 @@ final class SiteTree extends ToolWindow {
     var menu = menuFor(path);
     if (menu == null) return;
     rowMenu = menu;
-    menuDisplay.show(menu, x, y);
+    var at = RowMenuPlacement.at(menu, tree, menuRow(path, x, y), x);
+    menuDisplay.show(menu, at.x, at.y);
+  }
+
+  /// The bounds the menu of `path` opens against, so it leaves the row's name in view. A click
+  /// under the last row opens the site row's menu, and the site row may be scrolled out of view.
+  /// The menu then opens at the pointer, since a menu placed against a hidden row would float away
+  /// from the click.
+  private Rectangle menuRow(TreePath path, int x, int y) {
+    var row = tree.getPathBounds(path);
+    return row != null && tree.getVisibleRect().intersects(row) ? row : new Rectangle(x, y, 0, 0);
   }
 
   /// Lets the row menus check and run the window's commands. A tree with no window runs them

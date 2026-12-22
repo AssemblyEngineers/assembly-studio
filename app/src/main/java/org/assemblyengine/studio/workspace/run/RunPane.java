@@ -43,6 +43,7 @@ import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.ContextMenus;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.actions.RowMenuPlacement;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -383,13 +384,16 @@ public final class RunPane extends ToolWindow {
     return menuFor(log.selected());
   }
 
-  private void showMenu(int index, int x, int y) {
+  /// Opens the run's menu under the pointer's `x`, below the run's row so its status stays
+  /// readable.
+  private void showMenu(int index, int x) {
     if (index < 0 || index >= runModel.size()) return;
     runList.requestFocusInWindow();
     // The commands act on the selected run, as they do from the palette.
     if (runList.getSelectedIndex() != index) runList.setSelectedIndex(index);
     var menu = menuForSelected();
-    if (menu != null) menu.show(runList, x, y);
+    var row = runList.getCellBounds(index, index);
+    if (menu != null && row != null) RowMenuPlacement.show(menu, runList, row, x);
   }
 
   private void installRowMenu() {
@@ -409,8 +413,7 @@ public final class RunPane extends ToolWindow {
             if (!event.isPopupTrigger()) return;
             int index = runList.locationToIndex(event.getPoint());
             var bounds = index < 0 ? null : runList.getCellBounds(index, index);
-            if (bounds != null && bounds.contains(event.getPoint()))
-              showMenu(index, event.getX(), event.getY());
+            if (bounds != null && bounds.contains(event.getPoint())) showMenu(index, event.getX());
           }
         });
     ContextMenus.installKeys(
@@ -419,7 +422,7 @@ public final class RunPane extends ToolWindow {
           int index = runList.getSelectedIndex();
           return index < 0 ? null : runList.getCellBounds(index, index);
         },
-        (x, y) -> showMenu(runList.getSelectedIndex(), x, y));
+        (x, y) -> showMenu(runList.getSelectedIndex(), x));
   }
 
   /// The window's commands, with Open run result named as the run's own result button is.
