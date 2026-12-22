@@ -23,8 +23,10 @@ import org.assemblyengine.studio.ui.Ui;
 /// A titled section goes in the list below the element's facts, or below the empty state when no
 /// element is shown. A state section shares the state line, and a message section the repair slot.
 /// Each returned [Registration] removes exactly the section it added, and a slot left with no
-/// section hides.
+/// section hides. Sections stand in the order of their modules, whenever each was added.
 final class ExtensionSections {
+  // The client property that keeps a section's module order.
+  private static final String ORDER = "studio.moduleOrder";
   private final MessageSlots slots;
   private final JPanel list = new StudioPanel();
   private final Map<String, JComponent> sections = new LinkedHashMap<>();
@@ -39,11 +41,13 @@ final class ExtensionSections {
 
   /// Adds `section` under `id`, which no other section may have.
   ///
+  /// @param order the module's place among the loaded modules
   /// @param state whether the section belongs on the state line
   /// @param message whether the section is a repair message
   Registration add(
       String id,
       String componentId,
+      int order,
       String title,
       JComponent section,
       boolean state,
@@ -55,7 +59,8 @@ final class ExtensionSections {
     sections.put(id, wrapper);
     // A section loses this ancestor on removal, while moving the host between cards keeps it.
     target.putClientProperty(InspectorSection.class, Boolean.TRUE);
-    target.add(wrapper);
+    wrapper.putClientProperty(ORDER, order);
+    target.add(wrapper, placeFor(target, order));
     target.setVisible(target != slots.repairMessage() || !slots.showsFinding());
     target.revalidate();
     return () -> {
@@ -65,6 +70,16 @@ final class ExtensionSections {
       target.revalidate();
       target.repaint();
     };
+  }
+
+  // After the sections of this module and of every module before it.
+  private static int placeFor(Container target, int order) {
+    int at = target.getComponentCount();
+    while (at > 0
+        && target.getComponent(at - 1) instanceof JComponent section
+        && section.getClientProperty(ORDER) instanceof Integer other
+        && other > order) at--;
+    return at;
   }
 
   /// Says whether the Inspector shows the selected element. A module's section can only read the

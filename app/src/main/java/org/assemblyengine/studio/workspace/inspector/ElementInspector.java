@@ -837,7 +837,19 @@ public final class ElementInspector extends ToolWindow {
       JComponent section,
       boolean state,
       boolean message) {
-    return sections.add(id, componentId, title, section, state, message);
+    return extensionSection(id, componentId, 0, title, section, state, message);
+  }
+
+  /// @param order the module's place among the loaded modules, which decides where its section goes
+  public Registration extensionSection(
+      String id,
+      String componentId,
+      int order,
+      String title,
+      JComponent section,
+      boolean state,
+      boolean message) {
+    return sections.add(id, componentId, order, title, section, state, message);
   }
 
   /// Shows an element's facts, or says why there is nothing to show.
