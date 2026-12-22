@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -39,8 +40,6 @@ final class ExtensionPresentation implements AutoCloseable {
   private final ActionContext commands;
   private final Runnable refreshAvailability;
   private final Map<String, Mount> modules = new LinkedHashMap<>();
-  // Modules mount in their order, so the count of earlier mounts is a module's place in it.
-  private int mounted;
   private final Runnable stopSelection;
   private final Runnable stopLanguage;
   private final Runnable stopToolbarAvailability;
@@ -64,11 +63,12 @@ final class ExtensionPresentation implements AutoCloseable {
     stopToolbarAvailability = commands.onAvailabilityChanged(this::refreshToolbarAvailability);
   }
 
-  void mount(String componentId, ModuleContext context) {
+  /// @param place the module's place among the site's modules, which need not mount in that order
+  void mount(String componentId, int place, ModuleContext context) {
     if (closed) throw new IllegalStateException("The extension presentation is closed");
     if (modules.containsKey(componentId))
       throw new IllegalArgumentException("Duplicate module " + componentId);
-    Mount mount = new Mount(componentId, context);
+    Mount mount = new Mount(componentId, place, context);
     modules.put(componentId, mount);
     try {
       mount.refresh();
@@ -101,7 +101,9 @@ final class ExtensionPresentation implements AutoCloseable {
   private void refreshToolbar() {
     if (closed) return;
     List<WorkspaceToolbar.ExtensionGroup> groups = new ArrayList<>();
-    for (var module : modules.values()) {
+    var placed = new ArrayList<>(modules.values());
+    placed.sort(Comparator.comparingInt(module -> module.order));
+    for (var module : placed) {
       if (module.closed || module.context.isClosed()) continue;
       for (var group : module.context.toolbarGroups()) {
         var commands = new ArrayList<ExtensionCommand>();
@@ -161,7 +163,7 @@ final class ExtensionPresentation implements AutoCloseable {
 
   private final class Mount implements AutoCloseable {
     private final String componentId;
-    private final int order = mounted++;
+    private final int order;
     private final String extensionLabel;
     private final ModuleContext context;
     private final Map<String, Mounted<Contributions.Action>> actions = new LinkedHashMap<>();
@@ -179,8 +181,9 @@ final class ExtensionPresentation implements AutoCloseable {
     private boolean refreshingKit;
     private boolean closed;
 
-    Mount(String componentId, ModuleContext context) {
+    Mount(String componentId, int place, ModuleContext context) {
       this.componentId = componentId;
+      order = place;
       extensionLabel = MemberNames.label(componentId.substring(componentId.lastIndexOf('.') + 1));
       this.context = context;
       changes = context.onContributionsChanged(this::refresh);

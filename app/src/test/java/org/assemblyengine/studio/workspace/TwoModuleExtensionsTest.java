@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 import javax.swing.AbstractButton;
 import javax.swing.JCheckBox;
@@ -31,6 +32,7 @@ import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.extensions.ExtensionSession;
+import org.assemblyengine.studio.extensions.HeldQuestion;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.extensions.StandInComponent;
 import org.assemblyengine.studio.extensions.StandInModule;
@@ -121,7 +123,7 @@ class TwoModuleExtensionsTest {
   }
 
   @Test
-  void theSecondModuleIsAskedAboutAndMountedOnlyAfterTheFirst() throws Exception {
+  void theSecondModuleIsAskedAboutOnlyAfterTheFirstIsAnswered() throws Exception {
     Path site = site(true);
     var open = new int[2];
     standIns.loadModule.set((name, fingerprint) -> {
@@ -143,20 +145,96 @@ class TwoModuleExtensionsTest {
   }
 
   @Test
-  void aSavedAnswerForTheSecondModuleDoesNotMountItAheadOfTheFirst() throws Exception {
+  void aSavedAnswerForTheSecondModuleLoadsWhileTheFirstIsStillAskedAbout() throws Exception {
     Path site = site(true);
     allow(fingerprint(site, SECOND));
+    var question = new HeldQuestion();
     standIns.loadModule.set((name, fingerprint) -> {
       asked.add(name);
-      // Long enough for the saved answer to be read and to arrive, as it would under a dialog.
-      pumpEvents();
-      return true;
+      return question.ask();
     });
-    var view = openAsking(site);
+    var view = ExtensionUiFixture.startSite(site, preferences(), Theme.DARK, standIns).view();
     try {
+      question.awaitOpen();
+      await(() -> loaded(view).equals(List.of(SECOND)));
+      assertEquals(List.of(SECOND), edt(() -> toolbarComponents(view)));
+      question.answer();
+      edt(view::extensionSession).ready().get(10, TimeUnit.SECONDS);
+
+      // The first module loaded last and still stands first.
       assertEquals(List.of(FIRST), asked);
       assertEquals(List.of(FIRST, SECOND), edt(() -> loaded(view)));
       assertEquals(List.of(FIRST, SECOND), edt(() -> toolbarComponents(view)));
+      assertEquals(
+          List.of(section(FIRST, "details"), section(SECOND, "details")),
+          edt(() -> sections(view)));
+      var expected = new ArrayList<>(overlays(FIRST));
+      expected.addAll(overlays(SECOND));
+      assertEquals(expected, List.copyOf(layers(view).keySet()));
+      edt(() -> module(view, FIRST).pictures(pictures(3)));
+      assertEquals(3, edt(() -> pictureWidth(view, "fixture.other")));
+    } finally {
+      question.answer();
+      close(view);
+    }
+  }
+
+  @Test
+  void theFirstModuleDeclinedLeavesTheSecondAskedAboutAndLoaded() throws Exception {
+    standIns.loadModule.set((name, fingerprint) -> {
+      asked.add(name);
+      return !name.equals(FIRST);
+    });
+    var view = openAsking(site(true));
+    try {
+      assertEquals(List.of(FIRST, SECOND), asked);
+      assertEquals(List.of(SECOND), edt(() -> loaded(view)));
+    } finally {
+      close(view);
+    }
+  }
+
+  @Test
+  void aFirstModuleThatFailsToStartLeavesTheOthersAskedAboutAndLoaded() throws Exception {
+    Path site = site(true);
+    StandInComponent.pinBroken(site, "fixture.a", List.of());
+    var view = open(site);
+    try {
+      assertEquals(List.of("fixture.a", FIRST, SECOND), asked);
+      assertEquals(List.of(FIRST, SECOND), edt(() -> loaded(view)));
+    } finally {
+      close(view);
+    }
+  }
+
+  @Test
+  void aFirstModuleWithAnUnreadableSavedAnswerLeavesTheSecondAskedAboutAndLoaded()
+      throws Exception {
+    Path site = site(true);
+    var consent = Files.createDirectories(temporary.resolve("state/extension-consent"));
+    Files.writeString(
+        consent.resolve(fingerprint(site, FIRST).substring(7) + ".decision"), "nonsense\n");
+    var view = open(site);
+    try {
+      assertEquals(List.of(SECOND), asked);
+      assertEquals(List.of(SECOND), edt(() -> loaded(view)));
+    } finally {
+      close(view);
+    }
+  }
+
+  @Test
+  void stateLineAndMessageSectionsFollowTheOrderOfTheModules() throws Exception {
+    var view = open(site(true));
+    try {
+      // The later module adds first, so arrival order is the wrong one.
+      edt(() -> addSlots(module(view, SECOND)));
+      edt(() -> addSlots(module(view, FIRST)));
+      for (var id : List.of("state", "repair"))
+        assertEquals(
+            List.of(section(FIRST, id), section(SECOND, id)),
+            edt(() -> beside(view, section(FIRST, id))),
+            id);
     } finally {
       close(view);
     }
@@ -337,8 +415,19 @@ class TwoModuleExtensionsTest {
   }
 
   private WorkspaceView openAsking(Path site) throws Exception {
-    var preferences = new StudioPreferences(temporary.resolve("state/preferences.properties"));
-    return ExtensionUiFixture.openSite(site, preferences, Theme.DARK, null, standIns).view();
+    return ExtensionUiFixture.openSite(site, preferences(), Theme.DARK, null, standIns).view();
+  }
+
+  private StudioPreferences preferences() throws Exception {
+    return new StudioPreferences(temporary.resolve("state/preferences.properties"));
+  }
+
+  private static void await(Callable<Boolean> condition) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (!edt(condition)) {
+      assertTrue(System.nanoTime() < deadline, "the window never got there");
+      Thread.sleep(10);
+    }
   }
 
   private void allow(String fingerprint) throws Exception {
@@ -386,8 +475,13 @@ class TwoModuleExtensionsTest {
   }
 
   private static List<String> sections(WorkspaceView view) {
-    var list = named(view.elementInspector(), section(FIRST, "details")).getParent();
-    return Arrays.stream(list.getComponents()).map(Component::getName).toList();
+    return beside(view, section(FIRST, "details"));
+  }
+
+  /// The names in the slot that holds the section `name`, from the first.
+  private static List<String> beside(WorkspaceView view, String name) {
+    var slot = named(view.elementInspector(), name).getParent();
+    return Arrays.stream(slot.getComponents()).map(Component::getName).toList();
   }
 
   private static List<String> overlays(String component) {
@@ -408,6 +502,14 @@ class TwoModuleExtensionsTest {
                         new Workspace.Point(9, 6, 4),
                         "cad-snap",
                         "stroke-selection"))));
+    return null;
+  }
+
+  private static Void addSlots(ModuleContext context) {
+    context.inspector(
+        new Contributions.InspectorSection("state", "State", JLabel::new, true, false));
+    context.inspector(
+        new Contributions.InspectorSection("repair", "Repair", JLabel::new, false, true));
     return null;
   }
 

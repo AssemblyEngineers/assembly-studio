@@ -360,6 +360,43 @@ class ExtensionSessionTest {
     assertTrue(edt(notices::isEmpty));
   }
 
+  // Consent is shared by every window of the process, so the second joins the first's question.
+  @Test
+  void anOpenQuestionInOneWindowDoesNotHoldBackASavedExtensionInAnother() throws Exception {
+    Path oneSite = ExtensionFixtures.copy(temporary.resolve("one"));
+    Path bothSite = ExtensionFixtures.copy(temporary.resolve("both"));
+    String saved = StandInComponent.pin(bothSite, "zeta", List.of());
+    Path state = temporary.resolve("state");
+    var decisions = Files.createDirectories(state.resolve("extension-consent"));
+    Files.writeString(decisions.resolve(saved + ".decision"), "allowed\n");
+    var question = new HeldQuestion();
+    var first = session(oneSite, state, (name, fingerprint) -> question.ask(), () -> {});
+    try {
+      question.awaitOpen();
+      var second =
+          session(bothSite, state, (name, fingerprint) -> fail("Already being asked"), () -> {});
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+      while (!edt(() -> names(second)).equals(List.of("zeta"))) {
+        assertTrue(System.nanoTime() < deadline, "the saved extension waited for the question");
+        Thread.sleep(10);
+      }
+      assertFalse(second.ready().isDone(), "the question is still open");
+
+      question.answer();
+      first.ready().get(10, TimeUnit.SECONDS);
+      second.ready().get(10, TimeUnit.SECONDS);
+      assertEquals(List.of("fixture.test"), edt(() -> names(first)));
+      assertEquals(List.of("fixture.test", "zeta"), edt(() -> names(second)));
+      assertTrue(edt(notices::isEmpty));
+    } finally {
+      question.answer();
+    }
+  }
+
+  private static List<String> names(ExtensionSession session) {
+    return session.loadedModules().stream().map(ExtensionSession.LoadedModule::name).toList();
+  }
+
   private static Runnable nextConsentTask(LinkedBlockingQueue<Runnable> tasks) throws Exception {
     Runnable task = tasks.poll(5, TimeUnit.SECONDS);
     assertNotNull(task, "Expected background consent work");

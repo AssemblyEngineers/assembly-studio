@@ -44,7 +44,14 @@ final class ExtensionConsent {
   }
 
   LoadDecision request(String name, String fingerprint, BiPredicate<String, String> prompt) {
-    return permission(fingerprint).request(new Question(name, fingerprint, prompt), io);
+    return request(name, fingerprint, prompt, SwingUtilities::invokeLater);
+  }
+
+  /// `asker` runs a question this request raises, on the EDT. A request that joins one already
+  /// pending raises none.
+  LoadDecision request(
+      String name, String fingerprint, BiPredicate<String, String> prompt, Executor asker) {
+    return permission(fingerprint).request(new Question(name, fingerprint, prompt, asker), io);
   }
 
   CompletableFuture<Void> disable(String fingerprint) {
@@ -74,7 +81,8 @@ final class ExtensionConsent {
 
   private record Saved(String name, boolean allowed) {}
 
-  private record Question(String name, String fingerprint, BiPredicate<String, String> prompt) {
+  private record Question(
+      String name, String fingerprint, BiPredicate<String, String> prompt, Executor asker) {
     boolean ask() {
       return prompt.test(name, fingerprint);
     }
@@ -102,10 +110,18 @@ final class ExtensionConsent {
     private final Permission permission;
     private final long revision;
     private final CompletableFuture<Boolean> answer = new CompletableFuture<>();
+    private final CompletableFuture<Void> lookedUp = new CompletableFuture<>();
 
     private LoadDecision(Permission permission, long revision) {
       this.permission = permission;
       this.revision = revision;
+      answer.whenComplete((allowed, failure) -> lookedUp.complete(null));
+    }
+
+    /// Completes once the saved answer has been looked up and any question it leaves open is with
+    /// its asker, without waiting for the reply.
+    CompletableFuture<Void> lookedUp() {
+      return lookedUp.copy();
     }
 
     CompletableFuture<Boolean> answer() {
@@ -164,9 +180,11 @@ final class ExtensionConsent {
         LoadDecision decision, Question question, Optional<Saved> saved, Executor io) {
       if (!decision.current()) return CompletableFuture.completedFuture(false);
       if (saved.isPresent()) return CompletableFuture.completedFuture(saved.get().allowed());
-      return CompletableFuture.supplyAsync(
-              () -> decision.current() && question.ask(), SwingUtilities::invokeLater)
-          .thenApplyAsync(allowed -> saveReply(decision, question.name(), allowed), io);
+      var reply =
+          CompletableFuture.supplyAsync(
+              () -> decision.current() && question.ask(), question.asker());
+      decision.lookedUp.complete(null);
+      return reply.thenApplyAsync(allowed -> saveReply(decision, question.name(), allowed), io);
     }
 
     private void finish(LoadDecision decision, Boolean allowed, Throwable failure) {
