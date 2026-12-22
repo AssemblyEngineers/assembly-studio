@@ -3,14 +3,22 @@ package org.assemblyengine.studio.workspace;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Point;
+import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
 import java.nio.file.Path;
 import java.util.List;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.ProfileSource;
@@ -99,6 +107,81 @@ class ProfilePaneTest {
         return null;
       });
     }
+  }
+
+  @Test
+  void theTestExtensionsPanelShowsItsBridgeAndAPickedSupportIsFramed() throws Exception {
+    var view = ExtensionUiFixture.open(temporary, Theme.DARK).view();
+    try {
+      edt(() -> {
+        view.setSize(1440, 900);
+        layout(view);
+        view.run(ACTION);
+        layout(view);
+        var panel = view.view3dPane().profilePanel();
+        assertEquals(
+            "Deck, Ground, 4 markers", panel.getAccessibleContext().getAccessibleDescription());
+
+        var chart = chartIn(panel);
+        var shot =
+            new BufferedImage(chart.getWidth(), chart.getHeight(), BufferedImage.TYPE_INT_RGB);
+        var graphics = shot.createGraphics();
+        chart.paint(graphics);
+        graphics.dispose();
+        // Only the support with a warning is drawn in this color.
+        var support = pixel(shot, StudioTheme.color("warning-text").getRGB());
+        var before = view.view3dPane().camera();
+        for (int id : List.of(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED))
+          chart.dispatchEvent(
+              new MouseEvent(
+                  chart,
+                  id,
+                  0,
+                  InputEvent.BUTTON1_DOWN_MASK,
+                  support.x,
+                  support.y,
+                  1,
+                  false,
+                  MouseEvent.BUTTON1));
+        assertNotEquals(before, view.view3dPane().camera(), "its cells are framed");
+        assertEquals(ViewMode.SCENE, view.view3dPane().mode());
+        var status =
+            (JLabel)
+                ExtensionUiFixture.named(
+                    view.extensionPanes().find("extension.fixture.test.status").component(),
+                    "fixture.test.status");
+        assertEquals("Picked P4", status.getText(), "and the extension hears of it");
+        return null;
+      });
+    } finally {
+      edt(() -> {
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  private static void layout(Component component) {
+    component.doLayout();
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) layout(child);
+  }
+
+  private static JComponent chartIn(Component component) {
+    if (component.getClass().getSimpleName().equals("ProfileChart")) return (JComponent) component;
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = chartIn(child);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  private static Point pixel(BufferedImage image, int color) {
+    for (int y = 0; y < image.getHeight(); y++)
+      for (int x = 0; x < image.getWidth(); x++)
+        if (image.getRGB(x, y) == color) return new Point(x, y);
+    throw new AssertionError("No pixel of the color was drawn");
   }
 
   @Test
