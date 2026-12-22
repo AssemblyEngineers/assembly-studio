@@ -148,22 +148,27 @@ Everything that floats over the canvas is one family: `surface-raised` with a `b
 
 What an extension draws over the view is painted over the blocks in 3D, and in Top and Side where
 it crosses the layer or section shown. A slice covers one block, from its number up to the next,
-and shows the part of a line, shape or box outline inside it, seen along the slice's axis. A shape
-seen edge on is a line, and a line seen end on is a dot. Shaded columns keep the rule the cells
-have and show when they cover the middle of the block.
+and shows the part of a line, shape or box outline inside it, seen along the slice's axis. What has
+some thickness along the axis includes its lower bound and not its upper one, so a box from Y 5 to
+6 shows and can be picked on layer 5 only. A flat box, shape or line, and a label, at exactly 6
+belong to layer 6. A shape seen edge on is a line, and a line seen end on is a dot. Shaded columns
+keep the rule the cells have and show when they cover the middle of the block. A solve preview
+counts a layer as changed when what it shows there differs, labels and tints aside.
 
 - A dashed line has dashes of `space-6` and gaps of `space-4` at every zoom, in the line's own color
   and width. Dashes set a measure apart from a solid edge in every theme, including high contrast,
   where two neutral tokens can look alike.
 - A label is a pill like the size label, centred on its point: its text in `text-primary` on
   `surface-raised` with a `border-subtle` edge, led by a dot in the label's color. The text is one
-  line in the type size the extension names. Labels go over every overlay's lines.
+  line in the type size the extension names. Labels go over every overlay's lines and over the
+  design's outlines, and under its grips.
 - Over an item that can be picked the pointer is a hand and the tooltip is the item's description.
   A click calls the extension and selects nothing behind it. A right click still selects and opens
   the menu. `view.pick-overlay-item` lists the items the view draws, for the keyboard.
 - Each overlay is a layer with a check box on its row in the legend, named from the overlay's id.
   `view.overlay-layers` opens the same switches as a menu. A layer switched off draws nothing,
-  keeps its row and stays off for the site, in Studio's own state and never in the site folder.
+  keeps its row and stays off for the site, in Studio's own state and never in the site folder. A
+  layer's caption is in `text-secondary`, so it reads as a note under the name.
 
 A recorded sample has no outlines to fit, so its home is the recorded camera. When the palette
 covers that framing, or the pane is too narrow to hold the recorded subject,

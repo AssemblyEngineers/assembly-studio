@@ -10,6 +10,7 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import javax.swing.JCheckBox;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
@@ -18,6 +19,7 @@ import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.Camera;
@@ -104,6 +106,9 @@ class OverlayLayersWorkspaceTest {
     try {
       var pane = edt(first::view3dPane);
       edt(() -> look(pane));
+      // What moving the camera saves is written first, so the save waited for below is the
+      // switch's own. A window saves 800 ms after its last change.
+      Thread.sleep(2000);
       // The check box is placed over the key after the pass that painted it.
       edt(() -> {
         var box = (JCheckBox) ExtensionUiFixture.named(pane, "overlayLayer " + GUIDE);
@@ -112,6 +117,16 @@ class OverlayLayersWorkspaceTest {
         assertEquals(Set.of(GUIDE), pane.hiddenOverlays());
         return null;
       });
+      var store =
+          SiteStateStore.open(
+              new StudioPreferences(temporary.resolve("state/preferences.properties"))
+                  .siteStatesDirectory(),
+              open.site().root());
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+      while (!store.remembered().hiddenOverlays().contains(GUIDE)) {
+        assertTrue(System.nanoTime() < deadline, "the switch is saved with the window open");
+        Thread.sleep(50);
+      }
     } finally {
       close(first);
     }

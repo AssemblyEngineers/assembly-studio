@@ -568,6 +568,55 @@ class JobResultWorkspaceTest {
     proposals.offerJob(JobSite.DONE);
   }
 
+  // Plant: a preview's pick run outside the boundary for calls into the module that made it.
+  @Test
+  void aPickInASolvePreviewThatThrowsIsReportedAsTheExtensions() throws Exception {
+    channel.enableStore(site);
+    var result = new JobClient(channel).result(JobSite.DONE).get(5, TimeUnit.SECONDS);
+    var item =
+        new Viewport.Pickable(
+            List.of(
+                new Viewport.Line(
+                    new Point(400, 42, 5), new Point(404, 42, 5), "cad-snap", "stroke-selection")),
+            "Fail",
+            () -> {
+              throw new IllegalStateException("The module refused");
+            });
+    var preview = new Viewport.Overlay(List.of(item));
+    var reported = new ArrayList<String>();
+    var listening =
+        ExtensionCalls.listen("org.example.solver", notice -> reported.add(notice.message()));
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var pane = view.view3dPane();
+        pane.setMode(ViewMode.PLAN);
+        pane.restoreSlices(new SiteState.Slice(42, null), new SiteState.Slice(5, null));
+        prepareComparison(
+            result,
+            new Jobs.Preview(preview, preview, "One item", "One item", side -> {}),
+            new ArrayList<>());
+      });
+      awaitSolveReview();
+      SwingUtilities.invokeAndWait(() -> {
+        var slice = view.view3dPane().sliceView();
+        slice.setSize(600, 400);
+        var image = new BufferedImage(600, 400, BufferedImage.TYPE_INT_RGB);
+        var graphics = image.createGraphics();
+        slice.paint(graphics);
+        graphics.dispose();
+        var on = slice.shapePixel(402, 42, 5.0);
+        int x = (int) Math.round(on[0]);
+        int y = (int) Math.round(on[1]);
+        for (int id : List.of(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED))
+          slice.dispatchEvent(new MouseEvent(slice, id, 1, 0, x, y, 1, false, MouseEvent.BUTTON1));
+        assertEquals(
+            List.of("org.example.solver couldn’t finish the action."), reported, "picked once");
+      });
+    } finally {
+      listening.close();
+    }
+  }
+
   private static Viewport.Overlay overlay(String caption, String token, int x) {
     var column = new Viewport.ShadedColumn(new Point(x, 42, 5), new Point(x + 1, 43, 6), token);
     return new Viewport.Overlay(
