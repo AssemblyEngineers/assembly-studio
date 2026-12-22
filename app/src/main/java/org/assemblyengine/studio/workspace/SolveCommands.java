@@ -11,6 +11,7 @@ import org.assemblyengine.studio.cli.StaleSolve;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.extension.ElementSolveWorkflow;
+import org.assemblyengine.studio.workspace.extension.ExtensionJobs;
 import org.assemblyengine.studio.workspace.review.StaleSolves;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
@@ -23,7 +24,7 @@ import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 /// module has read the selection, or drops the request if anything changes first.
 final class SolveCommands {
   /// Why another solve can't be asked for while one waits in the preview.
-  static final String WAITING = "Start or cancel the solve that is waiting for you first.";
+  static final String WAITING = ExtensionJobs.SOLVE_WAITING;
 
   /// What the window updates as a solve's target is chosen, in this order.
   interface Updates {

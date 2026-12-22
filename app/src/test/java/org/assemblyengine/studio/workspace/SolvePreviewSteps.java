@@ -50,7 +50,7 @@ public final class SolvePreviewSteps {
   }
 
   /// Waits for the preview and presses Esc on it.
-  static void close(Component view) throws Exception {
+  public static void close(Component view) throws Exception {
     answer(view, KeyEvent.VK_ESCAPE);
   }
 
@@ -69,7 +69,8 @@ public final class SolvePreviewSteps {
     }
   }
 
-  /// The texts of the labels named `name` under `root`, in order. Call on the event thread.
+  /// The texts of the labels named `name` under `root`, or of every label when `name` is null, in
+  /// order. Call on the event thread.
   static List<String> labels(Component root, String name) {
     var found = new ArrayList<String>();
     collect(root, name, found);
@@ -93,7 +94,8 @@ public final class SolvePreviewSteps {
   }
 
   private static void collect(Component root, String name, List<String> found) {
-    if (name.equals(root.getName()) && root instanceof JLabel label) found.add(label.getText());
+    if ((name == null || name.equals(root.getName())) && root instanceof JLabel label)
+      found.add(label.getText());
     if (root instanceof Container container)
       for (var child : container.getComponents()) collect(child, name, found);
   }

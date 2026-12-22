@@ -21,4 +21,7 @@ interface ExtensionJobsStatus {
 
   /// The newest stop of any element's solve, for the design as a whole.
   Optional<Jobs.StopAge> anyStop();
+
+  /// Takes down what modules were told about a solve waiting to be started, once none waits.
+  void solveAnswered();
 }

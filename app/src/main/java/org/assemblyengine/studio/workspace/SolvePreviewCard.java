@@ -50,7 +50,7 @@ final class SolvePreviewCard extends StudioPanel {
     rows.setName("solvePreviewElements");
     rows.setOpaque(false);
     rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS));
-    command.open();
+    command.foldToggle().addActionListener(event -> relayout());
     command.area().getAccessibleContext().setAccessibleName("Exact command");
     cancel.setName("solvePreviewCancel");
     solve.setName("solvePreviewStart");
@@ -111,6 +111,21 @@ final class SolvePreviewCard extends StudioPanel {
         run.run();
       }
     };
+  }
+
+  /// The surface is as tall as what it holds, so folding the command moves its edge.
+  private void relayout() {
+    var parent = getParent();
+    if (parent == null) return;
+    parent.revalidate();
+    parent.repaint();
+  }
+
+  /// Shows a solve the builder has just asked for, with its command unfolded whatever was folded on
+  /// the card before.
+  void ask(SolveContent first) {
+    command.open();
+    show(first);
   }
 
   /// What the card shows now.

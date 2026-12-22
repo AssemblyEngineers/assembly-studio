@@ -59,11 +59,12 @@ public final class WorkspaceParts {
             Proxy.newProxyInstance(
                 LanguageServer.class.getClassLoader(),
                 new Class<?>[] {LanguageServer.class},
-                (proxy, method, args) -> findings);
+                (proxy, method, args) ->
+                    method.getName().equals("state") ? LanguageServer.State.READY : findings);
     var content =
         element == null
             ? SolveContent.outOfDate(engine, command, null)
-            : SolveContent.element(engine, element, command);
+            : SolveContent.element(engine, element, command, null);
     for (var child : view.getComponents())
       if (child instanceof SolvePreview preview) preview.ask(() -> content, () -> {}, () -> {});
   }

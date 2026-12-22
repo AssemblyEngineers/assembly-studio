@@ -53,6 +53,7 @@ class SolveSetWorkspaceTest {
   private Path site;
   private StaleSetSite set;
   private WorkspaceView view;
+  private DemoSite model;
   private StudioPreferences preferences;
   private SessionOperations operations;
   // What each run of the command answers, in turn.
@@ -69,8 +70,9 @@ class SolveSetWorkspaceTest {
       StudioTheme.install(Theme.DARK);
       var runs = new MutationRuns();
       operations = new SessionOperations();
+      model = DemoSite.openLocal(site);
       view =
-          WorkspaceView.of(DemoSite.openLocal(site))
+          WorkspaceView.of(model)
               .changeTheme(nextTheme -> {})
               .preferences(preferences)
               .mutationRuns(runs)
@@ -85,6 +87,7 @@ class SolveSetWorkspaceTest {
               element -> new JobClient.Binding("design.ae", element, Set.of("solved")));
     });
     WorkspaceTestSupport.awaitLoaded(view);
+    ScriptedSolveEngine.connect(model.lsp(), site, temp);
     until("load the proposal", () -> ui(() -> proposals(view.proposals()).proposal() != null));
   }
 

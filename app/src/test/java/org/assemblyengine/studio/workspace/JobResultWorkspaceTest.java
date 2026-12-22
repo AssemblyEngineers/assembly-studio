@@ -1468,43 +1468,66 @@ class JobResultWorkspaceTest {
         () -> ui(this::solveConfirmation) == null);
   }
 
+  // Plant: the confirmation and its Undo link thrown away when a solve is asked for, although the
+  // builder may still cancel it.
   @Test
   void anExtensionSolveOfAnotherElementClearsTheAcceptedOutcomeAtStart() throws Exception {
     preview(JobSite.DONE);
     acceptSolve();
     assertNotNull(ui(this::solveConfirmation));
+    askAndCancelAnExtensionSolve();
+    assertNotNull(ui(this::solveConfirmation), "a cancelled solve leaves the accepted one");
     stoppedExtensionSolve();
     assertNull(ui(this::solveConfirmation));
     assertTrue(statusText().contains("Solve stopped for overlap."), statusText());
   }
 
+  private void askAndCancelAnExtensionSolve() throws Exception {
+    var jobs = ui(() -> extensionSolve(new StoppedSolveEngine(channel)));
+    try {
+      var request = Jobs.Request.forElement(StoppedSolveEngine.SOLVER, StoppedSolveEngine.ELEMENT);
+      ui(() -> view.extensionHost().startJob(jobs, request));
+      until("ask before the solve", () -> ui(() -> SolvePreviewSteps.showing(view).isPresent()));
+      assertNotNull(ui(this::solveConfirmation), "a solve that waits has not started");
+      SolvePreviewSteps.close(view);
+      assertFalse(ui(jobs::busy));
+    } finally {
+      SwingUtilities.invokeAndWait(jobs::close);
+    }
+  }
+
+  private ExtensionJobs extensionSolve(StoppedSolveEngine engine) {
+    var jobs =
+        new ExtensionJobs(
+            StoppedSolveEngine.COMPONENT,
+            engine.language(),
+            view.editorPanel(),
+            view.runLog(),
+            view.proposals().previews(),
+            view::status,
+            problem -> {},
+            id -> {},
+            () -> {});
+    jobs.window(view.extensionHost().solveWindow());
+    return jobs;
+  }
+
   private void stoppedExtensionSolve() throws Exception {
     var stopped = new CompletableFuture<Void>();
     var engine = new StoppedSolveEngine(channel);
-    var jobs =
-        ui(() ->
-            new ExtensionJobs(
-                StoppedSolveEngine.COMPONENT,
-                engine.language(),
-                view.editorPanel(),
-                view.runLog(),
-                view.proposals().previews(),
-                view::status,
-                problem -> {},
-                id -> {},
-                () -> {}));
+    var jobs = ui(() -> extensionSolve(engine));
     try {
       SwingUtilities.invokeAndWait(() -> {
         var request =
             Jobs.Request.forElement(StoppedSolveEngine.SOLVER, StoppedSolveEngine.ELEMENT);
         var job = view.extensionHost().startJob(jobs, request);
-        assertNull(solveConfirmation());
         job.follow(update -> {
           if (update.state().equals("stopped")) stopped.complete(null);
           else if (update.state().equals("failed"))
             stopped.completeExceptionally(new AssertionError(update.message()));
         });
       });
+      SolvePreviewSteps.start(view);
       stopped.get(10, TimeUnit.SECONDS);
       assertFalse(ui(jobs::busy), "A stopped solve must release the site's worker");
       assertFalse(engine.progressSubscribed.get(), "A terminal solve must stop observing progress");

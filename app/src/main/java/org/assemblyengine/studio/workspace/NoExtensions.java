@@ -60,6 +60,9 @@ final class NoExtensions implements WorkspaceExtensions {
   }
 
   @Override
+  public void solveAnswered() {}
+
+  @Override
   public void trustGranted() {}
 
   @Override
