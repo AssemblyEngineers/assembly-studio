@@ -9,25 +9,25 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.Registration;
 
-/// The sources of the section lines the profile mode draws: the demo's, then each extension's in
-/// the order it registered.
+/// The sources of the sections the profile chart draws: the demo's, then each extension's in the
+/// order it registered.
 ///
 /// A feed reads its source when it starts and again, on the event thread, each time the source says
 /// it changed; many changes before that read make one. A change that arrives after its feed or the
-/// whole set closed is dropped, and a closed feed takes its lines with it. Registering, closing and
-/// reading happen on the event thread; a source may say it changed from any thread.
+/// whole set closed is dropped, and a closed feed takes its drawing with it. Registering, closing
+/// and reading happen on the event thread; a source may say it changed from any thread.
 final class ProfileFeeds {
   private final Runnable linesChanged;
   private final LinkedHashMap<String, Feed> extensions = new LinkedHashMap<>();
   private Feed demo;
   private volatile boolean closed;
 
-  /// @param linesChanged runs on the event thread after any feed's lines change, until [#close]
+  /// @param linesChanged runs on the event thread after any feed is read or closed, until [#close]
   ProfileFeeds(Runnable linesChanged) {
     this.linesChanged = linesChanged;
   }
 
-  /// Replaces the demo's source, or removes only the demo's lines for null.
+  /// Replaces the demo's source, or removes only what the demo drew for null.
   void useDemo(ProfileSource source) {
     requireOpenOnEdt();
     if (demo != null) demo.close();
@@ -38,7 +38,7 @@ final class ProfileFeeds {
   }
 
   /// Adds an extension's source after the demo and earlier ones. Closing the registration on the
-  /// event thread removes its lines and listener.
+  /// event thread removes its drawing and listener.
   Registration add(String id, ProfileSource source) {
     requireOpenOnEdt();
     Objects.requireNonNull(id, "id");
@@ -58,23 +58,22 @@ final class ProfileFeeds {
     return !extensions.isEmpty();
   }
 
-  /// Whether an extension's source has changed since it started and now has lines to draw. A
+  /// Whether an extension's source has changed since it started and now has something to draw. A
   /// snapshot an extension had at registration does not count, so startup adds no profile tab.
-  boolean hasPublishedExtensionLines() {
-    for (var feed : extensions.values()) if (feed.published && !feed.series.isEmpty()) return true;
+  boolean hasPublishedExtensionContent() {
+    for (var feed : extensions.values()) if (feed.published && feed.data.draws()) return true;
     return false;
   }
 
-  /// Every feed's lines, the demo's first.
-  List<ProfileView.Series> series() {
-    var lines = demo == null ? List.<ProfileView.Series>of() : demo.series;
-    if (extensions.isEmpty()) return lines;
-    var all = new ArrayList<>(lines);
-    for (var feed : extensions.values()) all.addAll(feed.series);
+  /// What every feed last read, the demo's first.
+  List<ProfileData> data() {
+    var all = new ArrayList<ProfileData>();
+    if (demo != null) all.add(demo.data);
+    for (var feed : extensions.values()) all.add(feed.data);
     return List.copyOf(all);
   }
 
-  /// Closes every feed without announcing the lines they take away.
+  /// Closes every feed without announcing what they take away.
   void close() {
     closed = true;
     if (demo != null) demo.close();
@@ -110,7 +109,7 @@ final class ProfileFeeds {
     private final String id;
     private final ProfileSource source;
     private final AtomicBoolean pending = new AtomicBoolean();
-    private List<ProfileView.Series> series = List.of();
+    private ProfileData data = ProfileData.NONE;
     private boolean published;
     private Registration listener;
     private volatile boolean active = true;
@@ -142,10 +141,24 @@ final class ProfileFeeds {
     }
 
     private void read() {
-      var snapshot = List.copyOf(source.lines());
+      var sideOn = source.sideOn();
+      var next =
+          new ProfileData(
+              ProfileView.Series.group(List.copyOf(source.lines()), sideOn),
+              List.copyOf(source.bands()),
+              List.copyOf(source.markers()),
+              sideOn,
+              source.element(),
+              source.selectedAt(),
+              this::picked);
       if (!active) return;
-      series = ProfileView.Series.group(snapshot, source.sideOn());
+      data = next;
       linesChanged.run();
+    }
+
+    /// A pick can arrive after the source went, from a list opened while it was there.
+    private void picked(ProfileSource.Pick pick) {
+      if (active && !closed) source.picked(pick);
     }
 
     @Override
@@ -155,7 +168,7 @@ final class ProfileFeeds {
       active = false;
       if (id == null) demo = null;
       else extensions.remove(id);
-      series = List.of();
+      data = ProfileData.NONE;
       try {
         if (listener != null) listener.close();
       } finally {
