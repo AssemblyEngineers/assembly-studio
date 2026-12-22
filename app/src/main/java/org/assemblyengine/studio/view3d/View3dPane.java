@@ -65,6 +65,7 @@ import org.assemblyengine.studio.actions.ContextMenus;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.ViewControls;
+import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.Viewport;
@@ -1270,6 +1271,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     center.add(renders, RENDER_CARD);
     installPreviewMenu(renders.cameraKeyTarget(), "Render actions", RENDER_MENU);
     installPreviewMenu(profile, "Profile actions", PROFILE_MENU);
+    profile.onFrame(this::frameProfileCells);
     canvas.add(center, JLayeredPane.DEFAULT_LAYER);
     hints.mountOn(canvas);
     legendShelf.mountTooltipOn(canvas);
@@ -3049,6 +3051,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     selection.select(element, file, bounds);
     slices.select(element);
     outlines.select(element, file);
+    profileFeeds.select(element);
     refreshSelectionBounds();
     // The review's two views stand in for the scene while they show, and they are there to look
     // at what changed, so a selection there is brought into view in both.
@@ -3239,8 +3242,28 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return profileFeeds.hasExtensions();
   }
 
+  /// Frames in 3D the cells that a marker picked on the profile stands for.
+  private void frameProfileCells(Jobs.Box cells) {
+    boolean focused = profile.isFocusOwner();
+    setMode(ViewMode.SCENE);
+    frameFinding(
+        new SliceSource.Extent(
+            cell(cells.min().x()),
+            cell(cells.min().y()),
+            cell(cells.min().z()),
+            cell(cells.max().x()),
+            cell(cells.max().y()),
+            cell(cells.max().z())));
+    // The chart just gave up its place to the view, so the keyboard goes there with it.
+    if (focused) requestFocusInWindow();
+  }
+
+  private static int cell(long coordinate) {
+    return Math.clamp(coordinate, Integer.MIN_VALUE, Integer.MAX_VALUE);
+  }
+
   private void refreshProfile() {
-    profile.show(profileFeeds.data());
+    profile.show(profileFeeds.data(), profileFeeds.awaitsSelection());
     syncProfileTab();
     header.revalidate();
     header.repaint();

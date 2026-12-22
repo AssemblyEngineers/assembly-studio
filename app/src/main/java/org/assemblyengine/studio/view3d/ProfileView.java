@@ -15,6 +15,7 @@ import java.util.StringJoiner;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import javax.swing.BoxLayout;
+import javax.swing.JLabel;
 import javax.swing.JPanel;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.ProfileSource;
@@ -34,6 +35,9 @@ final class ProfileView extends StudioPanel {
   private final JPanel cards = new StudioPanel(new CardLayout());
   private List<ProfileData> shown = List.of();
   private Consumer<Jobs.Box> frame = cells -> {};
+  private final JLabel emptyTitle = Ui.title("");
+  private final JLabel emptyText = Ui.small("", "text-secondary");
+  private boolean awaitsSelection;
   private final javax.swing.JButton emptyAction = Buttons.secondary("Show 3D view");
   private Runnable fix;
 
@@ -45,13 +49,11 @@ final class ProfileView extends StudioPanel {
     var stack = new StudioPanel();
     stack.setLayout(new BoxLayout(stack, BoxLayout.Y_AXIS));
     stack.setOpaque(false);
-    var title = Ui.title("No profile lines");
-    var text = Ui.small("This design has no profile lines to show.", "text-secondary");
-    title.setAlignmentX(CENTER_ALIGNMENT);
-    text.setAlignmentX(CENTER_ALIGNMENT);
-    stack.add(title);
+    emptyTitle.setAlignmentX(CENTER_ALIGNMENT);
+    emptyText.setAlignmentX(CENTER_ALIGNMENT);
+    stack.add(emptyTitle);
     stack.add(javax.swing.Box.createVerticalStrut(StudioTheme.px("space-4")));
-    stack.add(text);
+    stack.add(emptyText);
     emptyAction.setAlignmentX(CENTER_ALIGNMENT);
     emptyAction.putClientProperty("studio.actionId", "scene.mode-3d");
     emptyAction.setVisible(false);
@@ -132,6 +134,18 @@ final class ProfileView extends StudioPanel {
   /// Draws what these sources supplied, without merging series from separate sources. Sources with
   /// nothing to draw are dropped, so that a chart of none shows the empty state.
   void show(List<ProfileData> next) {
+    show(next, false);
+  }
+
+  /// @param waiting whether there is something to draw once an element is selected, which the empty
+  ///   state then asks for
+  void show(List<ProfileData> next, boolean waiting) {
+    awaitsSelection = waiting;
+    emptyTitle.setText(waiting ? "No profile shown" : "No profile lines");
+    emptyText.setText(
+        waiting
+            ? "Select an element that has a profile."
+            : "This design has no profile lines to show.");
     shown = next.stream().filter(ProfileData::draws).toList();
     getAccessibleContext().setAccessibleDescription(description());
     ((CardLayout) cards.getLayout()).show(cards, shown.isEmpty() ? EMPTY : CHART);
@@ -150,7 +164,8 @@ final class ProfileView extends StudioPanel {
 
   /// What the chart holds, in a sentence for the readout.
   String summary() {
-    if (shown.isEmpty()) return "No profile lines.";
+    if (shown.isEmpty())
+      return awaitsSelection ? "Select an element that has a profile." : "No profile lines.";
     var parts = new StringJoiner(", ", "", ".");
     int lines = series().size();
     if (lines > 0) parts.add(lines == 1 ? "1 profile line" : lines + " profile lines");
