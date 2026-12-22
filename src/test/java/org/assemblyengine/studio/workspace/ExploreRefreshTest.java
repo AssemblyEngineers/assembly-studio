@@ -87,6 +87,7 @@ class ExploreRefreshTest {
           });
       SwingUtilities.invokeAndWait(() -> {
         var explore = explore(view);
+        ExploreGuidanceTest.showUnavailable(explore);
         assertSame(result, find(explore, JButton.class, EXTENSION_ACTION));
         assertEquals("Inspect layers", result.getAccessibleContext().getAccessibleName());
         assertFalse(Buttons.acts(result));

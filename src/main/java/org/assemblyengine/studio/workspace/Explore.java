@@ -27,6 +27,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
+import javax.swing.JToggleButton;
 import javax.swing.JViewport;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
@@ -191,6 +192,7 @@ final class Explore extends StudioPanel {
   private final StudioKit.Command manage;
   private final StudioKit.Command findAction;
   private final JPanel guidance = Ui.stack(px("space-2"));
+  private final JToggleButton fold = Buttons.quietToggle("", Buttons.Height.COMPACT);
   private final JPanel column = Ui.stack(px("space-2"));
   private final JPanel results =
       new StudioPanel(new BorderLayout()) {
@@ -214,9 +216,10 @@ final class Explore extends StudioPanel {
 
   private Map<String, Result> visibleResults = Map.of();
   private List<Entry> catalog = List.of();
-  private Set<String> shownUsable = Set.of();
+  private Map<String, Boolean> shownReadiness = Map.of();
   private ExtensionSession session;
   private int extensionRows;
+  private int availableRows;
   private final JScrollPane scroll =
       new JScrollPane(
           results,
@@ -284,6 +287,7 @@ final class Explore extends StudioPanel {
     extensionStatus.setBorder(Ui.pad(px("space-8"), inset, 0, inset));
     extensionHelp.setName("exploreExtensionHelp");
     extensionHelp.setBorder(Ui.pad(0, inset, 0, inset));
+    mountFold();
     for (var item : List.of(noMatches, extensionStatus, extensionHelp, trust, manage, findAction)) {
       item.setVisible(false);
       guidance.add(item);
@@ -294,17 +298,29 @@ final class Explore extends StudioPanel {
     results.add(column, BorderLayout.NORTH);
   }
 
+  /// The fold starts closed each time the pane is built, so a builder first sees what runs now.
+  private void mountFold() {
+    fold.setName("exploreUnavailable");
+    fold.setFont(StudioTheme.font("ui-title"));
+    StudioTheme.fg(fold, "text-secondary");
+    fold.setIcon(Icons.get("chevron-right", px("icon-sm"), "text-secondary"));
+    fold.setSelectedIcon(Icons.get("chevron-down", px("icon-sm"), "text-secondary"));
+    fold.setIconTextGap(px("space-4"));
+    fold.setHorizontalAlignment(SwingConstants.LEADING);
+    fold.addActionListener(event -> reconcileResults());
+  }
+
   void refresh() {
     observeSession();
     var entries = collectEntries();
-    var usable = usable(entries);
-    if (!catalog.equals(entries) || !usable.equals(shownUsable)) {
-      shownUsable = usable;
+    var readiness = readiness(entries);
+    if (!catalog.equals(entries) || !readiness.equals(shownReadiness)) {
+      shownReadiness = readiness;
       catalog = entries;
       reconcileResults();
     } else {
       visibleResults.values().forEach(Result::refresh);
-      int position = updateGuidance(column.getComponentCount() - 1);
+      int position = updateGuidance(availableRows);
       if (column.getComponentZOrder(guidance) != position) {
         column.setComponentZOrder(guidance, position);
         column.revalidate();
@@ -314,12 +330,17 @@ final class Explore extends StudioPanel {
     }
   }
 
-  /// The tools this site has a use for, which changes when a site is trusted or its engine starts.
-  private Set<String> usable(List<Entry> entries) {
-    var ids = new HashSet<String>();
-    for (var entry : entries)
-      if (!(Availability.of(owner, entry.id()) instanceof Availability.Hidden)) ids.add(entry.id());
-    return ids;
+  /// The tools this site has a use for, which changes when a site is trusted or its engine starts,
+  /// and whether each can run now. A tool that becomes ready leaves the fold, so either change
+  /// rebuilds the rows.
+  private Map<String, Boolean> readiness(List<Entry> entries) {
+    var shown = new LinkedHashMap<String, Boolean>();
+    for (var entry : entries) {
+      var availability = Availability.of(owner, entry.id());
+      if (!(availability instanceof Availability.Hidden))
+        shown.put(entry.id(), availability.equals(Availability.READY));
+    }
+    return shown;
   }
 
   private void observeSession() {
@@ -447,14 +468,16 @@ final class Explore extends StudioPanel {
 
   private void reconcileResults() {
     var query = search.getText().strip().toLowerCase(Locale.ROOT);
+    boolean browsing = query.isEmpty();
     var next = new LinkedHashMap<String, Result>();
     var rows = new ArrayList<Component>();
+    var folded = new ArrayList<Result>();
     extensionRows = 0;
     String group = null;
     for (var entry : catalog) {
       if (!entry.matches(query)) continue;
       // Browsing gives permissions a contextual action. Searching by name still finds the command.
-      if (query.isEmpty() && entry == MANAGE) continue;
+      if (browsing && entry == MANAGE) continue;
       // A command with no use in this site hides itself. Its description would stay behind alone.
       if (Availability.of(owner, entry.id()) instanceof Availability.Hidden) continue;
       var result = visibleResults.get(entry.id());
@@ -462,14 +485,34 @@ final class Explore extends StudioPanel {
       else result.present(entry);
       result.refresh();
       next.put(entry.id(), result);
+      // Browsing leads with what runs now. A search shows each match in its own section.
+      if (browsing && result.blocked()) {
+        folded.add(result);
+        continue;
+      }
       result.appendRows(rows, !entry.section().equals(group));
       group = entry.section();
       if (ModuleContext.contributed(entry.id())) extensionRows = rows.size();
     }
     visibleResults = next;
-    rows.add(updateGuidance(rows.size()), guidance);
+    availableRows = rows.size();
+    rows.add(updateGuidance(availableRows), guidance);
+    appendFold(rows, folded);
     mountRows(rows);
     updateDrawing();
+  }
+
+  /// The blocked tools go last, behind one toggle named for what they wait for. Opened, each keeps
+  /// its own reason, since the shared label can only summarize.
+  private void appendFold(List<Component> rows, List<Result> folded) {
+    if (folded.isEmpty()) return;
+    String label = ExploreFold.label(folded.stream().map(Result::reason).toList());
+    if (!label.equals(fold.getText())) {
+      fold.setText(label);
+      fold.getAccessibleContext().setAccessibleName(label);
+    }
+    rows.add(fold);
+    if (fold.isSelected()) for (var result : folded) result.appendRows(rows, false);
   }
 
   private void mountRows(List<Component> rows) {
@@ -642,6 +685,14 @@ final class Explore extends StudioPanel {
         rows.add(purpose);
       }
       rows.add(availability);
+    }
+
+    boolean blocked() {
+      return !reason.isEmpty();
+    }
+
+    String reason() {
+      return reason;
     }
 
     void refresh() {

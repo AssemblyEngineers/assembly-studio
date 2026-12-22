@@ -34,6 +34,7 @@ import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.Availability;
@@ -153,6 +154,7 @@ class ExploreGuidanceTest {
       });
       onEdt(() -> {
         var explore = explore(owner);
+        showUnavailable(explore);
         var row = find(explore, JButton.class, BLOCKED);
         assertFalse(Buttons.acts(row));
         assertEquals("Wait for the survey to load.", text(explore, BLOCKED + ".reason"));
@@ -197,6 +199,7 @@ class ExploreGuidanceTest {
       });
       onEdt(() -> {
         var explore = explore(owner);
+        showUnavailable(explore);
         var row = find(explore, JButton.class, BLOCKED);
         assertFalse(Buttons.acts(row));
         assertEquals(
@@ -232,6 +235,7 @@ class ExploreGuidanceTest {
         return null;
       });
       onEdt(() -> {
+        showUnavailable(explore(owner));
         assertEquals(
             "Select an element first. Press to find an element.",
             text(explore(owner), BLOCKED + ".reason"));
@@ -280,6 +284,8 @@ class ExploreGuidanceTest {
       onEdt(() -> {
         var explore = explore(owner);
         assertNull(labelNamed(explore, "More extension tools"));
+        // The drawing tools wait for a design file, so they sit together in the fold.
+        showUnavailable(explore);
         var names = new ArrayList<String>();
         collect(explore, JButton.class, names);
         int landform = names.indexOf("Landform");
@@ -398,6 +404,12 @@ class ExploreGuidanceTest {
 
   private static Explore explore(WorkspaceView view) {
     return find(view, Explore.class, null);
+  }
+
+  /// Opens the fold of tools that cannot run now, when there is one, so their rows are mounted.
+  static void showUnavailable(Container explore) {
+    var fold = find(explore, JToggleButton.class, "exploreUnavailable");
+    if (fold != null && !fold.isSelected()) fold.doClick(0);
   }
 
   private static JLabel label(Container root, String name) {

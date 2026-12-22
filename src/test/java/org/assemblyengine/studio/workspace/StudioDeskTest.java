@@ -1014,6 +1014,9 @@ class StudioDeskTest {
     layoutAt(view, 1440, 900);
     var tools = find(view, Explore.class, null);
     assertInFrame(view, tools);
+    // Frame selection waits for a selection, so it sits in the fold of tools that cannot run now.
+    ExploreGuidanceTest.showUnavailable(tools);
+    layoutAt(view, 1440, 900);
     var frame = find(tools, JButton.class, "view.show-selection");
     assertInFrame(view, frame);
     assertFalse(Buttons.acts(frame));
@@ -1475,6 +1478,7 @@ class StudioDeskTest {
       captureExplore(owner, "permission", theme);
       search.setText("");
       assertTrue(exploreHelp(explore).contains("Studio didn’t load fixture.test."));
+      ExploreGuidanceTest.showUnavailable(explore);
       assertNotNull(find(explore, JButton.class, WorkspaceTextures.BUILD));
       paint(owner, "explore-browse-" + theme.id(), 960, 640);
       search.setText("fixture.test");
