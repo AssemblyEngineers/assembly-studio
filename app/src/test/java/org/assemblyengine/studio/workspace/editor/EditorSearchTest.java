@@ -66,11 +66,12 @@ class EditorSearchTest {
       }
 
       query.setText("one");
+      assertEquals(0, area.getSelectionStart(), "typing moves to the first match");
       query.postActionEvent();
-      assertEquals(0, area.getSelectionStart());
+      assertEquals(8, area.getSelectionStart());
       var previous = query.getInputMap().get(KeyStroke.getKeyStroke("shift ENTER"));
       query.getActionMap().get(previous).actionPerformed(new ActionEvent(query, 0, ""));
-      assertEquals(8, area.getSelectionStart());
+      assertEquals(0, area.getSelectionStart());
       var escape =
           search
               .getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
@@ -78,6 +79,46 @@ class EditorSearchTest {
       search.getActionMap().get(escape).actionPerformed(new ActionEvent(search, 0, ""));
       assertEquals(1, closed.get());
     });
+  }
+
+  @Test
+  void typingMovesToTheFirstMatchFromTheCaretAndKeepsTheCaretWithoutOne() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var area = new RSyntaxTextArea("one two one tone");
+      area.setCaretPosition(4);
+      var search = new EditorSearch(() -> area, () -> {});
+      search.showFind();
+      var query = find(search, JTextField.class);
+      typeInto(query, "o");
+      assertEquals(6, area.getSelectionStart(), "the first match at or after the caret");
+      typeInto(query, "n");
+      assertEquals(8, area.getSelectionStart());
+      assertEquals("on", area.getSelectedText());
+      typeInto(query, "e");
+      assertEquals(8, area.getSelectionStart(), "a longer query stays on a match that fits");
+      assertEquals(null, query.getAccessibleContext().getAccessibleDescription());
+
+      typeInto(query, "x");
+      assertEquals(8, area.getSelectionStart(), "no match keeps the caret where it was");
+      assertEquals("one", area.getSelectedText());
+      assertEquals("No matches", query.getAccessibleContext().getAccessibleDescription());
+
+      query.setText("tone");
+      assertEquals(12, area.getSelectionStart());
+      query.setText("one");
+      assertEquals(13, area.getSelectionStart());
+      query.postActionEvent();
+      assertEquals(0, area.getSelectionStart(), "Return still steps and wraps");
+    });
+  }
+
+  private static void typeInto(JTextField field, String text) {
+    try {
+      field.getDocument().insertString(field.getDocument().getLength(), text, null);
+    } catch (BadLocationException impossible) {
+      throw new AssertionError(impossible);
+    }
   }
 
   @Test

@@ -13,6 +13,8 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.PaneContent;
@@ -31,6 +33,7 @@ public final class EditorSearch extends StudioPanel {
   private final JButton replaceAll = Buttons.secondary("Replace all", Buttons.Height.COMPACT);
   private final JPanel replacementActions = Ui.row(StudioTheme.px("space-4"), replace, replaceAll);
   private boolean disposed;
+  private boolean settingQuery;
 
   public EditorSearch(Supplier<RSyntaxTextArea> selected, Runnable close) {
     super(new BorderLayout());
@@ -43,6 +46,7 @@ public final class EditorSearch extends StudioPanel {
     var next = Buttons.secondary("Next", Buttons.Height.COMPACT);
     next.addActionListener(e -> find(true));
     query.addActionListener(e -> find(true));
+    query.getDocument().addDocumentListener(new TypedQuery());
     query.getInputMap().put(KeyStroke.getKeyStroke("shift ENTER"), "findPrevious");
     query
         .getActionMap()
@@ -139,8 +143,15 @@ public final class EditorSearch extends StudioPanel {
     setVisible(false);
   }
 
+  /// Sets the query without moving the editor. A caller that sets the text then steps with [#find]
+  /// expects the step to land on the first match, which a search as typed would skip.
   public void setQuery(String text) {
-    query.setText(text);
+    settingQuery = true;
+    try {
+      query.setText(text);
+    } finally {
+      settingQuery = false;
+    }
   }
 
   public void setReplacement(String text) {
@@ -154,8 +165,33 @@ public final class EditorSearch extends StudioPanel {
       say(needle.isEmpty() ? "Enter text to find" : "No editable file");
       return false;
     }
-    String text = area.getText();
     int start = forward ? area.getSelectionEnd() : area.getSelectionStart() - 1;
+    return selectMatch(area, needle, start, forward);
+  }
+
+  /// Moves to the first match at or after the start of the selection as the query is typed. Each
+  /// keystroke searches again from where the last one landed, so a longer query stays on the same
+  /// match while it still fits and only moves on when it does not. Clearing the field leaves the
+  /// editor where it is and says nothing, since an empty query is a pause in typing.
+  private void findAsTyped() {
+    if (settingQuery) return;
+    var area = area();
+    var needle = query.getText();
+    if (needle.isEmpty()) {
+      say("");
+      return;
+    }
+    if (area == null) {
+      say("No editable file");
+      return;
+    }
+    selectMatch(area, needle, area.getSelectionStart(), true);
+  }
+
+  /// Selects the nearest match from `start` in the given direction, wrapping once. With no match
+  /// the selection stays as it was and the field says so.
+  private boolean selectMatch(RSyntaxTextArea area, String needle, int start, boolean forward) {
+    String text = area.getText();
     int match = forward ? text.indexOf(needle, start) : text.lastIndexOf(needle, start);
     if (match < 0) {
       match = forward ? text.indexOf(needle) : text.lastIndexOf(needle);
@@ -213,5 +249,21 @@ public final class EditorSearch extends StudioPanel {
 
   private RSyntaxTextArea area() {
     return disposed ? null : selected.get();
+  }
+
+  /// Searches again on every edit of the query. Attribute changes do not change the text.
+  private final class TypedQuery implements DocumentListener {
+    @Override
+    public void insertUpdate(DocumentEvent event) {
+      findAsTyped();
+    }
+
+    @Override
+    public void removeUpdate(DocumentEvent event) {
+      findAsTyped();
+    }
+
+    @Override
+    public void changedUpdate(DocumentEvent event) {}
   }
 }
