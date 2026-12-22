@@ -3,12 +3,15 @@ package fixture.test.studio;
 import java.awt.BorderLayout;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import javax.swing.BorderFactory;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.StudioContext;
@@ -27,6 +30,8 @@ public final class Studio implements StudioModule, ProfileSource {
 
   private final List<Registration> registrations = new ArrayList<>();
   private final List<Runnable> profileListeners = new ArrayList<>();
+  // Where the builder last picked on the profile, which the chart marks.
+  private OptionalDouble picked = OptionalDouble.empty();
   private StudioContext context;
   private JPanel pane;
   private JLabel status;
@@ -176,13 +181,54 @@ public final class Studio implements StudioModule, ProfileSource {
     for (var listener : List.copyOf(profileListeners)) listener.run();
   }
 
+  // A short bridge along X from (1, 12), inside the site's first chunk: a level deck over a dip,
+  // on four supports.
   @Override
   public List<Line> lines() {
+    return List.of(new Line("Deck", List.of(new Point(0, 9), new Point(14, 9))));
+  }
+
+  @Override
+  public List<Band> bands() {
+    var surface =
+        List.of(
+            new Point(0, 6),
+            new Point(2, 5),
+            new Point(5, 2),
+            new Point(9, 1),
+            new Point(12, 4),
+            new Point(14, 6));
+    var floor = List.of(new Point(0, 0), new Point(14, 0));
+    return List.of(new Band("Ground", surface, floor, "cad-plan-adopt"));
+  }
+
+  @Override
+  public List<Marker> markers() {
     return List.of(
-        new Line("Intact ground", List.of(new Point(0, 63), new Point(7, 69), new Point(17, 65))),
-        new Line(
-            "Target",
-            List.of(new Point(0, 63), new Point(7, 66 + invocations % 3), new Point(17, 65))));
+        support(1, 2, 5, MarkerState.NORMAL),
+        support(2, 5, 2, MarkerState.MOVED),
+        support(3, 9, 1, MarkerState.SKIPPED),
+        support(4, 12, 4, MarkerState.WARNING));
+  }
+
+  private static Marker support(int number, int along, int ground, MarkerState state) {
+    var cells = new Jobs.Box(new Jobs.Cell(1 + along, ground, 12), new Jobs.Cell(1 + along, 8, 12));
+    return new Marker("p" + number, along, ground, 9, "P" + number, state, Optional.of(cells));
+  }
+
+  @Override
+  public OptionalDouble selectedAt() {
+    return picked;
+  }
+
+  @Override
+  public void picked(Pick pick) {
+    picked = OptionalDouble.of(pick.distance());
+    status.setText(
+        pick.marker()
+            .map(id -> "Picked " + id.toUpperCase(Locale.ROOT))
+            .orElse("Picked " + Math.round(pick.distance()) + " blocks along"));
+    for (var listener : List.copyOf(profileListeners)) listener.run();
   }
 
   @Override
