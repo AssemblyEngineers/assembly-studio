@@ -692,17 +692,20 @@ class ToolScreenshotTest {
       assertTrue(
           fieldBounds.y >= titleBounds.y + titleBounds.height,
           "The field moves to the controls row at the default preview width.");
-    var keyHints =
+    // The field's own keys are on the field; the strip shows only the keys beside its buttons.
+    var input = prompt.measurementField().input();
+    assertTrue(input.getToolTipText().contains("Enter accepts"));
+    assertTrue(input.getAccessibleContext().getAccessibleDescription().contains("Enter accepts"));
+    var escape =
         descendants(prompt).stream()
-            .filter(JTextArea.class::isInstance)
-            .map(JTextArea.class::cast)
-            .filter(area ->
-                area.getText().startsWith("Enter")
-                    && area.getToolTipText() != null
-                    && area.getToolTipText().contains("Enter accepts"))
+            .filter(JLabel.class::isInstance)
+            .filter(label -> "drawingCancelKey".equals(label.getName()))
             .findFirst()
             .orElseThrow();
-    assertFalse(keyHints.getLineWrap());
+    var cancel = button(prompt, "Cancel");
+    assertTrue(escape.isVisible());
+    assertTrue(escape.getX() >= cancel.getX() + cancel.getWidth(), "Esc follows Cancel");
+    assertTrue(escape.getY() < cancel.getY() + cancel.getHeight(), "on Cancel's row");
   }
 
   private static void assertHeightInset(View3dPane view, DrawingPrompt prompt, int topY) {

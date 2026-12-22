@@ -67,6 +67,9 @@ public final class DrawingPrompt extends StudioPanel {
       new StudioPanel(new BorderLayout(StudioTheme.px("space-4"), 0));
   private final JLabel backWhy = Ui.small("", "text-muted");
   private final JTextArea finishWhy = line("ui-caption", "text-muted");
+  // In the compact strip each key sits beside the button it presses, not in a column of its own.
+  private final JLabel cancelKey = Ui.caption("Esc", "text-muted");
+  private final JLabel finishKey = Ui.caption("Enter", "text-muted");
   private final JLabel stage = new JLabel();
   private final JTextArea compactTitle = line("ui-title", "text-primary");
   private final JPanel heading = new StudioPanel();
@@ -74,6 +77,7 @@ public final class DrawingPrompt extends StudioPanel {
       "Click ground, or switch to Side to pick an exact height";
   private static final String CHECKING_LEVELS = "Checking reachable levels…";
   private static final String WRITES_DESIGN = "Writes to this design file.";
+  private static final String MEASUREMENT_KEYS = "Enter accepts · Esc clears";
   private boolean compact;
   private boolean defaultLevel;
   private boolean drawing;
@@ -179,9 +183,15 @@ public final class DrawingPrompt extends StudioPanel {
     buttons.add(back);
     buttons.add(backWhy, buttonGap);
     buttons.add(cancel, buttonGap);
+    cancelKey.setName("drawingCancelKey");
+    cancelKey.setVisible(false);
+    buttons.add(cancelKey, buttonGap);
     finish.setName("drawingFinish");
     buttons.add(finishWhy, buttonGap);
     buttons.add(finish, buttonGap);
+    finishKey.setName("drawingFinishKey");
+    finishKey.setVisible(false);
+    buttons.add(finishKey, buttonGap);
     footerActions.add(buttons, BorderLayout.LINE_END);
     footer.add(footerActions, BorderLayout.CENTER);
     add(footer, BorderLayout.SOUTH);
@@ -211,6 +221,8 @@ public final class DrawingPrompt extends StudioPanel {
       measurementField.setUnit(state.unit());
       measurementField.setDraftInvalidMessage(state.error());
       measurementField.setDisabledReason(busy ? "Wait for the tool operation to finish." : null);
+      // The compact strip shows only the button keys, so the field carries its own.
+      measurementField.setGuidance(MEASUREMENT_KEYS);
     }
     revalidate();
     repaint();
@@ -563,14 +575,12 @@ public final class DrawingPrompt extends StudioPanel {
       actions.add(measurementControl);
       actions.add(buttons);
       compactBand.add(summary);
-      compactBand.add(keys);
       compactBand.add(actions);
       remove(copy);
       remove(trailing);
       add(compactBand, BorderLayout.CENTER);
     } else {
       compactBand.remove(summary);
-      compactBand.remove(keys);
       compactBand.remove(actions);
       actions.remove(measurementControl);
       actions.remove(buttons);
@@ -922,7 +932,7 @@ public final class DrawingPrompt extends StudioPanel {
                 || measurementState.dimension() == MeasurementModel.Dimension.LENGTH
                 || measurementState.dimension() == MeasurementModel.Dimension.HEIGHT
                 || measurementState.dimension() == MeasurementModel.Dimension.LEVEL)
-        ? "Enter accepts · Esc clears"
+        ? MEASUREMENT_KEYS
         : "";
   }
 
@@ -992,6 +1002,12 @@ public final class DrawingPrompt extends StudioPanel {
         || text.contains("(Esc)");
   }
 
+  /// Shows a key only where it acts: Esc while Cancel can run, Enter while the finish button can.
+  private void showButtonKeys() {
+    cancelKey.setVisible(compact && cancel.isVisible() && unavailable(cancel) == null);
+    finishKey.setVisible(compact && finish.isVisible() && unavailable(finish) == null);
+  }
+
   private void render(String name, String guidance, String failure) {
     var sentence = new StringBuilder();
     var keyHints = new StringBuilder();
@@ -1008,6 +1024,7 @@ public final class DrawingPrompt extends StudioPanel {
     keys.setText(keyHints.toString());
     keys.setToolTipText(keyHints.toString());
     keys.setVisible(!keyHints.isEmpty());
+    showButtonKeys();
     error.setText(failure == null ? "" : failure);
     error.setVisible(failure != null);
     getAccessibleContext()
@@ -1036,6 +1053,14 @@ public final class DrawingPrompt extends StudioPanel {
     return placement;
   }
 
+  private static GridBagConstraints keyCell(int x, int y, int top) {
+    var placement = buttonCell(x, y, StudioTheme.px("space-4"), top);
+    placement.anchor = GridBagConstraints.LINE_START;
+    return placement;
+  }
+
+  /// Stacked, the finish button sits under Cancel and each key stays in the column after its
+  /// button, so Esc and Enter line up and the reason takes the columns before them.
   private void stackButtons(boolean stacked) {
     var layout = (GridBagLayout) buttons.getLayout();
     int gap = StudioTheme.px("space-2");
@@ -1046,20 +1071,26 @@ public final class DrawingPrompt extends StudioPanel {
       cancelColumn++;
     }
     layout.setConstraints(cancel, buttonCell(cancelColumn, 0, gap, 0));
+    layout.setConstraints(cancelKey, keyCell(cancelColumn + 1, 0, 0));
     if (stacked) {
-      int finishColumn = 0;
       if (finishWhy.isVisible()) {
-        layout.setConstraints(finishWhy, buttonCell(0, 1, 0, gap));
-        finishColumn++;
+        var reason = buttonCell(0, 1, 0, gap);
+        reason.gridwidth = cancelColumn;
+        layout.setConstraints(finishWhy, reason);
       }
-      layout.setConstraints(finish, buttonCell(finishColumn, 1, finishColumn == 0 ? 0 : gap, gap));
+      layout.setConstraints(finish, buttonCell(cancelColumn, 1, gap, gap));
+      layout.setConstraints(finishKey, keyCell(cancelColumn + 1, 1, gap));
     } else {
-      int finishColumn = cancelColumn + 1;
+      // A wider gap after Esc keeps it reading as Cancel's key rather than the next button's.
+      int afterKey = StudioTheme.px("space-8");
+      int finishColumn = cancelColumn + 2;
       if (finishWhy.isVisible()) {
-        layout.setConstraints(finishWhy, buttonCell(finishColumn, 0, gap, 0));
+        layout.setConstraints(finishWhy, buttonCell(finishColumn, 0, afterKey, 0));
         finishColumn++;
       }
-      layout.setConstraints(finish, buttonCell(finishColumn, 0, gap, 0));
+      layout.setConstraints(
+          finish, buttonCell(finishColumn, 0, finishWhy.isVisible() ? gap : afterKey, 0));
+      layout.setConstraints(finishKey, keyCell(finishColumn + 1, 0, 0));
     }
     buttons.invalidate();
   }
@@ -1068,11 +1099,21 @@ public final class DrawingPrompt extends StudioPanel {
     area.setText(text == null ? "" : text);
     area.setPreferredSize(null);
     if (text == null || text.isEmpty()) return;
-    int constrained = Math.max(1, Math.min(width, preferredTextWidth(area)));
+    int constrained = Math.max(1, Math.min(width, oneLineWidth(area)));
     area.setSize(constrained, Short.MAX_VALUE);
     int height = area.getPreferredSize().height;
     area.setPreferredSize(new Dimension(constrained, height));
     area.setSize(constrained, height);
+  }
+
+  /// The width the area needs to show its text unwrapped. The wrapping view breaks a line that the
+  /// font metrics alone say fits, so a short reason measured that way came out on two lines.
+  private static int oneLineWidth(JTextArea area) {
+    if (!area.getLineWrap()) return area.getPreferredSize().width;
+    area.setLineWrap(false);
+    int width = area.getPreferredSize().width;
+    area.setLineWrap(true);
+    return width;
   }
 
   private static int preferredTextWidth(JTextArea area) {
@@ -1081,16 +1122,6 @@ public final class DrawingPrompt extends StudioPanel {
     for (var line : area.getText().split("\\n")) width = Math.max(width, metrics.stringWidth(line));
     var insets = area.getInsets();
     return width + insets.left + insets.right;
-  }
-
-  private static String compactKeys(String fullKeys) {
-    return fullKeys
-        .replace(" accepts", "")
-        .replace(" clears", "")
-        .replace("Backspace · ", "")
-        .replace(" · Backspace", "")
-        .replace(" · Type X, Y, Z", "")
-        .replace(" · Type X, Z", "");
   }
 
   public Dimension fit(int available) {
@@ -1261,8 +1292,8 @@ public final class DrawingPrompt extends StudioPanel {
       if (finishWhy.isVisible()) wrapReason(finishWhy, finishWhy.getToolTipText(), maxButtons);
       stackButtons(false);
       int backWidth = visibleWidth(back);
-      int cancelWidth = visibleWidth(cancel);
-      int finishWidth = finish.getPreferredSize().width;
+      int cancelWidth = visibleWidth(cancel) + keyWidth(cancelKey);
+      int finishWidth = finish.getPreferredSize().width + keyWidth(finishKey);
       int backReasonWidth = visibleWidth(backWhy);
       if (backWhy.isVisible()
           && backWidth + backReasonWidth + cancelWidth + 2 * buttonGap > maxButtons) {
@@ -1271,7 +1302,10 @@ public final class DrawingPrompt extends StudioPanel {
       }
       boolean stackedFinish = finishWhy.isVisible();
       if (finishWhy.isVisible()) {
-        int reasonWidth = Math.max(1, maxButtons - finishWidth - buttonGap);
+        // Stacked, the keys share a column, so the wider of the two is beside the finish.
+        int keyColumn = Math.max(keyWidth(cancelKey), keyWidth(finishKey));
+        int reasonWidth =
+            Math.max(1, maxButtons - finish.getPreferredSize().width - keyColumn - buttonGap);
         wrapReason(finishWhy, finishWhy.getToolTipText(), reasonWidth);
       } else {
         int unstackedWidth =
@@ -1289,6 +1323,10 @@ public final class DrawingPrompt extends StudioPanel {
       stackButtons(stackedFinish);
       limitCompactFinishWidth(maxButtons, stackedFinish);
     }
+  }
+
+  private static int keyWidth(JLabel key) {
+    return key.isVisible() ? key.getPreferredSize().width + StudioTheme.px("space-4") : 0;
   }
 
   private void limitCompactFinishWidth(int maxButtons, boolean stackedFinish) {
@@ -1358,31 +1396,24 @@ public final class DrawingPrompt extends StudioPanel {
     return actionWidth;
   }
 
-  private record GuidanceWidth(int step, int keys) {}
-
-  private GuidanceWidth compactGuidanceWidth(int width, int fieldWidth, int actionWidth, int gap) {
-    String fullKeys = keys.getToolTipText();
-    keys.setVisible(fullKeys != null && !fullKeys.isEmpty());
-    if (keys.isVisible()) keys.setText(compactKeys(fullKeys));
-    int keyWidth = keys.isVisible() ? preferredTextWidth(keys) : 0;
+  /// The instruction is the strip's main line, so it keeps one line beside the controls when it
+  /// fits there. One wider than half the strip wraps beside them rather than pushing them below.
+  private int compactStepWidth(int width, int fieldWidth, int actionWidth, int gap) {
     int stepMinimum =
         fieldWidth > 0
             ? Math.min(fieldWidth, width)
             : StudioTheme.px("inspector-label-max-width") + StudioTheme.px("space-32");
-    int groupGap = keys.isVisible() && actionWidth > 0 ? 2 * gap : gap;
-    if (keys.isVisible() && stepMinimum + keyWidth + actionWidth + groupGap > width) {
-      keys.setVisible(false);
-      keyWidth = 0;
-    }
-    int groupCount = 1 + (keys.isVisible() ? 1 : 0) + (actionWidth > 0 ? 1 : 0);
-    int inlineWidth = width - keyWidth - actionWidth - Math.max(0, groupCount - 1) * gap;
-    int stepWidth =
-        inlineWidth >= stepMinimum
-            ? inlineWidth
-            : actionWidth > 0 && width - actionWidth - gap >= stepMinimum
-                ? width - actionWidth - gap
-                : width;
-    return new GuidanceWidth(stepWidth, keyWidth);
+    int natural = summaryLineWidth();
+    if (natural <= width / 2) stepMinimum = Math.max(stepMinimum, natural);
+    int inlineWidth = width - actionWidth - (actionWidth > 0 ? gap : 0);
+    return inlineWidth >= stepMinimum ? inlineWidth : width;
+  }
+
+  private int summaryLineWidth() {
+    int width = stage.isVisible() ? stage.getPreferredSize().width : 0;
+    for (var area : List.of(compactTitle, instruction, error))
+      if (area.isVisible()) width = Math.max(width, oneLineWidth(area));
+    return width;
   }
 
   private Dimension fitCompact(int available) {
@@ -1400,14 +1431,7 @@ public final class DrawingPrompt extends StudioPanel {
 
     int actionWidth = measureCompactActions(width, fieldWidth, actionGap);
 
-    var guidance = compactGuidanceWidth(width, fieldWidth, actionWidth, gap);
-    int keyWidth = guidance.keys();
-    measureCompactSummary(guidance.step());
-    if (keys.isVisible()) {
-      var metrics = keys.getFontMetrics(keys.getFont());
-      keys.setPreferredSize(new Dimension(keyWidth, metrics.getHeight()));
-      keys.setSize(keyWidth, metrics.getHeight());
-    }
+    measureCompactSummary(compactStepWidth(width, fieldWidth, actionWidth, gap));
     var bandSize = compactBand.preferredSizeAt(width);
     var typed = activeEditor();
     footer.setVisible(recovery.isVisible() || typed != null && typed.isVisible());
