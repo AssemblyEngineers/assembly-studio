@@ -13,7 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.StringJoiner;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 import java.util.stream.Stream;
 import javax.swing.BoxLayout;
 import javax.swing.JLabel;
@@ -37,7 +37,7 @@ final class ProfileView extends StudioPanel {
   private final ProfileChart chart = new ProfileChart(this);
   private final JPanel cards = new StudioPanel(new CardLayout());
   private List<ProfileData> shown = List.of();
-  private Consumer<Jobs.Box> frame = cells -> {};
+  private BiConsumer<Jobs.Box, Runnable> frame = (cells, then) -> then.run();
   private final JLabel emptyTitle = Ui.title("");
   private final JLabel emptyText = Ui.small("", "text-secondary");
   private boolean awaitsSelection;
@@ -196,8 +196,9 @@ final class ProfileView extends StudioPanel {
     return shown.stream().flatMap(data -> data.series().stream()).toList();
   }
 
-  /// Takes the cells of each marker picked, before its source hears of the pick.
-  void onFrame(Consumer<Jobs.Box> action) {
+  /// Takes the cells of each marker picked, and what to run once they are framed. That tells the
+  /// marker's source, so a camera move the source asks for is not framed over.
+  void onFrame(BiConsumer<Jobs.Box, Runnable> action) {
     frame = action;
   }
 
@@ -246,8 +247,11 @@ final class ProfileView extends StudioPanel {
 
   /// Picks a marker: frames its cells and tells the source that supplied it.
   void pickMarker(ProfileData source, ProfileSource.Marker marker) {
-    marker.cells().ifPresent(frame);
-    source.picked().accept(new ProfileSource.Pick(marker.distance(), Optional.of(marker.id())));
+    // A list left open can outlive the source, whose cells must then not move the view.
+    if (!source.live().getAsBoolean()) return;
+    var pick = new ProfileSource.Pick(marker.distance(), Optional.of(marker.id()));
+    Runnable tell = () -> source.picked().accept(pick);
+    marker.cells().ifPresentOrElse(cells -> frame.accept(cells, tell), tell);
   }
 
   /// Picks a distance, which every source on the chart hears of.
@@ -264,9 +268,7 @@ final class ProfileView extends StudioPanel {
   /// Pixels per block along and up, as last painted, for tests.
   double[] paintedScales() {
     var plot = chart.layoutPainted().plot();
-    return plot == null
-        ? new double[2]
-        : new double[] {plot.width() / plot.longest(), plot.scaleY()};
+    return plot == null ? new double[2] : new double[] {plot.width() / plot.span(), plot.scaleY()};
   }
 
   /// Whether the empty state shows in place of the chart, for tests.

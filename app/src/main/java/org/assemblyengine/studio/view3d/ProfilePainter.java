@@ -167,7 +167,7 @@ final class ProfilePainter {
     g.setStroke(new BasicStroke(StudioTheme.px("stroke-selection")));
     for (var data : drawn) {
       var at = data.selectedAt();
-      if (at.isEmpty() || at.getAsDouble() > plot.longest()) continue;
+      if (at.isEmpty() || at.getAsDouble() > plot.length()) continue;
       int x = (int) Math.round(plot.x(at.getAsDouble()));
       g.drawLine(x, plot.top(), x, plot.bottom());
       columns.add(x);
@@ -178,10 +178,10 @@ final class ProfilePainter {
   private static void paintDistanceGrid(
       Graphics2D g, ProfilePlot plot, Color grid, Color tickColor) {
     var metrics = g.getFontMetrics();
-    double step = ProfileView.niceStep(plot.longest(), TARGET_TICKS);
+    double step = ProfileView.niceStep(plot.span(), TARGET_TICKS);
     for (int i = 0; i <= TARGET_TICKS; i++) {
       double distance = i * step;
-      if (distance > plot.longest()) break;
+      if (distance > plot.span()) break;
       int x = (int) Math.round(plot.x(distance));
       g.setColor(grid);
       g.drawLine(x, plot.top(), x, plot.bottom());

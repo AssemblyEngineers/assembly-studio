@@ -16,9 +16,22 @@ import org.assemblyengine.studio.workspace.site.SiteMemory;
 /// saved renders reveals the preview without moving keyboard focus to the scene.
 record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
   void move(Runnable change) {
-    if (!view.isShowing()) dock.focusPane("view3d");
-    change.run();
-    remember();
+    inFront(
+        () -> dock.focusPane("view3d"),
+        () -> {
+          change.run();
+          remember();
+        });
+  }
+
+  /// Runs `work` with the preview brought forward. A pane that has just come on screen takes its
+  /// size in the layout that follows, and framing does nothing at size zero, so the work waits that
+  /// turn. Over a preview already on screen it runs at once.
+  private void inFront(Runnable reveal, Runnable work) {
+    boolean showing = view.isShowing();
+    if (!showing) reveal.run();
+    if (!showing && view.isShowing()) SwingUtilities.invokeLater(work);
+    else work.run();
   }
 
   private void remember() {
@@ -50,18 +63,14 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
   }
 
   // A menu or a picker opens over the preview, which a narrow window can hold behind the source.
-  // A revealed pane takes its size on a later turn, and the menu is placed by that size.
+  // It is placed by the pane's size.
   private Runnable overPreview(Runnable open) {
-    return () -> {
-      if (view.isShowing()) {
-        open.run();
-        return;
-      }
-      dock.revealPreview();
-      SwingUtilities.invokeLater(() -> {
-        if (view.isShowing()) open.run();
-      });
-    };
+    return () ->
+        inFront(
+            dock::revealPreview,
+            () -> {
+              if (view.isShowing()) open.run();
+            });
   }
 
   void bind(CommandBindings commands, boolean demo, Runnable arrangementChanged) {
@@ -100,10 +109,11 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
                 : "No extension supplies a profile for this site.");
     commands.bind(
         "scene.toggle-see-through",
-        () -> {
-          move(() -> view.setSeeThrough(!view.isSeeThrough()));
-          arrangementChanged.run();
-        });
+        () ->
+            move(() -> {
+              view.setSeeThrough(!view.isSeeThrough());
+              arrangementChanged.run();
+            }));
     commands.bind("scene.toggle-outlines", moving(view::toggleOutlines));
     commands.delegate(
         id -> move(() -> view.runSliceFilter(id)),

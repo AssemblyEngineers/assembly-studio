@@ -229,15 +229,16 @@ selected distance, the markers and what is under the pointer.
 
 - A label that would cover another label or a marker's head is left out, never the marker. Warnings
   are placed first, then moved, skipped and normal marks. The pointer and the picker still give the
-  label.
+  label. A label near the start of the section moves right, clear of the height numbers.
 - The selected distance is a `cad-selection` line at `stroke-selection` across the plot. It breaks
   at a label it would cross.
 - Under the pointer a hairline follows the distance, or a `cad-hover` ring goes round a marker, and
   a readout card (`surface-raised`, `border-subtle`) gives the station and height in the code face.
   A station is kilometers and meters, one block to a meter, such as `1+042.5`.
-- A click picks the marker under the pointer, or else the distance. `view.pick-profile-marker` lists
-  the markers along the section, for the keyboard. Picking a marker that has cells frames them in
-  3D.
+- A click picks the marker under the pointer, a head before a stem or a label, or else the distance.
+  Past the end of the section, where the axis of a side on chart goes on, there is nothing to pick.
+  `view.pick-profile-marker` lists the markers along the section, for the keyboard. Picking a marker
+  that has cells frames them in 3D.
 - A source that names an element shows while that element is selected, and stays while nothing else
   with a profile is.
 

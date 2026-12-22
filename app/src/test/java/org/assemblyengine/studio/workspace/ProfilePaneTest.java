@@ -73,6 +73,31 @@ class ProfilePaneTest {
     });
   }
 
+  // A source that gains its first marker changes whether the pick command can run.
+  @Test
+  void theCommandsAreAskedAgainWhenASourceThatIsThereChanges() throws Exception {
+    var source = new TestProfile();
+    var changes = new int[1];
+    var before = new int[1];
+    var view = new View3dPane[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      view[0] = new View3dPane(new TestScene(), text -> {});
+      var panel =
+          new ProfilePane(
+              new PaneRegistry(), view[0].profilePanel(), view[0]::hasProfiles, () -> changes[0]++);
+      view[0].onProfileSources(panel::sync);
+      view[0].extensionProfile("first", source);
+      before[0] = changes[0];
+      source.set(List.of());
+    });
+    try {
+      SwingUtilities.invokeAndWait(() -> assertTrue(changes[0] > before[0]));
+    } finally {
+      SwingUtilities.invokeAndWait(() -> view[0].close());
+    }
+  }
+
   @Test
   void theTestExtensionsProfileDocksBesideTheViewAndTheViewModeStays() throws Exception {
     var view = ExtensionUiFixture.open(temporary, Theme.DARK).view();
@@ -82,6 +107,11 @@ class ProfilePaneTest {
         assertTrue(view.viewPaneActions().contains(ACTION));
         assertNull(view.unavailableReason(ACTION));
         assertNull(dock.selectedDrawerPane());
+        var refreshed = new int[1];
+        var stop = view.onAvailabilityChanged(() -> refreshed[0]++);
+        view.view3dPane().extensionProfile("another", new TestProfile()).close();
+        stop.run();
+        assertTrue(refreshed[0] > 0, "the window's commands hear of a source");
 
         view.run(ACTION);
         assertEquals(WorkspacePanes.PROFILE, dock.selectedDrawerPane());

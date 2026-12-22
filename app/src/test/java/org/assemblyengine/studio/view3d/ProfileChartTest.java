@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Color;
@@ -163,6 +165,124 @@ class ProfileChartTest {
   }
 
   @Test
+  void aLabelAtTheStartOfTheSectionStaysClearOfTheHeightNumbers() throws Exception {
+    onEdt(
+        Theme.DARK,
+        () -> {
+          var first = new Marker("a", 0, 10, 40, "West abutment", MarkerState.NORMAL);
+          var view = view(new Sheet().lines(line("Deck", 20)).markers(first).data(pick -> {}));
+          paint(view);
+          var layout = view.chart().layoutPainted();
+          var label = layout.markers().getFirst().label();
+          assertNotNull(label, "it moves aside and is not left out");
+          assertEquals(layout.plot().left(), label.x, "the numbers are left of the plot");
+        });
+  }
+
+  @Test
+  void aLabelThatWouldCoverAnotherMarkersHeadIsLeftOut() throws Exception {
+    onEdt(
+        Theme.DARK,
+        () -> {
+          // The second head stands just over the first, where the first label would go.
+          var low = new Marker("a", 50, 0, 20, "West abutment", MarkerState.WARNING);
+          var high = new Marker("b", 53, 0, 24, "B", MarkerState.NORMAL);
+          var view =
+              view(
+                  new Sheet()
+                      .lines(line("Deck", 0), line("Sky", 60))
+                      .markers(low, high)
+                      .data(pick -> {}));
+          paint(view);
+          var hits = view.chart().layoutPainted().markers();
+          assertNull(hits.get(0).label());
+          assertNotNull(hits.get(1).label());
+        });
+  }
+
+  @Test
+  void aClickOnAHeadPicksThatHeadAndTheTopOneWhereTwoOverlap() throws Exception {
+    onEdt(
+        Theme.DARK,
+        () -> {
+          var picked = new ArrayList<String>();
+          var tall = new Marker("tall", 50, 0, 40, "T", MarkerState.NORMAL);
+          var small = new Marker("short", 50.5, 0, 20, "S", MarkerState.NORMAL);
+          var over = new Marker("over", 80, 0, 40, "O", MarkerState.NORMAL);
+          var under = new Marker("under", 80.5, 0, 40, "U", MarkerState.NORMAL);
+          var view =
+              view(
+                  new Sheet()
+                      .lines(line("Deck", 0), line("Sky", 60))
+                      .markers(tall, small, under, over)
+                      .data(pick -> picked.add(pick.marker().orElse(""))));
+          paint(view);
+          var chart = view.chart();
+          var plot = chart.layoutPainted().plot();
+          // Inside the short head, and nearer to the tall marker's stem than to its own.
+          click(chart, (int) Math.round(plot.x(50)) + 1, (int) Math.round(plot.y(20)));
+          assertEquals(List.of("short"), picked);
+
+          picked.clear();
+          // Inside both heads, and nearer to the stem of the one underneath.
+          click(chart, (int) Math.round(plot.x(80.5)), (int) Math.round(plot.y(40)));
+          assertEquals(List.of("over"), picked, "the head drawn on top");
+        });
+  }
+
+  @Test
+  void onAStemSharedByTwoMarkersTheNearerHeadIsPicked() throws Exception {
+    onEdt(
+        Theme.DARK,
+        () -> {
+          var picked = new ArrayList<String>();
+          var pier = new Marker("pier", 50, 0, 40, "Pier", MarkerState.NORMAL);
+          var bearing = new Marker("bearing", 50, 0, 20, "Bearing", MarkerState.NORMAL);
+          var view =
+              view(
+                  new Sheet()
+                      .lines(line("Deck", 0), line("Sky", 60))
+                      .markers(pier, bearing)
+                      .data(pick -> picked.add(pick.marker().orElse(""))));
+          paint(view);
+          var chart = view.chart();
+          var plot = chart.layoutPainted().plot();
+          click(chart, (int) plot.x(50), (int) plot.y(12));
+          click(chart, (int) plot.x(50), (int) plot.y(35));
+          assertEquals(List.of("bearing", "pier"), picked);
+        });
+  }
+
+  @Test
+  void pastTheEndOfASideOnSectionThereIsNothingToReadOrPick() throws Exception {
+    onEdt(
+        Theme.DARK,
+        () -> {
+          var picked = new ArrayList<Pick>();
+          var ground = new Line("Ground", List.of(new Point(0, 0), new Point(200, 0)));
+          var deck = new Line("Deck", List.of(new Point(0, 40), new Point(200, 40)));
+          var view = view(new Sheet().lines(ground, deck).at(250).sideOn().data(picked::add));
+          view.setSize(1200, 190);
+          var shot = paint(view);
+          var chart = view.chart();
+          var plot = chart.layoutPainted().plot();
+          int end = (int) Math.round(plot.x(200));
+          int y = (int) plot.y(20);
+          assertTrue(end + 100 < plot.right(), "the axis goes on past the section");
+
+          click(chart, end + 40, y);
+          assertEquals(List.of(), picked);
+          assertEquals(List.of(), chart.readout(end + 40, y));
+          for (int x = end + 2; x < view.getWidth(); x++)
+            assertNotEquals(rgb("cad-selection"), shot.getRGB(x, y), "no selection line at " + x);
+
+          click(chart, end, y);
+          assertEquals(200, picked.getFirst().distance(), 0.5);
+          assertTrue(picked.getFirst().distance() <= 200);
+        });
+  }
+
+  @Test
   void theReadoutGivesTheStationAndTheHeightUnderThePointer() throws Exception {
     assertEquals("0+000.0", ProfileChart.station(0));
     assertEquals("0+042.5", ProfileChart.station(42.5));
@@ -221,6 +341,13 @@ class ProfileChartTest {
           StudioTheme.install(Theme.LIGHT);
           paint(view);
           assertEquals(4, chart.renders(), "a new theme is drawn again");
+          var dense =
+              new BufferedImage(2 * view.getWidth(), 2 * HEIGHT, BufferedImage.TYPE_INT_RGB);
+          var g = dense.createGraphics();
+          g.scale(2, 2);
+          view.paint(g);
+          g.dispose();
+          assertEquals(5, chart.renders(), "a new display scale is drawn again");
         });
   }
 
@@ -282,7 +409,10 @@ class ProfileChartTest {
               view(
                   new Sheet().markers(support).data(pick -> events.add("bridge " + pick)),
                   new Sheet().lines(line("Ground", 0)).data(pick -> events.add("ground " + pick)));
-          view.onFrame(box -> events.add("frame " + box));
+          view.onFrame((box, then) -> {
+            events.add("frame " + box);
+            then.run();
+          });
           paint(view);
           var chart = view.chart();
           var plot = chart.layoutPainted().plot();
@@ -462,6 +592,38 @@ class ProfileChartTest {
   }
 
   @Test
+  void aPickFromBeforeTheSourceWentLeavesTheViewWhereItWas() throws Exception {
+    var box = new Jobs.Box(new Jobs.Cell(200, 10, 300), new Jobs.Cell(203, 14, 303));
+    var support = new Marker("s1", 50, 10, 40, "P1", MarkerState.NORMAL, Optional.of(box));
+    var source =
+        new Tied(null, "Deck") {
+          @Override
+          public List<Marker> markers() {
+            return List.of(support);
+          }
+        };
+    onEdt(
+        Theme.DARK,
+        () -> {
+          var pane = new View3dPane(new TestScene(), text -> {});
+          try {
+            var registration = pane.extensionProfile("bridge", source);
+            pane.setMode(ViewMode.PROFILE);
+            pane.setSize(WIDTH, 600);
+            layout(pane);
+            var data = pane.profileView().shown().getFirst();
+            var before = pane.camera();
+            registration.close();
+            pane.profileView().pickMarker(data, support);
+            assertEquals(ViewMode.PROFILE, pane.mode());
+            assertEquals(before, pane.camera());
+          } finally {
+            pane.close();
+          }
+        });
+  }
+
+  @Test
   void theKeyboardPickerListsTheMarkersAlongTheSectionAndPicksOne() throws Exception {
     onEdt(
         Theme.DARK,
@@ -474,7 +636,10 @@ class ProfileChartTest {
               view(
                   new Sheet().markers(late).data(pick -> events.add("first " + pick)),
                   new Sheet().markers(early).data(pick -> events.add("second " + pick)));
-          view.onFrame(box -> events.add("frame " + box));
+          view.onFrame((box, then) -> {
+            events.add("frame " + box);
+            then.run();
+          });
           assertEquals(
               List.of("0+020.0 · Skipped", "0+080.0"),
               view.markerChoices().stream().map(ProfileView.MarkerChoice::where).toList());
@@ -653,12 +818,13 @@ class ProfileChartTest {
     });
   }
 
-  /// One source's snapshot. Markers alone span no distance, so those tests set the end at 100.
+  /// One source's snapshot.
   private static final class Sheet {
     private List<Line> lines = List.of();
     private List<Band> bands = List.of();
     private List<Marker> markers = List.of();
     private OptionalDouble at = OptionalDouble.empty();
+    private boolean sideOn;
 
     Sheet lines(Line... next) {
       lines = List.of(next);
@@ -680,9 +846,21 @@ class ProfileChartTest {
       return this;
     }
 
+    Sheet sideOn() {
+      sideOn = true;
+      return this;
+    }
+
     ProfileData data(java.util.function.Consumer<ProfileSource.Pick> picked) {
       return new ProfileData(
-          ProfileView.Series.group(lines), bands, markers, false, Optional.empty(), at, picked);
+          ProfileView.Series.group(lines, sideOn),
+          bands,
+          markers,
+          sideOn,
+          Optional.empty(),
+          at,
+          () -> true,
+          picked);
     }
   }
 }

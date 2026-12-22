@@ -108,7 +108,9 @@ final class ProfileChart extends JComponent {
         RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
   }
 
+  /// The marker under a pixel: the head drawn on top there, or else the nearest stem or label.
   private Optional<ProfileMarkers.Hit> markerAt(int x, int y) {
+    for (var hit : layout.markers().reversed()) if (hit.onHead(x, y)) return Optional.of(hit);
     return layout.markers().stream()
         .filter(hit -> hit.contains(x, y))
         .min(

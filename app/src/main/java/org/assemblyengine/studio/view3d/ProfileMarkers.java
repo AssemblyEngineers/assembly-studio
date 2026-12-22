@@ -40,6 +40,15 @@ final class ProfileMarkers {
     boolean contains(int px, int py) {
       return reach.contains(px, py) || label != null && label.contains(px, py);
     }
+
+    boolean onHead(int px, int py) {
+      return head(x, y).contains(px, py);
+    }
+  }
+
+  private static Rectangle head(int x, int y) {
+    int side = HEAD + 2 * GAP;
+    return new Rectangle(x - side / 2, y - side / 2, side, side);
   }
 
   /// The pixels to keep free above the highest value for heads and labels.
@@ -63,7 +72,7 @@ final class ProfileMarkers {
     }
     // Heads go over every stem, so no neighbor's stem crosses one.
     for (var hit : hits) paintHead(g, hit.marker().state(), hit.x(), hit.y());
-    return paintLabels(g, width, hits, selected);
+    return paintLabels(g, plot.left(), width, hits, selected);
   }
 
   static String color(MarkerState state) {
@@ -126,13 +135,13 @@ final class ProfileMarkers {
   }
 
   /// Draws each label over its head unless it would cover another label or any marker's head.
+  ///
+  /// @param start the column of the height axis, whose numbers no label may cover
   private static List<Hit> paintLabels(
-      Graphics2D g, int width, List<Hit> hits, List<Integer> selected) {
+      Graphics2D g, int start, int width, List<Hit> hits, List<Integer> selected) {
     var metrics = g.getFontMetrics();
     var taken = new ArrayList<Rectangle>(hits.size() * 2);
-    int head = HEAD + 2 * GAP;
-    for (var hit : hits)
-      taken.add(new Rectangle(hit.x() - head / 2, hit.y() - head / 2, head, head));
+    for (var hit : hits) taken.add(head(hit.x(), hit.y()));
     var order = new ArrayList<Integer>(hits.size());
     for (int i = 0; i < hits.size(); i++) order.add(i);
     order.sort(
@@ -143,8 +152,8 @@ final class ProfileMarkers {
       var hit = hits.get(i);
       var text = hit.marker().label();
       int across = metrics.stringWidth(text);
-      int left = Math.clamp(hit.x() - across / 2, 0, Math.max(0, width - across));
-      int top = hit.y() - head / 2 - metrics.getHeight();
+      int left = Math.clamp(hit.x() - across / 2, start, Math.max(start, width - across));
+      int top = head(hit.x(), hit.y()).y - metrics.getHeight();
       var box = new Rectangle(left, top, across, metrics.getHeight());
       if (taken.stream().anyMatch(box::intersects)) continue;
       // A little air on both sides, so that two labels never read as one.
