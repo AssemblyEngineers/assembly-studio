@@ -27,6 +27,9 @@ record CaptureScenario(
     AGENT_WORKING,
     /// A local copy of the pavilion whose agent waits for permission to run a command.
     AGENT_ASKING,
+    /// A local copy of the test extension's site, allowed and trusted, open on the pinned Engine
+    /// runtime that `AE_TEST_RUNTIME` names.
+    EXTENSION,
     /// No site: the Welcome window.
     WELCOME
   }

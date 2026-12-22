@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
@@ -188,6 +189,7 @@ public final class WorkspaceCapture {
           workspace(DemoSite.openLocal(CaptureSites.deep(preferences.directory())), preferences);
       case AGENT_WORKING -> withAgent(CaptureAgent.Pause.WORKING, preferences);
       case AGENT_ASKING -> withAgent(CaptureAgent.Pause.ASKING, preferences);
+      case EXTENSION -> withExtension(preferences);
     };
   }
 
@@ -197,6 +199,14 @@ public final class WorkspaceCapture {
     var pavilion = options.root().resolve("demo/starter/sites/pavilion");
     return workspace(
         DemoSite.openLocal(CaptureSites.copy(pavilion, preferences.directory())), preferences);
+  }
+
+  private JFrame withExtension(StudioPreferences preferences) throws IOException {
+    var runtime = Objects.requireNonNull(System.getenv("AE_TEST_RUNTIME"), "AE_TEST_RUNTIME");
+    preferences.setEnginePath(Path.of(runtime, "ae"));
+    var site = DemoSite.openLocal(CaptureSites.extension(options.root(), preferences.directory()));
+    preferences.setSiteTrust(site.root(), true);
+    return workspace(site, preferences);
   }
 
   private static JFrame workspace(DemoSite site, StudioPreferences preferences) {
