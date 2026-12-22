@@ -17,7 +17,7 @@ import org.assemblyengine.studio.workspace.inspector.ReportedStop;
 final class NoExtensions implements WorkspaceExtensions {
   @Override
   public Optional<Function<String, Optional<Contributions.Picture>>> pictures(
-      String kind, String member) {
+      String component, String kind, String member) {
     return Optional.empty();
   }
 

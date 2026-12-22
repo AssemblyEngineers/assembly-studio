@@ -4,6 +4,7 @@ import java.awt.Component;
 import java.awt.GraphicsEnvironment;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -897,12 +898,15 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     return Map.of();
   }
 
-  /// The pictures of the first loaded module that pictures the setting `member` of a `kind`
-  /// element, or empty when none does.
+  /// The pictures for the setting `member` of a `kind` element of `component`: the ones of that
+  /// component's module, else of the first loaded module that pictures the setting, else empty.
   @Override
   public Optional<Function<String, Optional<Contributions.Picture>>> pictures(
-      String kind, String member) {
-    for (var module : session.loadedModules()) {
+      String component, String kind, String member) {
+    var modules = new ArrayList<>(session.loadedModules());
+    // The sort is stable, so the other modules keep their order behind the declaring one.
+    modules.sort(Comparator.comparing(module -> !module.name().equals(component)));
+    for (var module : modules) {
       var pictures = module.context().pictures(kind, member);
       if (pictures.isPresent()) return pictures;
     }
