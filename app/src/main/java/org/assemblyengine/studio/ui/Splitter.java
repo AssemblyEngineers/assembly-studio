@@ -121,6 +121,13 @@ public final class Splitter extends JSplitPane {
     return glide.gliding();
   }
 
+  /// Whether a glide still has the divider short of where it is going. [#gliding] stays true after
+  /// the last step until the split is placed again, which nothing does for a split with no owner to
+  /// tell.
+  public boolean moving() {
+    return glide.moving();
+  }
+
   /// How much larger the second pane is now than it will be once a glide ends, so a split inside it
   /// can keep its own panes where they settle. Zero at rest.
   public int secondLag() {
