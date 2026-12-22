@@ -8,6 +8,7 @@ import static org.assemblyengine.studio.workspace.StudioDeskTest.assertRailWidth
 import static org.assemblyengine.studio.workspace.StudioDeskTest.workWidth;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -17,10 +18,13 @@ import java.awt.Container;
 import java.awt.DefaultKeyboardFocusManager;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
+import java.awt.Toolkit;
 import java.awt.event.ActionEvent;
 import java.awt.event.ComponentEvent;
 import java.awt.event.FocusEvent;
+import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -38,6 +42,7 @@ import javax.swing.AbstractButton;
 import javax.swing.Action;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
+import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JMenuItem;
@@ -48,6 +53,7 @@ import javax.swing.JTree;
 import javax.swing.JViewport;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.plaf.basic.BasicSplitPaneUI;
 import javax.swing.text.JTextComponent;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.TreePath;
@@ -66,6 +72,7 @@ import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -184,15 +191,15 @@ class StudioDeskLayoutTest {
       dock.sizes(chosen);
       resize(root, 1440, 900);
 
-      var back = PaneResize.start(dock.component(), text -> {}, () -> {});
+      var back = PaneResize.start(dock, text -> {}, () -> {});
       resizeKey(back, KeyEvent.VK_ESCAPE);
       assertEquals(chosen, dock.sizes(), "Escape with no step");
 
-      var none = PaneResize.start(dock.component(), text -> {}, () -> {});
+      var none = PaneResize.start(dock, text -> {}, () -> {});
       resizeKey(none, KeyEvent.VK_ENTER);
       assertEquals(chosen, dock.sizes(), "Return with no step");
 
-      var kept = PaneResize.start(dock.component(), text -> {}, () -> {});
+      var kept = PaneResize.start(dock, text -> {}, () -> {});
       var pair = choosePair(kept);
       int limited = pair.getDividerLocation();
       resizeKey(kept, KeyEvent.VK_LEFT);
@@ -204,6 +211,79 @@ class StudioDeskLayoutTest {
           dock.sizes().editor(),
           1e-9);
     });
+  }
+
+  /// The desk records a drag only while the pointer's own event is being dispatched, so the drag
+  /// goes through the event queue of a shown window.
+  @Test
+  @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
+  void escapeUndoesAMouseDragMadeWhileResizingPanes() throws Exception {
+    var frame =
+        onEdt(() -> {
+          owner = open(Theme.DARK);
+          var window = new JFrame("Pane resize test");
+          window.setAutoRequestFocus(false);
+          window.setContentPane(owner);
+          window.setSize(1440, 900);
+          window.setVisible(true);
+          return window;
+        });
+    try {
+      await("demo site is loaded", () -> !owner.loading());
+      var mode = new PaneResize[1];
+      var pair = new JSplitPane[1];
+      var at = new int[1];
+      var saved = new PaneLayout.Sizes[1];
+      SwingUtilities.invokeAndWait(() -> {
+        var dock = owner.dockHost();
+        var defaults = dock.sizes();
+        dock.sizes(new PaneLayout.Sizes(defaults.left(), defaults.right(), .5, defaults.bottom()));
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        frame.validate();
+        saved[0] = owner.dockHost().sizes();
+        mode[0] = PaneResize.start(owner.dockHost(), text -> {}, () -> {});
+        pair[0] = choosePair(mode[0]);
+        at[0] = pair[0].getDividerLocation();
+        var divider = ((BasicSplitPaneUI) pair[0].getUI()).getDivider();
+        post(divider, MouseEvent.MOUSE_PRESSED, 3);
+        post(divider, MouseEvent.MOUSE_DRAGGED, -97);
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        // The release is read against where the divider now is. The split is its own validate
+        // root, so validating the window would not lay it out.
+        pair[0].validate();
+        post(((BasicSplitPaneUI) pair[0].getUI()).getDivider(), MouseEvent.MOUSE_RELEASED, 3);
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(pair[0].getDividerLocation() < at[0], "dragged");
+        assertNotEquals(saved[0], owner.dockHost().sizes(), "the drag was recorded");
+        resizeKey(mode[0], KeyEvent.VK_ESCAPE);
+        assertEquals(saved[0], owner.dockHost().sizes());
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        pair[0].validate();
+        assertEquals(at[0], pair[0].getDividerLocation());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(frame::dispose);
+    }
+  }
+
+  private static void post(Component divider, int id, int x) {
+    Toolkit.getDefaultToolkit()
+        .getSystemEventQueue()
+        .postEvent(
+            new MouseEvent(
+                divider,
+                id,
+                System.currentTimeMillis(),
+                InputEvent.BUTTON1_DOWN_MASK,
+                x,
+                50,
+                1,
+                false,
+                MouseEvent.BUTTON1));
   }
 
   /// Tabs to the divider between the editor and the preview.

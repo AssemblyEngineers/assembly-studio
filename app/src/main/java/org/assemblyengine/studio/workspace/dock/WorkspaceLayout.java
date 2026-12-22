@@ -92,7 +92,7 @@ public final class WorkspaceLayout {
 
   public void resizeWithKeyboard() {
     if (resize == null) {
-      resize = PaneResize.start(dock.component(), status::message, () -> resize = null);
+      resize = PaneResize.start(dock, status::message, () -> resize = null);
       if (resize != null) dock.paneResizeStarted();
     }
   }
