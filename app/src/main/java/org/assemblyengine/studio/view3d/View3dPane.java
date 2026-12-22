@@ -3286,8 +3286,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// Frames in 3D the cells that a marker picked on the profile stands for.
-  private void frameProfileCells(Jobs.Box cells) {
-    boolean focused = profile.isFocusOwner();
+  private void frameProfileCells(Jobs.Box cells, Runnable then) {
+    // A pick from the list arrives while the list has the focus, so what counts is where the focus
+    // was in this window.
+    var window = SwingUtilities.getWindowAncestor(this);
+    boolean focused = window != null && window.getMostRecentFocusOwner() == profile;
     var extent =
         new SliceSource.Extent(
             cell(cells.min().x()),
@@ -3299,6 +3302,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     profileFrameMove.accept(() -> {
       setMode(ViewMode.SCENE);
       frameFinding(extent);
+      then.run();
     });
     // The chart just gave up its place to the view, so the keyboard goes there with it.
     if (focused) requestFocusInWindow();

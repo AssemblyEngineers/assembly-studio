@@ -192,15 +192,20 @@ final class ProfileFeeds {
               sideOn,
               source.element(),
               source.selectedAt(),
+              this::live,
               this::picked);
       if (!active) return;
       data = next;
       ProfileFeeds.this.changed();
     }
 
+    private boolean live() {
+      return active && !closed;
+    }
+
     /// A pick can arrive after the source went, from a list opened while it was there.
     private void picked(ProfileSource.Pick pick) {
-      if (active && !closed) source.picked(pick);
+      if (live()) source.picked(pick);
     }
 
     @Override

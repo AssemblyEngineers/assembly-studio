@@ -392,19 +392,31 @@ final class SelectionReveal implements AutoCloseable {
     if (!(phase instanceof Ready ready)) return;
     var change = new Changing(target);
     phase = change;
+    boolean handedOver = false;
     try {
+      // A preview that has to be brought forward runs the change a turn later.
       movePreview.accept(() -> {
-        if (!isCurrent(change)) return;
-        var outcome = update.apply(change);
-        if (isCurrent(change)) complete(change, ready, outcome);
+        try {
+          if (!isCurrent(change)) return;
+          var outcome = update.apply(change);
+          if (isCurrent(change)) complete(change, ready, outcome);
+        } finally {
+          settle(change, ready);
+        }
       });
+      handedOver = true;
     } finally {
-      if (phase == change || phase == Inactive.SELECTION_CHANGED) {
-        clearStatus();
-        if (phase != Inactive.CLOSED) publishNotice(currentTarget.get(), null, ready.notice());
-      }
-      if (phase instanceof Ready) availabilityChanged.run();
+      if (!handedOver) settle(change, ready);
     }
+  }
+
+  /// Leaves the interaction ready again after a change that did not complete it.
+  private void settle(Changing change, Ready previous) {
+    if (phase == change || phase == Inactive.SELECTION_CHANGED) {
+      clearStatus();
+      if (phase != Inactive.CLOSED) publishNotice(currentTarget.get(), null, previous.notice());
+    }
+    if (phase instanceof Ready) availabilityChanged.run();
   }
 
   private boolean isCurrent(Changing change) {

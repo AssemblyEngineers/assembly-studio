@@ -5,6 +5,8 @@ import java.util.List;
 /// Shared plot coordinates keep ticks, data and the pointer on the same axes, even with normalized
 /// heights.
 ///
+/// @param length where the section ends
+/// @param span the distance across the plot, which a side on chart draws out past the section
 /// @param low the normalized height at the bottom edge
 /// @param high the normalized height at the top edge
 /// @param heightUnit what a height is divided by to normalize it
@@ -14,7 +16,8 @@ record ProfilePlot(
     int top,
     int width,
     int height,
-    double longest,
+    double length,
+    double span,
     double low,
     double high,
     double heightUnit,
@@ -25,7 +28,7 @@ record ProfilePlot(
   static ProfilePlot fit(
       List<ProfileData> drawn, int left, int top, int width, int height, int headroom) {
     var extent = Extent.of(drawn);
-    double longest = Math.max(extent.longest, 1);
+    double span = Math.max(extent.longest, 1);
     // Keep even distant outliers finite and leave room for padding without rounding it away.
     double heightUnit = Math.max(1, Math.max(Math.abs(extent.low), Math.abs(extent.high)) / 1e12);
     double low = extent.low / heightUnit;
@@ -44,14 +47,14 @@ record ProfilePlot(
     double spare = 0;
     if (sideOn) {
       // Use one scale on both axes and give any spare room to the shorter span.
-      scaleY = Math.min(width / longest, scaleY);
-      longest = width / scaleY;
+      scaleY = Math.min(width / span, scaleY);
+      span = width / scaleY;
       spare = (height - room) / scaleY - (high - low);
     }
     low -= spare / 2;
     high += spare / 2 + room / scaleY;
     return new ProfilePlot(
-        left, top, width, height, longest, low, high, heightUnit, scaleY, sideOn);
+        left, top, width, height, extent.longest, span, low, high, heightUnit, scaleY, sideOn);
   }
 
   int right() {
@@ -64,7 +67,7 @@ record ProfilePlot(
 
   /// The pixel column of a distance.
   double x(double distance) {
-    return left + distance / longest * width;
+    return left + distance / span * width;
   }
 
   /// The pixel row of a height.
@@ -73,15 +76,16 @@ record ProfilePlot(
   }
 
   double distanceAt(double x) {
-    return Math.clamp((x - left) / width * longest, 0, longest);
+    return Math.clamp((x - left) / width * span, 0, length);
   }
 
   double heightAt(double y) {
     return (low + (bottom() - y) / scaleY) * heightUnit;
   }
 
+  /// Whether a pixel is over the section, where there is a distance and a height to read.
   boolean contains(int x, int y) {
-    return x >= left && x <= right() && y >= top && y <= bottom();
+    return x >= left && x <= Math.round(x(length)) && y >= top && y <= bottom();
   }
 
   /// The distances and heights that the lines, bands and markers cover.
