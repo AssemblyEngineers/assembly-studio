@@ -73,7 +73,7 @@ final class DisplayedFrame {
     if (frame == null || frame.isEmpty()) return false;
     var drawn = frame.params();
     return drawn.camera().equals(camera)
-        && (drawn.seeThrough() > 0) == seeThrough
+        && drawn.seesThrough() == seeThrough
         && drawn.matchesViewport(pixelsWide, pixelsHigh, pixelScale, cut)
         && drawn.sceneRevision() == sceneRevision.get();
   }

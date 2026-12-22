@@ -23,7 +23,10 @@ import static org.lwjgl.opengl.GL11C.GL_UNPACK_ALIGNMENT;
 import static org.lwjgl.opengl.GL11C.GL_UNSIGNED_BYTE;
 import static org.lwjgl.opengl.GL11C.GL_UNSIGNED_INT;
 import static org.lwjgl.opengl.GL11C.GL_UNSIGNED_SHORT;
+import static org.lwjgl.opengl.GL11C.GL_VIEWPORT;
+import static org.lwjgl.opengl.GL11C.glGetIntegerv;
 import static org.lwjgl.opengl.GL13C.GL_TEXTURE0;
+import static org.lwjgl.opengl.GL13C.GL_TEXTURE1;
 import static org.lwjgl.opengl.GL13C.glActiveTexture;
 import static org.lwjgl.opengl.GL15C.GL_ARRAY_BUFFER;
 import static org.lwjgl.opengl.GL15C.GL_CLAMP_TO_EDGE;
@@ -103,6 +106,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 
@@ -227,6 +231,9 @@ final class GlScene {
   /// See [MarkStyle].
   static final int MARKS = MarkStyle.TOKENS.size() + 1;
 
+  // The logical pixels over which an element's dimming fades in from its edge.
+  private static final float EDGE_PIXELS = 14;
+
   /// How much of a finding marker's opacity shows where something in front of it hides it.
   private static final float HIDDEN_OPACITY = 0.35f;
 
@@ -290,10 +297,17 @@ final class GlScene {
       uniform vec3 uMark[16];
       // Scales a layer quad's opacity, to draw a finding marker faintly where it is hidden.
       uniform float uGhost;
-      // The see-through sphere: its center and radius in blocks, and which part of the world a draw
-      // is of: 0 the whole of it, 1 what lies outside the sphere, 2 what lies inside.
-      uniform vec4 uSee;
+      // Which part of the world a draw is of: 0 the whole of it, 1 what see-through leaves opaque,
+      // 2 what it dims, 3 the translucent quads. What it dims is what lies in the sphere, or, with
+      // uElement set, what is nearer than the far side of the element's grown cells at its pixel.
       uniform int uSeePass;
+      uniform vec4 uSee;
+      uniform bool uElement;
+      uniform sampler2D uFar;
+      // The most pixels over which the element's dimming fades in from its edge, and how many the
+      // margin around its cells covers one block from the eye.
+      uniform float uSoft;
+      uniform float uMargin;
       // Distance fog toward the canvas: the eye, the canvas color, and where the fog begins, where
       // it is thickest and how thick it gets there. A thickness of zero turns it off.
       uniform vec3 uEye;
@@ -306,8 +320,8 @@ final class GlScene {
       const float STRENGTH[6] = float[6](0.0, 0.4, 0.45, 0.45, 0.6, 0.85);
       // The share of the highlight's color over what lies under it.
       const float SELECTED_ALPHA = 0.45;
-      // The opacity of the world at the middle of the see-through sphere, which rises to full at its
-      // edge so the sphere does not end in a hard rim.
+      // The opacity of the world see-through dims. In the sphere it rises to full at the edge, so
+      // the sphere does not end in a hard rim.
       const float SEE_ALPHA = 0.3;
       // The opacity of water that has no texture, which is a flat color. It is the alpha of the
       // game's water texture, 160 of 255.
@@ -316,6 +330,45 @@ final class GlScene {
       // it: up, down, north, south, west and east. Any other alpha is a quad drawn from both sides.
       const vec3 FACE_OUT[7] = vec3[7](vec3(0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0),
           vec3(0.0, 0.0, -1.0), vec3(0.0, 0.0, 1.0), vec3(-1.0, 0.0, 0.0), vec3(1.0, 0.0, 0.0));
+
+      // How many points of a disc around the pixel tell how near the element's edge it is.
+      const int TAPS = 32;
+
+      // Whether the element's far side lies beyond this fragment at `at`, in pixels.
+      bool beyond(vec2 at) {
+        ivec2 last = textureSize(uFar, 0) - 1;
+        ivec2 pixel = clamp(ivec2(floor(at)), ivec2(0), last);
+        return texelFetch(uFar, pixel, 0).r > gl_FragCoord.z;
+      }
+
+      // How far the element's dimming has come in at this fragment, from 0 at its edge to 1 a
+      // softening distance inside it, so it ends without a hard rim as the sphere's does. It only
+      // ever fades what is already in front of the element.
+      float inward() {
+        // The fade is never wider than the margin looks at the element's depth, so the element's
+        // own cells are dimmed in full however small they are on screen. One less window depth is
+        // nearly the near plane over the distance, which gives the far side's distance from this
+        // fragment's.
+        float behind = 1.0 - texelFetch(uFar, ivec2(gl_FragCoord.xy), 0).r;
+        float margin = uMargin * gl_FragCoord.w * behind / (1.0 - gl_FragCoord.z);
+        float soft = min(uSoft, margin);
+        // Most fragments are well inside, which eight points at full reach already show.
+        int covered = 0;
+        for (int i = 0; i < 8; i++) {
+          float angle = 0.78539816 * float(i);
+          if (beyond(gl_FragCoord.xy + soft * vec2(cos(angle), sin(angle)))) covered++;
+        }
+        if (covered == 8) return 1.0;
+        covered = 0;
+        for (int i = 0; i < TAPS; i++) {
+          // A golden angle spiral spreads the points evenly over the disc.
+          float angle = 2.39996323 * float(i);
+          float reach = soft * sqrt((float(i) + 0.5) / float(TAPS));
+          if (beyond(gl_FragCoord.xy + reach * vec2(cos(angle), sin(angle)))) covered++;
+        }
+        // A straight edge leaves half the disc covered on it and all of it a radius inside.
+        return smoothstep(0.5, 1.0, float(covered) / float(TAPS));
+      }
 
       void main() {
         // A face belongs to the cell behind it, so the walls on the edge of a region go with the
@@ -349,13 +402,20 @@ final class GlScene {
         }
         float see = 1.0;
         if (uSeePass != 0) {
-          float d = distance(vWorld, uSee.xyz);
-          if (uSeePass == 1 && d < uSee.w) discard;
-          // Pass 3 is the translucent quads, which are all drawn, fading inside the sphere.
-          if (uSeePass == 2 || uSeePass == 3) {
-            if (uSeePass == 2 && d >= uSee.w) discard;
-            see = mix(SEE_ALPHA, 1.0, smoothstep(0.6 * uSee.w, uSee.w, d));
+          bool dimmed;
+          float faded;
+          if (uElement) {
+            dimmed = beyond(gl_FragCoord.xy);
+            faded = dimmed && uSeePass != 1 ? mix(1.0, SEE_ALPHA, inward()) : 1.0;
+          } else {
+            float d = distance(vWorld, uSee.xyz);
+            dimmed = d < uSee.w;
+            faded = mix(SEE_ALPHA, 1.0, smoothstep(0.6 * uSee.w, uSee.w, d));
           }
+          if (uSeePass == 1 && dimmed) discard;
+          if (uSeePass == 2 && !dimmed) discard;
+          // The translucent quads are all drawn, and fade where see-through dims.
+          if (uSeePass != 1) see = faded;
         }
         uint mark = (vFlags >> 3) & 7u;
         if (mark == 7u) {
@@ -435,6 +495,13 @@ final class GlScene {
   private final int ghost;
   private final int seeSphere;
   private final int seePass;
+  private final int seeElement;
+  private final int farSampler;
+  private final int softUniform;
+  private final int marginUniform;
+  // Made for the first frame that sees through to an element, so a view that never does pays
+  // nothing for it.
+  private SeeThroughDepth farDepth;
   private final int annotation;
   private final int annotationPixels;
   private final int eyeUniform;
@@ -541,6 +608,10 @@ final class GlScene {
     ghost = glGetUniformLocation(program, "uGhost");
     seeSphere = glGetUniformLocation(program, "uSee");
     seePass = glGetUniformLocation(program, "uSeePass");
+    seeElement = glGetUniformLocation(program, "uElement");
+    farSampler = glGetUniformLocation(program, "uFar");
+    softUniform = glGetUniformLocation(program, "uSoft");
+    marginUniform = glGetUniformLocation(program, "uMargin");
     annotation = glGetUniformLocation(program, "uAnnotation");
     annotationPixels = glGetUniformLocation(program, "uAnnotationPixels");
     eyeUniform = glGetUniformLocation(program, "uEye");
@@ -1032,14 +1103,21 @@ final class GlScene {
                 || tile.pass() == Pass.ANNOTATION);
   }
 
-  /// A sphere in which the world is drawn translucent so what lies inside it shows.
+  /// Where the world is drawn translucent so what lies beyond it shows: in a sphere, or in front of
+  /// an element's cells as the eye sees them.
   ///
   /// @param x the sphere's center in blocks
   /// @param y the center's height in blocks
   /// @param z the center's depth in blocks
   /// @param radius its radius in blocks, or zero for no sphere
-  record SeeThrough(float x, float y, float z, float radius) {
+  /// @param element the element's cells as boxes, or empty for none. The same list should be given
+  ///   for every frame while the cells stay the same, since a new one is uploaded again
+  record SeeThrough(float x, float y, float z, float radius, List<LanguageServer.Box> element) {
     static final SeeThrough OFF = new SeeThrough(0, 0, 0, 0);
+
+    SeeThrough(float x, float y, float z, float radius) {
+      this(x, y, z, radius, List.of());
+    }
   }
 
   /// Draws the visible scene into the bound framebuffer.
@@ -1086,6 +1164,8 @@ final class GlScene {
     drawBackdrop(markRgb, stage, pixelX, pixelY);
     glEnable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
+    glBeginQuery(TIME_ELAPSED, timers[2 * timerSet]);
+    int far = drawFarDepth(matrix, see);
     glUseProgram(program);
     glUniformMatrix4fv(viewProjection, false, matrix);
     glUniform1i(atlasSampler, 0);
@@ -1098,9 +1178,9 @@ final class GlScene {
     glUniform1i(annotation, 0);
     glUniform2f(annotationPixels, pixelX, pixelY);
     useFog(eye, stage);
+    useFarDepth(far, matrix, pixelX);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, atlasTexture);
-    glBeginQuery(TIME_ELAPSED, timers[2 * timerSet]);
     drawWorld(see);
 
     glEnable(GL_POLYGON_OFFSET_FILL);
@@ -1206,11 +1286,44 @@ final class GlScene {
     stats.translucentQuads = counted;
   }
 
-  // Draw opaque terrain outside the sphere first so it can still occlude terrain inside. Blend
-  // the inside faces in opaque-pass order with depth writes off, so later design cells can show
-  // through them. The separate water pass handles the scene's translucent geometry.
+  /// Whether an element has been drawn see-through, which is what first makes the pass for its far
+  /// side. A scene that never does holds nothing for it.
+  boolean hasFarDepth() {
+    return farDepth != null;
+  }
+
+  // The texture of the element's far side, or 0 when no element is seen through to.
+  private int drawFarDepth(float[] matrix, SeeThrough see) {
+    if (see.element().isEmpty()) return 0;
+    if (farDepth == null) farDepth = new SeeThroughDepth();
+    return farDepth.draw(matrix, see.element());
+  }
+
+  // Without an element the sampler stays on the atlas's unit, so it never names an empty one.
+  private void useFarDepth(int far, float[] matrix, float pixelX) {
+    glUniform1i(seeElement, far == 0 ? 0 : 1);
+    glUniform1i(farSampler, far == 0 ? 0 : 1);
+    if (far == 0) return;
+    var viewport = new int[4];
+    glGetIntegerv(GL_VIEWPORT, viewport);
+    // pixelX is a logical pixel in clip units, of which the viewport is two across.
+    glUniform1f(softUniform, EDGE_PIXELS * pixelX * viewport[2] / 2);
+    // The matrix's second row is the camera's up vector scaled by the focal length.
+    double focal = Math.sqrt(matrix[1] * matrix[1] + matrix[5] * matrix[5] + matrix[9] * matrix[9]);
+    glUniform1f(marginUniform, (float) (SeeThroughDepth.MARGIN * focal * viewport[3] / 2));
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, far);
+  }
+
+  private static boolean seesThrough(SeeThrough see) {
+    return see.radius() > 0 || !see.element().isEmpty();
+  }
+
+  // Draw the terrain see-through leaves opaque first so it can still occlude the dimmed terrain.
+  // Blend the dimmed faces in opaque-pass order with depth writes off, so later design cells can
+  // show through them. The separate water pass handles the scene's translucent geometry.
   private void drawWorld(SeeThrough see) {
-    if (see.radius() <= 0) {
+    if (!seesThrough(see)) {
       glUniform1i(seePass, 0);
       drawPass(Pass.WORLD);
       return;
@@ -1275,12 +1388,15 @@ final class GlScene {
   // mask, the blend and the offset are put back as they were found, since the passes after this one
   // set their own and a draw after those must not inherit these.
   private void drawTranslucent(double[] eye, SeeThrough see) {
-    // Pass 3 fades what lies inside the sphere and draws what lies outside it whole.
-    glUniform1i(seePass, see.radius() > 0 ? 3 : 0);
+    // Pass 3 fades what see-through dims and draws the rest whole.
+    glUniform1i(seePass, seesThrough(see) ? 3 : 0);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(false);
     drawTranslucentPass(Pass.WORLD, eye);
+    // The element's own water lies short of its far side and is what is being looked at. Only the
+    // world stands in front of an element.
+    if (!see.element().isEmpty()) glUniform1i(seePass, 0);
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(-1f, -1f);
     drawTranslucentPass(Pass.DESIGN, eye);
@@ -1418,6 +1534,8 @@ final class GlScene {
     glDeleteProgram(program);
     grid.release();
     backdrop.release();
+    if (farDepth != null) farDepth.release();
+    farDepth = null;
     indexBuffer = 0;
     atlasFingerprint = null;
     indexedQuads = 0;
