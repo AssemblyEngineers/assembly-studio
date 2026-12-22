@@ -242,7 +242,11 @@ final class ProfileChart extends JComponent {
     @Override
     public void mousePressed(MouseEvent event) {
       view.requestFocusInWindow();
-      pressed = SwingUtilities.isLeftMouseButton(event) ? event.getPoint() : null;
+      // A click that asks for the menu, such as Control with the button on macOS, picks nothing.
+      pressed =
+          SwingUtilities.isLeftMouseButton(event) && !event.isPopupTrigger()
+              ? event.getPoint()
+              : null;
     }
 
     @Override

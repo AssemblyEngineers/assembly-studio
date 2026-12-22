@@ -193,7 +193,7 @@ class WorkspaceAvailabilityTest {
           """
           file.next-tab file.previous-tab file.move-tab-left file.move-tab-right file.start-from-server file.locate-recent-site file.compare-with-disk file.reload-from-disk file.keep-my-version
           file.open-recent-site file.retry-recent-site file.remove-missing-sites
-          file.toggle-missing-sites file.remove-missing-site view.overlay-layers view.pick-overlay-item
+          file.toggle-missing-sites file.remove-missing-site view.overlay-layers view.pick-profile-marker view.pick-overlay-item
           app.reopen-sites app.reduce-motion view.show-commands app.skip-solve-preview go.source-change
           site.snapshots site.snapshot-details plan.compare plan.show-history plan.staging plan.render plan.note
           extensions.disable extensions.manage
@@ -296,7 +296,7 @@ class WorkspaceAvailabilityTest {
           edit.undo edit.redo edit.complete edit.format edit.check-format file.start-from-server
           edit.rename-element file.new-design file.add-example-design file.move-tab-right
           file.open-recent-site file.retry-recent-site file.remove-missing-sites file.compare-with-disk file.reload-from-disk file.keep-my-version
-          file.toggle-missing-sites file.remove-missing-site view.overlay-layers view.pick-overlay-item
+          file.toggle-missing-sites file.remove-missing-site view.overlay-layers view.pick-profile-marker view.pick-overlay-item
           site.snapshots site.snapshot-details
           app.reopen-sites app.reduce-motion view.show-commands app.skip-solve-preview go.source-change
           file.locate-recent-site engine.change-snapshot engine.change-block-list engine.output view.tasks

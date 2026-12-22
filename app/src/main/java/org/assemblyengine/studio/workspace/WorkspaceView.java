@@ -1756,6 +1756,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return hostFactory.apply(panes, this);
   }
 
+  /// Opens the picker over the chart that is on screen, opening the panel when neither is.
+  private void pickProfileMarker() {
+    if (view3d.profileShowing()) {
+      view3d.chooseProfileMarker();
+      return;
+    }
+    dock.focusPane(WorkspacePanes.PROFILE);
+    // A pane just revealed takes its size on a later turn, and the picker is placed by it.
+    SwingUtilities.invokeLater(view3d::chooseProfileMarker);
+  }
+
   private ProfilePane createProfilePane() {
     view3d.onProfileFrame(previewCommands::move);
     var pane =
@@ -3644,6 +3655,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "view.profile-panel",
         () -> dock.focusPane(WorkspacePanes.PROFILE),
         () -> view3d.hasProfiles() ? null : "No extension supplies a profile for this site.");
+    commands.bind(
+        "view.pick-profile-marker",
+        this::pickProfileMarker,
+        view3d::profileMarkerUnavailableReason);
     commands.bind(
         "view.runs",
         () -> {

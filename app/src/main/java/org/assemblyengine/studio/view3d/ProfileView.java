@@ -8,6 +8,7 @@ import java.awt.GridBagLayout;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
@@ -21,6 +22,8 @@ import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.ListRows;
+import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
@@ -196,6 +199,49 @@ final class ProfileView extends StudioPanel {
   /// Takes the cells of each marker picked, before its source hears of the pick.
   void onFrame(Consumer<Jobs.Box> action) {
     frame = action;
+  }
+
+  /// A marker the chart shows, with the source that supplied it.
+  ///
+  /// @param key tells it from a marker of another source with the same id
+  record MarkerChoice(String key, ProfileData source, ProfileSource.Marker marker) {
+    String where() {
+      var at = ProfileChart.station(marker.distance());
+      return marker.state() == ProfileSource.MarkerState.NORMAL
+          ? at
+          : at + " · " + ProfileChart.stateName(marker.state());
+    }
+  }
+
+  /// The markers on the chart, from the start of the section to its end.
+  List<MarkerChoice> markerChoices() {
+    var choices = new ArrayList<MarkerChoice>();
+    for (int i = 0; i < shown.size(); i++) {
+      var data = shown.get(i);
+      for (var marker : data.markers())
+        choices.add(new MarkerChoice(i + "|" + marker.id(), data, marker));
+    }
+    choices.sort(Comparator.comparingDouble(choice -> choice.marker().distance()));
+    return choices;
+  }
+
+  /// The keyboard's way to pick: the markers by their labels.
+  QuickPicker<MarkerChoice> markerPicker() {
+    var items = markerChoices();
+    return new QuickPicker<MarkerChoice>(
+        "profileMarker",
+        "Search profile markers",
+        () -> items,
+        choice -> choice.marker().label(),
+        MarkerChoice::where,
+        MarkerChoice::key,
+        choice -> new ListRows.Cell(choice.marker().label(), choice.where()),
+        new QuickPicker.Recents(0),
+        blank -> blank ? "The profile has no markers to pick." : "No profile marker matches.",
+        choice -> {
+          pickMarker(choice.source(), choice.marker());
+          return true;
+        });
   }
 
   /// Picks a marker: frames its cells and tells the source that supplied it.

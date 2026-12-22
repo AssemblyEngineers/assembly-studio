@@ -626,6 +626,7 @@ public final class MenuBars {
               surface,
               "view.overlay-layers",
               "view.pick-overlay-item",
+              "view.pick-profile-marker",
               SEPARATOR,
               "view.zoom-in",
               "view.zoom-out",
