@@ -402,6 +402,47 @@ class ModuleContextTest {
   }
 
   @Test
+  void aSeeThroughRequestCarriesTheModulesIdAndEndsWithTheModule() throws Exception {
+    var host = new Host();
+    var requests = new ArrayList<String>();
+    var camera =
+        new AttributedCamera() {
+          @Override
+          public Workspace.CameraPlace current() {
+            return host.place;
+          }
+
+          @Override
+          public Registration listen(Consumer<Workspace.CameraPlace> listener) {
+            return () -> {};
+          }
+
+          @Override
+          public void requestMove(Workspace.CameraPlace next) {}
+
+          @Override
+          public Registration seeThrough(String element, String extension) {
+            var request = extension + " " + element;
+            requests.add(request);
+            return () -> requests.remove(request);
+          }
+        };
+    edt(() -> {
+      var services = new TestModuleServices().bindings();
+      var context = new ModuleContext(root, host.selection, camera, services, message -> {});
+      var first = context.camera().seeThrough("tunnel");
+      context.camera().seeThrough("adit");
+      var module = services.componentId();
+      assertEquals(List.of(module + " tunnel", module + " adit"), requests);
+      first.close();
+      assertEquals(List.of(module + " adit"), requests);
+      context.close();
+      assertEquals(List.of(), requests);
+      return null;
+    });
+  }
+
+  @Test
   void selectionAndCameraAreDelegatedButListenersBelongToTheContext() throws Exception {
     var host = new Host();
     var failures = new ArrayList<ExtensionCalls.Notice>();
