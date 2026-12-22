@@ -52,9 +52,35 @@ final class OverlayMarks {
 
   static void finite(Workspace.Point point) {
     java.util.Objects.requireNonNull(point, "Overlay point is null.");
-    if (!Double.isFinite(point.x()) || !Double.isFinite(point.y()) || !Double.isFinite(point.z())) {
+    if (!isPlaced(point)) {
       throw new IllegalArgumentException("Overlay coordinates must be finite.");
     }
+  }
+
+  /// Whether a point is there and finite. What reads geometry outside a paint pass asks this and
+  /// leaves the rest out, since the pass is what reports it.
+  static boolean isPlaced(Workspace.Point point) {
+    return point != null
+        && Double.isFinite(point.x())
+        && Double.isFinite(point.y())
+        && Double.isFinite(point.z());
+  }
+
+  /// The points a primitive is drawn from, or none for a label, a pickable or a primitive with a
+  /// point missing.
+  static List<Workspace.Point> corners(Viewport.Primitive primitive) {
+    var corners =
+        switch (primitive) {
+          case Viewport.Line line -> java.util.Arrays.asList(line.from(), line.to());
+          case Viewport.Shape shape -> shape.vertices();
+          case Viewport.ShadedColumn column ->
+              java.util.Arrays.asList(column.minimum(), column.maximum());
+          case Viewport.Outline outline ->
+              java.util.Arrays.asList(outline.minimum(), outline.maximum());
+          case Viewport.Label label -> List.<Workspace.Point>of();
+          case Viewport.Pickable pickable -> List.<Workspace.Point>of();
+        };
+    return corners.stream().allMatch(OverlayMarks::isPlaced) ? corners : List.of();
   }
 
   static void box(Workspace.Point minimum, Workspace.Point maximum) {

@@ -12,10 +12,14 @@ import java.util.regex.Pattern;
 /// Studio draws an overlay over the 3D view, with no depth test, and in the Top and Side slices. A
 /// slice covers one block on its axis (Y in Top, Z in Side), from the lower bound up to but not
 /// including the upper one. A [Line], a [Shape] and an [Outline] show the part inside that range,
-/// seen along the axis, a [Label] shows when its point is inside, and a [ShadedColumn] shows when
-/// it crosses the middle of the block. A layer is one overlay a module registers. The builder can
-/// switch a layer off in the key over the view. A switched-off layer is neither drawn nor picked,
-/// and a module has no way to read or change the switch.
+/// seen along the axis. What has some thickness along the axis includes its lower bound and not its
+/// upper one, so an outline from Y 5 to 6 shows on layer 5 only. A flat box, shape or line, and a
+/// [Label]'s point, at exactly 6 belong to layer 6. A [ShadedColumn] shows when it crosses the
+/// middle of the block. What a slice shows can also be picked there.
+///
+/// A layer is one overlay a module registers. The builder can switch a layer off in the key over
+/// the view. A switched-off layer is neither drawn nor picked, and a module has no way to read or
+/// change the switch.
 public interface Viewport {
   /// A drawing command backed by a tool published by this module's component. Studio can edit a
   /// selected element of a kind the tool supports. When the tool supports a single kind, Studio can

@@ -16,8 +16,10 @@ import org.assemblyengine.studio.schematic.SchematicView.Mode;
 import org.assemblyengine.studio.theme.StudioTheme;
 
 /// Draws the part of an overlay inside one layer or section, seen along the slice's axis. The slice
-/// covers one block, from `at` up to but not including `at + 1`. A shaded column is the exception:
-/// it shows when it covers the middle of the block, as the cells do.
+/// covers one block, from `at` up to but not including `at + 1`. What has some thickness along the
+/// axis shows where it overlaps that block, and what is flat shows in the block that holds it. A
+/// shaded column is the exception: it shows when it covers the middle of the block, as the cells
+/// do.
 ///
 /// @param transform from the slice's two axes to the screen
 /// @param mode Top, whose axis is Y, or Side, whose axis is Z
@@ -27,6 +29,11 @@ record OverlaySlicePainter(AffineTransform transform, Mode mode, int at) {
   private static final double END_ON = 0.5;
 
   private double depth(Workspace.Point point) {
+    return depth(mode, point);
+  }
+
+  /// A position along the slice's axis.
+  static double depth(Mode mode, Workspace.Point point) {
     return mode == Mode.PLAN ? point.y() : point.z();
   }
 
@@ -39,9 +46,19 @@ record OverlaySlicePainter(AffineTransform transform, Mode mode, int at) {
     return flat;
   }
 
-  // A range that only reaches the upper bound belongs to the next block.
+  /// The first block along the axis that shows something spanning `low` to `high`.
+  static double firstBlock(double low) {
+    return Math.floor(low);
+  }
+
+  /// The last such block. A range that only reaches into a block's lower bound does not show there,
+  /// and a flat one belongs to the block it lies in.
+  static double lastBlock(double low, double high) {
+    return low == high ? Math.floor(low) : Math.ceil(high) - 1;
+  }
+
   private boolean crosses(double low, double high) {
-    return low < at + 1.0 && high >= at;
+    return firstBlock(low) <= at && at <= lastBlock(low, high);
   }
 
   /// Draws a line, shape, column or outline, and returns whether any of it reached `scene`.
@@ -79,17 +96,23 @@ record OverlaySlicePainter(AffineTransform transform, Mode mode, int at) {
     double start = depth(from);
     double end = depth(to);
     if (!crosses(Math.min(start, end), Math.max(start, end))) return false;
-    double first = 0;
-    double last = 1;
-    if (start != end) {
-      double lower = (at - start) / (end - start);
-      double upper = (at + 1.0 - start) / (end - start);
-      first = Math.max(0, Math.min(lower, upper));
-      last = Math.min(1, Math.max(lower, upper));
-    }
-    var a = screen(between(from, to, first));
-    var b = screen(between(from, to, last));
+    var inside = span(mode, from, to, at);
+    var a = screen(inside.getFirst());
+    var b = screen(inside.getLast());
     return segment(g, new Line2D.Double(a, b), width, line.style(), scene, targets);
+  }
+
+  /// The two ends of the part of a line between the bounds of one block that it crosses.
+  static List<Workspace.Point> span(
+      Mode mode, Workspace.Point from, Workspace.Point to, double at) {
+    double start = depth(mode, from);
+    double end = depth(mode, to);
+    if (start == end) return List.of(from, to);
+    double lower = (at - start) / (end - start);
+    double upper = (at + 1.0 - start) / (end - start);
+    return List.of(
+        between(from, to, Math.max(0, Math.min(lower, upper))),
+        between(from, to, Math.min(1, Math.max(lower, upper))));
   }
 
   private boolean segment(
@@ -114,11 +137,11 @@ record OverlaySlicePainter(AffineTransform transform, Mode mode, int at) {
       Graphics2D g, Viewport.Shape shape, Rectangle scene, OverlayTargets targets) {
     OverlayScenePainter.planar(shape.vertices());
     g.setColor(StudioTheme.color(shape.colorToken()));
-    var vertices = clip(clip(shape.vertices(), at, 1), at + 1.0, -1);
-    if (vertices.isEmpty()
-        || !crosses(
-            vertices.stream().mapToDouble(this::depth).min().orElseThrow(),
-            vertices.stream().mapToDouble(this::depth).max().orElseThrow())) return false;
+    if (!crosses(
+        shape.vertices().stream().mapToDouble(this::depth).min().orElseThrow(),
+        shape.vertices().stream().mapToDouble(this::depth).max().orElseThrow())) return false;
+    var vertices = slab(mode, shape.vertices(), at);
+    if (vertices.isEmpty()) return false;
     var points = vertices.stream().map(this::screen).toList();
     var path = new Path2D.Double();
     double twiceArea = 0;
@@ -150,14 +173,20 @@ record OverlaySlicePainter(AffineTransform transform, Mode mode, int at) {
     return drawn;
   }
 
+  /// The part of a polygon between the bounds of one block along the axis.
+  static List<Workspace.Point> slab(Mode mode, List<Workspace.Point> vertices, double at) {
+    return clip(mode, clip(mode, vertices, at, 1), at + 1.0, -1);
+  }
+
   // The part of the polygon on one side of a depth: at or past it for `side` 1, up to it for -1.
-  private List<Workspace.Point> clip(List<Workspace.Point> vertices, double bound, int side) {
+  private static List<Workspace.Point> clip(
+      Mode mode, List<Workspace.Point> vertices, double bound, int side) {
     var kept = new ArrayList<Workspace.Point>(vertices.size() + 2);
     for (int i = 0; i < vertices.size(); i++) {
       var previous = vertices.get((i + vertices.size() - 1) % vertices.size());
       var current = vertices.get(i);
-      double before = side * (depth(previous) - bound);
-      double here = side * (depth(current) - bound);
+      double before = side * (depth(mode, previous) - bound);
+      double here = side * (depth(mode, current) - bound);
       if ((before < 0) != (here < 0))
         kept.add(between(previous, current, before / (before - here)));
       if (here >= 0) kept.add(current);
@@ -165,8 +194,7 @@ record OverlaySlicePainter(AffineTransform transform, Mode mode, int at) {
     return kept;
   }
 
-  private static Workspace.Point between(
-      Workspace.Point from, Workspace.Point to, double fraction) {
+  static Workspace.Point between(Workspace.Point from, Workspace.Point to, double fraction) {
     return new Workspace.Point(
         from.x() + fraction * (to.x() - from.x()),
         from.y() + fraction * (to.y() - from.y()),

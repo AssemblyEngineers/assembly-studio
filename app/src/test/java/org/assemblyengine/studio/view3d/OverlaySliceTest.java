@@ -93,6 +93,101 @@ class OverlaySliceTest {
     assertFalse(drawn(paint(Mode.ELEVATION, 4, label), 100, 150));
   }
 
+  // Plant: a box that only touches a block's lower bound shown, and picked, on that block.
+  @Test
+  void whatIsThickStopsBelowItsTopAndWhatIsFlatBelongsToItsBlock() throws Exception {
+    var box =
+        new Viewport.Outline(
+            point(1, 5, 1), point(9, 6, 9), "accent", "stroke-selection", Viewport.LineStyle.SOLID);
+    var flatBox =
+        new Viewport.Outline(
+            point(1, 6, 1), point(9, 6, 9), "accent", "stroke-selection", Viewport.LineStyle.SOLID);
+    var wall =
+        new Viewport.Shape(
+            List.of(point(1, 5, 5), point(9, 5, 5), point(9, 6, 5), point(1, 6, 5)), "accent");
+    var post = line(point(5, 5, 5), point(5, 6, 5), Viewport.LineStyle.SOLID);
+    assertTrue(drawn(paint(Mode.PLAN, 5, box), 100, 19));
+    assertFalse(drawn(paint(Mode.PLAN, 6, box), 100, 19));
+    assertTrue(drawn(paint(Mode.PLAN, 6, flatBox), 100, 19));
+    assertFalse(drawn(paint(Mode.PLAN, 5, flatBox), 100, 19));
+    assertTrue(drawn(paint(Mode.PLAN, 5, wall), 100, 99));
+    assertFalse(drawn(paint(Mode.PLAN, 6, wall), 100, 99));
+    assertTrue(drawn(paint(Mode.PLAN, 5, post), 100, 100));
+    assertFalse(drawn(paint(Mode.PLAN, 6, post), 100, 100));
+
+    var item = new Viewport.Pickable(List.of(box), "Box", () -> {});
+    var layer = onEdt(() -> layer(item));
+    onEdt(() -> render(layer, plan(), Mode.PLAN, 6));
+    assertNull(onEdt(() -> layer.pickAt(true, 100, 19)));
+    onEdt(() -> render(layer, plan(), Mode.PLAN, 5));
+    assertNotNull(onEdt(() -> layer.pickAt(true, 100, 19)));
+    onEdt(() -> {
+      layer.close();
+      return null;
+    });
+  }
+
+  // Plant: a changed-layer scan, or a preview's extent, that looks at shaded columns alone.
+  @Test
+  void aPreviewsChangedLayersAndExtentAreWhereTheSlicesDrawSomething() throws Exception {
+    var drawnThings =
+        List.<Viewport.Primitive>of(
+            line(point(2, 3, 5), point(8, 3, 5), Viewport.LineStyle.SOLID),
+            line(point(1, 1.5, 5), point(9, 6, 5), Viewport.LineStyle.SOLID),
+            line(point(5, 2, 2), point(5, 7, 2), Viewport.LineStyle.DASHED),
+            new Viewport.Shape(
+                List.of(point(1, 2, 1), point(9, 5, 1), point(9, 5, 9), point(1, 2, 9)), "accent"),
+            new Viewport.Outline(
+                point(1, 2.5, 1),
+                point(9, 4, 9),
+                "accent",
+                "stroke-selection",
+                Viewport.LineStyle.SOLID),
+            new Viewport.ShadedColumn(point(2, 1, 2), point(4, 3.6, 4), "accent"),
+            new Viewport.Pickable(
+                List.of(line(point(2, 4, 5), point(8, 4, 5), Viewport.LineStyle.SOLID)),
+                "Item",
+                () -> {}));
+    var nothing = new Viewport.Overlay(List.of());
+    for (var primitive : drawnThings) {
+      var proposed = new Viewport.Overlay(List.of(primitive));
+      var changes = SolveSliceChanges.compare(nothing, proposed);
+      var shownOn = new ArrayList<Integer>();
+      var changedOn = new ArrayList<Integer>();
+      for (int at = 0; at <= 9; at++) {
+        if (hasInk(paint(Mode.PLAN, at, primitive))) shownOn.add(at);
+        var nearest = changes.nearest(Mode.PLAN, at);
+        if (nearest != null && nearest == at) changedOn.add(at);
+      }
+      assertEquals(shownOn, changedOn, primitive.toString());
+      var extent = View3dPane.proposalExtent(proposed);
+      assertEquals((long) shownOn.getFirst(), extent.minY(), primitive.toString());
+      assertEquals((long) shownOn.getLast(), extent.maxY(), primitive.toString());
+    }
+  }
+
+  // Plant: a label, or a new tint of the same role, counted as a change; a moved line that is not.
+  @Test
+  void labelsAndTintsAreNoChangeAndAMovedLineIs() {
+    var path = line(point(2, 3, 5), point(8, 3, 5), Viewport.LineStyle.SOLID);
+    var before =
+        new Viewport.Overlay(List.of(path), List.of(new Viewport.LegendEntry("Path", "accent")));
+    var retinted =
+        new Viewport.Overlay(
+            List.of(
+                new Viewport.Line(point(8, 3, 5), point(2, 3, 5), "cad-snap", "stroke-selection"),
+                new Viewport.Label(point(5, 7, 5), "Clear", "cad-snap", "ui-caption")),
+            List.of(new Viewport.LegendEntry("Path", "cad-snap")));
+    assertNull(SolveSliceChanges.compare(before, retinted).nearest(Mode.PLAN, 7));
+    var moved =
+        new Viewport.Overlay(
+            List.of(line(point(2, 4, 5), point(8, 4, 5), Viewport.LineStyle.SOLID)),
+            before.legend());
+    var changes = SolveSliceChanges.compare(before, moved);
+    assertEquals(3, changes.nearest(Mode.PLAN, 0));
+    assertEquals(4, changes.nearest(Mode.PLAN, 9));
+  }
+
   @Test
   void dashesKeepOneLengthOnScreenWhateverTheZoomAndWhereverTheLineStarts() throws Exception {
     var dashed = line(point(0, 0.5, 5), point(10, 0.5, 5), Viewport.LineStyle.DASHED);
@@ -228,6 +323,12 @@ class OverlaySliceTest {
 
   private static boolean drawn(BufferedImage image, int x, int y) {
     return image.getRGB(x, y) != Color.BLACK.getRGB();
+  }
+
+  private static boolean hasInk(BufferedImage image) {
+    for (int y = 0; y < image.getHeight(); y++)
+      for (int x = 0; x < image.getWidth(); x++) if (drawn(image, x, y)) return true;
+    return false;
   }
 
   private static <T> T onEdt(Callable<T> call) throws Exception {
