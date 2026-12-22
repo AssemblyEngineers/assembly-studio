@@ -20,6 +20,7 @@ import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.event.ComponentEvent;
 import java.awt.event.FocusEvent;
+import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -60,6 +61,7 @@ import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.dock.DockActions;
 import org.assemblyengine.studio.workspace.dock.PaneLayout;
+import org.assemblyengine.studio.workspace.dock.PaneResize;
 import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.junit.jupiter.api.AfterEach;
@@ -169,6 +171,58 @@ class StudioDeskLayoutTest {
     assertEquals(source, owner.editorPanel().getWidth(), "Source at " + width);
     assertEquals(preview > 0, dock.isOpen("view3d"), "Preview at " + width);
     if (preview > 0) assertEquals(preview, owner.view3dPane().getWidth(), "Preview at " + width);
+  }
+
+  @Test
+  void onlyAKeptKeyboardStepChangesTheShareOfALimitedSplit() throws Exception {
+    var root = mountDesk();
+    await("demo site is loaded", () -> !owner.loading());
+    SwingUtilities.invokeAndWait(() -> {
+      var dock = owner.dockHost();
+      var defaults = dock.sizes();
+      var chosen = new PaneLayout.Sizes(defaults.left(), defaults.right(), .9, defaults.bottom());
+      dock.sizes(chosen);
+      resize(root, 1440, 900);
+
+      var back = PaneResize.start(dock.component(), text -> {}, () -> {});
+      resizeKey(back, KeyEvent.VK_ESCAPE);
+      assertEquals(chosen, dock.sizes(), "Escape with no step");
+
+      var none = PaneResize.start(dock.component(), text -> {}, () -> {});
+      resizeKey(none, KeyEvent.VK_ENTER);
+      assertEquals(chosen, dock.sizes(), "Return with no step");
+
+      var kept = PaneResize.start(dock.component(), text -> {}, () -> {});
+      var pair = choosePair(kept);
+      int limited = pair.getDividerLocation();
+      resizeKey(kept, KeyEvent.VK_LEFT);
+      assertEquals(chosen, dock.sizes(), "not yet kept");
+      resizeKey(kept, KeyEvent.VK_ENTER);
+      assertTrue(pair.getDividerLocation() < limited);
+      assertEquals(
+          pair.getDividerLocation() / (double) (pair.getWidth() - pair.getDividerSize()),
+          dock.sizes().editor(),
+          1e-9);
+    });
+  }
+
+  /// Tabs to the divider between the editor and the preview.
+  private JSplitPane choosePair(PaneResize mode) {
+    for (int i = 0; i < PaneResize.dividers(owner).size(); i++) {
+      var split = mode.current();
+      if (split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT
+          && SwingUtilities.isDescendingFrom(owner.editorPanel(), split.getLeftComponent())
+          && SwingUtilities.isDescendingFrom(owner.view3dPane(), split.getRightComponent())
+          && !SwingUtilities.isDescendingFrom(owner.view3dPane(), split.getLeftComponent()))
+        return split;
+      resizeKey(mode, KeyEvent.VK_TAB);
+    }
+    throw new AssertionError("Missing the editor and preview divider");
+  }
+
+  private void resizeKey(PaneResize mode, int code) {
+    mode.dispatchKeyEvent(
+        new KeyEvent(owner, KeyEvent.KEY_PRESSED, 0, 0, code, KeyEvent.CHAR_UNDEFINED));
   }
 
   private JRootPane mountDesk() throws Exception {
