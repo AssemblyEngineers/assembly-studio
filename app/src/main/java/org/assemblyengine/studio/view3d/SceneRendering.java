@@ -51,6 +51,13 @@ final class SceneRendering {
     if (running != null) running.sceneChanged(revision);
   }
 
+  /// Asks the running thread to sync and draw again for a change that leaves the frame on screen
+  /// true for picking, such as a mark drawn over the scene. Safe off the event thread.
+  void marksChanged() {
+    var running = thread;
+    if (running != null) running.sceneChanged();
+  }
+
   /// The scene revision the next frame must be drawn under.
   long revision() {
     return displayed.revision();

@@ -52,6 +52,9 @@ final class MarkStyle {
   static final int ANNOTATION_DONE = 10;
   static final int ANNOTATION_OUTLINE = 11;
 
+  /// The swatch of the selection color, which is the highlight's own mark.
+  static final int SELECTION = HighlightMesh.SELECTED;
+
   /// The swatch of the floor under a tile: the dark that a cave's mouth shows, in every theme.
   static final int FLOOR = 12;
 

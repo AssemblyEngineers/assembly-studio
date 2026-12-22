@@ -130,6 +130,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final Runnable sourceChanged = this::sceneSourceChanged;
   private final Consumer<String> status;
   private final SceneRendering rendering;
+  // What the renderer draws: the source, with the selection's declared boxes filled where it draws
+  // no cells.
+  private final SelectionFill selectionFill;
+  private boolean designLayerShown = true;
   private final SceneCards cards =
       new SceneCards(
           this::dispatchPreviewAction,
@@ -220,6 +224,17 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   void selectElementName(String name) {
     outlines.select(name);
+    syncSelectionFill();
+  }
+
+  // Every change of the selection or its shapes reaches publishSelectionVisibility, so the fill is
+  // kept in step there. A review shows its own two views in place of the scene, so it has none.
+  // A hidden design layer has none either: its cells are missing because the builder hid them,
+  // and a fill would put the design back in another color.
+  private void syncSelectionFill() {
+    boolean wanted = comparison == null && designLayerShown;
+    var boxes = wanted ? outlines.selectedVolumes() : List.<Span>of();
+    if (selectionFill.select(boxes)) rendering.marksChanged();
   }
 
   private void refreshSelectionBounds() {
@@ -620,6 +635,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void publishSelectionVisibility() {
+    syncSelectionFill();
     var previous = selectionVisibility;
     selectionVisibility =
         new SelectionVisibility(
@@ -852,6 +868,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   public void designLayerShown(boolean shown) {
+    designLayerShown = shown;
+    syncSelectionFill();
     if (!selection.designLayerShown(shown)) return;
     elementPicker.clearTarget();
     refreshOutOfView();
@@ -1038,7 +1056,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private View3dPane(SceneSource source, Consumer<String> status, Camera home, boolean homeReady) {
     super(new BorderLayout());
     this.source = source;
-    rendering = new SceneRendering(source, this::presentLatestFrame, this::fail);
+    selectionFill = new SelectionFill(source);
+    rendering = new SceneRendering(selectionFill, this::presentLatestFrame, this::fail);
     this.status = status;
     pose = new ViewPose(home);
     viewport = new ViewportGeometry(pose, this, layers, sceneHeader);

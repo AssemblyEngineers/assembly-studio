@@ -12,8 +12,9 @@ import java.util.Objects;
 /// - 6: u and v as unsigned normalized 16-bit values into the texture atlas.
 /// - 10: a 16-bit flags word. Bit 0 shaded, bit 1 tinted, bit 2 untextured, bit 6 translucent, bits
 ///   8 to 15 the shade value, where 255 is full light. [VertexLayout] has the whole word.
-/// - 12: the tint as red, green, blue and alpha bytes. Alpha is unused; an untextured quad takes
-///   its color from the red, green and blue bytes.
+/// - 12: the tint as red, green, blue and alpha bytes. Alpha is unused but on the faces of a
+///   see-through box ([VertexLayout]); an untextured quad takes its color from the red, green and
+///   blue bytes.
 ///
 /// Four vertices make a quad, and the renderer draws it as two triangles from one shared index
 /// buffer.

@@ -312,6 +312,10 @@ final class GlScene {
       // The opacity of water that has no texture, which is a flat color. It is the alpha of the
       // game's water texture, 160 of 255.
       const float FLAT_TRANSLUCENT_ALPHA = 0.63;
+      // The way each face of a see-through box looks out, by the tint alpha HighlightMesh gives
+      // it: up, down, north, south, west and east. Any other alpha is a quad drawn from both sides.
+      const vec3 FACE_OUT[7] = vec3[7](vec3(0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0),
+          vec3(0.0, 0.0, -1.0), vec3(0.0, 0.0, 1.0), vec3(-1.0, 0.0, 0.0), vec3(1.0, 0.0, 0.0));
 
       void main() {
         // A face belongs to the cell behind it, so the walls on the edge of a region go with the
@@ -357,6 +361,12 @@ final class GlScene {
         if (mark == 7u) {
           // A plan or finding box. Its tint holds the swatch, the opacity and whether it is hatched.
           int swatch = int(vTint.r * 255.0 + 0.5);
+          // A see-through box's face is drawn from outside only. Its far faces would otherwise
+          // blend under its near ones, doubling the tint and hiding which face is the top. The
+          // test runs in tile-local space for the precision the cut test above keeps.
+          int face = int(vTint.a * 255.0 + 0.5);
+          vec3 outward = FACE_OUT[clamp(face, 0, 6)];
+          if (face >= 1 && face <= 6 && dot(outward, (uEye - uOrigin) - vLocal) <= 0.0) discard;
           float alpha = vTint.g * uGhost;
           if (vTint.b > 0.5 && fract((vWorld.x + vWorld.y + vWorld.z) * 2.0) >= 0.5) alpha *= 0.2;
           color = vec4(uMark[swatch], alpha);

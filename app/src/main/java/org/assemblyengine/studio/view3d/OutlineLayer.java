@@ -420,6 +420,25 @@ final class OutlineLayer {
     return new OutlineSelection(bounds.extent(), authored ? List.of() : List.copyOf(footprints));
   }
 
+  /// The volumes the selected element declares, for the fill drawn inside its wires: the current
+  /// shape's alone when there is one, as [#selection] measures. A footprint or a path is no volume,
+  /// and a shape being redrawn has no wire, so neither is filled. Empty while outlines are hidden.
+  List<Span> selectedVolumes() {
+    if (!visible() || selected == null) return List.of();
+    var current = currentShapeId();
+    var volumes = new ArrayList<Span>();
+    for (var declaration : declarations) {
+      if (!isSelected(declaration)) continue;
+      for (var shape : declaration.values()) {
+        boolean isCurrent = shape.id().equals(current);
+        if ((current != null && !isCurrent) || (isCurrent && redrawing.getAsBoolean())) continue;
+        if (shape.value() instanceof MemberValue.BoxValue box && !shape.footprint())
+          volumes.add(box.span());
+      }
+    }
+    return List.copyOf(volumes);
+  }
+
   private void includeShapeFrame(OutlineBounds bounds, Shape shape) {
     if (shape.value() instanceof MemberValue.BoxValue box)
       includeFrameBox(bounds, shape, box.span());

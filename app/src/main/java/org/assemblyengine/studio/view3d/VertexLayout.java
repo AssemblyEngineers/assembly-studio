@@ -9,8 +9,9 @@ package org.assemblyengine.studio.view3d;
 /// - Offset 10: the flags, an unsigned 16-bit integer, described below.
 /// - Offset 12: red, green, blue and alpha of the tint, 255 each when the quad has none.
 ///
-/// There is no padding: the fields above fill 16 bytes. Tint alpha is always 255 and a shader
-/// ignores it, and the tint applies only when the tinted flag is set.
+/// There is no padding: the fields above fill 16 bytes. Tint alpha is 255 and a shader ignores it,
+/// except on a face of a see-through box of [HighlightMesh#fill], where it names the way the face
+/// looks out. The tint applies only when the tinted flag is set.
 ///
 /// The flags are bit 0 shaded, bit 1 tinted, bit 2 untextured, bits 3 to 5 the mark, bit 6
 /// translucent, bit 7 the floor under a tile, and bits 8 to 15 the shade. When bit 0 is set the
