@@ -41,6 +41,7 @@ final class ProfileChart extends JComponent {
 
   ProfileChart(ProfileView view) {
     this.view = view;
+    setName("profileChart");
     var mouse = new Pointer();
     addMouseListener(mouse);
     addMouseMotionListener(mouse);
