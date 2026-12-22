@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
+import java.awt.Container;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
@@ -18,8 +20,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JComponent;
 import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.event.PopupMenuEvent;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.ContextMenus;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -83,6 +87,83 @@ class SceneMenuTest {
     } finally {
       SwingUtilities.invokeAndWait(view::close);
     }
+  }
+
+  /// The menu opens at the pointer and can reach down over the camera hint at the canvas floor. The
+  /// hint is not drawn while a menu is open, still reads to a screen reader, and returns when the
+  /// last open menu closes.
+  @Test
+  void anOpenMenuLeavesTheCameraHintUndrawnUntilItCloses() throws Exception {
+    var view = open();
+    var shown = new ArrayList<JPopupMenu>();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        listen(view, shown);
+        view.cameraHint(() -> true, () -> {});
+      });
+      View3dPaneTest.awaitCurrentSceneFrame(view);
+      SwingUtilities.invokeAndWait(() -> {
+        View3dPaneTest.layoutAfresh(view);
+        var hint = cameraHint(view);
+        assertTrue(hint.isVisible(), "the camera hint shows before the menu");
+        assertTrue(drawsInk(hint), "and is drawn");
+        view.menu(4, view.editBounds().y + 4);
+        var first = shown.getFirst();
+        popup(first, true);
+        assertTrue(view.cameraHintCoveredForTest());
+        assertFalse(drawsInk(hint), "the hint is not drawn under the open menu");
+        assertTrue(hint.isVisible(), "the hint stays in the accessible tree");
+        var text = hint.getAccessibleContext().getAccessibleText();
+        assertFalse(hint.getText().isBlank());
+        assertEquals(hint.getText().length(), text.getCharCount(), "a screen reader reads it all");
+        // A second menu is shown before the first is hidden.
+        view.menu(4, view.editBounds().y + 4);
+        popup(shown.getLast(), true);
+        popup(first, false);
+        assertTrue(view.cameraHintCoveredForTest(), "the second menu is still open");
+        popup(shown.getLast(), false);
+        assertFalse(view.cameraHintCoveredForTest());
+        assertTrue(drawsInk(hint), "the hint is drawn again once the menus close");
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::close);
+    }
+  }
+
+  private static void popup(JPopupMenu menu, boolean visible) {
+    var event = new PopupMenuEvent(menu);
+    for (var listener : menu.getPopupMenuListeners()) {
+      if (visible) listener.popupMenuWillBecomeVisible(event);
+      else listener.popupMenuWillBecomeInvisible(event);
+    }
+  }
+
+  private static JTextArea cameraHint(Component component) {
+    var found = find(component);
+    assertNotNull(found, "the camera hint");
+    return found;
+  }
+
+  private static JTextArea find(Component component) {
+    if (component instanceof JTextArea area && "previewCameraHint".equals(area.getName()))
+      return area;
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = find(child);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  private static boolean drawsInk(JComponent hint) {
+    assertFalse(hint.getBounds().isEmpty(), "the hint has a place");
+    var image = new BufferedImage(hint.getWidth(), hint.getHeight(), BufferedImage.TYPE_INT_ARGB);
+    var g = image.createGraphics();
+    hint.paint(g);
+    g.dispose();
+    for (int y = 0; y < image.getHeight(); y++)
+      for (int x = 0; x < image.getWidth(); x++) if ((image.getRGB(x, y) >>> 24) != 0) return true;
+    return false;
   }
 
   @Test

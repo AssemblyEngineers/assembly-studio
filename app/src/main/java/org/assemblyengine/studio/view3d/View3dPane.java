@@ -56,6 +56,8 @@ import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.event.PopupMenuEvent;
+import javax.swing.event.PopupMenuListener;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.ContextMenus;
@@ -1470,7 +1472,40 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private void showSceneMenu(int x, int y) {
     var menu = sceneMenu(selection.elementName());
-    if (menu != null) menuDisplay.show(menu, x, y);
+    if (menu == null) return;
+    coverCameraHintWhileOpen(menu);
+    menuDisplay.show(menu, x, y);
+  }
+
+  private int openSceneMenus;
+
+  /// The menu opens at the pointer, so near the canvas floor it covered part of the camera hint and
+  /// the two read as one muddle. The hint is left undrawn while a menu is open. Menus are counted,
+  /// since a menu opened over another is shown before the other is hidden. A cancelled menu is
+  /// hidden as well, so only hiding counts down.
+  private void coverCameraHintWhileOpen(JPopupMenu menu) {
+    menu.addPopupMenuListener(
+        new PopupMenuListener() {
+          @Override
+          public void popupMenuWillBecomeVisible(PopupMenuEvent event) {
+            openSceneMenus++;
+            hints.coverCamera(true);
+          }
+
+          @Override
+          public void popupMenuWillBecomeInvisible(PopupMenuEvent event) {
+            openSceneMenus = Math.max(0, openSceneMenus - 1);
+            hints.coverCamera(openSceneMenus > 0);
+          }
+
+          @Override
+          public void popupMenuCanceled(PopupMenuEvent event) {}
+        });
+  }
+
+  /// Whether the camera hint is left undrawn for an open canvas menu, for tests.
+  boolean cameraHintCoveredForTest() {
+    return hints.cameraCovered();
   }
 
   /// The canvas menu for `element`, led by its name and its commands, or the scene's commands alone

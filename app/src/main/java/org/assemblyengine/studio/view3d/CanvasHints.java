@@ -89,6 +89,17 @@ final class CanvasHints {
     return camera.isVisible();
   }
 
+  /// Leaves the camera hint undrawn while a canvas menu is open over it, and draws it again when
+  /// the menu closes. The menu opens at the pointer and can reach down over the pill. The hint
+  /// stays visible to Swing, so a screen reader can still read it and the layout does not move.
+  void coverCamera(boolean covered) {
+    camera.covered(covered);
+  }
+
+  boolean cameraCovered() {
+    return camera.covered;
+  }
+
   /// Returns whether the grip hint's visibility changed.
   boolean showGrip(boolean show) {
     if (grip.isVisible() == show) return false;
@@ -150,6 +161,7 @@ final class CanvasHints {
 
   private static final class Hint extends JTextArea {
     private List<String> forms;
+    private boolean covered;
 
     Hint(List<String> forms, String name) {
       super(forms.getFirst());
@@ -212,6 +224,17 @@ final class CanvasHints {
       getAccessibleContext()
           .setAccessibleDescription(form.equals(forms.getFirst()) ? null : forms.getFirst());
       return width;
+    }
+
+    void covered(boolean next) {
+      if (covered == next) return;
+      covered = next;
+      repaint();
+    }
+
+    @Override
+    public void paint(Graphics graphics) {
+      if (!covered) super.paint(graphics);
     }
 
     @Override
