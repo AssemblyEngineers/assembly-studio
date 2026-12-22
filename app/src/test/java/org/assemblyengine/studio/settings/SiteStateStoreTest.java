@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.contracts.DiskOrder;
@@ -71,7 +72,8 @@ class SiteStateStoreTest {
             new SiteState.Dated(1794900030000L, SiteState.DateSource.CONFIRMED, "", true),
             "r-000000000001",
             new SiteState.Dated(
-                1794900060000L, SiteState.DateSource.SEEN, "p-0123456789abcdef apply")));
+                1794900060000L, SiteState.DateSource.SEEN, "p-0123456789abcdef apply")),
+        Set.of("earthworks/kept-areas", "earthworks/work-limit"));
   }
 
   @Test

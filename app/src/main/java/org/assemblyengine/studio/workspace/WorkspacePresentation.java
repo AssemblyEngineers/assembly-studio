@@ -57,6 +57,9 @@ final class WorkspacePresentation {
     if (saved.view() != null) selection.prepare(saved.view().selection(), tabs);
     else if (saved.region() != null && preview.localScene() != null) dock.focusPane("view3d");
     preview.restore(saved);
+    // Kept apart from the view a named layout carries, so applying a layout leaves it alone.
+    preview.pane().restoreHiddenOverlays(saved.hiddenOverlays());
+    preview.pane().onOverlaySwitch(this::changed);
     preview.observe(this::changed);
     editor.onPlaceChanged(this::changed);
     memory.begin(this::snapshot);
@@ -72,7 +75,11 @@ final class WorkspacePresentation {
   private SiteState snapshot(SiteState base) {
     var places = editor.rememberedPlaces(base.tabs());
     var bounds = window == null ? base.window() : window.snapshot(base.window());
-    return preview.snapshot(base, selection.snapshot()).withTabs(places).withWindow(bounds);
+    return preview
+        .snapshot(base, selection.snapshot())
+        .withTabs(places)
+        .withWindow(bounds)
+        .withHiddenOverlays(preview.pane().hiddenOverlays());
   }
 
   void changed() {
