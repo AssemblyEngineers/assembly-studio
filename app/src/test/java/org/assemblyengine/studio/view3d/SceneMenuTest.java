@@ -4,10 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -168,6 +170,46 @@ class SceneMenuTest {
             .actionPerformed(new ActionEvent(viewport, ActionEvent.ACTION_PERFORMED, "menu"));
         assertEquals(2, shown.size());
         assertEquals(render, ContextMenus.ids(shown.getLast()));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::close);
+    }
+  }
+
+  @Test
+  void theProfileTakesTheFocusAndOpensItsMenuFromTheKeyboard() throws Exception {
+    var view = open();
+    var shown = new ArrayList<JPopupMenu>();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        listen(view, shown);
+        var profile = view.profileView();
+        assertTrue(profile.isFocusable(), "the profile is in the focus traversal");
+        for (var stroke :
+            List.of(
+                KeyStroke.getKeyStroke(KeyEvent.VK_F10, KeyEvent.SHIFT_DOWN_MASK),
+                KeyStroke.getKeyStroke(KeyEvent.VK_CONTEXT_MENU, 0))) {
+          var key = profile.getInputMap(JComponent.WHEN_FOCUSED).get(stroke);
+          assertNotNull(key, stroke + " opens the profile menu");
+          profile
+              .getActionMap()
+              .get(key)
+              .actionPerformed(new ActionEvent(profile, ActionEvent.ACTION_PERFORMED, "menu"));
+          assertEquals(ContextMenus.ids(view.profileMenu()), ContextMenus.ids(shown.getLast()));
+        }
+        assertEquals(2, shown.size());
+
+        var image = new BufferedImage(40, 30, BufferedImage.TYPE_INT_RGB);
+        var g = image.createGraphics();
+        try {
+          ProfileView.paintFocusRing(g, 40, 30);
+        } finally {
+          g.dispose();
+        }
+        int ring = StudioTheme.color("focus-ring").getRGB();
+        for (var at : List.of(new int[] {0, 15}, new int[] {39, 15}, new int[] {20, 0}))
+          assertEquals(ring, image.getRGB(at[0], at[1]), "ring at " + at[0] + "," + at[1]);
+        assertEquals(0xff000000, image.getRGB(20, 15), "the ring leaves the chart alone");
       });
     } finally {
       SwingUtilities.invokeAndWait(view::close);

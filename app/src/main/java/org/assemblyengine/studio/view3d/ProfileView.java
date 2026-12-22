@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.view3d;
 
+import com.formdev.flatlaf.util.UIScale;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
@@ -9,6 +10,8 @@ import java.awt.Graphics2D;
 import java.awt.GridBagLayout;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.awt.geom.Path2D;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -86,7 +89,39 @@ final class ProfileView extends StudioPanel {
     cards.add(empty, EMPTY);
     add(cards, BorderLayout.CENTER);
     getAccessibleContext().setAccessibleName(ViewMode.PROFILE.label());
+    // The view takes the focus in the normal traversal so its menu has a keyboard path: the pane
+    // opens it on Shift+F10 and the Context Menu key while the view has the focus.
+    setFocusable(true);
+    addFocusListener(
+        new FocusAdapter() {
+          @Override
+          public void focusGained(FocusEvent event) {
+            repaint();
+          }
+
+          @Override
+          public void focusLost(FocusEvent event) {
+            repaint();
+          }
+        });
     setSeries(List.of());
+  }
+
+  /// Draws the focus ring over the chart, which fills the whole view, while the view has the focus.
+  @Override
+  protected void paintChildren(Graphics graphics) {
+    super.paintChildren(graphics);
+    if (isFocusOwner()) paintFocusRing(graphics, getWidth(), getHeight());
+  }
+
+  /// The ring the view draws inside its edge while it has the focus.
+  static void paintFocusRing(Graphics graphics, int width, int height) {
+    int stroke = UIScale.scale(StudioTheme.px("stroke-focus"));
+    graphics.setColor(StudioTheme.color("focus-ring"));
+    graphics.fillRect(0, 0, width, stroke);
+    graphics.fillRect(0, height - stroke, width, stroke);
+    graphics.fillRect(0, 0, stroke, height);
+    graphics.fillRect(width - stroke, 0, stroke, height);
   }
 
   void onEmptyAction(Runnable action) {
