@@ -10,6 +10,7 @@ import java.awt.HeadlessException;
 import java.awt.RenderingHints;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
+import java.awt.datatransfer.Transferable;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
@@ -18,6 +19,7 @@ import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import javax.accessibility.Accessible;
 import javax.accessibility.AccessibleContext;
 import javax.accessibility.AccessibleRole;
@@ -39,6 +41,7 @@ import javax.swing.ListSelectionModel;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import javax.swing.TransferHandler;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.ContextMenus;
@@ -633,8 +636,9 @@ public final class RunPane extends ToolWindow {
       Buttons.cancelPress(cancel);
       Buttons.cancelPress(recover);
       shown = run;
-      // Display only: the run keeps the exact command, which Copy command copies.
-      detail.setCommand(run == null ? "" : RunCommandText.forDisplay(run.command()));
+      // The pane shows the command shortened; the run keeps the exact text, which Copy command
+      // copies, and the shown text copies a selection back as exact text.
+      detail.setCommand(run == null ? "" : run.command());
     }
     var local = run == null ? null : run.localEntry();
     followProgress(run != null && run.state() == RunLog.State.RUNNING ? local : null);
@@ -749,6 +753,7 @@ public final class RunPane extends ToolWindow {
         Buttons.quietToggle("Command details", Buttons.Height.COMPACT);
     private final JPanel commandBar = Ui.row(0, commandDetails, Box.createHorizontalGlue());
     private final JTextArea command = new JTextArea();
+    private RunCommandText.Shown shownCommand = RunCommandText.shown("");
     private final JScrollPane commandScroll = new JScrollPane(command);
     private final JComponent output;
 
@@ -761,6 +766,7 @@ public final class RunPane extends ToolWindow {
       command.setName("runCommand");
       command.getAccessibleContext().setAccessibleName("Command of the selected run");
       command.setEditable(false);
+      command.setTransferHandler(new ExactCopy(command, () -> shownCommand));
       command.setLineWrap(true);
       command.setFont(StudioTheme.font("code-small"));
       command.setBorder(Ui.pad(inset / 2, inset, inset / 2, inset));
@@ -783,9 +789,11 @@ public final class RunPane extends ToolWindow {
       fit(0);
     }
 
-    void setCommand(String text) {
+    /// Shows `exact`, the command the run keeps, with its paths shortened for display.
+    void setCommand(String exact) {
       resetDetails();
-      command.setText(text);
+      shownCommand = RunCommandText.shown(exact);
+      command.setText(shownCommand.text());
       command.setCaretPosition(0);
       fit(getHeight());
     }
@@ -829,6 +837,33 @@ public final class RunPane extends ToolWindow {
     public void doLayout() {
       if (output.isVisible()) super.doLayout();
       else commandScroll.setBounds(0, 0, getWidth(), getHeight());
+    }
+  }
+
+  /// Copies a selection of the shown command as the exact text it stands for. Without it the system
+  /// copy shortcut copied a path as `~/...`, which is not what ran and does not work in another
+  /// account or a shell that does not expand `~` inside quotes. The text is read only, so this
+  /// handler only exports.
+  private static final class ExactCopy extends TransferHandler {
+    private final JTextArea text;
+    private final Supplier<RunCommandText.Shown> shown;
+
+    ExactCopy(JTextArea text, Supplier<RunCommandText.Shown> shown) {
+      this.text = text;
+      this.shown = shown;
+    }
+
+    @Override
+    public int getSourceActions(JComponent component) {
+      return COPY;
+    }
+
+    @Override
+    protected Transferable createTransferable(JComponent component) {
+      int start = text.getSelectionStart();
+      int end = text.getSelectionEnd();
+      if (start == end) return null;
+      return new StringSelection(shown.get().exact(start, end));
     }
   }
 

@@ -53,4 +53,18 @@ class RunCommandTextTest {
         new Invocation(Path.of("/usr/local/bin/ae"), home.resolve("site"), List.of()).preview();
     assertEquals(preview, RunCommandText.forDisplay(preview, home));
   }
+
+  @Test
+  void aSelectionOfTheShownTextGivesTheExactTextItStandsFor() {
+    var preview =
+        new Invocation(HOME.resolve("bin/ae"), HOME.resolve("site"), List.of("fetch")).preview();
+    var shown = RunCommandText.shown(preview, HOME);
+    var text = shown.text();
+    assertEquals(preview, shown.exact(0, text.length()));
+    int second = text.indexOf("~", text.indexOf("~") + 1);
+    assertEquals("/home/tester/site", shown.exact(second, text.indexOf("\"", second)));
+    assertEquals("/site", shown.exact(second + 1, text.indexOf("\"", second)));
+    assertEquals("Arguments:", shown.exact(text.indexOf("Arg"), text.indexOf("Arg") + 10));
+    assertEquals("", shown.exact(3, 3));
+  }
 }

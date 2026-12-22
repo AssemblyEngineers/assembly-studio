@@ -16,6 +16,9 @@ import java.awt.Component;
 import java.awt.ComponentOrientation;
 import java.awt.Container;
 import java.awt.KeyboardFocusManager;
+import java.awt.datatransfer.Clipboard;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.UnsupportedFlavorException;
 import java.awt.event.ActionEvent;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
@@ -45,6 +48,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
+import javax.swing.TransferHandler;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -585,11 +589,33 @@ class RunPaneTest {
         assertFalse(shown.contains(home), shown);
         // Copy command and the receipt read the run, which keeps what was executed.
         assertEquals(command, run.command());
+        // So does a selection copied with the system shortcut: the shown `~` copies as the home
+        // folder, and a selection that leaves it out copies as shown.
+        var text = (JTextArea) find(pane, "runCommand");
+        int path = shown.indexOf("~");
+        text.select(path, shown.indexOf("\"", path));
+        assertEquals(site, copied(text));
+        text.select(0, shown.length());
+        assertEquals(command, copied(text));
+        text.select(path + 1, shown.indexOf("\"", path));
+        assertEquals(site.substring(home.length()), copied(text));
         write(pane, "run-pane-home-path");
       } finally {
         pane.close();
       }
     });
+  }
+
+  /// What the system copy shortcut puts on the clipboard for the text's selection, through a
+  /// private clipboard so the test never touches the account's.
+  private static String copied(JTextArea text) {
+    var clipboard = new Clipboard("test");
+    text.getTransferHandler().exportToClipboard(text, clipboard, TransferHandler.COPY);
+    try {
+      return (String) clipboard.getData(DataFlavor.stringFlavor);
+    } catch (UnsupportedFlavorException | IOException e) {
+      throw new AssertionError(e);
+    }
   }
 
   private static void write(Component pane, String name) {
