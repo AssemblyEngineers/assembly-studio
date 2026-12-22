@@ -222,6 +222,8 @@ public final class Actions {
     addKeyedLocal("view.3d", "Preview", "meta 7", "alt 7");
     addKeyedLocal("view.runs", "Run", "alt 1", "ctrl shift F9", "drawer output jobs");
     addLocal("view.tasks", "Background tasks");
+    // No key of its own: the palette, the View menu and the rail reach it.
+    addLocal("view.profile-panel", "Profile panel");
     addKeyedLocal("view.editor", "Editor", "meta 8", "alt 8");
     addKeyedLocal("view.soft-wrap-source", "Soft wrap", "alt meta W", "ctrl alt W");
     addKeyedLocal("view.review", "Review", "meta 3", "alt 3");

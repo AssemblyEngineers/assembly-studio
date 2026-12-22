@@ -60,6 +60,11 @@ final class ProfileFeeds {
     return feed;
   }
 
+  /// Whether anything supplies a profile, even if its current snapshot is empty.
+  boolean hasSources() {
+    return demo != null || !extensions.isEmpty();
+  }
+
   /// Whether any extension supplies a profile, even if its current snapshot is empty.
   boolean hasExtensions() {
     return !extensions.isEmpty();

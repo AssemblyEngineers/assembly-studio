@@ -405,6 +405,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private volatile ReviewComparison comparison;
   private final SlicePane slices;
   private final ProfileView profile = new ProfileView();
+  // The same chart again, for the panel below the view.
+  private final ProfileView profilePanel = new ProfileView();
+  private Runnable profileSourcesChanged = () -> {};
+  private Consumer<Runnable> profileFrameMove = Runnable::run;
   private final ProfileFeeds profileFeeds = new ProfileFeeds(this::refreshProfile);
   private final RenderPanel renders = new RenderPanel();
   private final List<Consumer<String>> elementPickListeners = new CopyOnWriteArrayList<>();
@@ -1272,6 +1276,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     installPreviewMenu(renders.cameraKeyTarget(), "Render actions", RENDER_MENU);
     installPreviewMenu(profile, "Profile actions", PROFILE_MENU);
     profile.onFrame(this::frameProfileCells);
+    profilePanel.onFrame(this::frameProfileCells);
     canvas.add(center, JLayeredPane.DEFAULT_LAYER);
     hints.mountOn(canvas);
     legendShelf.mountTooltipOn(canvas);
@@ -1747,6 +1752,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     design.close();
     profileFeeds.close();
     profile.show(List.of());
+    profilePanel.show(List.of());
     if (handles != null) handles.close();
     annotationCanvas.close();
     unsubscribeTheme.run();
@@ -3242,18 +3248,42 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return profileFeeds.hasExtensions();
   }
 
+  /// The profile chart for the panel. It shows what the Profile view shows, from the same sources.
+  public JComponent profilePanel() {
+    return profilePanel;
+  }
+
+  /// Whether anything supplies a profile for this site.
+  public boolean hasProfiles() {
+    return profileFeeds.hasSources();
+  }
+
+  /// Runs `listener` after a profile source arrives, goes or changes.
+  public void onProfileSources(Runnable listener) {
+    profileSourcesChanged = Objects.requireNonNull(listener);
+  }
+
+  /// Wraps the camera move that a picked marker makes, so that the workspace can bring the preview
+  /// forward first.
+  public void onProfileFrame(Consumer<Runnable> move) {
+    profileFrameMove = Objects.requireNonNull(move);
+  }
+
   /// Frames in 3D the cells that a marker picked on the profile stands for.
   private void frameProfileCells(Jobs.Box cells) {
     boolean focused = profile.isFocusOwner();
-    setMode(ViewMode.SCENE);
-    frameFinding(
+    var extent =
         new SliceSource.Extent(
             cell(cells.min().x()),
             cell(cells.min().y()),
             cell(cells.min().z()),
             cell(cells.max().x()),
             cell(cells.max().y()),
-            cell(cells.max().z())));
+            cell(cells.max().z()));
+    profileFrameMove.accept(() -> {
+      setMode(ViewMode.SCENE);
+      frameFinding(extent);
+    });
     // The chart just gave up its place to the view, so the keyboard goes there with it.
     if (focused) requestFocusInWindow();
   }
@@ -3263,7 +3293,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void refreshProfile() {
-    profile.show(profileFeeds.data(), profileFeeds.awaitsSelection());
+    var data = profileFeeds.data();
+    boolean waiting = profileFeeds.awaitsSelection();
+    profile.show(data, waiting);
+    profilePanel.show(data, waiting);
+    profileSourcesChanged.run();
     syncProfileTab();
     header.revalidate();
     header.repaint();

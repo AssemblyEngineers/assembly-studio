@@ -198,7 +198,7 @@ class WorkspaceAvailabilityTest {
           site.snapshots site.snapshot-details plan.compare plan.show-history plan.staging plan.render plan.note
           extensions.disable extensions.manage
           language.use-default-engine language.restart language.disconnect engine.keep-waiting language.trust language.forget-trust edit.format-document go.hover
-          engine.change-snapshot engine.change-block-list engine.output view.tasks
+          engine.change-snapshot engine.change-block-list engine.output view.profile-panel view.tasks
           edit.undo edit.redo edit.complete
           edit.rename-element
           edit.undo-workspace-edit edit.redo-workspace-edit inspector.addSetting inspector.adoptSetting inspector.removeSetting inspector.removeRow
@@ -277,7 +277,7 @@ class WorkspaceAvailabilityTest {
           slice.toggle-world slice.toggle-write slice.toggle-clear slice.toggle-adopt slice.toggle-held slice.toggle-taken slice.toggle-conflict slice.toggle-below slice.reset-filters
           tools.scratch
           view.annotations scene.toggle-annotations annotations.toggle-through-terrain annotations.refresh
-          scene.mode-3d scene.mode-plan scene.mode-elevation scene.mode-profile scene.mode-render scene.toggle-see-through
+          scene.mode-3d scene.mode-plan scene.mode-elevation view.profile-panel scene.mode-profile scene.mode-render scene.toggle-see-through
           view.theme-dark view.theme-light view.theme-hc
           plan.compare
           plan.show-history

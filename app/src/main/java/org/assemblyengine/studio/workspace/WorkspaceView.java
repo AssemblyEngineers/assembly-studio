@@ -324,6 +324,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final AllFindings findings;
   private final FindingFixPresenter findingFixes;
   private final WorkFocus workFocus;
+  private ProfilePane profilePane;
   private final InlineFindings inline;
   private final FindingNavigation findingNavigation;
   private final ConflictPreview conflicts;
@@ -1755,6 +1756,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return hostFactory.apply(panes, this);
   }
 
+  private ProfilePane createProfilePane() {
+    view3d.onProfileFrame(previewCommands::move);
+    var pane =
+        new ProfilePane(
+            panes, view3d.profilePanel(), view3d::hasProfiles, this::notifyCommandAvailability);
+    view3d.onProfileSources(pane::sync);
+    workFocus.bindEscape(pane.component());
+    return pane;
+  }
+
   private void connectDock() {
     workFocus.install();
     connectAgentStatus();
@@ -1852,6 +1863,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Every part exists now, so the extensions get their places before anything starts.
   private void startWorkspace() {
+    profilePane = createProfilePane();
     extensions.mount(extensionHost, extensionPlaces());
     presentation.restore(dock);
     workspaceLayout.restore();
@@ -3629,6 +3641,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.bind("view.editor", () -> dock.focusPane("editor"));
     commands.bind("view.findings", () -> findings.show(status));
     commands.bind(
+        "view.profile-panel",
+        () -> dock.focusPane(WorkspacePanes.PROFILE),
+        () -> view3d.hasProfiles() ? null : "No extension supplies a profile for this site.");
+    commands.bind(
         "view.runs",
         () -> {
           // Focus through the host so a pending focus restore cannot take focus back from the list.
@@ -3942,6 +3958,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             built(closing, () -> closing.close()),
             built(documents, () -> documents.close()),
             built(workFocus, () -> workFocus.close()),
+            // Before the extensions retire, so the layout is saved with the panel still in it.
+            built(profilePane, () -> profilePane.close()),
             built(workspaceLayout, () -> workspaceLayout.finishResize()),
             built(engines, () -> engines.cancelDiscovery()),
             built(serverStatus, () -> serverStatus.close()),

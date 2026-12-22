@@ -658,6 +658,79 @@ class StudioDeskTest {
     }
   }
 
+  @Test
+  void theProfilePanelComesBackToItsPlaceWithItsSource() throws Exception {
+    var failure = new AtomicReference<Throwable>();
+    SwingUtilities.invokeAndWait(() -> {
+      var owner = open(Theme.DARK);
+      try {
+        verifyProfilePlaces(owner);
+      } catch (IOException e) {
+        failure.set(e);
+      } finally {
+        owner.dispose();
+      }
+    });
+    assertNull(failure.get());
+  }
+
+  private static void verifyProfilePlaces(WorkspaceView owner) throws IOException {
+    var view = owner.view3dPane();
+    var desk = owner.dockHost();
+    // The recorded site has a profile of its own, which would keep the panel here throughout.
+    view.useProfile(null);
+    assertNull(desk.selectedDrawerPane());
+    var source = new org.assemblyengine.studio.view3d.TestProfile();
+    var registration = view.extensionProfile("section", source);
+    desk.showPane("profile");
+    assertEquals("profile", desk.selectedDrawerPane());
+    var saved = desk.captureLayout();
+
+    // A module that reloads takes its source away and brings it back.
+    registration.close();
+    assertNull(desk.selectedDrawerPane());
+    registration = view.extensionProfile("section", source);
+    assertEquals("profile", desk.selectedDrawerPane());
+
+    // A module that loads after the arrangement is restored, as every module does on reopening.
+    registration.close();
+    desk.resetLayout();
+    desk.applyLayout(saved);
+    var kept = desk.captureLayout();
+    desk.resetLayout();
+    desk.applyLayout(kept);
+    registration = view.extensionProfile("section", source);
+    assertEquals(
+        "profile", desk.selectedDrawerPane(), "an arrangement saved while it was away keeps it");
+
+    // What the builder opened in the meantime stays in front.
+    registration.close();
+    desk.resetLayout();
+    desk.applyLayout(saved);
+    desk.showPane("run");
+    registration = view.extensionProfile("section", source);
+    assertEquals("run", desk.selectedDrawerPane());
+
+    // And a panel that was closed stays closed.
+    desk.closePane("run");
+    var closed = desk.captureLayout();
+    registration.close();
+    desk.applyLayout(closed);
+    registration = view.extensionProfile("section", source);
+    assertNull(desk.selectedDrawerPane());
+
+    // Moved beside the work, it comes back there.
+    desk.movePane("profile", PaneRegion.RIGHT);
+    var moved = desk.captureLayout();
+    registration.close();
+    desk.resetLayout();
+    desk.applyLayout(moved);
+    view.extensionProfile("section", source);
+    var places = DeskLayouts.decode(desk.captureLayout());
+    assertEquals("profile", places.get("pinned"));
+    assertEquals(PaneRegion.RIGHT.name(), ((Map<?, ?>) places.get("locations")).get("profile"));
+  }
+
   private static WorkspaceView workspaceThatFailsOnShow(
       AtomicReference<Window> shown, RuntimeException failure) {
     var view = new WorkspaceView(DemoSite.open(DEMO_SITE));
