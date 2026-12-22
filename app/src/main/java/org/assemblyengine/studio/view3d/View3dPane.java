@@ -43,6 +43,7 @@ import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.stream.DoubleStream;
 import javax.accessibility.Accessible;
 import javax.accessibility.AccessibleContext;
 import javax.swing.AbstractAction;
@@ -67,6 +68,7 @@ import org.assemblyengine.studio.actions.ViewControls;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.Viewport;
+import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.lsp.DesignState;
@@ -3467,19 +3469,25 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     slices.revealProposal(proposal.extent, proposal.changes);
   }
 
-  private static SliceSource.Extent proposalExtent(Viewport.Overlay snapshot) {
+  // The blocks in which the slices draw something of a preview, labels aside.
+  static SliceSource.Extent proposalExtent(Viewport.Overlay snapshot) {
     long x0 = Long.MAX_VALUE, y0 = Long.MAX_VALUE, z0 = Long.MAX_VALUE;
     long x1 = Long.MIN_VALUE, y1 = Long.MIN_VALUE, z1 = Long.MIN_VALUE;
     for (var part : OverlayMarks.parts(snapshot)) {
-      if (!(part.primitive() instanceof Viewport.ShadedColumn column)) continue;
-      var min = column.minimum();
-      var max = column.maximum();
-      x0 = Math.min(x0, firstCenter(min.x()));
-      y0 = Math.min(y0, firstCenter(min.y()));
-      z0 = Math.min(z0, firstCenter(min.z()));
-      x1 = Math.max(x1, firstCenter(max.x()) - 1);
-      y1 = Math.max(y1, firstCenter(max.y()) - 1);
-      z1 = Math.max(z1, firstCenter(max.z()) - 1);
+      var corners = OverlayMarks.corners(part.primitive());
+      if (corners.isEmpty()) continue;
+      // A column's blocks are those whose middle it covers, as in the slices.
+      boolean middles = part.primitive() instanceof Viewport.ShadedColumn;
+      var x = blocks(corners.stream().mapToDouble(Workspace.Point::x), middles);
+      var y = blocks(corners.stream().mapToDouble(Workspace.Point::y), middles);
+      var z = blocks(corners.stream().mapToDouble(Workspace.Point::z), middles);
+      if (x[0] > x[1] || y[0] > y[1] || z[0] > z[1]) continue;
+      x0 = Math.min(x0, x[0]);
+      y0 = Math.min(y0, y[0]);
+      z0 = Math.min(z0, z[0]);
+      x1 = Math.max(x1, x[1]);
+      y1 = Math.max(y1, y[1]);
+      z1 = Math.max(z1, z[1]);
     }
     if (x0 > x1 || y0 > y1 || z0 > z1) return null;
     return new SliceSource.Extent(
@@ -3489,6 +3497,17 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         blockIndex(x1),
         blockIndex(y1),
         blockIndex(z1));
+  }
+
+  // The first and last block along one axis that show these coordinates.
+  private static long[] blocks(DoubleStream coordinates, boolean middles) {
+    var range = coordinates.summaryStatistics();
+    double low = range.getMin();
+    double high = range.getMax();
+    if (middles) return new long[] {firstCenter(low), firstCenter(high) - 1};
+    return new long[] {
+      (long) OverlaySlicePainter.firstBlock(low), (long) OverlaySlicePainter.lastBlock(low, high)
+    };
   }
 
   private static int blockIndex(long value) {
