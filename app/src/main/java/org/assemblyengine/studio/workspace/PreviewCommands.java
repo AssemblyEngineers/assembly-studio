@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.serve.SceneTile.Layer;
 import org.assemblyengine.studio.ui.CameraActions;
 import org.assemblyengine.studio.view3d.View3dPane;
@@ -34,6 +35,33 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
     if (!view.isShowing()) dock.revealPreview();
     view.setMode(ViewMode.RENDER);
     remember();
+  }
+
+  private void bindOverlays(CommandBindings commands) {
+    commands.bind("scene.retry-overlay", view::retryOverlay, view::overlayRetryUnavailable);
+    commands.bind(
+        "view.overlay-layers",
+        overPreview(view::chooseOverlayLayers),
+        view::overlayLayersUnavailableReason);
+    commands.bind(
+        "view.pick-overlay-item",
+        overPreview(view::chooseOverlayItem),
+        view::overlayPickUnavailableReason);
+  }
+
+  // A menu or a picker opens over the preview, which a narrow window can hold behind the source.
+  // A revealed pane takes its size on a later turn, and the menu is placed by that size.
+  private Runnable overPreview(Runnable open) {
+    return () -> {
+      if (view.isShowing()) {
+        open.run();
+        return;
+      }
+      dock.revealPreview();
+      SwingUtilities.invokeLater(() -> {
+        if (view.isShowing()) open.run();
+      });
+    };
   }
 
   void bind(CommandBindings commands, boolean demo, Runnable arrangementChanged) {
@@ -105,7 +133,7 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
         id -> view.renders().runCamera(id),
         this::renderCameraUnavailable,
         CameraActions.ids().toArray(String[]::new));
-    commands.bind("scene.retry-overlay", view::retryOverlay, view::overlayRetryUnavailable);
+    bindOverlays(commands);
     commands.bind(
         "scene.open-blocking-finding", view::openBlockingFinding, view::blockingFindingUnavailable);
     commands.bind(
