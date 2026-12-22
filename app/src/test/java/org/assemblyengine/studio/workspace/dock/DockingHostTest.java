@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.dock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -381,7 +382,9 @@ class DockingHostTest {
       assertLimited(.7);
       mouse(MouseEvent.MOUSE_PRESSED, 0);
       mouse(MouseEvent.MOUSE_RELEASED, 0);
-      assertEquals(.7, host.sizes().editor());
+      assertEquals(.7, host.sizes().editor(), "a click");
+      dragAndBack();
+      assertEquals(.7, host.sizes().editor(), "a drag taken back");
     });
     assertWideningBringsBack(.7);
   }
@@ -515,6 +518,176 @@ class DockingHostTest {
       });
       assertWideningBringsBack(.7);
     }
+  }
+
+  /// The release has already recorded a drag made while the mode runs, so Escape gives back the
+  /// saved sizes with the positions.
+  @Test
+  void escapeUndoesAMouseDragMadeWhileResizingPanes() throws Exception {
+    for (double share : List.of(.5, .7)) {
+      openSaved(1300, share);
+      var at = new int[1];
+      SwingUtilities.invokeAndWait(() -> {
+        at[0] = pair().getDividerLocation();
+        var mode = PaneResize.start(host, text -> {}, () -> {});
+        drag(-100);
+        assertNotEquals(share, host.sizes().editor(), "the drag was recorded");
+        resizeKey(mode, KeyEvent.VK_ESCAPE);
+        assertEquals(share, host.sizes().editor(), "the chosen share");
+        assertEquals(at[0], pair().getDividerLocation(), UIScale.scale(2));
+      });
+      drain();
+      SwingUtilities.invokeAndWait(() -> assertPlaced(share));
+    }
+  }
+
+  @Test
+  void aQueuedFitLeavesAHeldDividerWhereThePointerHasIt() throws Exception {
+    openSaved(1300, .7);
+    var held = new int[1];
+    SwingUtilities.invokeAndWait(() -> {
+      host.sizes(host.sizes()); // queues a fit
+      mouse(MouseEvent.MOUSE_PRESSED, 0);
+      mouse(MouseEvent.MOUSE_DRAGGED, -200);
+      held[0] = pair().getDividerLocation();
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(held[0], pair().getDividerLocation(), "where the pointer has it");
+      mouse(MouseEvent.MOUSE_RELEASED, 0);
+      assertEquals(held[0] / (double) extent(), host.sizes().editor(), 1e-9);
+    });
+  }
+
+  @Test
+  void aFitSkippedUnderAHeldDividerRunsOnceItIsReleased() throws Exception {
+    openSaved(1300, .7);
+    SwingUtilities.invokeAndWait(() -> {
+      host.sizes(host.sizes()); // queues a fit
+      // Where the library can leave a split, which the queued fit is there to correct.
+      pair().setDividerLocation(pair().getDividerLocation() - 100);
+      mouse(MouseEvent.MOUSE_PRESSED, 0);
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> mouse(MouseEvent.MOUSE_RELEASED, 0));
+    drain();
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(.7, host.sizes().editor());
+      assertPlaced(.7);
+    });
+  }
+
+  /// The split's own release handler puts its divider back where it was pressed, so the fit has to
+  /// follow as well as the share having to stay.
+  @Test
+  void aWindowResizeUnderAHeldDividerChoosesNothing() throws Exception {
+    for (int width : List.of(1200, 1900)) {
+      openSaved(1300, .7);
+      var pressed = new int[1];
+      SwingUtilities.invokeAndWait(() -> {
+        // An earlier drag does not make the next click one.
+        dragAndBack();
+        pressed[0] = dividerX();
+        mouse(MouseEvent.MOUSE_PRESSED, 0);
+      });
+      resize(width);
+      // The pointer has not moved, so it is over another point of the divider now.
+      SwingUtilities.invokeAndWait(() -> mouse(MouseEvent.MOUSE_RELEASED, pressed[0] - dividerX()));
+      drain();
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(.7, host.sizes().editor(), "at " + width);
+        assertPlaced(.7);
+      });
+    }
+  }
+
+  /// Hiding a column changes the pair's extent and not the window's, and the fit that follows has
+  /// thrown the step away.
+  @Test
+  void aStepThrownAwayByHidingAColumnIsNeitherKeptNorPutBack() throws Exception {
+    for (int key : List.of(KeyEvent.VK_ENTER, KeyEvent.VK_ESCAPE)) {
+      openSaved(1300, .7);
+      var mode = new PaneResize[1];
+      SwingUtilities.invokeAndWait(() -> {
+        mode[0] = PaneResize.start(host, text -> {}, () -> {});
+        choosePair(mode[0]);
+        resizeKey(mode[0], KeyEvent.VK_LEFT);
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        host.hideTaskSlot();
+        frame.validate();
+      });
+      drain();
+      SwingUtilities.invokeAndWait(() -> {
+        resizeKey(mode[0], key);
+        assertEquals(.7, host.sizes().editor());
+        assertPlaced(.7);
+      });
+    }
+  }
+
+  @Test
+  void aStepTakenBackKeepsTheChosenShare() throws Exception {
+    openSaved(1300, .7);
+    SwingUtilities.invokeAndWait(() -> {
+      var mode = PaneResize.start(host, text -> {}, () -> {});
+      choosePair(mode);
+      resizeKey(mode, KeyEvent.VK_LEFT);
+      resizeKey(mode, KeyEvent.VK_RIGHT);
+      resizeKey(mode, KeyEvent.VK_ENTER);
+      assertEquals(.7, host.sizes().editor());
+    });
+    assertWideningBringsBack(.7);
+  }
+
+  @Test
+  void aStepTakenAfterAWindowResizeCounts() throws Exception {
+    for (int key : List.of(KeyEvent.VK_ENTER, KeyEvent.VK_ESCAPE)) {
+      openSaved(1900, .7);
+      var mode = new PaneResize[1];
+      SwingUtilities.invokeAndWait(() -> {
+        mode[0] = PaneResize.start(host, text -> {}, () -> {});
+        choosePair(mode[0]);
+        resizeKey(mode[0], KeyEvent.VK_LEFT);
+      });
+      resize(1300);
+      SwingUtilities.invokeAndWait(() -> {
+        int placed = pair().getDividerLocation();
+        resizeKey(mode[0], KeyEvent.VK_LEFT);
+        assertTrue(pair().getDividerLocation() < placed);
+        resizeKey(mode[0], key);
+        if (key == KeyEvent.VK_ENTER) {
+          assertEquals(
+              pair().getDividerLocation() / (double) extent(), host.sizes().editor(), 1e-9);
+        } else {
+          assertEquals(placed, pair().getDividerLocation(), "before the later step");
+          assertEquals(.7, host.sizes().editor());
+        }
+      });
+    }
+  }
+
+  /// Where a divider stands that nobody moved is not a choice.
+  @Test
+  void aClickOnAnotherDividerSavesNothing() throws Exception {
+    openSaved(1900, .5);
+    SwingUtilities.invokeAndWait(() -> {
+      host.showPane("run");
+      frame.validate();
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> {
+      var others = PaneResize.dividers(host).stream().filter(split -> split != pair()).toList();
+      assertEquals(3, others.size(), "the Site, right column and drawer dividers");
+      for (var split : others) {
+        split.setDividerLocation(split.getDividerLocation() - UIScale.scale(20));
+        split.validate();
+        var saved = host.sizes();
+        mouse(split, MouseEvent.MOUSE_PRESSED, 0);
+        mouse(split, MouseEvent.MOUSE_RELEASED, 0);
+        assertEquals(saved, host.sizes());
+      }
+    });
   }
 
   /// Docking a closed Plan pane again queues a fit, which must not move the split back from under
@@ -1040,9 +1213,37 @@ class DockingHostTest {
     });
   }
 
+  /// A drag of the pair's divider. The divider follows the pointer, so the release is over the same
+  /// point of it as the press.
+  private void drag(int dx) {
+    mouse(MouseEvent.MOUSE_PRESSED, 0);
+    mouse(MouseEvent.MOUSE_DRAGGED, dx);
+    pair().validate();
+    mouse(MouseEvent.MOUSE_RELEASED, 0);
+  }
+
+  private void dragAndBack() {
+    mouse(MouseEvent.MOUSE_PRESSED, 0);
+    mouse(MouseEvent.MOUSE_DRAGGED, -20);
+    pair().validate();
+    // The divider is 20 back now, so this puts the pointer over where the press was.
+    mouse(MouseEvent.MOUSE_DRAGGED, 20);
+    pair().validate();
+    mouse(MouseEvent.MOUSE_RELEASED, 0);
+  }
+
+  /// Where the pair's divider starts, from the split's left edge.
+  private int dividerX() {
+    return ((BasicSplitPaneUI) pair().getUI()).getDivider().getX();
+  }
+
   /// A mouse event on the pair's divider, `dx` pixels right of where a drag began.
   private void mouse(int id, int dx) {
-    var divider = ((BasicSplitPaneUI) pair().getUI()).getDivider();
+    mouse(pair(), id, dx);
+  }
+
+  private static void mouse(JSplitPane split, int id, int dx) {
+    var divider = ((BasicSplitPaneUI) split.getUI()).getDivider();
     divider.dispatchEvent(
         new MouseEvent(
             divider,

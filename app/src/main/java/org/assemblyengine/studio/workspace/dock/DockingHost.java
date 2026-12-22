@@ -129,6 +129,12 @@ public final class DockingHost extends StudioPanel implements DockHost {
   /// an applied arrangement and a layout reset change it.
   private double editorShare = Double.NaN;
 
+  /// Whether the pointer holds a divider.
+  private boolean dividerHeld;
+
+  /// Whether a fit of the editor's share waits for the held divider to be released.
+  private boolean fitWaiting;
+
   private int navigationWidth = DockOverlay.px("layout-site-width");
   private int propertiesWidth = DockOverlay.px("dock-properties-width");
   private double bottomShare = PaneLayout.BOTTOM_SHARE;
@@ -930,6 +936,11 @@ public final class DockingHost extends StudioPanel implements DockHost {
     // made while this pass was queued is in the share it reads.
     SwingUtilities.invokeLater(() -> {
       if (!usable() || planCovers) return;
+      // Placing it now would take the divider out from under the pointer.
+      if (dividerHeld) {
+        fitWaiting = true;
+        return;
+      }
       var pair = previewPair();
       if (pair == null) return;
       setEditorShare(pair);
@@ -948,23 +959,38 @@ public final class DockingHost extends StudioPanel implements DockHost {
           save.run();
         };
     pane.putClientProperty(PaneResize.SAVE, commit);
-    ui.getDivider()
-        .addMouseListener(
-            new MouseAdapter() {
-              private int pressedAt;
+    var pointer =
+        new MouseAdapter() {
+          private int pressedAt;
+          private boolean dragged;
 
-              @Override
-              public void mousePressed(MouseEvent event) {
-                sizeRevision++;
-                pressedAt = pane.getDividerLocation();
-              }
+          @Override
+          public void mousePressed(MouseEvent event) {
+            sizeRevision++;
+            pressedAt = pane.getDividerLocation();
+            dragged = false;
+            dividerHeld = true;
+          }
 
-              // A click moves nothing, and where a limited divider stands is not a choice.
-              @Override
-              public void mouseReleased(MouseEvent event) {
-                if (pane.getDividerLocation() != pressedAt) commit.run();
-              }
-            });
+          @Override
+          public void mouseDragged(MouseEvent event) {
+            dragged = true;
+          }
+
+          // Where a limited divider stands is not a choice. A window resize under a click moves it
+          // too, so the pointer has to have moved it.
+          @Override
+          public void mouseReleased(MouseEvent event) {
+            dividerHeld = false;
+            if (dragged && pane.getDividerLocation() != pressedAt) commit.run();
+            if (fitWaiting) {
+              fitWaiting = false;
+              refitEditorLater();
+            }
+          }
+        };
+    ui.getDivider().addMouseListener(pointer);
+    ui.getDivider().addMouseMotionListener(pointer);
   }
 
   private CollapsedColumn fold(CollapsedColumn current, DockedSplitPanel split, boolean first) {
