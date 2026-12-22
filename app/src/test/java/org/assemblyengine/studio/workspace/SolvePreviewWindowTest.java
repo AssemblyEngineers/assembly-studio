@@ -1,9 +1,12 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
+import static org.assemblyengine.studio.workspace.SolvePreviewSteps.send;
 import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
@@ -25,6 +28,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JFrame;
+import javax.swing.JLayeredPane;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.api.Jobs;
@@ -32,6 +37,7 @@ import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -157,6 +163,169 @@ class SolvePreviewWindowTest {
     });
   }
 
+  // Plant: the repeats of the Enter that chose the command in the palette start the solve before
+  // the card has been read.
+  @Test
+  void anEnterHeldSinceThePaletteDoesNotStartTheSolve() throws Exception {
+    edt(() -> {
+      view.run("app.palette");
+      return null;
+    });
+    until(
+        "focus the palette's field", () -> paletteSearch() != null && paletteSearch() == focused());
+    edt(() -> {
+      paletteSearch().setText("solve.out-of-date");
+      send(paletteSearch(), KeyEvent.KEY_PRESSED, KeyEvent.VK_ENTER);
+      return null;
+    });
+    until("give the preview the keys", this::previewHasKeys);
+    edt(() -> {
+      send(focused(), KeyEvent.KEY_PRESSED, KeyEvent.VK_ENTER);
+      assertTrue(SolvePreviewSteps.showing(view).isPresent(), "a repeat is not an answer");
+      send(focused(), KeyEvent.KEY_RELEASED, KeyEvent.VK_ENTER);
+      type(focused(), KeyEvent.VK_ENTER);
+      return null;
+    });
+    until("run once", () -> runs.get() == 1);
+  }
+
+  // Plant: a Space still down as the card focuses Solve arms the button with its repeat and presses
+  // it on release.
+  @Test
+  void aSpaceHeldSinceBeforeTheCardDoesNotStartTheSolve() throws Exception {
+    edt(() -> {
+      send(source, KeyEvent.KEY_PRESSED, KeyEvent.VK_SPACE);
+      view.run("solve.out-of-date");
+      return null;
+    });
+    until("give the preview the keys", this::previewHasKeys);
+    edt(() -> {
+      send(focused(), KeyEvent.KEY_PRESSED, KeyEvent.VK_SPACE);
+      send(focused(), KeyEvent.KEY_RELEASED, KeyEvent.VK_SPACE);
+      assertTrue(SolvePreviewSteps.showing(view).isPresent(), "the held Space answers nothing");
+      type(focused(), KeyEvent.VK_SPACE);
+      return null;
+    });
+    until("run once", () -> runs.get() == 1);
+  }
+
+  // Plant: the card gives the keys back on closing although the builder had taken them elsewhere.
+  @Test
+  void keysMovedElsewhereStayThereAsTheCardCloses() throws Exception {
+    var elsewhere = addField();
+    edt(() -> {
+      view.run("solve.out-of-date");
+      return null;
+    });
+    until("give the preview the keys", this::previewHasKeys);
+    focus(elsewhere);
+    edt(() -> {
+      cardCancel().doClick();
+      return null;
+    });
+    // Whatever takes the keys does so in an event of its own.
+    Thread.sleep(200);
+    assertSame(elsewhere, edt(SolvePreviewWindowTest::focused));
+  }
+
+  // Plants: a card that opened without the keys and can't be reached by any of them; one that
+  // returns them, once asked for again, to where they were long before.
+  @Test
+  void askingAgainGivesTheWaitingCardTheKeys() throws Exception {
+    var elsewhere = addField();
+    var job = typedBeforeItsCard();
+    edt(() -> {
+      view.run("solve.out-of-date");
+      assertEquals(SolveCommands.WAITING, view.statusBar().message());
+      return null;
+    });
+    until("give the preview the keys on the command", this::previewHasKeys);
+
+    focus(elsewhere);
+    edt(() -> {
+      assertThrows(RuntimeException.class, this::startModuleSolve);
+      return null;
+    });
+    until("give the preview the keys on the module", this::previewHasKeys);
+    edt(() -> {
+      type(focused(), KeyEvent.VK_ESCAPE);
+      assertEquals("cancelled", job.current().state());
+      return null;
+    });
+    // Hiding the card passes the keys on for a moment, so look once they have settled.
+    Thread.sleep(200);
+    assertSame(elsewhere, edt(SolvePreviewWindowTest::focused));
+  }
+
+  // Plant: Cancel solve is unavailable while the only solve is the one that waits.
+  @Test
+  void cancelSolveTakesTheWaitingCardDown() throws Exception {
+    var job = typedBeforeItsCard();
+    assertNull(edt(() -> view.unavailableReason("solve.cancel")));
+    chooseFromPalette("solve.cancel");
+    until("close the preview", () -> SolvePreviewSteps.showing(view).isEmpty());
+    assertEquals("cancelled", edt(() -> job.current().state()));
+
+    edt(() -> {
+      view.run("solve.out-of-date");
+      return null;
+    });
+    until("give the preview the keys", this::previewHasKeys);
+    // Opened from the card, the palette would give the keys back to what is about to go.
+    chooseFromPalette("solve.cancel");
+    until("close the preview", () -> SolvePreviewSteps.showing(view).isEmpty());
+    Thread.sleep(200);
+    assertSame(source, edt(SolvePreviewWindowTest::focused));
+    assertEquals(0, runs.get());
+  }
+
+  /// Asks for a module's solve and types on before its card can open, which leaves the keys in the
+  /// source.
+  private Jobs.OwnedJob typedBeforeItsCard() throws Exception {
+    var job =
+        edt(() -> {
+          var owned = startModuleSolve();
+          type(source, KeyEvent.VK_RIGHT);
+          return owned;
+        });
+    until("show the preview", () -> SolvePreviewSteps.showing(view).isPresent());
+    Thread.sleep(200);
+    assertSame(source, edt(SolvePreviewWindowTest::focused));
+    return job;
+  }
+
+  private Jobs.OwnedJob startModuleSolve() {
+    return view.extensionSession()
+        .loadedModules()
+        .getFirst()
+        .context()
+        .jobs()
+        .start(new Jobs.Request("link", Map.of("path", "piece.ae", "line", "0", "character", "0")));
+  }
+
+  private JButton cardCancel() {
+    return (JButton)
+        SolvePreviewSteps.find(SolvePreviewSteps.showing(view).orElseThrow(), "solvePreviewCancel");
+  }
+
+  private JTextField addField() throws Exception {
+    return edt(() -> {
+      var field = new JTextField();
+      field.setBounds(0, 0, 80, 24);
+      frame.getLayeredPane().add(field, JLayeredPane.PALETTE_LAYER);
+      return field;
+    });
+  }
+
+  private void focus(Component target) throws Exception {
+    until(
+        "move the keys",
+        () -> {
+          target.requestFocusInWindow();
+          return focused() == target;
+        });
+  }
+
   private boolean previewHasKeys() {
     var card = SolvePreviewSteps.showing(view).orElse(null);
     var owner = focused();
@@ -168,9 +337,8 @@ class SolvePreviewWindowTest {
   }
 
   private static void type(Component target, int key) {
-    char value = key == KeyEvent.VK_ENTER ? '\n' : KeyEvent.CHAR_UNDEFINED;
-    for (int id : new int[] {KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED})
-      target.dispatchEvent(new KeyEvent(target, id, System.currentTimeMillis(), 0, key, value));
+    send(target, KeyEvent.KEY_PRESSED, key);
+    send(target, KeyEvent.KEY_RELEASED, key);
   }
 
   private void chooseFromPalette(String action) throws Exception {

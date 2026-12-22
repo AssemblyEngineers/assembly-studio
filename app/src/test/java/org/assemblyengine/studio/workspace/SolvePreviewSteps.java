@@ -44,6 +44,13 @@ public final class SolvePreviewSteps {
         .actionPerformed(new ActionEvent(card, ActionEvent.ACTION_PERFORMED, null));
   }
 
+  /// Sends one key event to `target` through the focus manager, as a press or release of the
+  /// builder's reaches it. Call on the event thread.
+  static void send(Component target, int id, int key) {
+    char value = key == KeyEvent.VK_ENTER ? '\n' : KeyEvent.CHAR_UNDEFINED;
+    target.dispatchEvent(new KeyEvent(target, id, System.currentTimeMillis(), 0, key, value));
+  }
+
   /// Waits for the preview and presses Enter on it, as a test that starts a solve does next.
   public static void start(Component view) throws Exception {
     answer(view, KeyEvent.VK_ENTER);

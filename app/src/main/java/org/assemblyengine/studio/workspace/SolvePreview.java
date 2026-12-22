@@ -6,6 +6,8 @@ import java.awt.Dimension;
 import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.KeyEvent;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -23,6 +25,20 @@ import org.assemblyengine.studio.ui.StudioLayers;
 /// so the rest of the window stays in reach and a preference starts solves without it. One solve
 /// waits here at a time.
 final class SolvePreview extends StudioLayers {
+  /// Keys that change what another key means. Pressed alone they are not typing, and a shortcut
+  /// that asks for a solve starts with one of them.
+  private static final Set<Integer> MODIFIERS =
+      Set.of(
+          KeyEvent.VK_SHIFT,
+          KeyEvent.VK_CONTROL,
+          KeyEvent.VK_ALT,
+          KeyEvent.VK_META,
+          KeyEvent.VK_ALT_GRAPH,
+          KeyEvent.VK_CAPS_LOCK);
+
+  /// The keys that press what has the keyboard on the card.
+  private static final Set<Integer> ANSWERS = Set.of(KeyEvent.VK_ENTER, KeyEvent.VK_SPACE);
+
   private final JComponent workspace;
   private final BooleanSupplier skipped;
   private final Function<Runnable, Runnable> watch;
@@ -32,18 +48,15 @@ final class SolvePreview extends StudioLayers {
   private final KeyboardFocusManager keyboard =
       KeyboardFocusManager.getCurrentKeyboardFocusManager();
   private long keysPressed;
-  private final KeyEventDispatcher countKeys =
-      event -> {
-        if (event.getID() == KeyEvent.KEY_PRESSED) keysPressed++;
-        return false;
-      };
+  private final Set<Integer> down = new HashSet<>();
+  // Down since before the card was offered the keys, so their repeats are not answers to it.
+  private final Set<Integer> heldOver = new HashSet<>();
+  private BooleanSupplier typedBefore = () -> false;
+  private Component returnFocus;
+  private final KeyEventDispatcher watchKeys = this::watchKey;
 
   private record Question(
-      Supplier<SolveContent> read,
-      Runnable start,
-      Runnable cancel,
-      Runnable unwatch,
-      Component returnFocus) {}
+      Supplier<SolveContent> read, Runnable start, Runnable cancel, Runnable unwatch) {}
 
   /// @param workspace what the preview stands over
   /// @param skipped whether the builder has turned the preview off
@@ -59,7 +72,7 @@ final class SolvePreview extends StudioLayers {
     this.watch = watch;
     this.changed = changed;
     card.setVisible(false);
-    keyboard.addKeyEventDispatcher(countKeys);
+    keyboard.addKeyEventDispatcher(watchKeys);
     add(workspace, DEFAULT_LAYER);
     add(card, PALETTE_LAYER);
   }
@@ -70,7 +83,40 @@ final class SolvePreview extends StudioLayers {
   /// of key presses is enough to tell, whatever they were typed into.
   BooleanSupplier typing() {
     long before = keysPressed;
-    return () -> keysPressed != before;
+    var earlier = typedBefore;
+    return () -> keysPressed != before || earlier.getAsBoolean();
+  }
+
+  /// Runs what carries out a request made a while ago, so that a solve it asks for also counts the
+  /// keys pressed since that request.
+  ///
+  /// @param typed what [#typing] returned when the request was made
+  void carryOut(BooleanSupplier typed, Runnable request) {
+    var outer = typedBefore;
+    typedBefore = typed;
+    try {
+      request.run();
+    } finally {
+      typedBefore = outer;
+    }
+  }
+
+  /// Counts key presses, and keeps from the card the repeats of a key that was already down.
+  private boolean watchKey(KeyEvent event) {
+    int key = event.getKeyCode();
+    if (event.getID() == KeyEvent.KEY_RELEASED) {
+      down.remove(key);
+      heldOver.remove(key);
+    }
+    if (event.getID() != KeyEvent.KEY_PRESSED) return false;
+    if (!MODIFIERS.contains(key)) keysPressed++;
+    if (ANSWERS.contains(key)) down.add(key);
+    return heldOver.contains(key)
+        && (onCard(event.getComponent()) || onCard(keyboard.getFocusOwner()));
+  }
+
+  private boolean onCard(Component component) {
+    return component != null && SwingUtilities.isDescendingFrom(component, card);
   }
 
   /// Shows what a solve asked for just now will run and waits for the builder.
@@ -89,20 +135,16 @@ final class SolvePreview extends StudioLayers {
       Supplier<SolveContent> read, Runnable start, Runnable cancel, BooleanSupplier typed) {
     if (skipped.getAsBoolean()) return null;
     if (question != null) throw new IllegalStateException("A solve already waits to start.");
-    // Asked from the command palette, the keys go back to where they were before it opened.
-    var focused =
-        CommandPalette.focusBeforePalette(
-            KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner());
+    returnFocus = focusedOutsideCard();
     var unwatch = watch.apply(() -> SwingUtilities.invokeLater(this::refresh));
-    var asked = new Question(read, start, cancel, unwatch, focused);
+    var asked = new Question(read, start, cancel, unwatch);
     question = asked;
     card.ask(read.get());
     card.setVisible(true);
     revalidate();
     repaint();
-    SwingUtilities.invokeLater(() -> {
-      if (!typed.getAsBoolean()) card.takeFocus();
-    });
+    heldOver.clear();
+    offerKeys(typed);
     changed.run();
     return () -> {
       if (question == asked) close();
@@ -112,6 +154,31 @@ final class SolvePreview extends StudioLayers {
   /// Whether a solve waits here for the builder.
   boolean waiting() {
     return question != null;
+  }
+
+  /// Gives the waiting card the keys, for a builder who asks for a solve while it waits.
+  ///
+  /// @param typed whether a key was pressed since that solve was asked for, which leaves the
+  ///   keyboard where it is
+  void takeKeys(BooleanSupplier typed) {
+    if (question == null) return;
+    var from = focusedOutsideCard();
+    if (from != null) returnFocus = from;
+    offerKeys(typed);
+  }
+
+  private void offerKeys(BooleanSupplier typed) {
+    heldOver.addAll(down);
+    SwingUtilities.invokeLater(() -> {
+      if (!typed.getAsBoolean()) card.takeFocus();
+    });
+  }
+
+  /// Where the keys are if the card does not have them. Asked from the command palette, that is
+  /// where they were before it opened.
+  private Component focusedOutsideCard() {
+    var focused = CommandPalette.focusBeforePalette(keyboard.getFocusOwner());
+    return onCard(focused) ? null : focused;
   }
 
   /// Reads the waiting solve again.
@@ -126,7 +193,7 @@ final class SolvePreview extends StudioLayers {
 
   /// Takes the preview down when the window closes, without starting or cancelling anything.
   void dispose() {
-    keyboard.removeKeyEventDispatcher(countKeys);
+    keyboard.removeKeyEventDispatcher(watchKeys);
     if (question == null) return;
     question.unwatch().run();
     question = null;
@@ -146,7 +213,8 @@ final class SolvePreview extends StudioLayers {
     asked.start().run();
   }
 
-  private void cancel() {
+  /// Takes the waiting solve down without starting it.
+  void cancel() {
     var asked = question;
     if (asked == null) return;
     close();
@@ -157,10 +225,12 @@ final class SolvePreview extends StudioLayers {
     var asked = question;
     question = null;
     asked.unwatch().run();
-    var focused = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-    boolean held = focused == null || SwingUtilities.isDescendingFrom(focused, card);
+    // A command palette opened from the card gives the keys back to it, which is about to go.
+    var focused = CommandPalette.focusBeforePalette(keyboard.getFocusOwner());
+    boolean held = focused == null || onCard(focused);
     card.setVisible(false);
-    if (held && asked.returnFocus() != null) asked.returnFocus().requestFocusInWindow();
+    if (held && returnFocus != null) returnFocus.requestFocusInWindow();
+    returnFocus = null;
     revalidate();
     repaint();
     changed.run();

@@ -13,6 +13,7 @@ import java.awt.Container;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.AbstractButton;
@@ -131,6 +132,85 @@ class ModuleOutOfDateSolveTest {
       assertFalse(after.contains(SolveCommands.WAITING), after.toString());
       assertEquals(replaced, after.contains(EngineReadiness.NOT_RUNNING), after.toString());
     }
+  }
+
+  // Plant: the card reads the engine only as it opens, and goes on offering a solve it can't run.
+  @Test
+  void theCardFollowsTheEngine() throws Exception {
+    var open = connected();
+    click();
+    until(() -> SolvePreviewSteps.showing(view).isPresent());
+    assertEquals("", edt(this::cardReason));
+    ((LanguageServerSession) open.site().lsp()).disconnect();
+    until(() -> cardReason().equals("The engine isn’t connected."));
+  }
+
+  // Plant: a refusal takes the running solve's notice, and leaves with the preview.
+  @Test
+  void aRunningSolveKeepsItsNoticeWhileAnotherSolveWaits() throws Exception {
+    connected();
+    edt(() ->
+        view.extensionSession()
+            .loadedModules()
+            .getFirst()
+            .context()
+            .jobs()
+            .start(
+                new Jobs.Request(
+                    "link", Map.of("path", "piece.ae", "line", "0", "character", "0"))));
+    SolvePreviewSteps.start(view);
+    // The scripted engine takes the job and never ends it.
+    until(() -> notices().contains("Solving"));
+
+    edt(() -> {
+      view.run("solve.out-of-date");
+      return null;
+    });
+    until(() -> SolvePreviewSteps.showing(view).isPresent());
+    var refusal =
+        edt(() ->
+            assertThrows(
+                RuntimeException.class,
+                () ->
+                    view.extensionSession()
+                        .loadedModules()
+                        .getFirst()
+                        .context()
+                        .jobs()
+                        .solveOutOfDate()));
+    assertEquals(SolveCommands.WAITING, refusal.getMessage());
+    var waiting = edt(this::notices);
+    assertTrue(waiting.contains("Solving"), waiting);
+    edt(() -> assertThrows(RuntimeException.class, this::startModuleSolve));
+    var asked = edt(this::notices);
+    assertTrue(asked.contains("Solving"), asked);
+    assertEquals(
+        "An extension already has a solve in progress for this site.",
+        edt(() -> view.statusBar().message()));
+    SolvePreviewSteps.close(view);
+    var after = edt(this::notices);
+    assertTrue(after.contains("Solving"), after);
+  }
+
+  /// A window on the scripted engine, with the solve of everything out of date on offer.
+  private ExtensionUiFixture.Open connected() throws Exception {
+    var open = ExtensionUiFixture.open(temporary, Theme.DARK);
+    view = open.view();
+    ScriptedSolveEngine.connect(open.site().lsp(), open.site().root(), temporary);
+    edt(() -> {
+      var review = proposals(view.proposals());
+      review.noticeForTest(text -> {});
+      review.confirmationForTest((plan, unsaved) -> true);
+      review.staleSolveForTest(invocation -> nothingPending());
+      return null;
+    });
+    until(() -> view.unavailableReason("solve.out-of-date") == null);
+    return open;
+  }
+
+  private String cardReason() {
+    var card = SolvePreviewSteps.showing(view).orElseThrow();
+    return ((JTextComponent) SolvePreviewSteps.find(card, "solvePreviewReason")).getText();
   }
 
   private Jobs.OwnedJob startModuleSolve() {

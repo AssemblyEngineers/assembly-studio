@@ -4313,13 +4313,22 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         }
 
         @Override
+        public void takeKeys(BooleanSupplier typed) {
+          solvePreview.takeKeys(typed);
+        }
+
+        @Override
         public void starting() {
           proposals.solveStarted();
         }
 
         @Override
         public Optional<String> solveOutOfDate() {
-          var why = unavailableReason("solve.out-of-date");
+          // The command answers a waiting solve itself, but a module is refused.
+          var why =
+              solvePreview.waiting()
+                  ? SolveCommands.WAITING
+                  : unavailableReason("solve.out-of-date");
           if (why == null) WorkspaceView.this.run("solve.out-of-date");
           return Optional.ofNullable(why);
         }
