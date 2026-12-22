@@ -1,0 +1,278 @@
+{
+ "plain_widget": {
+  "compile": 1,
+  "element": {
+   "component": "probe.test",
+   "kind": "widget",
+   "name": "plain_widget"
+  },
+  "members": [
+   {
+    "default": "plain_widget",
+    "fields": null,
+    "name": "style",
+    "presence": "optional",
+    "range": null,
+    "type": "ELEMENT",
+    "value": null,
+    "words": null
+   },
+   {
+    "default": "probe.test:kits/plain_stone.aekit",
+    "fields": null,
+    "name": "kit",
+    "presence": "optional",
+    "range": null,
+    "type": "DATA_FILE",
+    "value": null,
+    "words": null
+   },
+   {
+    "default": "probe.test:notes/plain.txt",
+    "fields": null,
+    "name": "notes",
+    "presence": "optional",
+    "range": null,
+    "type": "DATA_FILE",
+    "value": null,
+    "words": null
+   },
+   {
+    "fields": null,
+    "name": "main",
+    "names": {
+     "scope": "guide",
+     "use": "refers"
+    },
+    "presence": "optional",
+    "range": null,
+    "type": "NAME",
+    "value": null,
+    "words": null
+   },
+   {
+    "fields": null,
+    "name": "role",
+    "names": {
+     "scope": "role",
+     "use": "open"
+    },
+    "presence": "required",
+    "range": {
+     "end": {
+      "character": 13,
+      "line": 1
+     },
+     "start": {
+      "character": 9,
+      "line": 1
+     }
+    },
+    "type": "NAME",
+    "value": "deck",
+    "words": null
+   },
+   {
+    "fields": [
+     {
+      "name": "name",
+      "names": {
+       "scope": "guide",
+       "use": "defines"
+      },
+      "presence": "optional",
+      "type": "NAME",
+      "words": null
+     },
+     {
+      "name": "rise",
+      "type": "INTEGER",
+      "words": null
+     },
+     {
+      "name": "part",
+      "names": {
+       "scope": "role",
+       "use": "open"
+      },
+      "type": "NAME",
+      "words": null
+     }
+    ],
+    "name": "guides",
+    "presence": "required",
+    "range": {
+     "end": {
+      "character": 13,
+      "line": 2
+     },
+     "start": {
+      "character": 11,
+      "line": 2
+     }
+    },
+    "type": "RECORDS",
+    "value": [],
+    "words": null
+   }
+  ],
+  "snapshot": "6326a95897c44f4657c3d606ebec861ae3a25401c52500f96cef3d3dc6c9c31b",
+  "stale": false,
+  "versions": {
+   "site.ae": 1,
+   "widgets.ae": 1
+  }
+ },
+ "written": {
+  "compile": 1,
+  "element": {
+   "component": "probe.test",
+   "kind": "widget",
+   "name": "written"
+  },
+  "members": [
+   {
+    "default": "plain_widget",
+    "fields": null,
+    "name": "style",
+    "presence": "optional",
+    "range": {
+     "end": {
+      "character": 22,
+      "line": 6
+     },
+     "start": {
+      "character": 10,
+      "line": 6
+     }
+    },
+    "type": "ELEMENT",
+    "value": "plain_widget",
+    "words": null
+   },
+   {
+    "default": "probe.test:kits/plain_stone.aekit",
+    "fields": null,
+    "name": "kit",
+    "presence": "optional",
+    "range": null,
+    "type": "DATA_FILE",
+    "value": null,
+    "words": null
+   },
+   {
+    "default": "probe.test:notes/plain.txt",
+    "fields": null,
+    "name": "notes",
+    "presence": "optional",
+    "range": null,
+    "type": "DATA_FILE",
+    "value": null,
+    "words": null
+   },
+   {
+    "fields": null,
+    "name": "main",
+    "names": {
+     "scope": "guide",
+     "use": "refers"
+    },
+    "presence": "optional",
+    "range": {
+     "end": {
+      "character": 13,
+      "line": 7
+     },
+     "start": {
+      "character": 9,
+      "line": 7
+     }
+    },
+    "type": "NAME",
+    "value": "deck",
+    "words": null
+   },
+   {
+    "fields": null,
+    "name": "role",
+    "names": {
+     "scope": "role",
+     "use": "open"
+    },
+    "presence": "required",
+    "range": {
+     "end": {
+      "character": 14,
+      "line": 8
+     },
+     "start": {
+      "character": 9,
+      "line": 8
+     }
+    },
+    "type": "NAME",
+    "value": "shell",
+    "words": null
+   },
+   {
+    "fields": [
+     {
+      "name": "name",
+      "names": {
+       "scope": "guide",
+       "use": "defines"
+      },
+      "presence": "optional",
+      "type": "NAME",
+      "words": null
+     },
+     {
+      "name": "rise",
+      "type": "INTEGER",
+      "words": null
+     },
+     {
+      "name": "part",
+      "names": {
+       "scope": "role",
+       "use": "open"
+      },
+      "type": "NAME",
+      "words": null
+     }
+    ],
+    "name": "guides",
+    "presence": "required",
+    "range": {
+     "end": {
+      "character": 3,
+      "line": 12
+     },
+     "start": {
+      "character": 11,
+      "line": 9
+     }
+    },
+    "type": "RECORDS",
+    "value": [
+     {
+      "name": "deck",
+      "part": "plank",
+      "rise": 0
+     },
+     {
+      "part": "tie",
+      "rise": -4
+     }
+    ],
+    "words": null
+   }
+  ],
+  "snapshot": "6326a95897c44f4657c3d606ebec861ae3a25401c52500f96cef3d3dc6c9c31b",
+  "stale": false,
+  "versions": {
+   "site.ae": 1,
+   "widgets.ae": 1
+  }
+ }
+}

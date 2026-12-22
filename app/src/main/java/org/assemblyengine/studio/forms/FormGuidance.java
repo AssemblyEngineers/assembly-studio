@@ -8,7 +8,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
-import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
@@ -58,16 +58,18 @@ final class FormGuidance {
   }
 
   /// The same declaration help is available when exploring the form or focusing its editor.
-  static void describeControl(JComponent control, MemberPresentation presentation) {
-    String help = presentation.help();
+  static void describeControl(
+      JComponent control, MemberPresentation presentation, MemberType type) {
+    String help = presentation.help(type);
     if (help.isBlank()) return;
     if (control instanceof NumberField number) number.setGuidance(help);
     else if (control instanceof DescribedMenu<?> menu) menu.setGuidance(help);
   }
 
   /// A coordinate can take focus independently of its shape, so it needs the declaration too.
-  static void describeShape(JComponent row, JComponent editor, MemberPresentation presentation) {
-    String help = presentation.help();
+  static void describeShape(
+      JComponent row, JComponent editor, MemberPresentation presentation, MemberType type) {
+    String help = presentation.help(type);
     if (help.isBlank()) return;
     row.getAccessibleContext().setAccessibleDescription(help);
     describeCoordinates(editor, help);
@@ -86,19 +88,10 @@ final class FormGuidance {
   /// A description is not printed under its row. The label names the setting, and a sentence under
   /// every row made the pane read as documentation, so the description waits for the pointer or
   /// focus, and stays in the control's tooltip and accessible description.
-  static String rowHelp(MemberPresentation presentation) {
+  static String rowHelp(MemberPresentation presentation, MemberType type) {
     var description = presentation.description().filter(text -> !text.isBlank()).orElse("");
-    var defaultHint =
-        presentation.defaultValue().map(value -> defaultHint(presentation, value)).orElse("");
+    var defaultHint = presentation.defaultSentence(type);
     if (description.isEmpty() || defaultHint.isEmpty()) return description + defaultHint;
     return description + " " + defaultHint;
-  }
-
-  private static String defaultHint(MemberPresentation presentation, MemberValue value) {
-    String display =
-        value instanceof MemberValue.TextValue text
-            ? presentation.choiceLabel(text.text())
-            : value.toJson().toString();
-    return "Default " + display + presentation.unit().map(unit -> " " + unit).orElse("") + ".";
   }
 }

@@ -1064,7 +1064,7 @@ public final class MemberForm extends StudioPanel {
       var id = new ShapeId(m.name(), index, field.name());
       var fp = p.field(field.name());
       var add = Buttons.link("Add " + fp.label().toLowerCase(Locale.ROOT), Buttons.Height.COMPACT);
-      track(add, m, index, id, fp.help());
+      track(add, m, index, id, fp.help(field.type()));
       onRowAction(add, id, "inspector.addShape");
       if (drawing != null) drawGates.add(() -> gate(add, drawing.pickReason(id), add.getText()));
       rows.add(indented(line(add)));
@@ -1100,7 +1100,7 @@ public final class MemberForm extends StudioPanel {
     parts.add(editor);
     controls.putFocus(m.name(), target);
     controls.putAddress(address, target);
-    track(target, m, -1, null, rowHelp(p));
+    track(target, m, -1, null, rowHelp(p, m.type()));
     if (!(editor instanceof NumberField))
       p.unit().ifPresent(u -> parts.add(Ui.small(Html.literal(u), "text-secondary")));
     if (defaultValue.isPresent()) parts.add(Ui.small("Default", "text-muted"));
@@ -1150,7 +1150,7 @@ public final class MemberForm extends StudioPanel {
     title.setLabelFor(target);
     controls.putFocus(m.name(), target);
     controls.putAddress(address, target);
-    trackTree(editor, m, -1, null, rowHelp(p));
+    trackTree(editor, m, -1, null, rowHelp(p, m.type()));
     var reset = scalarReset(m, value);
     var header =
         reset == null ? Ui.row(0, title) : Ui.row(0, title, Box.createHorizontalGlue(), reset);
@@ -1282,7 +1282,7 @@ public final class MemberForm extends StudioPanel {
     // Tiles need the Inspector's full width, so the label sits above them as for a list.
     var heading = Ui.small(Html.literal(p.label()), "text-secondary");
     heading.setLabelFor(target);
-    track(heading, m, -1, null, rowHelp(p));
+    track(heading, m, -1, null, rowHelp(p, m.type()));
     rows.add(reset != null ? line(heading, reset) : line(heading));
     if (reset != null) picker.onClear(() -> reset.doClick(0));
     rows.add(picker);
@@ -1302,17 +1302,17 @@ public final class MemberForm extends StudioPanel {
     var m = field.member();
     var p = field.presentation();
     var address = field.address();
-    var scalar = memberRow(p, editor, address);
+    var scalar = memberRow(p, m.type(), editor, address);
     if (parts.size() > 2)
       scalar.setMeta(
           Ui.row(
               StudioTheme.px("space-4"), parts.subList(2, parts.size()).toArray(Component[]::new)));
     if (reset != null) {
       scalar.setFocusable(true);
-      track(scalar, m, -1, null, rowHelp(p));
+      track(scalar, m, -1, null, rowHelp(p, m.type()));
       bind(scalar, "DELETE", removeSettingAction(m), () -> reset.doClick(0));
     }
-    track(scalar.label(), m, -1, null, rowHelp(p));
+    track(scalar.label(), m, -1, null, rowHelp(p, m.type()));
     rows.add(scalar);
     rows.add(refusals.row(address, false));
     addLevelNote(rows::add, editor, field, false);
@@ -1414,7 +1414,7 @@ public final class MemberForm extends StudioPanel {
     var target = MemberInputs.focusTarget(control);
     controls.putAddress(address, target);
     target.putClientProperty("address", address);
-    String hint = rowHelp(fp);
+    String hint = rowHelp(fp, field.type());
     track(target, m, index, addresses.shapeOf(m, index), hint);
     var inheritance = FormValues.inherited(fp, value);
     if (inheritance.isPresent() && !(control instanceof NumberField))
@@ -1429,7 +1429,7 @@ public final class MemberForm extends StudioPanel {
       parts.add(valueSource(control, fp, field.type(), value, address));
     else if (canEditValues() && value != null && !field.required())
       parts.add(removeField(address, fp));
-    var line = memberRow(fp, control, address);
+    var line = memberRow(fp, field.type(), control, address);
     if (parts.size() > 2)
       line.setMeta(
           Ui.row(
@@ -1458,7 +1458,7 @@ public final class MemberForm extends StudioPanel {
         field.member(),
         row,
         addresses.shapeOf(field.member(), row),
-        rowHelp(field.presentation()));
+        rowHelp(field.presentation(), field.member().type()));
     inputs.references.trackTarget(reference, reference);
   }
 
@@ -1473,8 +1473,9 @@ public final class MemberForm extends StudioPanel {
     return reset;
   }
 
-  private FormRow memberRow(MemberPresentation presentation, JComponent control, ShapeId address) {
-    FormGuidance.describeControl(control, presentation);
+  private FormRow memberRow(
+      MemberPresentation presentation, MemberType type, JComponent control, ShapeId address) {
+    FormGuidance.describeControl(control, presentation, type);
     var label = Html.literal(presentation.label());
     if (!(control instanceof NumberField number)) return new FormRow(label, control);
     var lifetime = inputs;
@@ -1502,14 +1503,14 @@ public final class MemberForm extends StudioPanel {
 
   private JPanel recordHeader(Member m, int index) {
     var name = Ui.small(Html.literal(p(m).rowName(index)), "text-primary");
-    track(name, m, index, null, rowHelp(p(m)));
+    track(name, m, index, null, rowHelp(p(m), m.type()));
     return canEditValues() ? line(name, remove(m, index)) : line(name);
   }
 
   private JPanel listHeading(Member m) {
     var parts = new ArrayList<Component>();
     var title = Ui.small(Html.literal(p(m).label()), "text-secondary");
-    track(title, m, -1, null, rowHelp(p(m)));
+    track(title, m, -1, null, rowHelp(p(m), m.type()));
     parts.add(title);
     if (canEditValues()) {
       parts.add(listAdd(m));
@@ -1529,7 +1530,7 @@ public final class MemberForm extends StudioPanel {
         button, new ShapeId(m.name(), -1, null), draw ? "inspector.addShape" : "inspector.addRow");
     if (draw) drawGates.add(() -> gate(button, drawing.addReason(m.name()), label));
     controls.putFocusIfAbsent(m.name(), button);
-    track(button, m, -1, null, rowHelp(p(m)));
+    track(button, m, -1, null, rowHelp(p(m), m.type()));
     return button;
   }
 
@@ -1553,7 +1554,7 @@ public final class MemberForm extends StudioPanel {
     button.setName("remove-" + m.name() + "-" + index);
     var shape = addresses.shapeOf(m, index);
     onRowAction(button, shape == null ? new ShapeId(m.name(), index, null) : shape, id);
-    track(button, m, index, shape, rowHelp(p(m)));
+    track(button, m, index, shape, rowHelp(p(m), m.type()));
     bind(button, "DELETE", id, () -> button.doClick(0));
     return button;
   }
@@ -1616,12 +1617,12 @@ public final class MemberForm extends StudioPanel {
     controls.putFocusIfAbsent(m.name(), row);
     var editor = shapeEditor(m, id, name, geometry, footprint);
     var presentation = p(m);
-    FormGuidance.describeShape(row, editor, presentation);
+    FormGuidance.describeShape(row, editor, presentation, m.type());
     editor.setAlignmentX(Component.LEFT_ALIGNMENT);
     inputs.trackEdits(editor, m);
     row.add(editor);
     row.add(refusals.row(id, true));
-    trackTree(row, m, id.row(), id, rowHelp(presentation));
+    trackTree(row, m, id.row(), id, rowHelp(presentation, m.type()));
     addShapeRecordFields(row, m, id, record);
     controls.putShapeRow(id, row);
     controls.putAddress(id, row);
