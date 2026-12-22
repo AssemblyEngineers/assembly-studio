@@ -101,6 +101,30 @@ final class HelpDialogsTest {
     });
   }
 
+  /// The list ended on half a row with no other sign that it scrolled: the find field's height came
+  /// out of a body sized as rows alone. It now shows whole rows and its scroll bar.
+  @Test
+  void shortcutListShowsWholeRowsAndItsScrollBar() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var panel = HelpDialogs.createShortcutsPanel(context(false));
+      panel.setSize(panel.getPreferredSize());
+      layout(panel);
+      var table = find(panel, JTable.class);
+      var scroll = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, table);
+      int row = table.getRowHeight();
+      int shown = scroll.getViewport().getHeight();
+      assertTrue(shown >= 2 * row, "the list shows " + shown + " of a " + row + " row");
+      assertEquals(0, shown % row, shown + " is not whole rows of " + row);
+      assertTrue(table.getRowCount() * row > shown, "more shortcuts than the list shows");
+      assertTrue(scroll.getVerticalScrollBar().isVisible(), "the rest is a scroll away");
+      // The bar's column is the list's surface, not a band of another color.
+      var surface = StudioTheme.color("surface-panel");
+      assertEquals(surface, table.getBackground());
+      assertEquals(surface, scroll.getViewport().getBackground());
+      assertEquals(surface, scroll.getVerticalScrollBar().getBackground());
+    });
+  }
+
   /// Journey runs 1 and 2: nothing said that a right-drag or Option-drag orbits the 3D view, or
   /// that the menu shortcut key and a scroll zoom it.
   @Test

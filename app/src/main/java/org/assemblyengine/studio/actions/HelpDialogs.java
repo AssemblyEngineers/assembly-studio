@@ -1,11 +1,14 @@
 package org.assemblyengine.studio.actions;
 
+import com.formdev.flatlaf.FlatClientProperties;
 import java.awt.BorderLayout;
 import java.awt.Component;
+import java.awt.Dimension;
 import java.awt.KeyboardFocusManager;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import javax.swing.JLabel;
 import javax.swing.JScrollPane;
@@ -62,7 +65,16 @@ public final class HelpDialogs {
   }
 
   public static DialogScaffold createShortcutsPanel(ActionContext context) {
-    var table = new JTable(new ShortcutModel(context));
+    var table =
+        new JTable(new ShortcutModel(context)) {
+          // Whole rows at the live row height, so the list never ends on half a row that reads
+          // as the end of the list. A longer list shows its scroll bar instead.
+          @Override
+          public Dimension getPreferredScrollableViewportSize() {
+            return new Dimension(
+                super.getPreferredScrollableViewportSize().width, SHORTCUT_ROWS * getRowHeight());
+          }
+        };
     table.setName("helpShortcutsTable");
     leadingHeaders(table);
     table.setFillsViewportHeight(true);
@@ -111,20 +123,17 @@ public final class HelpDialogs {
                         });
               }
             });
-    var scroll = new JScrollPane(table);
-    scroll.setColumnHeaderView(table.getTableHeader());
-    scroll.getAccessibleContext().setAccessibleName("Keyboard shortcuts");
-    // The quiet container line other lists have, not the table's own bright outline.
-    int line = StudioTheme.px("stroke-hairline");
-    scroll.setBorder(Ui.line(line, line, line, line));
     var scaffold = new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY);
     scaffold.heading("Find the keys for an action.");
     scaffold.intro("Use Find action to look up commands without a shortcut.");
     var body = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-8")));
     body.setOpaque(false);
     body.add(filter, BorderLayout.NORTH);
-    body.add(scroll);
-    scaffold.fill(body, SHORTCUT_ROWS);
+    body.add(shortcutScroll(table));
+    // A body, not a fill: a fill is sized as rows alone, so the find field above the table took
+    // its height out of the table and cut the last row. As a body the dialog takes the table's
+    // own whole-row height, and extra height never stretches the table to part of a row.
+    scaffold.body(body);
     scaffold.initialFocus(filter);
     scaffold.closeButton().setName("helpCloseButton");
     return scaffold;
@@ -201,6 +210,29 @@ public final class HelpDialogs {
     scaffold.initialFocus(table);
     scaffold.closeButton().setName("helpCloseButton");
     return scaffold;
+  }
+
+  /// The outlined well of the shortcut table. The scroll pane, its viewport, the corner beside the
+  /// header and the scroll bar's track all take the table's own surface, so the bar's column reads
+  /// as part of the list rather than as a lighter band down the dialog's edge.
+  private static JScrollPane shortcutScroll(JTable table) {
+    var scroll = new JScrollPane(table);
+    scroll.setColumnHeaderView(table.getTableHeader());
+    scroll.getAccessibleContext().setAccessibleName("Keyboard shortcuts");
+    // The quiet container line other lists have, not the table's own bright outline.
+    int line = StudioTheme.px("stroke-hairline");
+    scroll.setBorder(Ui.line(line, line, line, line));
+    // Table.background is surface-panel. The theme's track is too, but the bar's own background
+    // and its hover and pressed tracks would otherwise come from FlatLaf's defaults.
+    var surface = StudioTheme.color("surface-panel");
+    scroll.setBackground(surface);
+    scroll.getViewport().setBackground(surface);
+    var bar = scroll.getVerticalScrollBar();
+    bar.setBackground(surface);
+    bar.putClientProperty(
+        FlatClientProperties.STYLE,
+        Map.of("track", surface, "hoverTrackColor", surface, "pressedTrackColor", surface));
+    return scroll;
   }
 
   /// Column titles start where their cells start, as in every other list.
