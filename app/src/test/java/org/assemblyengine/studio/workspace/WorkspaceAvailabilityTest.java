@@ -252,6 +252,7 @@ class WorkspaceAvailabilityTest {
           view.inspector-follow annotations.frame file.dismiss-move-notice
           element.open-in-editor element.copy-name file.close-other-tabs file.close-tabs-right
           finding.open-selected finding.copy run.open-result run.copy-command plan.copy-id
+          scene.see-through-selection
           """);
 
   private static final Set<String> DEMO_ENABLED =
@@ -288,6 +289,7 @@ class WorkspaceAvailabilityTest {
           view.pin-inspector agent.about-turns agent.show-sent
           element.open-in-editor element.copy-name file.show-in-site-tree file.close-other-tabs
           finding.open-selected finding.copy run.copy-command plan.copy-id
+          scene.see-through-selection
           """);
 
   private static final Set<String> DEMO_DISABLED =

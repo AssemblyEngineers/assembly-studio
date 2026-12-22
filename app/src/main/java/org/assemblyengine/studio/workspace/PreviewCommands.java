@@ -136,13 +136,7 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory, Previe
             demo || view.hasExtensionProfiles()
                 ? null
                 : "No extension supplies a profile for this site.");
-    commands.bind(
-        "scene.toggle-see-through",
-        () ->
-            move(() -> {
-              view.setSeeThrough(!view.isSeeThrough());
-              arrangementChanged.run();
-            }));
+    bindSeeThrough(commands, arrangementChanged);
     commands.bind("scene.toggle-outlines", moving(view::toggleOutlines));
     commands.delegate(
         id -> move(() -> view.runSliceFilter(id)),
@@ -177,6 +171,24 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory, Previe
         "scene.open-blocking-finding", view::openBlockingFinding, view::blockingFindingUnavailable);
     commands.bind(
         "scene.plan-cell-details", view::showPlanCellDetails, view::planCellDetailsUnavailable);
+  }
+
+  private void bindSeeThrough(CommandBindings commands, Runnable arrangementChanged) {
+    commands.bind(
+        "scene.toggle-see-through",
+        () ->
+            move(() -> {
+              view.setSeeThrough(!view.isSeeThrough());
+              arrangementChanged.run();
+            }));
+    commands.bind(
+        "scene.see-through-selection",
+        () ->
+            move(() -> {
+              view.seeThroughSelection();
+              arrangementChanged.run();
+            }),
+        view::seeThroughSelectionUnavailable);
   }
 
   void bindLayers(CommandBindings commands, SceneMarks marks, AnnotationsPanel annotations) {

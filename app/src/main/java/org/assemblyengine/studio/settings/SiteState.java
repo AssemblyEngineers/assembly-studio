@@ -422,13 +422,14 @@ public record SiteState(
   /// @param framingGeneration the framing rules used when the camera was saved, or null for an
   ///   unversioned camera
   /// @param mode the view's mode by name, such as `SCENE` or `PLAN`
-  /// @param seeThrough whether terrain near the target is drawn translucent
+  /// @param seeThrough whether the user chose to draw terrain near the target translucent
   /// @param cutHeight the highest block level drawn by the old single-height cutaway, or null. A
   ///   cut that is only a height is saved this way, so earlier versions read it too.
   /// @param cutRegion the cut when it is more than a height, or null
   /// @param top the Top layer and its frame
   /// @param side the Side section and its frame
   /// @param selection the current element and address, independent of the source caret
+  /// @param seeThroughElement the element the user chose to see through to, or null
   public record View(
       Camera camera,
       Integer framingGeneration,
@@ -438,7 +439,8 @@ public record SiteState(
       Slice top,
       Slice side,
       Selection selection,
-      CutBox cutRegion) {
+      CutBox cutRegion,
+      String seeThroughElement) {
     /// Design-first, surface-height framing. Earlier automatic poses must not pin a new window.
     public static final int FRAMING_GENERATION = 2;
 
@@ -452,6 +454,29 @@ public record SiteState(
         Slice side,
         Selection selection) {
       this(camera, framingGeneration, mode, seeThrough, cutHeight, top, side, selection, null);
+    }
+
+    public View(
+        Camera camera,
+        Integer framingGeneration,
+        String mode,
+        boolean seeThrough,
+        Integer cutHeight,
+        Slice top,
+        Slice side,
+        Selection selection,
+        CutBox cutRegion) {
+      this(
+          camera,
+          framingGeneration,
+          mode,
+          seeThrough,
+          cutHeight,
+          top,
+          side,
+          selection,
+          cutRegion,
+          null);
     }
 
     public View {

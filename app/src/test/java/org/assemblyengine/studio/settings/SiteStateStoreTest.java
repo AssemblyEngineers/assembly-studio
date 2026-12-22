@@ -186,6 +186,22 @@ class SiteStateStoreTest {
   }
 
   @Test
+  void theElementSeenThroughToIsSavedWithTheViewAndAbsentFromOlderFiles() throws Exception {
+    var store =
+        storeWith(
+            """
+            {"format": 1, "view": {"mode": "SCENE", "seeThrough": true}}
+            """);
+    assertNull(store.load().view().seeThroughElement());
+
+    var view =
+        new SiteState.View(null, null, "SCENE", false, null, null, null, null, null, "tunnel");
+    store.save(SiteState.empty().withView(view));
+    assertEquals(view, store.load().view());
+    assertTrue(Files.readString(store.file()).contains("\"seeThroughElement\": \"tunnel\""));
+  }
+
+  @Test
   void anUnversionedCameraRemainsUnversionedUntilTheWindowFramesIt() throws Exception {
     var store =
         storeWith(

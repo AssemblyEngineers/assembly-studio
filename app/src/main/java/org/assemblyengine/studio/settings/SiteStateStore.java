@@ -386,7 +386,12 @@ public final class SiteStateStore {
         slice(map.get("top")),
         slice(map.get("side")),
         selection(map.get("selection")),
-        cutBox(map.get("cutRegion")));
+        cutBox(map.get("cutRegion")),
+        elementName(map.get("seeThroughElement")));
+  }
+
+  private static String elementName(Object value) {
+    return value instanceof String name && plainName(name) ? name : null;
   }
 
   private static SiteState.CutBox cutBox(Object value) {
@@ -571,6 +576,7 @@ public final class SiteStateStore {
       }
       map.put("mode", view.mode());
       map.put("seeThrough", view.seeThrough());
+      if (view.seeThroughElement() != null) map.put("seeThroughElement", view.seeThroughElement());
       if (view.cutHeight() != null) map.put("cutHeight", (long) view.cutHeight());
       if (view.cutRegion() != null) map.put("cutRegion", cutBox(view.cutRegion()));
       if (view.top() != null) map.put("top", slice(view.top()));

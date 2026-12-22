@@ -1206,6 +1206,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private RecordedPreview configureSceneView(SwitchingScene worldScene) {
     view3d.setName("view3d");
     view3d.attachActions(this);
+    view3d.useElements(lsp);
     // A window with no preferences cannot remember that the hint has done its work, so it would
     // show it at every open; it says nothing instead.
     if (preferences != null)
@@ -2060,6 +2061,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       case "scene.toggle-plan" -> marks.planVisible();
       case "scene.toggle-findings" -> marks.findingsVisible();
       case "scene.toggle-outlines" -> view3d.outlinesShown();
+      case "scene.see-through-selection" -> view3d.seesThroughToSelection();
       case "scene.mode-3d" -> view3d.mode() == ViewMode.SCENE;
       case "scene.mode-plan" -> view3d.mode() == ViewMode.PLAN;
       case "scene.mode-elevation" -> view3d.mode() == ViewMode.ELEVATION;
@@ -2234,6 +2236,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // Notes on a renamed or removed element are labelled as soon as the design says so.
     annotations.elementsChanged();
     if (localScene != null) localScene.reconcile();
+    view3d.elementsChanged();
     noteNewElements();
     editor.refresh(rememberedSelection.canFollowCaretOnRefresh());
     tree.refresh();
