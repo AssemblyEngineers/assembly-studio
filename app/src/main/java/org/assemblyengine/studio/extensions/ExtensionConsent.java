@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Registration;
@@ -54,6 +55,10 @@ final class ExtensionConsent {
   /// offer to run asks. `asker` also identifies the requester to [LoadDecision#withdraw].
   LoadDecision request(
       String name, String fingerprint, BiPredicate<String, String> prompt, Executor asker) {
+    return request(name, fingerprint, LoadPrompt.onReturn(prompt), asker);
+  }
+
+  LoadDecision request(String name, String fingerprint, LoadPrompt prompt, Executor asker) {
     return permission(fingerprint).request(new Offer(name, fingerprint, prompt, asker), io);
   }
 
@@ -85,10 +90,9 @@ final class ExtensionConsent {
   private record Saved(String name, boolean allowed) {}
 
   /// One window's readiness to ask.
-  private record Offer(
-      String name, String fingerprint, BiPredicate<String, String> prompt, Executor asker) {
-    boolean ask() {
-      return prompt.test(name, fingerprint);
+  private record Offer(String name, String fingerprint, LoadPrompt prompt, Executor asker) {
+    boolean ask(Consumer<Boolean> reply) {
+      return prompt.ask(name, fingerprint, reply);
     }
   }
 
@@ -163,9 +167,10 @@ final class ExtensionConsent {
   }
 
   /// The one question about a decision, which every request that joined offers to ask. One offer
-  /// asks at a time and the rest stand by, so that another window asks if that one goes away. This
-  /// monitor guards `offers` and every field that is not final, and is released before an asker or
-  /// a prompt runs.
+  /// asks at a time and the rest stand by, so that another window asks if that one goes away. The
+  /// first reply settles it, even while the prompt that gave it has yet to return. This monitor
+  /// guards `offers` and every field that is not final, and is released before an asker or a prompt
+  /// runs.
   private static final class SharedQuestion {
     private final BooleanSupplier current;
     private final List<Offer> offers = new ArrayList<>();
@@ -174,10 +179,10 @@ final class ExtensionConsent {
     /// No saved answer was found, so offers go to their askers.
     private boolean open;
 
-    /// The offer whose prompt is running.
+    /// The offer whose reply is awaited.
     private Offer asking;
 
-    /// A prompt has returned or failed, which settles the question for everyone.
+    /// A prompt has replied or failed, which settles the question for everyone.
     private boolean replied;
 
     private SharedQuestion(BooleanSupplier current) {
@@ -222,17 +227,27 @@ final class ExtensionConsent {
         if (!current.getAsBoolean() || asking != null || !offers.contains(offer)) return;
         asking = offer;
       }
-      boolean allowed;
+      boolean returned;
       try {
-        allowed = offer.ask();
+        returned = offer.ask(allowed -> answer(offer, allowed));
       } catch (Throwable failure) {
         if (settle(offer)) reply.completeExceptionally(failure);
+        else
+          System.getLogger(ExtensionConsent.class.getName())
+              .log(System.Logger.Level.WARNING, "A settled extension question failed", failure);
         return;
       }
+      answer(offer, returned);
+    }
+
+    // This can run inside a click. The only thing waiting on `reply` is the save, which goes to the
+    // consent executor, so no module code runs here: each window hears once the save is done and
+    // loads in an EDT event of its own.
+    private void answer(Offer offer, boolean allowed) {
       if (settle(offer)) reply.complete(allowed);
     }
 
-    // False when the offer was withdrawn while its prompt ran.
+    // False once the offer has replied, and when it was withdrawn before it did.
     private synchronized boolean settle(Offer offer) {
       if (asking != offer) return false;
       asking = null;

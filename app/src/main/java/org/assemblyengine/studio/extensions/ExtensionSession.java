@@ -37,7 +37,7 @@ public final class ExtensionSession implements AutoCloseable {
   private ExtensionWatchdog watchdog;
   // Given by start(Host); only the constructor Earthworks' host test still calls sets it early.
   private Host host;
-  private final BiPredicate<String, String> prompt;
+  private final LoadPrompt prompt;
   private final Consumer<Notice> notice;
   private final Consumer<Notice> invalidated;
   private final List<Notice> loadNotices = new ArrayList<>();
@@ -65,6 +65,16 @@ public final class ExtensionSession implements AutoCloseable {
       BiPredicate<String, String> prompt,
       Consumer<Notice> notice,
       Consumer<Notice> invalidated) {
+    this(site, stateDirectory, LoadPrompt.onReturn(prompt), notice, invalidated);
+  }
+
+  /// As the constructor above, for a prompt that says what was chosen before it returns.
+  public ExtensionSession(
+      Path site,
+      Path stateDirectory,
+      LoadPrompt prompt,
+      Consumer<Notice> notice,
+      Consumer<Notice> invalidated) {
     this(
         site,
         stateDirectory,
@@ -87,7 +97,7 @@ public final class ExtensionSession implements AutoCloseable {
         site,
         stateDirectory,
         java.util.Objects.requireNonNull(host),
-        prompt,
+        LoadPrompt.onReturn(prompt),
         notice,
         invalidated,
         new ExtensionConsent(stateDirectory.resolve("extension-consent")));
@@ -98,6 +108,17 @@ public final class ExtensionSession implements AutoCloseable {
       Path stateDirectory,
       Host host,
       BiPredicate<String, String> prompt,
+      Consumer<Notice> notice,
+      Consumer<Notice> invalidated,
+      ExtensionConsent consent) {
+    this(site, stateDirectory, host, LoadPrompt.onReturn(prompt), notice, invalidated, consent);
+  }
+
+  ExtensionSession(
+      Path site,
+      Path stateDirectory,
+      Host host,
+      LoadPrompt prompt,
       Consumer<Notice> notice,
       Consumer<Notice> invalidated,
       ExtensionConsent consent) {
@@ -391,7 +412,8 @@ public final class ExtensionSession implements AutoCloseable {
   }
 
   // Keeps this window to one open question of its own. A dialog pumps events, so a later question
-  // arrives while an earlier one is still open and waits here.
+  // arrives while an earlier one is still open and waits here, until the earlier call returns. That
+  // can be after its choice, when another window has opened a dialog in the meantime.
   private void queueQuestion(Runnable question) {
     SwingUtilities.invokeLater(() -> {
       questions.add(question);

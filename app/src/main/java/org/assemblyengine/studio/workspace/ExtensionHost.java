@@ -28,9 +28,9 @@ interface ExtensionHost {
   /// What an extension's prompt opens over.
   Component window();
 
-  /// Asks whether to load the Studio module `name` with this `fingerprint`, and waits for the
-  /// answer.
-  boolean loadsModule(String name, String fingerprint);
+  /// Asks whether to load the Studio module `name` with this `fingerprint`, and waits until the
+  /// question is off the screen, as [org.assemblyengine.studio.extensions.LoadPrompt#ask] says.
+  boolean loadsModule(String name, String fingerprint, Consumer<Boolean> reply);
 
   /// Where an extension's Inspector sections appear.
   ElementInspector inspector();
