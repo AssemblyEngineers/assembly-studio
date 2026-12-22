@@ -966,7 +966,10 @@ public final class MutationPanel extends DialogScaffold {
 
   private void showFollowReads(FollowUpReads reads) {
     if (!reads.invocations().isEmpty()) {
-      followCommand.review("Then read the world (no changes)", 1, 1);
+      followCommand
+          .review("Then read the world (no changes)", 1, 1)
+          .foldNames(
+              reads.invocations().size() == 1 ? "the read that follows" : "the reads that follow");
       followCommand.show(CommandConfirmation.commands(reads.invocations()));
       followCommand.setDetails(
           reads.invocations().stream()
@@ -992,7 +995,7 @@ public final class MutationPanel extends DialogScaffold {
         fetchFirst,
         review.serverNotice());
     summary.setVisible(false);
-    commandBlock.review(apply ? "Apply" : "Roll back", apply ? 2 : 1, apply ? 2 : 1);
+    nameCommand(frozen.mode(), apply ? 2 : 1);
     commandBlock.show(CommandConfirmation.commands(List.of(frozen.invocation())));
     if (apply) dryRun.show(frozen);
     acknowledge.setText(
@@ -1001,6 +1004,18 @@ public final class MutationPanel extends DialogScaffold {
             + "."
             + (!frozen.server().sandbox() ? "<br>Studio can’t roll it back." : "")
             + "</html>");
+  }
+
+  /// Heads the world command's block and names its toggle by the command, so the row reads as Apply
+  /// or Roll back beside the dry run and the reads that follow.
+  ///
+  /// @param count how many commands the review lists before the reads: two for Apply with its dry
+  ///   run, otherwise one
+  private void nameCommand(MutationReview.Mode mode, int count) {
+    boolean apply = mode == MutationReview.Mode.APPLY;
+    commandBlock
+        .review(apply ? "Apply" : "Roll back", count, count)
+        .foldNames(apply ? "the Apply command" : "the Roll back command");
   }
 
   private void updateStage() {
@@ -1108,7 +1123,7 @@ public final class MutationPanel extends DialogScaffold {
     lockInputs(siteBusy());
     history.describe(run);
     var review = run.review();
-    commandBlock.review(review.mode() == MutationReview.Mode.APPLY ? "Apply" : "Roll back", 1, 1);
+    nameCommand(review.mode(), 1);
     commandBlock.show(CommandConfirmation.commands(List.of(review.invocation())));
     setDetails(MutationRunText.savedRunDetails(run, history.evictionNotice()));
     reportedReceipt = null;
@@ -1183,7 +1198,7 @@ public final class MutationPanel extends DialogScaffold {
       var engine = engines.current().orElseThrow();
       var invocation =
           new org.assemblyengine.studio.cli.Invocation(engine.executable(), site, args, engine);
-      commandBlock.review(mode == MutationReview.Mode.APPLY ? "Apply" : "Roll back", 1, 1);
+      nameCommand(mode, 1);
       commandBlock.show(CommandConfirmation.commands(List.of(invocation)));
       commandBlock.setDetails(invocation.preview());
     } catch (RuntimeException invalid) {

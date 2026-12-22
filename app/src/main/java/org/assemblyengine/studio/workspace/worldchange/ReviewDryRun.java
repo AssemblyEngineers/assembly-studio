@@ -159,7 +159,7 @@ final class ReviewDryRun {
         "Optional: Apply dry run asks "
             + frozen.server().name()
             + " what this Apply would change, without changing the world.");
-    command.review("Dry run (optional)", 1, 2);
+    command.review("Dry run (optional)", 1, 2).foldNames("the dry run command");
     command.show(CommandConfirmation.commands(List.of(invocation)));
     command.setDetails(invocation.preview());
   }

@@ -63,6 +63,7 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
   private boolean unfolded;
   private boolean reviewed;
   private String foldLabel = "command";
+  private String foldName;
   private int position = 1;
   private int count = 1;
   private final JButton expand = Buttons.quiet("Show full", Buttons.Height.COMPACT);
@@ -174,9 +175,28 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
       disclosure.setVisible(detailed);
     }
     String verb = unfolded ? "Hide" : "Show";
-    fold.setText(count > 1 ? verb + " command " + position + " of " + count : verb + " command");
-    fold.getAccessibleContext().setAccessibleName(verb + " " + foldLabel);
+    fold.setText(verb + " " + foldText());
+    fold.getAccessibleContext()
+        .setAccessibleName(verb + " " + (foldName == null ? foldLabel : foldName));
     fold.setToolTipText(heading.getText());
+  }
+
+  /// What the toggle says it shows, after Show or Hide.
+  private String foldText() {
+    if (foldName != null) return foldName;
+    return count > 1 ? "command " + position + " of " + count : "command";
+  }
+
+  /// Names what the toggle shows, such as "the Apply command", in place of "command 2 of 3". A
+  /// confirmation with several folded rows needs each row to say what it runs: a number says only
+  /// where the row sits, and a bare "Show command" repeated reads as the same command twice.
+  ///
+  /// @param what the toggle's text after Show or Hide
+  /// @return the block, for chaining
+  public CommandBlock foldNames(String what) {
+    foldName = java.util.Objects.requireNonNull(what);
+    applyFold();
+    return this;
   }
 
   /// Shows every line of what the block holds, for a page that lists several commands one after the

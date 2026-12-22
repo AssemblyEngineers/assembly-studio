@@ -936,7 +936,7 @@ class MutationPanelTest {
     var commandArea = named(panel, "mutationPreview");
     assertFalse(commandArea.getParent().getParent().isVisible(), "the command starts folded");
     assertEquals(
-        "Show command 2 of 2", ((AbstractButton) named(panel, "mutationToggle")).getText());
+        "Show the Apply command", ((AbstractButton) named(panel, "mutationToggle")).getText());
     unfold(panel, "mutationToggle");
     ((JButton) named(panel, "mutationFullCommand")).doClick();
     disclosure.doClick();
@@ -1607,6 +1607,9 @@ class MutationPanelTest {
       var reads = (JTextComponent) named(p, "mutationFollowCommandPreview");
       assertTrue(reads.getText().contains("fetch snapshot"), reads.getText());
       assertTrue(reads.getText().contains("fetch registry"), reads.getText());
+      assertEquals(
+          "Show the reads that follow",
+          ((AbstractButton) named(p, "mutationFollowCommandToggle")).getText());
       var acknowledge = (JCheckBox) named(p, "mutationAcknowledgement");
       var submit = (JButton) named(p, "mutationSubmit");
       assertTrue(acknowledge.isFocusable());
@@ -2199,6 +2202,7 @@ class MutationPanelTest {
           continue;
         }
         screenshots(panel, apply ? "staged-apply" : "frozen-rollback");
+        SwingUtilities.invokeAndWait(() -> assertTogglesNameTheirCommands(panel, apply));
         if (apply) {
           verifyDryRun(panel, captured);
           verifyStagedRun(panel, release);
@@ -2207,6 +2211,19 @@ class MutationPanelTest {
         SwingUtilities.invokeAndWait(panel::close);
       }
     }
+  }
+
+  /// Each folded row names what it runs, so Apply's two rows are not "command 1 of 2" and "2 of 2"
+  /// and Roll back's row is not a bare "Show command".
+  private void assertTogglesNameTheirCommands(MutationPanel panel, boolean apply) {
+    var command = (AbstractButton) named(panel, "mutationToggle");
+    assertEquals(
+        apply ? "Show the Apply command" : "Show the Roll back command", command.getText());
+    assertEquals(command.getText(), command.getAccessibleContext().getAccessibleName());
+    if (apply)
+      assertEquals(
+          "Show the dry run command",
+          ((AbstractButton) named(panel, "mutationDryRunCommandToggle")).getText());
   }
 
   private MutationPanel openCommandReview(

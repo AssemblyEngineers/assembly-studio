@@ -244,6 +244,24 @@ class CommandBlockTest {
   }
 
   @Test
+  void aNamedToggleSaysWhatItRunsInPlaceOfItsNumber() throws Exception {
+    CommandBlock.remember(() -> false, open -> {});
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.LIGHT);
+      var block = new CommandBlock("test");
+      block.show(SHORT);
+      block.review("Apply", 2, 2).foldNames("the Apply command");
+      var toggle = block.foldToggle();
+      assertEquals("Show the Apply command", toggle.getText());
+      assertEquals("Show the Apply command", toggle.getAccessibleContext().getAccessibleName());
+      toggle.doClick();
+      assertEquals("Hide the Apply command", toggle.getText());
+      // The heading keeps the position, so the order of the commands is still on the page.
+      assertEquals("Command 2 of 2 · Apply", toggle.getToolTipText());
+    });
+  }
+
+  @Test
   void rememberHookIsWrittenOnToggleAndReadOnConstruction() throws Exception {
     var written = new ArrayList<Boolean>();
     CommandBlock.remember(() -> !written.isEmpty() && written.getLast(), written::add);
