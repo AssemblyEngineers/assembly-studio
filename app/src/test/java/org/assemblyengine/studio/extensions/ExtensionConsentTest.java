@@ -15,8 +15,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -184,6 +186,53 @@ class ExtensionConsentTest {
     assertFalse(pending.answer().get(5, TimeUnit.SECONDS));
     assertEquals(
         List.of(new ExtensionConsent.Remembered(NAME, FINGERPRINT, false)), gated.remembered());
+  }
+
+  @Test
+  void onlyTheOffersThatAreLeftReachTheirAskersAndTheLastOneToGoCancelsTheRequest()
+      throws Exception {
+    var gated = new ExtensionConsent(preferences, diskTasks::add);
+    var firstOffers = new LinkedBlockingQueue<Runnable>();
+    var secondOffers = new LinkedBlockingQueue<Runnable>();
+    Executor first = firstOffers::add;
+    Executor second = secondOffers::add;
+    var abandoned = gated.request(NAME, FINGERPRINT, (name, digest) -> fail("Gone"), first);
+    assertSame(abandoned, gated.request(NAME, FINGERPRINT, (name, digest) -> fail("Gone"), second));
+
+    abandoned.withdraw(first);
+    assertFalse(abandoned.answer().isDone());
+    abandoned.withdraw(second);
+    var failure =
+        assertThrows(ExecutionException.class, () -> abandoned.answer().get(5, TimeUnit.SECONDS));
+    assertInstanceOf(CancellationException.class, failure.getCause());
+
+    var fresh = gated.request(NAME, FINGERPRINT, (name, digest) -> true, second);
+    assertNotSame(abandoned, fresh);
+    var other = gated.request(NAME, FINGERPRINT, (name, digest) -> fail("Gone"), first);
+    other.withdraw(first);
+    nextDiskTask().run();
+    nextDiskTask().run();
+    assertTrue(firstOffers.isEmpty(), "A withdrawn offer must not reach its asker");
+    assertEquals(1, secondOffers.size(), "The abandoned request must not ask either");
+  }
+
+  @Test
+  void everyOfferIsWithItsAskerOnceTheSavedAnswerIsLookedUp() throws Exception {
+    var gated = new ExtensionConsent(preferences, diskTasks::add);
+    var firstOffers = new LinkedBlockingQueue<Runnable>();
+    var secondOffers = new LinkedBlockingQueue<Runnable>();
+    var lateOffers = new LinkedBlockingQueue<Runnable>();
+    var pending = gated.request(NAME, FINGERPRINT, (name, digest) -> true, firstOffers::add);
+    gated.request(NAME, FINGERPRINT, (name, digest) -> true, secondOffers::add);
+    assertFalse(pending.lookedUp().isDone());
+    assertTrue(firstOffers.isEmpty() && secondOffers.isEmpty());
+
+    nextDiskTask().run();
+    assertTrue(pending.lookedUp().isDone());
+    assertEquals(1, firstOffers.size());
+    assertEquals(1, secondOffers.size());
+    gated.request(NAME, FINGERPRINT, (name, digest) -> true, lateOffers::add);
+    assertEquals(1, lateOffers.size(), "A later request hands its offer over before it returns");
   }
 
   private Path decisionFile() {

@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.extensions;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -15,6 +17,7 @@ import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
@@ -29,12 +32,16 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
-/// A consent question that waits in a window's queue behind the one that is open.
+/// Several windows with the same question about an extension, and a question that waits in one
+/// window. A question stays open the way a modal dialog does, so a later one opens inside it, and
+/// an earlier one cannot return before the later ones have.
 ///
 /// A window that pins [#SAVED] after the extensions in question shows how far it has got: that one
 /// needs no question and is looked up last, so once it has loaded the window has handed every
@@ -43,7 +50,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 class ExtensionSharedQuestionTest {
   // Component ids, in the order Studio loads them.
   private static final String ASH = "ash";
+  private static final String BIRCH = "birch";
   private static final String YEW = "yew";
+  private static final String YUCCA = "yucca";
   private static final String SAVED = "zinc";
 
   @TempDir Path temporary;
@@ -92,6 +101,305 @@ class ExtensionSharedQuestionTest {
     });
     questions.values().forEach(question -> question.held.answer());
     edt(() -> null);
+  }
+
+  @Test
+  void aSecondWindowAsksAtOnceAboutAQuestionThatWaitsInTheFirst() throws Exception {
+    var one = open("one", ASH, YEW, SAVED);
+    awaitAsked("one " + ASH);
+    awaitLoaded(one, SAVED);
+    var two = open("two", YEW);
+    awaitAsked("two " + YEW);
+    answer("two " + YEW, true);
+    finish(two);
+    awaitLoaded(one, YEW);
+    assertFalse(one.session().ready().isDone(), "the first question is still open");
+    assertEquals(List.of(YEW), loaded(two));
+
+    answer("one " + ASH, true);
+    finish(one);
+    assertEquals(List.of(ASH, YEW, SAVED), loaded(one));
+    assertEquals(List.of("one ash", "two yew"), asked());
+    assertNoNotices(one, two);
+  }
+
+  @Test
+  void ofTwoWindowsThatWaitBehindTheirOwnQuestionsTheFirstToReachItAsks() throws Exception {
+    var one = open("one", ASH, YEW, SAVED);
+    awaitAsked("one " + ASH);
+    awaitLoaded(one, SAVED);
+    var two = open("two", BIRCH, YEW, SAVED);
+    awaitAsked("two " + BIRCH);
+    awaitLoaded(two, SAVED);
+
+    answer("two " + BIRCH, true);
+    awaitAsked("two " + YEW);
+    answer("two " + YEW, true);
+    finish(two);
+    answer("one " + ASH, true);
+    finish(one);
+
+    assertEquals(List.of("one ash", "two birch", "two yew"), asked());
+    assertEquals(List.of(ASH, YEW, SAVED), loaded(one));
+    assertEquals(List.of(BIRCH, YEW, SAVED), loaded(two));
+    assertNoNotices(one, two);
+  }
+
+  @ParameterizedTest
+  @EnumSource(Departure.class)
+  void aSecondWindowAsksWhenTheFirstGoesWhileTheQuestionWaitsThere(Departure departure)
+      throws Exception {
+    var one = open("one", ASH, YEW, SAVED);
+    awaitAsked("one " + ASH);
+    awaitLoaded(one, SAVED);
+    var two = open("two", BIRCH, YEW, SAVED);
+    awaitAsked("two " + BIRCH);
+    awaitLoaded(two, SAVED);
+
+    leave(one, departure);
+    answer("two " + BIRCH, true);
+    awaitAsked("two " + YEW);
+    answer("two " + YEW, true);
+    finish(two);
+    answer("one " + ASH, true);
+    awaitReturned("one " + ASH);
+
+    assertEquals(List.of("one ash", "two birch", "two yew"), asked());
+    assertEquals(List.of(BIRCH, YEW, SAVED), loaded(two));
+    assertEquals(Map.of(BIRCH, true, YEW, true, SAVED, true), saved());
+    assertNoNotices(one, two);
+  }
+
+  @ParameterizedTest
+  @EnumSource(Departure.class)
+  void aSecondWindowAsksWhenTheFirstGoesWhileItsQuestionIsOpen(Departure departure)
+      throws Exception {
+    var one = open("one", YEW);
+    awaitAsked("one " + YEW);
+    var two = open("two", YEW, SAVED);
+    awaitLoaded(two, SAVED);
+    assertEquals(List.of("one yew"), asked());
+
+    leave(one, departure);
+    awaitAsked("two " + YEW);
+    answer("two " + YEW, false);
+    finish(two);
+    // The window that left allows it afterwards, which must not count.
+    answer("one " + YEW, true);
+    awaitReturned("one " + YEW);
+
+    assertEquals(List.of("one yew", "two yew"), asked());
+    assertEquals(List.of(SAVED), loaded(two));
+    assertEquals(Map.of(YEW, false, SAVED, true), saved());
+    assertEquals(unavailable(YEW, Recovery.FORGET_DECISION), unavailable(two));
+    assertNoNotices(one, two);
+  }
+
+  @Test
+  void aWindowStandsByForAQuestionOpenElsewhereAndGoesOnToItsNextOne() throws Exception {
+    var one = open("one", YEW);
+    awaitAsked("one " + YEW);
+    var two = open("two", ASH, YEW, YUCCA, SAVED);
+    awaitAsked("two " + ASH);
+    awaitLoaded(two, SAVED);
+
+    answer("two " + ASH, true);
+    awaitAsked("two " + YUCCA);
+    assertEquals(List.of("one yew", "two ash", "two yucca"), asked());
+
+    leave(one, Departure.CLOSE);
+    assertEquals(
+        List.of("one yew", "two ash", "two yucca"), asked(), "a window asks one at a time");
+    answer("two " + YUCCA, true);
+    awaitAsked("two " + YEW);
+    answer("two " + YEW, true);
+    finish(two);
+
+    assertEquals(List.of("one yew", "two ash", "two yucca", "two yew"), asked());
+    assertEquals(List.of(ASH, YEW, YUCCA, SAVED), loaded(two));
+    assertNoNotices(one, two);
+  }
+
+  @Test
+  void whenTheAskingWindowClosesExactlyOneOfTheOthersAsks() throws Exception {
+    var one = open("one", YEW);
+    awaitAsked("one " + YEW);
+    var two = open("two", YEW, SAVED);
+    awaitLoaded(two, SAVED);
+    var three = open("three", YEW, SAVED);
+    awaitLoaded(three, SAVED);
+
+    leave(one, Departure.CLOSE);
+    awaitAsked("two " + YEW);
+    assertEquals(List.of("one yew", "two yew"), asked());
+    answer("two " + YEW, true);
+    finish(two);
+    finish(three);
+
+    assertEquals(List.of("one yew", "two yew"), asked());
+    assertEquals(List.of(YEW, SAVED), loaded(two));
+    assertEquals(List.of(YEW, SAVED), loaded(three));
+    assertNoNotices(one, two, three);
+  }
+
+  @Test
+  void aWindowThatClosedWhileItStoodByIsNotAsked() throws Exception {
+    var one = open("one", YEW);
+    awaitAsked("one " + YEW);
+    var two = open("two", YEW, SAVED);
+    awaitLoaded(two, SAVED);
+    var three = open("three", YEW, SAVED);
+    awaitLoaded(three, SAVED);
+
+    leave(two, Departure.CLOSE);
+    leave(one, Departure.CLOSE);
+    awaitAsked("three " + YEW);
+    answer("three " + YEW, true);
+    finish(three);
+
+    assertEquals(List.of("one yew", "three yew"), asked());
+    assertEquals(List.of(YEW, SAVED), loaded(three));
+  }
+
+  @Test
+  void onceEveryWindowThatOfferedHasGoneALaterOpenAsksAgain() throws Exception {
+    var one = open("one", YEW);
+    awaitAsked("one " + YEW);
+    var two = open("two", YEW, SAVED);
+    awaitLoaded(two, SAVED);
+    leave(one, Departure.CLOSE);
+    awaitAsked("two " + YEW);
+    leave(two, Departure.CLOSE);
+
+    var three = open("three", YEW);
+    awaitAsked("three " + YEW);
+    answer("three " + YEW, true);
+    finish(three);
+    answer("two " + YEW, false);
+    answer("one " + YEW, false);
+    awaitReturned("one " + YEW);
+
+    assertEquals(List.of("one yew", "two yew", "three yew"), asked());
+    assertEquals(List.of(YEW), loaded(three));
+    assertEquals(true, saved().get(YEW));
+    assertNoNotices(one, two, three);
+  }
+
+  @Test
+  void anAnswerThatArrivesAsItsWindowClosesIsNotUsed() throws Exception {
+    var one = open("one", YEW);
+    awaitAsked("one " + YEW);
+    var two = open("two", YEW, SAVED);
+    awaitLoaded(two, SAVED);
+    edt(() -> {
+      question("one " + YEW).beforeReply = one.session()::close;
+      return null;
+    });
+
+    answer("one " + YEW, false);
+    awaitAsked("two " + YEW);
+    assertEquals(Map.of(SAVED, true), saved());
+    answer("two " + YEW, true);
+    finish(two);
+
+    assertEquals(List.of("one yew", "two yew"), asked());
+    assertEquals(List.of(YEW, SAVED), loaded(two));
+    assertEquals(Map.of(YEW, true, SAVED, true), saved());
+    assertNoNotices(one, two);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void anAnswerGivenBeforeItsWindowClosesIsFinalForAll(boolean allowed) throws Exception {
+    var tasks = new LinkedBlockingQueue<Runnable>();
+    var gated = new ExtensionConsent(state().resolve("extension-consent"), tasks::add);
+    var one = open("one", gated, YEW);
+    next(tasks).run();
+    awaitAsked("one " + YEW);
+    var two = open("two", YEW, SAVED);
+    awaitLoaded(two, SAVED);
+
+    answer("one " + YEW, allowed);
+    awaitReturned("one " + YEW);
+    var save = next(tasks);
+    leave(one, Departure.CLOSE);
+    save.run();
+    finish(two);
+
+    assertEquals(List.of("one yew"), asked());
+    assertEquals(allowed ? List.of(YEW, SAVED) : List.of(SAVED), loaded(two));
+    assertEquals(Map.of(YEW, allowed, SAVED, true), saved());
+    assertNoNotices(one, two);
+  }
+
+  @Test
+  void aWindowThatJoinsAfterTheAnswerAndClosesDoesNotCancelIt() throws Exception {
+    var tasks = new LinkedBlockingQueue<Runnable>();
+    var gated = new ExtensionConsent(state().resolve("extension-consent"), tasks::add);
+    var one = open("one", gated, YEW);
+    next(tasks).run();
+    awaitAsked("one " + YEW);
+    answer("one " + YEW, true);
+    awaitReturned("one " + YEW);
+    var save = next(tasks);
+
+    var two = open("two", YEW, SAVED);
+    awaitLoaded(two, SAVED);
+    leave(two, Departure.CLOSE);
+    save.run();
+    finish(one);
+
+    assertEquals(List.of("one yew"), asked());
+    assertEquals(List.of(YEW), loaded(one));
+    assertNoNotices(one, two);
+  }
+
+  @Test
+  void aQuestionThatCannotBeShownFailsForEveryWindowThatJoined() throws Exception {
+    var one = open("one", YEW);
+    awaitAsked("one " + YEW);
+    var two = open("two", YEW, SAVED);
+    awaitLoaded(two, SAVED);
+    edt(() -> {
+      question("one " + YEW).beforeReply =
+          () -> {
+            throw new IllegalStateException("Could not show the question");
+          };
+      return null;
+    });
+
+    answer("one " + YEW, true);
+    finish(one);
+    finish(two);
+
+    assertEquals(List.of("one yew"), asked());
+    for (var window : List.of(one, two))
+      assertEquals(
+          List.of("Studio couldn’t read or save your choice, so it didn’t load yew."),
+          edt(() -> window.notices().stream().map(Notice::message).toList()));
+    assertEquals(Map.of(SAVED, true), saved());
+    var three = open("three", YEW);
+    awaitAsked("three " + YEW);
+    answer("three " + YEW, true);
+    finish(three);
+    assertEquals(List.of(YEW), loaded(three));
+  }
+
+  @Test
+  void aForgottenQuestionIsNotAskedByAWindowThatStoodBy() throws Exception {
+    var one = open("one", YEW);
+    awaitAsked("one " + YEW);
+    var two = open("two", YEW, SAVED);
+    awaitLoaded(two, SAVED);
+
+    forget(two, YEW);
+    finish(two);
+    leave(one, Departure.CLOSE);
+
+    assertEquals(List.of("one yew"), asked());
+    assertEquals(List.of(SAVED), loaded(two));
+    assertEquals(unavailable(YEW, Recovery.REOPEN_SITE), unavailable(two));
+    assertNoNotices(one, two);
   }
 
   @ParameterizedTest
@@ -326,6 +634,12 @@ class ExtensionSharedQuestionTest {
         messages.forEach(notices);
       }
     };
+  }
+
+  private static Runnable next(LinkedBlockingQueue<Runnable> tasks) throws Exception {
+    Runnable task = tasks.poll(10, TimeUnit.SECONDS);
+    assertNotNull(task, "Expected background consent work");
+    return task;
   }
 
   private static void await(String failure, Callable<Boolean> condition) throws Exception {
