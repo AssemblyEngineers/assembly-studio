@@ -7,15 +7,19 @@ import java.awt.Point;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import javax.swing.AbstractButton;
 import javax.swing.JLabel;
+import javax.swing.JPopupMenu;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import javax.swing.MenuSelectionManager;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.capture.CaptureScenario.SiteKind;
 import org.assemblyengine.studio.capture.CaptureScenario.Steps;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.PreviewPoints;
+import org.assemblyengine.studio.view3d.PreviewReadiness;
 import org.assemblyengine.studio.workspace.WorkspaceParts;
 import org.assemblyengine.studio.workspace.editor.FileTabs;
 
@@ -39,6 +43,7 @@ final class CaptureScenarios {
     preview();
     overlays();
     extensionOverlays();
+    seeThrough();
     profilePanel();
     solves();
     otherSites();
@@ -334,6 +339,55 @@ final class CaptureScenarios {
           stage.paintNow();
           stage.open("view.pick-overlay-item");
         });
+  }
+
+  /// See-through to a run of cells 200 blocks long buried 25 blocks under flat ground.
+  private void seeThrough() {
+    // The site's cells need the pinned Engine, which not every checkout has.
+    if (System.getenv("AE_TEST_RUNTIME") == null) return;
+    add(
+        "see-through-element",
+        "A buried run seen end to end through the ground in front of it",
+        SiteKind.TUNNEL,
+        List.of(SMALL, LAPTOP),
+        CaptureScenarios::seeThroughRun);
+    add(
+        "see-through-menu",
+        "The view options with see-through to the selection checked",
+        SiteKind.TUNNEL,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          seeThroughRun(stage);
+          stage.capture(1);
+          var more = stage.named(AbstractButton.class, "previewOptions");
+          stage.edt(() -> {
+            more.doClick();
+            alignRight(more);
+          });
+        });
+  }
+
+  // The options open rightward from a button at the window's edge. A screen with room beyond the
+  // window would leave them there, outside the capture.
+  private static void alignRight(AbstractButton under) {
+    var open = MenuSelectionManager.defaultManager().getSelectedPath();
+    var popup = (JPopupMenu) open[0];
+    var at = under.getLocationOnScreen();
+    popup.setLocation(at.x + under.getWidth() - popup.getWidth(), at.y + under.getHeight());
+  }
+
+  private static void seeThroughRun(CaptureStage stage) throws Exception {
+    var pane = WorkspaceParts.preview(stage.workspace());
+    stage.await("the design's outlines", () -> pane.outlinesExtent() != null);
+    select(stage, "rail_tunnel");
+    stage.edt(() -> WorkspaceParts.maximize(stage.workspace(), "view3d"));
+    stage.run("scene.mode-3d");
+    stage.edt(
+        () -> pane.moveTo(new Camera(128, 40, 31, Math.toRadians(20), Math.toRadians(32), 190)));
+    stage.await("the run to check", () -> pane.seeThroughSelectionUnavailable() == null);
+    stage.run("scene.see-through-selection");
+    stage.await("the world to load", () -> !available(stage, "scene.cancel-loading"));
+    stage.await("the element's cells", () -> PreviewReadiness.seesElement(pane));
   }
 
   /// The test extension's bridge profile: a deck over a ground band with a support in each marker

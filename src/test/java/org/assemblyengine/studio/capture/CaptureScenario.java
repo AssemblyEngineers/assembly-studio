@@ -30,6 +30,9 @@ record CaptureScenario(
     /// A local copy of the test extension's site, allowed and trusted, open on the pinned Engine
     /// runtime that `AE_TEST_RUNTIME` names.
     EXTENSION,
+    /// A local site on flat ground with a run of cells 200 blocks long buried under it, open on the
+    /// pinned Engine runtime that `AE_TEST_RUNTIME` names.
+    TUNNEL,
     /// No site: the Welcome window.
     WELCOME
   }
