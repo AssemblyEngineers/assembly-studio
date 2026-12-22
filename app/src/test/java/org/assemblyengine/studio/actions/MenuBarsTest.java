@@ -657,6 +657,7 @@ final class MenuBarsTest {
             "› Show",
             "view.overlay-layers",
             "view.pick-overlay-item",
+            "view.pick-profile-marker",
             "-",
             "view.zoom-in",
             "view.zoom-out",

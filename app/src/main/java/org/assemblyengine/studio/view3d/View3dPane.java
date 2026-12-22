@@ -3258,6 +3258,22 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return profileFeeds.hasSources();
   }
 
+  /// Whether the profile chart is on screen, in the panel or as the preview's view.
+  public boolean profileShowing() {
+    return profilePanel.isShowing() || profile.isShowing();
+  }
+
+  /// Why no profile marker can be picked, or null when one can.
+  public String profileMarkerUnavailableReason() {
+    return profile.markerChoices().isEmpty() ? "The profile has no markers to pick." : null;
+  }
+
+  /// Lists the profile's markers, to choose one from the keyboard.
+  public void chooseProfileMarker() {
+    if (profile.markerChoices().isEmpty()) return;
+    profile.markerPicker().show(profilePanel.isShowing() ? profilePanel : this);
+  }
+
   /// Runs `listener` after a profile source arrives, goes or changes.
   public void onProfileSources(Runnable listener) {
     profileSourcesChanged = Objects.requireNonNull(listener);

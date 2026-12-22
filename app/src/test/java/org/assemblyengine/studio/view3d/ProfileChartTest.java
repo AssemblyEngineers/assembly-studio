@@ -17,6 +17,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.ProfileSource;
@@ -257,7 +258,22 @@ class ProfileChartTest {
           press(chart, x, (int) plot.y(20), MouseEvent.BUTTON3);
           release(chart, x, (int) plot.y(20), MouseEvent.BUTTON3);
           click(chart, 2, 2);
-          assertEquals(List.of(), events, "a drag, another button and the margin pick nothing");
+          chart.dispatchEvent(
+              new MouseEvent(
+                  chart,
+                  MouseEvent.MOUSE_PRESSED,
+                  0,
+                  InputEvent.BUTTON1_DOWN_MASK | InputEvent.CTRL_DOWN_MASK,
+                  x,
+                  (int) plot.y(20),
+                  1,
+                  true,
+                  MouseEvent.BUTTON1));
+          release(chart, x, (int) plot.y(20), MouseEvent.BUTTON1);
+          assertEquals(
+              List.of(),
+              events,
+              "a drag, another button, the margin and a menu click pick nothing");
         });
   }
 
@@ -397,6 +413,67 @@ class ProfileChartTest {
             pane.close();
           }
         });
+  }
+
+  @Test
+  void theKeyboardPickerListsTheMarkersAlongTheSectionAndPicksOne() throws Exception {
+    onEdt(
+        Theme.DARK,
+        () -> {
+          var events = new ArrayList<String>();
+          var cells = new Jobs.Box(new Jobs.Cell(1, 2, 3), new Jobs.Cell(4, 5, 6));
+          var late = new Marker("p1", 80, 10, 40, "Late", MarkerState.NORMAL, Optional.of(cells));
+          var early = marker("p1", 20, MarkerState.SKIPPED);
+          var view =
+              view(
+                  new Sheet().markers(late).data(pick -> events.add("first " + pick)),
+                  new Sheet().markers(early).data(pick -> events.add("second " + pick)));
+          view.onFrame(box -> events.add("frame " + box));
+          assertEquals(
+              List.of("0+020.0 · Skipped", "0+080.0"),
+              view.markerChoices().stream().map(ProfileView.MarkerChoice::where).toList());
+          assertEquals(
+              2,
+              view.markerChoices().stream().map(ProfileView.MarkerChoice::key).distinct().count(),
+              "two sources may use one id");
+
+          var picker = view.markerPicker();
+          picker.chooseSelected();
+          assertEquals(List.of("second " + new Pick(20, Optional.of("p1"))), events);
+
+          events.clear();
+          var search = (JTextField) named(picker, "profileMarkerSearch");
+          search.setText("late");
+          picker.chooseSelected();
+          assertEquals(
+              List.of("frame " + cells, "first " + new Pick(80, Optional.of("p1"))), events);
+        });
+  }
+
+  @Test
+  void aChartWithNoMarkersSaysWhyNoneCanBePicked() throws Exception {
+    onEdt(
+        Theme.DARK,
+        () -> {
+          var pane = new View3dPane(new TestScene(), text -> {});
+          try {
+            pane.extensionProfile("bridge", new Tied(null, "Deck"));
+            assertEquals(
+                "The profile has no markers to pick.", pane.profileMarkerUnavailableReason());
+          } finally {
+            pane.close();
+          }
+        });
+  }
+
+  private static Component named(Component component, String name) {
+    if (name.equals(component.getName())) return component;
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = named(child, name);
+        if (found != null) return found;
+      }
+    return null;
   }
 
   private static List<String> labels(ProfileView view) {
