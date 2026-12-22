@@ -138,7 +138,14 @@ class ContractSchemaTest {
             "serve-tool-placement",
             "scene-cells",
             "scene-results",
-            "scene-tile")) {
+            "scene-tile",
+            "solve-events",
+            "kit",
+            "serve-kit-params",
+            "serve-kit",
+            "serve-paint-params",
+            "serve-paint",
+            "serve-pending-solves")) {
       // Loading vets every keyword, and a keyword the check does not understand fails there.
       assertDoesNotThrow(() -> ContractSchema.named(name), name);
     }

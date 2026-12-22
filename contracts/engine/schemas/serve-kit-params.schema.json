@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ae serve kit parameters",
+  "description": "The params object of ae/workspace/kit.",
+  "type": "object",
+  "required": ["text"],
+  "additionalProperties": false,
+  "properties": {
+    "text": {
+      "description": "The whole text of a kit file, saved or not.",
+      "type": "string"
+    }
+  }
+}
