@@ -2,6 +2,7 @@ package org.assemblyengine.studio.artifacts;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -9,6 +10,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import org.assemblyengine.studio.artifacts.PlanCellFiles.Kind;
+import org.assemblyengine.studio.artifacts.PlanCells.Content;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -57,8 +61,8 @@ class PlanCellFilesTest {
 
     assertEquals(PlanCellFiles.Status.AVAILABLE, result.status());
     assertEquals(6000, result.cells().size());
-    assertEquals(4000, result.written());
-    assertEquals(2000, result.cleared());
+    assertEquals(4000, result.count(Kind.ADDED));
+    assertEquals(2000, result.count(Kind.REMOVED));
     assertFalse(result.truncated());
     assertTrue(result.cells().size() > PlanDirectoryInspection.MAX_CELLS);
   }
@@ -91,13 +95,50 @@ class PlanCellFilesTest {
   }
 
   @Test
-  void writtenAndClearedCellsKeepTheirKindAndPosition() throws IOException {
-    file("c.0.0.json", List.of(write(1, 2, 3), clear(-4, 5, -6)));
+  void aChangedCellKeepsTheBlockOnEachSideAndSaysWhatHappensToIt() throws IOException {
+    var brick = "{\"block\":\"minecraft:stairs\",\"properties\":{\"facing\":\"east\"}}";
+    var over = write(7, 8, 9).replace(AIR, brick);
+    file("c.0.0.json", List.of(write(1, 2, 3), clear(-4, 5, -6), over));
 
     var cells = PlanCellFiles.read(plan).cells();
 
-    assertEquals(new PlanCellFiles.Change(1, 2, 3, PlanCellFiles.Kind.WRITE), cells.get(0));
-    assertEquals(new PlanCellFiles.Change(-4, 5, -6, PlanCellFiles.Kind.CLEAR), cells.get(1));
+    var air = new Content("minecraft:air", Map.of(), null);
+    var stone = new Content("minecraft:stone", Map.of(), null);
+    var stairs = new Content("minecraft:stairs", Map.of("facing", "east"), null);
+    assertEquals(
+        List.of(
+            new PlanCellFiles.Change(1, 2, 3, "a", air, stone),
+            new PlanCellFiles.Change(-4, 5, -6, "a", stone, null),
+            new PlanCellFiles.Change(7, 8, 9, "a", stairs, stone)),
+        cells);
+    assertEquals(
+        List.of(Kind.ADDED, Kind.REMOVED, Kind.REPLACED),
+        cells.stream().map(PlanCellFiles.Change::kind).toList());
+  }
+
+  @Test
+  void writingIntoAnyAirIsAnAddition() throws IOException {
+    file(
+        "c.0.0.json",
+        List.of(
+            write(0, 0, 0).replace("minecraft:air", "minecraft:cave_air"),
+            write(1, 0, 0).replace("minecraft:air", "minecraft:void_air"),
+            write(2, 0, 0).replace("minecraft:air", "minecraft:water")));
+
+    assertEquals(
+        List.of(Kind.ADDED, Kind.ADDED, Kind.REPLACED),
+        PlanCellFiles.read(plan).cells().stream().map(PlanCellFiles.Change::kind).toList());
+  }
+
+  /// The contract lets a clear name no owner, when the element that wrote the cell is gone.
+  @Test
+  void aClearedCellCanNameNoElement() throws IOException {
+    file("c.0.0.json", List.of(clear(0, 0, 0).replace(OWNER, "null")));
+
+    var result = PlanCellFiles.read(plan);
+
+    assertEquals(PlanCellFiles.Status.AVAILABLE, result.status(), result.reason());
+    assertNull(result.cells().getFirst().element());
   }
 
   @Test
@@ -176,8 +217,8 @@ class PlanCellFilesTest {
 
     // The demo plan records 453 written, 140 cleared, 72 confirmed and 35 in conflict.
     assertEquals(PlanCellFiles.Status.AVAILABLE, result.status(), result.reason());
-    assertEquals(453, result.written());
-    assertEquals(140, result.cleared());
+    assertEquals(453, result.count(Kind.ADDED));
+    assertEquals(140, result.count(Kind.REMOVED));
     assertEquals(72, result.confirmed());
     assertEquals(35, result.conflicts());
   }

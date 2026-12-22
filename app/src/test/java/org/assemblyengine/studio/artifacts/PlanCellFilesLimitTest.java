@@ -7,6 +7,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import org.assemblyengine.studio.artifacts.PlanCells.Content;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -32,7 +34,15 @@ class PlanCellFilesLimitTest {
 
     assertEquals(PlanCellFiles.Status.AVAILABLE, result.status(), result.reason());
     assertEquals(
-        List.of(new PlanCellFiles.Change(160, 0, 0, PlanCellFiles.Kind.WRITE)), result.cells());
+        List.of(
+            new PlanCellFiles.Change(
+                160,
+                0,
+                0,
+                "a",
+                new Content("minecraft:air", Map.of(), null),
+                new Content("minecraft:stone", Map.of(), null))),
+        result.cells());
     assertTrue(result.truncated());
     assertEquals(1, result.confirmed());
     assertEquals(1, result.conflicts());

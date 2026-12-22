@@ -176,9 +176,9 @@ public final class SceneMarks {
               change.x(),
               change.y(),
               change.z(),
-              change.kind() == PlanCellFiles.Kind.WRITE
-                  ? PlanLayer.Kind.WRITE
-                  : PlanLayer.Kind.CLEAR));
+              change.kind() == PlanCellFiles.Kind.REMOVED
+                  ? PlanLayer.Kind.CLEAR
+                  : PlanLayer.Kind.WRITE));
     return new PlanLayer.Loaded(cells, read.truncated(), null);
   }
 

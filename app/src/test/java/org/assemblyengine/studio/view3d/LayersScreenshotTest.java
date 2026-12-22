@@ -106,9 +106,9 @@ class LayersScreenshotTest {
               change.x(),
               change.y(),
               change.z(),
-              change.kind() == PlanCellFiles.Kind.WRITE
-                  ? PlanLayer.Kind.WRITE
-                  : PlanLayer.Kind.CLEAR));
+              change.kind() == PlanCellFiles.Kind.REMOVED
+                  ? PlanLayer.Kind.CLEAR
+                  : PlanLayer.Kind.WRITE));
     var markers = new ArrayList<FindingLayer.Marker>();
     var site = DemoSite.open(DEMO);
     var findings = Findings.of(site, Findings.Source.LIVE_AND_PLAN);

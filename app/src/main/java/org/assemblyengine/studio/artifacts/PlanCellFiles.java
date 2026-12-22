@@ -7,39 +7,64 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import org.assemblyengine.studio.artifacts.PlanCells.Content;
 
 /// Reads the cells a plan changes straight from its cell files, for the 3D view.
 ///
 /// The schematic's inspection keeps every field of every cell and stops at 4,096 of them. This
-/// keeps only what a box in the world needs, the position and whether the cell is written or
-/// cleared, so it can hold a plan the schematic refuses. It is still bounded: past [#MAX_CELLS]
-/// changed cells it stops reading, reports the cells it has and says it stopped, so a plan the size
-/// of a city is a partial drawing with a stated limit and not an unbounded allocation.
+/// keeps only what drawing the change needs, the position, the block on each side and the element
+/// that owns the cell, so it can hold a plan the schematic refuses. It is still bounded: past
+/// [#MAX_CELLS] changed cells it stops reading, reports the cells it has and says it stopped, so a
+/// plan the size of a city is a partial drawing with a stated limit and not an unbounded
+/// allocation.
 ///
 /// Each file goes through the same byte limits, canonical JSON check and schema as the inspection
 /// does, and a file that fails any of them fails the read as a whole, since a plan with a bad file
 /// is not one whose cells can be trusted. Like that inspection it does not check fingerprints or
 /// freshness, and a symbolic link is refused. Blocking I/O: a caller runs it off the event thread.
 public final class PlanCellFiles {
-  /// The most changed cells one read keeps. A cell is two bounded records and a box in a mesh, so
-  /// this keeps the layer to a few tens of megabytes of heap and under 100 MiB of mesh.
+  /// The most changed cells one read keeps. Cells that hold the same block share one record of it,
+  /// so this keeps the layer to a few tens of megabytes of heap and under 100 MiB of mesh.
   public static final int MAX_CELLS = 250_000;
 
   private static final int MAX_FILE_BYTES = 1_048_576;
   private static final int MAX_FILES = 10_000;
 
-  /// What a changed cell does to the world.
+  private static final Set<String> AIR =
+      Set.of("minecraft:air", "minecraft:cave_air", "minecraft:void_air");
+
+  /// What a changed cell does to the world: puts a block where there was none, puts one in place of
+  /// another, or takes one away.
   public enum Kind {
-    WRITE,
-    CLEAR
+    ADDED,
+    REPLACED,
+    REMOVED
   }
 
   /// One cell a plan writes or clears.
-  public record Change(int x, int y, int z, Kind kind) {}
+  ///
+  /// @param element the element that owns the cell, or null when the plan names none
+  /// @param from the block the world held when the plan was made, without its payload
+  /// @param to the block the plan puts there, without its payload, or null when it clears the cell.
+  ///   It equals `from` when only the payload changes.
+  public record Change(int x, int y, int z, String element, Content from, Content to) {
+    public Change {
+      Objects.requireNonNull(from);
+    }
+
+    /// Clearing a cell is a removal whatever it held, since the plan leaves nothing there.
+    public Kind kind() {
+      if (to == null) return Kind.REMOVED;
+      return AIR.contains(from.block()) ? Kind.ADDED : Kind.REPLACED;
+    }
+  }
 
   public enum Status {
     AVAILABLE,
@@ -50,7 +75,7 @@ public final class PlanCellFiles {
   /// What a read found.
   ///
   /// @param reason exact read diagnostic for Details
-  /// @param cells the written and cleared cells, in file order and then the file's order
+  /// @param cells the changed cells, in file order and then the file's order
   /// @param truncated whether the plan has more changed cells than were kept
   /// @param confirmed how many cells the plan confirms, which are not drawn
   /// @param conflicts how many cells are in conflict, which are not drawn
@@ -65,14 +90,9 @@ public final class PlanCellFiles {
       cells = List.copyOf(cells);
     }
 
-    /// How many of the cells are written.
-    public long written() {
-      return cells.stream().filter(c -> c.kind() == Kind.WRITE).count();
-    }
-
-    /// How many of the cells are cleared.
-    public long cleared() {
-      return cells.stream().filter(c -> c.kind() == Kind.CLEAR).count();
+    /// How many of the cells change in the way `kind` says.
+    public long count(Kind kind) {
+      return cells.stream().filter(cell -> cell.kind() == kind).count();
     }
   }
 
@@ -166,6 +186,8 @@ public final class PlanCellFiles {
 
     private final int limit;
     private final List<Change> changes = new ArrayList<>();
+    // A plan sets a few kinds of block in very many cells.
+    private final Map<Object, Object> shared = new HashMap<>();
     private int confirmed;
     private int conflicts;
     private Progress progress = Progress.READING;
@@ -184,15 +206,14 @@ public final class PlanCellFiles {
         switch ((String) cell.get("kind")) {
           case "confirm" -> confirmed++;
           case "conflict" -> conflicts++;
-          case "write" -> addChange(cell, Kind.WRITE);
-          case "clear" -> addChange(cell, Kind.CLEAR);
+          case "write", "clear" -> addChange(cell);
           default -> throw new IllegalStateException("Unvalidated cell kind");
         }
         if (!reading()) return;
       }
     }
 
-    private void addChange(Map<?, ?> cell, Kind kind) {
+    private void addChange(Map<?, ?> cell) {
       // Confirmations and conflicts still count after reaching the limit, up to the next change.
       if (changes.size() >= limit) {
         progress = Progress.TRUNCATED;
@@ -203,7 +224,33 @@ public final class PlanCellFiles {
         progress = Progress.OUT_OF_RANGE;
         return;
       }
-      changes.add(new Change((int) pos.x(), (int) pos.y(), (int) pos.z(), kind));
+      changes.add(
+          new Change(
+              (int) pos.x(),
+              (int) pos.y(),
+              (int) pos.z(),
+              element((Map<?, ?>) cell.get("owner")),
+              content((Map<?, ?>) cell.get("from")),
+              content((Map<?, ?>) cell.get("to"))));
+    }
+
+    private String element(Map<?, ?> owner) {
+      return owner == null ? null : share((String) owner.get("element"));
+    }
+
+    /// The block of a validated cell, or null for the side a cleared cell leaves out. A payload,
+    /// such as what a chest holds, is not drawn and can be large, so it is left out.
+    private Content content(Map<?, ?> value) {
+      if (value == null) return null;
+      var properties = new HashMap<String, String>();
+      ((Map<?, ?>) value.get("properties"))
+          .forEach((name, state) -> properties.put((String) name, (String) state));
+      return share(new Content((String) value.get("block"), properties, null));
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> T share(T value) {
+      return (T) shared.computeIfAbsent(value, same -> same);
     }
 
     Result result() {
