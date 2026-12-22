@@ -1,0 +1,216 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Kit",
+  "description": "A kit file as the engine reads it. Every list is in the order of the file.",
+  "type": "object",
+  "required": ["name", "version", "roles", "legend", "braces", "sections", "parts"],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "description": "The name of the kit entry.",
+      "$ref": "#/$defs/Name"
+    },
+    "version": {
+      "description": "The version of the kit format the file is written in.",
+      "const": 1
+    },
+    "roles": {
+      "description": "The roles of the kit, each a name for a block. The engine gives the names no meaning. The schema does not state that they are distinct.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "block"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/Name"
+          },
+          "block": {
+            "$ref": "#/$defs/Block"
+          }
+        }
+      }
+    },
+    "legend": {
+      "description": "The letters that rows are drawn with. The schema does not state that they are distinct.",
+      "type": "array",
+      "maxItems": 26,
+      "items": {
+        "type": "object",
+        "required": ["letter", "paint"],
+        "additionalProperties": false,
+        "properties": {
+          "letter": {
+            "type": "string",
+            "pattern": "^[a-z]$"
+          },
+          "paint": {
+            "description": "The name of a role or a brace of the kit.",
+            "$ref": "#/$defs/Name"
+          }
+        }
+      }
+    },
+    "braces": {
+      "type": "array",
+      "items": {
+        "description": "The block a sloped line takes for each slope band.",
+        "type": "object",
+        "required": ["name", "flat", "gentle", "diagonal", "steep"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "A name no role of the kit has.",
+            "$ref": "#/$defs/Name"
+          },
+          "flat": {
+            "$ref": "#/$defs/Block"
+          },
+          "gentle": {
+            "$ref": "#/$defs/Block"
+          },
+          "diagonal": {
+            "$ref": "#/$defs/Block"
+          },
+          "steep": {
+            "$ref": "#/$defs/Block"
+          }
+        }
+      }
+    },
+    "sections": {
+      "type": "array",
+      "items": {
+        "description": "A cross-section of a path, as it is seen looking along the path.",
+        "type": "object",
+        "required": ["name", "bay", "at", "width", "height", "cells"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/Name"
+          },
+          "bay": {
+            "description": "How many blocks a preview repeats the section over.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "at": {
+            "description": "The column and the row of the cell on the path, counted from 0 at the top left. It lies in the grid.",
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "cells": {
+            "description": "The rows from the top down, as many as the height.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "description": "The cells of a row from left to right, as many as the width: the name of a role or a brace, or null for an empty cell.",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Name"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "description": "A small stamp.",
+        "type": "object",
+        "required": ["name", "cells"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/Name"
+          },
+          "cells": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["at", "role"],
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "description": "How many blocks forward, up and to the right of the placing point the cell lies, on a path that runs east.",
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "integer"
+                  }
+                },
+                "role": {
+                  "description": "The name of a role of the kit.",
+                  "$ref": "#/$defs/Name"
+                }
+              }
+            }
+          },
+          "else": {
+            "description": "The name of the part to use where this one does not fit.",
+            "$ref": "#/$defs/Name"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "Name": {
+      "description": "A name of the design language.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "Block": {
+      "description": "A block, written for a path that runs east.",
+      "type": "object",
+      "required": ["id", "properties"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9_.-]+:[a-z0-9_./-]+$",
+          "maxLength": 256
+        },
+        "properties": {
+          "description": "The properties the file gives. Any other takes the value of the block's default state.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/Property"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Property"
+          }
+        }
+      }
+    },
+    "Property": {
+      "description": "A block state property name or value.",
+      "type": "string",
+      "pattern": "^[a-z0-9_]+$",
+      "maxLength": 64
+    }
+  }
+}

@@ -36,7 +36,17 @@
       "additionalProperties": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647}
     },
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
-    "type": {"enum": ["BOX", "INTEGER", "RESOURCE_ID", "ELEMENT", "DATA_FILE", "POSITIONS", "CHOICE", "RECORDS", "ELEMENTS", "NUMBER", "SLOT", "INTEGERS", "PROPERTIES"]},
+    "type": {"enum": ["BOX", "INTEGER", "RESOURCE_ID", "ELEMENT", "DATA_FILE", "POSITIONS", "CHOICE", "RECORDS", "ELEMENTS", "NUMBER", "SLOT", "INTEGERS", "PROPERTIES", "NAME"]},
+    "names": {
+      "description": "What a local name does: defines a thing of its scope in this element, refers to one this element defines, or names one that the design files do not define.",
+      "type": "object",
+      "required": ["scope", "use"],
+      "additionalProperties": false,
+      "properties": {
+        "scope": {"$ref": "#/$defs/name"},
+        "use": {"enum": ["defines", "refers", "open"]}
+      }
+    },
     "presentationText": {
       "type": "string",
       "minLength": 1,
@@ -90,10 +100,15 @@
     "presentationTypes": {
       "allOf": [
         {
+          "if": {"properties": {"type": {"const": "NAME"}}},
+          "then": {"required": ["names"]},
+          "else": {"not": {"required": ["names"]}}
+        },
+        {
           "if": {"required": ["default"]},
           "then": {
             "required": ["presence"],
-            "properties": {"presence": {"const": "optional"}, "type": {"enum": ["INTEGER", "NUMBER", "CHOICE"]}}
+            "properties": {"presence": {"const": "optional"}, "type": {"enum": ["INTEGER", "NUMBER", "CHOICE", "ELEMENT", "DATA_FILE"]}}
           }
         },
         {
@@ -140,8 +155,21 @@
         {
           "if": {"properties": {"type": {"const": "CHOICE"}}},
           "then": {"properties": {"default": {"$ref": "#/$defs/name"}, "inheritedValue": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/name"}]}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "ELEMENT"}}},
+          "then": {"properties": {"default": {"$ref": "#/$defs/name"}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "DATA_FILE"}}},
+          "then": {"properties": {"default": {"$ref": "#/$defs/libraryFile"}}}
         }
       ]
+    },
+    "libraryFile": {
+      "description": "A library's id, a colon and a path under that library's data directory.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*:[^:]+$"
     },
     "words": {"oneOf": [{"type": "null"}, {"type": "array", "minItems": 1, "items": {"type": "string"}}]},
     "position": {
@@ -203,6 +231,7 @@
         "name": {"$ref": "#/$defs/name"},
         "type": {"$ref": "#/$defs/type", "not": {"enum": ["INTEGERS", "PROPERTIES"]}},
         "presence": {"const": "optional"},
+        "names": {"$ref": "#/$defs/names"},
         "words": {"$ref": "#/$defs/words"},
         "label": {"$ref": "#/$defs/label"},
         "singular": {"$ref": "#/$defs/label"},
@@ -224,6 +253,12 @@
         "inheritedValue": {"type": ["integer", "string", "null"]}
       },
       "$ref": "#/$defs/presentationTypes",
+      "allOf": [
+        {
+          "if": {"required": ["default"]},
+          "then": {"properties": {"type": {"enum": ["INTEGER", "NUMBER", "CHOICE"]}}}
+        }
+      ],
       "if": {"required": ["footprint"]},
       "then": {"properties": {"type": {"const": "BOX"}}}
     },
@@ -235,6 +270,7 @@
         "name": {"$ref": "#/$defs/name"},
         "type": {"$ref": "#/$defs/type"},
         "presence": {"enum": ["required", "optional"]},
+        "names": {"$ref": "#/$defs/names"},
         "words": {"$ref": "#/$defs/words"},
         "fields": {"oneOf": [{"type": "null"}, {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/field"}}]},
         "value": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/value"}]},

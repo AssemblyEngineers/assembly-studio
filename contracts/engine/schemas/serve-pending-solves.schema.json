@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ae serve pending solves result",
+  "description": "The result of ae/job/pending: the elements a run of ae solve --stale would solve, in the order it would solve them, and the findings it would refuse with before its first job.",
+  "type": "object",
+  "required": ["snapshot", "pending", "refused"],
+  "additionalProperties": false,
+  "properties": {
+    "snapshot": {
+      "description": "The identity of the retained snapshot the answer is of.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "pending": {
+      "description": "The elements in solve order, empty when nothing is pending or the elements have no order, or null when what is pending is not known: the compile lowered nothing, or a finding stops a run and the capture lacks what a solver reads.",
+      "oneOf": [
+        {"type": "null"},
+        {"type": "array", "items": {"$ref": "#/$defs/solve"}}
+      ]
+    },
+    "refused": {
+      "description": "The findings the run would refuse with before its first job, in the order it would give them, empty when it would refuse nothing.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/finding"}
+    }
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])"},
+    "component": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*(?![\\s\\S])"
+    },
+    "solve": {
+      "type": "object",
+      "required": ["element", "kind", "finding"],
+      "additionalProperties": false,
+      "dependentRequired": {"component": ["solver"], "solver": ["component"]},
+      "properties": {
+        "element": {"$ref": "#/$defs/name"},
+        "kind": {"$ref": "#/$defs/name"},
+        "component": {
+          "description": "The component of the one solver that lists the kind, absent when none or several do.",
+          "$ref": "#/$defs/component"
+        },
+        "solver": {
+          "description": "The one solver that lists the kind, absent when none or several do.",
+          "$ref": "#/$defs/name"
+        },
+        "finding": {
+          "description": "The first finding of the compile that makes the element pending.",
+          "$ref": "#/$defs/finding"
+        }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": ["code", "cause", "message"],
+      "additionalProperties": false,
+      "dependentRequired": {"line": ["path", "column"], "column": ["path", "line"]},
+      "properties": {
+        "code": {"type": "string", "pattern": "^AE[1-8][0-9]{3}(?![\\s\\S])"},
+        "cause": {"$ref": "#/$defs/name"},
+        "message": {"type": "string", "minLength": 1},
+        "name": {"type": "string"},
+        "path": {"type": "string", "minLength": 1},
+        "line": {"type": "integer", "minimum": 1},
+        "column": {"type": "integer", "minimum": 1}
+      }
+    }
+  }
+}

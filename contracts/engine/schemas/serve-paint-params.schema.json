@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ae serve paint parameters",
+  "description": "The params object of ae/workspace/paint. The schema does not state that the section names are distinct.",
+  "type": "object",
+  "required": ["text", "sections"],
+  "additionalProperties": false,
+  "properties": {
+    "text": {
+      "description": "The whole text of a kit file, saved or not. The edits of the result are for this text.",
+      "type": "string"
+    },
+    "sections": {
+      "description": "The sections to paint, each with its whole grid. A section that is left out keeps its grid.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "cells"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"$ref": "#/$defs/name"},
+          "cells": {
+            "description": "The rows from the top down, each from left to right, of the size the section has: the name of a role or a brace, or null for an empty cell.",
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {"anyOf": [{"$ref": "#/$defs/name"}, {"type": "null"}]}
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "name": {
+      "description": "A name of the design language.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    }
+  }
+}

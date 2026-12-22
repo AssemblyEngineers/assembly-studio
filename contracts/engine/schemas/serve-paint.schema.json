@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ae serve paint result",
+  "description": "The result of ae/workspace/paint: the edits that turn the given text into the painted one.",
+  "type": "object",
+  "required": ["edits"],
+  "additionalProperties": false,
+  "properties": {
+    "edits": {
+      "description": "Text edits of the given text, in ascending order, none overlapping another. Empty when the grids are as they were.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["range", "newText"],
+        "additionalProperties": false,
+        "properties": {
+          "range": {"$ref": "#/$defs/range"},
+          "newText": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "position": {
+      "type": "object",
+      "required": ["line", "character"],
+      "additionalProperties": false,
+      "properties": {
+        "line": {"type": "integer", "minimum": 0},
+        "character": {"type": "integer", "minimum": 0}
+      }
+    },
+    "range": {
+      "type": "object",
+      "required": ["start", "end"],
+      "additionalProperties": false,
+      "properties": {
+        "start": {"$ref": "#/$defs/position"},
+        "end": {"$ref": "#/$defs/position"}
+      }
+    }
+  }
+}
