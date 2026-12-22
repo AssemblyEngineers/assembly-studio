@@ -410,8 +410,11 @@ class AnnotationsPanelTest {
 
   private void renameReplacement() throws Exception {
     var prompt = new AtomicReference<DialogScaffold>();
+    SwingUtilities.invokeAndWait(() -> view.selectElementForTest("awning"));
+    // Writing the note can leave a design edit settling, and a rename waits for it.
+    awaitAnnotation(
+        () -> edtUnchecked(() -> view.unavailableReason(ElementRenameWorkflow.ACTION) == null));
     SwingUtilities.invokeAndWait(() -> {
-      view.selectElementForTest("awning");
       standIns.renameDialog.set(prompt::set);
       assertNull(view.unavailableReason(ElementRenameWorkflow.ACTION));
       view.run(ElementRenameWorkflow.ACTION);

@@ -729,6 +729,8 @@ class SceneDesignTest {
 
     private Map<String, Object> tile(Layer layer, int detail, int tx) {
       var faces = layer == Layer.DESIGN ? designFaces(tx) : List.of(groundFace(tx));
+      // The design is drawn as plain blocks, so only its own block tells it from the ground.
+      var texture = layer == Layer.DESIGN ? "minecraft:block/oak_planks" : "minecraft:block/stone";
       var path =
           TestTiles.write(
               site,
@@ -738,7 +740,7 @@ class SceneDesignTest {
                   detail,
                   tx,
                   TILE_Z,
-                  List.of("minecraft:block/stone"),
+                  List.of(texture),
                   faces));
       return Map.of(
           "built",

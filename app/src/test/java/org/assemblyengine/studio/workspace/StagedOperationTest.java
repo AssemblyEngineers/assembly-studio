@@ -1056,22 +1056,32 @@ class StagedOperationTest {
     });
     var catalog = completedRead(catalogs);
     SwingUtilities.invokeAndWait(() -> view.openReceipt(receipt));
-    var explicitRead = completedRead(details);
+    var menuRefusal = new AtomicReference<String>();
+    var unsubscribe = new AtomicReference<Runnable>();
+    var explicitRead = new AtomicReference<>(completedRead(details));
     SwingUtilities.invokeAndWait(() -> {
-      var menuRefusal = new AtomicReference<String>();
-      var unsubscribe =
-          view.onAvailabilityChanged(() -> menuRefusal.set(view.unavailableReason("server.check")));
+      unsubscribe.set(
+          view.onAvailabilityChanged(
+              () -> menuRefusal.set(view.unavailableReason("server.check"))));
       catalog.run();
       assertVisibleReceipt(view, receipt);
       standIns.catalog.set(Runnable::run);
+      explicitRead.get().run();
+    });
+    // A read this opening replaced may still be delivered first. It changes nothing, so the
+    // record's own read is the next one.
+    while ("Reading the saved record"
+        .equals(onEdt(() -> button(view.planPane(), "receiptCheck").getToolTipText()))) {
+      explicitRead.set(completedRead(details));
+      SwingUtilities.invokeAndWait(explicitRead.get());
+    }
+    SwingUtilities.invokeAndWait(() -> {
       standIns.detail.set(Runnable::run);
-      explicitRead.run();
-      // A later delivery cannot account for the refusal from the completed explicit read.
       assertEquals(
           CommandTestHooks.CHECK_ROLLBACK,
           button(view.planPane(), "receiptCheck").getToolTipText());
       assertEquals(CommandTestHooks.CHECK_ROLLBACK, menuRefusal.get());
-      unsubscribe.run();
+      unsubscribe.get().run();
     });
   }
 
