@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.StringJoiner;
 
 /// Writes the synthetic local sites that no recording covers.
 final class CaptureSites {
@@ -62,26 +63,61 @@ final class CaptureSites {
           block = "minecraft:smooth_sandstone"
         }
         """);
+    blockLists(root, site);
+    // Ground up to the floor of the test piece, at y 3, across the chunk at the origin.
+    snapshot(site.resolve(".ae/snapshots"), new Chunks(0, 0, 1, 1), 64 + 3);
+    return site;
+  }
+
+  /// A run of cells 200 blocks long whose top is 25 blocks under flat ground. No recorded site
+  /// buries anything so long, and a new one would change every capture of a site that did.
+  static Path tunnel(Path root, Path folder) throws IOException {
+    var site = site(folder, "buried_run");
+    Files.writeString(
+        site.resolve("tunnel.ae"),
+        """
+        cells rail_tunnel {
+          box = { min = [28, 34, 29] max = [227, 38, 33] }
+          block = "minecraft:dark_prismarine"
+        }
+        """);
+    blockLists(root, site);
+    // Grass at y 63, far enough around the run that a view of it sees ground and no edge.
+    snapshot(site.resolve(".ae/snapshots"), new Chunks(-8, -12, 32, 24), 64 + 64);
+    return site;
+  }
+
+  private static void blockLists(Path root, Path site) throws IOException {
     var lists = Files.createDirectories(site.resolve(".ae/registry"));
     try (var files = Files.list(root.resolve("demo/starter/block-lists/pavilion"))) {
       for (var list : files.toList()) Files.copy(list, lists.resolve(list.getFileName()));
     }
-    flatGround(site.resolve(".ae/snapshots"));
-    return site;
   }
 
-  // Ground up to the floor of the test piece, at y 3, across the chunk at the origin. A snapshot
-  // is stored under the hash of its bytes.
-  private static void flatGround(Path snapshots) throws IOException {
-    int ground = 16 * 16 * (64 + 3);
+  // The chunks a snapshot covers, from its first one.
+  private record Chunks(int x, int z, int countX, int countZ) {}
+
+  // A world of polished andesite `layers` blocks deep from y -64, whose last layer is grass. A
+  // snapshot is stored under the hash of its bytes.
+  private static void snapshot(Path snapshots, Chunks box, int layers) throws IOException {
+    int section = 16 * 16;
+    var chunks = new StringJoiner(",");
+    // The engine takes chunks by z, then x.
+    for (int z = box.z(); z < box.z() + box.countZ(); z++)
+      for (int x = box.x(); x < box.x() + box.countX(); x++)
+        chunks.add(
+            """
+            {"chunk":[%d,%d],"palette":[{"block":"minecraft:polished_andesite","properties":{}},\
+            {"block":"minecraft:grass_block","properties":{}},\
+            {"block":"minecraft:air","properties":{}}],"runs":[0,%d,1,%d,2,%d],"status":"ok"}\
+            """
+                .formatted(x, z, section * (layers - 1), section, section * (384 - layers)));
     var text =
         """
-        {"box":{"count_x":1,"count_z":1,"cx":0,"cz":0},"chunks":[{"chunk":[0,0],"palette":[\
-        {"block":"minecraft:polished_andesite","properties":{}},\
-        {"block":"minecraft:air","properties":{}}],"runs":[0,%d,1,%d],"status":"ok"}],\
+        {"box":{"count_x":%d,"count_z":%d,"cx":%d,"cz":%d},"chunks":[%s],\
         "dimension":"minecraft:overworld","height":384,"min_y":-64,"tick":800}\
         """
-            .formatted(ground, 16 * 16 * 384 - ground);
+            .formatted(box.countX(), box.countZ(), box.x(), box.z(), chunks);
     var bytes = text.getBytes(StandardCharsets.UTF_8);
     try {
       var name = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));

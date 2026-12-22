@@ -189,7 +189,9 @@ public final class WorkspaceCapture {
           workspace(DemoSite.openLocal(CaptureSites.deep(preferences.directory())), preferences);
       case AGENT_WORKING -> withAgent(CaptureAgent.Pause.WORKING, preferences);
       case AGENT_ASKING -> withAgent(CaptureAgent.Pause.ASKING, preferences);
-      case EXTENSION -> withExtension(preferences);
+      case EXTENSION ->
+          withEngine(CaptureSites.extension(root, preferences.directory()), preferences);
+      case TUNNEL -> withEngine(CaptureSites.tunnel(root, preferences.directory()), preferences);
     };
   }
 
@@ -201,10 +203,10 @@ public final class WorkspaceCapture {
         DemoSite.openLocal(CaptureSites.copy(pavilion, preferences.directory())), preferences);
   }
 
-  private JFrame withExtension(StudioPreferences preferences) throws IOException {
+  private JFrame withEngine(Path folder, StudioPreferences preferences) throws IOException {
     var runtime = Objects.requireNonNull(System.getenv("AE_TEST_RUNTIME"), "AE_TEST_RUNTIME");
     preferences.setEnginePath(Path.of(runtime, "ae"));
-    var site = DemoSite.openLocal(CaptureSites.extension(options.root(), preferences.directory()));
+    var site = DemoSite.openLocal(folder);
     preferences.setSiteTrust(site.root(), true);
     return workspace(site, preferences);
   }
