@@ -20,7 +20,7 @@ import org.assemblyengine.studio.serve.DesignCellsFile.Run;
 /// Everything is built on a thread of its own (see [LayerBuild]). Safe from any thread.
 final class ComparedCells implements AutoCloseable {
   private static final int TINT_OPACITY = 44;
-  private static final int HATCH_OPACITY = 96;
+  private static final int HATCH_OPACITY = 56;
   private static final int EDGE_OPACITY = 235;
   private static final int BOX_OPACITY = 140;
   private static final int BOX_MARGIN = 2;
@@ -63,6 +63,11 @@ final class ComparedCells implements AutoCloseable {
   }
 
   private BlockMeshes worldBlocks() {
+    return blocksOf(world);
+  }
+
+  /// Builds cells with the textures of `world`, or as plain cubes while it has none.
+  static BlockMeshes blocksOf(SceneSource world) {
     var blocks = world.blocks();
     return blocks == null ? PLAIN : blocks;
   }
@@ -83,6 +88,20 @@ final class ComparedCells implements AutoCloseable {
     return pass(MARKS);
   }
 
+  /// The cells of one side, ready to draw.
+  record Drawn(List<TileMesh> blocks, List<TileMesh> marks) {}
+
+  /// Builds a side's cells at once, off the event thread. `side` starts every mesh's key.
+  static Drawn draw(
+      String side, List<Run> runs, List<ReviewLayer.Box> changes, BlockMeshes blocks) {
+    var built = blocks.build(side + BLOCKS, runs);
+    var marks = new ArrayList<TileMesh>();
+    addBoxes(marks, side, built.left());
+    marked(new Contents(runs, changes, blocks))
+        .forEach((mark, cells) -> addMarks(marks, side, mark, cells));
+    return new Drawn(built.meshes(), List.copyOf(marks));
+  }
+
   private List<TileMesh> pass(String key) {
     return build.meshes().stream().filter(mesh -> mesh.key().startsWith(key)).toList();
   }
@@ -98,10 +117,9 @@ final class ComparedCells implements AutoCloseable {
   }
 
   private static List<TileMesh> meshes(Contents contents) {
-    var built = contents.blocks().build(BLOCKS, contents.runs());
-    var out = new ArrayList<TileMesh>(built.meshes());
-    addBoxes(out, built.left());
-    marked(contents).forEach((mark, cells) -> addMarks(out, mark, cells));
+    var drawn = draw("", contents.runs(), contents.changes(), contents.blocks());
+    var out = new ArrayList<>(drawn.blocks());
+    out.addAll(drawn.marks());
     return List.copyOf(out);
   }
 
@@ -110,7 +128,7 @@ final class ComparedCells implements AutoCloseable {
     return run.role() == Role.CLEAR && run.inPlace();
   }
 
-  private static void addBoxes(List<TileMesh> out, List<Run> left) {
+  private static void addBoxes(List<TileMesh> out, String side, List<Run> left) {
     var byMark = new TreeMap<Integer, List<Run>>();
     for (var run : left)
       if (run.held() || run.role() != Role.CLEAR)
@@ -120,7 +138,7 @@ final class ComparedCells implements AutoCloseable {
       var look = HighlightMesh.Look.layer(mark, BOX_OPACITY, mark == HELD, BOX_MARGIN);
       out.addAll(
           HighlightMesh.build(
-              MARKS + ":cells:" + mark, entry.getValue(), look, ReviewLayer.MAX_RUNS));
+              side + MARKS + ":cells:" + mark, entry.getValue(), look, ReviewLayer.MAX_RUNS));
     }
   }
 
@@ -136,8 +154,8 @@ final class ComparedCells implements AutoCloseable {
     }
   }
 
-  private static void addMarks(List<TileMesh> out, Mark mark, List<Run> cells) {
-    var name = MARKS + ":" + mark.kind() + ":" + mark.hatched();
+  private static void addMarks(List<TileMesh> out, String side, Mark mark, List<Run> cells) {
+    var name = side + MARKS + ":" + mark.kind() + ":" + mark.hatched();
     int opacity = mark.hatched() ? HATCH_OPACITY : TINT_OPACITY;
     var tint = HighlightMesh.Look.layer(mark.swatch(), opacity, mark.hatched(), TINT_MARGIN);
     var edge = HighlightMesh.Look.layer(mark.swatch(), EDGE_OPACITY, false, 0);
@@ -171,6 +189,11 @@ final class ComparedCells implements AutoCloseable {
 
   private static boolean hatched(ReviewLayer.Box box, Run run) {
     return box.kind() == ReviewLayer.Kind.REMOVED || run != null && run.role() == Role.CLEAR;
+  }
+
+  /// The cells of the box's row `row`, which is `length` cells long.
+  static Run cells(ReviewLayer.Box box, int row, int length) {
+    return cells(box.x(), box.y(), box.z() + row, length);
   }
 
   private static Run cells(int x, int y, int z, int length) {

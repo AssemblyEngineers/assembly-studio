@@ -86,6 +86,11 @@ public final class SwitchingScene implements SceneSource {
   }
 
   @Override
+  public SceneComparison comparison() {
+    return current.comparison();
+  }
+
+  @Override
   public List<TileMesh> planMeshes() {
     return current.planMeshes();
   }

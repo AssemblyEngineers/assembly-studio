@@ -21,11 +21,16 @@ public final class LayeredScene implements SceneSource, AutoCloseable {
   /// Puts empty layers over `base`.
   public LayeredScene(SceneSource base) {
     this.base = base;
-    this.plan = new PlanLayer(this::changed);
+    this.plan = new PlanLayer(base, this::changed);
     this.findings = new FindingLayer(this::changed);
     this.review = new ReviewLayer(this::changed);
     this.annotations = new AnnotationLayer(this::changed);
-    base.onChange(this::changed);
+    base.onChange(this::baseChanged);
+  }
+
+  private void baseChanged() {
+    plan.worldChanged();
+    changed();
   }
 
   private void changed() {
@@ -84,6 +89,7 @@ public final class LayeredScene implements SceneSource, AutoCloseable {
 
   @Override
   public List<TileMesh> designMeshes() {
+    if (comparing()) return plan.comparison().afterBlocks();
     return designHidden ? List.of() : base.designMeshes();
   }
 
@@ -94,7 +100,7 @@ public final class LayeredScene implements SceneSource, AutoCloseable {
 
   @Override
   public DesignCells designCells() {
-    return designHidden ? DesignCells.NONE : base.designCells();
+    return designHidden || comparing() ? DesignCells.NONE : base.designCells();
   }
 
   @Override
@@ -102,14 +108,19 @@ public final class LayeredScene implements SceneSource, AutoCloseable {
     return base.highlightMeshes();
   }
 
+  /// Whether the plan is drawn in place of the design, which would otherwise be drawn over it.
+  private boolean comparing() {
+    return plan.comparison() != SceneComparison.NONE;
+  }
+
+  @Override
+  public SceneComparison comparison() {
+    return plan.comparison();
+  }
+
   @Override
   public List<TileMesh> planMeshes() {
-    var changes = review.meshes();
-    if (changes.isEmpty()) return plan.meshes();
-    // The review's boxes are drawn in the plan's pass, with keys of their own.
-    var all = new java.util.ArrayList<>(plan.meshes());
-    all.addAll(changes);
-    return all;
+    return review.meshes();
   }
 
   @Override

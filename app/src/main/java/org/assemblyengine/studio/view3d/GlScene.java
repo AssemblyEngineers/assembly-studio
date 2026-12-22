@@ -11,6 +11,7 @@ import static org.lwjgl.opengl.GL11C.GL_ONE_MINUS_SRC_ALPHA;
 import static org.lwjgl.opengl.GL11C.GL_POLYGON_OFFSET_FILL;
 import static org.lwjgl.opengl.GL11C.GL_RGBA;
 import static org.lwjgl.opengl.GL11C.GL_RGBA8;
+import static org.lwjgl.opengl.GL11C.GL_SCISSOR_TEST;
 import static org.lwjgl.opengl.GL11C.GL_SHORT;
 import static org.lwjgl.opengl.GL11C.GL_SRC_ALPHA;
 import static org.lwjgl.opengl.GL11C.GL_TEXTURE_2D;
@@ -23,6 +24,7 @@ import static org.lwjgl.opengl.GL11C.GL_UNPACK_ALIGNMENT;
 import static org.lwjgl.opengl.GL11C.GL_UNSIGNED_BYTE;
 import static org.lwjgl.opengl.GL11C.GL_UNSIGNED_INT;
 import static org.lwjgl.opengl.GL11C.GL_UNSIGNED_SHORT;
+import static org.lwjgl.opengl.GL11C.glScissor;
 import static org.lwjgl.opengl.GL13C.GL_TEXTURE0;
 import static org.lwjgl.opengl.GL13C.glActiveTexture;
 import static org.lwjgl.opengl.GL15C.GL_ARRAY_BUFFER;
@@ -123,13 +125,22 @@ final class GlScene {
   private enum Pass {
     WORLD,
     DESIGN,
+    BEFORE,
+    AFTER,
+    BEFORE_MARKS,
+    AFTER_MARKS,
     PLAN,
     HIGHLIGHT,
     FINDING,
     ANNOTATION;
 
     boolean budgeted() {
-      return this == WORLD || this == DESIGN;
+      return this == WORLD || isBlocks();
+    }
+
+    /// Whether the pass draws blocks over the world, and not marks.
+    boolean isBlocks() {
+      return this == DESIGN || this == BEFORE || this == AFTER;
     }
   }
 
@@ -232,6 +243,14 @@ final class GlScene {
 
   private boolean annotationsThroughTerrain;
 
+  // Whether a comparison is drawn, and whether its Before is the world as it stands.
+  private boolean comparing;
+  private boolean worldIsBefore;
+  // The share of the frame's width, from the left, that shows Before.
+  private double split;
+  private int width;
+  private int height;
+
   // The shader converts positions from 1/64-block units to blocks before adding uOrigin.
   // Terrain shifts only x and z. Annotations also shift y because their anchors are tile-local
   // along all three axes.
@@ -299,6 +318,14 @@ final class GlScene {
       uniform vec3 uEye;
       uniform vec3 uFogColor;
       uniform vec3 uFog;
+      // The cells of the world a comparison draws itself, from the pixel column uHideFrom on: a
+      // hash table of bricks and their bits, laid out by HiddenCells. No slots hides nothing.
+      uniform isamplerBuffer uHiddenTable;
+      uniform usamplerBuffer uHiddenBits;
+      uniform int uHiddenSlots;
+      uniform ivec3 uHiddenLow;
+      uniform ivec3 uHiddenHigh;
+      uniform float uHideFrom;
       out vec4 color;
 
       // How far a marked cell is pulled toward its mark's color, by mark: written, in place, held
@@ -316,6 +343,29 @@ final class GlScene {
       // it: up, down, north, south, west and east. Any other alpha is a quad drawn from both sides.
       const vec3 FACE_OUT[7] = vec3[7](vec3(0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0),
           vec3(0.0, 0.0, -1.0), vec3(0.0, 0.0, 1.0), vec3(-1.0, 0.0, 0.0), vec3(1.0, 0.0, 0.0));
+
+      // Keep this in step with HiddenCells.contains.
+      bool hiddenCell(ivec3 cell) {
+        if (any(lessThan(cell, uHiddenLow)) || any(greaterThan(cell, uHiddenHigh))) return false;
+        ivec3 brick = cell >> 3;
+        ivec3 at = cell & 7;
+        uint mixed = uint(brick.x * 73856093 ^ brick.y * 19349663 ^ brick.z * 83492791);
+        mixed ^= mixed >> 15;
+        mixed *= 0x2c1b3c6du;
+        mixed ^= mixed >> 12;
+        int slot = int(mixed) & (uHiddenSlots - 1);
+        for (int tried = 0; tried < uHiddenSlots; tried++) {
+          ivec4 entry = texelFetch(uHiddenTable, slot);
+          if (entry.w < 0) return false;
+          if (entry.xyz == brick) {
+            int bit = at.x + 8 * at.z + 64 * at.y;
+            uint word = texelFetch(uHiddenBits, entry.w * 16 + (bit >> 5)).r;
+            return ((word >> uint(bit & 31)) & 1u) != 0u;
+          }
+          slot = (slot + 1) & (uHiddenSlots - 1);
+        }
+        return false;
+      }
 
       void main() {
         // A face belongs to the cell behind it, so the walls on the edge of a region go with the
@@ -346,6 +396,8 @@ final class GlScene {
           bool underside = facing.y < -0.5 && abs(vLocal.y - cutLow.y) < 0.001;
           if (all(greaterThanEqual(owner, cutLow)) && all(lessThan(owner, cutHigh)) && !underside)
             discard;
+          if (uHiddenSlots > 0 && gl_FragCoord.x >= uHideFrom
+              && hiddenCell(ivec3(floor(owner)) + ivec3(uOrigin))) discard;
         }
         float see = 1.0;
         if (uSeePass != 0) {
@@ -440,6 +492,7 @@ final class GlScene {
   private final int eyeUniform;
   private final int fogColorUniform;
   private final int fogUniform;
+  private final HiddenCellTable hidden;
   private final GroundGrid grid;
   private final Backdrop backdrop;
 
@@ -546,6 +599,7 @@ final class GlScene {
     eyeUniform = glGetUniformLocation(program, "uEye");
     fogColorUniform = glGetUniformLocation(program, "uFogColor");
     fogUniform = glGetUniformLocation(program, "uFog");
+    hidden = new HiddenCellTable(program);
     grid = new GroundGrid();
     backdrop = new Backdrop();
     skins = new SkinArena(origin);
@@ -597,14 +651,42 @@ final class GlScene {
       List<TileMesh> findings,
       List<TileMesh> annotations,
       boolean throughTerrain) {
+    return sync(
+        atlas,
+        world,
+        design,
+        plan,
+        highlight,
+        findings,
+        annotations,
+        throughTerrain,
+        SceneComparison.NONE);
+  }
+
+  /// As above, with a comparison to draw over the world. Its cells are hidden from the world once
+  /// every block that takes their place is in, so a changed cell is never drawn as a hole.
+  boolean sync(
+      TextureAtlas atlas,
+      List<TileMesh> world,
+      List<TileMesh> design,
+      List<TileMesh> plan,
+      List<TileMesh> highlight,
+      List<TileMesh> findings,
+      List<TileMesh> annotations,
+      boolean throughTerrain,
+      SceneComparison comparison) {
     annotationsThroughTerrain = throughTerrain;
     syncAtlas(atlas);
-    var wanted = wantedTiles(world, design, plan, highlight, findings, annotations);
+    var wanted = wantedTiles(world, design, plan, highlight, findings, annotations, comparison);
     retireMissingTiles(wanted);
 
     long begun = System.nanoTime();
     boolean waiting = uploadTiles(wanted, begun + UPLOAD_NANOS_PER_SYNC);
     stats.uploadNanos += System.nanoTime() - begun;
+    boolean ready = drawable(wanted);
+    comparing = ready && comparison != SceneComparison.NONE;
+    hidden.show(comparing ? comparison.hidden() : HiddenCells.NONE);
+    worldIsBefore = comparison.worldIsBefore();
     freeRetiredTiles();
     return waiting || !toFree.isEmpty();
   }
@@ -616,13 +698,24 @@ final class GlScene {
     stats.atlasNanos += System.nanoTime() - begun;
   }
 
+  /// Whether every block of the comparison is on the GPU.
+  private boolean drawable(Map<String, TileUpload> wanted) {
+    for (var entry : wanted.entrySet()) {
+      var pass = entry.getValue().pass();
+      if ((pass == Pass.BEFORE || pass == Pass.AFTER) && !tiles.containsKey(entry.getKey()))
+        return false;
+    }
+    return true;
+  }
+
   private static Map<String, TileUpload> wantedTiles(
       List<TileMesh> world,
       List<TileMesh> design,
       List<TileMesh> plan,
       List<TileMesh> highlight,
       List<TileMesh> findings,
-      List<TileMesh> annotations) {
+      List<TileMesh> annotations,
+      SceneComparison comparison) {
     // A key is held per pass, so the same tile in two passes is two buffers.
     Map<String, TileUpload> wanted = new LinkedHashMap<>();
     for (var pass : Pass.values()) {
@@ -630,6 +723,10 @@ final class GlScene {
           switch (pass) {
             case WORLD -> world;
             case DESIGN -> design;
+            case BEFORE -> comparison.beforeBlocks();
+            case AFTER -> comparison.afterBlocks();
+            case BEFORE_MARKS -> comparison.beforeMarks();
+            case AFTER_MARKS -> comparison.afterMarks();
             case PLAN -> plan;
             case HIGHLIGHT -> highlight;
             case FINDING -> findings;
@@ -1028,6 +1125,8 @@ final class GlScene {
         .allMatch(tile ->
             tile.pass() == Pass.HIGHLIGHT
                 || tile.pass() == Pass.PLAN
+                || tile.pass() == Pass.BEFORE_MARKS
+                || tile.pass() == Pass.AFTER_MARKS
                 || tile.pass() == Pass.FINDING
                 || tile.pass() == Pass.ANNOTATION);
   }
@@ -1040,6 +1139,35 @@ final class GlScene {
   /// @param radius its radius in blocks, or zero for no sphere
   record SeeThrough(float x, float y, float z, float radius) {
     static final SeeThrough OFF = new SeeThrough(0, 0, 0, 0);
+  }
+
+  /// Says how the next frames show a comparison: Before over the first `share` of a frame `width`
+  /// by `height` pixels, from its left edge, and After over the rest.
+  void divide(double share, int width, int height) {
+    split = share;
+    this.width = width;
+    this.height = height;
+  }
+
+  /// Where After begins, in pixels from the left edge.
+  private int divider() {
+    return (int) Math.round(split * width);
+  }
+
+  /// Draws each side of the comparison within its own part of the frame.
+  private void drawSides(Runnable before, Runnable after) {
+    if (!comparing) return;
+    int at = divider();
+    glEnable(GL_SCISSOR_TEST);
+    if (at > 0) {
+      glScissor(0, 0, at, height);
+      before.run();
+    }
+    if (at < width) {
+      glScissor(at, 0, width - at, height);
+      after.run();
+    }
+    glDisable(GL_SCISSOR_TEST);
   }
 
   /// Draws the visible scene into the bound framebuffer.
@@ -1100,12 +1228,14 @@ final class GlScene {
     useFog(eye, stage);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, atlasTexture);
+    hidden.bind();
     glBeginQuery(TIME_ELAPSED, timers[2 * timerSet]);
     drawWorld(see);
 
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(-1f, -1f);
     drawPass(Pass.DESIGN);
+    drawSides(() -> drawPass(Pass.BEFORE), () -> drawPass(Pass.AFTER));
     glDisable(GL_POLYGON_OFFSET_FILL);
     glEndQuery(TIME_ELAPSED);
     drawGrid(matrix, markRgb, stage, eye);
@@ -1121,6 +1251,7 @@ final class GlScene {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(false);
     glDepthFunc(GL_LEQUAL);
+    drawSides(() -> drawPass(Pass.BEFORE_MARKS), () -> drawPass(Pass.AFTER_MARKS));
     drawPass(Pass.PLAN);
     drawPass(Pass.HIGHLIGHT);
 
@@ -1174,7 +1305,7 @@ final class GlScene {
     var design = new ArrayList<Bounds>();
     for (GpuTile tile : tiles.values()) {
       if (tile.pass() == Pass.WORLD) world.add(tile.bounds());
-      else if (tile.pass() == Pass.DESIGN) design.add(tile.bounds());
+      else if (tile.pass().isBlocks()) design.add(tile.bounds());
     }
     var floor = GroundGrid.floor(world, design);
     if (floor.isEmpty()) return;
@@ -1200,7 +1331,7 @@ final class GlScene {
     glDepthRange(WATER_MARK, WATER_MARK);
     glDepthFunc(GL_LESS);
     drawTranslucentPass(Pass.WORLD, eye);
-    drawTranslucentPass(Pass.DESIGN, eye);
+    drawTranslucentBlocks(eye);
     glDepthRange(0, 1);
     glColorMask(true, true, true, true);
     stats.translucentQuads = counted;
@@ -1231,9 +1362,7 @@ final class GlScene {
   /// Whether a tile of the world or the design is wholly outside the view. The marks are few and
   /// small, and always drawn.
   private boolean culled(GpuTile tile, Pass pass) {
-    return (pass == Pass.WORLD || pass == Pass.DESIGN)
-        && frustum != null
-        && !frustum.sees(tile.bounds());
+    return pass.budgeted() && frustum != null && !frustum.sees(tile.bounds());
   }
 
   // Whether a tile lies wholly inside the region left out, so nothing of it is left to show. The
@@ -1247,8 +1376,16 @@ final class GlScene {
         && bounds.maxZ() < cutHigh[2];
   }
 
+  /// Hides the compared cells while the world is drawn, and only then: the blocks that take their
+  /// place lie in the same cells.
+  private void hideFor(Pass pass) {
+    if (pass == Pass.WORLD) hidden.from(worldIsBefore ? divider() : 0);
+    else hidden.off();
+  }
+
   // The opaque quads of the pass's tiles, which are the first of each mesh.
   private void drawPass(Pass pass) {
+    hideFor(pass);
     for (GpuTile tile : nearToFar) {
       if (tile.pass() != pass || tile.inArena()) continue;
       Bounds bounds = tile.bounds();
@@ -1283,14 +1420,21 @@ final class GlScene {
     drawTranslucentPass(Pass.WORLD, eye);
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(-1f, -1f);
-    drawTranslucentPass(Pass.DESIGN, eye);
+    drawTranslucentBlocks(eye);
     glDisable(GL_POLYGON_OFFSET_FILL);
     glDepthMask(true);
     glDisable(GL_BLEND);
     glUniform1i(seePass, 0);
   }
 
+  private void drawTranslucentBlocks(double[] eye) {
+    drawTranslucentPass(Pass.DESIGN, eye);
+    drawSides(
+        () -> drawTranslucentPass(Pass.BEFORE, eye), () -> drawTranslucentPass(Pass.AFTER, eye));
+  }
+
   private void drawTranslucentPass(Pass pass, double[] eye) {
+    hideFor(pass);
     // The skins are far, so their water is drawn first, the farthest block of it first.
     if (pass == Pass.WORLD) stats.translucentQuads += skins.draw(true, frustum, eye);
     var farToNear = new ArrayList<GpuTile>();
@@ -1416,6 +1560,7 @@ final class GlScene {
     glDeleteTextures(atlasTexture);
     if (indexBuffer != 0) glDeleteBuffers(indexBuffer);
     glDeleteProgram(program);
+    hidden.release();
     grid.release();
     backdrop.release();
     indexBuffer = 0;

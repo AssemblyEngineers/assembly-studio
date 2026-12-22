@@ -22,7 +22,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 class LayersScreenshotTest {
   private static final Path DEMO = Path.of("..", "demo", "sites", "neotrains-east");
 
-  private static int differing(BufferedImage a, BufferedImage b) {
+  static int differing(BufferedImage a, BufferedImage b) {
     int count = 0;
     for (int y = 0; y < a.getHeight(); y++)
       for (int x = 0; x < a.getWidth(); x++) if (a.getRGB(x, y) != b.getRGB(x, y)) count++;
@@ -64,13 +64,13 @@ class LayersScreenshotTest {
 
       // A plan that writes a floor over the ground and a doorway through the brick tower, and
       // clears a row of the stone base.
-      var cells = new ArrayList<PlanLayer.Cell>();
-      for (int x = 13; x < 22; x++)
-        for (int z = 2; z < 6; z++) cells.add(new PlanLayer.Cell(x, 1, z, PlanLayer.Kind.WRITE));
-      for (int y = 1; y < 4; y++) cells.add(new PlanLayer.Cell(8, y, 8, PlanLayer.Kind.CLEAR));
-      for (int x = 2; x < 6; x++) cells.add(new PlanLayer.Cell(x, 2, 2, PlanLayer.Kind.CLEAR));
-      scene.plan().load("p-sample", () -> new PlanLayer.Loaded(cells, false, null));
-      await(() -> scene.plan().state() != null && !scene.plan().meshes().isEmpty());
+      var cells = new ArrayList<PlanCellFiles.Change>();
+      for (int x = 13; x < 22; x++) for (int z = 2; z < 6; z++) cells.add(PlanChanges.add(x, 1, z));
+      for (int y = 1; y < 4; y++) cells.add(PlanChanges.remove(8, y, 8));
+      for (int x = 2; x < 6; x++) cells.add(PlanChanges.remove(x, 2, 2));
+      scene.plan().load("p-sample", () -> new PlanLayer.Loaded(cells, false, true, null));
+      await(
+          () -> scene.plan().state() != null && scene.plan().comparison() != SceneComparison.NONE);
       var withPlan = paintUntilDiffers(pane[0], plain, 800);
       View3dPaneTest.write(withPlan, "view3d-plan-" + theme.name().toLowerCase(Locale.ROOT));
       assertTrue(differing(plain, withPlan) > 800, "the plan's boxes reach the screen");
@@ -99,16 +99,6 @@ class LayersScreenshotTest {
   void theDemosRecordedPlanAndFloatingFenceInEachTheme(Theme theme) throws Exception {
     var read =
         PlanCellFiles.read(DEMO.resolve(".ae").resolve("plans").resolve("p-6078b9ce6df0ac89"));
-    var cells = new ArrayList<PlanLayer.Cell>();
-    for (var change : read.cells())
-      cells.add(
-          new PlanLayer.Cell(
-              change.x(),
-              change.y(),
-              change.z(),
-              change.kind() == PlanCellFiles.Kind.REMOVED
-                  ? PlanLayer.Kind.CLEAR
-                  : PlanLayer.Kind.WRITE));
     var markers = new ArrayList<FindingLayer.Marker>();
     var site = DemoSite.open(DEMO);
     var findings = Findings.of(site, Findings.Source.LIVE_AND_PLAN);
@@ -136,11 +126,11 @@ class LayersScreenshotTest {
     try {
       View3dPaneTest.awaitFrame(pane[0]);
       var plain = View3dPaneTest.paint(pane[0]);
-      scene.plan().load("p-004b639a", () -> new PlanLayer.Loaded(cells, false, null));
+      scene.plan().load("p-004b639a", () -> new PlanLayer.Loaded(read.cells(), false, true, null));
       scene.findings().show(markers);
       await(() ->
           scene.plan().state() != null
-              && !scene.plan().meshes().isEmpty()
+              && scene.plan().comparison() != SceneComparison.NONE
               && !scene.findings().meshes().isEmpty());
       var drawnLayers = paintUntilDiffers(pane[0], plain, 1500);
       View3dPaneTest.write(

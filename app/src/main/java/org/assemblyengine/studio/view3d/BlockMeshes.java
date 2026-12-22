@@ -43,10 +43,7 @@ public final class BlockMeshes {
   /// Builds the cells the runs set, one mesh for each tile they lie in. `key` starts every mesh's
   /// key.
   Built build(String key, List<Run> runs) {
-    var states = new HashSet<BlockModels.State>();
-    for (var run : runs) if (setsBlock(run)) states.add(state(run));
-    var drawings = models.drawings(states, atlas);
-
+    var drawings = drawings(runs);
     var left = new ArrayList<Run>();
     var drawn = new ArrayList<Run>();
     for (var run : runs)
@@ -75,11 +72,32 @@ public final class BlockMeshes {
     return new Built(List.copyOf(meshes), List.copyOf(left));
   }
 
+  /// How the blocks the runs set are drawn, by state. A liquid has no drawing.
+  Map<BlockModels.State, BlockModels.Drawing> drawings(List<Run> runs) {
+    var states = new HashSet<BlockModels.State>();
+    for (var run : runs) if (setsBlock(run)) states.add(state(run));
+    return models.drawings(states, atlas);
+  }
+
+  /// Builds plain faces, each turned the way `side` says at the edge of its cell, for faces whose
+  /// block is not known.
+  List<TileMesh> plainFaces(String key, List<Face> faces) {
+    var tiles = new LinkedHashMap<Tile, Quads>();
+    for (var face : faces)
+      tiles.computeIfAbsent(Tile.of(face.x(), face.z()), t -> new Quads()).add(face);
+    return tiles.entrySet().stream()
+        .map(entry -> entry.getValue().mesh(key, entry.getKey(), atlas))
+        .toList();
+  }
+
+  /// The face of a cell on one side.
+  record Face(int x, int y, int z, BlockSide side) {}
+
   private static boolean setsBlock(Run run) {
     return run.role() == Role.WRITE && !run.held();
   }
 
-  private static BlockModels.State state(Run run) {
+  static BlockModels.State state(Run run) {
     return new BlockModels.State(run.block(), run.properties());
   }
 
@@ -120,6 +138,11 @@ public final class BlockMeshes {
         added++;
       }
       return added;
+    }
+
+    void add(Face face) {
+      var plain = BlockFace.plain(face.side());
+      quads.add(face.x(), face.y(), face.z(), true, -1, BlockModels.NO_MODEL, plain.numbers());
     }
 
     private int index(String texture) {

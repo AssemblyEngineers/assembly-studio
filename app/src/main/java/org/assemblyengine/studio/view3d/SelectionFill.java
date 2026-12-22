@@ -137,6 +137,11 @@ final class SelectionFill implements SceneSource {
   }
 
   @Override
+  public SceneComparison comparison() {
+    return scene.comparison();
+  }
+
+  @Override
   public List<TileMesh> planMeshes() {
     return scene.planMeshes();
   }

@@ -177,6 +177,13 @@ an outline around each group. The marks blend over the blocks and never replace 
 cleared cells are hatched as well, so they differ without color. A site with no textures gets plain
 cubes in place of its blocks.
 
+An open plan is drawn in the 3D view itself (`PlanLayer`, `SceneComparison`). The world leaves out
+the cells the plan changes and the view draws what the plan puts there, in the same textures and
+with the same marks. A removed block leaves a hatched ghost. Before is the world as it stands. When
+the plan was made from another world snapshot, Before draws the blocks the plan recorded, and the
+readout says so. A face that only a removal uncovers is drawn plain in `text-muted`, since the
+world's tiles do not say which block it belongs to.
+
 ## Inspector
 
 Each group of settings, such as a shape, the block or an extension's section, is an `InspectorGroup`:

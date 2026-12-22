@@ -48,7 +48,14 @@ public interface SceneSource {
     return List.of();
   }
 
-  /// The boxes of the cells the selected plan changes, drawn over the design. None by default.
+  /// The world before and after a change, drawn in place of the design. While there is one,
+  /// [#designMeshes] gives the blocks of the side in view, for a pick to read, and the renderer
+  /// draws the blocks from here.
+  default SceneComparison comparison() {
+    return SceneComparison.NONE;
+  }
+
+  /// The boxes of a review's changed cells, drawn over the design. None by default.
   default List<TileMesh> planMeshes() {
     return List.of();
   }

@@ -2692,6 +2692,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // says what was so then.
     if (forms.review().panel() != null) forms.review().panel().siteInputsMayHaveChanged();
     plans.notices().snapshot();
+    if (marks != null) marks.worldSnapshot(inputs.used().snapshot());
   }
 
   AgentPanel agentPanelForTest() {
@@ -3106,7 +3107,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     refreshRenderNotice();
     // The default summary supplies a saved render while the live preview keeps its subject.
     if (plan.presentation() == PlanPresentation.SUMMARY) return;
-    if (result.status() == PlanInspection.Status.UNVERIFIED) marks.showPlan(site.root(), id);
+    if (result.status() == PlanInspection.Status.UNVERIFIED)
+      marks.showPlan(site.root(), id, inspected.recorded().snapshot());
     else marks.clearPlan();
     preview.showPlan(site.root(), inspected, result);
     selection.select(null);

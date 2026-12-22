@@ -3,40 +3,39 @@ package org.assemblyengine.studio.view3d;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 import java.util.function.Supplier;
+import org.assemblyengine.studio.artifacts.PlanCellFiles.Change;
+import org.assemblyengine.studio.artifacts.PlanCellFiles.Kind;
+import org.assemblyengine.studio.artifacts.PlanCells.Content;
 import org.assemblyengine.studio.serve.DesignCellsFile.Role;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
 
-/// The cells the selected plan would change, drawn as boxes over the world and the design: the
-/// cells it writes in one color and the cells it clears in another, hatched, so they differ by
-/// pattern as well as by hue.
+/// The world before and after the selected plan: the blocks the plan changes, as they were and as
+/// they would be, with the changed cells marked over them.
 ///
 /// The layer is empty until a plan is loaded and again after [#clear]. A load reads the plan's
-/// cells and builds the boxes on a thread of its own (see [LayerBuild]); a load that is superseded
-/// by another, or by a clear, changes nothing. The cells are held only as boxes, so memory is
-/// bounded by what the reader keeps, which is its business to limit, and by [#MAX_RUNS] boxes in
-/// the mesh.
+/// cells and draws them on a thread of its own (see [ComparisonBuild]); a load that is superseded
+/// by another, or by a clear, changes nothing. Memory is bounded by what the reader keeps, which is
+/// its business to limit, and by [#MAX_RUNS] boxes in the marks.
 ///
 /// Reads and writes of the state are safe from any thread. Everything GL-side is the renderer's.
 public final class PlanLayer implements AutoCloseable {
-  /// What a plan does to a cell.
-  public enum Kind {
-    WRITE,
-    CLEAR
-  }
-
-  /// One changed cell.
-  public record Cell(int x, int y, int z, Kind kind) {}
-
   /// What reading a plan gave.
   ///
   /// @param cells the changed cells that were read
   /// @param truncated whether the plan has more changed cells than the reader kept
+  /// @param worldIsBefore whether the plan was made from the world snapshot now drawn. When it was
+  ///   not, Before draws the blocks the plan recorded and not the world's own.
   /// @param failure why nothing could be drawn, or null
-  public record Loaded(List<Cell> cells, boolean truncated, String failure) {
+  public record Loaded(
+      List<Change> cells, boolean truncated, boolean worldIsBefore, String failure) {
     public Loaded {
       cells = List.copyOf(cells);
+    }
+
+    public static Loaded failed(String why) {
+      return new Loaded(List.of(), false, true, why);
     }
   }
 
@@ -47,73 +46,76 @@ public final class PlanLayer implements AutoCloseable {
   ///
   /// @param plan the plan's label
   /// @param extent where its changed cells are, or null when none could be drawn
+  /// @param worldIsBefore whether the plan was made from the world snapshot now drawn
   /// @param failure why none could be drawn, or null
   public record State(
       String plan,
-      int written,
-      int cleared,
+      int added,
+      int replaced,
+      int removed,
       boolean truncated,
       boolean drawnInFull,
       Extent extent,
+      boolean worldIsBefore,
       String failure) {}
 
-  /// The most boxes the layer builds, so a plan whose cells are all apart (the worst case for run
-  /// merging) is a mesh of bounded size: at most 6 quads of 64 bytes each per box, 96 MiB at this
-  /// limit. Cells past it are left out and [State#drawnInFull] says so.
-  static final int MAX_RUNS = 250_000;
-
-  // Opacity of the boxes as a byte, and how far they stand off their cells, in 1/64 block. The
-  // cleared boxes stand a little farther out so a clear next to a write is not hidden by it.
-  private static final int WRITE_OPACITY = 140;
-  private static final int CLEAR_OPACITY = 190;
-  private static final int WRITE_MARGIN = 3;
-  private static final int CLEAR_MARGIN = 4;
+  /// The most boxes the marks are built from, so a plan whose cells are all apart is a mesh of
+  /// bounded size. Cells past it have no mark, and [State#drawnInFull] says so.
+  static final int MAX_RUNS = ReviewLayer.MAX_RUNS;
 
   private final Runnable changed;
   private final int maxRuns;
-  private final LayerBuild build;
-  private final AtomicLong sequence = new AtomicLong();
+  private final ComparisonBuild build;
   private volatile State state;
   private volatile boolean visible = true;
 
-  /// @param changed called, on no particular thread, when the boxes or the state change
-  public PlanLayer(Runnable changed) {
-    this(changed, MAX_RUNS);
+  /// @param world the scene the plan is drawn over, whose textures its blocks take
+  /// @param changed called, on no particular thread, when what is drawn or the state changes
+  public PlanLayer(SceneSource world, Runnable changed) {
+    this(world, changed, MAX_RUNS);
   }
 
-  /// A layer that builds at most `maxRuns` boxes, for a test that cannot build 250,000.
-  PlanLayer(Runnable changed, int maxRuns) {
+  /// A layer that marks at most `maxRuns` boxes, for a test that cannot build 100,000.
+  PlanLayer(SceneSource world, Runnable changed, int maxRuns) {
     this.maxRuns = maxRuns;
-    this.build = new LayerBuild("studio-plan-layer", changed);
     this.changed = changed;
+    this.build = new ComparisonBuild("studio-plan-layer", world, changed);
   }
 
-  /// Reads a plan's cells with `read`, off the calling thread, and draws them. The previous plan's
-  /// boxes go at once, so the layer never shows one plan under another's label.
+  /// Reads a plan's cells with `read`, off the calling thread, and draws them. The previous plan
+  /// goes at once, so the layer never shows one plan under another's label.
   ///
   /// @param plan what the plan is called in the readout
   public void load(String plan, Supplier<Loaded> read) {
-    long mine = sequence.incrementAndGet();
-    state = null;
-    build.replace(() -> {
-      var loaded = read.get();
-      var meshes = meshes(loaded.cells(), maxRuns);
-      if (mine == sequence.get()) {
-        state = describe(plan, loaded, meshes.drawnInFull());
-        changed.run();
-      }
-      return meshes.tiles();
-    });
+    build.show(
+        () -> {
+          state = null;
+        },
+        () -> {
+          var loaded = read.get();
+          var compared = compared(loaded);
+          var next = describe(plan, loaded, compared.changes().size() <= maxRuns);
+          return new ComparisonBuild.Work(
+              compared,
+              () -> {
+                state = next;
+              });
+        });
   }
 
   /// Draws nothing, as when no plan is selected.
   public void clear() {
-    sequence.incrementAndGet();
-    state = null;
-    build.clear();
+    build.clear(() -> {
+      state = null;
+    });
   }
 
-  /// Shows or hides the boxes. A hidden layer keeps its plan.
+  /// The world changed: its textures, or a tile that has some of the plan's cells.
+  void worldChanged() {
+    build.worldChanged();
+  }
+
+  /// Shows or hides the plan. A hidden layer keeps it.
   public void setVisible(boolean show) {
     visible = show;
     changed.run();
@@ -128,24 +130,23 @@ public final class PlanLayer implements AutoCloseable {
     return state;
   }
 
-  /// The boxes to draw: none while hidden.
-  public List<TileMesh> meshes() {
-    return visible ? build.meshes() : List.of();
+  /// Both sides of the plan, or [SceneComparison#NONE] while it is hidden or not ready.
+  public SceneComparison comparison() {
+    return visible ? build.comparison() : SceneComparison.NONE;
   }
 
   private static State describe(String plan, Loaded loaded, boolean drawnInFull) {
-    if (loaded.failure() != null) return new State(plan, 0, 0, false, true, null, loaded.failure());
-    int written = 0;
-    int cleared = 0;
+    if (loaded.failure() != null)
+      return new State(plan, 0, 0, 0, false, true, null, true, loaded.failure());
+    int[] counts = new int[Kind.values().length];
     int minX = Integer.MAX_VALUE;
     int minY = Integer.MAX_VALUE;
     int minZ = Integer.MAX_VALUE;
     int maxX = Integer.MIN_VALUE;
     int maxY = Integer.MIN_VALUE;
     int maxZ = Integer.MIN_VALUE;
-    for (Cell cell : loaded.cells()) {
-      if (cell.kind() == Kind.WRITE) written++;
-      else cleared++;
+    for (var cell : loaded.cells()) {
+      counts[cell.kind().ordinal()]++;
       minX = Math.min(minX, cell.x());
       minY = Math.min(minY, cell.y());
       minZ = Math.min(minZ, cell.z());
@@ -154,60 +155,94 @@ public final class PlanLayer implements AutoCloseable {
       maxZ = Math.max(maxZ, cell.z());
     }
     var extent = loaded.cells().isEmpty() ? null : new Extent(minX, minY, minZ, maxX, maxY, maxZ);
-    return new State(plan, written, cleared, loaded.truncated(), drawnInFull, extent, null);
+    return new State(
+        plan,
+        counts[Kind.ADDED.ordinal()],
+        counts[Kind.REPLACED.ordinal()],
+        counts[Kind.REMOVED.ordinal()],
+        loaded.truncated(),
+        drawnInFull,
+        extent,
+        loaded.worldIsBefore(),
+        null);
   }
 
-  private record Built(List<TileMesh> tiles, boolean drawnInFull) {}
-
-  private static Built meshes(List<Cell> cells, int maxRuns) {
-    var written = runs(cells, Kind.WRITE);
-    var cleared = runs(cells, Kind.CLEAR);
-    boolean full = written.size() + cleared.size() <= maxRuns;
-    var tiles = new ArrayList<TileMesh>();
-    tiles.addAll(
-        HighlightMesh.build(
-            "plan:write",
-            written,
-            HighlightMesh.Look.layer(MarkStyle.WRITE, WRITE_OPACITY, false, WRITE_MARGIN),
-            maxRuns));
-    tiles.addAll(
-        HighlightMesh.build(
-            "plan:clear",
-            cleared,
-            HighlightMesh.Look.layer(MarkStyle.CLEAR, CLEAR_OPACITY, true, CLEAR_MARGIN),
-            Math.max(0, maxRuns - written.size())));
-    return new Built(List.copyOf(tiles), full);
+  /// The plan's cells as the comparison takes them.
+  static ComparisonBuild.Compared compared(Loaded loaded) {
+    var ordered = new ArrayList<>(loaded.cells());
+    ordered.sort(
+        Comparator.comparingInt(Change::y).thenComparingInt(Change::z).thenComparingInt(Change::x));
+    var changes = new ArrayList<ReviewLayer.Box>();
+    for (var row : rows(ordered, Change::kind)) {
+      var first = row.getFirst();
+      changes.add(
+          new ReviewLayer.Box(
+              first.element(),
+              -1,
+              marked(first.kind()),
+              first.x(),
+              first.y(),
+              first.z(),
+              row.size(),
+              1));
+    }
+    return new ComparisonBuild.Compared(
+        blocks(ordered.stream().filter(cell -> cell.kind() != Kind.ADDED).toList(), Change::from),
+        blocks(ordered.stream().filter(cell -> cell.kind() != Kind.REMOVED).toList(), Change::to),
+        changes,
+        loaded.worldIsBefore());
   }
 
-  /// The cells of one kind as runs along x, which is how the mesh builder merges faces.
-  static List<Run> runs(List<Cell> cells, Kind kind) {
-    var of = new ArrayList<Cell>();
-    for (Cell cell : cells) if (cell.kind() == kind) of.add(cell);
-    of.sort(Comparator.comparingInt(Cell::y).thenComparingInt(Cell::z).thenComparingInt(Cell::x));
+  private static ReviewLayer.Kind marked(Kind kind) {
+    return switch (kind) {
+      case ADDED -> ReviewLayer.Kind.ADDED;
+      case REPLACED -> ReviewLayer.Kind.CHANGED;
+      case REMOVED -> ReviewLayer.Kind.REMOVED;
+    };
+  }
+
+  private static List<Run> blocks(List<Change> cells, Function<Change, Content> side) {
     var runs = new ArrayList<Run>();
-    var role = kind == Kind.WRITE ? Role.WRITE : Role.CLEAR;
-    int i = 0;
-    while (i < of.size()) {
-      var first = of.get(i);
-      int length = 1;
-      // A cell a plan changes appears once, so a cell that does not follow the last by one starts
-      // a run of its own.
-      while (i + length < of.size()) {
-        var next = of.get(i + length);
-        var last = of.get(i + length - 1);
-        if (next.y() != first.y() || next.z() != first.z() || next.x() != last.x() + 1) break;
-        length++;
-      }
+    for (var row : rows(cells, side)) {
+      var first = row.getFirst();
+      var block = side.apply(first);
       runs.add(
-          new Run(first.x(), first.y(), first.z(), length, role, List.of(), null, false, false));
-      i += length;
+          new Run(
+              first.x(),
+              first.y(),
+              first.z(),
+              row.size(),
+              Role.WRITE,
+              List.of(),
+              block.block(),
+              false,
+              false,
+              block.properties()));
     }
     return runs;
   }
 
+  /// Splits ordered cells into rows along x of cells that follow one another and share `trait`.
+  private static List<List<Change>> rows(List<Change> ordered, Function<Change, ?> trait) {
+    var rows = new ArrayList<List<Change>>();
+    int start = 0;
+    for (int i = 1; i <= ordered.size(); i++) {
+      if (i < ordered.size() && follows(ordered.get(i - 1), ordered.get(i), trait)) continue;
+      rows.add(ordered.subList(start, i));
+      start = i;
+    }
+    return rows;
+  }
+
+  private static boolean follows(Change last, Change next, Function<Change, ?> trait) {
+    return next.y() == last.y()
+        && next.z() == last.z()
+        && next.x() == last.x() + 1
+        && trait.apply(next).equals(trait.apply(last));
+  }
+
   @Override
   public void close() {
-    sequence.incrementAndGet();
     build.close();
   }
 }

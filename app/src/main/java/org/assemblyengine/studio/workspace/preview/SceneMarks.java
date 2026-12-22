@@ -58,6 +58,8 @@ public final class SceneMarks {
   private PlanLayer.State framed;
   private PlanLayer.State failedPlan;
   private PlanLoad planLoad;
+  // The digest of the world snapshot the scene draws, or null when it is not known.
+  private String drawnFrom;
   private Runnable showPlan;
   // What a review of a proposal says about the cells it draws, or null.
   private String reviewText;
@@ -66,11 +68,16 @@ public final class SceneMarks {
   private static final class PlanLoad {
     final Path site;
     final String id;
+    // The digest of the world snapshot the plan was made from, or null when it is not known.
+    final String madeFrom;
+    final boolean worldIsBefore;
     volatile boolean retryable;
 
-    PlanLoad(Path site, String id) {
+    PlanLoad(Path site, String id, String madeFrom, boolean worldIsBefore) {
       this.site = site;
       this.id = id;
+      this.madeFrom = madeFrom;
+      this.worldIsBefore = worldIsBefore;
     }
   }
 
@@ -141,14 +148,32 @@ public final class SceneMarks {
 
   // ---- plan ----
 
-  /// Draws the cells the plan `id` of the site at `site` changes, replacing the last plan's.
-  public void showPlan(Path site, String id) {
+  /// Draws the world before and after the plan `id` of the site at `site`, replacing the last plan.
+  ///
+  /// @param madeFrom the digest of the world snapshot the plan was made from, or null when it is
+  ///   not known
+  public void showPlan(Path site, String id, String madeFrom) {
     if (closed) return;
     var directory = site.resolve(".ae").resolve("plans").resolve(id);
-    var load = new PlanLoad(site, id);
+    var load = new PlanLoad(site, id, madeFrom, isDrawn(madeFrom));
     planLoad = load;
     plan.load(label(id), () -> read(directory, load));
     note();
+  }
+
+  /// The scene now draws the world snapshot with the digest `snapshot`, or one Studio does not know
+  /// for null. An open plan is drawn again when that changes what its Before can show.
+  public void worldSnapshot(String snapshot) {
+    drawnFrom = snapshot;
+    var open = planLoad;
+    if (open != null && open.worldIsBefore != isDrawn(open.madeFrom))
+      showPlan(open.site, open.id, open.madeFrom);
+  }
+
+  /// Whether the scene's world is the one a plan was made from. It is taken to be unless Studio
+  /// knows both snapshots and they differ, as the Plan pane judges it.
+  private boolean isDrawn(String madeFrom) {
+    return madeFrom == null || drawnFrom == null || madeFrom.equals(drawnFrom);
   }
 
   /// Draws no plan, as when none is selected.
@@ -168,18 +193,8 @@ public final class SceneMarks {
     var read = PlanCellFiles.read(directory);
     load.retryable = read.status() == PlanCellFiles.Status.UNREADABLE;
     if (read.status() != PlanCellFiles.Status.AVAILABLE)
-      return new PlanLayer.Loaded(List.of(), false, read.reason());
-    var cells = new ArrayList<PlanLayer.Cell>(read.cells().size());
-    for (var change : read.cells())
-      cells.add(
-          new PlanLayer.Cell(
-              change.x(),
-              change.y(),
-              change.z(),
-              change.kind() == PlanCellFiles.Kind.REMOVED
-                  ? PlanLayer.Kind.CLEAR
-                  : PlanLayer.Kind.WRITE));
-    return new PlanLayer.Loaded(cells, read.truncated(), null);
+      return PlanLayer.Loaded.failed(read.reason());
+    return new PlanLayer.Loaded(read.cells(), read.truncated(), load.worldIsBefore, null);
   }
 
   /// Shows or hides the plan's cells and the finding markers, as a remembered view has them.
@@ -358,22 +373,26 @@ public final class SceneMarks {
   }
 
   private static String planCaption(PlanLayer.State state) {
+    boolean nothing = state.extent() == null && !state.truncated();
     var text =
-        state.written() == 0 && state.cleared() == 0 && !state.truncated()
-            ? "This plan changes no cells."
-            : "Plan "
-                + state.plan()
-                + ": "
-                + state.written()
-                + " written, "
-                + state.cleared()
-                + " cleared.";
+        nothing ? "This plan changes no cells." : "Plan " + state.plan() + ": " + counts(state);
+    if (!nothing && !state.worldIsBefore())
+      text += " It was made from another world snapshot, so Before shows the blocks it recorded.";
     if (state.truncated())
       return text
           + " Showing the first "
           + String.format(Locale.ROOT, "%,d", PlanCellFiles.MAX_CELLS)
           + " changed cells; the plan has more.";
     return state.drawnInFull() ? text : text + " Some changed cells are not drawn.";
+  }
+
+  /// How many cells the plan changes in each way, leaving out the ways it changes none.
+  private static String counts(PlanLayer.State state) {
+    var counts = new ArrayList<String>();
+    if (state.added() > 0) counts.add(state.added() + " added");
+    if (state.replaced() > 0) counts.add(state.replaced() + " replaced");
+    if (state.removed() > 0) counts.add(state.removed() + " removed");
+    return String.join(", ", counts) + ".";
   }
 
   private String findingCaption() {
@@ -404,7 +423,12 @@ public final class SceneMarks {
       pane.showPreviewProblem(
           PLAN_PROBLEM,
           new TileStreamer.PreviewProgress(
-              message, 0, 0, failed.failure(), null, () -> showPlan(load.site, load.id)));
+              message,
+              0,
+              0,
+              failed.failure(),
+              null,
+              () -> showPlan(load.site, load.id, load.madeFrom)));
     } else if (showPlan != null)
       pane.noticeAction(message, "Show Plan", SHOW_PLAN, showPlan, failed.failure());
     else

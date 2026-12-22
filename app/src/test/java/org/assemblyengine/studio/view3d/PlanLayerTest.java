@@ -1,104 +1,150 @@
 package org.assemblyengine.studio.view3d;
 
+import static org.assemblyengine.studio.view3d.PlanChanges.add;
+import static org.assemblyengine.studio.view3d.PlanChanges.loaded;
+import static org.assemblyengine.studio.view3d.PlanChanges.remove;
+import static org.assemblyengine.studio.view3d.PlanChanges.replace;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
+import org.assemblyengine.studio.artifacts.PlanCellFiles.Change;
 import org.junit.jupiter.api.Test;
 
 class PlanLayerTest {
-  private static PlanLayer.Cell write(int x, int y, int z) {
-    return new PlanLayer.Cell(x, y, z, PlanLayer.Kind.WRITE);
+  /// A scene whose textures and tiles the test replaces.
+  private static final class Scene implements SceneSource {
+    volatile AtlasBuilder atlas = AtlasBuilder.flat("first", 0x808080);
+    volatile List<TileMesh> tiles = List.of();
+
+    @Override
+    public TextureAtlas atlas() {
+      return atlas.atlas();
+    }
+
+    @Override
+    public List<TileMesh> meshes() {
+      return tiles;
+    }
+
+    @Override
+    public BlockMeshes blocks() {
+      return atlas.blocks();
+    }
+
+    @Override
+    public void onChange(Runnable listener) {}
   }
 
-  private static PlanLayer.Cell clear(int x, int y, int z) {
-    return new PlanLayer.Cell(x, y, z, PlanLayer.Kind.CLEAR);
+  private static PlanLayer layer() {
+    return new PlanLayer(new Scene(), () -> {});
   }
 
-  /// Loads and waits for the boxes, which are published just after the state by the same build.
+  private static void await(BooleanSupplier ready) throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (!ready.getAsBoolean() && System.nanoTime() < deadline) Thread.sleep(2);
+    assertTrue(ready.getAsBoolean(), "the plan was read");
+  }
+
   private static PlanLayer.State load(PlanLayer layer, PlanLayer.Loaded loaded) throws Exception {
     layer.load("p-test", () -> loaded);
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-    while ((layer.state() == null || (layer.meshes().isEmpty() && !loaded.cells().isEmpty()))
-        && System.nanoTime() < deadline) Thread.sleep(2);
-    assertNotNull(layer.state(), "the plan was read");
+    await(() -> layer.state() != null);
     return layer.state();
+  }
+
+  /// The swatches of the marks of a side.
+  private static Collection<Integer> swatches(List<TileMesh> marks) {
+    return LayerMeshes.vertices(marks).stream()
+        .map(LayerMeshes.Vertex::red)
+        .collect(Collectors.toSet());
   }
 
   @Test
   void isEmptyWithNoPlanSelected() {
-    try (var layer = new PlanLayer(() -> {})) {
-      assertTrue(layer.meshes().isEmpty());
+    try (var layer = layer()) {
+      assertSame(SceneComparison.NONE, layer.comparison());
       assertNull(layer.state());
     }
   }
 
   @Test
-  void drawsWrittenAndClearedCellsDistinctly() throws Exception {
-    try (var layer = new PlanLayer(() -> {})) {
-      load(layer, new PlanLayer.Loaded(List.of(write(1, 5, 2), clear(8, 5, 2)), false, null));
+  void afterHoldsWhatThePlanWritesAndMarksEachKindOfChange() throws Exception {
+    try (var layer = layer()) {
+      load(layer, loaded(add(1, 5, 2), replace(4, 5, 2), remove(8, 5, 2)));
 
-      var vertices = LayerMeshes.vertices(layer.meshes());
-      var written = vertices.stream().filter(v -> v.red() == MarkStyle.WRITE).toList();
-      var cleared = vertices.stream().filter(v -> v.red() == MarkStyle.CLEAR).toList();
-      // Six quads of four vertices for each of the two boxes.
-      assertEquals(24, written.size());
-      assertEquals(24, cleared.size());
-      assertTrue(vertices.stream().allMatch(v -> v.mark() == HighlightMesh.LAYER));
-      // Cleared cells are hatched and written ones are not, and the two differ in opacity.
-      assertTrue(written.stream().allMatch(v -> v.blue() == 0));
-      assertTrue(cleared.stream().allMatch(v -> v.blue() == 255));
-      assertTrue(written.getFirst().green() != cleared.getFirst().green());
+      var drawn = layer.comparison();
+      var blocks = LayerMeshes.extent(drawn.afterBlocks());
+      assertEquals(1, blocks[0], 0.01);
+      assertEquals(5, blocks[3], 0.01, "the removed cell has no block");
+      assertEquals(
+          java.util.Set.of(MarkStyle.ADDED, MarkStyle.CHANGED, MarkStyle.REMOVED),
+          swatches(drawn.afterMarks()));
+      // The ghost of a removed block is hatched, so it is told apart by pattern as well as by hue.
+      assertTrue(
+          LayerMeshes.vertices(drawn.afterMarks()).stream()
+              .anyMatch(v -> v.red() == MarkStyle.REMOVED && v.blue() == 255));
     }
   }
 
   @Test
-  void theBoxesLieOnTheCellsTheyMark() throws Exception {
-    try (var layer = new PlanLayer(() -> {})) {
-      load(layer, new PlanLayer.Loaded(List.of(write(3, 5, -2)), false, null));
+  void beforeIsTheWorldAsItStandsWithNothingYetAdded() throws Exception {
+    try (var layer = layer()) {
+      load(layer, loaded(add(1, 5, 2), replace(4, 5, 2), remove(8, 5, 2)));
 
-      var box = LayerMeshes.extent(layer.meshes());
-
-      // A box a little larger than its cell, so it does not fight the world block's faces.
-      assertEquals(3, box[0], 0.1);
-      assertEquals(5, box[1], 0.1);
-      assertEquals(-2, box[2], 0.1);
-      assertEquals(4, box[3], 0.1);
-      assertEquals(6, box[4], 0.1);
-      assertEquals(-1, box[5], 0.1);
+      var drawn = layer.comparison();
+      assertTrue(drawn.worldIsBefore());
+      assertEquals(List.of(), drawn.beforeBlocks());
+      assertEquals(
+          java.util.Set.of(MarkStyle.CHANGED, MarkStyle.REMOVED), swatches(drawn.beforeMarks()));
     }
   }
 
   @Test
-  void cellsNextToEachOtherShareOneBoxAndHideTheFacesBetween() throws Exception {
-    try (var layer = new PlanLayer(() -> {})) {
-      load(
-          layer,
-          new PlanLayer.Loaded(
-              List.of(write(0, 0, 0), write(1, 0, 0), write(2, 0, 0)), false, null));
+  void beforeDrawsTheRecordedBlocksWhenTheWorldIsAnotherSnapshot() throws Exception {
+    try (var layer = layer()) {
+      var cells = List.<Change>of(add(1, 5, 2), replace(4, 5, 2), remove(8, 5, 2));
+      var state = load(layer, new PlanLayer.Loaded(cells, false, false, null));
 
-      // One run of three cells is one box: six quads, not eighteen.
-      assertEquals(6, LayerMeshes.quads(layer.meshes()));
+      var drawn = layer.comparison();
+      assertFalse(state.worldIsBefore());
+      assertFalse(drawn.worldIsBefore());
+      var blocks = LayerMeshes.extent(drawn.beforeBlocks());
+      assertEquals(4, blocks[0], 0.01, "nothing was in the added cell");
+      assertEquals(9, blocks[3], 0.01);
+    }
+  }
+
+  @Test
+  void theWorldLeavesOutTheChangedCells() throws Exception {
+    try (var layer = layer()) {
+      load(layer, loaded(add(1, 5, 2), replace(2, 5, 2), remove(8, 5, 2)));
+
+      var hidden = layer.comparison().hidden();
+      for (int x : new int[] {1, 2, 8}) assertTrue(hidden.contains(x, 5, 2), "cell " + x);
+      for (int x : new int[] {0, 3, 7, 9}) assertFalse(hidden.contains(x, 5, 2), "cell " + x);
     }
   }
 
   @Test
   void stateCountsTheKindsAndSaysWhereTheCellsAre() throws Exception {
-    try (var layer = new PlanLayer(() -> {})) {
+    try (var layer = layer()) {
       var state =
-          load(
-              layer,
-              new PlanLayer.Loaded(
-                  List.of(write(1, 2, 3), write(5, 4, 3), clear(-2, 9, 7)), false, null));
+          load(layer, loaded(add(1, 2, 3), add(5, 4, 3), replace(2, 2, 3), remove(-2, 9, 7)));
 
-      assertEquals(2, state.written());
-      assertEquals(1, state.cleared());
+      assertEquals(2, state.added());
+      assertEquals(1, state.replaced());
+      assertEquals(1, state.removed());
       assertFalse(state.truncated());
       assertEquals(new PlanLayer.Extent(-2, 2, 3, 5, 9, 7), state.extent());
     }
@@ -106,33 +152,33 @@ class PlanLayerTest {
 
   @Test
   void clearingEmptiesTheLayer() throws Exception {
-    try (var layer = new PlanLayer(() -> {})) {
-      load(layer, new PlanLayer.Loaded(List.of(write(0, 0, 0)), false, null));
+    try (var layer = layer()) {
+      load(layer, loaded(add(0, 0, 0)));
 
       layer.clear();
 
-      assertTrue(layer.meshes().isEmpty());
+      assertSame(SceneComparison.NONE, layer.comparison());
       assertNull(layer.state());
     }
   }
 
   @Test
   void hidingKeepsThePlanAndShowingBringsItBack() throws Exception {
-    try (var layer = new PlanLayer(() -> {})) {
-      load(layer, new PlanLayer.Loaded(List.of(write(0, 0, 0)), false, null));
+    try (var layer = layer()) {
+      load(layer, loaded(add(0, 0, 0)));
 
       layer.setVisible(false);
-      assertTrue(layer.meshes().isEmpty());
+      assertSame(SceneComparison.NONE, layer.comparison());
       assertNotNull(layer.state());
       layer.setVisible(true);
-      assertFalse(layer.meshes().isEmpty());
+      assertNotSame(SceneComparison.NONE, layer.comparison());
     }
   }
 
   @Test
   void aReadThatTruncatedIsReportedAsTruncated() throws Exception {
-    try (var layer = new PlanLayer(() -> {})) {
-      var state = load(layer, new PlanLayer.Loaded(List.of(write(0, 0, 0)), true, null));
+    try (var layer = layer()) {
+      var state = load(layer, new PlanLayer.Loaded(List.of(add(0, 0, 0)), true, true, null));
 
       assertTrue(state.truncated());
     }
@@ -140,32 +186,28 @@ class PlanLayerTest {
 
   @Test
   void aFailedReadDrawsNothingAndSaysWhy() throws Exception {
-    try (var layer = new PlanLayer(() -> {})) {
-      var state =
-          load(layer, new PlanLayer.Loaded(List.of(), false, "The plan has no cell files."));
+    try (var layer = layer()) {
+      var state = load(layer, PlanLayer.Loaded.failed("The plan has no cell files."));
 
       assertEquals("The plan has no cell files.", state.failure());
-      assertTrue(layer.meshes().isEmpty());
+      assertSame(SceneComparison.NONE, layer.comparison());
     }
   }
 
   @Test
-  void pastTheBoxLimitItBuildsTheLimitAndSaysTheDrawingIsPartial() throws Exception {
+  void pastTheBoxLimitItSaysTheDrawingIsPartial() throws Exception {
     // Every other cell, so no two merge into a run: ten boxes against a limit of four.
-    var cells = new ArrayList<PlanLayer.Cell>();
-    for (int i = 0; i < 10; i++) cells.add(write(i * 2, 0, 0));
-    try (var layer = new PlanLayer(() -> {}, 4)) {
-      var state = load(layer, new PlanLayer.Loaded(cells, false, null));
-
-      assertFalse(state.drawnInFull());
-      assertEquals(4 * 6, LayerMeshes.quads(layer.meshes()));
+    var cells = new ArrayList<Change>();
+    for (int i = 0; i < 10; i++) cells.add(add(i * 2, 0, 0));
+    try (var layer = new PlanLayer(new Scene(), () -> {}, 4)) {
+      assertFalse(load(layer, new PlanLayer.Loaded(cells, false, true, null)).drawnInFull());
     }
   }
 
   @Test
   void aLaterLoadSupersedesAnEarlierOneStillRunning() throws Exception {
     var release = new CountDownLatch(1);
-    try (var layer = new PlanLayer(() -> {})) {
+    try (var layer = layer()) {
       layer.load(
           "p-slow",
           () -> {
@@ -174,17 +216,53 @@ class PlanLayerTest {
             } catch (InterruptedException e) {
               Thread.currentThread().interrupt();
             }
-            return new PlanLayer.Loaded(List.of(write(0, 0, 0)), false, null);
+            return loaded(add(0, 0, 0));
           });
-      layer.load("p-fast", () -> new PlanLayer.Loaded(List.of(clear(9, 9, 9)), false, null));
+      layer.load("p-fast", () -> loaded(remove(9, 9, 9)));
       release.countDown();
 
-      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-      while (layer.state() == null && System.nanoTime() < deadline) Thread.sleep(2);
+      await(() -> layer.state() != null);
 
       assertEquals("p-fast", layer.state().plan());
-      assertEquals(1, layer.state().cleared());
-      assertEquals(0, layer.state().written());
+      assertEquals(1, layer.state().removed());
+      assertEquals(0, layer.state().added());
+    }
+  }
+
+  @Test
+  void newTexturesDrawTheBlocksAgainWhileTheOldOnesStay() throws Exception {
+    var scene = new Scene();
+    try (var layer = new PlanLayer(scene, () -> {})) {
+      load(layer, loaded(add(0, 0, 0)));
+      var first = layer.comparison();
+
+      scene.atlas = AtlasBuilder.flat("second", 0x404040);
+      layer.worldChanged();
+      assertNotSame(SceneComparison.NONE, layer.comparison());
+
+      await(() -> layer.comparison() != first);
+      assertNotNull(layer.state(), "the plan is still the one selected");
+    }
+  }
+
+  /// A site's tiles come in after its plan does. The faces next to a removed block are known only
+  /// from the tile that holds them, and a tile elsewhere says nothing of them.
+  @Test
+  void aTileThatArrivesOverThePlanAddsTheFacesTheRemovalUncovers() throws Exception {
+    var scene = new Scene();
+    try (var layer = new PlanLayer(scene, () -> {})) {
+      load(layer, loaded(remove(4, 5, 6)));
+      var first = layer.comparison();
+      assertEquals(List.of(), first.afterBlocks());
+
+      scene.tiles = List.of(WorldTile.empty(64, 0));
+      layer.worldChanged();
+      assertSame(first, layer.comparison());
+
+      scene.tiles = List.of(WorldTile.empty(64, 0), WorldTile.empty(0, 0));
+      layer.worldChanged();
+      await(() -> layer.comparison() != first);
+      assertEquals(6, LayerMeshes.quads(layer.comparison().afterBlocks()));
     }
   }
 }

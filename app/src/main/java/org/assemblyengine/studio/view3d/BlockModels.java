@@ -58,7 +58,7 @@ final class BlockModels {
           Map.entry("minecraft:redstone_wire", 0x4C0000));
   private static final int NO_COLOR = -1;
   // The engine's color for a cube with no model, which the renderer shows as a neutral gray.
-  private static final int NO_MODEL = 0xFF00FF;
+  static final int NO_MODEL = 0xFF00FF;
   private static final Set<String> LIQUIDS =
       Set.of("minecraft:water", "minecraft:lava", "minecraft:bubble_column");
   private static final Drawing CUBE =

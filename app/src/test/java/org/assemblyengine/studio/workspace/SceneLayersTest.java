@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
@@ -27,6 +28,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.LayeredScene;
+import org.assemblyengine.studio.view3d.SceneComparison;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
@@ -88,7 +90,7 @@ class SceneLayersTest {
     var result = PlanInspection.inspect(site.root(), PLAN);
     SwingUtilities.invokeAndWait(() -> view.showInspectedPlan(PLAN, result));
     until(() -> view.sceneLayers().plan().state() != null);
-    until(() -> !view.sceneLayers().plan().meshes().isEmpty());
+    until(() -> view.sceneLayers().comparison() != SceneComparison.NONE);
   }
 
   private String text() throws Exception {
@@ -106,7 +108,7 @@ class SceneLayersTest {
   @Test
   void theLayerIsEmptyUntilAPlanIsSelected() {
     assertNull(view.sceneLayers().plan().state());
-    assertTrue(view.sceneLayers().plan().meshes().isEmpty());
+    assertSame(SceneComparison.NONE, view.sceneLayers().comparison());
   }
 
   @Test
@@ -114,10 +116,11 @@ class SceneLayersTest {
     choosePlan();
 
     var state = view.sceneLayers().plan().state();
-    assertEquals(453, state.written());
-    assertEquals(140, state.cleared());
+    assertEquals(453, state.added());
+    assertEquals(0, state.replaced());
+    assertEquals(140, state.removed());
     assertFalse(state.truncated());
-    until(() -> text().contains("453 written, 140 cleared"));
+    until(() -> text().contains("453 added, 140 removed"));
   }
 
   @Test
@@ -139,7 +142,7 @@ class SceneLayersTest {
     SwingUtilities.invokeAndWait(view::clearInspectedPlan);
 
     assertNull(view.sceneLayers().plan().state());
-    assertTrue(view.sceneLayers().plan().meshes().isEmpty());
+    assertSame(SceneComparison.NONE, view.sceneLayers().comparison());
   }
 
   @Test
@@ -177,7 +180,7 @@ class SceneLayersTest {
       pane[0] = new View3dPane(source[0], ignored -> {});
       marks[0] = new SceneMarks(pane[0], source[0]);
       marks[0].onShowPlan(() -> {});
-      marks[0].showPlan(root, id);
+      marks[0].showPlan(root, id, null);
     });
     try {
       until(() -> source[0].plan().state() != null);
@@ -188,7 +191,7 @@ class SceneLayersTest {
       });
       assertNull(source[0].plan().state().failure());
       Files.delete(directory.resolve("registry.json"));
-      SwingUtilities.invokeAndWait(() -> marks[0].showPlan(root, id));
+      SwingUtilities.invokeAndWait(() -> marks[0].showPlan(root, id, null));
       until(() -> onUiThread(() -> button(pane[0], "view.plan") != null));
       assertNotNull(source[0].plan().state().failure());
       var labels = new ArrayList<String>();
@@ -217,7 +220,7 @@ class SceneLayersTest {
       pane[0] = new View3dPane(scene, ignored -> {});
       marks[0] = new SceneMarks(pane[0], scene);
       marks[0].onShowPlan(shown::incrementAndGet);
-      marks[0].showPlan(root, PLAN);
+      marks[0].showPlan(root, PLAN, null);
     });
     try {
       until(() -> onUiThread(() -> button(pane[0], "view.plan") != null));
@@ -258,7 +261,7 @@ class SceneLayersTest {
 
     SwingUtilities.invokeAndWait(() -> view.run("scene.toggle-plan"));
     assertFalse(view.sceneLayers().plan().isVisible());
-    assertTrue(view.sceneLayers().plan().meshes().isEmpty());
+    assertSame(SceneComparison.NONE, view.sceneLayers().comparison());
     assertTrue(text().contains("Hiding the plan."));
     SwingUtilities.invokeAndWait(() -> view.run("scene.toggle-plan"));
     assertTrue(view.sceneLayers().plan().isVisible());

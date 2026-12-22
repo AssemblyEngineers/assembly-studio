@@ -42,6 +42,8 @@ final class RenderThread implements AutoCloseable {
   /// @param placement the opening authority this draw belongs to
   /// @param sceneRevision the scene change this draw includes, or [#INCOMPLETE_SCENE] during upload
   /// @param walking whether the pose walks, which picks the near plane the draw and the frustum use
+  /// @param split the share of the width, from the left, that shows a comparison's Before. The rest
+  ///   shows After.
   record Params(
       Camera camera,
       CutRegion cut,
@@ -55,7 +57,8 @@ final class RenderThread implements AutoCloseable {
       List<Integer> marks,
       long placement,
       long sceneRevision,
-      boolean walking) {
+      boolean walking,
+      double split) {
     Params(
         Camera camera,
         CutRegion cut,
@@ -82,7 +85,8 @@ final class RenderThread implements AutoCloseable {
           marks,
           placement,
           sceneRevision,
-          false);
+          false,
+          0);
     }
 
     Params(
@@ -120,7 +124,8 @@ final class RenderThread implements AutoCloseable {
           marks,
           placement,
           revision,
-          walking);
+          walking,
+          split);
     }
 
     boolean matchesViewport(int pixelsWide, int pixelsHigh, float pixelScale, CutRegion cutRegion) {
@@ -435,17 +440,7 @@ final class RenderThread implements AutoCloseable {
     if (watcher != null) watcher.starting();
     long started = System.nanoTime();
     scene.stats.reset();
-    boolean more =
-        turn.work() == Work.SYNC_AND_DRAW
-            && scene.sync(
-                source.atlas(),
-                source.meshes(),
-                source.designMeshes(),
-                source.planMeshes(),
-                source.highlightMeshes(),
-                source.findingMeshes(),
-                source.annotationMeshes(),
-                source.annotationsThroughTerrain());
+    boolean more = turn.work() == Work.SYNC_AND_DRAW && sync(scene);
     long synced = System.nanoTime();
     var drawn = more ? turn.draw().withSceneRevision(INCOMPLETE_SCENE) : turn.draw();
     draw(scene, frameBuffer, drawn, started);
@@ -455,6 +450,21 @@ final class RenderThread implements AutoCloseable {
     // frame that draws it, so the tile stayed bare until the camera next moved.
     if (more || scene.waterWaiting()) sceneChanged();
     if (watcher != null && timing == watcher) reportTiming(watcher, scene, started, synced);
+  }
+
+  /// Sends what the source draws now, and says whether more of it has to follow.
+  private boolean sync(GlScene scene) {
+    var comparison = source.comparison();
+    return scene.sync(
+        source.atlas(),
+        source.meshes(),
+        comparison == SceneComparison.NONE ? source.designMeshes() : List.of(),
+        source.planMeshes(),
+        source.highlightMeshes(),
+        source.findingMeshes(),
+        source.annotationMeshes(),
+        source.annotationsThroughTerrain(),
+        comparison);
   }
 
   private void reportTiming(Timing watcher, GlScene scene, long started, long synced) {
@@ -504,6 +514,7 @@ final class RenderThread implements AutoCloseable {
             ? new GlScene.SeeThrough(
                 (float) camera.x(), (float) camera.y(), (float) camera.z(), p.seeThrough())
             : GlScene.SeeThrough.OFF;
+    scene.divide(p.split(), p.width(), p.height());
     long drawBegun = System.nanoTime();
     scene.draw(
         camera.viewProjection((double) p.width() / p.height(), p.walking()),

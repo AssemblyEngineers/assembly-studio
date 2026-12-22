@@ -3757,7 +3757,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         MarkStyle.fromTheme(),
         openingPreview.placement(),
         rendering.revision(),
-        pose.walking());
+        pose.walking(),
+        0);
   }
 
   private void push() {
