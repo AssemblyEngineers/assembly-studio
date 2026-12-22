@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntSupplier;
@@ -30,6 +31,7 @@ final class StandIns {
   final AtomicReference<BiConsumer<String, DialogScaffold>> fileDialog = new AtomicReference<>();
   final AtomicReference<Consumer<EditorPanel.SaveOutcome>> saveFailure = new AtomicReference<>();
   final AtomicReference<Consumer<EditorPanel.SaveOutcome>> reloadFailure = new AtomicReference<>();
+  final AtomicReference<BiPredicate<String, String>> loadModule = new AtomicReference<>();
 
   /// Each starts as Studio runs it, at once on the event thread.
   final AtomicReference<Consumer<Runnable>> catalog = new AtomicReference<>(Runnable::run);
@@ -52,7 +54,8 @@ final class StandIns {
         dialog -> answer(renameDialog, "renaming an element").accept(dialog),
         (title, dialog) -> answer(fileDialog, title).accept(title, dialog),
         outcome -> answer(saveFailure, "a failed save").accept(outcome),
-        outcome -> answer(reloadFailure, "a failed reload").accept(outcome));
+        outcome -> answer(reloadFailure, "a failed reload").accept(outcome),
+        (name, fingerprint) -> answer(loadModule, "loading " + name).test(name, fingerprint));
   }
 
   WorkspaceDeliveries deliveries() {

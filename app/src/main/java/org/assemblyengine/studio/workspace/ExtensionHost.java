@@ -28,6 +28,10 @@ interface ExtensionHost {
   /// What an extension's prompt opens over.
   Component window();
 
+  /// Asks whether to load the Studio module `name` with this `fingerprint`, and waits for the
+  /// answer.
+  boolean loadsModule(String name, String fingerprint);
+
   /// Where an extension's Inspector sections appear.
   ElementInspector inspector();
 
