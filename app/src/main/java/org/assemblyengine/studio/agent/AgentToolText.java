@@ -296,9 +296,10 @@ public final class AgentToolText {
               ? Optional.empty()
               : Optional.of(
                   new EngineEffect(
-                      "Format design files?",
-                      "The agent wants to rewrite the formatting of design files in this site."
-                          + " Review shows the changes when the turn ends."));
+                      "Format design and kit files?",
+                      "The agent wants to rewrite the formatting of design and kit files in this"
+                          + " site. When the turn ends, Review shows the changes, but it can leave"
+                          + " out a kit file."));
       default -> Optional.empty();
     };
   }

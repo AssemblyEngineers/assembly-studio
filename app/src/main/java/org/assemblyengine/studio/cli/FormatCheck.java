@@ -79,7 +79,8 @@ public final class FormatCheck {
               notCanonical(refused)
                   ? needFormatting(refused)
                   : "The engine could not check formatting.";
-          case FmtEvents.IoFailure ignored -> "The formatting check could not read a design file.";
+          case FmtEvents.IoFailure ignored ->
+              "The formatting check could not read a design or kit file.";
           case FmtEvents.EngineFailure ignored -> "The formatting check failed.";
           default -> "Studio couldn’t read the formatting check result.";
         });

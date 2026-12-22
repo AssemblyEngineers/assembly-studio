@@ -513,7 +513,7 @@ class FormatCheckPanelTest {
         assertTrue(details.contains(executable.toString()));
         assertInside(panel.get(), button(panel.get(), "formatCheckChooseEngine"));
         assertEquals(
-            "Studio will check the formatting of every saved design file in "
+            "Studio will check the formatting of every saved design and kit file in "
                 + temporary.getFileName()
                 + ". No file is changed.",
             area(panel.get(), "formatCheckEffect").getText());
