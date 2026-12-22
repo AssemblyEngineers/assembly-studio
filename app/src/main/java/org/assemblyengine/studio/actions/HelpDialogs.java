@@ -173,7 +173,15 @@ public final class HelpDialogs {
                   default -> control.result();
                 };
               }
-            });
+            }) {
+          // Every row whole at the live row height. Sized as rows of the row-height token alone,
+          // the list lost the 2 px of its outline and clipped its last row.
+          @Override
+          public Dimension getPreferredScrollableViewportSize() {
+            return new Dimension(
+                super.getPreferredScrollableViewportSize().width, getRowCount() * getRowHeight());
+          }
+        };
     table.setName("helpViewControlsTable");
     leadingHeaders(table);
     table.setFillsViewportHeight(true);
@@ -198,7 +206,8 @@ public final class HelpDialogs {
     var scaffold = new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY);
     scaffold.heading("Move around the preview with the mouse or trackpad.");
     scaffold.intro("The camera also has keys, listed with every other shortcut.");
-    scaffold.fill(scroll, rows.size());
+    // A body, as in Keyboard shortcuts: the dialog takes the list's own height, outline included.
+    scaffold.body(scroll);
     var keys = Buttons.secondary("Keyboard shortcuts…");
     keys.setName("helpOpenShortcutsButton");
     keys.addActionListener(event -> {

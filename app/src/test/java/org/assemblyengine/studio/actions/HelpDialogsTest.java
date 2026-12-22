@@ -125,6 +125,27 @@ final class HelpDialogsTest {
     });
   }
 
+  /// The controls list clipped its last row by 2 px: it was sized as rows alone and its outline
+  /// took the difference. Every row now shows whole, with nothing to scroll.
+  @Test
+  void viewControlsListShowsEveryRowWhole() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var panel = HelpDialogs.createViewControlsPanel(() -> {});
+      panel.setSize(panel.getPreferredSize());
+      layout(panel);
+      var table = find(panel, JTable.class);
+      var scroll = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, table);
+      int row = table.getRowHeight();
+      int shown = scroll.getViewport().getHeight();
+      assertEquals(table.getRowCount() * row, shown, "the list shows every row, each whole");
+      var last = table.getCellRect(table.getRowCount() - 1, 0, true);
+      assertTrue(
+          last.y + last.height <= scroll.getViewport().getViewRect().getMaxY(),
+          "the last row ends inside the list");
+      assertFalse(scroll.getVerticalScrollBar().isVisible(), "nothing is a scroll away");
+    });
+  }
+
   /// Journey runs 1 and 2: nothing said that a right-drag or Option-drag orbits the 3D view, or
   /// that the menu shortcut key and a scroll zoom it.
   @Test
