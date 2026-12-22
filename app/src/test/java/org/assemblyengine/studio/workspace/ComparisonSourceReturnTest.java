@@ -36,7 +36,8 @@ class ComparisonSourceReturnTest {
   private static final Dimension COMPACT = new Dimension(960, 640);
   private static final Dimension WIDE = new Dimension(1440, 900);
   private static final Path DESIGN = Path.of("bank.ae");
-  private static final String POSITION = "Line 44, column 7";
+  // The caret starts inside the match on line 44, so typing the query selects the next one.
+  private static final String POSITION = "Line 45, column 12";
   private static final String MESSAGE = "The source has an unsaved note.";
 
   @Test
@@ -103,10 +104,13 @@ class ComparisonSourceReturnTest {
     int offset = area.getLineStartOffset(43) + 6;
     area.setCaretPosition(offset - 2);
     area.moveCaretPosition(offset);
+    assertTrue(labelShowing(view.statusBar(), "Line 44, column 7"));
     view.run("edit.replace");
+    assertTrue(labelShowing(view.statusBar(), "Line 44, column 7"));
     searchQuery(view).setText("Original");
     assertTrue(labelShowing(view.statusBar(), POSITION));
     var selection = area.getSelectedText();
+    assertEquals("Original", selection);
     button(view, "resumeComparison").doClick();
     assertTrue(view.editorPanel().comparing());
     assertEquals(18, view.editorPanel().comparisonAfterLine(DESIGN.toString()).orElseThrow());

@@ -290,6 +290,24 @@ class EditorSearchTest {
   }
 
   @Test
+  void typingTheSelectedTextIntoReplaceKeepsThatSelectionToReplace() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var area = new RSyntaxTextArea("one two one two one");
+      area.select(8, 11);
+      var search = new EditorSearch(() -> area, () -> {});
+      search.showReplace();
+      typeInto(find(search, JTextField.class), "o");
+      typeInto(find(search, JTextField.class), "ne");
+      assertEquals(8, area.getSelectionStart());
+      assertEquals("one", area.getSelectedText());
+      search.setReplacement("three");
+      assertTrue(search.replaceCurrent());
+      assertEquals("one two three two one", area.getText());
+    });
+  }
+
+  @Test
   void panelTracksEditableSelectedDocumentAndBusyState(@TempDir Path root) throws Exception {
     Files.writeString(root.resolve("site.ae"), "one one");
     Files.writeString(root.resolve("other.ae"), "one other");
