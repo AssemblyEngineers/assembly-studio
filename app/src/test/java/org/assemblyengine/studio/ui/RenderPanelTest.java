@@ -84,6 +84,55 @@ class RenderPanelTest {
     }
   }
 
+  /// Empty pickers and a blocked size button would read as broken controls, so a plan with no
+  /// renders hides them and the next plan with renders brings them back.
+  @Test
+  void pickersAndActualSizeShowOnlyWhileAPlanHasRenders() throws Exception {
+    var panel =
+        create(
+            new TestBackend() {
+              public RenderInspection.Result inspect(String id) {
+                return id.equals(PLAN) ? index(List.of()) : super.inspect(id);
+              }
+            });
+    try {
+      edt(() -> panel.showPlan(PLAN)).get(5, TimeUnit.SECONDS);
+      edt(() -> {
+        assertTrue(details(panel).contains("No renders"));
+        assertFalse(visibleIn(panel, combo(panel, "renderViews")));
+        assertFalse(visibleIn(panel, combo(panel, "renderImages")));
+        assertFalse(visibleIn(panel, button(panel, "renderImageSize")));
+        return null;
+      });
+      edt(() -> panel.showPlan(OTHER_PLAN)).get(5, TimeUnit.SECONDS);
+      edt(() -> {
+        assertTrue(visibleIn(panel, combo(panel, "renderViews")));
+        assertTrue(visibleIn(panel, combo(panel, "renderImages")));
+        assertTrue(visibleIn(panel, button(panel, "renderImageSize")));
+        return null;
+      });
+      edt(() -> panel.showPlan(PLAN)).get(5, TimeUnit.SECONDS);
+      edt(() -> {
+        assertFalse(visibleIn(panel, combo(panel, "renderViews")));
+        assertFalse(visibleIn(panel, button(panel, "renderImageSize")));
+        return null;
+      });
+    } finally {
+      edt(() -> {
+        panel.close();
+        return null;
+      });
+    }
+  }
+
+  /// Whether `child` and each container between it and `root` are visible. The panel has no window
+  /// here, so isShowing would be false for everything.
+  private static boolean visibleIn(Container root, Component child) {
+    for (Component c = child; c != null && c != root; c = c.getParent())
+      if (!c.isVisible()) return false;
+    return true;
+  }
+
   @Test
   void renderWarningPersistsWhileInspectingAndClearsWithTheNextPlan() throws Exception {
     var panel = create(new TestBackend());

@@ -67,6 +67,7 @@ public final class RenderPanel extends StudioPanel {
   private final ImageView image;
   private final JButton actualSize = Buttons.secondary("Actual size", Buttons.Height.COMPACT);
   private final JPanel controls;
+  private JPanel choices;
   private final PreviewTop top;
   private final JButton createPlan;
   public static final String DESIGN_CHANGED = "The design changed since this plan was made.";
@@ -280,6 +281,7 @@ public final class RenderPanel extends StudioPanel {
     });
     pickers.add(picker("View", views));
     pickers.add(picker("Image", images));
+    choices = pickers;
     return pickers;
   }
 
@@ -710,6 +712,7 @@ public final class RenderPanel extends StudioPanel {
           }
           clearEntries();
           entries = result.entries();
+          showChoices();
           updating = true;
           entries.stream().map(RenderInspection.Entry::view).distinct().forEach(views::addItem);
           String desired = requestedView != null ? requestedView : view;
@@ -926,6 +929,15 @@ public final class RenderPanel extends StudioPanel {
     images.removeAllItems();
     updating = false;
     setImage(null);
+    showChoices();
+  }
+
+  /// A plan with no renders has nothing to pick or resize, so empty pickers and a blocked size
+  /// button would only read as broken controls.
+  private void showChoices() {
+    boolean any = !entries.isEmpty();
+    choices.setVisible(any);
+    actualSize.setVisible(any);
   }
 
   private void setImage(BufferedImage value) {
