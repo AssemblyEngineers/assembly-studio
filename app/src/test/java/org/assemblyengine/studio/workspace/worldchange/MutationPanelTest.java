@@ -932,7 +932,9 @@ class MutationPanelTest {
     assertTrue(dimension.isVisible() && dimension.getWidth() > 0);
     // ASS-113: the review says what happens before it shows a command, and the command waits.
     var effect = (JTextComponent) named(panel, "mutationEffect");
-    assertTrue(effect.getText().startsWith("Studio will send plan "), effect.getText());
+    assertTrue(
+        effect.getText().startsWith("Studio will send plan p-49bcd844612d72ac to "),
+        "the lead uses the plan id the Plan row shows: " + effect.getText());
     var commandArea = named(panel, "mutationPreview");
     assertFalse(commandArea.getParent().getParent().isVisible(), "the command starts folded");
     assertEquals(

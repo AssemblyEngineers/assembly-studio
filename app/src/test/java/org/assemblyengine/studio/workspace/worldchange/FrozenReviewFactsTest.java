@@ -66,8 +66,10 @@ class FrozenReviewFactsTest {
       var rows = rowsFor(review);
       assertEquals("Roll back the Apply on sandbox.", FrozenReviewFacts.heading(review));
       assertEquals(
-          "Studio will ask sandbox to put back the blocks recorded in receipt r-3.",
+          "Studio will ask sandbox to put back the blocks recorded in receipt r-000000000003.",
           FrozenReviewFacts.effect(review));
+      // The lead names the receipt as the row under it does, by the id the command takes.
+      assertEquals("r-000000000003", rows.get(rows.indexOf("Target receipt") + 1));
       assertEquals(List.of("Original Apply scope", "0 cells"), rows.subList(0, 2));
       var request = rows.get(rows.indexOf("Reversal request") + 1);
       assertTrue(request.startsWith("0 cells requested for reversal."));

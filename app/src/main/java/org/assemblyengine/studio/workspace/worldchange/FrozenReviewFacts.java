@@ -225,6 +225,9 @@ final class FrozenReviewFacts extends StudioPanel {
   }
 
   /// One sentence on what the command does and to what, for a reader who will not read it.
+  ///
+  /// It names the plan or receipt by the exact id the command takes, the same text as the Plan or
+  /// Target receipt row under it, so the lead and the row never look like two different records.
   static String effect(MutationReview review) {
     String server = review.server().name();
     return switch (review.mode()) {
@@ -232,7 +235,7 @@ final class FrozenReviewFacts extends StudioPanel {
         var plan = review.planMetadata().orElseThrow();
         var text =
             "Studio will send plan "
-                + CommandDefaults.shortId(review.artifact())
+                + review.artifact()
                 + " to "
                 + server
                 + " and change cells in "
@@ -246,7 +249,7 @@ final class FrozenReviewFacts extends StudioPanel {
           "Studio will ask "
               + server
               + " to put back the blocks recorded in receipt "
-              + CommandDefaults.shortId(review.artifact())
+              + review.artifact()
               + ".";
       case ROLLBACK_STAGED ->
           "Studio will ask "
