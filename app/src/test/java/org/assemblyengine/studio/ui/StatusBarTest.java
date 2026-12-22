@@ -50,6 +50,21 @@ class StatusBarTest {
     });
   }
 
+  /// A component takes back only its own stale notice, never one posted after it.
+  @Test
+  void clearingAMessageByTextLeavesANewerMessage() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var bar = new StatusBar();
+      bar.message("Drawing tools will load after the design check finishes.");
+      bar.message("Copied 1, 2, 3.");
+      bar.clearMessage("Drawing tools will load after the design check finishes.");
+      assertEquals("Copied 1, 2, 3.", bar.message());
+      bar.clearMessage("Copied 1, 2, 3.");
+      assertTrue(bar.message().isEmpty());
+    });
+  }
+
   /// A result must outlive the command form so the builder can still find the output.
   @Test
   void aCommandsResultStaysUntilReplacedOrDismissed() throws Exception {

@@ -25,6 +25,13 @@ final class DrawingToolCatalog implements AutoCloseable {
   private static final String CHECK_FINDINGS =
       "Open Findings to see what is preventing the design from loading.";
   private static final String CHOOSE_AGAIN = "The drawing tools changed. Choose a tool again.";
+  private static final String RELOADING = "Reloading drawing tools after the design changed…";
+  private static final String AFTER_JOB = "Drawing tools will load after the current job finishes.";
+
+  /// The reasons this catalog gives while it cannot yet offer tools for the live input. A status
+  /// line that repeats one of them stops being true once the tools load or a drawing starts.
+  static final List<String> PENDING_REASONS =
+      List.of(LOADING, WAIT_FOR_CHECK, CHECK_FINDINGS, RELOADING, AFTER_JOB);
 
   // Recorded workspaces can use independent language and worker services.
   private record Connection(long language, long worker) {}
@@ -128,10 +135,9 @@ final class DrawingToolCatalog implements AutoCloseable {
     while (cause instanceof CompletionException && cause.getCause() != null)
       cause = cause.getCause();
     if (cause instanceof ServeError.ContentModified) {
-      scheduleRetry(request.input(), "Reloading drawing tools after the design changed…", 150);
+      scheduleRetry(request.input(), RELOADING, 150);
     } else if (cause instanceof ServeError.JobRunning) {
-      scheduleRetry(
-          request.input(), "Drawing tools will load after the current job finishes.", 500);
+      scheduleRetry(request.input(), AFTER_JOB, 500);
     } else {
       publish(new Failed(request.input(), failureNotice(cause)), false);
     }

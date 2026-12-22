@@ -187,6 +187,43 @@ class ToolDiscoveryTest {
   }
 
   @Test
+  void theWaitForCheckStatusClearsWhenTheToolsLoadAndTheDrawingStarts() throws Exception {
+    waitForCheckStatusAfterStart(null, null);
+  }
+
+  @Test
+  void aStatusPostedElsewhereWhileWaitingOutlivesTheDrawingStart() throws Exception {
+    waitForCheckStatusAfterStart("Copied piece.ae.", "Copied piece.ae.");
+  }
+
+  private static void waitForCheckStatusAfterStart(String later, String expected) throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original");
+      fixture.assertReady("original");
+      var opened = new AtomicReference<Runnable>();
+      edt(() -> fixture.requestDrawingInClosedFile(opened));
+      fixture.change(() -> {
+        fixture.language.files = Map.of("piece.ae", 1, "other.ae", 1);
+        fixture.language.stale = true;
+        fixture.closedFile = null;
+        opened.get().run();
+        assertEquals("Drawing tools will load after the design check finishes.", fixture.status);
+        if (later != null) fixture.status = later;
+      });
+      fixture.change(() -> {
+        fixture.language.bound = fixture.language.files;
+        fixture.language.snapshot = Optional.of("opened-file-snapshot");
+        fixture.language.stale = false;
+      });
+      fixture.channel.nextCatalog().succeed("original");
+      edt(() -> {
+        assertEquals(1, fixture.channel.starts.size());
+        assertEquals(expected, fixture.status);
+      });
+    }
+  }
+
+  @Test
   void anEarlierFileOpenCannotStartAfterTheCatalogChanges() throws Exception {
     try (var fixture = new Fixture()) {
       fixture.channel.nextCatalog().succeed("original");
@@ -674,6 +711,7 @@ class ToolDiscoveryTest {
     ToolPanel panel;
     View3dPane view;
     ActionContext context;
+    String status;
     String closedFile;
     final Map<String, String> buffers = new HashMap<>();
     Runnable readBuffer = () -> {};
@@ -705,7 +743,14 @@ class ToolDiscoveryTest {
               }
 
               @Override
-              public void status(String message) {}
+              public void status(String message) {
+                status = message;
+              }
+
+              @Override
+              public void clearStatus(String message) {
+                if (message.equals(status)) status = null;
+              }
 
               @Override
               public SiteActions siteActions() {

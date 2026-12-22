@@ -219,6 +219,12 @@ public final class StatusBar extends StudioPanel {
     if (!notice.isEmpty()) clearMessage.start();
   }
 
+  /// Clears the short-lived message only while it is still this text. A component can take back its
+  /// own notice once it no longer holds without erasing a message another component posted since.
+  public void clearMessage(String text) {
+    if (text != null && !notice.isEmpty() && notice.equals(text)) message(null);
+  }
+
   /// The result of a command whose form has closed, which stays until another message replaces it
   /// or the builder dismisses it. A form keeps its own result until it is closed, and a result the
   /// form handed here is kept as long, so the builder can read it after looking elsewhere.

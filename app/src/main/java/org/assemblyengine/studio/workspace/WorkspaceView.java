@@ -4074,6 +4074,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     notice(text);
   }
 
+  @Override
+  public void clearStatus(String text) {
+    status.clearMessage(text);
+  }
+
   /// A short outcome. One that teaches the undo key also offers the same undo as a link, since a
   /// key depends on where focus is and a link does not.
   private void notice(String text) {

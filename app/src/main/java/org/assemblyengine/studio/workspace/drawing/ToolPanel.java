@@ -690,10 +690,17 @@ public final class ToolPanel {
   private void catalogChanged() {
     refreshDiscovered();
     if (closed) return;
+    if (catalog.current() != null) clearPendingStatus();
     if (scratchForm != null) scratchForm.refresh();
     startOpenedDrawing();
     layer.drawingInputChanged();
     changed.run();
+  }
+
+  // A refusal posted while discovery waited stays in the status bar after the tools load. Each
+  // text is cleared only while the bar still shows it, so a later message from elsewhere stays.
+  private void clearPendingStatus() {
+    DrawingToolCatalog.PENDING_REASONS.forEach(context::clearStatus);
   }
 
   private void refreshDiscovered() {
@@ -988,6 +995,7 @@ public final class ToolPanel {
     moduleToolOwner = requested.owner();
     unboundChoice = requested.choice();
     worker.startWith(unboundChoice, begin);
+    clearPendingStatus();
     showWorkerDrawing(requested.choice().tool());
   }
 

@@ -18,6 +18,11 @@ public interface ActionContext {
   /// Shows a line in the status bar, or clears it when null.
   void status(String text);
 
+  /// Clears the status bar's line only while it still shows this text, so a caller can take back a
+  /// notice that stopped being true without erasing a newer one. A context with no status bar of
+  /// its own has nothing to clear.
+  default void clearStatus(String text) {}
+
   /// Why this action is unavailable in the current window, or null when it is available.
   default String unavailableReason(String id) {
     return null;
