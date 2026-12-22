@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.nio.file.Path;
 import java.util.function.BiConsumer;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntSupplier;
@@ -25,6 +26,7 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel;
 /// @param fileDialog shows a question about the site's files, under its title
 /// @param saveFailure reports a file that could not be saved
 /// @param reloadFailure reports a file that could not be reloaded
+/// @param loadModule whether to load an extension's Studio module, by its name and fingerprint
 record WorkspacePrompts(
     IntSupplier closeSite,
     ToIntFunction<Path> reloadUnsaved,
@@ -37,8 +39,39 @@ record WorkspacePrompts(
     Consumer<DialogScaffold> renameDialog,
     BiConsumer<String, DialogScaffold> fileDialog,
     Consumer<EditorPanel.SaveOutcome> saveFailure,
-    Consumer<EditorPanel.SaveOutcome> reloadFailure) {
+    Consumer<EditorPanel.SaveOutcome> reloadFailure,
+    BiPredicate<String, String> loadModule) {
   /// Every question is asked in a dialog.
   static final WorkspacePrompts DIALOGS =
       new WorkspacePrompts(null, null, null, null, null, null, null, null, null, null, null, null);
+
+  /// Prompts for a window whose test loads no extension it would have to ask about.
+  WorkspacePrompts(
+      IntSupplier closeSite,
+      ToIntFunction<Path> reloadUnsaved,
+      ToIntFunction<Path> saveConflict,
+      Function<String, DocumentDialogs.VerificationClose> verificationClose,
+      Predicate<String> followUpRead,
+      DesignFileWorkflow.MoveAsk moveBlock,
+      DesignFileWorkflow.CreateAsk newDesignFile,
+      Consumer<DialogScaffold> newDesignFileDialog,
+      Consumer<DialogScaffold> renameDialog,
+      BiConsumer<String, DialogScaffold> fileDialog,
+      Consumer<EditorPanel.SaveOutcome> saveFailure,
+      Consumer<EditorPanel.SaveOutcome> reloadFailure) {
+    this(
+        closeSite,
+        reloadUnsaved,
+        saveConflict,
+        verificationClose,
+        followUpRead,
+        moveBlock,
+        newDesignFile,
+        newDesignFileDialog,
+        renameDialog,
+        fileDialog,
+        saveFailure,
+        reloadFailure,
+        null);
+  }
 }

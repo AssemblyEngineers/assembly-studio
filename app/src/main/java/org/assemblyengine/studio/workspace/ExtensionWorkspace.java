@@ -154,7 +154,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
         new ExtensionSession(
             site,
             preferencesDirectory,
-            (name, fingerprint) -> ask(host.window(), name, fingerprint),
+            (name, fingerprint) -> host.loadsModule(name, fingerprint),
             this::report,
             problem -> showLoadNotices(List.of(problem)));
     session.recoveryCopies(EditorPanel::allRecoverySnapshots);
@@ -967,7 +967,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     camera.close();
   }
 
-  private static boolean ask(Component owner, String name, String fingerprint) {
+  static boolean ask(Component owner, String name, String fingerprint) {
     if (GraphicsEnvironment.isHeadless() || !owner.isShowing()) {
       throw new IllegalStateException("Extension consent requires a visible Studio window");
     }

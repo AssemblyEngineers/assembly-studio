@@ -77,6 +77,24 @@ public final class ExtensionUiFixture {
     var preferences = new StudioPreferences(state.resolve("preferences.properties"));
     if (engine != null) preferences.setEnginePath(engine);
     rememberConsent(site, state);
+    return openSite(site, preferences, theme, engine, prompts, deliveries);
+  }
+
+  /// Opens a window on a site the test has prepared, which it trusts, and waits for its modules.
+  static Open openSite(
+      Path site, StudioPreferences preferences, Theme theme, Path engine, StandIns standIns)
+      throws Exception {
+    return openSite(site, preferences, theme, engine, standIns.prompts(), standIns.deliveries());
+  }
+
+  private static Open openSite(
+      Path site,
+      StudioPreferences preferences,
+      Theme theme,
+      Path engine,
+      WorkspacePrompts prompts,
+      WorkspaceDeliveries deliveries)
+      throws Exception {
     DemoSite model = DemoSite.openLocal(site);
     preferences.setSiteTrust(model.root(), true);
     WorkspaceView view =

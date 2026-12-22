@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.BiConsumer;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
@@ -66,6 +67,7 @@ final class DocumentDialogs {
   private final BiConsumer<String, DialogScaffold> fileDialogDisplay;
   private final Function<String, VerificationClose> verificationClose;
   private final IntSupplier closeSite;
+  private final BiPredicate<String, String> loadModule;
 
   /// @param prompts a test's answers, where it gives them in place of a dialog
   DocumentDialogs(Component parent, WorkspacePrompts prompts) {
@@ -75,6 +77,15 @@ final class DocumentDialogs {
             prompts.fileDialog(), (title, dialog) -> dialog.showModal(parent, title));
     verificationClose = prompts.verificationClose();
     closeSite = prompts.closeSite();
+    loadModule =
+        Objects.requireNonNullElse(
+            prompts.loadModule(),
+            (name, fingerprint) -> ExtensionWorkspace.ask(parent, name, fingerprint));
+  }
+
+  /// Whether to load an extension's Studio module, from a test's answer where it gives one.
+  boolean decideLoadModule(String name, String fingerprint) {
+    return loadModule.test(name, fingerprint);
   }
 
   /// Whether to save before the site closes, from a test's answer where it gives one.
