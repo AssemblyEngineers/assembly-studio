@@ -35,15 +35,24 @@ public final class PaneResize implements KeyEventDispatcher {
   /// the move, so a host that records dividers as they move waits for [#SAVE].
   static final String PENDING = "studio.dividerPending";
 
-  /// Where a divider stood before the arrows moved it, and how wide the window was then. A window
-  /// resized since has placed its dividers again, and the move went with the old places.
-  private record Step(int width, int from) {}
+  /// Where a divider stood, and how long its split was along the way it moves. A split that has
+  /// changed length since, with the window or with a column beside it, has placed its divider
+  /// again, and the old location went with the old length.
+  private record Place(int extent, int location) {
+    static Place of(JSplitPane split) {
+      int extent =
+          split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT
+              ? split.getWidth()
+              : split.getHeight();
+      return new Place(extent, split.getDividerLocation());
+    }
+  }
 
+  private final DockHost dock;
+  private final PaneLayout.Sizes sizes;
   private final List<JSplitPane> splits;
-  private final List<Integer> entry = new ArrayList<>();
-  private final Map<JSplitPane, Step> steps = new HashMap<>();
-  private final JComponent root;
-  private final int width;
+  private final List<Place> entry;
+  private final Map<JSplitPane, Place> steps = new HashMap<>();
   private final Consumer<String> status;
   private final Runnable ended;
   private final Marker marker = new Marker();
@@ -51,25 +60,25 @@ public final class PaneResize implements KeyEventDispatcher {
   private boolean active;
 
   private PaneResize(
-      JComponent root, List<JSplitPane> splits, Consumer<String> status, Runnable ended) {
-    this.root = root;
-    this.width = root.getWidth();
+      DockHost dock, List<JSplitPane> splits, Consumer<String> status, Runnable ended) {
+    this.dock = dock;
+    this.sizes = dock.sizes();
     this.splits = splits;
     this.status = status;
     this.ended = ended;
-    for (var split : splits) entry.add(split.getDividerLocation());
+    this.entry = splits.stream().map(Place::of).toList();
   }
 
-  /// Starts the mode on the dividers showing in `root`, on the one nearest the focus owner.
+  /// Starts the mode on the dividers showing in `dock`, on the one nearest the focus owner.
   ///
   /// @return the running mode, or null when no divider shows, after saying so
-  public static PaneResize start(JComponent root, Consumer<String> status, Runnable ended) {
-    var splits = dividers(root);
+  public static PaneResize start(DockHost dock, Consumer<String> status, Runnable ended) {
+    var splits = dividers(dock.component());
     if (splits.isEmpty()) {
       status.accept("No pane dividers are showing.");
       return null;
     }
-    var mode = new PaneResize(root, splits, status, ended);
+    var mode = new PaneResize(dock, splits, status, ended);
     var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
     mode.current = nearest(splits, owner);
     mode.active = true;
@@ -211,9 +220,9 @@ public final class PaneResize implements KeyEventDispatcher {
     int max = ui.getMaximumDividerLocation(split);
     int next = Math.clamp(split.getDividerLocation() + by, min, Math.max(min, max));
     if (next != split.getDividerLocation()) {
+      var now = Place.of(split);
       var step = steps.get(split);
-      if (step == null || step.width() != root.getWidth())
-        steps.put(split, new Step(root.getWidth(), split.getDividerLocation()));
+      if (step == null || step.extent() != now.extent()) steps.put(split, now);
       split.putClientProperty(PENDING, true);
       split.setDividerLocation(next);
     }
@@ -229,18 +238,23 @@ public final class PaneResize implements KeyEventDispatcher {
     marker.remove();
     for (int i = 0; i < splits.size(); i++) {
       var split = splits.get(i);
+      var now = Place.of(split);
       var step = steps.get(split);
-      boolean stepped = step != null && step.width() == root.getWidth();
+      boolean stepped = step != null && step.extent() == now.extent();
       if (!keep) {
-        if (width == root.getWidth()) split.setDividerLocation(entry.get(i));
-        else if (stepped) split.setDividerLocation(step.from());
+        if (entry.get(i).extent() == now.extent())
+          split.setDividerLocation(entry.get(i).location());
+        else if (stepped) split.setDividerLocation(step.location());
       } else if (stepped
-          && split.getDividerLocation() != step.from()
+          && now.location() != step.location()
           && split.getClientProperty(SAVE) instanceof Runnable save) {
         save.run();
       }
       split.putClientProperty(PENDING, null);
     }
+    // A drag with the mouse during the mode was saved as it ended, so the sizes go back too. After
+    // the dividers, since a host may record a location as it is set.
+    if (!keep && !sizes.equals(dock.sizes())) dock.sizes(sizes);
     status.accept(keep ? "Pane sizes kept." : "Pane sizes put back.");
     ended.run();
   }
