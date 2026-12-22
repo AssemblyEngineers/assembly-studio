@@ -2381,8 +2381,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public Registration showProposalOverlay(Viewport.Overlay overlay) {
-      return view3d.showProposalOverlay(overlay);
+    public Registration showProposalOverlay(Viewport.Overlay overlay, Consumer<Runnable> guard) {
+      return view3d.showProposalOverlay(overlay, guard);
     }
 
     @Override
@@ -4156,7 +4156,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return new ExtensionPlaces(
         toolbar,
         inspector::extensionSection,
-        view3d::extensionOverlay,
+        view3d::moduleOverlay,
         view3d::extensionProfile,
         panes,
         dock,

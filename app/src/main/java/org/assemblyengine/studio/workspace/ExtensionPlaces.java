@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.swing.JComponent;
@@ -46,7 +47,9 @@ record ExtensionPlaces(
 
   /// Draws a module's overlay over the scene until the registration closes.
   interface Overlays {
-    Registration add(String id, Supplier<Viewport.Overlay> overlay);
+    /// @param guard runs the module's pick callbacks inside the boundary for calls into it
+    Registration add(
+        String component, String id, Supplier<Viewport.Overlay> overlay, Consumer<Runnable> guard);
   }
 
   /// Lists a module's profile until the registration closes.

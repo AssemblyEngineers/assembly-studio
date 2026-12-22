@@ -200,10 +200,17 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           }
           repaint();
         });
-    slices.view().shapeMouse(event -> !hasToolSession() && shapeMouse(event));
+    slices.view().shapeMouse(event -> !hasToolSession() && sliceShapeMouse(event));
     slices.paintHandles(g -> {
       if (!hasToolSession() && handles != null) handles.paint(g);
     });
+  }
+
+  // A grip or outline that takes the pointer is in front of any overlay item under it.
+  private boolean sliceShapeMouse(MouseEvent event) {
+    boolean taken = shapeMouse(event);
+    if (taken) overlayControls.hover(sliceView(), null);
+    return taken;
   }
 
   private boolean shapeMouse(MouseEvent event) {
@@ -432,6 +439,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
                     enable.run();
                   });
           });
+  private final OverlayControls overlayControls =
+      new OverlayControls(extensionOverlays, this, canvas, legendShelf.shelf());
 
   private ActionContext actions;
 
@@ -1099,6 +1108,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         new PreviewNotices(this, slices, this::dispatchPreviewAction, this::refreshNoticeSlot);
     slices.outlines(outlines, this::toggleOutlines);
     slices.overlays(extensionOverlays);
+    bindOverlayPointer();
     terrain = new WorldSlices(source, this::worldSlicePainted, this::worldSliceFailed);
     center.setOpaque(false);
     center.add(sceneCard, SCENE_CARD);
@@ -1402,7 +1412,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   @Override
   public void menu(int x, int y) {
     if (!sceneMenuAllowed()) return;
-    click(x, y);
+    // A right click selects what is under it, and never picks an overlay item.
+    if (!annotationClicked(x, y)) picks.click(x, y, pickContext());
     showSceneMenu(x, y);
   }
 
@@ -3294,8 +3305,133 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return extensionOverlays.register(id, snapshot);
   }
 
+  /// Registers a module's overlay as a layer the builder can switch off, named from `id`.
+  ///
+  /// @param guard runs the module's pick callbacks inside the boundary for calls into it
+  public Registration moduleOverlay(
+      String component, String id, Supplier<Viewport.Overlay> supplier, Consumer<Runnable> guard) {
+    return extensionOverlays.layer(component, id, supplier, guard);
+  }
+
+  /// The overlay layers the builder has switched off, to remember for the site.
+  public Set<String> hiddenOverlays() {
+    return extensionOverlays.hidden();
+  }
+
+  public void restoreHiddenOverlays(Set<String> hidden) {
+    extensionOverlays.restoreHidden(hidden);
+  }
+
+  /// Calls `listener`, on the event thread, after the builder switches an overlay layer.
+  public void onOverlaySwitch(Runnable listener) {
+    extensionOverlays.onSwitch(listener);
+  }
+
+  /// Why there is no overlay layer to show or hide, or null.
+  public String overlayLayersUnavailableReason() {
+    return extensionOverlays.layers().isEmpty() ? "No extension has added an overlay." : null;
+  }
+
+  public void chooseOverlayLayers() {
+    var menu = overlayControls.layerMenu();
+    var size = menu.getPreferredSize();
+    menuDisplay.show(
+        menu,
+        canvas.getX() + Math.max(0, canvas.getWidth() - size.width) / 2,
+        canvas.getY() + Math.max(0, canvas.getHeight() - size.height) / 2);
+  }
+
+  /// Why there is no overlay item to pick in this view, or null.
+  public String overlayPickUnavailableReason() {
+    return overlayPicks().isEmpty() ? "Nothing in this view can be picked." : null;
+  }
+
+  /// Lists what the view draws that can be picked, to choose from the keyboard.
+  public void chooseOverlayItem() {
+    var drawn = overlayPicks();
+    if (!drawn.isEmpty()) OverlayControls.picker(drawn).show(this);
+  }
+
+  List<OverlayTargets.Pick> overlayPicks() {
+    if (!takesOverlayPicks()) return List.of();
+    if (mode == ViewMode.SCENE)
+      return openingPreview.drawsLayers(drawingActive) ? extensionOverlays.picks(false) : List.of();
+    boolean slice =
+        (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) && !slices.isPlanShowing();
+    return slice ? extensionOverlays.picks(true) : List.of();
+  }
+
+  private boolean takesOverlayPicks() {
+    return !closed
+        && comparison == null
+        && !isPickingElement()
+        && !hasToolSession()
+        && !picks.annotationArmed()
+        && (annotationCanvas == null || !annotationCanvas.isActive());
+  }
+
+  private OverlayTargets.Pick sceneOverlayAt(int x, int y) {
+    if (mode != ViewMode.SCENE
+        || !takesOverlayPicks()
+        || !openingPreview.drawsLayers(drawingActive)
+        || !editBounds().contains(x, y)
+        || overKey(x, y)) return null;
+    return extensionOverlays.pickAt(false, x, y);
+  }
+
+  private OverlayTargets.Pick sliceOverlayAt(MouseEvent event) {
+    if (!takesOverlayPicks() || slices.isPlanShowing()) return null;
+    var point = SwingUtilities.convertPoint(sliceView(), event.getPoint(), this);
+    if (overKey(point.x, point.y)) return null;
+    return extensionOverlays.pickAt(true, event.getX(), event.getY());
+  }
+
+  // The key is painted over the overlays, so it hides what is under it.
+  private boolean overKey(int x, int y) {
+    var key = extensionOverlays.paintedKeyBounds();
+    return key != null && key.contains(x, y);
+  }
+
+  private void bindOverlayPointer() {
+    var scene =
+        new MouseAdapter() {
+          @Override
+          public void mouseMoved(MouseEvent event) {
+            overlayControls.hover(View3dPane.this, sceneOverlayAt(event.getX(), event.getY()));
+          }
+
+          @Override
+          public void mouseExited(MouseEvent event) {
+            overlayControls.hover(View3dPane.this, null);
+          }
+        };
+    addMouseListener(scene);
+    addMouseMotionListener(scene);
+    var slice =
+        new MouseAdapter() {
+          @Override
+          public void mouseMoved(MouseEvent event) {
+            overlayControls.hover(sliceView(), sliceOverlayAt(event));
+          }
+
+          @Override
+          public void mouseExited(MouseEvent event) {
+            overlayControls.hover(sliceView(), null);
+          }
+        };
+    sliceView().addMouseListener(slice);
+    sliceView().addMouseMotionListener(slice);
+    sliceView()
+        .overlayClick(event -> {
+          var pick = sliceOverlayAt(event);
+          if (pick != null) pick.run();
+          return pick != null;
+        });
+  }
+
   private void overlaysChanged() {
     if (closed) return;
+    overlayControls.sync();
     slices.overlaysChanged();
     refreshOutlineSetupNotice();
     repaint();
@@ -3303,9 +3439,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private long proposalOverlayRevision;
 
-  public Registration showProposalOverlay(Viewport.Overlay snapshot) {
+  /// @param guard runs the pick callbacks of the module that made the preview
+  public Registration showProposalOverlay(Viewport.Overlay snapshot, Consumer<Runnable> guard) {
     long revision = ++proposalOverlayRevision;
-    var registration = extensionOverlays.register("proposal-preview", snapshot);
+    var registration = extensionOverlays.register("proposal-preview", snapshot, guard);
     return () -> {
       registration.close();
       // A Before/Proposed switch replaces the registration in the same event.
@@ -3333,8 +3470,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private static SliceSource.Extent proposalExtent(Viewport.Overlay snapshot) {
     long x0 = Long.MAX_VALUE, y0 = Long.MAX_VALUE, z0 = Long.MAX_VALUE;
     long x1 = Long.MIN_VALUE, y1 = Long.MIN_VALUE, z1 = Long.MIN_VALUE;
-    for (var primitive : snapshot.primitives()) {
-      if (!(primitive instanceof Viewport.ShadedColumn column)) continue;
+    for (var part : OverlayMarks.parts(snapshot)) {
+      if (!(part.primitive() instanceof Viewport.ShadedColumn column)) continue;
       var min = column.minimum();
       var max = column.maximum();
       x0 = Math.min(x0, firstCenter(min.x()));
@@ -3522,12 +3659,15 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       }
       case TOOL_SESSION -> {
         if (!toolLayer.mouse(event)) super.processMouseMotionEvent(event);
+        else overlayControls.hover(this, null);
       }
       case SHAPES -> {
         if (mode == ViewMode.SCENE
             && comparison == null
-            && annotationCanvas.handleSceneMouse(event)) return;
-        if (!shapeMouse(event)) super.processMouseMotionEvent(event);
+            && annotationCanvas.handleSceneMouse(event)) overlayControls.hover(this, null);
+        // What takes the pointer is in front, and its event never reaches the hover listener.
+        else if (shapeMouse(event)) overlayControls.hover(this, null);
+        else super.processMouseMotionEvent(event);
       }
     }
   }
@@ -3546,6 +3686,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     // legend belong to the one scene, and drawn across two views they read as a single scene.
     if (comparison != null) {
       extensionOverlays.clearChrome((Graphics2D) graphics, getSize(), this::repaint);
+      overlayControls.paintSwitches((Graphics2D) graphics);
       return;
     }
     if (mode == ViewMode.SCENE && openingPreview.drawsLayers(drawingActive))
@@ -3613,6 +3754,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       desired = paintLegend(graphics, scene, slice, key);
       legendNote = extensionOverlays.legendNote();
     } else extensionOverlays.clearChrome(graphics, getSize(), this::repaint);
+    overlayControls.paintSwitches(graphics);
     legendShelf.syncNote(legendNote, this, canvas);
     if (legendShelf.fit(desired)) {
       revalidate();
@@ -3684,12 +3826,19 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// calling this method. A direct caller must supply a point on the canvas.
   @Override
   public void click(int x, int y) {
-    if (!isPickingElement()
+    var item = sceneOverlayAt(x, y);
+    if (annotationClicked(x, y)) return;
+    // A pickable answers the click alone, so the cell behind it stays unselected.
+    if (item != null) item.run();
+    else picks.click(x, y, pickContext());
+  }
+
+  private boolean annotationClicked(int x, int y) {
+    return !isPickingElement()
         && !hasToolSession()
         && comparison == null
         && !picks.annotationArmed()
-        && annotationCanvas.handleSceneClick(x, y)) return;
-    picks.click(x, y, pickContext());
+        && annotationCanvas.handleSceneClick(x, y);
   }
 
   // What the picks need to know of the view's state, read now on the event thread.

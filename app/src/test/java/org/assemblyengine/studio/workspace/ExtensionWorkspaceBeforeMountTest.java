@@ -124,7 +124,7 @@ class ExtensionWorkspaceBeforeMountTest {
     return new ExtensionPlaces(
         toolbar,
         (id, component, title, section, state, message) -> () -> {},
-        (id, overlay) -> () -> {},
+        (component, id, overlay, guard) -> () -> {},
         (id, profile) -> () -> {},
         null,
         null,
