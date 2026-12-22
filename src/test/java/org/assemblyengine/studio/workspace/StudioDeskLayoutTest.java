@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import javax.accessibility.AccessibleRole;
 import javax.accessibility.AccessibleState;
 import javax.imageio.ImageIO;
@@ -211,6 +212,77 @@ class StudioDeskLayoutTest {
       pressEnter(pinButton("Unpin", "Unpin Inspector"));
       assertFalse(owner.inspectorPinned());
     });
+  }
+
+  /// The rail sits on the same base surface as the gaps between the cards. A line down its side
+  /// runs past the rounded corner of the card beside it, and the gap at the window's right edge is
+  /// the desk itself showing through.
+  @Test
+  void theBaseSurfaceSurroundsTheCardsInEveryTheme() throws Exception {
+    inEveryTheme(theme -> {
+      var rail = SwingUtilities.getAncestorOfClass(JScrollPane.class, button("view.site"));
+      assertNotNull(rail);
+      assertBase(theme + " rail edge", rail, rail.getWidth() - 1, 1);
+      var desk = owner.dockHost().component();
+      int gap = px("pane-gap");
+      assertBase(theme + " right edge", desk, desk.getWidth() - gap, gap);
+    });
+  }
+
+  @Test
+  void selectedButtonsOnTheBaseUseTheFillMadeForIt() throws Exception {
+    inEveryTheme(theme -> {
+      for (var id : List.of("view.site", "view.inspector")) {
+        var button = button(id);
+        button.setSelected(true);
+        // Just inside the left edge at mid height, clear of the icon and the rounded corners.
+        assertEquals(
+            StudioTheme.color("surface-selected-base").getRGB(),
+            strip(button, 1, 1).getRGB(0, button.getHeight() / 2),
+            theme + " " + id);
+      }
+    });
+  }
+
+  private void inEveryTheme(Consumer<Theme> check) throws Exception {
+    var root = mountDesk();
+    SwingUtilities.invokeAndWait(() -> {
+      resize(root, 1920, 983);
+      try {
+        for (var theme : Theme.values()) {
+          StudioTheme.install(theme);
+          StudioTheme.refreshTree(root);
+          layout(root);
+          check.accept(theme);
+        }
+      } finally {
+        StudioTheme.install(Theme.DARK);
+      }
+    });
+  }
+
+  private AbstractButton button(String id) {
+    var buttons = new ArrayList<AbstractButton>();
+    collect(owner, id, buttons);
+    return buttons.getFirst();
+  }
+
+  private static void assertBase(String place, Component component, int x, int width) {
+    var image = strip(component, x, width);
+    int base = StudioTheme.color("surface-base").getRGB();
+    for (int y = 0; y < image.getHeight(); y++)
+      for (int column = 0; column < width; column++)
+        assertEquals(base, image.getRGB(column, y), place + " at " + (x + column) + ", " + y);
+  }
+
+  /// The columns of a component from `x`, as it paints them.
+  private static BufferedImage strip(Component component, int x, int width) {
+    var image = new BufferedImage(width, component.getHeight(), BufferedImage.TYPE_INT_RGB);
+    var graphics = image.createGraphics();
+    graphics.translate(-x, 0);
+    component.paint(graphics);
+    graphics.dispose();
+    return image;
   }
 
   /// The rail switches the task slot, while the Inspector is a pane that shows or hides beside the

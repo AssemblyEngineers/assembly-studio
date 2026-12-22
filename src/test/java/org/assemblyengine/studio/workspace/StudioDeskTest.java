@@ -146,9 +146,10 @@ class StudioDeskTest {
     }
   }
 
-  // These allocations hold for reference rails 71 px wide with labels and 41 px with icons, each
-  // with the hairline that closes it. The regions keep one pane-gap between each other and one from
-  // the window's right edge; source and preview are parted by a pane-line.
+  // These allocations hold for reference rails 71 px wide with labels and 41 px with icons. The
+  // window is resized by however much the real rail differs, so the work region keeps these widths.
+  // The regions keep one pane-gap between each other and one from the window's right edge; source
+  // and preview are parted by a pane-line.
   private static final List<ReferenceFit> REFERENCE_FITS =
       List.of(
           new ReferenceFit(960, 640, 0, 0, 157, new WorkWidths(496, 386), new WorkWidths(496, 416)),

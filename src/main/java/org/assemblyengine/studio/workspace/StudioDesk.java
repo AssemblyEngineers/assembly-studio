@@ -160,6 +160,8 @@ public final class StudioDesk extends StudioPanel
 
   StudioDesk(PaneRegistry registry, WorkspaceView owner, Executor layoutReads) {
     super(new BorderLayout());
+    // The desk shows through at the window's right edge, where the cards leave a gap.
+    StudioTheme.bg(this, "surface-base");
     this.owner = owner;
     this.registry = registry;
     layouts = new DeskLayouts(this, owner.workspaceLayouts(), owner::status, layoutReads);
@@ -430,8 +432,8 @@ public final class StudioDesk extends StudioPanel
     rail.setLayout(new BoxLayout(rail, BoxLayout.Y_AXIS));
     int gutter = px("space-4");
     rail.setBorder(Ui.pad(gutter, gutter, gutter, gutter));
-    int stroke = px("stroke-hairline");
-    railScroll.setBorder(Ui.line(0, 0, 0, stroke));
+    // The rail shares the base surface with the gaps between cards, so it has no edge of its own.
+    railScroll.setBorder(null);
     add(railScroll, BorderLayout.WEST);
     add(body);
     for (var pane : registry.panes()) mount(pane);
@@ -691,6 +693,7 @@ public final class StudioDesk extends StudioPanel
         };
     if (pane.viewAction() == null) return;
     var item = new Command(owner, pane.viewAction(), title, pane.tabIcon(), true);
+    item.onBase();
     if (!labels.workspace()) item.setText("");
     item.describe(pane.tabTooltip());
     item.beforeDispatch(() -> {
@@ -892,6 +895,7 @@ public final class StudioDesk extends StudioPanel
   /// right column to itself. A press on an open Inspector hides it wherever it is docked.
   private Command inspectorToggle(PaneSpec pane) {
     var button = command(owner, "view.inspector", "", "inspector");
+    button.onBase();
     button.getAccessibleContext().setAccessibleName(pane.title());
     button.describe(pane.tabTooltip());
     button.beforeDispatch(() -> {

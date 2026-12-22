@@ -22,6 +22,7 @@ class ThemeContrastTest {
           "surface-hover",
           "surface-pressed",
           "surface-selected",
+          "surface-selected-base",
           "surface-selected-focus");
 
   @Test
@@ -41,6 +42,18 @@ class ThemeContrastTest {
     var linkSurfaces = new java.util.ArrayList<>(INTERFACE_SURFACES);
     linkSurfaces.addAll(List.of("info-bg", "warning-bg"));
     assertReadable("accent-text", linkSurfaces);
+  }
+
+  /// The fill is the only mark besides the icon's color, so it has to stand out from the base. The
+  /// surface-selected fill does not in Light, where the two differ by 1.01:1.
+  @Test
+  void aSelectedButtonOnTheBaseStandsOutFromItInEveryTheme() {
+    for (var theme : Theme.values()) {
+      double ratio =
+          contrast(
+              TOKENS.color("surface-selected-base", theme), TOKENS.color("surface-base", theme));
+      assertTrue(ratio >= 1.2, () -> theme.id() + " selected fill on base is " + ratio + ":1");
+    }
   }
 
   @Test

@@ -26,7 +26,8 @@ Each token carries a usage note. This page covers the decisions that a single no
 | Open tab in a pane, chosen view | `accent` | 2 px underline (`stroke-selection`) |
 | Open file | `surface-selected`, `surface-hover` under the pointer | Capsule behind the file tab, no underline |
 | Caret's line | `editor-current-line`, with the caret's line number in `text-primary` | Editor. Other line numbers are `editor-line-number` |
-| Open pane in the rail, toggled button | `surface-selected` with an `accent-text` icon | Rail and toolbar |
+| Open pane in the rail, toggled button on the base | `surface-selected-base` with an `accent-text` icon | Rail and top bar |
+| Toggled button in a pane | `surface-selected` with an `accent-text` icon | Pane headers |
 | Selected row | `surface-selected`, or `surface-selected-focus` when the list has focus | Trees, lists |
 | Hovered, pressed | `surface-hover`, `surface-pressed` | Rows and quiet buttons |
 | Keyboard focus | `focus-ring` | 2 px ring, never a fill |

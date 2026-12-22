@@ -81,6 +81,7 @@ public final class Buttons {
     private final boolean vertical;
     // Made by presentation, since a subclass is not yet built while this constructor runs.
     private Motion.Value pointer;
+    private String selectedFill = "surface-selected";
 
     protected WorkspaceButton(boolean vertical) {
       super(null);
@@ -112,6 +113,13 @@ public final class Buttons {
       getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0, true), "released");
     }
 
+    /// For a button that sits on the window's base and not on a pane, where the usual selected fill
+    /// would nearly match the surface behind it in Light.
+    public final void onBase() {
+      selectedFill = "surface-selected-base";
+      repaint();
+    }
+
     /// Swaps the icon for one that shows what the next press does.
     public final void icon(String name) {
       int size = px(vertical ? "icon-lg" : "icon-md");
@@ -134,7 +142,7 @@ public final class Buttons {
       int stroke = px("stroke-focus");
       var face = new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), radius, radius);
       if (isSelected()) {
-        brush.setColor(StudioTheme.color("surface-selected"));
+        brush.setColor(StudioTheme.color(selectedFill));
         brush.fill(face);
       } else {
         Motion.fill(brush, pointer == null ? 0f : pointer.get(), face, false);
