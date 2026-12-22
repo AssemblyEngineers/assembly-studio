@@ -8,6 +8,7 @@ import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
@@ -37,6 +38,18 @@ final class SchematicPainter {
       boolean dimmed,
       String selected,
       Mark hover) {}
+
+  /// What one paint left on the view.
+  ///
+  /// @param roles a bit per [Role] that has at least one mark drawn
+  /// @param selectionMarks the selected element's frame edges with their corner handles, and its
+  ///   name tag, as drawn in the view's coordinates. A caption drawn over the schematic keeps clear
+  ///   of them, since the painter cannot see what is drawn after it.
+  record Painted(int roles, List<Rectangle> selectionMarks) {
+    Painted {
+      selectionMarks = List.copyOf(selectionMarks);
+    }
+  }
 
   // Where the drawing sits in pixels: the grid's origin, its size, and the pixel size of a cell.
   private record Drawing(double cell, long x, long y, long width, long height) {}
@@ -88,7 +101,7 @@ final class SchematicPainter {
   ///
   /// Changes the graphics' hints, color, font and composite, so the caller passes a copy it
   /// disposes afterwards.
-  int paint(Graphics2D g, Scene scene) {
+  Painted paint(Graphics2D g, Scene scene) {
     g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
     g.setRenderingHint(
         RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
@@ -151,11 +164,11 @@ final class SchematicPainter {
       }
     }
     sectionLine(content, drawing);
-    selection(content, scene);
+    var selectionMarks = selection(content, scene);
     conflictRing(content, scene);
     hover(content, scene.hover());
     content.dispose();
-    return roles;
+    return new Painted(roles, selectionMarks);
   }
 
   private Drawing drawing() {
@@ -479,15 +492,16 @@ final class SchematicPainter {
   }
 
   // A frame with corner handles and a name tag around everything the selected element draws here.
-  private void selection(Graphics2D g, Scene scene) {
+  // Returns where the frame's edges, with their handles, and the tag reached the clip.
+  private List<Rectangle> selection(Graphics2D g, Scene scene) {
     var selected = scene.selected();
-    if (selected == null) return;
+    if (selected == null) return List.of();
     var runs =
         scene.marks().stream()
             .filter(mark -> mark.element().equals(selected) && mark.role() != Role.CONFLICT)
             .map(Mark::run);
     var bounds = viewport.projectedBounds(runs);
-    if (bounds.isEmpty()) return;
+    if (bounds.isEmpty()) return List.of();
     var box = expanded(bounds.get(), SELECTION_PADDING);
     g.setColor(StudioTheme.color("cad-selection"));
     g.setStroke(new BasicStroke(2));
@@ -503,15 +517,42 @@ final class SchematicPainter {
         }
       }
     }
+    var drawn = frameEdges(g, box);
     g.setFont(boldLabelFont());
     int tagWidth = g.getFontMetrics().stringWidth(selected) + 2 * TAG_TEXT_PADDING;
     if (intersectsClip(g, box.x(), box.y() - 19, tagWidth, TAG_HEIGHT)) {
       int x = (int) box.x();
       int y = (int) box.y();
       g.fillRect(x, y - 19, tagWidth, TAG_HEIGHT);
+      drawn.add(new Rectangle(x, y - 19, tagWidth, TAG_HEIGHT));
       g.setColor(StudioTheme.color("surface-canvas"));
       g.drawString(selected, x + TAG_TEXT_PADDING, y - 7);
     }
+    return drawn;
+  }
+
+  // Each edge of the frame as a band as wide as a handle, cut to the clip. The bands leave the
+  // inside of the frame open, so a caption can still sit within a large selection.
+  private static List<Rectangle> frameEdges(Graphics2D g, Viewport.Projected box) {
+    var edges = new ArrayList<Rectangle>(4);
+    var clip = g.getClipBounds();
+    if (clip == null) return edges;
+    int half = HANDLE_SIZE / 2;
+    long right = box.x() + box.width(), bottom = box.y() + box.height();
+    long[][] bands = {
+      {box.x() - half, box.y() - half, right + half, box.y() + half},
+      {box.x() - half, bottom - half, right + half, bottom + half},
+      {box.x() - half, box.y() - half, box.x() + half, bottom + half},
+      {right - half, box.y() - half, right + half, bottom + half}
+    };
+    for (var band : bands) {
+      long left = Math.max(band[0], clip.x), top = Math.max(band[1], clip.y);
+      long end = Math.min(band[2], (long) clip.x + clip.width);
+      long low = Math.min(band[3], (long) clip.y + clip.height);
+      if (left < end && top < low)
+        edges.add(new Rectangle((int) left, (int) top, (int) (end - left), (int) (low - top)));
+    }
+    return edges;
   }
 
   // A rounded ring around every conflict mark in the slice, tagged with the finding's code.

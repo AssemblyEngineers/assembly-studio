@@ -981,12 +981,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private List<Rectangle> outlineLabelObstacles() {
-    var grips = handles == null ? List.<Rectangle>of() : handles.outlineObstacles();
-    var surface = mode == ViewMode.PLAN || mode == ViewMode.ELEVATION ? sliceView() : this;
-    var hint = hints.boundsIn(canvas, surface);
-    if (hint == null) return grips;
-    var obstacles = new ArrayList<>(grips);
-    obstacles.add(hint);
+    boolean slice = mode == ViewMode.PLAN || mode == ViewMode.ELEVATION;
+    var obstacles = new ArrayList<Rectangle>();
+    if (handles != null) obstacles.addAll(handles.outlineObstacles());
+    // Top and Side draw the selected element's own frame, handles and name tag under the outline.
+    // The caption sat on them and hid the tag and the top left handle.
+    if (slice) obstacles.addAll(sliceView().selectionMarkBounds());
+    var hint = hints.boundsIn(canvas, slice ? sliceView() : this);
+    if (hint != null) obstacles.add(hint);
     return obstacles;
   }
 

@@ -150,10 +150,10 @@ public final class SchematicView extends JComponent {
     return outlineInSlice != null && planMarks == null;
   }
 
-  public java.awt.Rectangle drawingBounds() {
+  public Rectangle drawingBounds() {
     int height = Math.max(0, getHeight() - Viewport.LABEL_HEIGHT);
     int inset = Math.min(height, Math.max(0, drawingInsetBottom.getAsInt()));
-    return new java.awt.Rectangle(
+    return new Rectangle(
         Viewport.LABEL_WIDTH,
         Viewport.LABEL_HEIGHT,
         getWidth() - Viewport.LABEL_WIDTH,
@@ -1208,9 +1208,17 @@ public final class SchematicView extends JComponent {
   }
 
   private int paintedRoles;
+  private List<Rectangle> selectionMarks = List.of();
 
   public int paintedRoles() {
     return paintedRoles;
+  }
+
+  /// The selected element's frame edges with their corner handles, and its name tag, as last
+  /// painted in this view's coordinates. Captions painted over the schematic read this to keep
+  /// clear of them, so it is current while [#paintComponent] paints the outlines.
+  public List<Rectangle> selectionMarkBounds() {
+    return selectionMarks.stream().map(Rectangle::new).toList();
   }
 
   @Override
@@ -1224,7 +1232,9 @@ public final class SchematicView extends JComponent {
             dimmed,
             selected(),
             hover == null || hoverFilter.test(hover.element()) ? hover : null);
-    paintedRoles = painter.paint(g, scene);
+    var painted = painter.paint(g, scene);
+    paintedRoles = painted.roles();
+    selectionMarks = painted.selectionMarks();
     g.clip(drawingBounds());
     if (outlinePainter != null && planMarks == null) paintOutlines(g);
     annotationPaint.accept(g);
