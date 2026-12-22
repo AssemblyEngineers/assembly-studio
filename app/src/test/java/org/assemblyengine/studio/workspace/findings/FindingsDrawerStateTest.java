@@ -84,7 +84,7 @@ class FindingsDrawerStateTest {
   }
 
   /// The sample's findings come from its recording, so the filter's Live must not suggest that an
-  /// edit is checked. A local site is checked as it is edited and needs no such line.
+  /// edit is checked. A local site is checked as it is edited, so its sources keep the word.
   @Test
   void theSampleSaysItsFindingsAreRecordedAndALocalSiteDoesNot(@TempDir Path directory)
       throws Exception {
@@ -93,11 +93,12 @@ class FindingsDrawerStateTest {
     var sample = site();
     SwingUtilities.invokeAndWait(() -> {
       var drawer = drawer(sample);
-      var note = (JLabel) ExtensionUiFixture.named(drawer.cards(), "findingsRecorded");
-      assertEquals(AllFindings.RECORDED, note.getText());
-      var filter = WorkspaceTestSupport.component(drawer.cards(), JComboBox.class);
-      assertSame(filter.getParent(), note.getParent(), "the line sits in the filter bar");
-      assertNull(ExtensionUiFixture.named(drawer(local).cards(), "findingsRecorded"));
+      var sources = WorkspaceTestSupport.component(drawer.cards(), JComboBox.class);
+      assertEquals("Recorded", sources.getSelectedItem());
+      assertEquals(AllFindings.RECORDED, sources.getToolTipText());
+      var checked = WorkspaceTestSupport.component(drawer(local).cards(), JComboBox.class);
+      assertEquals("Live and saved", checked.getSelectedItem());
+      assertNull(checked.getToolTipText());
     });
   }
 
@@ -170,7 +171,7 @@ class FindingsDrawerStateTest {
       var sources = WorkspaceTestSupport.component(pane, JComboBox.class);
       var yard = findings.live().getLast();
       query.setText("plots");
-      sources.setSelectedItem("Live");
+      sources.setSelectedItem("Recorded design");
       assertTrue(findings.select(yard));
       var before = findings.filter();
 
@@ -178,7 +179,7 @@ class FindingsDrawerStateTest {
       drawer.showFindings();
 
       assertEquals("plots", query.getText());
-      assertEquals("Live", sources.getSelectedItem());
+      assertEquals("Recorded design", sources.getSelectedItem());
       assertEquals(before, findings.filter());
       assertEquals(yard, findings.selectedFinding());
       assertEquals(yard, findings.selectedLiveFinding());

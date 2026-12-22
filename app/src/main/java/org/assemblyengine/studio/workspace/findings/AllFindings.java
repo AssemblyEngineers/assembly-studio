@@ -31,6 +31,7 @@ import javax.swing.AbstractAction;
 import javax.swing.AbstractButton;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
@@ -199,8 +200,10 @@ public final class AllFindings {
   private final JLabel emptyMessage = new JLabel();
   private JComponent docBody;
   private final JComponent heading = Ui.heading("Findings");
-  // The filter offers Live, but a recorded site's findings come from its recording and an edit
-  // adds none. Without this line a typo that produces no finding reads as a clean design.
+  // A recorded site's findings come from its recording and an edit adds none. Were its sources
+  // called Live, a typo that produces no finding would read as a clean design. The menu says it, in
+  // the order of the sources above, since a line of its own cost the findings under it a row.
+  static final String[] RECORDED_SOURCES = {"Recorded", "Recorded design", "Recorded plan"};
   static final String RECORDED =
       "Findings in the sample are recorded. They do not change as you edit.";
 
@@ -242,14 +245,12 @@ public final class AllFindings {
     fixActions.add(reviewFixes, "review");
     fixActions.add(closeFixes, "close");
     fixActions.setVisible(false);
-    var bar = new WrapRow(gap, heading, query, filter, fixActions, counts);
-    // Last in the bar, and fixed for the site, so it never moves the list once the pane is shown.
     if (site.isDemo()) {
-      var recorded = Ui.small(RECORDED, "text-muted");
-      recorded.setName("findingsRecorded");
-      bar.add(recorded);
+      filter.setModel(new DefaultComboBoxModel<>(RECORDED_SOURCES));
+      filter.setToolTipText(RECORDED);
+      filter.getAccessibleContext().setAccessibleDescription(RECORDED);
     }
-    return bar;
+    return new WrapRow(gap, heading, query, filter, fixActions, counts);
   }
 
   void reviewActions(Consumer<String> run, Runnable changed, BooleanSupplier comparing) {

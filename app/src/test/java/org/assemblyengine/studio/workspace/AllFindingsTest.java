@@ -270,9 +270,9 @@ class AllFindingsTest {
       var filter = find(surface, JComboBox.class);
       assertNotNull(filter);
       assertTrue(list.getModel().getSize() > site.lsp().diagnostics().size());
-      filter.setSelectedItem("Live");
+      filter.setSelectedItem("Recorded design");
       assertEquals(site.lsp().diagnostics().size(), list.getModel().getSize());
-      filter.setSelectedItem("Live and saved");
+      filter.setSelectedItem("Recorded");
       all.showEarlier(earlier, workspace);
       assertTrue(FindingsTestHooks.isRow(list.getSelectedValue()));
       var row = FindingsTestHooks.row(list.getSelectedValue());
