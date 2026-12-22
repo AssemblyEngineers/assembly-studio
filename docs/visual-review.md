@@ -129,6 +129,12 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `view-render` | Rendered images of a plan |
 | `view-expanded` | The 3D view filling the work area |
 | `view-hover` | The pointer over the platform |
+| `overlay-3d` | An extension's dashed line, label, box outline and marker in 3D, with its layers in the key |
+| `overlay-top` | The same geometry where it crosses a layer in Top |
+| `overlay-side` | The same geometry where it crosses a section in Side |
+| `overlay-layer-off` | One layer switched off, its row still in the key |
+| `overlay-layers-menu` | The layer switches as `view.overlay-layers` opens them |
+| `overlay-items` | The picker that reaches a pickable overlay item from the keyboard |
 | `palette` | The command palette |
 | `settings` | Settings |
 | `site-menu` | The context menu of a design file |
@@ -145,6 +151,11 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `deep-site` | Long names and deep folders |
 | `trust` | The question a new site asks before its engine runs |
 | `welcome` | The window shown with no site open |
+
+The `overlay-` scenarios open a copy of the test extension's site on the pinned Engine runtime, so
+they are listed only when `AE_TEST_RUNTIME` names that runtime's directory, as `AGENTS.md`
+describes. Without it a run leaves them out and still exits with 0, so set it when a change touches
+what extensions draw.
 
 ## Add a scenario
 
