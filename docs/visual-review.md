@@ -45,9 +45,14 @@ dialogs are windows.
 - Each capture opens a new window with its own preferences in a temporary home folder. It never
   reads your sites, layouts or settings. Local sites are written to that folder.
 - It waits for the site, the 3D frame, the terrain images of a Top or Side view and the state
-  the scenario asks for. It does not sleep for a guessed time.
+  the scenario asks for. It does not sleep for a guessed time. A 3D frame that still has water
+  waiting for its first sort counts as out of date, so a capture never shows a bare seabed where
+  the next frame draws water.
 - A capture fails when its state never arrives, when the 3D view is blank or its frame is out of
   date, or when any thread throws. The old image is deleted first, so it cannot pass for a new one.
+- The 3D view is drawn at the scale of the main display, so a set captured on a display of
+  scale 1 and one captured at scale 2 differ along every block edge and grid line. Compare sets
+  pixel for pixel only when both came from the same display, and by eye otherwise.
 - The run finishes the other captures, names each failure and exits with 1.
 
 ## Review a change
@@ -66,6 +71,32 @@ Look for clipped or shortened labels, edges that nearly line up, two marks that 
 thing, one mark that means two things, a control row that could join another, and space the 3D view
 could use. Say which images you opened. A run that exits with 0 shows that the images exist, not
 that they look right.
+
+## What the images should show
+
+`docs/design-system.md` defines the look. In a review, hold each image against these points, and
+against `build/screenshots-flat` to see what the card layout changed.
+
+- Three regions as rounded cards on the base: the task pane, the work card, the pinned pane. One
+  `pane-gap` between them and between a card and the window's edge. No other gap, and no band of
+  base color that a region could use.
+- The top bar's left end holds the site's name, its state capsules, then Back and Forward. The
+  right end holds the next steps, the command palette and Settings.
+- Inside the work card, source, preview and drawer meet at hairlines, not gaps.
+- The editor shows a whole box line at every size, with or without a task pane. At 1280 wide with
+  the Inspector or the Agent open, line 3 of `east.ae` ends at `}` and has no horizontal scrollbar.
+  The preview gives up width before the editor does.
+- In the site tree an element's size note stands clear of its name or is left out. It never touches
+  the name. The Site pane is the same width at 1440, 1728 and 1920.
+- The 3D view has smooth edges, a ground grid that fades with distance, a backdrop that is lighter
+  toward the horizon, one quiet size label, and its tools floating over the canvas. Water covers
+  the terrain under it in every tile.
+- A menu has a title when it belongs to a thing (an element, a tab, a run), and its commands are in
+  groups with separators.
+- An empty state has only controls that can act. Render with no renders shows the plan's id and
+  the Render button, and no pickers.
+- Dark and Light separate regions by fill. High contrast draws each card's outline and a yellow
+  focus ring.
 
 ## Scenarios
 

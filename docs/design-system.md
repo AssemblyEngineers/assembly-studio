@@ -113,6 +113,16 @@ breadcrumb above the source draws the part the caret is in, the element or else 
 `text-primary` and the rest in `text-muted`. The scroll bars are `editor-scrollbar-width` wide, a
 pill thumb on a track the color of the source.
 
+The source and the preview share the work card. A fresh split gives the source
+`layout-editor-preferred-width`, enough for a box line, or 40% of the pair when that is more. When
+the pair is too narrow for that and `dock-preview-min-width`, the preview drops to
+`layout-preview-compact-min-width` and the source keeps its width. The Site pane is
+`layout-site-width` at every window width, so the tree's size notes do not come and go as the
+window grows. A size note keeps `space-8` clear of the element's name or is left out.
+
+A mode with nothing to show offers only what can act. Render hides its View and Image pickers and
+the Actual size button until the plan has a render.
+
 Everything that floats over the canvas is one family: `surface-raised` with a `border-subtle` edge.
 
 - The tool palette sits at the leading edge with `radius-pane` corners. Notices and hints keep clear
@@ -142,7 +152,9 @@ so a pane that was narrow for a moment while it opened does not leave the site s
 The 3D frame is drawn with 4x multisampling where the driver offers it. Far cells fade toward the
 canvas color, at most halfway, and a marked cell keeps its color at any distance. The ground grid
 lies under the scene's lowest cells, in `cad-ground-grid` every block and `cad-ground-grid-chunk`
-every chunk, and fades with distance from the point the camera orbits. Over captured terrain
+every chunk, and fades with distance from the point the camera orbits. A line is one framebuffer
+pixel wide, so on a display of scale 1 it is drawn with half the ink (`GroundGrid.weight`) and
+reads as quietly there as the half-pixel line does at scale 2. Over captured terrain
 deeper than 16 blocks (`GroundGrid.SHALLOW`) the grid sits at the top of the lowest world tile and
 is drawn behind the scene, so it fills the empty canvas around the terrain and never crosses
 ground or water.

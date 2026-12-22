@@ -357,14 +357,25 @@ been fixed since. The rest is open.
     walkthrough switched theme under an open sheet. The sheet is modal, so a user cannot do that.
     The Trust sheet opened in high contrast (`hc/trust-1440x900.png`) has no band. An Apply or Roll
     back sheet opened in high contrast has not been captured.
-11. At 1280 wide with the Agent or the Inspector in the sidebar, the editor is about 460 px and line 3 of
-    `east.ae` ends at "-32" under a horizontal scrollbar. The editor keeps its floor, so this is
-    the sidebar's default width against a small window. Soft wrap or a narrower sidebar at this
-    size would show the line. Size: small.
-12. At 1728 and 1920 wide with the Inspector pinned, the site column is about 240 px and the tree's size
-    column runs into the names: `roof_trim 10 × 1 × 8` touches, and `center_tiles` and `old_shed`
-    lose their size. Drop the size column below a width, or give the pinned layout the wider column the
-    1440 layout has. Size: small.
-13. Render with no renders shows a plan id, two empty pickers (View, Image) and a disabled Actual
-    size above "No renders yet". Hide the row until there is a render. Size: small.
+11. Fixed: at 1280 wide with the Agent or the Inspector in the sidebar the editor was about 460 px
+    and line 3 of `east.ae` ended at "-32" under a horizontal scrollbar. The pair was too narrow
+    for the preferred editor and the roomy preview floor, and the preview won. Now the preview
+    takes its compact floor there and the editor keeps 496 px.
+12. Fixed: at 1728 and 1920 wide the Site pane narrowed to 240 px, so the tree's size notes ran
+    into the names and some were dropped. The pane keeps 264 px at every width, and a size note
+    needs clear space after the name or is left out.
+13. Fixed: Render with no renders showed two empty pickers and a disabled Actual size. They are
+    hidden until the plan has a render.
+14. Fixed: a tile's water could be missing from the 3D view until the camera next moved. A draw
+    sorts a few water tiles per frame and leaves the rest out, and nothing asked for the frame
+    that would add them. An earlier capture of the railway sample at 1728 wide showed a pale slab
+    in the sea that later captures did not, which fits this, though that capture was never
+    reproduced. The view now asks for another frame until no water is waiting.
+15. Fixed: the ground grid was twice as heavy on a display of scale 1, where its one-pixel line
+    is a whole screen pixel. It is drawn with half the ink there.
+16. Open: where the camera pulls back far enough to bring the south edge of the railway sample's
+    captured terrain into view (`workspace-1728x1117.png`, `extension-tools-1280x800.png`), the
+    cut face of the terrain shows as a flat gray wedge and the water changes tone along a straight
+    line. Both are steady from run to run. The cause was not traced: the line may be where the
+    tile of lower detail begins. Size: small to investigate.
 
