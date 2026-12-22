@@ -117,6 +117,9 @@ class AgentReviewMenuTest {
           // A change is undone through the same "Undo changes" dialog, so it says Undo too.
           assertTitle(menuItem(agent, "review.reject-change"), "Undo change…");
           assertEquals("Undo selected file…", Actions.get("proposal.reject-file").name());
+          // The keep commands run only in this review, so they say Keep as its buttons do.
+          assertTitle(menuItem(agent, "review.accept-change"), "Keep change");
+          assertEquals("Keep selected file", Actions.get("proposal.accept-file").name());
           assertEquals(Actions.get(ProposalController.ACCEPT).keyStroke(), accept.getAccelerator());
           deliverQueuedChoice(absent);
           assertStaleReviewChoice();

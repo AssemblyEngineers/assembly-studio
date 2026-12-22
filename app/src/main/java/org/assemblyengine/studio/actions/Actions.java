@@ -518,19 +518,20 @@ public final class Actions {
     // Writes local files only after a dialog lists them, so it has no chord; the palette and the
     // Agent menu reach it.
     addLocal("checkpoint.recover", "Recover checkpoint…");
-    addLocal("proposal.accept-file", "Accept selected file");
     // A single file or change is decided only in a review of the agent's changes, which are
-    // already in the files: the dialog these open undoes them, so they say Undo as it does.
+    // already in the files. Their commands use the verbs of that review: Keep, as its buttons say,
+    // and Undo, as the dialog the undo commands open says. "accept" stays a search word.
+    addLocal("proposal.accept-file", "Keep selected file", "accept");
     addLocal("proposal.reject-file", "Undo selected file…");
     addKeyedLocal("proposal.accept", "Accept changes", "alt meta ENTER", "ctrl alt ENTER");
     addLocal("proposal.cancel-accept", "Cancel accept");
     addLocal("proposal.send-back", "Send back with comments");
     addLocal("proposal.reject", "Reject changes…");
     addLocal("proposal.undo-accept", "Undo last accepted edit", UNDO_SEARCH);
-    // A change's own commands. No chord: Accept and Undo change files on disk, and the
+    // A change's own commands. No chord: Keep and Undo change files on disk, and the
     // comparison's buttons and the palette reach all four from the keyboard.
     addLocal("review.reveal-change", "Show change in preview");
-    addLocal("review.accept-change", "Accept change");
+    addLocal("review.accept-change", "Keep change", "accept");
     addLocal("review.reject-change", "Undo change…");
     addLocal("review.return-to-chat", "Return to conversation");
     addKeyedLocal("review.undo-keep", "Undo keep", "alt meta Z", "ctrl alt Z");
