@@ -27,8 +27,9 @@ import org.assemblyengine.studio.ui.Ui;
 /// stays. The profile tab is in the row only while [#profileTab] says a profile has something to
 /// show, so a site with none has four modes.
 ///
-/// Choosing a mode, the see-through setting or the render details only asks: the pane decides and
-/// then calls [#show] or [#seeThrough] with what it did.
+/// Choosing a mode, a see-through setting or the render details only asks: the pane decides and
+/// then calls [#show] or [#seeThrough] with what it did. The item for the selection is brought up
+/// to date by the pane each time the menu opens.
 final class ModeBar extends StudioPanel {
   private static final int PROFILE_TAB = ViewMode.PREVIEW_MODES.indexOf(ViewMode.PROFILE);
 
@@ -36,6 +37,8 @@ final class ModeBar extends StudioPanel {
   private final JButton more =
       Buttons.quiet(Icons.get("more"), "View options", Buttons.Height.COMPACT);
   private final JCheckBoxMenuItem seeThrough = new JCheckBoxMenuItem("See through nearby terrain");
+  private final JCheckBoxMenuItem toSelection = new JCheckBoxMenuItem("See through to selection");
+  private final Selection selection;
   private final JCheckBoxMenuItem renderDetails = new JCheckBoxMenuItem("Render details");
   private final JCheckBoxMenuItem walk = new JCheckBoxMenuItem("Walk");
   // Says which navigation style is on, and shows only while walking, the one that is not the
@@ -50,16 +53,25 @@ final class ModeBar extends StudioPanel {
   private Consumer<JPopupMenu> dockOptions;
   private JComponent actions;
 
+  /// The see-through item for the selected element, which only the pane can answer for.
+  ///
+  /// @param choose turns it on, off or to the selection
+  /// @param sync sets the item's check, availability and reason, as the menu opens
+  record Selection(Runnable choose, Consumer<JCheckBoxMenuItem> sync) {}
+
   /// @param choose asks for a mode, from its tab or the options menu
   /// @param chooseSeeThrough asks to turn see-through on or off
+  /// @param selection asks to see through to the selected element
   /// @param showRenderDetails shows or hides the render card's details
   /// @param chooseWalk asks to start or stop walking
   ModeBar(
       Consumer<ViewMode> choose,
       Consumer<Boolean> chooseSeeThrough,
+      Selection selection,
       Consumer<Boolean> showRenderDetails,
       Consumer<Boolean> chooseWalk) {
     super(null);
+    this.selection = selection;
     tabs =
         Tabs.strip(
             ViewMode.PREVIEW_MODES.stream().map(ViewMode::label).toList(),
@@ -74,6 +86,7 @@ final class ModeBar extends StudioPanel {
     seeThrough
         .getAccessibleContext()
         .setAccessibleDescription("Makes terrain near the camera target partly transparent.");
+    toSelection.addActionListener(event -> selection.choose().run());
     walk.addActionListener(event -> chooseWalk.accept(walk.isSelected()));
     walk.getAccessibleContext()
         .setAccessibleDescription("Turns the camera about its eye, to look around inside.");
@@ -123,6 +136,7 @@ final class ModeBar extends StudioPanel {
     else tabs.tab(0).getModel().getGroup().clearSelection();
     tabs.revalidate();
     seeThrough.setVisible(next == ViewMode.SCENE);
+    toSelection.setVisible(next == ViewMode.SCENE);
     walk.setVisible(next == ViewMode.SCENE);
     walkingLabel.setVisible(walk.isSelected() && next == ViewMode.SCENE);
     revalidate();
@@ -180,6 +194,8 @@ final class ModeBar extends StudioPanel {
     options.add(divider);
     options.add(walk);
     options.add(seeThrough);
+    selection.sync().accept(toSelection);
+    options.add(toSelection);
     var selected = modeItems.get(mode);
     if (selected != null) selected.setSelected(true);
     divider.setVisible(seeThrough.isVisible() || walk.isVisible());

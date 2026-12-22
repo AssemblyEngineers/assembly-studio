@@ -422,6 +422,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final SceneFraming framing;
   private final OpeningPreview openingPreview;
   private final ViewPose pose;
+  private final SeeThroughControl seeThrough = new SeeThroughControl();
   private final ViewNavigation navigation;
   private final ViewportGeometry viewport;
   private ViewMode mode = ViewMode.SCENE;
@@ -948,14 +949,45 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             ? null
             : selection.terrainFootprint(situation));
     if (!situation.showsScene()) return null;
-    if (pose.seeThrough()) return TerrainNotice.SEE_THROUGH;
+    var through = seeThroughNotice();
+    if (through != null) return through;
     if (siteOutOfView || openingShown()) return null;
     return groundPaths.selectionBelowTerrain(cutRegion()) ? TerrainNotice.BELOW_TERRAIN : null;
   }
 
+  private ModeBar createModeBar() {
+    return new ModeBar(
+        this::chooseMode,
+        this::setSeeThrough,
+        new ModeBar.Selection(this::seeThroughSelection, this::syncSelectionItem),
+        on -> renders.showDetails(on),
+        this::chooseWalk);
+  }
+
+  private void syncSelectionItem(JCheckBoxMenuItem item) {
+    var reason = seeThroughSelectionUnavailable();
+    item.setSelected(seesThroughToSelection());
+    item.setEnabled(reason == null);
+    item.setToolTipText(reason);
+    item.getAccessibleContext()
+        .setAccessibleDescription(
+            reason == null
+                ? "Makes terrain in front of the selected element partly transparent."
+                : reason);
+  }
+
+  // What the preview says while see-through is on, or null while it is off.
+  private TerrainNotice seeThroughNotice() {
+    var shown = seeThrough.showing().shown();
+    if (shown.nearby()) return TerrainNotice.SEE_THROUGH;
+    return shown.element() == null
+        ? null
+        : TerrainNotice.through(shown.element(), shown.extension());
+  }
+
   private void toggleBuriedCells(TerrainNotice expected) {
-    if (terrainNotice() == expected)
-      dispatchPreviewAction(PreviewNotices.TOGGLE_BURIED, () -> setSeeThrough(!pose.seeThrough()));
+    if (Objects.equals(terrainNotice(), expected))
+      dispatchPreviewAction(PreviewNotices.TOGGLE_BURIED, () -> setSeeThrough(!isSeeThrough()));
     else refreshNoticeSlot();
   }
 
@@ -1120,9 +1152,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     center.setOpaque(false);
     center.add(sceneCard, SCENE_CARD);
     mountPreviewCards();
-    header =
-        new ModeBar(
-            this::chooseMode, this::setSeeThrough, on -> renders.showDetails(on), this::chooseWalk);
+    header = createModeBar();
     syncProfileTab();
     add(header, BorderLayout.NORTH);
     bindSliceInteractions();
@@ -2755,26 +2785,111 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   // ---- see-through ----
 
-  /// Whether terrain near the camera's target is drawn translucent.
+  /// Whether see-through shows anything: the terrain near the camera's target, or an element.
   public boolean isSeeThrough() {
-    return pose.seeThrough();
+    return seeThrough.showing().shown().on();
   }
 
   /// Draws the terrain within [#SEE_THROUGH_RADIUS] blocks of the camera's target translucent, so
-  /// tunnels and buried design cells show, or draws it solid again. Turning it on returns to the 3D
-  /// mode, since it has no meaning in the others.
+  /// tunnels and buried design cells show, or turns off whatever see-through shows. Turning it on
+  /// returns to the 3D mode, since it has no meaning in the others.
   public void setSeeThrough(boolean on) {
     if (on) setMode(ViewMode.SCENE);
-    if (pose.seeThrough() != on) {
+    changeSeeThrough(() -> {
+      if (on) seeThrough.state().chooseNearby();
+      else seeThrough.state().turnOff(seeThrough);
+    });
+  }
+
+  /// Reads the elements that see-through names from `server`.
+  public void useElements(LanguageServer server) {
+    seeThrough.use(server);
+  }
+
+  /// Reads the element seen through to again, after the design changed.
+  public void elementsChanged() {
+    changeSeeThrough(() -> {});
+  }
+
+  /// Turns see-through to the selected element on, or off when it is already what see-through shows
+  /// or what the user chose. Does nothing while [#seeThroughSelectionUnavailable] has a reason.
+  public void seeThroughSelection() {
+    if (seeThroughSelectionUnavailable() != null) return;
+    var name = selection.elementName();
+    if (seesThroughToSelection()) {
+      changeSeeThrough(() -> seeThrough.state().turnOff(seeThrough));
+      return;
+    }
+    setMode(ViewMode.SCENE);
+    changeSeeThrough(() -> seeThrough.state().chooseElement(name));
+  }
+
+  /// Whether the selected element is the one see-through shows or the user chose.
+  public boolean seesThroughToSelection() {
+    var name = selection.elementName();
+    return name != null
+        && (name.equals(seeThrough.showing().shown().element())
+            || name.equals(seeThrough.state().chosenElement()));
+  }
+
+  /// Why see-through cannot be turned on or off for the selection, or null when it can.
+  public String seeThroughSelectionUnavailable() {
+    if (seesThroughToSelection()) return null;
+    var name = selection.elementName();
+    if (name == null) return "Select an element to see through to it.";
+    return seeThrough.hasCells(name) ? null : name + " has no cells to see through to.";
+  }
+
+  /// Holds a module's request to see through to `element` until the returned registration is
+  /// closed.
+  ///
+  /// @param extension the module's id, which the notice names
+  public Registration requestSeeThrough(String element, String extension) {
+    var held = new Registration[1];
+    changeSeeThrough(() -> held[0] = seeThrough.state().request(element, extension));
+    return () -> changeSeeThrough(held[0]::close);
+  }
+
+  /// Whether the user chose to see through nearby terrain, which is saved with the view.
+  public boolean nearbySeeThroughChosen() {
+    return seeThrough.state().chosenNearby();
+  }
+
+  /// The element the user chose to see through to, or null, which is saved with the view.
+  public String seeThroughElementChosen() {
+    return seeThrough.state().chosenElement();
+  }
+
+  /// Puts back a saved choice without ending the requests modules have made.
+  public void restoreSeeThrough(boolean nearby, String element) {
+    if (nearby || element != null) setMode(ViewMode.SCENE);
+    changeSeeThrough(() -> seeThrough.state().restore(nearby, element));
+  }
+
+  // Every change of what see-through shows, from the user, a module or the design, comes through
+  // here, so the frame, the notice and the saved choice follow one answer.
+  private void changeSeeThrough(Runnable change) {
+    var state = seeThrough.state();
+    boolean nearby = state.chosenNearby();
+    var element = state.chosenElement();
+    change.run();
+    // A module closes its requests after the preview has, when both go with the site.
+    if (closed) return;
+    boolean redrawn = seeThrough.refresh();
+    var showing = seeThrough.showing();
+    // The menu item checks itself on a click, whether or not anything changed.
+    header.seeThrough(showing.shown().nearby());
+    boolean chosen =
+        nearby != state.chosenNearby() || !Objects.equals(element, state.chosenElement());
+    if (redrawn) {
       if (mode == ViewMode.SCENE) elementPicker.clearTarget();
       pointer.sceneInputsChanged();
+      pose.seeThrough(showing.dims());
+      showReadout();
+      push();
+      publishSelectionVisibility();
     }
-    pose.seeThrough(on);
-    header.seeThrough(on);
-    showReadout();
-    push();
-    publishSelectionVisibility();
-    for (var listener : optionListeners) listener.run();
+    if (redrawn || chosen) for (var listener : optionListeners) listener.run();
   }
 
   // ---- stored renders and slices ----
@@ -4013,11 +4128,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         background.getRed() / 255f,
         background.getGreen() / 255f,
         background.getBlue() / 255f,
-        pose.seeThrough() ? SEE_THROUGH_RADIUS : 0f,
+        seeThrough.showing().shown().nearby() ? SEE_THROUGH_RADIUS : 0f,
         MarkStyle.fromTheme(),
         openingPreview.placement(),
         rendering.revision(),
-        pose.walking());
+        pose.walking(),
+        seeThrough.showing().boxes());
   }
 
   private void push() {
@@ -4202,6 +4318,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             leads ? notes.notice() : null);
   }
 
+  private String seeThroughReadout() {
+    var shown = seeThrough.showing().shown();
+    if (shown.nearby())
+      return "Terrain within " + (int) SEE_THROUGH_RADIUS + " blocks is partly transparent.";
+    var notice = seeThroughNotice();
+    return notice == null ? "" : notice.message();
+  }
+
   private boolean showsScenePose() {
     return mode == ViewMode.SCENE
         && openingPreview.showsPose(design.engineStarting(), drawingActive);
@@ -4217,9 +4341,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
               guidance,
               pointed,
               pose.isCut() ? "3D cutaway: " + pose.cut().describe() : "",
-              pose.seeThrough()
-                  ? "Terrain within " + (int) SEE_THROUGH_RADIUS + " blocks is partly transparent."
-                  : "");
+              seeThroughReadout());
       case PLAN, ELEVATION -> {
         var cell = shownPlanCell();
         yield notes.slice(

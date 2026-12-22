@@ -422,6 +422,7 @@ class SelectionRevealTest {
             new Dimension(width, 900),
             () -> assertBuriedNoticeFits(pane));
       verifyTerrainNoticeAfterThemeSwitch(fixture, theme);
+      verifyElementSeeThrough(fixture, camera);
       verifyBuriedToggle(fixture, camera);
     }
   }
@@ -475,6 +476,27 @@ class SelectionRevealTest {
         StudioTheme.refreshTree(fixture.view());
       });
     }
+  }
+
+  // Seeing through to the selection answers the question the row asks, and turning it off asks it
+  // again.
+  private static void verifyElementSeeThrough(Fixture fixture, Camera camera) throws Exception {
+    var pane = fixture.pane();
+    awaitBuried(pane);
+    SwingUtilities.invokeAndWait(() -> {
+      fixture.view().run("scene.see-through-selection");
+      assertTrue(pane.isSeeThrough());
+      assertEquals(camera, pane.camera());
+      var text = (JTextArea) named(pane, "previewTerrainNotice");
+      assertEquals("Terrain in front of foundation is partly transparent.", text.getText());
+      pressSpace(buriedToggle(pane, "Hide buried cells"));
+      assertFalse(pane.isSeeThrough());
+    });
+    awaitBuried(pane);
+    SwingUtilities.invokeAndWait(() -> {
+      var text = (JTextArea) named(pane, "previewTerrainNotice");
+      assertEquals("Selected cells are below terrain.", text.getText());
+    });
   }
 
   private static void verifyBuriedToggle(Fixture fixture, Camera camera) throws Exception {

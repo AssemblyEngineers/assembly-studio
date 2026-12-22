@@ -379,6 +379,11 @@ public final class Actions {
     addKeyedLocal("scene.mode-elevation", "Side", "alt meta 8", "ctrl alt 8");
     addKeyedLocal("scene.mode-profile", "Profile", "alt meta 9", "ctrl alt 9");
     addKeyedLocal("scene.toggle-see-through", "Show buried cells", "alt meta 0", "ctrl alt 0");
+    addKeyedLocal(
+        "scene.see-through-selection",
+        "See through to selection",
+        "shift alt meta B",
+        "ctrl alt shift B");
     addKeyedLocal("scene.toggle-plan", "Show or hide plan changes", "alt meta 3", "ctrl alt 3");
     addKeyedLocal(
         "scene.toggle-findings", "Show or hide finding markers", "alt meta 4", "ctrl alt 4");

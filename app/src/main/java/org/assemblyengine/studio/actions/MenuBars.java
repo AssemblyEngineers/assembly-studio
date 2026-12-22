@@ -636,6 +636,7 @@ public final class MenuBars {
               "view.restore-reveal",
               SEPARATOR,
               "scene.toggle-see-through",
+              "scene.see-through-selection",
               "view.nearest-design-layer",
               "view.nearest-changed-layer",
               SEPARATOR,
@@ -1413,7 +1414,8 @@ public final class MenuBars {
       case "scene.toggle-plan" -> new JCheckBoxMenuItem("Plan changes");
       case "scene.toggle-findings" -> new JCheckBoxMenuItem("Finding markers");
       case "scene.toggle-outlines" -> new JCheckBoxMenuItem("Outlines");
-      case "view.soft-wrap-source",
+      case "scene.see-through-selection",
+          "view.soft-wrap-source",
           "view.show-commands",
           "view.pin-inspector",
           "view.inspector-follow" ->

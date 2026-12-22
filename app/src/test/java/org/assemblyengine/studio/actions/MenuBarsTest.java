@@ -667,6 +667,7 @@ final class MenuBarsTest {
             "view.restore-reveal",
             "-",
             "scene.toggle-see-through",
+            "scene.see-through-selection",
             "view.nearest-design-layer",
             "view.nearest-changed-layer",
             "-",
