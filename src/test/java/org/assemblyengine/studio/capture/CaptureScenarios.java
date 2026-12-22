@@ -5,10 +5,12 @@ import java.awt.Dimension;
 import java.awt.Point;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import javax.swing.JLabel;
 import javax.swing.JTextArea;
 import org.assemblyengine.studio.capture.CaptureScenario.SiteKind;
 import org.assemblyengine.studio.capture.CaptureScenario.Steps;
+import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.PreviewPoints;
 import org.assemblyengine.studio.workspace.WorkspaceParts;
 import org.assemblyengine.studio.workspace.editor.FileTabs;
@@ -32,6 +34,7 @@ final class CaptureScenarios {
     tasks();
     preview();
     overlays();
+    extensionOverlays();
     solves();
     otherSites();
   }
@@ -252,6 +255,95 @@ final class CaptureScenarios {
           stage.edt(() -> over[0] = PreviewPoints.over(pane, 128, 65, -36));
           stage.hover(pane, over[0]);
         });
+  }
+
+  /// The test extension's two overlays over the pavilion: a dashed clearance line with its height,
+  /// the box of an opening, a support to pick, and a switch in the key for each layer.
+  private void extensionOverlays() {
+    // The site's cells and its extension need the pinned Engine, which not every checkout has.
+    if (System.getenv("AE_TEST_RUNTIME") == null) return;
+    add(
+        "overlay-3d",
+        "An extension's dashed line, label, box and marker in 3D, with its layers in the key",
+        SiteKind.EXTENSION,
+        List.of(SMALL, LAPTOP),
+        CaptureScenarios::showOverlays);
+    add(
+        "overlay-top",
+        "The same geometry where it crosses layer 5 in Top",
+        SiteKind.EXTENSION,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          frameOverlays(stage);
+          stage.run("scene.mode-plan");
+          var pane = WorkspaceParts.preview(stage.workspace());
+          stage.edt(() -> {
+            pane.sliceView().setLayerY(5);
+            pane.sliceView().fit();
+          });
+        });
+    add(
+        "overlay-side",
+        "The same geometry where it crosses section 6 in Side",
+        SiteKind.EXTENSION,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          frameOverlays(stage);
+          stage.run("scene.mode-elevation");
+          var pane = WorkspaceParts.preview(stage.workspace());
+          stage.edt(() -> {
+            // The marker for Top's layer stays clear of the dashed line at height 5.5.
+            pane.sliceView().setLayerY(2);
+            pane.sliceView().setSectionZ(6);
+            pane.sliceView().fit();
+          });
+        });
+    add(
+        "overlay-layer-off",
+        "One layer switched off, its row still in the key",
+        SiteKind.EXTENSION,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          showOverlays(stage);
+          var pane = WorkspaceParts.preview(stage.workspace());
+          stage.edt(() -> pane.restoreHiddenOverlays(Set.of("fixture.test/guide")));
+        });
+    add(
+        "overlay-layers-menu",
+        "The layer switches as the command opens them",
+        SiteKind.EXTENSION,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          // At 1280 wide the source is in front, so the command has to bring the preview up.
+          frameOverlays(stage);
+          stage.run("view.overlay-layers");
+        });
+    add(
+        "overlay-items",
+        "The picker that reaches a pickable overlay item from the keyboard",
+        SiteKind.EXTENSION,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          showOverlays(stage);
+          // The picker lists what the view has painted.
+          stage.paintNow();
+          stage.open("view.pick-overlay-item");
+        });
+  }
+
+  // A narrow window holds the preview behind the source until a view command asks for it.
+  private static void showOverlays(CaptureStage stage) throws Exception {
+    frameOverlays(stage);
+    stage.run("scene.mode-3d");
+  }
+
+  private static void frameOverlays(CaptureStage stage) throws Exception {
+    var pane = WorkspaceParts.preview(stage.workspace());
+    stage.await("the design's outlines", () -> pane.outlinesExtent() != null);
+    stage.edt(() -> WorkspaceParts.maximize(stage.workspace(), "view3d"));
+    stage.await("the extension's layers", () -> pane.overlayLayersUnavailableReason() == null);
+    stage.edt(
+        () -> pane.moveTo(new Camera(6, 4.5, 6, Math.toRadians(205), Math.toRadians(24), 17)));
   }
 
   private void overlays() {
