@@ -16,8 +16,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.json.Json;
@@ -153,7 +155,8 @@ public final class SiteStateStore {
         tabs(top.get("tabs")),
         planned(top.get("planned")),
         window(top.get("window")),
-        dates(top.get("dates")));
+        dates(top.get("dates")),
+        hiddenOverlays(top.get("hiddenOverlays")));
   }
 
   /// Replaces the saved state. Creates the folder when it is the first save.
@@ -205,6 +208,14 @@ public final class SiteStateStore {
     } catch (IllegalArgumentException invalid) {
       return null;
     }
+  }
+
+  private static Set<String> hiddenOverlays(Object value) {
+    if (!(value instanceof List<?> ids)) return Set.of();
+    return ids.stream()
+        .filter(id -> id instanceof String text && !text.isBlank() && text.length() <= MAX_PATH)
+        .map(String.class::cast)
+        .collect(Collectors.toSet());
   }
 
   private static Map<String, SiteState.Dated> dates(Object value) {
@@ -610,6 +621,8 @@ public final class SiteStateStore {
     top.put("tabs", tabFields(state.tabs()));
     if (state.planned() != null) top.put("planned", plannedFields(state.planned()));
     if (!state.dates().isEmpty()) top.put("dates", dateFields(state.dates()));
+    if (!state.hiddenOverlays().isEmpty())
+      top.put("hiddenOverlays", List.copyOf(state.hiddenOverlays()));
     if (state.window() != null) {
       var window = bounds(state.window().bounds());
       window.put("screen", bounds(state.window().screen()));

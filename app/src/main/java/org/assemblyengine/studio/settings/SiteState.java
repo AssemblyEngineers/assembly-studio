@@ -6,12 +6,15 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /// What Studio remembers about one site between windows: the servers file and the server it was
 /// made from or last ran a command with, the region last fetched or chosen, where the 3D view
-/// looked from, which layers were shown, which files were open and where the window was.
+/// looked from, which layers were shown, which overlay layers of modules were switched off, which
+/// files were open and where the window was.
 ///
 /// It is a value, kept by [SiteStateStore] outside the site. Every part may be absent, because a
 /// site that has never been opened has none of it, and a part the store could not read is absent
@@ -32,6 +35,7 @@ import java.util.Map;
 /// @param dates when Studio confirmed a plan or first saw a receipt, by the plan or receipt id. The
 ///   run history those come from lasts only while Studio runs, and a file's own time moves when the
 ///   engine writes it again, as a roll back does to the receipt it undoes.
+/// @param hiddenOverlays the ids of the module overlay layers switched off in the key
 public record SiteState(
     Path serversFile,
     String server,
@@ -43,7 +47,8 @@ public record SiteState(
     Tabs tabs,
     Planned planned,
     Window window,
-    Map<String, Dated> dates) {
+    Map<String, Dated> dates,
+    Set<String> hiddenOverlays) {
   /// The most regions kept under a name.
   public static final int MAX_REGIONS = 100;
 
@@ -52,6 +57,9 @@ public record SiteState(
 
   /// The most dates kept, the newest.
   public static final int MAX_DATES = 500;
+
+  /// The most switched-off overlay layers kept.
+  public static final int MAX_HIDDEN_OVERLAYS = 256;
 
   /// What a remembered date measures, in the words the interface gives it.
   public enum DateSource {
@@ -117,7 +125,8 @@ public record SiteState(
         tabs,
         planned,
         window,
-        Map.of());
+        Map.of(),
+        Set.of());
   }
 
   public SiteState {
@@ -130,6 +139,10 @@ public record SiteState(
     layers = layers == null ? Layers.ALL : layers;
     tabs = tabs == null ? Tabs.NONE : tabs;
     dates = newest(dates == null ? Map.of() : dates);
+    var hidden = hiddenOverlays == null ? Set.<String>of() : hiddenOverlays;
+    hiddenOverlays =
+        Collections.unmodifiableSet(
+            new LinkedHashSet<>(hidden.stream().sorted().limit(MAX_HIDDEN_OVERLAYS).toList()));
   }
 
   private static Map<String, Dated> newest(Map<String, Dated> dates) {
@@ -157,7 +170,8 @@ public record SiteState(
         tabs,
         planned,
         window,
-        recorded);
+        recorded,
+        hiddenOverlays);
   }
 
   /// The state of a site Studio knows nothing about.
@@ -598,7 +612,8 @@ public record SiteState(
         tabs,
         planned,
         window,
-        dates);
+        dates,
+        hiddenOverlays);
   }
 
   /// Another name is another server, so what was known of the old one does not carry over.
@@ -614,7 +629,8 @@ public record SiteState(
         tabs,
         planned,
         window,
-        dates);
+        dates,
+        hiddenOverlays);
   }
 
   public SiteState withRegion(Region chosen) {
@@ -629,7 +645,8 @@ public record SiteState(
         tabs,
         planned,
         window,
-        dates);
+        dates,
+        hiddenOverlays);
   }
 
   public SiteState withRegions(Map<String, Region> saved) {
@@ -644,7 +661,8 @@ public record SiteState(
         tabs,
         planned,
         window,
-        dates);
+        dates,
+        hiddenOverlays);
   }
 
   public SiteState withView(View shown) {
@@ -659,7 +677,8 @@ public record SiteState(
         tabs,
         planned,
         window,
-        dates);
+        dates,
+        hiddenOverlays);
   }
 
   public SiteState withLayers(Layers shown) {
@@ -674,7 +693,8 @@ public record SiteState(
         tabs,
         planned,
         window,
-        dates);
+        dates,
+        hiddenOverlays);
   }
 
   public SiteState withTabs(Tabs open) {
@@ -689,7 +709,8 @@ public record SiteState(
         open,
         planned,
         window,
-        dates);
+        dates,
+        hiddenOverlays);
   }
 
   public SiteState withPlanned(Planned confirmed) {
@@ -704,7 +725,8 @@ public record SiteState(
         tabs,
         confirmed,
         window,
-        dates);
+        dates,
+        hiddenOverlays);
   }
 
   public SiteState withWindow(Window placed) {
@@ -719,6 +741,23 @@ public record SiteState(
         tabs,
         planned,
         placed,
-        dates);
+        dates,
+        hiddenOverlays);
+  }
+
+  public SiteState withHiddenOverlays(Set<String> hidden) {
+    return new SiteState(
+        serversFile,
+        server,
+        serverFacts,
+        region,
+        regions,
+        view,
+        layers,
+        tabs,
+        planned,
+        window,
+        dates,
+        hidden);
   }
 }
