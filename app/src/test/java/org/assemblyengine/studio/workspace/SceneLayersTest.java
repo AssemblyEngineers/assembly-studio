@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -32,6 +33,7 @@ import org.assemblyengine.studio.view3d.SceneComparison;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
+import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.assemblyengine.studio.workspace.preview.SceneMarks;
 import org.junit.jupiter.api.AfterEach;
@@ -270,6 +272,33 @@ class SceneLayersTest {
     assertFalse(view.sceneLayers().findings().isVisible());
     SwingUtilities.invokeAndWait(() -> view.run("scene.toggle-findings"));
     assertTrue(view.sceneLayers().findings().isVisible());
+  }
+
+  @Test
+  void theOpenPlansSidesAndChangesAreReachedFromAnyViewByCommand() throws Exception {
+    for (var id : List.of("scene.show-before", "scene.flip-plan", "scene.next-change"))
+      assertNotNull(view.unavailableReason(id), id);
+    choosePlan();
+    until(() -> view.unavailableReason("scene.next-change") == null);
+
+    SwingUtilities.invokeAndWait(() -> {
+      view.run("scene.mode-plan");
+      var home = view.view3dPane().camera();
+      view.run("scene.show-before");
+      assertSame(ViewMode.SCENE, view.view3dPane().mode());
+      assertTrue(view.isActionSelected("scene.show-before"));
+      view.run("scene.flip-plan");
+      assertTrue(view.isActionSelected("scene.show-after"));
+      view.run("scene.toggle-fade");
+      assertFalse(view.isActionSelected("scene.toggle-fade"));
+      assertEquals(home, view.view3dPane().camera(), "only going to a change moves the camera");
+      view.run("scene.next-change");
+      assertNotEquals(home, view.view3dPane().camera());
+    });
+    assertTrue(text().contains("1 of "));
+
+    SwingUtilities.invokeAndWait(() -> view.run("scene.toggle-plan"));
+    assertNotNull(view.unavailableReason("scene.next-change"));
   }
 
   @Test

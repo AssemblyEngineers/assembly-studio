@@ -328,7 +328,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// @param exact whether `cell` is the cell drawn there. Far ground is drawn in two by two blocks
   ///   at the height of the highest, so there only `x` and `z` are true and the level is not shown
   ///   or copied.
-  public record Pointed(org.assemblyengine.studio.serve.Point cell, String element, boolean exact) {
+  /// @param change what the open plan does to the cell, in words, or null when it does nothing
+  public record Pointed(
+      org.assemblyengine.studio.serve.Point cell, String element, boolean exact, String change) {
+    /// A cell no plan changes.
+    public Pointed(org.assemblyengine.studio.serve.Point cell, String element, boolean exact) {
+      this(cell, element, exact, null);
+    }
+
     /// A cell that is the one drawn.
     public Pointed(org.assemblyengine.studio.serve.Point cell, String element) {
       this(cell, element, true);
@@ -386,6 +393,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             }
           });
   private final JLayeredPane canvas = layers.component();
+  private final PlanChangesView planChanges =
+      new PlanChangesView(this::planLookChanged, this::frameChange);
   private org.assemblyengine.studio.serve.Point drawingPointer;
   private boolean drawingActive;
   private final ModeBar header;
@@ -1263,6 +1272,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     legendShelf.mountTooltipOn(canvas);
     canvas.add(pickBanner.bar(), JLayeredPane.PALETTE_LAYER);
     canvas.add(newElementsNotice, JLayeredPane.PALETTE_LAYER);
+    layers.planBar(planChanges.bar());
     add(canvas, BorderLayout.CENTER);
   }
 
@@ -1722,6 +1732,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     newElementsNotice.close();
     framing.cancelWait();
     pointer.close();
+    planChanges.close();
     previewNotices.close();
     notes.close();
     elementPicker.close();
@@ -2161,6 +2172,23 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     showReadout();
   }
 
+  /// How the view looks at the open plan.
+  public PlanChangesView planChanges() {
+    return planChanges;
+  }
+
+  private void frameChange(SliceSource.Extent bounds) {
+    navigation.frameChange(bounds);
+  }
+
+  private void planLookChanged() {
+    // The pointer may be over a block the other side does not have.
+    pointer.sceneInputsChanged();
+    showReadout();
+    canvas.revalidate();
+    push();
+  }
+
   /// Says on the readout what the plan and finding layers show, or clears it for null.
   public void layerNote(String text) {
     notes.layer(text);
@@ -2563,6 +2591,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     outlines.clearHits();
     syncProfileTab();
     header.show(mode);
+    planChanges.sceneShown(mode == ViewMode.SCENE);
     framing.frameDesignIfPending(outlines::authoredFramingExtent, framingView());
     refreshOutOfView();
     syncTerrain();
@@ -3058,8 +3087,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     requirePickEdt();
     Objects.requireNonNull(atRay);
     if (closed) return;
-    pointer.sceneCells(
-        ray -> canPickSceneCells() ? Optional.of(atRay.apply(ray)) : Optional.empty());
+    pointer.sceneCells(ray ->
+        canPickSceneCells()
+            ? Optional.of(
+                planChanges
+                    .pick(ray, cutRegion(), source.meshes())
+                    .orElseGet(() -> atRay.apply(ray)))
+            : Optional.empty());
     retireScenePointer();
   }
 
@@ -3121,6 +3155,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private String pointedNote() {
     var pointed = pointer.shown();
     if (pointed == null) return "";
+    if (pointed.change() != null) return pointed.change();
     if (!pointed.exact()) return "Height shows on nearer ground";
     return pointed.element() == null ? "" : "Design cell of " + pointed.element();
   }
@@ -3758,7 +3793,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         openingPreview.placement(),
         rendering.revision(),
         pose.walking(),
-        0);
+        planChanges.look());
   }
 
   private void push() {

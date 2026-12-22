@@ -82,7 +82,7 @@ class ComponentHexLiteralTest {
                   "Map.entry(\"minecraft:birch_leaves\", 0x80A755),",
                   "Map.entry(\"minecraft:lily_pad\", 0x208030),",
                   "Map.entry(\"minecraft:redstone_wire\", 0x4C0000));",
-                  "private static final int NO_MODEL = 0xFF00FF;")),
+                  "static final int NO_MODEL = 0xFF00FF;")),
           entry("view3d/DesignIndex.java", Set.of("return (tx << 32) ^ (tz & 0xffffffffL);")),
           entry("view3d/DesignLayer.java", Set.of("return (tx << 32) ^ (tz & 0xffffffffL);")),
           entry(
@@ -93,6 +93,7 @@ class ComponentHexLiteralTest {
               Set.of(
                   "private static final int TIME_ELAPSED = 0x88BF;",
                   "order[rank] = (int) (keys[t.count - 1 - rank] & 0xffffffffL);")),
+          entry("view3d/HiddenCells.java", Set.of("mixed *= 0x2c1b3c6d;")),
           entry(
               "view3d/HighlightMesh.java",
               Set.of("return (tx << 32) ^ (tz & 0xffffffffL);", ".put((byte) 0xff);")),

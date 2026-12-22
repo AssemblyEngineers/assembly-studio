@@ -42,8 +42,7 @@ final class RenderThread implements AutoCloseable {
   /// @param placement the opening authority this draw belongs to
   /// @param sceneRevision the scene change this draw includes, or [#INCOMPLETE_SCENE] during upload
   /// @param walking whether the pose walks, which picks the near plane the draw and the frustum use
-  /// @param split the share of the width, from the left, that shows a comparison's Before. The rest
-  ///   shows After.
+  /// @param look how a comparison the scene has is shown
   record Params(
       Camera camera,
       CutRegion cut,
@@ -58,7 +57,7 @@ final class RenderThread implements AutoCloseable {
       long placement,
       long sceneRevision,
       boolean walking,
-      double split) {
+      ComparisonLook look) {
     Params(
         Camera camera,
         CutRegion cut,
@@ -86,7 +85,7 @@ final class RenderThread implements AutoCloseable {
           placement,
           sceneRevision,
           false,
-          0);
+          ComparisonLook.AFTER);
     }
 
     Params(
@@ -125,7 +124,7 @@ final class RenderThread implements AutoCloseable {
           placement,
           revision,
           walking,
-          split);
+          look);
     }
 
     boolean matchesViewport(int pixelsWide, int pixelsHigh, float pixelScale, CutRegion cutRegion) {
@@ -514,7 +513,7 @@ final class RenderThread implements AutoCloseable {
             ? new GlScene.SeeThrough(
                 (float) camera.x(), (float) camera.y(), (float) camera.z(), p.seeThrough())
             : GlScene.SeeThrough.OFF;
-    scene.divide(p.split(), p.width(), p.height());
+    scene.compareAs(p.look(), p.width(), p.height());
     long drawBegun = System.nanoTime();
     scene.draw(
         camera.viewProjection((double) p.width() / p.height(), p.walking()),

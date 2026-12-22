@@ -372,6 +372,33 @@ public final class Actions {
     addKeyedLocal("scene.toggle-see-through", "Show buried cells", "alt meta 0", "ctrl alt 0");
     addKeyedLocal("scene.toggle-plan", "Show or hide plan changes", "alt meta 3", "ctrl alt 3");
     addKeyedLocal(
+        "scene.show-before",
+        "Show the world before the plan",
+        "alt shift 1",
+        "alt shift 1",
+        "compare diff");
+    addKeyedLocal(
+        "scene.show-after",
+        "Show the world after the plan",
+        "alt shift 2",
+        "alt shift 2",
+        "compare diff");
+    // Tapped, this key changes sides. Held, it shows the other side for as long as it is down.
+    addKeyedLocal("scene.flip-plan", "Flip between before and after", "F9", "F9", "compare diff");
+    addKeyedLocal("scene.next-change", "Next change in 3D", "alt F7", "alt F7", "plan diff");
+    addKeyedLocal(
+        "scene.previous-change",
+        "Previous change in 3D",
+        "alt shift F7",
+        "alt shift F7",
+        "plan diff");
+    addKeyedLocal(
+        "scene.toggle-fade",
+        "Fade what the plan leaves alone",
+        "alt shift 4",
+        "alt shift 4",
+        "dim world");
+    addKeyedLocal(
         "scene.toggle-findings", "Show or hide finding markers", "alt meta 4", "ctrl alt 4");
     addKeyedLocal("scene.show-finding", "Go to finding in 3D", "alt meta 5", "ctrl alt 5");
     addLocal("slice.toggle-world", "Show or hide world in Top and Side");
@@ -472,7 +499,7 @@ public final class Actions {
         "ae --json receipt note {plan} --by {who} --render {file}");
     addLocal("plan.compare", "Compare with another plan…", "compare plans");
     addLocal("plan.show-history", "Show applied changes", "plan history receipts rollback earlier");
-    addLocal("plan.show-in-preview", "Show plan in preview", "plan mode top view cells");
+    addLocal("plan.show-in-preview", "Show plan in preview", "before after compare cells");
     addLocal("plan.copy-id", "Copy plan id");
     addLocal("plan.retry-renders", "Retry saved renders");
     addLocal("plan.stop-render", "Stop render");

@@ -196,6 +196,28 @@ final class ViewNavigation {
 
   /// Frames a finding with the same surrounding context as a selected shape.
   void frameFinding(SliceSource.Extent bounds) {
+    frameBox(ViewSelection.withContext(bounds));
+  }
+
+  /// Goes to a group of changes, with a quarter of its longest side around it and no less than two
+  /// blocks, so a single cell still shows what it touches.
+  void frameChange(SliceSource.Extent bounds) {
+    int longest =
+        Math.max(
+            bounds.maxX() - bounds.minX(),
+            Math.max(bounds.maxY() - bounds.minY(), bounds.maxZ() - bounds.minZ()));
+    int margin = Math.max(2, longest / 4);
+    frameBox(
+        new SliceSource.Extent(
+            bounds.minX() - margin,
+            bounds.minY() - margin,
+            bounds.minZ() - margin,
+            bounds.maxX() + margin,
+            bounds.maxY() + margin,
+            bounds.maxZ() + margin));
+  }
+
+  private void frameBox(SliceSource.Extent box) {
     int w = viewport.width(), h = viewport.height();
     if (w <= 0 || h <= 0) return;
     leaveWalk();
@@ -203,7 +225,7 @@ final class ViewNavigation {
     if (area.isEmpty()) area = new Rectangle(0, 0, w, h);
     var fitted =
         new SceneProjection(pose.camera(), w, h, area, false, viewport.paletteClearEdge())
-            .frameCentered(ViewSelection.withContext(bounds), StudioTheme.px("space-8"));
+            .frameCentered(box, StudioTheme.px("space-8"));
     if (fitted != null) goToPlace(fitted);
   }
 

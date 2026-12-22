@@ -208,6 +208,7 @@ class WorkspaceAvailabilityTest {
           scene.cancel-loading scene.retry-loading scene.loading-details
           inspector.addSiteSetting inspector.removeSiteSetting inspector.resetToSite
           inspector.saveRequiredSiteSettings inspector.cancelRequiredSiteSettings
+          scene.show-before scene.show-after scene.flip-plan scene.next-change scene.previous-change scene.toggle-fade
           inspector.addShape scene.next-shape scene.previous-shape view.nearest-design-layer view.nearest-changed-layer view.show-selection plan.show-in-preview view.show-new-elements view.dismiss-new-elements view.copy-position proposal.togglePreview
           go.element go.definition go.references go.next-finding go.prev-finding go.back go.forward go.newest-plan go.newest-receipt
           window.close window.minimize window.zoom window.full-screen window.next window.welcome window.bring-all-to-front edit.delete
@@ -309,6 +310,7 @@ class WorkspaceAvailabilityTest {
           scene.cancel-loading scene.retry-loading scene.loading-details
           inspector.addSiteSetting inspector.removeSiteSetting inspector.resetToSite
           inspector.saveRequiredSiteSettings inspector.cancelRequiredSiteSettings
+          scene.show-before scene.show-after scene.flip-plan scene.next-change scene.previous-change scene.toggle-fade
           inspector.addShape scene.next-shape scene.previous-shape view.nearest-design-layer view.nearest-changed-layer view.show-selection view.show-new-elements view.dismiss-new-elements view.copy-position proposal.togglePreview
           language.choose-engine engine.connection language.use-default-engine language.restart language.disconnect engine.keep-waiting language.trust language.forget-trust edit.format-document go.hover
           go.definition go.references go.back go.forward

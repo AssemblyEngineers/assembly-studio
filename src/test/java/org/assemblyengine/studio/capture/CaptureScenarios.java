@@ -30,6 +30,7 @@ final class CaptureScenarios {
     workspaces();
     extensions();
     tasks();
+    plans();
     preview();
     overlays();
     otherSites();
@@ -122,6 +123,42 @@ final class CaptureScenarios {
     stage.edt(() -> WorkspaceParts.extensionTools(stage.workspace(), "Earthworks", tools));
   }
 
+  private void plans() {
+    add(
+        "plans",
+        "The plan and what it would change",
+        List.of(LAPTOP),
+        stage -> stage.run("view.plan"));
+    add(
+        "plan-changes",
+        "The first change of the open plan, in the 3D view",
+        List.of(LAPTOP),
+        stage -> {
+          stage.run("view.plan");
+          stage.run("plan.show-in-preview");
+          stage.await(
+              "the plan's changes",
+              () -> stage.workspace().unavailableReason("scene.next-change") == null);
+          stage.run("scene.next-change");
+        });
+    add(
+        "plan-history",
+        "What was applied to the world",
+        List.of(LAPTOP),
+        stage -> stage.run("plan.show-history"));
+    add(
+        "material",
+        "The current design's plan materials",
+        List.of(LAPTOP),
+        stage -> {
+          stage.run("view.material");
+          // The count runs off the event thread, and the pane says nothing of it until it starts,
+          // so wait for a total rather than for the progress line to go.
+          stage.await(
+              "the material count", () -> CaptureStage.mentions(stage.frame(), "Cells to write"));
+        });
+  }
+
   private void tasks() {
     add(
         "agent",
@@ -156,27 +193,6 @@ final class CaptureScenarios {
         "Review with no proposal waiting",
         List.of(LAPTOP, DESKTOP),
         stage -> stage.run("view.review"));
-    add(
-        "plans",
-        "The plan and what it would change",
-        List.of(LAPTOP),
-        stage -> stage.run("view.plan"));
-    add(
-        "plan-history",
-        "What was applied to the world",
-        List.of(LAPTOP),
-        stage -> stage.run("plan.show-history"));
-    add(
-        "material",
-        "The current design's plan materials",
-        List.of(LAPTOP),
-        stage -> {
-          stage.run("view.material");
-          // The count runs off the event thread, and the pane says nothing of it until it starts,
-          // so wait for a total rather than for the progress line to go.
-          stage.await(
-              "the material count", () -> CaptureStage.mentions(stage.frame(), "Cells to write"));
-        });
     add("explore", "Tools and extensions", List.of(LAPTOP), stage -> stage.run("studio.explore"));
     add(
         "inspector",

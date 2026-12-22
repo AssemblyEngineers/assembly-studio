@@ -15,7 +15,8 @@ import org.assemblyengine.studio.workspace.site.ElementSelection;
 /// They are two commands because one button that framed an element, or switched to Plan mode when
 /// only a plan was selected, moved the camera somewhere the person did not expect. An element's
 /// framing and the reveal that may follow it belong to [SelectionReveal]. A plan owns the camera
-/// itself: it is shown in Plan mode, after its files have been read if they have not.
+/// itself: it is shown before and after in 3D, or as cells where Top or Side is already up, after
+/// its files have been read if they have not.
 final class PreviewSelection {
   private static final String SHOW = "view.show-selection";
   static final String SHOW_PLAN = "plan.show-in-preview";
@@ -59,7 +60,7 @@ final class PreviewSelection {
         () -> {
           if (!previewShowing()) dock.revealPreview();
           camera.move(() -> {
-            if (!inPlanMode()) view.setMode(ViewMode.PLAN);
+            if (!drawsPlans()) view.setMode(ViewMode.SCENE);
           });
         };
     var plan = plans.selectedPlanId();
@@ -73,7 +74,7 @@ final class PreviewSelection {
     if (!preview.isPlan(plan)) return null;
     if (!preview.isPlanAvailable()) return "Studio couldn’t show this plan’s cells.";
     if (!preview.planReason().isEmpty()) return "This plan contains no cells.";
-    return previewShowing() && inPlanMode() ? "The plan is already in the preview." : null;
+    return previewShowing() && drawsPlans() ? "The plan is already in the preview." : null;
   }
 
   private String unavailableReason() {
@@ -84,8 +85,11 @@ final class PreviewSelection {
     return previewShowing() ? "The selection is already in view." : "The preview is hidden.";
   }
 
-  private boolean inPlanMode() {
-    return view.mode() == ViewMode.PLAN || view.mode() == ViewMode.ELEVATION;
+  private boolean drawsPlans() {
+    return switch (view.mode()) {
+      case SCENE, PLAN, ELEVATION -> true;
+      case RENDER, PROFILE -> false;
+    };
   }
 
   private boolean previewShowing() {

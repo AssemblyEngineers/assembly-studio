@@ -118,6 +118,7 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `notes` | Notes placed in the world |
 | `review` | Review with no proposal waiting |
 | `plans` | The plan and what it would change |
+| `plan-changes` | The first change of the open plan, in the 3D view |
 | `plan-history` | What was applied to the world |
 | `explore` | Tools and extensions |
 | `inspector` | The selected element's fields |

@@ -248,6 +248,7 @@ final class GlScene {
   private boolean worldIsBefore;
   // The share of the frame's width, from the left, that shows Before.
   private double split;
+  private boolean faded;
   private int width;
   private int height;
 
@@ -326,6 +327,8 @@ final class GlScene {
       uniform ivec3 uHiddenLow;
       uniform ivec3 uHiddenHigh;
       uniform float uHideFrom;
+      // Whether the world's cells that are not in that table are faded.
+      uniform int uFade;
       out vec4 color;
 
       // How far a marked cell is pulled toward its mark's color, by mark: written, in place, held
@@ -339,6 +342,9 @@ final class GlScene {
       // The opacity of water that has no texture, which is a flat color. It is the alpha of the
       // game's water texture, 160 of 255.
       const float FLAT_TRANSLUCENT_ALPHA = 0.63;
+      // How much of its color and how much of its contrast a faded cell loses.
+      const float FADE_GREY = 0.5;
+      const float FADE_CANVAS = 0.2;
       // The way each face of a see-through box looks out, by the tint alpha HighlightMesh gives
       // it: up, down, north, south, west and east. Any other alpha is a quad drawn from both sides.
       const vec3 FACE_OUT[7] = vec3[7](vec3(0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0),
@@ -387,6 +393,7 @@ final class GlScene {
         vec3 down = dFdy(vLocal);
         vec3 normal = cross(across, down);
         float area = length(across) * length(down);
+        bool compared = false;
         if (area < 1e-20 || length(normal) < 1e-3 * area) {
           if (all(greaterThan(vLocal, cutLow)) && all(lessThan(vLocal, cutHigh))) discard;
         } else {
@@ -396,8 +403,8 @@ final class GlScene {
           bool underside = facing.y < -0.5 && abs(vLocal.y - cutLow.y) < 0.001;
           if (all(greaterThanEqual(owner, cutLow)) && all(lessThan(owner, cutHigh)) && !underside)
             discard;
-          if (uHiddenSlots > 0 && gl_FragCoord.x >= uHideFrom
-              && hiddenCell(ivec3(floor(owner)) + ivec3(uOrigin))) discard;
+          compared = uHiddenSlots > 0 && hiddenCell(ivec3(floor(owner)) + ivec3(uOrigin));
+          if (compared && gl_FragCoord.x >= uHideFrom) discard;
         }
         float see = 1.0;
         if (uSeePass != 0) {
@@ -457,6 +464,10 @@ final class GlScene {
           rgb = mix(rgb, uMark[mark], strength);
         }
         if ((vFlags & 1u) != 0u) rgb *= float((vFlags >> 8) & 255u) / 255.0;
+        if (uFade != 0 && !compared) {
+          rgb = mix(rgb, vec3(dot(rgb, vec3(0.2126, 0.7152, 0.0722))), FADE_GREY);
+          rgb = mix(rgb, uFogColor, FADE_CANVAS);
+        }
         // Far cells sink toward the canvas so the near ones read in front of them. A marked cell
         // keeps its color whatever its distance, since the color is what it says, and so does the
         // floor under a tile, which is one dark in every theme.
@@ -492,6 +503,7 @@ final class GlScene {
   private final int eyeUniform;
   private final int fogColorUniform;
   private final int fogUniform;
+  private final int fadeUniform;
   private final HiddenCellTable hidden;
   private final GroundGrid grid;
   private final Backdrop backdrop;
@@ -599,6 +611,7 @@ final class GlScene {
     eyeUniform = glGetUniformLocation(program, "uEye");
     fogColorUniform = glGetUniformLocation(program, "uFogColor");
     fogUniform = glGetUniformLocation(program, "uFog");
+    fadeUniform = glGetUniformLocation(program, "uFade");
     hidden = new HiddenCellTable(program);
     grid = new GroundGrid();
     backdrop = new Backdrop();
@@ -1141,10 +1154,10 @@ final class GlScene {
     static final SeeThrough OFF = new SeeThrough(0, 0, 0, 0);
   }
 
-  /// Says how the next frames show a comparison: Before over the first `share` of a frame `width`
-  /// by `height` pixels, from its left edge, and After over the rest.
-  void divide(double share, int width, int height) {
-    split = share;
+  /// Says how the next frames, of `width` by `height` pixels, show a comparison.
+  void compareAs(ComparisonLook look, int width, int height) {
+    split = look.split();
+    faded = look.faded();
     this.width = width;
     this.height = height;
   }
@@ -1381,6 +1394,7 @@ final class GlScene {
   private void hideFor(Pass pass) {
     if (pass == Pass.WORLD) hidden.from(worldIsBefore ? divider() : 0);
     else hidden.off();
+    glUniform1i(fadeUniform, pass == Pass.WORLD && comparing && faded ? 1 : 0);
   }
 
   // The opaque quads of the pass's tiles, which are the first of each mesh.

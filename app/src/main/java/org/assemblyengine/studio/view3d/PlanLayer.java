@@ -1,7 +1,6 @@
 package org.assemblyengine.studio.view3d;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -39,13 +38,10 @@ public final class PlanLayer implements AutoCloseable {
     }
   }
 
-  /// The box a plan's changed cells fill, in blocks.
-  public record Extent(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {}
-
   /// What the layer says about the plan it was last given.
   ///
   /// @param plan the plan's label
-  /// @param extent where its changed cells are, or null when none could be drawn
+  /// @param changes the changed cells, none when they could not be read
   /// @param worldIsBefore whether the plan was made from the world snapshot now drawn
   /// @param failure why none could be drawn, or null
   public record State(
@@ -55,9 +51,14 @@ public final class PlanLayer implements AutoCloseable {
       int removed,
       boolean truncated,
       boolean drawnInFull,
-      Extent extent,
+      PlanChangeIndex changes,
       boolean worldIsBefore,
-      String failure) {}
+      String failure) {
+    /// The box the changed cells fill, or null when none could be drawn.
+    public SliceSource.Extent extent() {
+      return changes.extent();
+    }
+  }
 
   /// The most boxes the marks are built from, so a plan whose cells are all apart is a mesh of
   /// bounded size. Cells past it have no mark, and [State#drawnInFull] says so.
@@ -137,24 +138,10 @@ public final class PlanLayer implements AutoCloseable {
 
   private static State describe(String plan, Loaded loaded, boolean drawnInFull) {
     if (loaded.failure() != null)
-      return new State(plan, 0, 0, 0, false, true, null, true, loaded.failure());
+      return new State(
+          plan, 0, 0, 0, false, true, PlanChangeIndex.of(List.of()), true, loaded.failure());
     int[] counts = new int[Kind.values().length];
-    int minX = Integer.MAX_VALUE;
-    int minY = Integer.MAX_VALUE;
-    int minZ = Integer.MAX_VALUE;
-    int maxX = Integer.MIN_VALUE;
-    int maxY = Integer.MIN_VALUE;
-    int maxZ = Integer.MIN_VALUE;
-    for (var cell : loaded.cells()) {
-      counts[cell.kind().ordinal()]++;
-      minX = Math.min(minX, cell.x());
-      minY = Math.min(minY, cell.y());
-      minZ = Math.min(minZ, cell.z());
-      maxX = Math.max(maxX, cell.x());
-      maxY = Math.max(maxY, cell.y());
-      maxZ = Math.max(maxZ, cell.z());
-    }
-    var extent = loaded.cells().isEmpty() ? null : new Extent(minX, minY, minZ, maxX, maxY, maxZ);
+    for (var cell : loaded.cells()) counts[cell.kind().ordinal()]++;
     return new State(
         plan,
         counts[Kind.ADDED.ordinal()],
@@ -162,7 +149,7 @@ public final class PlanLayer implements AutoCloseable {
         counts[Kind.REMOVED.ordinal()],
         loaded.truncated(),
         drawnInFull,
-        extent,
+        PlanChangeIndex.of(loaded.cells()),
         loaded.worldIsBefore(),
         null);
   }
@@ -170,8 +157,7 @@ public final class PlanLayer implements AutoCloseable {
   /// The plan's cells as the comparison takes them.
   static ComparisonBuild.Compared compared(Loaded loaded) {
     var ordered = new ArrayList<>(loaded.cells());
-    ordered.sort(
-        Comparator.comparingInt(Change::y).thenComparingInt(Change::z).thenComparingInt(Change::x));
+    ordered.sort(PlanChangeIndex.ORDER);
     var changes = new ArrayList<ReviewLayer.Box>();
     for (var row : rows(ordered, Change::kind)) {
       var first = row.getFirst();

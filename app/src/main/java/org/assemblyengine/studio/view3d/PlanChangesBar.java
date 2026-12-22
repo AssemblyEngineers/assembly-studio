@@ -1,0 +1,142 @@
+package org.assemblyengine.studio.view3d;
+
+import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.event.MouseAdapter;
+import java.awt.geom.RoundRectangle2D;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import javax.swing.AbstractButton;
+import javax.swing.ButtonGroup;
+import javax.swing.JButton;
+import javax.swing.JLabel;
+import javax.swing.JToggleButton;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.Icons;
+import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.view3d.PlanChangesView.Side;
+
+/// The bar that floats over the 3D view while a plan is open: the side that shows, the steps
+/// through its changes and whether the rest is faded.
+///
+/// In a narrow view it lets go of the fade switch first and then the count. Both stay in the
+/// Preview menu and the command palette.
+final class PlanChangesBar extends StudioPanel {
+  private final PlanChangesView view;
+  private final Map<Side, JToggleButton> sides = new EnumMap<>(Side.class);
+  private final JLabel count = Ui.small("", "text-secondary");
+  private final JToggleButton fade = Buttons.quietToggle("Fade the rest", Buttons.Height.COMPACT);
+
+  PlanChangesBar(PlanChangesView view) {
+    super(new BorderLayout(StudioTheme.px("space-12"), 0));
+    this.view = view;
+    setName("planChangesBar");
+    setOpaque(false);
+    setVisible(false);
+    getAccessibleContext().setAccessibleName("Plan changes");
+    int pad = StudioTheme.px("space-4");
+    setBorder(Ui.pad(pad, pad, pad, pad));
+    var group = new ButtonGroup();
+    var shown = Ui.row(StudioTheme.px("space-2"));
+    for (var side : Side.values()) {
+      var button = Buttons.quietToggle(label(side), Buttons.Height.COMPACT);
+      names(button, action(side));
+      button.addActionListener(event -> view.choose(side));
+      group.add(button);
+      sides.put(side, button);
+      shown.add(button);
+    }
+    var previous = step("chevron-left", "scene.previous-change", view::previous);
+    var next = step("chevron-right", "scene.next-change", view::next);
+    count.setName("planChangesCount");
+    names(fade, "scene.toggle-fade");
+    fade.addActionListener(event -> view.toggleFaded());
+    add(shown, BorderLayout.WEST);
+    add(Ui.row(StudioTheme.px("space-4"), previous, count, next), BorderLayout.CENTER);
+    add(fade, BorderLayout.EAST);
+    // Without a listener of its own a press between the buttons would reach the scene below.
+    addMouseListener(new MouseAdapter() {});
+  }
+
+  static String label(Side side) {
+    return switch (side) {
+      case BEFORE -> "Before";
+      case AFTER -> "After";
+    };
+  }
+
+  static String action(Side side) {
+    return switch (side) {
+      case BEFORE -> "scene.show-before";
+      case AFTER -> "scene.show-after";
+    };
+  }
+
+  private static JButton step(String icon, String id, Runnable run) {
+    var button = Buttons.quiet(Icons.get(icon), Actions.get(id).name(), Buttons.Height.COMPACT);
+    names(button, id);
+    button.addActionListener(event -> run.run());
+    return button;
+  }
+
+  private static void names(AbstractButton button, String id) {
+    var action = Actions.get(id);
+    button.setName(id);
+    button.putClientProperty("studio.actionId", id);
+    button.setToolTipText(
+        action.keyText().isBlank() ? action.name() : action.name() + " (" + action.keyText() + ")");
+  }
+
+  void refresh() {
+    setVisible(view.barShown());
+    sides.forEach((side, button) -> on(button, side == view.side()));
+    on(fade, view.faded());
+    int groups = view.groups().size();
+    String total = String.format(Locale.ROOT, "%,d", groups);
+    count.setText(
+        view.at() < 0
+            ? total + (groups == 1 ? " change" : " changes")
+            : String.format(Locale.ROOT, "%,d of %s", view.at() + 1, total));
+    revalidate();
+    repaint();
+  }
+
+  /// The selected fill is faint on the bar's own raised surface, so the words tell the two apart.
+  private static void on(JToggleButton button, boolean on) {
+    button.setSelected(on);
+    StudioTheme.fg(button, on ? "text-primary" : "text-muted");
+  }
+
+  /// Leaves out what does not fit `room`, and returns the bar's size.
+  Dimension fit(int room) {
+    fade.setVisible(true);
+    count.setVisible(true);
+    for (var part : List.of(fade, count)) {
+      if (getPreferredSize().width <= room) break;
+      part.setVisible(false);
+    }
+    var size = getPreferredSize();
+    return new Dimension(Math.min(size.width, Math.max(0, room)), size.height);
+  }
+
+  @Override
+  protected void paintComponent(Graphics graphics) {
+    var g = (Graphics2D) graphics.create();
+    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+    float arc = StudioTheme.px("radius-pane") * 2f;
+    var card = new RoundRectangle2D.Float(0, 0, getWidth() - 1, getHeight() - 1, arc, arc);
+    g.setColor(StudioTheme.color("surface-raised"));
+    g.fill(card);
+    g.setColor(StudioTheme.color("border-subtle"));
+    g.draw(card);
+    g.dispose();
+  }
+}

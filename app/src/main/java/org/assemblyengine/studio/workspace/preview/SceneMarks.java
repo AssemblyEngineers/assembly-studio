@@ -361,6 +361,7 @@ public final class SceneMarks {
     var state = plan.state();
     var failed = state != null && state.failure() != null && plan.isVisible() ? state : null;
     updatePlanFailure(failed);
+    pane.planChanges().show(state, plan.isVisible());
     if (state != null) {
       if (state.failure() == null) parts.add(planCaption(state));
       if (!plan.isVisible()) parts.add("Hiding the plan.");
@@ -437,7 +438,7 @@ public final class SceneMarks {
           new TileStreamer.PreviewProgress(message, 0, 0, failed.failure(), null, null));
   }
 
-  private void frame(PlanLayer.Extent extent) {
+  private void frame(SliceSource.Extent extent) {
     double spanX = extent.maxX() - extent.minX() + 1;
     double spanZ = extent.maxZ() - extent.minZ() + 1;
     var base = pane.framingCamera();

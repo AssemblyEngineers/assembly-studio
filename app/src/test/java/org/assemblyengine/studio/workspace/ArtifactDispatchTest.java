@@ -51,7 +51,6 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
-import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.command.CommandForm;
@@ -270,8 +269,15 @@ class ArtifactDispatchTest {
     try {
       awaitLoaded(view);
       awaitState(() -> PlanTestHooks.readWhole(view.planPane(), BOX), "the default plan");
-      SwingUtilities.invokeAndWait(() -> view.run("plan.show-in-preview"));
-      awaitState(() -> view.view3dPane().mode() == ViewMode.PLAN, "the plan cells in Top");
+      SwingUtilities.invokeAndWait(() -> {
+        view.run("scene.mode-plan");
+        view.run("plan.show-in-preview");
+      });
+      awaitState(
+          () ->
+              "The plan is already in the preview."
+                  .equals(view.unavailableReason("plan.show-in-preview")),
+          "the plan cells in Top");
 
       var catalogs = new LinkedBlockingQueue<Runnable>();
       var details = new LinkedBlockingQueue<Runnable>();

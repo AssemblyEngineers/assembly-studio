@@ -55,6 +55,7 @@ final class PreviewCanvas {
   private JComponent palette;
   // What the canvas holds for the palette: the palette under the edge that a short canvas needs.
   private JLayer<JComponent> paletteLayer;
+  private PlanChangesBar planBar;
   private AnnotationBar annotationBar;
   private AnnotationPopover annotationPopover;
   private Supplier<Rectangle> annotationPopoverAnchor;
@@ -96,6 +97,11 @@ final class PreviewCanvas {
       annotationBar.setBounds(
           0, canvas.getHeight() - promptHeight - barHeight, available, barHeight);
     int top = layout.contentTop() + gap;
+    if (planBar != null && planBar.isVisible()) {
+      var size = planBar.fit(available - left - 2 * gap);
+      planBar.setBounds(left + (available - left - size.width) / 2, top, size.width, size.height);
+      top += size.height + gap;
+    }
     if (banner.bar().isVisible()) {
       var size = banner.bar().getPreferredSize();
       int width = Math.min(size.width, Math.max(0, available - left - 2 * gap));
@@ -186,6 +192,12 @@ final class PreviewCanvas {
     paletteLayer = PaletteEdge.around(tools);
     canvas.add(paletteLayer, JLayeredPane.PALETTE_LAYER);
     canvas.revalidate();
+  }
+
+  /// Floats the bar for the open plan at the top of the canvas.
+  void planBar(PlanChangesBar bar) {
+    planBar = bar;
+    canvas.add(bar, JLayeredPane.PALETTE_LAYER);
   }
 
   private void layOutInset(int promptHeight, int gap) {
@@ -293,10 +305,11 @@ final class PreviewCanvas {
     return SwingUtilities.convertRectangle(canvas, control.getBounds(), surface);
   }
 
-  /// What floats over the drawing in `surface`'s coordinates: the prompt, the inset, the annotation
-  /// overlays and the hints.
+  /// What floats over the drawing in `surface`'s coordinates: the plan's bar, the prompt, the
+  /// inset, the annotation overlays and the hints.
   List<Rectangle> obstructions(Component surface) {
-    var floating = new ArrayList<Rectangle>(5);
+    var floating = new ArrayList<Rectangle>(6);
+    if (planBar != null && planBar.isVisible()) floating.add(boundsIn(planBar, surface));
     if (promptShowing()) floating.add(boundsIn(prompt, surface));
     if (annotationBarShowing()) floating.add(boundsIn(annotationBar, surface));
     if (annotationPopover != null && annotationPopover.isVisible())

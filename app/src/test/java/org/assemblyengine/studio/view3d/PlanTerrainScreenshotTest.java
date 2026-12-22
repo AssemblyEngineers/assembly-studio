@@ -1,7 +1,6 @@
 package org.assemblyengine.studio.view3d;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -106,23 +105,39 @@ class PlanTerrainScreenshotTest {
           new Camera(x0 + 4, deck - 3, z0 + 4, Math.toRadians(150), Math.toRadians(48), 24));
     });
     try {
-      View3dPaneTest.awaitFrame(pane[0]);
+      View3dPaneTest.awaitCurrentSceneFrame(pane[0]);
       var before = View3dPaneTest.paint(pane[0]);
       View3dPaneTest.write(before, name("before", theme));
       scene.plan().load("p-terrain", () -> new PlanLayer.Loaded(cells, false, true, null));
       long deadline = System.nanoTime() + 20_000_000_000L;
-      var after = before;
-      while (LayersScreenshotTest.differing(before, after) < 4000 && System.nanoTime() < deadline) {
-        Thread.sleep(20);
-        after = View3dPaneTest.paint(pane[0]);
-      }
+      while (scene.comparison() == SceneComparison.NONE && System.nanoTime() < deadline)
+        Thread.sleep(10);
+      var after = changedFrom(pane[0], before);
       View3dPaneTest.write(after, name("after", theme));
-      assertTrue(
-          LayersScreenshotTest.differing(before, after) >= 4000, "the plan reaches the screen");
+      var state = scene.plan().state();
+      SwingUtilities.invokeAndWait(() -> {
+        pane[0].planChanges().show(state, true);
+        View3dPaneTest.layoutAfresh(pane[0]);
+      });
+      var opened = changedFrom(pane[0], after);
+      View3dPaneTest.write(opened, name("opened", theme));
+      SwingUtilities.invokeAndWait(() -> pane[0].planChanges().flip());
+      View3dPaneTest.write(changedFrom(pane[0], opened), name("flipped", theme));
     } finally {
       SwingUtilities.invokeAndWait(pane[0]::close);
       scene.close();
     }
+  }
+
+  /// Waits for a picture that is not `last`, since a frame is drawn on a thread of its own.
+  private static BufferedImage changedFrom(View3dPane pane, BufferedImage last) throws Exception {
+    long deadline = System.nanoTime() + 20_000_000_000L;
+    while (System.nanoTime() < deadline) {
+      var next = View3dPaneTest.paint(pane);
+      if (LayersScreenshotTest.differing(last, next) >= 4000) return next;
+      Thread.sleep(20);
+    }
+    throw new AssertionError("The view did not change");
   }
 
   private static String name(String side, Theme theme) {

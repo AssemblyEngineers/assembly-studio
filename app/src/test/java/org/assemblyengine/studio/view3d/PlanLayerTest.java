@@ -146,7 +146,7 @@ class PlanLayerTest {
       assertEquals(1, state.replaced());
       assertEquals(1, state.removed());
       assertFalse(state.truncated());
-      assertEquals(new PlanLayer.Extent(-2, 2, 3, 5, 9, 7), state.extent());
+      assertEquals(new SliceSource.Extent(-2, 2, 3, 5, 9, 7), state.extent());
     }
   }
 

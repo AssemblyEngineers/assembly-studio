@@ -1,0 +1,185 @@
+package org.assemblyengine.studio.view3d;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Container;
+import java.awt.KeyboardFocusManager;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
+import java.util.ArrayList;
+import java.util.List;
+import javax.swing.JLabel;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.PlanCellFiles.Change;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.PlanChangesView.Side;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class PlanChangesViewTest {
+  private final List<SliceSource.Extent> visited = new ArrayList<>();
+  private PlanChangesView view;
+
+  @BeforeEach
+  void openView() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      view = new PlanChangesView(() -> {}, visited::add);
+    });
+  }
+
+  private static PlanLayer.State plan(String id, boolean worldIsBefore, Change... cells) {
+    return new PlanLayer.State(
+        id, 0, 0, 0, false, true, PlanChangeIndex.of(List.of(cells)), worldIsBefore, null);
+  }
+
+  private static PlanLayer.State threeApart(String id) {
+    return plan(
+        id,
+        true,
+        PlanChanges.add(0, 0, 0),
+        PlanChanges.replace(10, 0, 0),
+        PlanChanges.remove(20, 0, 0));
+  }
+
+  private String count() {
+    for (var part : view.bar().getComponents())
+      if (part instanceof Container row)
+        for (var child : row.getComponents())
+          if (child instanceof JLabel label && "planChangesCount".equals(label.getName()))
+            return label.getText();
+    throw new AssertionError("The bar has no count");
+  }
+
+  @Test
+  void aPlanOpensOnAfterAndAnotherPlanStartsAgain() {
+    assertNotNull(view.unavailable());
+    assertFalse(view.barShown());
+
+    view.show(threeApart("p-1"), true);
+    assertNull(view.unavailable());
+    assertTrue(view.barShown());
+    assertEquals(new ComparisonLook(0, true), view.look());
+    view.choose(Side.BEFORE);
+    view.next();
+    assertEquals(new ComparisonLook(1, true), view.look());
+
+    // The same plan read again, as when the world is captured, keeps the builder's place.
+    view.show(threeApart("p-1"), true);
+    assertEquals(Side.BEFORE, view.side());
+    assertEquals("1 of 3", count());
+
+    view.show(threeApart("p-2"), true);
+    assertEquals(Side.AFTER, view.side());
+    assertEquals("3 changes", count());
+  }
+
+  @Test
+  void aHiddenLayerAndAnotherModeTakeTheBarAway() {
+    view.show(threeApart("p-1"), false);
+    assertFalse(view.barShown());
+    assertNotNull(view.unavailable());
+    view.show(threeApart("p-1"), true);
+    view.sceneShown(false);
+    assertFalse(view.barShown());
+    assertNull(view.unavailable(), "the commands bring the 3D view back");
+  }
+
+  @Test
+  void steppingGoesRoundInBothDirections() {
+    view.show(threeApart("p-1"), true);
+    view.previous();
+    view.next();
+    view.next();
+    view.previous();
+
+    assertEquals(List.of(20, 0, 10, 0), visited.stream().map(SliceSource.Extent::minX).toList());
+    assertEquals("1 of 3", count());
+  }
+
+  private KeyEvent key(int id, long when) {
+    return new KeyEvent(view.bar(), id, when, 0, KeyEvent.VK_F9, KeyEvent.CHAR_UNDEFINED);
+  }
+
+  /// Presses the flip key, repeats it as a held key does, and lets it go `held` milliseconds on.
+  private void press(PlanChangesView view, long held) {
+    long at = 1_000_000;
+    for (long since = 0; since <= held; since += 50)
+      view.flip(key(KeyEvent.KEY_PRESSED, at + since));
+    KeyboardFocusManager.getCurrentKeyboardFocusManager()
+        .dispatchEvent(key(KeyEvent.KEY_RELEASED, at + held));
+  }
+
+  @Test
+  void aTapFlipsTheSideAndAHeldKeyPutsItBack() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      view.show(threeApart("p-1"), true);
+      press(view, 100);
+      assertEquals(Side.BEFORE, view.side());
+      press(view, 100);
+      assertEquals(Side.AFTER, view.side());
+
+      view.flip(key(KeyEvent.KEY_PRESSED, 0));
+      view.flip(key(KeyEvent.KEY_PRESSED, 500));
+      assertEquals(Side.BEFORE, view.side(), "a repeat is not another press");
+      view.close();
+      view.choose(Side.AFTER);
+      press(view, 900);
+      assertEquals(Side.AFTER, view.side());
+
+      view.flip(new ActionEvent(this, ActionEvent.ACTION_PERFORMED, "menu"));
+      view.flip(new ActionEvent(this, ActionEvent.ACTION_PERFORMED, "menu"));
+      assertEquals(Side.AFTER, view.side(), "a menu has nothing to hold");
+    });
+  }
+
+  @Test
+  void pointingNamesWhatThePlanDoesOnTheSideThatShows() {
+    view.show(plan("p-1", true, PlanChanges.add(0, 5, 0), PlanChanges.remove(0, 0, 0)), true);
+    var down = new Ray(new double[] {0.5, 20, 0.5}, new double[] {0, -1, 0});
+
+    var added = view.pick(down, null, List.of()).orElseThrow().find(() -> false).orElseThrow();
+    assertEquals(5, added.cell().y());
+    assertTrue(added.change().endsWith(" added"), added.change());
+
+    var cut = CutRegion.above(3);
+    var removed = view.pick(down, cut, List.of()).orElseThrow().find(() -> false).orElseThrow();
+    assertEquals(0, removed.cell().y());
+    assertTrue(removed.change().endsWith(" removed"), removed.change());
+
+    view.choose(Side.BEFORE);
+    assertTrue(
+        view.pick(down, null, List.of()).orElseThrow().find(() -> false).isEmpty(),
+        "the world draws Before, and there is none here");
+
+    view.show(null, true);
+    assertTrue(view.pick(down, null, List.of()).isEmpty());
+  }
+
+  @Test
+  void beforeOfAnotherSnapshotNamesTheRecordedBlocksAndNoAddedOnes() {
+    view.show(plan("p-1", false, PlanChanges.add(0, 5, 0), PlanChanges.remove(0, 0, 0)), true);
+    view.choose(Side.BEFORE);
+    var down = new Ray(new double[] {0.5, 20, 0.5}, new double[] {0, -1, 0});
+
+    var hit = view.pick(down, null, List.of()).orElseThrow().find(() -> false).orElseThrow();
+    assertEquals(0, hit.cell().y());
+  }
+
+  @Test
+  void aNarrowBarKeepsTheSidesAndTheSteps() {
+    view.show(threeApart("p-1"), true);
+    int whole = view.bar().fit(Integer.MAX_VALUE).width;
+    int narrower = view.bar().fit(whole - 1).width;
+    int narrowest = view.bar().fit(narrower - 1).width;
+
+    assertTrue(narrower < whole);
+    assertTrue(narrowest < narrower);
+    assertEquals(whole, view.bar().fit(whole).width, "what was left out comes back");
+  }
+}

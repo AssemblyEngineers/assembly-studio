@@ -654,6 +654,7 @@ final class MenuBarsTest {
             "scene.mode-render",
             "scene.mode-profile",
             "› Show",
+            "› Plan changes",
             "-",
             "view.zoom-in",
             "view.zoom-out",
@@ -690,6 +691,17 @@ final class MenuBarsTest {
             "scene.toggle-annotations",
             "annotations.toggle-through-terrain"),
         structure(submenu(preview, "Show")));
+    assertEquals(
+        List.of(
+            "scene.show-before",
+            "scene.show-after",
+            "scene.flip-plan",
+            "-",
+            "scene.next-change",
+            "scene.previous-change",
+            "-",
+            "scene.toggle-fade"),
+        structure(submenu(preview, "Plan changes")));
   }
 
   @Test

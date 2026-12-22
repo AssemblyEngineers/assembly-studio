@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.view3d;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.lwjgl.opengl.GL11C.GL_COLOR_BUFFER_BIT;
 import static org.lwjgl.opengl.GL11C.GL_DEPTH_BUFFER_BIT;
@@ -86,12 +87,21 @@ class GlSceneComparisonTest {
   /// The color in the middle of each cell, from left to right.
   private static List<Integer> cells(
       GlScene scene, FrameBuffer surface, int tileX, SceneComparison comparison, double split) {
+    return cells(scene, surface, tileX, comparison, new ComparisonLook(split, false));
+  }
+
+  private static List<Integer> cells(
+      GlScene scene,
+      FrameBuffer surface,
+      int tileX,
+      SceneComparison comparison,
+      ComparisonLook look) {
     var world = List.of(tops("world", tileX, 0, CELLS, RED));
     for (int i = 0; i < 4; i++)
       scene.sync(null, world, NONE, NONE, NONE, NONE, NONE, false, comparison);
     glClearColor(0, 0, 1, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    scene.divide(split, SIZE, SIZE);
+    scene.compareAs(look, SIZE, SIZE);
     scene.draw(
         down(tileX),
         new double[] {tileX, 5, 0},
@@ -161,6 +171,26 @@ class GlSceneComparisonTest {
           List.of(GREEN, GREEN, BLUE, BLUE, BLUE, BLUE, BLUE, BLUE),
           cells(
               scene, surface, 0, new SceneComparison(false, before, NONE, NONE, NONE, hidden), 1));
+    });
+  }
+
+  @Test
+  void onlyTheWorldThePlanLeavesAloneIsFaded() {
+    withScene((scene, surface) -> {
+      var after = List.of(tops("after", 0, 2, 2, GREEN));
+      var hidden = HiddenCells.of(List.of(HiddenCellsTest.run(2, 0, 0, 2)));
+      var comparison = new SceneComparison(true, NONE, NONE, after, NONE, hidden);
+      for (double split : new double[] {0, 1}) {
+        var row = cells(scene, surface, 0, comparison, new ComparisonLook(split, true));
+        int changed = split == 0 ? GREEN : RED;
+        assertEquals(List.of(changed, changed), row.subList(2, 4), "split " + split);
+        assertNotEquals(RED, row.get(0), "split " + split);
+        assertEquals(java.util.Collections.nCopies(4, row.get(0)), row.subList(4, 8));
+      }
+      assertEquals(
+          java.util.Collections.nCopies(CELLS, RED),
+          cells(scene, surface, 0, SceneComparison.NONE, new ComparisonLook(0, true)),
+          "with no plan there is nothing to fade behind");
     });
   }
 

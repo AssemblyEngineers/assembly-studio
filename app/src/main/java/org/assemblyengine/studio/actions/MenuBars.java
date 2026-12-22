@@ -617,6 +617,7 @@ public final class MenuBars {
               "scene.mode-profile");
           groupRadios(preview);
           addSubmenu(preview, showMenu(context, surface));
+          addSubmenu(preview, planChangesMenu(context, surface));
           addItems(
               preview,
               context,
@@ -669,6 +670,29 @@ public final class MenuBars {
 
   private static JMenu showMenu(ActionContext context, Surface surface) {
     return menu("Show", 'S', context, surface, SHOW_LAYERS.toArray(String[]::new));
+  }
+
+  /// The sides of the open plan and the way through its changes.
+  private static JMenu planChangesMenu(ActionContext context, Surface surface) {
+    return menu(
+        "Plan changes",
+        'L',
+        context,
+        surface,
+        changes -> {
+          addItems(changes, context, surface, "scene.show-before", "scene.show-after");
+          groupRadios(changes);
+          addItems(
+              changes,
+              context,
+              surface,
+              "scene.flip-plan",
+              SEPARATOR,
+              "scene.next-change",
+              "scene.previous-change",
+              SEPARATOR,
+              "scene.toggle-fade");
+        });
   }
 
   private static JMenu renderCameraMenu(ActionContext context, Surface surface) {
@@ -1400,7 +1424,9 @@ public final class MenuBars {
           "scene.mode-plan",
           "scene.mode-elevation",
           "scene.mode-render",
-          "scene.mode-profile" ->
+          "scene.mode-profile",
+          "scene.show-before",
+          "scene.show-after" ->
           new JRadioButtonMenuItem(action.name());
       case "scene.toggle-world" -> new JCheckBoxMenuItem("World");
       case "scene.toggle-design" -> new JCheckBoxMenuItem("Design");
@@ -1410,7 +1436,8 @@ public final class MenuBars {
       case "view.soft-wrap-source",
           "view.show-commands",
           "view.pin-inspector",
-          "view.inspector-follow" ->
+          "view.inspector-follow",
+          "scene.toggle-fade" ->
           new JCheckBoxMenuItem(action.name());
       default -> new JMenuItem(action.name());
     };

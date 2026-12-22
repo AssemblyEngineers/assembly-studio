@@ -1,7 +1,9 @@
 package org.assemblyengine.studio.workspace;
 
+import java.util.Map;
 import org.assemblyengine.studio.serve.SceneTile.Layer;
 import org.assemblyengine.studio.ui.CameraActions;
+import org.assemblyengine.studio.view3d.PlanChangesView;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
@@ -117,6 +119,7 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
         "scene.finding-source", marks::goToFindingSource, marks::findingSourceUnavailable);
     commands.bind("scene.toggle-plan", moving(marks::togglePlan));
     commands.bind("scene.toggle-findings", moving(marks::toggleFindings));
+    bindPlanChanges(commands);
     commands.delegate(
         id -> move(() -> annotations.run(id)),
         annotations::unavailableReason,
@@ -135,6 +138,26 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
         "annotations.mark-done",
         "annotations.reopen",
         "annotations.refresh");
+  }
+
+  private void bindPlanChanges(CommandBindings commands) {
+    var plan = view.planChanges();
+    var bindings =
+        Map.<String, Runnable>of(
+            "scene.show-before", () -> plan.choose(PlanChangesView.Side.BEFORE),
+            "scene.show-after", () -> plan.choose(PlanChangesView.Side.AFTER),
+            "scene.flip-plan", plan::flip,
+            "scene.next-change", plan::next,
+            "scene.previous-change", plan::previous,
+            "scene.toggle-fade", plan::toggleFaded);
+    bindings.forEach((id, run) ->
+        commands.bind(
+            id,
+            moving(() -> {
+              view.setMode(ViewMode.SCENE);
+              run.run();
+            }),
+            plan::unavailable));
   }
 
   void bindTerrain(CommandBindings commands, LocalScene scene) {
