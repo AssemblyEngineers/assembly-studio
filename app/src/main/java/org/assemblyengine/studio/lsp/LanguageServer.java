@@ -39,7 +39,8 @@ public interface LanguageServer extends AutoCloseable {
   }
 
   /// Reports a tracked write when the editor publishes its save. The file identifies the open
-  /// buffer, which may have a different path from the disk target.
+  /// buffer, which may have a different path from the disk target. A file with no open document,
+  /// such as a kit in a text tab, reaches the Engine as a changed file.
   default void publishDocumentSave(Path file, String text) {
     saveDocument(file, text);
   }

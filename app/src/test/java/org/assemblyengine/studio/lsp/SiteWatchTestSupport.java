@@ -37,6 +37,18 @@ public final class SiteWatchTestSupport {
     return result;
   }
 
+  /// As [#nextObservation(LanguageServerSession, Path)], for a server with no session around it.
+  public static CompletableFuture<Boolean> nextObservation(LiveLanguageServer server, Path file)
+      throws Exception {
+    var result = new CompletableFuture<Boolean>();
+    server
+        .watchedBatchProcessedForTest((observed, forwarded) -> {
+          if (contains(observed, file)) result.complete(contains(forwarded, file));
+        })
+        .get(15, TimeUnit.SECONDS);
+    return result;
+  }
+
   /// Completes after the watcher queues an Engine notification that this path changed.
   public static CompletableFuture<Void> nextForwardedChange(
       LanguageServerSession session, Path file) {
