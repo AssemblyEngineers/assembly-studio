@@ -451,7 +451,9 @@ final class RenderThread implements AutoCloseable {
     draw(scene, frameBuffer, drawn, started);
     turns++;
     // Draw between upload batches so a camera change never waits for every tile.
-    if (more) sceneChanged();
+    // Water left waiting for its first sort is not in this frame. Nothing else would ask for the
+    // frame that draws it, so the tile stayed bare until the camera next moved.
+    if (more || scene.waterWaiting()) sceneChanged();
     if (watcher != null && timing == watcher) reportTiming(watcher, scene, started, synced);
   }
 
@@ -515,7 +517,9 @@ final class RenderThread implements AutoCloseable {
     drawNanos = System.nanoTime() - drawBegun;
 
     long readBegun = System.nanoTime();
-    frameBuffer.issue(scene.isEmpty(), started, p);
+    // Known only after the draw: a frame missing some water is not the whole scene.
+    var issued = scene.waterWaiting() ? p.withSceneRevision(INCOMPLETE_SCENE) : p;
+    frameBuffer.issue(scene.isEmpty(), started, issued);
     readNanos = System.nanoTime() - readBegun;
     deliver(frameBuffer);
   }
@@ -553,7 +557,7 @@ final class RenderThread implements AutoCloseable {
         new float[] {p.red(), p.green(), p.blue()},
         new double[] {camera.x(), camera.y(), camera.z()},
         camera.distance(),
-        !p.walking());
+        p.walking() ? 0 : GroundGrid.weight(p.scale()));
   }
 
   /// The mark colors as the shader reads them: three floats for each mark from 0, which has none.

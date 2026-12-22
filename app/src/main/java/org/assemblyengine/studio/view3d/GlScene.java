@@ -451,10 +451,10 @@ final class GlScene {
   /// @param canvasRgb the canvas color, each channel from 0 to 1, or null for no fog
   /// @param target the point the camera orbits, in blocks
   /// @param distance the camera's distance from its target, in blocks
-  /// @param grid whether to draw the ground grid
-  record Stage(float[] canvasRgb, double[] target, double distance, boolean grid) {
+  /// @param gridWeight how strongly to draw the ground grid, from 0 for none to 1
+  record Stage(float[] canvasRgb, double[] target, double distance, float gridWeight) {
     /// The scene alone, with no fog and no grid, in the exact colors of its cells.
-    static final Stage NONE = new Stage(null, new double[3], 0, false);
+    static final Stage NONE = new Stage(null, new double[3], 0, 0);
   }
 
   /// Where the time and the work of the last frame went, for the timing seam. The CPU times are of
@@ -513,6 +513,8 @@ final class GlScene {
   private Frustum frustum;
   private List<GpuTile> nearToFar = List.of();
   private int sortsLeft;
+  // Whether the last draw left out a tile's water because its first sort found no room.
+  private boolean waterWaiting;
   private long sortUntil;
   private int indexBuffer;
   private int indexedQuads;
@@ -1067,6 +1069,7 @@ final class GlScene {
     byDistance.sort(Comparator.comparingDouble(tile -> distance(tile, eye)));
     nearToFar = byDistance;
     sortsLeft = SORTS_PER_FRAME;
+    waterWaiting = false;
     sortUntil = System.nanoTime() + SORT_NANOS_PER_FRAME;
     eyeNow = eye;
     readTimers();
@@ -1156,7 +1159,7 @@ final class GlScene {
   // The grid goes after the opaque scene, which hides it, and before the water, which tints it.
   // It switches programs, so this one is made current again for the passes after it.
   private void drawGrid(float[] matrix, float[] markRgb, Stage stage, double[] eye) {
-    if (!stage.grid()) return;
+    if (stage.gridWeight() <= 0) return;
     var world = new ArrayList<Bounds>();
     var design = new ArrayList<Bounds>();
     for (GpuTile tile : tiles.values()) {
@@ -1172,7 +1175,8 @@ final class GlScene {
         stage.target(),
         stage.distance(),
         floor.get(),
-        Arrays.copyOfRange(markRgb, first, first + 6));
+        Arrays.copyOfRange(markRgb, first, first + 6),
+        stage.gridWeight());
     glUseProgram(program);
   }
 
@@ -1303,6 +1307,12 @@ final class GlScene {
     }
   }
 
+  /// Whether the last draw skipped a tile's water, which the next draw has to add. Each draw sorts
+  /// at least one waiting tile, so asking again always ends.
+  boolean waterWaiting() {
+    return waterWaiting;
+  }
+
   /// The squared distance in the ground plane from the eye to the middle of the tile's columns.
   private static double distance(GpuTile tile, double[] eye) {
     Bounds bounds = tile.bounds();
@@ -1329,8 +1339,10 @@ final class GlScene {
     // each time the camera moves is what a view of a sea of tiles cannot afford.
     boolean far = distance(tile, eye) > SORT_RANGE * SORT_RANGE;
     if (!first && (!moved || far || t.count > SORT_LIMIT)) return true;
-    if (sortsLeft <= 0 || (sortsLeft < SORTS_PER_FRAME && System.nanoTime() >= sortUntil))
+    if (sortsLeft <= 0 || (sortsLeft < SORTS_PER_FRAME && System.nanoTime() >= sortUntil)) {
+      waterWaiting |= first;
       return !first;
+    }
     sortsLeft--;
     long sortBegun = System.nanoTime();
     int[] order = new int[t.count];

@@ -18,6 +18,7 @@ import static org.lwjgl.opengl.GL30C.glDrawArrays;
 import static org.lwjgl.opengl.GL30C.glEnable;
 import static org.lwjgl.opengl.GL30C.glGenVertexArrays;
 import static org.lwjgl.opengl.GL30C.glGetUniformLocation;
+import static org.lwjgl.opengl.GL30C.glUniform1f;
 import static org.lwjgl.opengl.GL30C.glUniform1i;
 import static org.lwjgl.opengl.GL30C.glUniform2f;
 import static org.lwjgl.opengl.GL30C.glUniform3f;
@@ -63,6 +64,10 @@ final class GroundGrid {
   /// does not.
   static final int SHALLOW = CHUNK;
 
+  /// The framebuffer pixels per screen pixel at which a line one framebuffer pixel wide is the
+  /// hairline the grid is drawn for.
+  private static final float HAIRLINE_SCALE = 2;
+
   // The grid lies just under the lowest cell, so the underside of that layer never fights it for
   // depth where the view looks up at it.
   private static final float BELOW_FLOOR = 1f / 64;
@@ -98,6 +103,8 @@ final class GroundGrid {
       uniform vec2 uFade;
       // The colors of the block lines and of the chunk lines.
       uniform vec3 uInk[2];
+      // How much of a line's ink is drawn, from 0 to 1.
+      uniform float uWeight;
       out vec4 color;
 
       // How much of this pixel a line of the given spacing covers, about a pixel wide whatever the
@@ -117,7 +124,7 @@ final class GroundGrid {
         vec2 step = fwidth(vLocal);
         block *= 1.0 - smoothstep(0.12, 0.35, max(step.x, step.y));
         float fade = 1.0 - smoothstep(uFade.x, uFade.y, distance(vLocal, uSquare.xy));
-        float alpha = max(chunk, 0.7 * block) * fade;
+        float alpha = max(chunk, 0.7 * block) * fade * uWeight;
         if (alpha < 0.004) discard;
         color = vec4(chunk >= block ? uInk[1] : uInk[0], alpha);
       }
@@ -131,6 +138,7 @@ final class GroundGrid {
   private final int fade;
   private final int ink;
   private final int behind;
+  private final int weight;
 
   /// Where the grid lies.
   ///
@@ -149,6 +157,7 @@ final class GroundGrid {
     fade = glGetUniformLocation(program, "uFade");
     ink = glGetUniformLocation(program, "uInk");
     behind = glGetUniformLocation(program, "uBehind");
+    weight = glGetUniformLocation(program, "uWeight");
   }
 
   /// Where the grid lies under tiles with these bounds: under the lowest cell, unless the world's
@@ -172,6 +181,16 @@ final class GroundGrid {
     return Optional.of(new Floor(top, true));
   }
 
+  /// How much of a line's ink to draw on a display of this scale. A line is one framebuffer pixel
+  /// wide, which is half a screen pixel where the scale is 2 and a whole one where it is 1. The
+  /// wider line is drawn fainter by the same factor, so the grid stays as quiet on either display.
+  ///
+  /// @param pixelScale framebuffer pixels per screen pixel
+  /// @return the share of the ink to draw, from 0 to 1
+  static float weight(float pixelScale) {
+    return Math.clamp(pixelScale / HAIRLINE_SCALE, 0f, 1f);
+  }
+
   /// How far from the camera's target the grid shows, in blocks.
   static double reach(double distance) {
     return Math.clamp(distance * REACH_PER_DISTANCE, MIN_REACH, MAX_REACH);
@@ -186,7 +205,14 @@ final class GroundGrid {
   /// @param distance how far the camera is from its target, in blocks
   /// @param floor where the plane lies, as [#floor(Collection, Collection)] finds it
   /// @param inkRgb the block line's color then the chunk line's, each channel from 0 to 1
-  void draw(float[] matrix, double[] target, double distance, Floor floor, float[] inkRgb) {
+  /// @param inkWeight the share of a line's ink to draw, as [#weight(float)] finds it
+  void draw(
+      float[] matrix,
+      double[] target,
+      double distance,
+      Floor floor,
+      float[] inkRgb,
+      float inkWeight) {
     double reach = reach(distance);
     double snapX = Math.floor(target[0] / CHUNK) * CHUNK;
     double snapZ = Math.floor(target[2] / CHUNK) * CHUNK;
@@ -197,6 +223,7 @@ final class GroundGrid {
     glUniform2f(fade, (float) (0.25 * reach), (float) reach);
     glUniform3fv(ink, inkRgb);
     glUniform1i(behind, floor.behind() ? 1 : 0);
+    glUniform1f(weight, inkWeight);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDepthMask(false);

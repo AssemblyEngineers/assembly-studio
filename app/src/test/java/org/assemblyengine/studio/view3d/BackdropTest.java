@@ -79,8 +79,7 @@ class BackdropTest {
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         float[] marks = new float[3 * GlScene.MARKS];
         for (int i = 0; i < 3; i++) marks[3 * MarkStyle.GLOW + i] = glow / 255f;
-        var stage =
-            new GlScene.Stage(new float[] {canvas, canvas, canvas}, new double[3], 10, false);
+        var stage = new GlScene.Stage(new float[] {canvas, canvas, canvas}, new double[3], 10, 0);
         scene.draw(
             IDENTITY,
             new double[3],

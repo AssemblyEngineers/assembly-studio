@@ -44,6 +44,16 @@ class GroundGridTest {
     assertEquals(Optional.of(new GroundGrid.Floor(63, true)), GroundGrid.floor(terrain, design));
   }
 
+  /// A line is a framebuffer pixel wide, so it is twice as heavy on a display of scale 1 as on one
+  /// of scale 2 unless it is drawn with half the ink.
+  @Test
+  void aLineKeepsItsWeightWhateverTheDisplayScale() {
+    assertEquals(0.5f, GroundGrid.weight(1));
+    assertEquals(0.75f, GroundGrid.weight(1.5f));
+    assertEquals(1f, GroundGrid.weight(2));
+    assertEquals(1f, GroundGrid.weight(3));
+  }
+
   @Test
   void noTilesMeansNoGrid() {
     assertEquals(Optional.empty(), GroundGrid.floor(List.of(), List.of()));
