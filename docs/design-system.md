@@ -184,14 +184,19 @@ the plan was made from another world snapshot, Before draws the blocks the plan 
 readout says so. A face that only a removal uncovers is drawn plain in `text-muted`, since the
 world's tiles do not say which block it belongs to.
 
-While a plan is open, `PlanChangesBar` floats at the top of the 3D view: Before and After, the way
-through the plan's groups of changes with a count, and whether the rest of the world is faded. The
+While a plan is open, `PlanChangesBar` floats at the top of the 3D view: Before, After and Split, the
+way through the plan's groups of changes with a count, and whether the rest of the world is faded. The
 bar is a `surface-raised` card like the drawing tools, and the chosen side takes `text-primary` where
 the other takes `text-muted`. Changing sides never moves the camera. Flip between before and after
 changes sides when its key is tapped, and shows the other side only while the key is down when it is
 held. A faded cell loses half its color and a fifth of its contrast against `surface-canvas`, and a
 changed cell never fades. A narrow view drops the fade switch and then the count, which stay in the
 Preview menu. Pointing at a changed cell names both blocks in the readout.
+
+Split shows Before to the left of a line and After to its right, in one view with one camera.
+`SplitDivider` is that line: `text-primary` with an edge in `surface-canvas`, or `focus-ring` with
+focus, a round grip halfway down and the name of each side near its top. It is dragged, or moved
+with Left and Right.
 
 ## Inspector
 

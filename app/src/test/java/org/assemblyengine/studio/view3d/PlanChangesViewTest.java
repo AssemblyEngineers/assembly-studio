@@ -6,13 +6,17 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
 import java.awt.Container;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.ActionEvent;
+import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
 import javax.swing.JLabel;
+import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.PlanCellFiles.Change;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -143,22 +147,23 @@ class PlanChangesViewTest {
     view.show(plan("p-1", true, PlanChanges.add(0, 5, 0), PlanChanges.remove(0, 0, 0)), true);
     var down = new Ray(new double[] {0.5, 20, 0.5}, new double[] {0, -1, 0});
 
-    var added = view.pick(down, null, List.of()).orElseThrow().find(() -> false).orElseThrow();
+    var added = view.pick(down, 0.3, null, List.of()).orElseThrow().find(() -> false).orElseThrow();
     assertEquals(5, added.cell().y());
     assertTrue(added.change().endsWith(" added"), added.change());
 
     var cut = CutRegion.above(3);
-    var removed = view.pick(down, cut, List.of()).orElseThrow().find(() -> false).orElseThrow();
+    var removed =
+        view.pick(down, 0.3, cut, List.of()).orElseThrow().find(() -> false).orElseThrow();
     assertEquals(0, removed.cell().y());
     assertTrue(removed.change().endsWith(" removed"), removed.change());
 
     view.choose(Side.BEFORE);
     assertTrue(
-        view.pick(down, null, List.of()).orElseThrow().find(() -> false).isEmpty(),
+        view.pick(down, 0.3, null, List.of()).orElseThrow().find(() -> false).isEmpty(),
         "the world draws Before, and there is none here");
 
     view.show(null, true);
-    assertTrue(view.pick(down, null, List.of()).isEmpty());
+    assertTrue(view.pick(down, 0.3, null, List.of()).isEmpty());
   }
 
   @Test
@@ -167,7 +172,7 @@ class PlanChangesViewTest {
     view.choose(Side.BEFORE);
     var down = new Ray(new double[] {0.5, 20, 0.5}, new double[] {0, -1, 0});
 
-    var hit = view.pick(down, null, List.of()).orElseThrow().find(() -> false).orElseThrow();
+    var hit = view.pick(down, 0.3, null, List.of()).orElseThrow().find(() -> false).orElseThrow();
     assertEquals(0, hit.cell().y());
   }
 
@@ -181,5 +186,57 @@ class PlanChangesViewTest {
     assertTrue(narrower < whole);
     assertTrue(narrowest < narrower);
     assertEquals(whole, view.bar().fit(whole).width, "what was left out comes back");
+  }
+
+  @Test
+  void inASplitEachHalfNamesItsOwnBlocksAndTheDividerStaysInReach() {
+    view.show(plan("p-1", false, PlanChanges.add(0, 5, 0), PlanChanges.remove(0, 0, 0)), true);
+    view.choose(Side.SPLIT);
+    assertEquals(new ComparisonLook(0.5, true), view.look());
+    assertTrue(view.divider().isVisible());
+    var down = new Ray(new double[] {0.5, 20, 0.5}, new double[] {0, -1, 0});
+    for (double across : new double[] {0.3, 0.7}) {
+      var hit =
+          view.pick(down, across, null, List.of()).orElseThrow().find(() -> false).orElseThrow();
+      assertEquals(across < 0.5 ? 0 : 5, hit.cell().y());
+    }
+
+    view.splitAt(-3);
+    double least = view.split();
+    assertTrue(least > 0 && least < 0.1);
+    view.splitAt(2);
+    assertEquals(1 - least, view.split(), 1e-9);
+
+    view.choose(Side.AFTER);
+    assertFalse(view.divider().isVisible());
+  }
+
+  @Test
+  void theDividerFollowsADragAndTheArrowKeys() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      view.show(threeApart("p-1"), true);
+      view.choose(Side.SPLIT);
+      var canvas = new JPanel(null);
+      canvas.setSize(1000, 400);
+      var divider = view.divider();
+      canvas.add(divider);
+      divider.place(1000, 400, 40);
+      int line = divider.getWidth() / 2;
+      assertEquals(500, divider.getX() + line);
+      assertTrue(divider.contains(line, 200));
+      assertFalse(divider.contains(0, 45), "the names leave the pointer to the scene");
+
+      // Taken a little off the line, the line keeps that distance and does not jump.
+      divider.dispatchEvent(mouse(divider, MouseEvent.MOUSE_PRESSED, line + 3));
+      divider.dispatchEvent(mouse(divider, MouseEvent.MOUSE_DRAGGED, line + 203));
+      assertEquals(0.7, view.split(), 1e-9);
+      divider.getActionMap().get("LEFT").actionPerformed(null);
+      assertEquals(0.68, view.split(), 1e-9);
+    });
+  }
+
+  private static MouseEvent mouse(Component target, int id, int x) {
+    return new MouseEvent(
+        target, id, 0, InputEvent.BUTTON1_DOWN_MASK, x, 200, 1, false, MouseEvent.BUTTON1);
   }
 }

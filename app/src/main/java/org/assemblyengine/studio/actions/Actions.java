@@ -383,6 +383,12 @@ public final class Actions {
         "alt shift 2",
         "alt shift 2",
         "compare diff");
+    addKeyedLocal(
+        "scene.show-split",
+        "Split the view between before and after",
+        "alt shift 3",
+        "alt shift 3",
+        "compare diff divider");
     // Tapped, this key changes sides. Held, it shows the other side for as long as it is down.
     addKeyedLocal("scene.flip-plan", "Flip between before and after", "F9", "F9", "compare diff");
     addKeyedLocal("scene.next-change", "Next change in 3D", "alt F7", "alt F7", "plan diff");

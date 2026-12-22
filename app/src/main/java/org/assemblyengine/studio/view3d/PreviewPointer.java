@@ -197,6 +197,11 @@ final class PreviewPointer implements AutoCloseable {
     return scenePixel != null && !scenePixel.inside(projection.get()) && leftScene();
   }
 
+  /// How far across the view the pointer is, as a share of its width from the left.
+  double across() {
+    return scenePixel == null ? 0 : (double) scenePixel.x() / projection.get().width();
+  }
+
   ZoomAnchor zoomAnchorAt(Pixel pixel) {
     if (anchor == null || !sceneActive() || publication.get() != observedPublication) return null;
     var view = projection.get();

@@ -55,7 +55,9 @@ final class PreviewCanvas {
   private JComponent palette;
   // What the canvas holds for the palette: the palette under the edge that a short canvas needs.
   private JLayer<JComponent> paletteLayer;
+  private static final Integer DIVIDER_LAYER = JLayeredPane.PALETTE_LAYER - 1;
   private PlanChangesBar planBar;
+  private SplitDivider divider;
   private AnnotationBar annotationBar;
   private AnnotationPopover annotationPopover;
   private Supplier<Rectangle> annotationPopoverAnchor;
@@ -101,6 +103,7 @@ final class PreviewCanvas {
       var size = planBar.fit(available - left - 2 * gap);
       planBar.setBounds(left + (available - left - size.width) / 2, top, size.width, size.height);
       top += size.height + gap;
+      if (divider.isVisible()) divider.place(available, canvas.getHeight(), top);
     }
     if (banner.bar().isVisible()) {
       var size = banner.bar().getPreferredSize();
@@ -194,9 +197,12 @@ final class PreviewCanvas {
     canvas.revalidate();
   }
 
-  /// Floats the bar for the open plan at the top of the canvas.
-  void planBar(PlanChangesBar bar) {
+  /// Floats the bar for the open plan at the top of the canvas, and under everything else that
+  /// floats, the divider of its split view.
+  void planBar(PlanChangesBar bar, SplitDivider divider) {
     planBar = bar;
+    this.divider = divider;
+    canvas.add(divider, DIVIDER_LAYER);
     canvas.add(bar, JLayeredPane.PALETTE_LAYER);
   }
 

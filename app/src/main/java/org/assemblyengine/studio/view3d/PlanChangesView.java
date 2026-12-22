@@ -15,10 +15,11 @@ import org.assemblyengine.studio.serve.Point;
 /// Changing the side never moves the camera, so the two sides can be compared by eye. Only going to
 /// a change moves it. Everything here runs on the event thread, but for the picks it returns.
 public final class PlanChangesView {
-  /// A side of the plan: the world without it, or with it.
+  /// What shows: the world without the plan, with it, or the two side by side in one view.
   public enum Side {
     BEFORE,
-    AFTER;
+    AFTER,
+    SPLIT;
 
     private Side other() {
       return this == BEFORE ? AFTER : BEFORE;
@@ -29,15 +30,19 @@ public final class PlanChangesView {
       "Open a plan that changes blocks to compare before and after.";
   private static final String HIDDEN = "Show plan changes to compare before and after.";
 
+  private static final double MARGIN = 0.04;
+
   private final Runnable changed;
   private final Consumer<SliceSource.Extent> goTo;
   private final PlanChangesBar bar = new PlanChangesBar(this);
+  private final SplitDivider divider = new SplitDivider(this);
   private final HeldKey flipKey = new HeldKey();
   private PlanLayer.State plan;
   private boolean visible;
   private boolean sceneShown = true;
   private Side side = Side.AFTER;
   private boolean faded = true;
+  private double split = 0.5;
   // The group last gone to, or -1 before the first.
   private int at = -1;
 
@@ -50,6 +55,10 @@ public final class PlanChangesView {
 
   PlanChangesBar bar() {
     return bar;
+  }
+
+  SplitDivider divider() {
+    return divider;
   }
 
   /// Takes the plan the scene now draws, or null for none, and whether its layer is shown. Another
@@ -76,6 +85,7 @@ public final class PlanChangesView {
 
   private void refresh() {
     bar.refresh();
+    divider.setVisible(barShown() && side == Side.SPLIT);
     changed.run();
   }
 
@@ -111,6 +121,19 @@ public final class PlanChangesView {
     flipKey.follow(cause, () -> choose(was));
   }
 
+  /// The share of the view's width, from the left, that Before has in a split.
+  double split() {
+    return split;
+  }
+
+  /// Moves the divider, which stays in reach at both ends.
+  void splitAt(double share) {
+    double next = Math.clamp(share, MARGIN, 1 - MARGIN);
+    if (next == split) return;
+    split = next;
+    refresh();
+  }
+
   public boolean faded() {
     return faded;
   }
@@ -121,7 +144,13 @@ public final class PlanChangesView {
   }
 
   ComparisonLook look() {
-    return new ComparisonLook(side == Side.BEFORE ? 1 : 0, faded);
+    return new ComparisonLook(
+        switch (side) {
+          case BEFORE -> 1;
+          case AFTER -> 0;
+          case SPLIT -> split;
+        },
+        faded);
   }
 
   List<PlanChangeIndex.Group> groups() {
@@ -153,10 +182,13 @@ public final class PlanChangesView {
 
   /// The search for what a ray reaches first among the blocks the plan's side draws and the world
   /// around them, or empty when no plan is drawn.
-  Optional<View3dPane.PointerPick> pick(Ray ray, CutRegion cut, List<TileMesh> world) {
+  ///
+  /// @param across how far across the view the ray starts, as a share of its width from the left
+  Optional<View3dPane.PointerPick> pick(
+      Ray ray, double across, CutRegion cut, List<TileMesh> world) {
     if (unavailable() != null) return Optional.empty();
     var changes = plan.changes();
-    boolean before = side == Side.BEFORE;
+    boolean before = across < look().split();
     // The world draws its own blocks in Before unless the plan was made from another snapshot.
     boolean worldOnly = before && plan.worldIsBefore();
     return Optional.of(cancelled -> {

@@ -695,6 +695,7 @@ final class MenuBarsTest {
         List.of(
             "scene.show-before",
             "scene.show-after",
+            "scene.show-split",
             "scene.flip-plan",
             "-",
             "scene.next-change",

@@ -70,6 +70,7 @@ final class PlanChangesBar extends StudioPanel {
     return switch (side) {
       case BEFORE -> "Before";
       case AFTER -> "After";
+      case SPLIT -> "Split";
     };
   }
 
@@ -77,6 +78,7 @@ final class PlanChangesBar extends StudioPanel {
     return switch (side) {
       case BEFORE -> "scene.show-before";
       case AFTER -> "scene.show-after";
+      case SPLIT -> "scene.show-split";
     };
   }
 

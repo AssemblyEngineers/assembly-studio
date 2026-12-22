@@ -122,7 +122,14 @@ class PlanTerrainScreenshotTest {
       var opened = changedFrom(pane[0], after);
       View3dPaneTest.write(opened, name("opened", theme));
       SwingUtilities.invokeAndWait(() -> pane[0].planChanges().flip());
-      View3dPaneTest.write(changedFrom(pane[0], opened), name("flipped", theme));
+      var flipped = changedFrom(pane[0], opened);
+      View3dPaneTest.write(flipped, name("flipped", theme));
+      SwingUtilities.invokeAndWait(() -> {
+        pane[0].planChanges().choose(PlanChangesView.Side.SPLIT);
+        View3dPaneTest.layoutAfresh(pane[0]);
+      });
+      View3dPaneTest.awaitCurrentSceneFrame(pane[0]);
+      View3dPaneTest.write(changedFrom(pane[0], flipped), name("split", theme));
     } finally {
       SwingUtilities.invokeAndWait(pane[0]::close);
       scene.close();

@@ -146,6 +146,7 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
         Map.<String, Runnable>of(
             "scene.show-before", () -> plan.choose(PlanChangesView.Side.BEFORE),
             "scene.show-after", () -> plan.choose(PlanChangesView.Side.AFTER),
+            "scene.show-split", () -> plan.choose(PlanChangesView.Side.SPLIT),
             "scene.flip-plan", plan::flip,
             "scene.next-change", plan::next,
             "scene.previous-change", plan::previous,

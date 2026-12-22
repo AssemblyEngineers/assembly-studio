@@ -1272,7 +1272,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     legendShelf.mountTooltipOn(canvas);
     canvas.add(pickBanner.bar(), JLayeredPane.PALETTE_LAYER);
     canvas.add(newElementsNotice, JLayeredPane.PALETTE_LAYER);
-    layers.planBar(planChanges.bar());
+    layers.planBar(planChanges.bar(), planChanges.divider());
     add(canvas, BorderLayout.CENTER);
   }
 
@@ -3091,7 +3091,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         canPickSceneCells()
             ? Optional.of(
                 planChanges
-                    .pick(ray, cutRegion(), source.meshes())
+                    .pick(ray, pointer.across(), cutRegion(), source.meshes())
                     .orElseGet(() -> atRay.apply(ray)))
             : Optional.empty());
     retireScenePointer();

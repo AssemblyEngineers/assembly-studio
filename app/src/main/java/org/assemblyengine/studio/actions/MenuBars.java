@@ -680,7 +680,13 @@ public final class MenuBars {
         context,
         surface,
         changes -> {
-          addItems(changes, context, surface, "scene.show-before", "scene.show-after");
+          addItems(
+              changes,
+              context,
+              surface,
+              "scene.show-before",
+              "scene.show-after",
+              "scene.show-split");
           groupRadios(changes);
           addItems(
               changes,
@@ -1426,7 +1432,8 @@ public final class MenuBars {
           "scene.mode-render",
           "scene.mode-profile",
           "scene.show-before",
-          "scene.show-after" ->
+          "scene.show-after",
+          "scene.show-split" ->
           new JRadioButtonMenuItem(action.name());
       case "scene.toggle-world" -> new JCheckBoxMenuItem("World");
       case "scene.toggle-design" -> new JCheckBoxMenuItem("Design");
