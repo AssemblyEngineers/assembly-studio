@@ -166,6 +166,23 @@ class FakeStudioContextTest {
   }
 
   @Test
+  void seeThroughRequestsAreRecordedWhileTheyAreOpen() {
+    Edt.call(() -> {
+      var context = new FakeStudioContext();
+      var first = context.camera().seeThrough("tunnel");
+      context.camera().seeThrough("tunnel");
+      context.camera().seeThrough("adit");
+      assertEquals(List.of("tunnel", "tunnel", "adit"), context.seeThroughRequests());
+      first.close();
+      first.close();
+      assertEquals(List.of("tunnel", "adit"), context.seeThroughRequests());
+      assertEquals(2, context.outstandingRegistrations().size());
+      context.close();
+      return null;
+    });
+  }
+
+  @Test
   void closingContextReleasesAllAndNotifiesThemesBeforeClose() {
     Edt.call(() -> {
       var context = new FakeStudioContext();
