@@ -563,9 +563,7 @@ class DockingHostTest {
   void aFitSkippedUnderAHeldDividerRunsOnceItIsReleased() throws Exception {
     openSaved(1300, .7);
     SwingUtilities.invokeAndWait(() -> {
-      host.sizes(host.sizes()); // queues a fit
-      // Where the library can leave a split, which the queued fit is there to correct.
-      pair().setDividerLocation(pair().getDividerLocation() - 100);
+      queueAFitOverARawPosition();
       mouse(MouseEvent.MOUSE_PRESSED, 0);
     });
     drain();
@@ -575,6 +573,59 @@ class DockingHostTest {
       assertEquals(.7, host.sizes().editor());
       assertPlaced(.7);
     });
+  }
+
+  /// AWT drops the release of a divider that was removed while held, so these send none.
+  @Test
+  void aDividerReplacedUnderThePointerIsNoLongerHeld() throws Exception {
+    openSaved(980, .7);
+    SwingUtilities.invokeAndWait(() -> mouse(MouseEvent.MOUSE_PRESSED, 0));
+    resize(1300); // side by side, which docks the preview again in a new split
+    SwingUtilities.invokeAndWait(this::queueAFitOverARawPosition);
+    drain();
+    SwingUtilities.invokeAndWait(() -> assertPlaced(.7));
+  }
+
+  @Test
+  void aFitWaitingOnADividerThatIsReplacedStillRuns() throws Exception {
+    openSaved(1300, .7);
+    SwingUtilities.invokeAndWait(() -> {
+      queueAFitOverARawPosition();
+      mouse(MouseEvent.MOUSE_PRESSED, 0);
+    });
+    drain();
+    // A theme switch gives the split a new divider and queues no fit of its own.
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.switchTo(Theme.LIGHT);
+      frame.validate();
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> assertPlaced(.7));
+  }
+
+  @Test
+  void replacingAnotherDividerDoesNotEndTheHold() throws Exception {
+    openSaved(1300, .7);
+    var held = new JSplitPane[1];
+    var raw = new int[1];
+    SwingUtilities.invokeAndWait(() -> {
+      held[0] =
+          PaneResize.dividers(host).stream()
+              .filter(split -> split != pair())
+              .findFirst()
+              .orElseThrow();
+      mouse(held[0], MouseEvent.MOUSE_PRESSED, 0);
+      pair().updateUI();
+      frame.validate();
+      raw[0] = queueAFitOverARawPosition();
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(raw[0], pair().getDividerLocation(), "the fit still waits");
+      mouse(held[0], MouseEvent.MOUSE_RELEASED, 0);
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> assertPlaced(.7));
   }
 
   /// The split's own release handler puts its divider back where it was pressed, so the fit has to
@@ -1211,6 +1262,16 @@ class DockingHostTest {
       assertEquals(share, host.sizes().editor(), "the chosen share");
       assertEquals(share * extent(), pair().getDividerLocation(), UIScale.scale(2));
     });
+  }
+
+  /// Queues a fit, with the pair's divider where the library can leave one for it to correct.
+  ///
+  /// @return that location
+  private int queueAFitOverARawPosition() {
+    host.sizes(host.sizes());
+    pair().setDividerLocation(pair().getDividerLocation() - 100);
+    pair().validate();
+    return pair().getDividerLocation();
   }
 
   /// A drag of the pair's divider. The divider follows the pointer, so the release is over the same
