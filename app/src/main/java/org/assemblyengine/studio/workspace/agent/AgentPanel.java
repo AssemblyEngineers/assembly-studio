@@ -1232,7 +1232,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   private void showSent(AgentTurnLifecycle.Sent sent) {
     var outgoing = sent.outgoing();
     turnActivity = "Waiting for the agent";
-    user(outgoing.text());
+    user(sent.shown());
     if (sent.instructed()) thread.sent(AgentPolicy.INSTRUCTIONS_HEADING);
     for (var attachment : outgoing.attachments())
       attachment(

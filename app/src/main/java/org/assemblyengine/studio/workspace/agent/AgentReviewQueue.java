@@ -5,13 +5,15 @@ import java.util.ArrayDeque;
 /// The review handoffs for one conversation. Keep the head until the client accepts its prompt or
 /// the builder dismisses a failure. A later handoff cannot resume a failed head.
 final class AgentReviewQueue {
-  record Message(String text) {}
+  /// @param text what the agent is sent
+  /// @param shown the same comments as the conversation shows them
+  record Message(String text, String shown) {}
 
   private final ArrayDeque<Message> messages = new ArrayDeque<>();
   private boolean retryRequired;
 
-  void enqueue(String text) {
-    messages.addLast(new Message(text));
+  void enqueue(String text, String shown) {
+    messages.addLast(new Message(text, shown));
   }
 
   boolean isEmpty() {

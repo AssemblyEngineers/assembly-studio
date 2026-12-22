@@ -95,9 +95,12 @@ final class AgentTurnLifecycle implements AutoCloseable {
   record SendFailed(Conversation conversation, boolean review, SendStep step, Throwable problem)
       implements Event {}
 
+  /// @param shown the builder's words for the conversation, which for review comments are not the
+  ///   fields the agent was sent
   /// @param instructed whether this prompt carried the site instructions, which only the first
   ///   prompt handed to a session does
-  record Sent(Outgoing outgoing, boolean review, boolean instructed) implements Event {}
+  record Sent(Outgoing outgoing, String shown, boolean review, boolean instructed)
+      implements Event {}
 
   record CancelFailed(Throwable problem) implements Event {}
 
@@ -256,7 +259,8 @@ final class AgentTurnLifecycle implements AutoCloseable {
 
   boolean enqueueReview(Conversation origin, long checkpoint, List<Annotation> comments) {
     if (!isCurrent(origin)) return false;
-    origin.reviews.enqueue(AgentReviewMessage.text(checkpoint, comments));
+    origin.reviews.enqueue(
+        AgentReviewMessage.text(checkpoint, comments), AgentReviewMessage.shown(comments));
     sendNextReview();
     return true;
   }
@@ -418,7 +422,8 @@ final class AgentTurnLifecycle implements AutoCloseable {
     if (turn.review != null) origin.reviews.sent(turn.review);
     result.whenComplete((reply, problem) -> later(() -> promptEnded(turn, reply, problem)));
     receiptTimer.start();
-    publish(new Sent(turn.outgoing, turn.review != null, instructing));
+    var shown = turn.review != null ? turn.review.shown() : turn.outgoing.text();
+    publish(new Sent(turn.outgoing, shown, turn.review != null, instructing));
   }
 
   private void promptEnded(Turn turn, PromptResult result, Throwable problem) {

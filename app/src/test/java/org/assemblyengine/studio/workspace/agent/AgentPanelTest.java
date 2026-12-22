@@ -2586,6 +2586,10 @@ class AgentPanelTest {
       await(
           panel,
           () -> label(panel, "agentTranscript").getText().contains("Both comments received"));
+      var transcript = label(panel, "agentTranscript").getText();
+      assertTrue(
+          transcript.contains("You\nReview comment on grade.ae:1\nWiden the ramp\n"), transcript);
+      assertFalse(transcript.contains("\"checkpoint\""), "the agent's JSON is not shown");
     }
   }
 

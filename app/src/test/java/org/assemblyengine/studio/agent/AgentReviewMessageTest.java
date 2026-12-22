@@ -42,6 +42,18 @@ class AgentReviewMessageTest {
             + "\"file\":\"plots/east.ae\",\"line\":14,\"at\":[72,68,-33]},"
             + "{\"note\":\"Explain the result\",\"element\":null,\"file\":null,\"line\":null,\"at\":null}]}",
         AgentReviewMessage.text(7, List.of(located, general)));
+    assertEquals(
+        """
+        Review comments
+
+        plots/east.ae:14 · east_approach · 72, 68, -33
+        Meet the deck
+        Keep seven cells wide
+
+        Explain the result\
+        """,
+        AgentReviewMessage.shown(List.of(located, general)));
+    assertEquals("Review comment\nExplain the result", AgentReviewMessage.shown(List.of(general)));
   }
 
   @Test
@@ -68,5 +80,8 @@ class AgentReviewMessageTest {
             + "{\"note\":\"Keep this yard clear.\",\"element\":null,\"file\":null,\"line\":null,"
             + "\"at\":null,\"box\":{\"min\":[10,64,-30],\"max\":[20,70,-20]}}]}",
         AgentReviewMessage.text(9, List.of(boxNote)));
+    assertEquals(
+        "Review comment on 10 64 -30 to 20 70 -20\nKeep this yard clear.",
+        AgentReviewMessage.shown(List.of(boxNote)));
   }
 }
