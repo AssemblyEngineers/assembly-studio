@@ -66,6 +66,16 @@ class LockedModulesTest {
         List.of("fixture.test", "first", "second"), names(site, temporary.resolve("cache")));
   }
 
+  @Test
+  void aModuleThatOnlyRequiresACycleStillComesAfterIt() throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    StandInComponent.pin(site, "alpha", List.of("mid"));
+    StandInComponent.pin(site, "mid", List.of("north"));
+    StandInComponent.pin(site, "north", List.of("mid"));
+    assertEquals(
+        List.of("fixture.test", "mid", "north", "alpha"), names(site, temporary.resolve("cache")));
+  }
+
   private static List<String> names(Path site, Path cache) throws Exception {
     return LockedModules.read(site, cache).modules().stream()
         .map(LockedModules.Module::name)
