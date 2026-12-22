@@ -55,11 +55,12 @@ public record PaneLayout(
             window >= WorkspaceFit.WIDE
                 ? "layout-editor-wide-width"
                 : "layout-editor-preferred-width");
-    int minPreview =
-        px(
-            window < WorkspaceFit.ROOMY
-                ? "layout-preview-compact-min-width"
-                : "dock-preview-min-width");
+    // A roomy window with a task pane open can leave a pair too narrow for both the preferred
+    // editor and the roomy preview. The editor keeps its width and the preview takes the compact
+    // floor, so a box line never scrolls sideways to give the preview room.
+    int roomyPreview = px("dock-preview-min-width");
+    boolean compact = window < WorkspaceFit.ROOMY || pair - roomyPreview < preferred;
+    int minPreview = compact ? px("layout-preview-compact-min-width") : roomyPreview;
     int editor =
         Math.max(
             px("dock-editor-min-width"),

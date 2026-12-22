@@ -52,8 +52,8 @@ class PaneLayoutTest {
     var splits =
         List.of(
             new DeskSplit(621, 960, Double.NaN, false, 300, 320),
-            new DeskSplit(695, 1280, Double.NaN, false, 300, 394),
-            new DeskSplit(915, 1280, Double.NaN, false, 494, 420),
+            new DeskSplit(695, 1280, Double.NaN, false, 374, 320),
+            new DeskSplit(915, 1280, Double.NaN, false, 496, 418),
             new DeskSplit(1003, 1670, Double.NaN, false, 512, 490),
             new DeskSplit(1033, 1670, Double.NaN, false, 512, 520),
             new DeskSplit(1600, 1920, Double.NaN, false, 640, 959),
@@ -71,6 +71,21 @@ class PaneLayoutTest {
       assertEquals(split.source(), source, split::toString);
       assertEquals(split.preview(), split.center() - line - source, split::toString);
     }
+  }
+
+  /// A roomy window with a task pane open can leave a pair too narrow for the preferred editor
+  /// beside the roomy preview. The editor keeps its preferred width and the preview takes the
+  /// compact floor, where the editor used to shrink to 459 so the preview kept 420.
+  @Test
+  void aNarrowRoomyPairKeepsThePreferredEditor() {
+    int pair = 879;
+    assertEquals(496, (int) Math.round(PaneLayout.freshEditorShare(pair, 1280) * pair));
+    int line = DockOverlay.px("pane-line");
+    int source = PaneLayout.deskEditorWidth(pair + line, 1280, Double.NaN, false);
+    assertEquals(496, source);
+    assertEquals(383, pair - source);
+    // Where both fit, the preview keeps the roomy floor.
+    assertEquals(420, 916 - Math.round(PaneLayout.freshEditorShare(916, 1280) * 916));
   }
 
   @Test
@@ -93,8 +108,10 @@ class PaneLayoutTest {
     int editor = PaneLayout.deskEditorWidth(center, window, savedShare, comparing);
     int line = DockOverlay.px("pane-line");
     int preview = center - line - editor;
+    // A fresh split keeps the roomy preview floor only where the preferred editor fits beside it.
+    int preferred = window >= 1670 ? 512 : 496;
     int previewFloor =
-        !comparing && Double.isNaN(savedShare) && window >= 1260 && center >= 720 + line
+        !comparing && Double.isNaN(savedShare) && window >= 1260 && center >= preferred + 420 + line
             ? 420
             : 320;
     assertTrue(
