@@ -10,8 +10,8 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.BiPredicate;
@@ -46,8 +46,11 @@ public final class ExtensionSession implements AutoCloseable {
   private final ExecutorService io = Executors.newVirtualThreadPerTaskExecutor();
   // In the order of their places.
   private final List<Loaded> loaded = new ArrayList<>();
+  // Both on the EDT.
   private final Deque<Runnable> questions = new ArrayDeque<>();
   private boolean asking;
+  // One object for the life of the session, which is how consent knows this window's offers.
+  private final Executor asker = this::queueQuestion;
   private final CompletableFuture<Void> ready = new CompletableFuture<>();
   private volatile WatchService watcher;
   private volatile boolean closed;
@@ -350,6 +353,8 @@ public final class ExtensionSession implements AutoCloseable {
 
   // Each module is looked up after the one before it, without waiting for that one's answer. A
   // saved answer then loads at once, and questions still reach this window in module order.
+  // This window offers to ask even where another has the same question: the first to get to it
+  // asks, and one is left to ask if that window goes away.
   private void requestFrom(
       List<LockedModules.Module> modules, List<CompletableFuture<Void>> settled) {
     if (!live()) return;
@@ -360,8 +365,7 @@ public final class ExtensionSession implements AutoCloseable {
       return;
     }
     var module = modules.get(place);
-    LoadDecision decision =
-        consent.request(module.name(), module.fingerprint(), this::askConsent, this::queueQuestion);
+    LoadDecision decision = consent.request(module.name(), module.fingerprint(), prompt, asker);
     settled.add(requestLoad(module, place, decision));
     decision
         .lookedUp()
@@ -399,16 +403,6 @@ public final class ExtensionSession implements AutoCloseable {
         asking = false;
       }
     });
-  }
-
-  private boolean askConsent(String name, String fingerprint) {
-    if (live()) {
-      boolean allowed = prompt.test(name, fingerprint);
-      if (live()) return allowed;
-    }
-    // A site can close while its question is queued or pumping a nested event loop.
-    // Cancel the request so another site can still ask about these bytes.
-    throw new CancellationException("The site stopped loading extensions");
   }
 
   private void finishLoad(
@@ -534,8 +528,13 @@ public final class ExtensionSession implements AutoCloseable {
     checksFinished();
   }
 
+  // A site can close or change while its question is queued or pumping a nested event loop.
+  // Withdrawing lets another site still ask about these bytes.
   private void clearAttempts() {
-    for (var attempt : attempts) attempt.retirement().close();
+    for (var attempt : attempts) {
+      attempt.decision().withdraw(asker);
+      attempt.retirement().close();
+    }
     attempts.clear();
   }
 
