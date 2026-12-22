@@ -207,19 +207,19 @@ public record MemberPresentation(
         });
   }
 
-  String help() {
+  String help(MemberType type) {
     String hint = description.orElse("");
-    var value = defaultValue.orElse(null);
-    if (value == null) return hint;
-    String shown =
-        value instanceof MemberValue.TextValue choice
-            ? choiceLabel(choice.text())
-            : value.toJson().toString();
-    return (hint.isEmpty() ? "" : hint + "  ")
-        + "Default "
-        + shown
-        + unit.map(u -> " " + u).orElse("")
-        + ".";
+    var shown = defaultSentence(type);
+    if (shown.isEmpty()) return hint;
+    return (hint.isEmpty() ? "" : hint + "  ") + shown;
+  }
+
+  /// "Default x." for a member of `type`, or empty when it has no default. Only a choice reads by
+  /// its label: a default element or file is a name, shown as the design would write it.
+  String defaultSentence(MemberType type) {
+    return defaultValue
+        .map(value -> "Default " + display(type, value) + unit.map(u -> " " + u).orElse("") + ".")
+        .orElse("");
   }
 
   Optional<Choice> choice(String word) {
