@@ -11,6 +11,7 @@ import java.util.Objects;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import org.assemblyengine.studio.lsp.LanguageServer;
 
 /// The one thread that touches OpenGL for a 3D view.
 ///
@@ -42,6 +43,8 @@ final class RenderThread implements AutoCloseable {
   /// @param placement the opening authority this draw belongs to
   /// @param sceneRevision the scene change this draw includes, or [#INCOMPLETE_SCENE] during upload
   /// @param walking whether the pose walks, which picks the near plane the draw and the frustum use
+  /// @param element the cells of the element seen through to, or empty for none. It is compared
+  ///   with the frame's, so give the same list while the cells stay the same
   record Params(
       Camera camera,
       CutRegion cut,
@@ -55,7 +58,39 @@ final class RenderThread implements AutoCloseable {
       List<Integer> marks,
       long placement,
       long sceneRevision,
-      boolean walking) {
+      boolean walking,
+      List<LanguageServer.Box> element) {
+    Params(
+        Camera camera,
+        CutRegion cut,
+        int width,
+        int height,
+        float scale,
+        float red,
+        float green,
+        float blue,
+        float seeThrough,
+        List<Integer> marks,
+        long placement,
+        long sceneRevision,
+        boolean walking) {
+      this(
+          camera,
+          cut,
+          width,
+          height,
+          scale,
+          red,
+          green,
+          blue,
+          seeThrough,
+          marks,
+          placement,
+          sceneRevision,
+          walking,
+          List.of());
+    }
+
     Params(
         Camera camera,
         CutRegion cut,
@@ -120,7 +155,13 @@ final class RenderThread implements AutoCloseable {
           marks,
           placement,
           revision,
-          walking);
+          walking,
+          element);
+    }
+
+    /// Whether any terrain of the frame is drawn translucent.
+    boolean seesThrough() {
+      return seeThrough > 0 || !element.isEmpty();
     }
 
     boolean matchesViewport(int pixelsWide, int pixelsHigh, float pixelScale, CutRegion cutRegion) {
@@ -500,9 +541,13 @@ final class RenderThread implements AutoCloseable {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     var camera = p.camera();
     var see =
-        p.seeThrough() > 0
+        p.seesThrough()
             ? new GlScene.SeeThrough(
-                (float) camera.x(), (float) camera.y(), (float) camera.z(), p.seeThrough())
+                (float) camera.x(),
+                (float) camera.y(),
+                (float) camera.z(),
+                p.seeThrough(),
+                p.element())
             : GlScene.SeeThrough.OFF;
     long drawBegun = System.nanoTime();
     scene.draw(
