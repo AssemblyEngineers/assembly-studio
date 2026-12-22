@@ -315,10 +315,11 @@ What the confirmations showed, ranked. None is fixed yet.
    open: the Apply and Roll back sheets print the servers file and engine paths in full, wrapped
    over three lines. They are left exact because the sheet is where the command is checked, but a
    `~` form with the full path one step away would read better. Size: small.
-7. "Drawing tools will load after the design check finishes." stays in the status bar after
-   drawing has started. Size: small.
-8. Tooltips and menus that open over the thing they describe: field help in the Inspector, the
-   site button's tooltip over the view tabs, the Run row's menu. Size: small each.
+7. Fixed: "Drawing tools will load after the design check finishes." stayed in the status bar
+   after drawing had started.
+8. Tooltips and menus that open over the thing they describe. Fixed: the Run row's menu opens
+   under its row. Still open: field help in the Inspector and the site button's tooltip over the
+   view tabs. Size: small each.
 
 The step by step notes for every walkthrough image are in
 `build/visual-review/walkthrough/notes.md` after a run.
@@ -326,8 +327,8 @@ The step by step notes for every walkthrough image are in
 What the last full capture showed, by eye, in the three themes. Items 2, 3 and 6 say what has
 been fixed since. The rest is open.
 
-1. The site tree's file and element menus have no title and open over the row they belong to, so
-   the row's name is hidden while its menu is up. Size: small.
+1. Fixed: the site tree's file and element menus opened over the row they belong to, so the
+   row's name was hidden while its menu was up. They open under the row.
 2. Fixed: Settings opens as a rounded card with its own heading, and a capture attaches its
    temporary preferences, so Reduce motion is enabled there. Still open: on the dark theme the
    card's shadow is hard to see against the dark canvas. Size: small.
@@ -346,7 +347,8 @@ been fixed since. The rest is open.
    capture's sample run still shows a full path, because the capture's home folder is a scratch
    folder that the sample site is not under. Size: small.
 7. The canvas menu opens over the camera hint. Size: small.
-8. In the neotrains sample the selected deck is an outline with nothing inside. The sample
+8. Fixed in the view, see the last section: the selected deck is filled faintly. Background: in
+   the neotrains sample the selected deck was an outline with nothing inside. The sample
    records a world snapshot and a plan with no rendered cells (its Findings list says "No cells to
    render"), so there is no design mesh to draw. Drawing one means recording new sample data, not
    a change to the view. Size: medium.
@@ -381,26 +383,44 @@ been fixed since. The rest is open.
 
 ## What the last walkthrough added
 
-The four walks and the motion strips were run again on the final tree and every image was opened.
-The ranking above still holds: nothing fixed has come back, and the open items read the same in
-the images. These were seen and are not listed above. All are open, most valuable first.
+The four walks and the motion strips were run again and every image was opened. Nothing fixed had
+come back. These were seen and had not been listed. The first four are fixed, along with three
+small items from the lists above.
 
-1. Toggle comment is enabled in the editor menu of a read-only sample file, beside entries that
-   are correctly disabled. Size: small.
-2. The Keyboard shortcuts dialog cuts its table mid-row (at "Move tab left"), with no sign that
-   it scrolls, and a lighter band shows down its right edge. Size: small.
-3. After Frame selection on a thin element (the yard fence), returning to 3D shows one bar on an
-   empty canvas with nothing to orient by. Framing should keep some surroundings in view.
-   Size: small.
-4. The editor tab menu opens over its own tab, like the site tree menus in the list above. The
-   Move tab shortcut glyphs are hard to read at menu size. Size: small.
-5. While an Earthworks site loads, the tool palette is dimmed with no reason shown, and the
-   drawing guide is crowded once a tool starts: "Esc" stands alone and "Place at least 2 points
-   first." wraps. Size: small.
-6. When the coordinate row appears while drawing, the Fill key moves from the bottom right of
+1. Fixed: the Keyboard shortcuts dialog cut its table mid-row and showed a lighter band down its
+   right edge. The find field, the gap and the header came out of a budget meant for rows. The
+   table now shows a whole number of rows and its scroll bar sits on the table's surface.
+2. Fixed: the editor tab menu, the site tree's file and element menus and the Run row's menu
+   opened over the tab or row they belong to. They open under it, at the pointer's x, and above it
+   when there is no room below.
+3. Fixed: "Drawing tools will load after the design check finishes." stayed in the status bar
+   after the tools loaded and a drawing started. It is cleared when the tools load and when a
+   drawing starts, and only if the bar still shows it.
+4. Fixed: the railway sample's selected deck was an empty outline. A selected element whose
+   declared box has no drawn cells is now filled faintly. The sample still has no rendered cells
+   for the deck, so this shows the declared box, not blocks.
+5. Not a defect, recorded because it was first written up as one: Toggle comment is enabled in
+   the sample's editor menu beside disabled entries. The sample's files are editable (edits are
+   temporary), and the disabled entries are the ones that need an engine. What misleads is the
+   Inspector's "Read-only demo settings" beside an editable editor. That belongs with the open
+   item on one name per thing.
+6. Not a defect: the tool palette is dimmed while an Earthworks site loads. Each dimmed tool
+   already gives the reason in its tooltip and accessible description.
+
+Open, most valuable first:
+
+1. After Frame selection on a thin element (the yard fence), returning to 3D shows one bar on an
+   empty canvas with nothing to orient by. Framing should keep some surroundings in view. It
+   changes what every framed element looks like, so it needs a decision. Size: small.
+2. The drawing guide is crowded once a tool starts: "Esc" stands alone and "Place at least 2
+   points first." wraps. Size: small.
+3. When the coordinate row appears while drawing, the Fill key moves from the bottom right of
    the preview to the top left. It no longer lands on the palette, but it still moves.
    Size: small.
-7. Escape while drawing leaves the existing area selected with grips, which was not asked for.
+4. Escape while drawing leaves the existing area selected with grips, which was not asked for.
    Size: small, needs a decision.
-8. At 1280 wide the deck's two markers in the railway sample draw large enough to overlap the
+5. At 1280 wide the deck's two markers in the railway sample draw large enough to overlap the
    deck's outline. Size: small.
+6. The Move tab shortcut glyphs are hard to read at menu size. Size: small.
+7. The Mouse and trackpad controls dialog clips its last row by about 2 px, for the same reason
+   the shortcuts dialog did. Not seen in a capture, reported from the code. Size: small.

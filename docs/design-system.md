@@ -73,7 +73,7 @@ title, text and commands share that left edge.
 | 3D, Top, Side and Render | `ModeBar`, which also holds the view's commands |
 | Extension tools for the canvas | The tool palette, which floats over the canvas's leading edge. It is filled from the extension's toolbar group, names each tool when the canvas is wide enough and hides when Select is the only tool |
 | A group of Inspector settings | `InspectorGroup`, with `QuietFields` on its value fields |
-| Right-click menu of a row | `ContextMenus.build`, with `ContextMenus.installKeys` for Shift+F10 and the Context Menu key |
+| Right-click menu of a row | `ContextMenus.build`, with `ContextMenus.installKeys` for Shift+F10 and the Context Menu key. Show it with `RowMenuPlacement.show`, which keeps the pointer's x and opens the menu under the row or tab (above it when there is no room below), so the row stays readable |
 | Where the preview came from | `ProvenanceNote` |
 | A local path the reader checks but does not edit | `PathText` with `DisplayPath.of`: one line from `~` under the home folder, elided in the middle when long, with the full path in the tooltip and on copy |
 | Vertical groups that hide parts | `Ui.stack`, which leaves no gap for a hidden child |
@@ -130,6 +130,9 @@ Everything that floats over the canvas is one family: `surface-raised` with a `b
 - An element's size label is a neutral pill: its name in `text-primary`, its measurement in
   `text-secondary`, led by a dot of `cad-selection` or `cad-hover` when it is selected or under the
   pointer.
+- A selected element whose declared box has no drawn cells is filled faintly in `cad-selection`,
+  top 0.22 and sides 0.16, under its outline, so it reads as an object and not a wire. Only the
+  faces turned to the camera are drawn. An element with drawn cells gets no fill.
 - The grip hint and the camera hint are pills at the bottom of the canvas. At most one shows. A hint
   stays on one line, centred in the room beside the palette: `CanvasHints` holds shorter forms of
   each hint and the layout picks the longest that fits, or none. The accessible description keeps
