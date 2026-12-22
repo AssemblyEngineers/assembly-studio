@@ -106,8 +106,9 @@ public interface StudioContext extends AutoCloseable {
   /// @return a registration that removes the overlay and stops future reads
   Registration overlay(String id, Supplier<Viewport.Overlay> overlay);
 
-  /// Draws the source's lines on the shared profile chart. Closing the registration removes its
-  /// lines and releases the source listener.
+  /// Draws what the source supplies on the shared profile chart: its lines, bands and markers. The
+  /// chart shows in the preview's Profile view and in the profile panel. Closing the registration
+  /// removes what the source drew and releases its listener.
   ///
   /// @param id a unique module-local contribution ID
   /// @param source the snapshot and change feed for this section
