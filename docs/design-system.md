@@ -242,8 +242,10 @@ card as a long one. A menu's header is a title, not an item: the name in the cod
 pass over it. The top bar's Layout menu hangs from the right edge of its button and keeps `pane-gap`
 from the window's edges. High contrast keeps its `shadow-popup` outline in place of the hairline.
 `StudioTheme` sets the FlatLaf keys and `PopupSurface` paints the edge, so a new menu needs no
-styling of its own. A sheet such as Trust site is a `radius-pane` card with a `border-subtle` edge
-and the `shadow-dialog` shadow (the outline in high contrast). Settings is the same card, centred
+styling of its own. A sheet such as Trust site is a `radius-pane` card with a `border-card` edge
+and the `shadow-dialog` shadow (the outline in high contrast). On Dark both are stronger than on
+Light, since `border-subtle` nearly matches the card's fill there and a dark window hides a faint
+shadow. Settings is the same card, centred
 over its window, but a window of its own that blocks nothing (`DialogScaffold.showCard`). It has no
 title bar, so its heading says Settings, with a quiet line under it, and dragging the heading moves
 it. Where the screen cannot show a see-through window it opens as an ordinary titled window instead.

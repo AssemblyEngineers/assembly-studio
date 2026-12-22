@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.ContainerOrderFocusTraversalPolicy;
@@ -452,5 +453,49 @@ class DialogScaffoldTest {
       Layouts.settle(dialog);
       assertEquals(clear, Layouts.in(dialog, dialog.primaryButton()), "Apply stays put");
     });
+  }
+
+  @Test
+  void aDialogCardHasAVisibleEdgeOnDarkWithoutHeavierLightOrHighContrast() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var dark = DialogScaffold.cardEdgeColor(Elevation.of("shadow-dialog"));
+      assertEquals(StudioTheme.color("border-card"), dark);
+      // The edge must stand off both the card's fill and the window behind it, which on Dark is
+      // where the shadow alone did not show.
+      assertTrue(contrast(dark, StudioTheme.color("surface-raised")) >= 1.4, "edge on card");
+      assertTrue(contrast(dark, StudioTheme.color("surface-base")) >= 1.4, "edge on window");
+      int darkShadow = Elevation.of("shadow-dialog").color().getAlpha();
+
+      StudioTheme.install(Theme.LIGHT);
+      assertEquals(
+          StudioTheme.color("border-subtle"),
+          DialogScaffold.cardEdgeColor(Elevation.of("shadow-dialog")),
+          "Light keeps its hairline");
+      assertTrue(darkShadow > Elevation.of("shadow-dialog").color().getAlpha());
+
+      StudioTheme.install(Theme.HIGH_CONTRAST);
+      var outline = Elevation.of("shadow-dialog");
+      assertTrue(Elevation.outlined(outline));
+      assertEquals(outline.color(), DialogScaffold.cardEdgeColor(outline), "the outline stays");
+      StudioTheme.install(Theme.DARK);
+    });
+  }
+
+  private static double contrast(Color a, Color b) {
+    double one = luminance(a);
+    double two = luminance(b);
+    return (Math.max(one, two) + 0.05) / (Math.min(one, two) + 0.05);
+  }
+
+  private static double luminance(Color color) {
+    return 0.2126 * linear(color.getRed())
+        + 0.7152 * linear(color.getGreen())
+        + 0.0722 * linear(color.getBlue());
+  }
+
+  private static double linear(int channel) {
+    double value = channel / 255.0;
+    return value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
   }
 }

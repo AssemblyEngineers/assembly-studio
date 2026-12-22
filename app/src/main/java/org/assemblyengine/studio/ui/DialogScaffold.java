@@ -4,6 +4,7 @@ import com.formdev.flatlaf.util.ColorFunctions;
 import com.formdev.flatlaf.util.SystemInfo;
 import com.formdev.flatlaf.util.UIScale;
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dialog;
@@ -650,7 +651,7 @@ public class DialogScaffold extends StudioPanel {
     var g = (Graphics2D) graphics.create();
     try {
       g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-      g.setColor(Elevation.outlined(shadow) ? shadow.color() : StudioTheme.color("border-subtle"));
+      g.setColor(cardEdgeColor(shadow));
       g.fillRoundRect(0, 0, getWidth(), getHeight(), arc, arc);
       g.setColor(getBackground());
       g.fillRoundRect(
@@ -682,6 +683,13 @@ public class DialogScaffold extends StudioPanel {
     } finally {
       g.dispose();
     }
+  }
+
+  /// The color of the card's edge: the shadow's outline where the theme draws one, otherwise
+  /// `border-card`. That token, not `border-subtle`, because on Dark `border-subtle` is nearly the
+  /// card's own fill and the shadow hardly shows on a dark window, so the card lost its edge.
+  static Color cardEdgeColor(Tokens.Shadow shadow) {
+    return Elevation.outlined(shadow) ? shadow.color() : StudioTheme.color("border-card");
   }
 
   private static int cardEdge(Tokens.Shadow shadow) {
