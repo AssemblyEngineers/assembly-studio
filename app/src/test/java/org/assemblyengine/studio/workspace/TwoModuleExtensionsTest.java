@@ -323,9 +323,10 @@ class TwoModuleExtensionsTest {
         return null;
       });
       edt(() -> null);
-      // The test extension's two series and the stand-in's, which keeps its own "Target".
+      // The test extension's deck over its ground, and the stand-in's line, which keeps its own
+      // "Target".
       var readout = edt(() -> view.view3dPane().readoutText());
-      assertTrue(readout.contains("3 profile lines"), readout);
+      assertTrue(readout.contains("2 profile lines, 1 band, 4 markers."), readout);
     } finally {
       close(view);
     }
@@ -359,7 +360,7 @@ class TwoModuleExtensionsTest {
       });
       edt(() -> null);
       var readout = edt(() -> view.view3dPane().readoutText());
-      assertTrue(readout.contains("2 profile lines"), readout);
+      assertTrue(readout.contains("1 profile line, 1 band, 4 markers."), readout);
     } finally {
       close(view);
     }
