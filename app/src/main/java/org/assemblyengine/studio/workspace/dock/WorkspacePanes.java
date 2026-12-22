@@ -6,7 +6,25 @@ import javax.swing.JComponent;
 /// in that order. Run and Findings share the drawer below the editor and preview. The right starts
 /// empty so it is available for a pane the user pins or an extension contributes.
 public final class WorkspacePanes {
+  /// The id of the profile panel, a drawer pane that a site has only while something supplies a
+  /// profile.
+  public static final String PROFILE = "profile";
+
   private WorkspacePanes() {}
+
+  /// The profile panel, which shares the drawer with Run and Findings.
+  public static PaneSpec profile(JComponent component) {
+    return new PaneSpec(
+        PROFILE,
+        "Profile",
+        "elevation",
+        PaneRegion.BOTTOM,
+        2,
+        true,
+        true,
+        "view.profile-panel",
+        component);
+  }
 
   public static void register(
       PaneRegistry panes,

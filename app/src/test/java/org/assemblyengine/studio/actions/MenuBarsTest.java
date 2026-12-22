@@ -607,6 +607,7 @@ final class MenuBarsTest {
             "studio.explore",
             "view.runs",
             "view.findings",
+            "view.profile-panel",
             "view.3d",
             "view.editor",
             "› Run",

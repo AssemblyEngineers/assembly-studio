@@ -41,20 +41,22 @@ final class WorkFocus {
   void install() {
     KeyboardFocusManager.getCurrentKeyboardFocusManager()
         .addPropertyChangeListener("permanentFocusOwner", listener);
-    for (var spec : panes.drawerEntries()) {
-      var pane = spec.component();
-      pane.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
-          .put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "studio.returnToWork");
-      pane.getActionMap()
-          .put(
-              "studio.returnToWork",
-              new AbstractAction() {
-                @Override
-                public void actionPerformed(ActionEvent e) {
-                  if (!closed) dock.focusPane(dock.isOpen(lastWork) ? lastWork : "editor");
-                }
-              });
-    }
+    for (var spec : panes.drawerEntries()) bindEscape(spec.component());
+  }
+
+  /// Binds Escape in a drawer pane, for one that is registered after [#install].
+  void bindEscape(JComponent pane) {
+    pane.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
+        .put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "studio.returnToWork");
+    pane.getActionMap()
+        .put(
+            "studio.returnToWork",
+            new AbstractAction() {
+              @Override
+              public void actionPerformed(ActionEvent e) {
+                if (!closed) dock.focusPane(dock.isOpen(lastWork) ? lastWork : "editor");
+              }
+            });
   }
 
   private void focused(Object focus) {

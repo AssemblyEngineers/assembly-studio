@@ -86,6 +86,7 @@ public final class MenuBars {
           "studio.explore",
           "view.runs",
           "view.findings",
+          "view.profile-panel",
           "view.3d",
           "view.editor");
 
@@ -587,7 +588,9 @@ public final class MenuBars {
     for (var id : context.viewPaneActions()) {
       if (!context.siteActions().has(id) || PANE_ORDER.contains(id)) ids.add(id);
     }
-    if (!ids.contains("view.findings")) ids.add("view.findings");
+    // Both can be registered after the bar is built.
+    for (var late : List.of("view.findings", "view.profile-panel"))
+      if (!ids.contains(late)) ids.add(late);
     ids.sort(Comparator.comparingInt(MenuBars::paneOrder));
     return ids.toArray(String[]::new);
   }
