@@ -14,6 +14,7 @@ import java.awt.Dimension;
 import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -101,6 +102,50 @@ class OverlayLayerTest {
       assertFalse(
           image.getRGB(left, (int) Math.round(at.y)) == StudioTheme.color("accent").getRGB(),
           "over the later line");
+      return null;
+    });
+  }
+
+  // A solve preview is Studio's own overlay, and a module can add a layer while one is up.
+  @Test
+  void studiosOwnOverlayStaysOverALayerAModuleAddsAfterIt() throws Exception {
+    var from = point(-6, 0, 0);
+    var to = point(6, 0, 0);
+    var layer =
+        onEdt(() -> {
+          StudioTheme.install(Theme.DARK);
+          var overlays = new ExtensionOverlayLayer(() -> {}, ignored -> {});
+          overlays.register(
+              "proposal-preview",
+              new Viewport.Overlay(
+                  List.of(new Viewport.Line(from, to, "accent", "stroke-selection"))),
+              Runnable::run);
+          overlays.layer(
+              "sample",
+              0,
+              "late",
+              () ->
+                  new Viewport.Overlay(
+                      List.of(new Viewport.Line(from, to, "warning-text", "stroke-selection"))),
+              Runnable::run);
+          return overlays;
+        });
+    // The supplier is read on a later turn.
+    onEdt(() -> null);
+    onEdt(() -> {
+      var image = black();
+      var g = image.createGraphics();
+      try {
+        layer.paint(g, CAMERA, false, WIDTH, HEIGHT, new Rectangle(WIDTH, HEIGHT));
+      } finally {
+        g.dispose();
+        layer.close();
+      }
+      int row = (int) anchor(point(0, 0, 0)).y;
+      var column = new HashSet<Integer>();
+      for (int y = row - 3; y <= row + 3; y++) column.add(image.getRGB(WIDTH / 2, y));
+      assertTrue(column.contains(StudioTheme.color("accent").getRGB()), "Studio's line shows");
+      assertFalse(column.contains(StudioTheme.color("warning-text").getRGB()), "over the module's");
       return null;
     });
   }
