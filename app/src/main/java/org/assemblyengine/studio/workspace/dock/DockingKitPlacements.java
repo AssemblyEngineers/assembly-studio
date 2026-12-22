@@ -38,7 +38,11 @@ final class DockingKitPlacements {
     saved.getSouthAutoHideToolbarIDs().removeIf(DockingKitPlacements::legacyKey);
     if (legacyKey(saved.getMaximizedDockable())) saved.setMaximizedDockable(null);
     var root = retainNode(saved.getRootNode(), docking);
-    if (root == saved.getRootNode()) return saved;
+    return root == saved.getRootNode() ? saved : withRoot(saved, root);
+  }
+
+  /// A copy of a window's layout over another tree.
+  static WindowLayout withRoot(WindowLayout saved, DockingLayoutNode root) {
     if (root != null) root.setParent(null);
     var kept =
         saved.hasSizeAndLocationInformation()

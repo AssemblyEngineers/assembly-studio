@@ -123,7 +123,12 @@ public final class DockingHost extends StudioPanel implements DockHost {
   private boolean compact;
   private boolean stacked;
   private boolean shapeSelected;
+
+  /// The editor's share a person chose, NaN while nobody has. Where the divider stands is derived
+  /// from it for the width at hand and is never written back: only a person's move, restored sizes,
+  /// an applied arrangement and a layout reset change it.
   private double editorShare = Double.NaN;
+
   private int navigationWidth = DockOverlay.px("layout-site-width");
   private int propertiesWidth = DockOverlay.px("dock-properties-width");
   private double bottomShare = PaneLayout.BOTTOM_SHARE;
@@ -621,12 +626,23 @@ public final class DockingHost extends StudioPanel implements DockHost {
     // The library records the change after this event, so what depends on it is read afterwards.
     SwingUtilities.invokeLater(() -> {
       if (disposed || released) return;
+      if (!maximized) layOutRestoredWindow();
       nameTabsLater();
       arrangementChanged.run();
       if (request == focusRequest
           && dockable instanceof PaneDockable pane
           && dockables.contains(pane)) refocus(pane);
     });
+  }
+
+  /// Restoring a layout sizes the window too, and ModernDocking then places the dividers one per
+  /// turn of the event queue, with the proportions it reads on the first. So the window is laid out
+  /// and its dividers fitted at that size before the first, or a later turn puts back a share that
+  /// fitted the old one.
+  private void layOutRestoredWindow() {
+    columnChanged = true;
+    window.validate();
+    updateColumn();
   }
 
   /// Puts focus back into a pane that was maximized or restored.
@@ -760,37 +776,34 @@ public final class DockingHost extends StudioPanel implements DockHost {
         : (DockedSplitPanel) SwingUtilities.getAncestorOfClass(DockedSplitPanel.class, group);
   }
 
-  /// Check the live tree, not the registered region: dragging and floating bypass Studio's actions.
-  /// The editor's share before a folded Plan pane covered it, restored when Plan goes.
-  private double shareBeforePlan = Double.NaN;
+  /// Whether the split stands where a folded Plan pane put it, rather than at the editor's share.
+  private boolean planCovers;
 
   /// Narrow windows review a plan with the Plan pane beside a full preview, the editor hidden under
   /// the pane. The split moves without the builder, so it is never saved as their choice.
   private void besidePreview(boolean on) {
     var pair = previewPair();
+    boolean covered = planCovers;
+    planCovers = false;
     if (pair == null || stacked) return;
-    var pane = pair.getSplitPane();
-    if (on) {
-      int extent = pane.getWidth() - pane.getDividerSize();
-      if (extent <= 0) return;
-      if (Double.isNaN(shareBeforePlan))
-        shareBeforePlan = pane.getDividerLocation() / (double) extent;
-      int origin = SwingUtilities.convertPoint(pane, 0, 0, overlay).x;
-      int covered = Math.max(0, overlay.drawerWidth() - origin);
-      pane.getLeftComponent().setMinimumSize(new Dimension(0, 0));
-      double share = Math.min(covered, extent) / (double) extent;
-      pair.setDividerLocation(share);
-      pane.setDividerLocation(share);
-    } else if (!Double.isNaN(shareBeforePlan)) {
-      double share = shareBeforePlan;
-      shareBeforePlan = Double.NaN;
-      pane.getLeftComponent()
-          .setMinimumSize(new Dimension(DockOverlay.px("dock-editor-min-width"), 0));
-      pair.setDividerLocation(share);
-      pane.setDividerLocation(share);
+    if (!on) {
+      // The window may have changed width since, so the share is fitted again.
+      if (covered) setEditorShare(pair);
+      return;
     }
+    var pane = pair.getSplitPane();
+    int extent = pane.getWidth() - pane.getDividerSize();
+    if (extent <= 0) return;
+    planCovers = true;
+    int origin = SwingUtilities.convertPoint(pane, 0, 0, overlay).x;
+    int hidden = Math.max(0, overlay.drawerWidth() - origin);
+    pane.getLeftComponent().setMinimumSize(new Dimension(0, 0));
+    double share = Math.min(hidden, extent) / (double) extent;
+    pair.setDividerLocation(share);
+    pane.setDividerLocation(share);
   }
 
+  /// Check the live tree, not the registered region: dragging and floating bypass Studio's actions.
   private DockedSplitPanel previewPair() {
     if (layout.preview() == null) return null;
     var preview = group(layout.preview());
@@ -874,7 +887,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
       stripe.setSelected(DockStripe.SHOW_SITE, site != null && navigationFold == null);
       previousWidth = getWidth();
       columnChanged = false;
-      refitFreshEditorLater();
+      refitEditorLater();
     } finally {
       arranging = false;
     }
@@ -910,12 +923,13 @@ public final class DockingHost extends StudioPanel implements DockHost {
         : null;
   }
 
-  private void refitFreshEditorLater() {
-    // The new extent settles after layout. Resolve the live pair again because docking can
-    // replace it, and honor a user resize that happened while this pass was queued.
-    if (!Double.isNaN(editorShare)) return;
+  private void refitEditorLater() {
+    // The new extent settles after layout, and only then does ModernDocking apply the proportion a
+    // split was docked or restored with, which no limit has touched. So the share is fitted again
+    // behind it. Resolve the live pair again because docking can replace it. A move the builder
+    // made while this pass was queued is in the share it reads.
     SwingUtilities.invokeLater(() -> {
-      if (!usable() || !Double.isNaN(editorShare)) return;
+      if (!usable() || planCovers) return;
       var pair = previewPair();
       if (pair == null) return;
       setEditorShare(pair);
@@ -937,14 +951,18 @@ public final class DockingHost extends StudioPanel implements DockHost {
     ui.getDivider()
         .addMouseListener(
             new MouseAdapter() {
+              private int pressedAt;
+
               @Override
               public void mousePressed(MouseEvent event) {
                 sizeRevision++;
+                pressedAt = pane.getDividerLocation();
               }
 
+              // A click moves nothing, and where a limited divider stands is not a choice.
               @Override
               public void mouseReleased(MouseEvent event) {
-                commit.run();
+                if (pane.getDividerLocation() != pressedAt) commit.run();
               }
             });
   }
@@ -1614,9 +1632,10 @@ public final class DockingHost extends StudioPanel implements DockHost {
     try {
       var bytes = new ByteArrayOutputStream();
       var docking = Docking.getSingleInstance();
-      docking
-          .getLayoutPersistence()
-          .saveLayoutToOutputStream(bytes, docking.getDockingState().getApplicationLayout());
+      var arrangement = docking.getDockingState().getApplicationLayout();
+      // The library records where the dividers stand, which for the editor may be a limit.
+      ArrangedShare.write(docking, arrangement, this.layout, editorShare);
+      docking.getLayoutPersistence().saveLayoutToOutputStream(bytes, arrangement);
       return new LayoutStore.Layout(bytes.toByteArray());
     } catch (XMLStreamException | RuntimeException failure) {
       throw new IOException("Studio couldn’t capture this site’s layout.", failure);
@@ -1631,16 +1650,17 @@ public final class DockingHost extends StudioPanel implements DockHost {
       var saved =
           docking.getLayoutPersistence().loadApplicationLayoutFromInputStream(layout.input());
       saved = DockingKitPlacements.retainUnambiguousPlacements(saved, docking);
+      double arrangedShare = ArrangedShare.read(saved, this.layout);
       overlay.dismiss();
       restoreMaximized();
       docking.getDockingState().restoreApplicationLayout(saved);
       sizeRevision++;
       bottomDormant = false;
+      if (!Double.isNaN(arrangedShare)) editorShare = arrangedShare;
+      layOutRestoredWindow();
       compact = compactColumn();
       var pair = previewPair();
       if (pair != null) {
-        double savedShare = pair.getLastRequestedDividerProportion();
-        if (savedShare > 0 && savedShare < 1) editorShare = savedShare;
         stacked = stackedColumn();
         matchPreviewOrientation(pair);
       }

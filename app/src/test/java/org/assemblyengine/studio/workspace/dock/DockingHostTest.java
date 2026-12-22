@@ -17,9 +17,13 @@ import io.github.andrewauclair.moderndocking.layouts.DockingSplitPanelNode;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.GraphicsEnvironment;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.JFrame;
 import javax.swing.JMenuItem;
@@ -28,6 +32,7 @@ import javax.swing.JSplitPane;
 import javax.swing.JTabbedPane;
 import javax.swing.MenuSelectionManager;
 import javax.swing.SwingUtilities;
+import javax.swing.plaf.basic.BasicSplitPaneUI;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -354,6 +359,329 @@ class DockingHostTest {
     });
   }
 
+  /// A window tiler or a zoom takes the pair from stacked to side by side in one resize, where
+  /// docking the preview again handed the library a share with no limits to apply later.
+  @Test
+  void oneResizeFromStackedToSideBySideKeepsThePreviewItsMinimum() throws Exception {
+    openSaved(980, .7);
+    SwingUtilities.invokeAndWait(
+        () -> assertEquals(JSplitPane.VERTICAL_SPLIT, pair().getOrientation()));
+    resize(1100);
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(JSplitPane.HORIZONTAL_SPLIT, pair().getOrientation());
+      assertPlaced(.7);
+    });
+    assertWideningBringsBack(.7);
+  }
+
+  @Test
+  void aClickOnTheDividerKeepsTheChosenShare() throws Exception {
+    openSaved(1300, .7);
+    SwingUtilities.invokeAndWait(() -> {
+      assertLimited(.7);
+      mouse(MouseEvent.MOUSE_PRESSED, 0);
+      mouse(MouseEvent.MOUSE_RELEASED, 0);
+      assertEquals(.7, host.sizes().editor());
+    });
+    assertWideningBringsBack(.7);
+  }
+
+  @Test
+  void aResizeThatIsPutBackKeepsTheChosenShare() throws Exception {
+    openSaved(1300, .7);
+    SwingUtilities.invokeAndWait(() -> {
+      assertLimited(.7);
+      var mode = PaneResize.start(host, text -> {}, () -> {});
+      resizeKey(mode, KeyEvent.VK_ESCAPE);
+      assertEquals(.7, host.sizes().editor(), "Escape with no step");
+
+      mode = PaneResize.start(host, text -> {}, () -> {});
+      choosePair(mode);
+      resizeKey(mode, KeyEvent.VK_LEFT);
+      resizeKey(mode, KeyEvent.VK_ESCAPE);
+      assertEquals(.7, host.sizes().editor(), "Escape after a step");
+      assertPlaced(.7);
+
+      mode = PaneResize.start(host, text -> {}, () -> {});
+      resizeKey(mode, KeyEvent.VK_ENTER);
+      assertEquals(.7, host.sizes().editor(), "Return with no step");
+    });
+    assertWideningBringsBack(.7);
+  }
+
+  @Test
+  void aSavedArrangementKeepsTheChosenShare() throws Exception {
+    openSaved(1300, .7);
+    var captured = new AtomicReference<LayoutStore.Layout>();
+    SwingUtilities.invokeAndWait(() -> {
+      assertLimited(.7);
+      captured.set(capture());
+      apply(captured.get());
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(.7, host.sizes().editor());
+      assertPlaced(.7);
+    });
+    assertWideningBringsBack(.7);
+    // Saved while limited and applied with room, the arrangement places the share that was chosen.
+    // The arrangement sizes the window too, and the library goes on placing dividers over later
+    // turns with what it reads first, so the host is laid out at that size before it returns.
+    SwingUtilities.invokeAndWait(() -> {
+      apply(captured.get());
+      var insets = frame.getInsets();
+      assertEquals(1300 - insets.left - insets.right, host.getWidth());
+      assertPlaced(.7);
+    });
+    resize(1300);
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(.7, host.sizes().editor());
+      assertPlaced(.7);
+    });
+  }
+
+  @Test
+  void hidingThePlanPaneAfterTheWindowNarrowedKeepsThePreviewItsMinimum() throws Exception {
+    openSaved(1200, .7, panesWithPlan());
+    SwingUtilities.invokeAndWait(() -> {
+      host.showPane("plan");
+      frame.validate();
+    });
+    drain();
+    resize(996);
+    // The Site tab takes the Plan pane's place, and then the task slot closes.
+    for (Runnable hide : List.<Runnable>of(() -> host.showPane("site"), host::hideTaskSlot)) {
+      SwingUtilities.invokeAndWait(() -> {
+        hide.run();
+        frame.validate();
+      });
+      drain();
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(.7, host.sizes().editor());
+        assertPlaced(.7);
+      });
+    }
+    assertWideningBringsBack(.7);
+  }
+
+  @Test
+  void aDragWhileTheShareIsLimitedChoosesWhereTheDividerWasLeft() throws Exception {
+    openSaved(1300, .7);
+    var left = new double[1];
+    SwingUtilities.invokeAndWait(() -> {
+      assertLimited(.7);
+      mouse(MouseEvent.MOUSE_PRESSED, 0);
+      mouse(MouseEvent.MOUSE_DRAGGED, -20);
+      mouse(MouseEvent.MOUSE_RELEASED, -20);
+      left[0] = pair().getDividerLocation() / (double) extent();
+      assertEquals(left[0], host.sizes().editor(), 1e-9);
+    });
+    assertWideningBringsBack(left[0]);
+  }
+
+  @Test
+  void aKeyboardStepChoosesAShareOnlyWhenItIsKept() throws Exception {
+    openSaved(1300, .7);
+    var left = new double[1];
+    SwingUtilities.invokeAndWait(() -> {
+      var mode = PaneResize.start(host, text -> {}, () -> {});
+      choosePair(mode);
+      resizeKey(mode, KeyEvent.VK_LEFT);
+      assertEquals(.7, host.sizes().editor(), "not yet kept");
+      resizeKey(mode, KeyEvent.VK_ENTER);
+      left[0] = pair().getDividerLocation() / (double) extent();
+      assertEquals(left[0], host.sizes().editor(), 1e-9);
+    });
+    assertWideningBringsBack(left[0]);
+  }
+
+  /// A step the window has since been resized under is gone, and keeping it would choose the share
+  /// that happens to fit the new width.
+  @Test
+  void aWindowResizedDuringAKeyboardResizeKeepsTheChosenShare() throws Exception {
+    for (int key : List.of(KeyEvent.VK_ENTER, KeyEvent.VK_ESCAPE)) {
+      openSaved(1900, .7);
+      var mode = new PaneResize[1];
+      SwingUtilities.invokeAndWait(() -> {
+        mode[0] = PaneResize.start(host, text -> {}, () -> {});
+        choosePair(mode[0]);
+        resizeKey(mode[0], KeyEvent.VK_LEFT);
+      });
+      resize(1300);
+      SwingUtilities.invokeAndWait(() -> {
+        resizeKey(mode[0], key);
+        assertEquals(.7, host.sizes().editor());
+        assertPlaced(.7);
+      });
+      assertWideningBringsBack(.7);
+    }
+  }
+
+  /// Docking a closed Plan pane again queues a fit, which must not move the split back from under
+  /// the pane it then opens beside.
+  @Test
+  void aReopenedPlanStaysBesideTheWholePreview() throws Exception {
+    openSaved(1200, .7, panesWithPlan());
+    SwingUtilities.invokeAndWait(() -> {
+      host.closePane("plan");
+      frame.validate();
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> {
+      host.showPane("plan");
+      frame.validate();
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> {
+      var drawer = DockAreaTest.boundsIn(DockAreaTest.findNamed(host, "dockOverlay"), host);
+      var preview = DockAreaTest.boundsIn(pane("view3d"), host);
+      // The preview starts where the plan ends, with all the room the editor gave up.
+      assertTrue(preview.x - drawer.getMaxX() <= DockOverlay.px("pane-gap") + 8, "beside");
+      assertFalse(drawer.intersects(preview), "the plan never covers the preview");
+      assertEquals(.7, host.sizes().editor());
+    });
+  }
+
+  /// Each of these docks the preview again or changes the room beside it, where the library applies
+  /// the proportion it was given after the panes have their sizes.
+  @Test
+  void everyWayThePairIsBuiltAgainFitsTheChosenShare() throws Exception {
+    openSaved(1300, .7);
+    rebuilds("preview closed", () -> host.closePane("view3d"), false);
+    rebuilds("preview reopened", () -> host.showPane("view3d"), true);
+    rebuilds("preview moved away", () -> host.movePane("view3d", PaneRegion.LEFT), false);
+    rebuilds("preview docked back", () -> host.dockPane("view3d"), true);
+    rebuilds("preview floated", () -> host.floatPane("view3d"), false);
+    rebuilds("floating preview docked", () -> host.dockPane("view3d"), true);
+    rebuilds("drawer shown", () -> host.showPane("run"), true);
+    rebuilds("drawer hidden", host::hideDrawer, true);
+    rebuilds("Site hidden", host::toggleLeft, true);
+    rebuilds("Site shown", host::toggleLeft, true);
+    assertWideningBringsBack(.7);
+  }
+
+  private void rebuilds(String name, Runnable step, boolean paired) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      step.run();
+      frame.validate();
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(.7, host.sizes().editor(), name);
+      if (paired) assertPlaced(.7);
+    });
+  }
+
+  /// Restoring also gives the window back the size it was maximized at.
+  @Test
+  void aPaneRestoredAfterTheWindowWasResizedFitsTheChosenShare() throws Exception {
+    for (var maximized : List.of("editor", "view3d", "inspector")) {
+      for (var widths : List.of(List.of(1900, 1100), List.of(1100, 1900), List.of(980, 1300))) {
+        openSaved(widths.get(0), .7);
+        SwingUtilities.invokeAndWait(() -> host.maximizePane(maximized));
+        drain();
+        resize(widths.get(1));
+        SwingUtilities.invokeAndWait(() -> {
+          host.restorePane(maximized);
+        });
+        // As for an arrangement, the host takes the restored size before the library goes on.
+        SwingUtilities.invokeAndWait(() -> {
+          var insets = frame.getInsets();
+          assertEquals(widths.get(0) - insets.left - insets.right, host.getWidth());
+        });
+        resize(widths.get(0));
+        SwingUtilities.invokeAndWait(() -> {
+          assertEquals(.7, host.sizes().editor());
+          assertPlaced(.7);
+        });
+        assertWideningBringsBack(.7);
+      }
+    }
+  }
+
+  @Test
+  void anArrangementSavedWhileMaximizedKeepsTheChosenShare() throws Exception {
+    openSaved(1300, .7);
+    var captured = new AtomicReference<LayoutStore.Layout>();
+    SwingUtilities.invokeAndWait(() -> host.maximizePane("editor"));
+    drain();
+    SwingUtilities.invokeAndWait(() -> {
+      captured.set(capture());
+      host.restorePane("editor");
+    });
+    drain();
+    openSaved(1900, .4);
+    SwingUtilities.invokeAndWait(() -> apply(captured.get()));
+    drain();
+    SwingUtilities.invokeAndWait(() -> {
+      host.restorePane("editor");
+      frame.validate();
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> assertEquals(.7, host.sizes().editor()));
+    assertWideningBringsBack(.7);
+  }
+
+  /// With every other pane closed, the split being saved is the whole window's tree.
+  @Test
+  void anArrangementOfOnlyTheEditorAndPreviewKeepsTheChosenShare() throws Exception {
+    openSaved(900, .7);
+    var captured = new AtomicReference<LayoutStore.Layout>();
+    SwingUtilities.invokeAndWait(() -> {
+      for (var id : List.of("site", "inspector", "review", "agent", "annotations"))
+        host.closePane(id);
+      frame.validate();
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> {
+      assertLimited(.7);
+      captured.set(capture());
+      apply(captured.get());
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> assertEquals(.7, host.sizes().editor()));
+    assertWideningBringsBack(.7);
+  }
+
+  /// The share is chosen in a wide window and the arrangement applied in a narrow one, and back.
+  @Test
+  void anArrangementAppliedAtAnotherWidthFitsTheShareItKept() throws Exception {
+    openSaved(1900, .7);
+    var captured = new AtomicReference<LayoutStore.Layout>();
+    SwingUtilities.invokeAndWait(() -> captured.set(capture()));
+    for (int width : List.of(1100, 980)) {
+      openSaved(width, .4);
+      SwingUtilities.invokeAndWait(() -> apply(captured.get()));
+      drain();
+      SwingUtilities.invokeAndWait(() -> assertEquals(.7, host.sizes().editor()));
+      resize(1100);
+      SwingUtilities.invokeAndWait(() -> assertPlaced(.7));
+    }
+  }
+
+  /// A site's remembered sizes are read after its window is up.
+  @Test
+  void sizesReadAfterTheWindowOpenedAreFitted() throws Exception {
+    for (int width : List.of(960, 1100, 1300)) {
+      openSaved(width, Double.NaN);
+      SwingUtilities.invokeAndWait(() -> {
+        host.sizes(
+            new PaneLayout.Sizes(
+                DockOverlay.px("layout-site-width"),
+                DockOverlay.px("dock-properties-width"),
+                .7,
+                PaneLayout.BOTTOM_SHARE));
+        frame.validate();
+      });
+      drain();
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(.7, host.sizes().editor());
+        assertPlaced(.7);
+      });
+      assertWideningBringsBack(.7);
+    }
+  }
+
   @Test
   void theRailHidesTheTaskSlotAndDrawerItShowsInFront() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
@@ -603,6 +931,155 @@ class DockingHostTest {
       }
     } finally {
       SwingUtilities.invokeAndWait(preview[0]::close);
+    }
+  }
+
+  private void openSaved(int width, double share) throws Exception {
+    openSaved(width, share, DockAreaTest.registry(new ToolWindow("site", "Site", "folder")));
+  }
+
+  /// Opens a host anew with a saved editor share, as a site opens with the sizes it remembers.
+  private void openSaved(int width, double share, PaneRegistry panes) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      host.dispose();
+      frame.dispose();
+      create(panes);
+      host.sizes(
+          new PaneLayout.Sizes(
+              DockOverlay.px("layout-site-width"),
+              DockOverlay.px("dock-properties-width"),
+              share,
+              PaneLayout.BOTTOM_SHARE));
+      show(width, 700);
+    });
+    drain();
+  }
+
+  private static PaneRegistry panesWithPlan() {
+    var panes = DockAreaTest.registry(new ToolWindow("site", "Site", "folder"));
+    panes.register(
+        new PaneSpec(
+            "plan",
+            "Plan",
+            "plan",
+            PaneRegion.LEFT,
+            3,
+            true,
+            true,
+            "view.plan",
+            new ToolWindow("plan", "Plan", "plan")));
+    return panes;
+  }
+
+  /// Sizes the window and waits until it holds. The window system confirms a size later, and a late
+  /// confirmation of an earlier one, which restoring a layout asks for, can undo this one.
+  private void resize(int width) throws Exception {
+    var held = new int[1];
+    for (int attempt = 0; attempt < 40 && held[0] < 2; attempt++) {
+      SwingUtilities.invokeAndWait(() -> {
+        if (frame.getWidth() != width) held[0] = 0;
+        frame.setSize(width, 700);
+        frame.validate();
+      });
+      drain();
+      Thread.sleep(50);
+      drain();
+      SwingUtilities.invokeAndWait(() -> held[0] = frame.getWidth() == width ? held[0] + 1 : 0);
+    }
+    assertEquals(2, held[0], "the window took the width " + width);
+  }
+
+  /// The library places its dividers over several turns of the event queue.
+  private static void drain() throws Exception {
+    for (int i = 0; i < 4; i++) settle();
+  }
+
+  private JSplitPane pair() {
+    for (var parent = pane("view3d").getParent(); parent != null; parent = parent.getParent())
+      if (parent instanceof JSplitPane split
+          && SwingUtilities.isDescendingFrom(pane("editor"), split)) return split;
+    throw new AssertionError("Missing the editor and preview split");
+  }
+
+  private int extent() {
+    var split = pair();
+    return (split.getOrientation() == JSplitPane.VERTICAL_SPLIT
+            ? split.getHeight()
+            : split.getWidth())
+        - split.getDividerSize();
+  }
+
+  /// The divider stands where `share` fits at this size, so a preview beside the editor has its
+  /// minimum wherever there is room for both.
+  private void assertPlaced(double share) {
+    int extent = extent();
+    boolean stacked = pair().getOrientation() == JSplitPane.VERTICAL_SPLIT;
+    int preview = extent - pair().getDividerLocation();
+    assertTrue(
+        stacked || preview >= PaneLayout.minimumPreview(false),
+        "preview " + preview + " of " + extent);
+    assertEquals(
+        PaneLayout.editorShare(share, extent, stacked, false) * extent,
+        pair().getDividerLocation(),
+        UIScale.scale(2),
+        "editor of " + extent);
+  }
+
+  private void assertLimited(double share) {
+    assertTrue(
+        PaneLayout.editorShare(share, extent(), false, false) < share - .05,
+        "the share is limited in " + extent());
+    assertPlaced(share);
+  }
+
+  private void assertWideningBringsBack(double share) throws Exception {
+    resize(1900);
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(share, host.sizes().editor(), "the chosen share");
+      assertEquals(share * extent(), pair().getDividerLocation(), UIScale.scale(2));
+    });
+  }
+
+  /// A mouse event on the pair's divider, `dx` pixels right of where a drag began.
+  private void mouse(int id, int dx) {
+    var divider = ((BasicSplitPaneUI) pair().getUI()).getDivider();
+    divider.dispatchEvent(
+        new MouseEvent(
+            divider,
+            id,
+            System.currentTimeMillis(),
+            InputEvent.BUTTON1_DOWN_MASK,
+            3 + dx,
+            50,
+            1,
+            false,
+            MouseEvent.BUTTON1));
+  }
+
+  private void choosePair(PaneResize mode) {
+    for (int i = 0; i < 8 && mode.current() != pair(); i++) resizeKey(mode, KeyEvent.VK_TAB);
+    assertEquals(pair(), mode.current());
+  }
+
+  private void resizeKey(PaneResize mode, int code) {
+    mode.dispatchKeyEvent(
+        new KeyEvent(host, KeyEvent.KEY_PRESSED, 0, 0, code, KeyEvent.CHAR_UNDEFINED));
+    frame.validate();
+  }
+
+  private LayoutStore.Layout capture() {
+    try {
+      return host.captureLayout();
+    } catch (IOException failure) {
+      throw new java.io.UncheckedIOException(failure);
+    }
+  }
+
+  private void apply(LayoutStore.Layout layout) {
+    try {
+      host.applyLayout(layout);
+    } catch (IOException failure) {
+      throw new java.io.UncheckedIOException(failure);
     }
   }
 
