@@ -12,8 +12,10 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -21,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.jar.Manifest;
 import java.util.zip.CRC32;
 import java.util.zip.DataFormatException;
@@ -61,6 +64,8 @@ final class LockedModules {
     }
   }
 
+  /// The modules are in the order they load in, which what they contribute keeps: a required module
+  /// comes before the one that requires it, then by component id.
   record Snapshot(Optional<String> lockFingerprint, List<Module> modules, List<Notice> notices) {
     Snapshot {
       modules = List.copyOf(modules);
@@ -80,6 +85,7 @@ final class LockedModules {
     pins(object.get("libraries"));
     List<Module> modules = new ArrayList<>();
     List<Notice> notices = new ArrayList<>();
+    Map<String, List<String>> requires = new HashMap<>();
     for (var pin : components.entrySet()) {
       String name = pin.getKey();
       String fingerprint = (String) pin.getValue();
@@ -103,6 +109,8 @@ final class LockedModules {
         Map<String, Object> metadata = metadata(Json.parse(utf8(descriptor)));
         if (!name.equals(metadata.get("id")))
           throw new IOException("Component id does not match ae.lock");
+        requires.put(
+            name, ((List<?>) metadata.get("requires")).stream().map(String.class::cast).toList());
         if (!metadata.containsKey("studio")) continue;
         Map<String, Object> studio = object(metadata.get("studio"), "studio");
         if (!LOADABLE_APIS.contains(studio.get("api"))) {
@@ -133,7 +141,37 @@ final class LockedModules {
             new Notice("Studio couldn’t load " + name + ".", ExtensionCalls.details(failure)));
       }
     }
-    return new Snapshot(Optional.of(digest(lockBytes)), modules, notices);
+    return new Snapshot(Optional.of(digest(lockBytes)), ordered(modules, requires), notices);
+  }
+
+  private static List<Module> ordered(List<Module> modules, Map<String, List<String>> requires) {
+    var waiting = new TreeMap<String, Module>();
+    modules.forEach(module -> waiting.put(module.name(), module));
+    Map<String, Set<String>> needs = new HashMap<>();
+    waiting.keySet().forEach(name -> needs.put(name, required(name, requires)));
+    var ordered = new ArrayList<Module>();
+    while (!waiting.isEmpty()) {
+      // Components that require each other have no first one, so the lowest id goes then.
+      var next =
+          waiting.keySet().stream()
+              .filter(name -> Collections.disjoint(needs.get(name), waiting.keySet()))
+              .findFirst()
+              .orElse(waiting.firstKey());
+      ordered.add(waiting.remove(next));
+    }
+    return ordered;
+  }
+
+  // A requirement can run through a component that has no Studio part.
+  private static Set<String> required(String name, Map<String, List<String>> requires) {
+    var found = new HashSet<String>();
+    var next = new ArrayDeque<>(requires.getOrDefault(name, List.of()));
+    while (!next.isEmpty()) {
+      var id = next.pop();
+      if (found.add(id)) next.addAll(requires.getOrDefault(id, List.of()));
+    }
+    found.remove(name);
+    return found;
   }
 
   static Optional<String> lockFingerprint(Path site) throws IOException {

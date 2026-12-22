@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardWatchEventKinds;
 import java.nio.file.WatchService;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
@@ -22,8 +23,9 @@ import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
 import org.assemblyengine.studio.extensions.ExtensionConsent.LoadDecision;
 
 /// Owns the consented Studio parts of one open site, separately from its language service. Disk
-/// verification runs in the background; module startup, shutdown and contributions use the EDT. A
-/// changed lock closes these modules and asks to reopen, never silently loads different code.
+/// verification runs in the background; module startup, shutdown and contributions use the EDT.
+/// Modules load one at a time, a required one before the one that requires it and then by component
+/// id. A changed lock closes these modules and asks to reopen, never silently loads different code.
 public final class ExtensionSession implements AutoCloseable {
   private final Path site;
   private final Path cache;
@@ -334,9 +336,17 @@ public final class ExtensionSession implements AutoCloseable {
     host.loadNotices(List.copyOf(loadNotices));
     // The host can close or invalidate this session before it acquires its subscriptions.
     if (!live()) return;
-    var decisions =
-        snapshot.modules().stream().map(this::requestLoad).toArray(CompletableFuture<?>[]::new);
-    CompletableFuture.allOf(decisions).whenComplete((unused, failure) -> checksFinished());
+    loadNext(snapshot.modules().iterator());
+  }
+
+  // Each module waits for the one before it, so modules mount in their order whichever answer is
+  // ready first, and the person answers one question at a time.
+  private void loadNext(Iterator<LockedModules.Module> remaining) {
+    if (!live() || !remaining.hasNext()) {
+      checksFinished();
+      return;
+    }
+    requestLoad(remaining.next()).whenComplete((unused, failure) -> loadNext(remaining));
   }
 
   private CompletableFuture<Void> requestLoad(LockedModules.Module module) {
