@@ -325,6 +325,15 @@ final class ExtensionOverlayLayer {
     return new Rectangle(left, drawing.y, Math.max(0, right - left), drawing.height);
   }
 
+  /// The shape the key keeps clear of. While a drawing is in progress the key holds the lower right
+  /// corner and only rises with the guide strip: the drawn shape and the strip change on every
+  /// step, and avoiding the shape's bounds sent the key to another corner when the coordinate row
+  /// lifted it by a few pixels. The palette and the floating controls still decide, so the key
+  /// never lands on them.
+  static Rectangle keyAvoids(Rectangle shape, boolean drawing) {
+    return drawing ? new Rectangle(0, 0, -1, -1) : shape;
+  }
+
   /// Paints keys after every affordance, or returns the size to reserve beside the status line.
   Dimension paintChrome(
       Graphics2D graphics,

@@ -226,6 +226,58 @@ class ExtensionOverlayTest {
     });
   }
 
+  /// The Fill key moved from the lower right to the top left when the coordinate row raised the
+  /// guide strip, because the lifted key then touched the selected area's bounds. While drawing it
+  /// keeps the lower right corner and rises by exactly what the strip grew, beside the palette.
+  @Test
+  void theKeyHoldsItsCornerWhileTheGuideStripGrows() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var size = new Dimension(632, 704);
+      var palette = new java.awt.Rectangle(8, 40, 108, 535);
+      // The selected area's bounds end just above the key's place with the strip alone.
+      var shape = new java.awt.Rectangle(176, 170, 424, 390);
+      var entries = List.of(new Viewport.LegendEntry("Fill", "earth-fill"));
+      int inset = StudioTheme.px("space-12");
+      java.awt.Rectangle previous = null;
+      for (int strip : new int[] {86, 121}) {
+        var layer = new ExtensionOverlayLayer(() -> {}, ignored -> {});
+        var drawing = new java.awt.Rectangle(0, 32, size.width, size.height - 32 - strip);
+        var image = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_ARGB);
+        var g = image.createGraphics();
+        try {
+          g.setClip(new java.awt.Rectangle(size));
+          layer.paintChrome(
+              g,
+              ExtensionOverlayLayer.besideRail(drawing, palette),
+              ExtensionOverlayLayer.keyAvoids(new java.awt.Rectangle(shape), true),
+              List.of(),
+              new java.awt.Rectangle(),
+              size,
+              entries,
+              true,
+              false,
+              ignored -> {});
+        } finally {
+          g.dispose();
+        }
+        var key = layer.paintedKeyBounds();
+        assertNotNull(key, "the key shows over the view");
+        assertEquals(drawing.x + drawing.width - inset, key.x + key.width, "right edge");
+        assertEquals(drawing.y + drawing.height - inset, key.y + key.height, "above the strip");
+        assertFalse(key.intersects(palette), "the key " + key + " covers the palette");
+        if (previous != null) {
+          assertEquals(previous.x, key.x, "the key keeps its corner");
+          assertEquals(121 - 86, previous.y - key.y, "the key rises by what the strip grew");
+        }
+        previous = key;
+      }
+      assertNotNull(previous);
+      assertTrue(previous.intersects(shape), "the lifted key reaches the area's bounds");
+      assertEquals(shape, ExtensionOverlayLayer.keyAvoids(shape, false), "outside a drawing");
+    });
+  }
+
   private static void paintLegendFrame(java.awt.Graphics2D g, java.awt.Rectangle clip) {
     g.setClip(clip);
     g.setColor(StudioTheme.color("surface-canvas"));

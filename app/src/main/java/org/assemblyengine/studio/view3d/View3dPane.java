@@ -3534,7 +3534,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return extensionOverlays.paintChrome(
         graphics,
         drawing,
-        shape,
+        ExtensionOverlayLayer.keyAvoids(shape, hasToolSession()),
         floating,
         shelf,
         getSize(),
