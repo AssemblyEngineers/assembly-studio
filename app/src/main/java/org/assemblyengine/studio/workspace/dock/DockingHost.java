@@ -129,8 +129,8 @@ public final class DockingHost extends StudioPanel implements DockHost {
   /// an applied arrangement and a layout reset change it.
   private double editorShare = Double.NaN;
 
-  /// Whether the pointer holds a divider.
-  private boolean dividerHeld;
+  /// The divider the pointer holds, or null.
+  private Component heldDivider;
 
   /// Whether a fit of the editor's share waits for the held divider to be released.
   private boolean fitWaiting;
@@ -937,7 +937,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
     SwingUtilities.invokeLater(() -> {
       if (!usable() || planCovers) return;
       // Placing it now would take the divider out from under the pointer.
-      if (dividerHeld) {
+      if (heldDivider != null) {
         fitWaiting = true;
         return;
       }
@@ -969,7 +969,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
             sizeRevision++;
             pressedAt = pane.getDividerLocation();
             dragged = false;
-            dividerHeld = true;
+            heldDivider = event.getComponent();
           }
 
           @Override
@@ -981,16 +981,27 @@ public final class DockingHost extends StudioPanel implements DockHost {
           // too, so the pointer has to have moved it.
           @Override
           public void mouseReleased(MouseEvent event) {
-            dividerHeld = false;
             if (dragged && pane.getDividerLocation() != pressedAt) commit.run();
-            if (fitWaiting) {
-              fitWaiting = false;
-              refitEditorLater();
-            }
+            letGoOfDivider();
           }
         };
-    ui.getDivider().addMouseListener(pointer);
-    ui.getDivider().addMouseMotionListener(pointer);
+    var divider = ui.getDivider();
+    divider.addMouseListener(pointer);
+    divider.addMouseMotionListener(pointer);
+    // AWT drops the release of a divider removed under the pointer, so its removal lets go too. A
+    // new split removes one, and so does a theme switch or a move of the split, which both give the
+    // split a new divider.
+    divider.addHierarchyListener(event -> {
+      if (heldDivider == divider && !divider.isDisplayable()) letGoOfDivider();
+    });
+  }
+
+  private void letGoOfDivider() {
+    heldDivider = null;
+    if (fitWaiting) {
+      fitWaiting = false;
+      refitEditorLater();
+    }
   }
 
   private CollapsedColumn fold(CollapsedColumn current, DockedSplitPanel split, boolean first) {
