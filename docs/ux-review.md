@@ -231,7 +231,9 @@ Open, most valuable first:
    each, and link the Plan and Review empty states to it. Size: medium.
 2. The sample gives no feedback on edits. A typo in a block id produced no finding, while the
    findings filter reads "Live and saved". Either say in the drawer that the sample's findings
-   are recorded, or check edits locally. Size: small for the notice.
+   are recorded, or check edits locally. Fixed for the notice: on the sample the findings drawer
+   says "Findings in the sample are recorded. They do not change as you edit." Checking edits
+   locally is still open. Size: medium.
 3. One name per thing. Annotations or Notes, Plan or Plans, Editor or Source, Findings or All
    findings, Run or Runs, sample or demo. Recommended: Annotations, Plan, Editor, Findings, Run,
    sample. The rail's "Plans" became "Plan" in this pass. "Notes" stays on the rail for now
@@ -239,29 +241,34 @@ Open, most valuable first:
 4. Give the desk's Plan pane the plan's facts (stages, cells, snapshot, age) so it is not an
    empty card with two sentences. Size: medium.
 5. The sample's receipt has no request file, so the sample never shows a verifiable receipt or an
-   enabled Roll back or Check. Add a request in the engine's shape to the demo. Size: small, needs
-   the engine's request contract.
+   enabled Roll back or Check. Add a request in the engine's shape to the demo. Not cheap: it
+   needs the engine's request contract, and rule 2 forbids a fixture that guesses the shape.
 6. Field help sits in the sidebar footer, far from the field under the pointer. Show it next to
    the hovered or focused field. Size: medium.
-7. Find does not search as you type; only Return moves to a match. Size: small.
+7. Fixed: Find searches as you type, from the caret. Return and Shift+Return still step.
 8. Merge duplicates: the two plan history commands, the two layout save systems, and the two
-   snapshot choosers. Size: small each, but each needs a decision on which survives.
-9. One numbering for panes across View and Go. Size: small, breaks muscle memory once.
+   snapshot choosers. Each needs a decision on which survives, so none is cheap.
+9. One numbering for panes across View and Go. Needs a decision: it changes shortcuts people
+   already use.
 10. Make the 3D canvas menu aware of the clicked element: Rename, Open in editor, the element's
     finding, and the extension tool that edits it. Size: medium.
-11. Rename the three "check" commands so each says what it checks. Suggested: Check receipt
-    against world…, and Verify last operation. Size: small.
-12. Make "Reject" and its "Undo changes" dialog use one verb. Size: small.
+11. Fixed: the receipt check is "Check receipt against world…" and the read after an operation
+    is "Verify last operation". Action ids are unchanged.
+12. Fixed: the two commands that open the "Undo changes" dialog are "Undo change…" and "Undo
+    selected file…". They undo edits the agent already wrote. Still open: "Accept selected file"
+    and "Accept change" beside the pane's "Keep file" are now "Keep selected file" and "Keep
+    change", and typing "accept" in the palette still finds them.
 13. The Inspector replaces the site tree in the sidebar, so a builder loses the tree while
     reading an element. Size: medium, a layout decision.
-14. Move the Inspector commands out of Edit. Size: small.
-15. Explore: show available entries first and collapse unavailable ones under "Needs a local
-    site". Size: small.
+14. Fixed: the Inspector commands are under View, in an Inspector submenu.
+15. Fixed: Explore lists what runs now first and folds the rest at the bottom, closed by
+    default. On the sample the fold reads "Not available now (5)" because its entries give
+    different reasons. Search still finds folded entries.
 16. Surface the palette-only Earthworks tools (Landform line, Water body channel) as variants
     under their parent tool in the floating palette, and give the drawing tools keys. Size:
     medium, needs the extension API.
-17. Context menus for Render, Profile and the agent transcript (Copy message, Copy command).
-    Size: small.
+17. Fixed: Render, Profile and the agent transcript have right-click menus, and each opens from
+    the keyboard with Shift+F10 or the Context Menu key.
 18. An editable keymap. Size: large.
 19. Reach Apply's confirmation in a walkthrough. A local copy of the sample stops earlier: its
     components do not load, so its plan has findings, and its receipt has no request. The walk
@@ -270,15 +277,15 @@ Open, most valuable first:
     guesses. Size: half a day each.
 20. When Apply refuses a plan from the palette or a menu, the reason shows briefly in the status
     bar and names no plan. Show it where Apply was chosen, or keep it until dismissed, and say
-    which plan. Size: small.
+    which plan. Closed, see the second pass.
 21. Roll back's "Receipt request publication incomplete." is the engine's wording. Say what is
-    missing and what to do, as the receipt pane now does. Size: small.
+    missing and what to do, as the receipt pane now does. Closed, see the second pass.
 22. Fit to site on the railway sample returns to the recorded camera, which is not fitted to the
     canvas or the tool palette, so at 1280x800 the platform runs off the right edge. Frame
     selection centers the same subject in the clear area. Fit to site should frame the site the
-    same way when the sample has no fitted bounds. Size: small.
+    same way when the sample has no fitted bounds. Closed, see the second pass.
 23. The 3D canvas menu's header row, the element's name, is drawn in muted grey and reads as a
-    disabled item. Size: small.
+    disabled item. Closed, see the second pass.
 
 
 ## Second pass
@@ -299,14 +306,18 @@ What the confirmations showed, ranked. None is fixed yet.
 1. Apply's confirmation has three collapsed commands. Two are "Show command 1 of 2" and "2 of 2"
    and the third is a bare "Show command" (the read after Apply). Roll back has two bare "Show
    command" rows. Name each by what it runs, and consider opening the one that changes the world,
-   since rule 1 wants the effective command one step away and it is, but only just. Size: small.
+   since rule 1 wants the effective command one step away and it is, but only just. Fixed for
+   the names: rows read "Show the dry run command", "Show the Apply command", "Show the Roll back
+   command" and "Show the reads that follow". Which rows start open is unchanged and needs a
+   decision.
 2. The lead sentence uses the short id (plan p-400d5cd5, receipt r-1) and the row below uses the
-   full one. Use one form. Size: small.
+   full one. Fixed: both use the full id the command takes.
 3. Switching theme while the confirmation is open leaves the high contrast sheet wider and taller,
    with an empty band above the acknowledgement. A sheet opened in high contrast was not captured.
-   Size: small.
+   Not a defect a user can reach: the sheet is modal, so the theme cannot change under it.
 4. On the local copy, the two "Studio couldn't load" banners push the workspace down and the
-   command palette opens over them. Size: small.
+   command palette opens over them. Only seen on the walkthrough's repaired copy of the sample.
+   Not reproduced on a real site, so left as it is.
 5. In Findings, the detail can keep describing one finding while the editor and preview show
    another after Next finding. Size: medium.
 6. Fixed: after hiding and showing the site pane the editor is back at the width it had. It used
@@ -314,12 +325,13 @@ What the confirmations showed, ranked. None is fixed yet.
    pair's width while the column was still gliding and was not fitted again when it landed. Still
    open: the Apply and Roll back sheets print the servers file and engine paths in full, wrapped
    over three lines. They are left exact because the sheet is where the command is checked, but a
-   `~` form with the full path one step away would read better. Size: small.
+   `~` form with the full path one step away would read better. Needs a decision: it trades
+   exactness on the sheet where the command is checked.
 7. Fixed: "Drawing tools will load after the design check finishes." stayed in the status bar
    after drawing had started.
 8. Tooltips and menus that open over the thing they describe. Fixed: the Run row's menu opens
-   under its row. Still open: field help in the Inspector and the site button's tooltip over the
-   view tabs. Size: small each.
+   under its row. Field help in the Inspector opens below its field and the site button's
+   tooltip opens beside the button.
 
 The step by step notes for every walkthrough image are in
 `build/visual-review/walkthrough/notes.md` after a run.
@@ -331,22 +343,27 @@ been fixed since. The rest is open.
    row's name was hidden while its menu was up. They open under the row.
 2. Fixed: Settings opens as a rounded card with its own heading, and a capture attaches its
    temporary preferences, so Reduce motion is enabled there. Still open: on the dark theme the
-   card's shadow is hard to see against the dark canvas. Size: small.
+   card's shadow was hard to see against the dark canvas. Fixed: the card has a `border-card`
+   edge and a stronger shadow on Dark only.
 3. Fixed: the neotrains sample draws the ground grid on the empty canvas around its terrain.
    Its home camera now aims between the design and the tower and stands far enough back to show
    the tower and the meadow it stands on whole. Still open: the scene is smaller for it, and in
    a pane narrower than about three quarters of its height the meadow's east edge can still be
    cut, because the fit that backs the camera away measures the design only. Size: medium.
 4. With the tool palette open and a framed element, the road finding's bar runs under the palette.
-   Size: small.
-5. In Side, the size label sits over the element's handles. Size: small.
+   The bar is the finding's marker in the scene, not a label, so it cannot be laid out beside the
+   palette. Keeping it clear means framing with the palette's width as an inset. Not cheap: it
+   changes what Frame selection shows whenever the palette is open. Size: medium, needs a decision.
+5. Fixed: in Top and Side the size label keeps clear of the selection frame, its handles and
+   the name tag.
 6. Fixed: the Trust sheet shows the site's path on one line, from `~` when it is under the home
    folder and elided in the middle when it is long, with the full path in the tooltip. The Run
    pane shortens the executable and working directory the same way and still copies the exact
    command. Still open: selecting text in the Run pane's command copies the shortened form. The
    capture's sample run still shows a full path, because the capture's home folder is a scratch
-   folder that the sample site is not under. Size: small.
-7. The canvas menu opens over the camera hint. Size: small.
+   folder that the sample site is not under. Fixed for the selection: copying selected text
+   gives the exact command. The capture's full path is a property of the capture, not of Studio.
+7. Fixed: the camera hint is not drawn while a canvas menu is open.
 8. Fixed in the view, see the last section: the selected deck is filled faintly. Background: in
    the neotrains sample the selected deck was an outline with nothing inside. The sample
    records a world snapshot and a plan with no rendered cells (its Findings list says "No cells to
@@ -378,8 +395,10 @@ been fixed since. The rest is open.
 16. Open: where the camera pulls back far enough to bring the south edge of the railway sample's
     captured terrain into view (`workspace-1728x1117.png`, `extension-tools-1280x800.png`), the
     cut face of the terrain shows as a flat gray wedge and the water changes tone along a straight
-    line. Both are steady from run to run. The cause was not traced: the line may be where the
-    tile of lower detail begins. Size: small to investigate.
+    line. Both are steady from run to run. Investigated, not confirmed: the wedge is most likely
+    the south cut face of the captured volume seen from far off, and the line the edge between
+    tiles drawn whole and tiles drawn as a skin (`TilePlan.wanted`, `MeshBuilder.skinQuads`).
+    Changing either is a choice about how a snapshot's edge should look. Size: medium.
 
 ## What the last walkthrough added
 
@@ -411,16 +430,19 @@ Open, most valuable first:
 
 1. After Frame selection on a thin element (the yard fence), returning to 3D shows one bar on an
    empty canvas with nothing to orient by. Framing should keep some surroundings in view. It
-   changes what every framed element looks like, so it needs a decision. Size: small.
-2. The drawing guide is crowded once a tool starts: "Esc" stands alone and "Place at least 2
-   points first." wraps. Size: small.
-3. When the coordinate row appears while drawing, the Fill key moves from the bottom right of
-   the preview to the top left. It no longer lands on the palette, but it still moves.
-   Size: small.
+   changes what every framed element looks like, so it is a design decision to take with the
+   captures in hand, not a cheap fix. The code change itself is small.
+2. Fixed: in the drawing guide Esc sits beside Cancel, Enter beside the confirming button, and
+   "Place at least 2 points first." stays on one line at the preview's usual width.
+3. Fixed: the Fill key stays in the lower right corner for the whole drawing session and rises
+   with the guide strip.
 4. Escape while drawing leaves the existing area selected with grips, which was not asked for.
-   Size: small, needs a decision.
-5. At 1280 wide the deck's two markers in the railway sample draw large enough to overlap the
-   deck's outline. Size: small.
-6. The Move tab shortcut glyphs are hard to read at menu size. Size: small.
-7. The Mouse and trackpad controls dialog clips its last row by about 2 px, for the same reason
-   the shortcuts dialog did. Not seen in a capture, reported from the code. Size: small.
+   Whether Escape should also clear a selection that was there before the tool started is a
+   behavior decision, not a cheap fix. The code change itself is small.
+5. At 1280 wide two markers overlap the deck's outline in the railway sample. They are the
+   sample's annotation pins, not part of the deck, and are drawn at a fixed screen size. Scaling
+   pins touches the GL pass, the hit test, the highlight ring and the popover anchor, and needs
+   a rule for which pins shrink. Not cheap. Size: medium, needs a decision.
+6. Fixed: menus and the shortcuts dialog spell Page Up, Page Down, Home and End. The macOS
+   screen menu bar draws its own glyphs and may still show them.
+7. Fixed: the Mouse and trackpad controls dialog shows every row whole.

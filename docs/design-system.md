@@ -74,6 +74,9 @@ title, text and commands share that left edge.
 | Extension tools for the canvas | The tool palette, which floats over the canvas's leading edge. It is filled from the extension's toolbar group, names each tool when the canvas is wide enough and hides when Select is the only tool |
 | A group of Inspector settings | `InspectorGroup`, with `QuietFields` on its value fields |
 | Right-click menu of a row | `ContextMenus.build`, with `ContextMenus.installKeys` for Shift+F10 and the Context Menu key. Show it with `RowMenuPlacement.show`, which keeps the pointer's x and opens the menu under the row or tab (above it when there is no room below), so the row stays readable |
+| A tooltip that must not cover its own control | `AnchorPlacement.tipOn(component, BELOW or BESIDE)`. Inspector field help opens below its field and the site button's name opens beside it, each flipped when there is no room |
+| Entries that cannot run yet, in a list of tools | One fold at the end of the list, closed by default, labelled by the shared reason and a count (`ExploreFold`). Ready entries come first, each entry keeps its own reason when the fold is open, and a search ignores the fold |
+| A key that belongs to a button, in a guide strip | A caption label right after the button (Esc after Cancel, Enter after the confirming button), not a column of key names on its own |
 | Where the preview came from | `ProvenanceNote` |
 | A local path the reader checks but does not edit | `PathText` with `DisplayPath.of`: one line from `~` under the home folder, elided in the middle when long, with the full path in the tooltip and on copy |
 | Vertical groups that hide parts | `Ui.stack`, which leaves no gap for a hidden child |
