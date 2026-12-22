@@ -220,10 +220,12 @@ final class ExtensionPresentation implements AutoCloseable {
               places
                   .overlays()
                   .add(
-                      componentId + "/" + id,
+                      componentId,
+                      id,
                       () ->
                           ExtensionCalls.call(
-                              componentId, "viewport overlay " + id, supplier::get, () -> null)));
+                              componentId, "viewport overlay " + id, supplier::get, () -> null),
+                      picked -> ExtensionCalls.run(componentId, "action overlay pick", picked)));
       sync(profiles, context.profiles(), this::profile);
     }
 

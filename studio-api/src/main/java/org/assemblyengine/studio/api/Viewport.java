@@ -5,8 +5,17 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 /// Drawing tools run by Studio and vector overlays drawn in world coordinates.
+///
+/// Studio draws an overlay over the 3D view, with no depth test, and in the Top and Side slices. A
+/// slice covers one block on its axis (Y in Top, Z in Side), from the lower bound up to but not
+/// including the upper one. A [Line], a [Shape] and an [Outline] show the part inside that range,
+/// seen along the axis, a [Label] shows when its point is inside, and a [ShadedColumn] shows when
+/// it crosses the middle of the block. A layer is one overlay a module registers. The builder can
+/// switch a layer off in the key over the view. A switched-off layer is neither drawn nor picked,
+/// and a module has no way to read or change the switch.
 public interface Viewport {
   /// A drawing command backed by a tool published by this module's component. Studio can edit a
   /// selected element of a kind the tool supports. When the tool supports a single kind, Studio can
@@ -121,7 +130,15 @@ public interface Viewport {
   /// Geometry specified in world coordinates. Use Studio [Tokens] for its colors and sizes. Studio
   /// checks the geometry and token names when it draws an overlay. An invalid primitive can disable
   /// the overlay until the builder retries.
-  sealed interface Primitive permits Line, Shape, ShadedColumn {}
+  sealed interface Primitive permits Line, Shape, ShadedColumn, Outline, Label, Pickable {}
+
+  /// How a stroke is drawn.
+  enum LineStyle {
+    /// One unbroken stroke.
+    SOLID,
+    /// Dashes of one length on screen, at any zoom or distance.
+    DASHED
+  }
 
   /// A straight line with a screen-space stroke.
   ///
@@ -129,8 +146,36 @@ public interface Viewport {
   /// @param to the finite world position where the line ends
   /// @param colorToken the token for the stroke color
   /// @param sizeToken a size token that resolves to a positive stroke width in pixels
-  record Line(Workspace.Point from, Workspace.Point to, String colorToken, String sizeToken)
-      implements Primitive {}
+  /// @param style whether the stroke is solid or dashed
+  record Line(
+      Workspace.Point from,
+      Workspace.Point to,
+      String colorToken,
+      String sizeToken,
+      LineStyle style)
+      implements Primitive {
+    /// Requires a line style.
+    ///
+    /// @param from where the line starts
+    /// @param to where the line ends
+    /// @param colorToken the token for the stroke color
+    /// @param sizeToken the token for the stroke width
+    /// @param style whether the stroke is solid or dashed
+    /// @throws NullPointerException if the style is null
+    public Line {
+      Objects.requireNonNull(style, "style");
+    }
+
+    /// Declares a solid line.
+    ///
+    /// @param from the finite world position where the line starts
+    /// @param to the finite world position where the line ends
+    /// @param colorToken the token for the stroke color
+    /// @param sizeToken a size token that resolves to a positive stroke width in pixels
+    public Line(Workspace.Point from, Workspace.Point to, String colorToken, String sizeToken) {
+      this(from, to, colorToken, sizeToken, LineStyle.SOLID);
+    }
+  }
 
   /// A filled planar polygon. Studio closes the outline between the last and first vertices.
   ///
@@ -157,6 +202,94 @@ public interface Viewport {
   record ShadedColumn(Workspace.Point minimum, Workspace.Point maximum, String colorToken)
       implements Primitive {}
 
+  /// The twelve edges of an axis-aligned box, such as an opening or a protected volume. A slice
+  /// that crosses the box shows it as a rectangle.
+  ///
+  /// @param minimum the finite corner with the lowest coordinate on each axis
+  /// @param maximum the finite corner at or above the minimum on every axis
+  /// @param colorToken the token for the stroke color
+  /// @param sizeToken a size token that resolves to a positive stroke width in pixels
+  /// @param style whether the edges are solid or dashed
+  record Outline(
+      Workspace.Point minimum,
+      Workspace.Point maximum,
+      String colorToken,
+      String sizeToken,
+      LineStyle style)
+      implements Primitive {
+    /// Requires a line style. Studio checks the corners when it draws the box.
+    ///
+    /// @param minimum the lowest corner
+    /// @param maximum the highest corner
+    /// @param colorToken the token for the stroke color
+    /// @param sizeToken the token for the stroke width
+    /// @param style whether the edges are solid or dashed
+    /// @throws NullPointerException if the style is null
+    public Outline {
+      Objects.requireNonNull(style, "style");
+    }
+  }
+
+  /// One line of text centered on a point, such as a clearance or a station number. It faces the
+  /// reader at one size on screen, on the raised backing that Studio's size labels use, with a dot
+  /// of its color before the text. Studio draws labels over the rest of every overlay.
+  ///
+  /// @param at the finite world position the text is centered on
+  /// @param text the text, on one line
+  /// @param colorToken the token for the dot that ties the label to its geometry
+  /// @param sizeToken a type token, such as `ui-caption`
+  record Label(Workspace.Point at, String text, String colorToken, String sizeToken)
+      implements Primitive {
+    private static final Pattern BREAK = Pattern.compile("\\R");
+
+    /// Requires one line of text.
+    ///
+    /// @param at the position the text is centered on
+    /// @param text the text, on one line
+    /// @param colorToken the token for the label's dot
+    /// @param sizeToken the type token for the text
+    /// @throws NullPointerException if the text is null
+    /// @throws IllegalArgumentException if the text is blank or has a line break
+    public Label {
+      Objects.requireNonNull(text, "text");
+      if (text.isBlank() || BREAK.matcher(text).find()) {
+        throw new IllegalArgumentException("A label is one line of text.");
+      }
+    }
+  }
+
+  /// Primitives that answer a click together, in the 3D view and in the slices. Studio shows the
+  /// pointer as a hand over any part that is visibly drawn there and gives the description as its
+  /// tooltip. The description is also the item's accessible name, and the text the builder chooses
+  /// it by from the keyboard. A click runs the callback and does not also select the cell behind.
+  ///
+  /// @param parts the primitives to draw, in drawing order, copied on construction
+  /// @param description what a click does or what the item is, such as `Show support 12`
+  /// @param picked run on the EDT when the builder picks the item, inside the same guard as other
+  ///   calls into a module. Return quickly.
+  record Pickable(List<Primitive> parts, String description, Runnable picked) implements Primitive {
+    /// Copies the parts, none of which may be another pickable.
+    ///
+    /// @param parts the primitives to draw
+    /// @param description the tooltip and accessible name
+    /// @param picked the callback
+    /// @throws NullPointerException if an argument or a part is null
+    /// @throws IllegalArgumentException if there are no parts, a part is a pickable, or the
+    ///   description is blank
+    public Pickable {
+      parts = List.copyOf(parts);
+      Objects.requireNonNull(description, "description");
+      Objects.requireNonNull(picked, "picked");
+      if (parts.isEmpty()) throw new IllegalArgumentException("A pickable needs a part.");
+      if (parts.stream().anyMatch(Pickable.class::isInstance)) {
+        throw new IllegalArgumentException("A pickable cannot hold another pickable.");
+      }
+      if (description.isBlank()) {
+        throw new IllegalArgumentException("A pickable needs a description.");
+      }
+    }
+  }
+
   /// Built-in design cell roles whose display names a module can set with
   /// [StudioContext#cellRoleNames].
   enum CellRole {
@@ -178,9 +311,9 @@ public interface Viewport {
   /// @param colorToken the token shared with the geometry this swatch describes
   record LegendEntry(String label, String colorToken) {}
 
-  /// An immutable snapshot drawn over the design. Only [ShadedColumn] geometry appears in slices.
-  /// Studio shows the key where space permits, with swatches for geometry drawn in the current
-  /// view.
+  /// An immutable snapshot drawn over the design, in the 3D view and in the slices. Studio shows
+  /// the key where space permits. It holds a switch for each registered layer, with swatches for
+  /// the geometry drawn in the current view.
   ///
   /// @param primitives the geometry in drawing order, copied on construction
   /// @param legend the swatches in key order, copied on construction

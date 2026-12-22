@@ -60,6 +60,7 @@ public final class SchematicView extends JComponent {
   private boolean worldShown = true;
   private java.util.function.Predicate<java.awt.event.MouseEvent> shapeMouse = e -> false;
   private java.util.function.Predicate<java.awt.event.MouseEvent> keepShapeSelection = e -> false;
+  private java.util.function.Predicate<java.awt.event.MouseEvent> overlayClick = e -> false;
 
   public void shapeMouse(java.util.function.Predicate<java.awt.event.MouseEvent> mouse) {
     shapeMouse = mouse;
@@ -69,7 +70,13 @@ public final class SchematicView extends JComponent {
     keepShapeSelection = test;
   }
 
+  /// Answers a click that lands on an overlay item, so it does not also choose the cell behind.
+  public void overlayClick(java.util.function.Predicate<java.awt.event.MouseEvent> click) {
+    overlayClick = click;
+  }
+
   void chooseAt(java.awt.event.MouseEvent event) {
+    if (overlayClick.test(event)) return;
     var mark = markAt(event.getX(), event.getY());
     if ((mark == null || Objects.equals(selected(), mark.element()))
         && keepShapeSelection.test(event)) return;

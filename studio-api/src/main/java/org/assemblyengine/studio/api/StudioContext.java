@@ -93,6 +93,10 @@ public interface StudioContext extends AutoCloseable {
   /// refreshes and reuses the last snapshot between them. If the supplier fails or is too slow,
   /// Studio can keep the last snapshot marked out of date and offer to retry.
   ///
+  /// Each overlay is a layer the builder can switch off in the key. Studio names the layer there
+  /// from the ID, with hyphens and dots as spaces, so `work-limit` reads Work limit. The supplier
+  /// is read the same whether the layer is on or off.
+  ///
   /// @param id a unique module-local contribution ID
   /// @param overlay a supplier of prepared immutable snapshots. Return quickly without waiting or
   ///   reading files. Use an empty overlay to clear the geometry.

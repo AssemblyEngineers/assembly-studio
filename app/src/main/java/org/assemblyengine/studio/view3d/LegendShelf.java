@@ -23,6 +23,8 @@ final class LegendShelf {
   LegendShelf() {
     shelf.setOpaque(false);
     shelf.setName("previewLegendShelf");
+    // The key's switches are placed over the painted key.
+    shelf.setLayout(null);
     shelf.setVisible(false);
     tooltip.setVisible(false);
   }

@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace.review;
 
+import java.util.function.Consumer;
 import javax.swing.JButton;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Availability;
@@ -24,7 +25,7 @@ final class SolvePresentation {
 
     void changed();
 
-    Registration showProposalOverlay(Viewport.Overlay overlay);
+    Registration showProposalOverlay(Viewport.Overlay overlay, Consumer<Runnable> guard);
 
     void revealProposalOverlay(ProposalSlices slices);
   }
@@ -112,13 +113,13 @@ final class SolvePresentation {
     if (target.overlay != null) target.overlay.close();
     var overlay =
         side == Jobs.PreviewSide.BEFORE ? target.preview.before() : target.preview.proposed();
-    target.overlay = surface.showProposalOverlay(overlay);
+    var component = target.owner.origin().component();
+    target.overlay =
+        surface.showProposalOverlay(
+            overlay, picked -> ExtensionCalls.run(component, "action overlay pick", picked));
     target.side = side;
     pane.previewSide(side);
-    ExtensionCalls.run(
-        target.owner.origin().component(),
-        "show solve preview",
-        () -> target.preview.shown().accept(side));
+    ExtensionCalls.run(component, "show solve preview", () -> target.preview.shown().accept(side));
   }
 
   private void endPreview(Comparison ended) {
