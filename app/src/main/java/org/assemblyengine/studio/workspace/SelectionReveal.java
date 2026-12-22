@@ -3,7 +3,6 @@ package org.assemblyengine.studio.workspace;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.function.BiConsumer;
-import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.settings.SiteState;
@@ -35,7 +34,7 @@ final class SelectionReveal implements AutoCloseable {
   private final StatusBar status;
   private final CommandBindings commands;
   private final Supplier<Target> currentTarget;
-  private final Consumer<Runnable> movePreview;
+  private final BiConsumer<Runnable, Runnable> movePreview;
   private final BiConsumer<String, Supplier<String>> dispatch;
   private final Runnable availabilityChanged;
   private Phase phase = new Ready(null, null);
@@ -160,7 +159,7 @@ final class SelectionReveal implements AutoCloseable {
       StatusBar status,
       CommandBindings commands,
       Supplier<Target> currentTarget,
-      Consumer<Runnable> movePreview,
+      BiConsumer<Runnable, Runnable> movePreview,
       BiConsumer<String, Supplier<String>> dispatch,
       Runnable availabilityChanged) {
     this.view = view;
@@ -394,16 +393,18 @@ final class SelectionReveal implements AutoCloseable {
     phase = change;
     boolean handedOver = false;
     try {
-      // A preview that has to be brought forward runs the change a turn later.
-      movePreview.accept(() -> {
-        try {
-          if (!isCurrent(change)) return;
-          var outcome = update.apply(change);
-          if (isCurrent(change)) complete(change, ready, outcome);
-        } finally {
-          settle(change, ready);
-        }
-      });
+      // A preview with no size yet makes the change later, and not at all if it is hidden first.
+      movePreview.accept(
+          () -> {
+            try {
+              if (!isCurrent(change)) return;
+              var outcome = update.apply(change);
+              if (isCurrent(change)) complete(change, ready, outcome);
+            } finally {
+              settle(change, ready);
+            }
+          },
+          () -> settle(change, ready));
       handedOver = true;
     } finally {
       if (!handedOver) settle(change, ready);

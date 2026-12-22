@@ -66,6 +66,7 @@ public final class ToolPanel {
   private static final String CHOOSE_AGAIN = "The drawing tools changed. Choose a tool again.";
   private boolean closed;
   private Runnable changed = () -> {};
+  private Consumer<Runnable> afterPreviewChanges = Runnable::run;
   private BooleanSupplier externalJobs = () -> false;
   private BooleanSupplier externalJobWaits = () -> false;
   private Supplier<String> externalJobName = () -> null;
@@ -554,6 +555,12 @@ public final class ToolPanel {
     focus.onOpened(listener);
   }
 
+  /// `after` runs work once any preview change still waiting has been made, and at once when none
+  /// is. It is called on the event thread.
+  public void afterPreviewChanges(Consumer<Runnable> after) {
+    afterPreviewChanges = after;
+  }
+
   public void externalJobs(BooleanSupplier running, Supplier<String> name, Runnable cancel) {
     externalJobs = running;
     externalJobName = name;
@@ -1007,9 +1014,10 @@ public final class ToolPanel {
     layer.drawingGuidance(guidance);
   }
 
-  private void showWorkerDrawing(ToolClient.ToolInfo tool) {
+  void showWorkerDrawing(ToolClient.ToolInfo tool) {
     if (tool.gesture().isEmpty() || view.mode() != ViewMode.PLAN) context.run("scene.mode-3d");
-    focusCanvas();
+    // The canvas follows the mode, which a preview still waiting for its size has not changed yet.
+    afterPreviewChanges.accept(this::focusCanvas);
   }
 
   private String toolTitle(ToolClient.ToolInfo tool) {

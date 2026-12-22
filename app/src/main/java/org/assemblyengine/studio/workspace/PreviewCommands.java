@@ -14,24 +14,47 @@ import org.assemblyengine.studio.workspace.site.SiteMemory;
 
 /// Moving the camera brings the preview forward, even when it is behind another pane. Switching to
 /// saved renders reveals the preview without moving keyboard focus to the scene.
-record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
+record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory, PreviewWait waiting) {
+  PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
+    this(view, dock, memory, new PreviewWait(view));
+  }
+
   void move(Runnable change) {
-    inFront(
-        () -> dock.focusPane("view3d"),
+    move(change, () -> {});
+  }
+
+  /// Makes a change to the preview, at once unless the preview has never had a size or other
+  /// changes are still waiting for it. `dropped` runs instead when the preview is hidden, or the
+  /// site closes, before a waiting change is made.
+  void move(Runnable change, Runnable dropped) {
+    Runnable made =
         () -> {
           change.run();
           remember();
-        });
+        };
+    if (waiting.holding()) {
+      waiting.add(made, dropped);
+      return;
+    }
+    if (!view.isShowing()) {
+      dock.focusPane("view3d");
+      if (waiting.unsized()) {
+        waiting.add(made, dropped);
+        return;
+      }
+    }
+    made.run();
   }
 
-  /// Runs `work` with the preview brought forward. A pane that has just come on screen takes its
-  /// size in the layout that follows, and framing does nothing at size zero, so the work waits that
-  /// turn. Over a preview already on screen it runs at once.
-  private void inFront(Runnable reveal, Runnable work) {
-    boolean showing = view.isShowing();
-    if (!showing) reveal.run();
-    if (!showing && view.isShowing()) SwingUtilities.invokeLater(work);
+  /// Runs `work` once the changes still waiting for the preview have been made, and at once when
+  /// none are. Work that depends on a change `move` was given comes through here.
+  void after(Runnable work) {
+    if (waiting.holding()) waiting.add(work, () -> {});
     else work.run();
+  }
+
+  void drop() {
+    waiting.drop();
   }
 
   private void remember() {
@@ -46,8 +69,10 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
 
   private void renderMode() {
     if (!view.isShowing()) dock.revealPreview();
-    view.setMode(ViewMode.RENDER);
-    remember();
+    after(() -> {
+      view.setMode(ViewMode.RENDER);
+      remember();
+    });
   }
 
   private void bindOverlays(CommandBindings commands) {
@@ -63,14 +88,18 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
   }
 
   // A menu or a picker opens over the preview, which a narrow window can hold behind the source.
-  // It is placed by the pane's size.
+  // A revealed pane takes its size on a later turn, and the menu is placed by that size.
   private Runnable overPreview(Runnable open) {
-    return () ->
-        inFront(
-            dock::revealPreview,
-            () -> {
-              if (view.isShowing()) open.run();
-            });
+    return () -> {
+      if (view.isShowing()) {
+        open.run();
+        return;
+      }
+      dock.revealPreview();
+      SwingUtilities.invokeLater(() -> {
+        if (view.isShowing()) open.run();
+      });
+    };
   }
 
   void bind(CommandBindings commands, boolean demo, Runnable arrangementChanged) {

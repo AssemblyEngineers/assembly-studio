@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.drawing;
 import java.awt.Component;
 import java.util.function.Consumer;
 import javax.swing.JTextField;
+import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 
@@ -32,6 +33,11 @@ public final class DrawingTestHooks {
 
   public static void startDrawing(ToolPanel tools, ToolSession.HostDraft draft) {
     tools.startDrawing(draft);
+  }
+
+  /// Runs what a tool that Engine started does to the preview.
+  public static void showWorkerDrawing(ToolPanel tools, ToolClient.ToolInfo tool) {
+    tools.showWorkerDrawing(tool);
   }
 
   public static boolean ownsActiveTool(ToolPanel tools, String componentId, String toolId) {

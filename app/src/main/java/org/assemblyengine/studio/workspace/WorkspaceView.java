@@ -1615,6 +1615,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     inspector.onDesignEdit(this::notice);
     tools.onStateChanged(this::refreshExtensionAvailability);
     tools.onDrawingOpened(this::returnToDesign);
+    tools.afterPreviewChanges(work -> previewCommands.after(work));
     tools.workspaceSelection(selection);
     tools.onSelectElement((element, position) -> {
       var file = Path.of(element.file().orElseThrow());
@@ -3284,7 +3285,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         status,
         commands,
         this::selectionRevealTarget,
-        change -> previewCommands.move(change),
+        (change, dropped) -> previewCommands.move(change, dropped),
         this::dispatch,
         this::arrangementChanged);
   }
@@ -3686,7 +3687,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "annotations.frame",
         () -> {
           dock.revealPreview();
-          annotations.run("annotations.frame");
+          previewCommands.after(() -> annotations.run("annotations.frame"));
         },
         () -> annotations.unavailableReason("annotations.frame"));
     commands.bind(
@@ -3951,6 +3952,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         .then(
             "stop new work",
             built(selectionReveal, () -> selectionReveal.close()),
+            built(previewCommands, () -> previewCommands.drop()),
             // A solver answer still on its way would otherwise reach a closed preview.
             solveOwners::close,
             built(solvePreview, () -> solvePreview.dispose()),
