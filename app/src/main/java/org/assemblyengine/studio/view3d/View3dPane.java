@@ -3311,8 +3311,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   ///
   /// @param guard runs the module's pick callbacks inside the boundary for calls into it
   public Registration moduleOverlay(
-      String component, String id, Supplier<Viewport.Overlay> supplier, Consumer<Runnable> guard) {
-    return extensionOverlays.layer(component, id, supplier, guard);
+      String component,
+      int order,
+      String id,
+      Supplier<Viewport.Overlay> supplier,
+      Consumer<Runnable> guard) {
+    return extensionOverlays.layer(component, order, id, supplier, guard);
   }
 
   /// The overlay layers the builder has switched off, to remember for the site.

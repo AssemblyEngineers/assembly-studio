@@ -92,15 +92,28 @@ final class ExtensionOverlayLayer {
     return add(entry, Objects.requireNonNull(snapshot));
   }
 
-  /// Registers a module's layer under `component/id`.
-  ///
-  /// @param guard runs the module's callbacks inside the boundary for calls into it
+  /// Registers a module's layer under `component/id`, as the only module's would be.
   Registration layer(
       String component, String id, Supplier<Viewport.Overlay> supplier, Consumer<Runnable> guard) {
+    return layer(component, 0, id, supplier, guard);
+  }
+
+  /// Registers a module's layer under `component/id`. Layers are listed and drawn in the order of
+  /// their modules, whenever each was added.
+  ///
+  /// @param order the module's place among the loaded modules
+  /// @param guard runs the module's callbacks inside the boundary for calls into it
+  Registration layer(
+      String component,
+      int order,
+      String id,
+      Supplier<Viewport.Overlay> supplier,
+      Consumer<Runnable> guard) {
     var entry = new Entry(component + "/" + id, Objects.requireNonNull(supplier));
     entry.guard = Objects.requireNonNull(guard);
     entry.name = layerName(id);
     entry.component = component;
+    entry.order = order;
     return add(entry, null);
   }
 
@@ -116,11 +129,21 @@ final class ExtensionOverlayLayer {
     entry.snapshot = snapshot;
     entry.live = () -> entry.active && shown(entry);
     var next = new ArrayList<>(entries);
-    next.add(entry);
+    next.add(placeFor(entry), entry);
     entries = List.copyOf(next);
     if (entry.supplier != null) invalidate();
     changed.run();
     return () -> remove(entry);
+  }
+
+  // Before the layers of later modules. Studio's own overlays go last, as they are added.
+  private int placeFor(Entry entry) {
+    if (entry.component != null)
+      for (int at = 0; at < entries.size(); at++) {
+        var other = entries.get(at);
+        if (other.component != null && other.order > entry.order) return at;
+      }
+    return entries.size();
   }
 
   // `work-limit` reads Work limit.
@@ -1052,6 +1075,8 @@ final class ExtensionOverlayLayer {
     // Both null unless the overlay is a module's layer.
     String name;
     String component;
+    // The module's place among the loaded modules.
+    int order;
     boolean active = true;
     boolean paintFailed;
     boolean disabled;

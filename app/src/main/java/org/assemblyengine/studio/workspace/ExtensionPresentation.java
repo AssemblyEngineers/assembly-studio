@@ -39,6 +39,8 @@ final class ExtensionPresentation implements AutoCloseable {
   private final ActionContext commands;
   private final Runnable refreshAvailability;
   private final Map<String, Mount> modules = new LinkedHashMap<>();
+  // Modules mount in their order, so the count of earlier mounts is a module's place in it.
+  private int mounted;
   private final Runnable stopSelection;
   private final Runnable stopLanguage;
   private final Runnable stopToolbarAvailability;
@@ -159,6 +161,7 @@ final class ExtensionPresentation implements AutoCloseable {
 
   private final class Mount implements AutoCloseable {
     private final String componentId;
+    private final int order = mounted++;
     private final String extensionLabel;
     private final ModuleContext context;
     private final Map<String, Mounted<Contributions.Action>> actions = new LinkedHashMap<>();
@@ -221,6 +224,7 @@ final class ExtensionPresentation implements AutoCloseable {
                   .overlays()
                   .add(
                       componentId,
+                      order,
                       id,
                       () ->
                           ExtensionCalls.call(
@@ -368,7 +372,15 @@ final class ExtensionPresentation implements AutoCloseable {
             .panes()
             .register(
                 new PaneSpec(
-                    id, pane.title(), "inspect", region, 1_000, true, true, action, window));
+                    id,
+                    pane.title(),
+                    "inspect",
+                    region,
+                    1_000 + order,
+                    true,
+                    true,
+                    action,
+                    window));
       } catch (RuntimeException | LinkageError failure) {
         commands.siteActions().remove(action);
         throw failure;
@@ -385,6 +397,7 @@ final class ExtensionPresentation implements AutoCloseable {
           .add(
               componentId + "/" + section.id(),
               componentId,
+              order,
               section.title(),
               content(section.content(), "inspector section " + section.title()),
               section.stateLine(),
@@ -408,6 +421,7 @@ final class ExtensionPresentation implements AutoCloseable {
                 .add(
                     "host-fallback/" + componentId,
                     componentId,
+                    order,
                     "Solve state",
                     fallbackSolve,
                     true,

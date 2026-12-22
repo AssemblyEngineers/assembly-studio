@@ -578,7 +578,7 @@ class OverlayPaneTest {
 
   private static Registration register(View3dPane pane, Viewport.Primitive primitive) {
     var overlay = new Viewport.Overlay(List.of(primitive));
-    return pane.moduleOverlay("sample", "work-limit", () -> overlay, Runnable::run);
+    return pane.moduleOverlay("sample", 0, "work-limit", () -> overlay, Runnable::run);
   }
 
   private static Viewport.Label label(double x, double y, double z) {
