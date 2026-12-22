@@ -730,23 +730,23 @@ final class WorkspaceToolbar extends StudioPanel {
     extensionButtons.clear();
     extensionTools.add(select);
     extensionArea.add(selectEntry);
-    ExtensionCommand section = null;
+    var sections = new ArrayList<ExtensionCommand>();
     var commands = new ArrayList<ExtensionCommand>();
     for (var group : groups) {
       for (var command : group.commands()) {
-        if (command.id().endsWith(".section")) section = command;
+        if (command.id().endsWith(".section")) sections.add(command);
         else commands.add(command);
       }
     }
     drawingTools = !commands.isEmpty();
-    extensionArea.offersChoice(drawingTools || section != null);
+    extensionArea.offersChoice(drawingTools || !sections.isEmpty());
     if (drawingTools) {
       extensionArea.addSeparator();
       commands.forEach(this::addTool);
     }
-    if (section != null) {
+    if (!sections.isEmpty()) {
       extensionArea.addSeparator();
-      addTool(section);
+      sections.forEach(this::addTool);
     }
     refreshExtensionAvailability();
     extensionArea.revalidate();
