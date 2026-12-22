@@ -44,6 +44,40 @@ class GuardedProfileTest {
     assertTrue(reports.get(4).startsWith("action profile cut"), reports.get(4));
   }
 
+  @Test
+  void aLineOfAnUnknownColorIsReportedAndTheBandsAreStillDrawn() throws Exception {
+    var reports = new ArrayList<String>();
+    var listening = ExtensionCalls.listen("guarded.color", notice -> reports.add(notice.details()));
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var guarded = new GuardedProfile("guarded.color", "cut", new MiscoloredLine());
+        assertEquals(List.of(), guarded.lines());
+        assertEquals(1, guarded.bands().size());
+      });
+    } finally {
+      listening.close();
+    }
+    assertEquals(1, reports.size(), reports.toString());
+    assertTrue(reports.getFirst().contains("no-such-token"), reports.getFirst());
+  }
+
+  private static final class MiscoloredLine implements ProfileSource {
+    @Override
+    public List<Line> lines() {
+      return List.of(new Line("Ground", RUN), new Line("Deck", RUN, "no-such-token"));
+    }
+
+    @Override
+    public List<Band> bands() {
+      return List.of(new Band("Ground", RUN, RUN, "earth-fill"));
+    }
+
+    @Override
+    public Registration listen(Runnable changed) {
+      return () -> {};
+    }
+  }
+
   private static final class Broken implements ProfileSource {
     @Override
     public List<Line> lines() {

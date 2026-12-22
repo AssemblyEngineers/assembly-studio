@@ -17,12 +17,12 @@ import org.assemblyengine.studio.theme.StudioTheme;
 record GuardedProfile(String component, String id, ProfileSource source) implements ProfileSource {
   @Override
   public List<Line> lines() {
-    return read(() -> List.copyOf(source.lines()), List.of());
+    return read(() -> drawableLines(List.copyOf(source.lines())), List.of());
   }
 
   @Override
   public List<Band> bands() {
-    return read(() -> drawable(List.copyOf(source.bands())), List.of());
+    return read(() -> drawableBands(List.copyOf(source.bands())), List.of());
   }
 
   @Override
@@ -68,10 +68,19 @@ record GuardedProfile(String component, String id, ProfileSource source) impleme
     return ExtensionCalls.call(component, "profile " + id, call, () -> fallback);
   }
 
-  /// A color no token names would fail every paint of the chart, so it fails here, once.
-  private static List<Band> drawable(List<Band> bands) {
-    for (var band : bands) if (!band.colorToken().isEmpty()) StudioTheme.color(band.colorToken());
+  private static List<Line> drawableLines(List<Line> lines) {
+    for (var line : lines) known(line.colorToken());
+    return lines;
+  }
+
+  private static List<Band> drawableBands(List<Band> bands) {
+    for (var band : bands) known(band.colorToken());
     return bands;
+  }
+
+  /// A color no token names would fail every paint of the chart, so it fails here, once.
+  private static void known(String colorToken) {
+    if (!colorToken.isEmpty()) StudioTheme.color(colorToken);
   }
 
   private static List<Marker> distinct(List<Marker> markers) {
