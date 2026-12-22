@@ -9,7 +9,9 @@ import java.awt.Rectangle;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import javax.swing.JComponent;
 import javax.swing.JLayeredPane;
@@ -23,21 +25,35 @@ import org.assemblyengine.studio.theme.StudioTheme;
 /// Tab and Shift+Tab choose a divider, the arrows along its axis move it by `divider-key-step` and
 /// Shift with an arrow by one. Return keeps the sizes and Escape puts back the ones the mode
 /// started with. Any other key keeps the sizes and goes on to the window, so the mode never
-/// swallows typing.
+/// swallows typing. Only a divider the arrows moved and the person kept is recorded.
 public final class PaneResize implements KeyEventDispatcher {
   /// The client property a host sets on a split pane to record a divider moved by hand, which a
   /// mouse release would otherwise trigger.
   public static final String SAVE = "studio.saveDivider";
 
+  /// The client property a split pane carries while an arrow has moved it and nothing has confirmed
+  /// the move, so a host that records dividers as they move waits for [#SAVE].
+  static final String PENDING = "studio.dividerPending";
+
+  /// Where a divider stood before the arrows moved it, and how wide the window was then. A window
+  /// resized since has placed its dividers again, and the move went with the old places.
+  private record Step(int width, int from) {}
+
   private final List<JSplitPane> splits;
   private final List<Integer> entry = new ArrayList<>();
+  private final Map<JSplitPane, Step> steps = new HashMap<>();
+  private final JComponent root;
+  private final int width;
   private final Consumer<String> status;
   private final Runnable ended;
   private final Marker marker = new Marker();
   private int current;
   private boolean active;
 
-  private PaneResize(List<JSplitPane> splits, Consumer<String> status, Runnable ended) {
+  private PaneResize(
+      JComponent root, List<JSplitPane> splits, Consumer<String> status, Runnable ended) {
+    this.root = root;
+    this.width = root.getWidth();
     this.splits = splits;
     this.status = status;
     this.ended = ended;
@@ -53,7 +69,7 @@ public final class PaneResize implements KeyEventDispatcher {
       status.accept("No pane dividers are showing.");
       return null;
     }
-    var mode = new PaneResize(splits, status, ended);
+    var mode = new PaneResize(root, splits, status, ended);
     var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
     mode.current = nearest(splits, owner);
     mode.active = true;
@@ -194,7 +210,13 @@ public final class PaneResize implements KeyEventDispatcher {
     int min = Math.max(0, ui.getMinimumDividerLocation(split));
     int max = ui.getMaximumDividerLocation(split);
     int next = Math.clamp(split.getDividerLocation() + by, min, Math.max(min, max));
-    split.setDividerLocation(next);
+    if (next != split.getDividerLocation()) {
+      var step = steps.get(split);
+      if (step == null || step.width() != root.getWidth())
+        steps.put(split, new Step(root.getWidth(), split.getDividerLocation()));
+      split.putClientProperty(PENDING, true);
+      split.setDividerLocation(next);
+    }
     split.validate();
     marker.place();
   }
@@ -207,8 +229,17 @@ public final class PaneResize implements KeyEventDispatcher {
     marker.remove();
     for (int i = 0; i < splits.size(); i++) {
       var split = splits.get(i);
-      if (!keep) split.setDividerLocation(entry.get(i));
-      if (split.getClientProperty(SAVE) instanceof Runnable save) save.run();
+      var step = steps.get(split);
+      boolean stepped = step != null && step.width() == root.getWidth();
+      if (!keep) {
+        if (width == root.getWidth()) split.setDividerLocation(entry.get(i));
+        else if (stepped) split.setDividerLocation(step.from());
+      } else if (stepped
+          && split.getDividerLocation() != step.from()
+          && split.getClientProperty(SAVE) instanceof Runnable save) {
+        save.run();
+      }
+      split.putClientProperty(PENDING, null);
     }
     status.accept(keep ? "Pane sizes kept." : "Pane sizes put back.");
     ended.run();

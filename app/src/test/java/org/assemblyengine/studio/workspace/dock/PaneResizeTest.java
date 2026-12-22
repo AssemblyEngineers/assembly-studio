@@ -110,6 +110,63 @@ class PaneResizeTest {
     });
   }
 
+  /// The split-pane host records a divider as it moves, so a keyboard step waits to be kept, and
+  /// putting it back must not record where a limited divider stands.
+  @Test
+  void onlyAKeptStepChangesTheShareOfALimitedDivider() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var context = new DockAreaTest.FakeContext();
+      var panes = DockAreaTest.registry(new ToolWindow("site", "Site", "folder"));
+      var area = new DockArea(panes, context);
+      var editor = panes.find("editor").component();
+      try {
+        area.sizes(
+            new PaneLayout.Sizes(
+                DockOverlay.px("layout-site-width"),
+                DockOverlay.px("dock-properties-width"),
+                .7,
+                PaneLayout.BOTTOM_SHARE));
+        area.setSize(1300, 900);
+        layout(area);
+        var none = PaneResize.start(area, text -> {}, () -> {});
+        press(none, area, KeyEvent.VK_ENTER, 0);
+        assertEquals(.7, area.sizes().editor(), "Return with no step");
+
+        var back = PaneResize.start(area, text -> {}, () -> {});
+        var pair = choose(back, area, editor);
+        int limited = pair.getDividerLocation();
+        assertTrue(limited < .65 * (pair.getWidth() - pair.getDividerSize()), "limited");
+        press(back, area, KeyEvent.VK_LEFT, 0);
+        assertEquals(.7, area.sizes().editor(), "not yet kept");
+        press(back, area, KeyEvent.VK_ESCAPE, 0);
+        assertEquals(limited, pair.getDividerLocation());
+        assertEquals(.7, area.sizes().editor(), "Escape after a step");
+
+        var kept = PaneResize.start(area, text -> {}, () -> {});
+        choose(kept, area, editor);
+        press(kept, area, KeyEvent.VK_LEFT, 0);
+        press(kept, area, KeyEvent.VK_ENTER, 0);
+        assertEquals(
+            pair.getDividerLocation() / (double) (pair.getWidth() - pair.getDividerSize()),
+            area.sizes().editor(),
+            1e-9,
+            "Return after a step");
+      } finally {
+        area.dispose();
+        context.siteActions().close();
+      }
+    });
+  }
+
+  /// Tabs to the divider whose first side is the slot holding `pane`.
+  private static JSplitPane choose(PaneResize mode, DockArea area, JComponent pane) {
+    for (int i = 0; i < PaneResize.dividers(area).size(); i++) {
+      if (mode.current().getLeftComponent() == pane.getParent()) return mode.current();
+      press(mode, area, KeyEvent.VK_TAB, 0);
+    }
+    throw new AssertionError("Missing the divider");
+  }
+
   private static void press(PaneResize mode, JComponent source, int code, int modifiers) {
     assertTrue(
         mode.dispatchKeyEvent(
