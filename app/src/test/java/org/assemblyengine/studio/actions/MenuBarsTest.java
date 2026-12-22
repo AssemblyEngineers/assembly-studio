@@ -654,6 +654,8 @@ final class MenuBarsTest {
             "scene.mode-render",
             "scene.mode-profile",
             "› Show",
+            "view.overlay-layers",
+            "view.pick-overlay-item",
             "-",
             "view.zoom-in",
             "view.zoom-out",

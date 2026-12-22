@@ -241,6 +241,8 @@ public final class Actions {
     addKeyedLocal("view.zoom-reset", "Fit to site", "meta 0", "ctrl 0");
     addLocal("view.nearest-design-layer", "Show nearest design layer");
     addLocal("view.nearest-changed-layer", "Show nearest changed layer");
+    addLocal("view.overlay-layers", "Show or hide overlay layers…");
+    addLocal("view.pick-overlay-item", "Pick an overlay item…");
     // Frame selection had no keyboard path, so a builder who selected from the tree had to reach
     // for the pointer to bring the element into view. Shift is added to Find's keystroke because
     // plain letters type in the editor. Elsewhere Control+Shift+F floats the focused pane, so

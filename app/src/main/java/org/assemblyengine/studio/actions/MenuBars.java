@@ -621,6 +621,8 @@ public final class MenuBars {
               preview,
               context,
               surface,
+              "view.overlay-layers",
+              "view.pick-overlay-item",
               SEPARATOR,
               "view.zoom-in",
               "view.zoom-out",
