@@ -84,9 +84,21 @@ public final class Studio implements StudioModule, ProfileSource {
                 Optional::empty,
                 this::greet)));
     registrations.add(
+        context.action(
+            new Contributions.Action(
+                "solve-out-of-date",
+                "Solve out of date from test extension",
+                "Ask Studio to solve everything that is out of date.",
+                Optional.of("solve"),
+                Optional.empty(),
+                Optional::empty,
+                () -> context.jobs().solveOutOfDate())));
+    registrations.add(
         context.pane(new Contributions.Pane("status", "Test extension", "right", () -> pane)));
     registrations.add(
-        context.toolbar(new Contributions.ToolbarGroup("tools", "Test tools", List.of("greet"))));
+        context.toolbar(
+            new Contributions.ToolbarGroup(
+                "tools", "Test tools", List.of("greet", "solve-out-of-date"))));
     registrations.add(
         context.inspector(
             new Contributions.InspectorSection(

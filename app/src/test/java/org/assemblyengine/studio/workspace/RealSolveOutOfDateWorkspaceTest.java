@@ -24,6 +24,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.LinkSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext;
@@ -86,6 +87,15 @@ class RealSolveOutOfDateWorkspaceTest {
                 == 2);
 
     runWhenAvailable(SOLVE);
+    var preview = preview();
+    assertEquals(List.of("grade", "upper"), preview.elements().stream().sorted().toList());
+    assertEquals(2, preview.reasons().size(), preview.toString());
+    assertTrue(
+        preview.command().startsWith("ae --json solve --stale --snapshot "), preview.command());
+    assertTrue(preview.command().contains(" --registry "), preview.command());
+    assertArrayEquals(grade, Files.readAllBytes(site.resolve("data/solved/grade.solved")));
+    assertNull(staleCommand(), "the preview runs nothing");
+    SolvePreviewSteps.start(view);
     until("open the set for review", () -> reason(ACCEPT) == null && !busy());
     var review = paneText();
     assertTrue(review.contains("Solves of 2 elements"), review);
@@ -105,7 +115,12 @@ class RealSolveOutOfDateWorkspaceTest {
         "upper was solved again for its new area");
     var accepted = files(site);
 
-    runWhenAvailable(SOLVE);
+    until(
+        "list nothing out of date",
+        () ->
+            engine.diagnostics().stream()
+                .noneMatch(d -> org.assemblyengine.studio.lsp.SolveStanding.of(d).needed()));
+    startSolve();
     until(
         "find nothing out of date",
         () -> statusText().contains("Nothing is out of date. No files changed."));
@@ -120,7 +135,17 @@ class RealSolveOutOfDateWorkspaceTest {
         openLinks(
             "test_link c {\n  from = b\n}\n\ntest_link a {}\n\ntest_link b {\n  from = a\n}\n",
             "c");
+    until(
+        "list the chain",
+        () ->
+            engine.diagnostics().stream()
+                    .filter(d -> org.assemblyengine.studio.lsp.SolveStanding.of(d).needed())
+                    .count()
+                == 3);
     runWhenAvailable(SOLVE);
+    var preview = preview();
+    assertEquals(List.of("a", "b", "c"), preview.elements().stream().sorted().toList());
+    SolvePreviewSteps.start(view);
     until("open the set for review", () -> reason(ACCEPT) == null && !busy());
     var review = paneText();
     assertTrue(
@@ -131,10 +156,49 @@ class RealSolveOutOfDateWorkspaceTest {
     until("accept the set", () -> statusText().contains("Solve accepted."));
     for (var element : List.of("a", "b", "c"))
       assertTrue(Files.isRegularFile(site.resolve("data/solved/" + element + ".solution")));
-    runWhenAvailable(SOLVE);
+    startSolve();
     until(
         "find nothing out of date",
         () -> statusText().contains("Nothing is out of date. No files changed."));
+  }
+
+  // Plants: a module solve that reaches the engine before the builder answers, and a shown
+  // command the engine's own command line would refuse.
+  @Test
+  void aModulesSolveOfOneElementShowsACommandTheEngineAcceptsAndWaitsForEnter() throws Exception {
+    var site = openLinks("test_link a {}\n", "a");
+    var job = startModuleSolve("link", "a");
+    until("show the preview", () -> ui(() -> SolvePreviewSteps.showing(view).isPresent()));
+    var preview = preview();
+    assertEquals(List.of("a"), preview.elements());
+    assertTrue(
+        preview.command().startsWith("ae solve a --component fixture.test --solver link "),
+        preview.command());
+    assertEquals("pending", ui(() -> job.current().state()));
+    assertEquals(List.of(), jobs(site), "nothing runs before Enter");
+
+    SolvePreviewSteps.close(view);
+    assertEquals("cancelled", ui(() -> job.current().state()));
+    assertEquals(List.of(), jobs(site), "Esc runs nothing");
+
+    var accepted = startModuleSolve("link", "a");
+    SolvePreviewSteps.start(view);
+    until("solve a", () -> ui(() -> accepted.current().state()).equals("done"));
+
+    var words = new java.util.ArrayList<>(List.of(preview.command().split(" ")));
+    words.set(0, LinkSite.runtime().resolve("ae").toAbsolutePath().normalize().toString());
+    var process =
+        new ProcessBuilder(words)
+            .directory(site.toFile())
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start();
+    try {
+      assertTrue(process.waitFor(180, TimeUnit.SECONDS));
+    } finally {
+      process.destroyForcibly();
+    }
+    assertEquals(0, process.exitValue(), preview.command());
   }
 
   // Plants: a solve.cancel that only cancels the wait for the design check leaves the run going;
@@ -143,7 +207,7 @@ class RealSolveOutOfDateWorkspaceTest {
   void cancelSolveStopsTheRunningSolveAfterShowingItsProgress() throws Exception {
     var site = openLinks("test_link a {\n  hold = 60\n}\n", "a");
     assertEquals("No solve is running or waiting for the design check.", reason("solve.cancel"));
-    runWhenAvailable(SOLVE);
+    startSolve();
     until(
         "show the run's progress",
         () -> statusText().contains("Solving a (element 1). 1 of 60 done."));
@@ -168,7 +232,7 @@ class RealSolveOutOfDateWorkspaceTest {
   @Test
   void closingTheWorkspaceStopsTheRunningSolve() throws Exception {
     openLinks("test_link a {\n  hold = 60\n}\n", "a");
-    runWhenAvailable(SOLVE);
+    startSolve();
     until("show the run's progress", () -> statusText().contains("1 of 60 done."));
     var running = staleRun();
     SwingUtilities.invokeAndWait(view::dispose);
@@ -218,6 +282,52 @@ class RealSolveOutOfDateWorkspaceTest {
     until(
         "publish " + element,
         () -> engine.elements().stream().anyMatch(e -> e.name().equals(element)));
+  }
+
+  /// The solve jobs the engine has written for the site. `ae serve` keeps a directory of its own
+  /// there from the start, which is not a job.
+  private static List<Path> jobs(Path site) throws Exception {
+    var directory = site.resolve(".ae/jobs");
+    if (!Files.isDirectory(directory)) return List.of();
+    try (var entries = Files.list(directory)) {
+      return entries.filter(e -> !e.getFileName().toString().startsWith("serve-")).toList();
+    }
+  }
+
+  private Jobs.OwnedJob startModuleSolve(String solver, String element) throws Exception {
+    return ui(() ->
+        view.extensionSession()
+            .loadedModules()
+            .getFirst()
+            .context()
+            .jobs()
+            .start(Jobs.Request.forElement(solver, element)));
+  }
+
+  /// Asks for the solve and answers the preview with Enter.
+  private void startSolve() throws Exception {
+    runWhenAvailable(SOLVE);
+    SolvePreviewSteps.start(view);
+  }
+
+  private record Preview(List<String> elements, List<String> reasons, String command) {}
+
+  private Preview preview() throws Exception {
+    return ui(() -> {
+      var card = SolvePreviewSteps.showing(view).orElseThrow();
+      return new Preview(
+          SolvePreviewSteps.labels(card, "solvePreviewElement"),
+          SolvePreviewSteps.labels(card, "solvePreviewElementReason"),
+          SolvePreviewSteps.command(card));
+    });
+  }
+
+  private static ProcessHandle staleCommand() {
+    return ProcessHandle.current()
+        .descendants()
+        .filter(p -> p.info().commandLine().orElse("").contains("--stale"))
+        .findFirst()
+        .orElse(null);
   }
 
   /// The running `ae solve --stale` command and everything it started.

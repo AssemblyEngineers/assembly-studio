@@ -274,6 +274,23 @@ public final class StudioPreferences {
         });
   }
 
+  /// Whether a solve starts as soon as it is asked for, without showing what will run. Off by
+  /// default.
+  public boolean skipSolvePreview() {
+    return state.skipSolvePreview();
+  }
+
+  /// Remembers whether solves start without the preview.
+  public void setSkipSolvePreview(boolean skip) {
+    if (state.skipSolvePreview() == skip) return;
+    queueChange(stored -> stored.withSkipSolvePreview(skip), false, false)
+        .exceptionallyAsync(failure -> {
+          System.getLogger(StudioPreferences.class.getName())
+              .log(System.Logger.Level.WARNING, "Could not save Studio preferences", failure);
+          return null;
+        });
+  }
+
   /// Whether the builder has orbited or zoomed a 3D view, on any site. Until then the view shows
   /// how, since neither move is found by trying; after it the hint would only be in the way.
   public boolean viewControlsUsed() {
@@ -637,6 +654,7 @@ public final class StudioPreferences {
     if (!stored.labels().preview()) properties.setProperty("labels.preview", "false");
     if (stored.showCommands()) properties.setProperty("confirmation.show-commands", "true");
     if (stored.reduceMotion()) properties.setProperty("appearance.reduce-motion", "true");
+    if (stored.skipSolvePreview()) properties.setProperty("solve.skip-preview", "true");
   }
 
   private static void writeAgentChoices(
@@ -735,7 +753,8 @@ public final class StudioPreferences {
               !"false".equals(properties.getProperty("labels.workspace")),
               !"false".equals(properties.getProperty("labels.preview"))),
           "true".equals(properties.getProperty("confirmation.show-commands")),
-          "true".equals(properties.getProperty("appearance.reduce-motion")));
+          "true".equals(properties.getProperty("appearance.reduce-motion")),
+          "true".equals(properties.getProperty("solve.skip-preview")));
     } catch (IOException | IllegalArgumentException exception) {
       return StoredPreferences.empty();
     }
@@ -883,7 +902,8 @@ public final class StudioPreferences {
       boolean viewControlsUsed,
       SidebarLabels labels,
       boolean showCommands,
-      boolean reduceMotion) {
+      boolean reduceMotion,
+      boolean skipSolvePreview) {
     private StoredPreferences {
       sites = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(sites));
       agentChoices = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(agentChoices));
@@ -902,6 +922,7 @@ public final class StudioPreferences {
           false,
           new SidebarLabels(false, true),
           false,
+          false,
           false);
     }
 
@@ -918,7 +939,8 @@ public final class StudioPreferences {
           viewControlsUsed,
           updated,
           showCommands,
-          reduceMotion);
+          reduceMotion,
+          skipSolvePreview);
     }
 
     private StoredPreferences withRecentSites(List<RecentSite> updated) {
@@ -934,7 +956,8 @@ public final class StudioPreferences {
           viewControlsUsed,
           labels,
           showCommands,
-          reduceMotion);
+          reduceMotion,
+          skipSolvePreview);
     }
 
     private StoredPreferences withSelectedTheme(String updated) {
@@ -950,7 +973,8 @@ public final class StudioPreferences {
           viewControlsUsed,
           labels,
           showCommands,
-          reduceMotion);
+          reduceMotion,
+          skipSolvePreview);
     }
 
     private StoredPreferences withServerSelection(ServerSelection updated) {
@@ -966,7 +990,8 @@ public final class StudioPreferences {
           viewControlsUsed,
           labels,
           showCommands,
-          reduceMotion);
+          reduceMotion,
+          skipSolvePreview);
     }
 
     private StoredPreferences withEnginePath(Path updated) {
@@ -982,7 +1007,8 @@ public final class StudioPreferences {
           viewControlsUsed,
           labels,
           showCommands,
-          reduceMotion);
+          reduceMotion,
+          skipSolvePreview);
     }
 
     private StoredPreferences withSites(Map<Path, SiteSettings> updated) {
@@ -998,7 +1024,8 @@ public final class StudioPreferences {
           viewControlsUsed,
           labels,
           showCommands,
-          reduceMotion);
+          reduceMotion,
+          skipSolvePreview);
     }
 
     private StoredPreferences withAgentCommand(String updated) {
@@ -1014,7 +1041,8 @@ public final class StudioPreferences {
           viewControlsUsed,
           labels,
           showCommands,
-          reduceMotion);
+          reduceMotion,
+          skipSolvePreview);
     }
 
     private StoredPreferences withStartup(Startup updated) {
@@ -1030,7 +1058,8 @@ public final class StudioPreferences {
           viewControlsUsed,
           labels,
           showCommands,
-          reduceMotion);
+          reduceMotion,
+          skipSolvePreview);
     }
 
     private StoredPreferences withAgentChoices(Map<AgentOption, List<String>> updated) {
@@ -1046,7 +1075,8 @@ public final class StudioPreferences {
           viewControlsUsed,
           labels,
           showCommands,
-          reduceMotion);
+          reduceMotion,
+          skipSolvePreview);
     }
 
     private StoredPreferences withViewControlsUsed() {
@@ -1064,7 +1094,8 @@ public final class StudioPreferences {
               true,
               labels,
               showCommands,
-              reduceMotion);
+              reduceMotion,
+              skipSolvePreview);
     }
 
     private StoredPreferences withShowCommands(boolean updated) {
@@ -1080,7 +1111,8 @@ public final class StudioPreferences {
           viewControlsUsed,
           labels,
           updated,
-          reduceMotion);
+          reduceMotion,
+          skipSolvePreview);
     }
 
     private StoredPreferences withReduceMotion(boolean updated) {
@@ -1096,6 +1128,24 @@ public final class StudioPreferences {
           viewControlsUsed,
           labels,
           showCommands,
+          updated,
+          skipSolvePreview);
+    }
+
+    private StoredPreferences withSkipSolvePreview(boolean updated) {
+      return new StoredPreferences(
+          recentSites,
+          selectedTheme,
+          serverSelection,
+          enginePath,
+          sites,
+          agentCommand,
+          agentChoices,
+          startup,
+          viewControlsUsed,
+          labels,
+          showCommands,
+          reduceMotion,
           updated);
     }
   }

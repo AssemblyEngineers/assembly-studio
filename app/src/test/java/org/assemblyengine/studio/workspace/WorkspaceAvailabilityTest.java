@@ -194,7 +194,7 @@ class WorkspaceAvailabilityTest {
           file.next-tab file.previous-tab file.move-tab-left file.move-tab-right file.start-from-server file.locate-recent-site file.compare-with-disk file.reload-from-disk file.keep-my-version
           file.open-recent-site file.retry-recent-site file.remove-missing-sites
           file.toggle-missing-sites file.remove-missing-site
-          app.reopen-sites app.reduce-motion view.show-commands go.source-change
+          app.reopen-sites app.reduce-motion view.show-commands app.skip-solve-preview go.source-change
           site.snapshots site.snapshot-details plan.compare plan.show-history plan.staging plan.render plan.note
           extensions.disable extensions.manage
           language.use-default-engine language.restart language.disconnect engine.keep-waiting language.trust language.forget-trust edit.format-document go.hover
@@ -298,7 +298,7 @@ class WorkspaceAvailabilityTest {
           file.open-recent-site file.retry-recent-site file.remove-missing-sites file.compare-with-disk file.reload-from-disk file.keep-my-version
           file.toggle-missing-sites file.remove-missing-site
           site.snapshots site.snapshot-details
-          app.reopen-sites app.reduce-motion view.show-commands go.source-change
+          app.reopen-sites app.reduce-motion view.show-commands app.skip-solve-preview go.source-change
           file.locate-recent-site engine.change-snapshot engine.change-block-list engine.output view.tasks
           extensions.disable extensions.manage
           edit.undo-workspace-edit edit.redo-workspace-edit inspector.addSetting inspector.adoptSetting inspector.removeSetting inspector.removeRow

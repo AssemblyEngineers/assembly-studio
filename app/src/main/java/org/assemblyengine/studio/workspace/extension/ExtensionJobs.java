@@ -47,6 +47,8 @@ import org.assemblyengine.studio.workspace.site.SaveFailureMessage;
 /// names. Progress is a fraction, or -1 when the worker has not supplied a usable total.
 public final class ExtensionJobs implements Jobs, AutoCloseable {
   private static final Set<String> ARGUMENTS = Set.of("path", "line", "character", "snapshot");
+  private static final String SOLVE_WAITING =
+      "Start or cancel the solve that is waiting for you first.";
   private final String componentId;
   private final LanguageServer lsp;
   private final DesignDocuments editor;
@@ -66,6 +68,45 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   private boolean presentationFailed;
   private Handle active;
   private boolean closed;
+  private Window window = Window.NONE;
+
+  /// What one solve would run.
+  ///
+  /// @param element the element's name, or null when the engine has not named it
+  public record Solve(String element, String component, String solver) {}
+
+  /// What the window does for a module's solves before they reach the engine.
+  public interface Window {
+    /// No window: solves start at once and there is no solve of everything out of date.
+    Window NONE =
+        new Window() {
+          @Override
+          public boolean waiting() {
+            return false;
+          }
+
+          @Override
+          public Runnable ask(Solve solve, Runnable start, Runnable cancel) {
+            return null;
+          }
+
+          @Override
+          public Optional<String> solveOutOfDate() {
+            throw new UnsupportedOperationException("This window has no solve of its own.");
+          }
+        };
+
+    /// Whether a solve waits for the builder to start it.
+    boolean waiting();
+
+    /// Shows what a solve would run and waits for the builder.
+    ///
+    /// @return what takes the question down, or null when solves start at once
+    Runnable ask(Solve solve, Runnable start, Runnable cancel);
+
+    /// Asks for Studio's solve of everything out of date, or returns why it can't start.
+    Optional<String> solveOutOfDate();
+  }
 
   public ExtensionJobs(
       String componentId,
@@ -126,6 +167,24 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     this.changed = Objects.requireNonNull(changed);
   }
 
+  /// Sets the window that shows each solve before it starts.
+  public void window(Window shownIn) {
+    window = Objects.requireNonNull(shownIn);
+  }
+
+  @Override
+  public void solveOutOfDate() {
+    requireEdt();
+    if (closed) throw new IllegalStateException("The module’s jobs are closed.");
+    var why = window.solveOutOfDate();
+    if (why.isPresent()) {
+      notice.accept(new Notice(why.orElseThrow(), null));
+      throw new ExtensionCalls.Refusal(why.orElseThrow());
+    }
+    // An earlier refusal of this extension no longer stands. A running solve keeps its notice.
+    if (active == null) notice.accept(null);
+  }
+
   @Override
   public OwnedJob start(Request request) {
     requireEdt();
@@ -133,6 +192,10 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     requireRunningEngine();
     // A second request cannot replace the active solve or its notice.
     if (busy()) throw new IllegalStateException("This extension already has a solve in progress.");
+    if (window.waiting()) {
+      notice.accept(new Notice(SOLVE_WAITING, null));
+      throw new ExtensionCalls.Refusal(SOLVE_WAITING);
+    }
     Objects.requireNonNull(request);
     if (request.jobId() == null || !request.jobId().matches("[a-z][a-z0-9_]*")) {
       throw new IllegalArgumentException(
@@ -165,7 +228,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                         JobPreviews.name(componentId) + " doesn’t provide the requested solver.",
                         "Solver: " + request.jobId() + "\nExtension: " + componentId));
               } else {
-                saveAndStart(handle, request, target);
+                askThenStart(handle, request, target);
               }
             }));
     changed.run();
@@ -186,6 +249,61 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
               .orElse(null);
     }
     return element;
+  }
+
+  private void askThenStart(Handle handle, Request request, Target target) {
+    // A solve asked for elsewhere may have reached the preview while the solvers were listed.
+    if (window.waiting()) {
+      handle.problem("failed", new Notice(SOLVE_WAITING, null));
+      return;
+    }
+    var element = handle.element != null ? handle.element : elementAt(target);
+    handle.waitingForStart = true;
+    var dismiss =
+        window.ask(
+            new Solve(element, componentId, request.jobId()),
+            () -> startAnswered(handle, request),
+            handle::requestCancel);
+    if (dismiss == null) {
+      handle.waitingForStart = false;
+      saveAndStart(handle, request, target);
+      return;
+    }
+    handle.dismiss = dismiss;
+    handle.publish(new Update("pending", "Waiting for you to start the solve.", -1));
+  }
+
+  /// Starts a solve the builder has just asked for in the preview, against the element as it is
+  /// now.
+  private void startAnswered(Handle handle, Request request) {
+    handle.waitingForStart = false;
+    handle.dismiss = () -> {};
+    if (handle.stoppedBeforeStart()) return;
+    if (!handle.currentConnection()) {
+      handle.connectionChanged();
+      return;
+    }
+    Target target;
+    try {
+      target = target(request);
+    } catch (ExtensionCalls.Refusal refusal) {
+      handle.finish(new Update("failed", refusal.getMessage(), 0), false);
+      return;
+    }
+    handle.publish(new Update("pending", "Starting the solve.", -1));
+    if (handle.stoppedBeforeStart()) return;
+    saveAndStart(handle, request, target);
+  }
+
+  /// The name of the element whose block holds a position, for a request that names a position.
+  private String elementAt(Target target) {
+    if (target == null || lsp == null) return null;
+    long line = target.start().line();
+    return lsp.elements().stream()
+        .filter(e -> e.path().equals(target.path()) && line >= e.first() && line <= e.last())
+        .map(LanguageServer.Element::name)
+        .findFirst()
+        .orElse(null);
   }
 
   private void saveAndStart(Handle handle, Request request, Target target) {
@@ -274,7 +392,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   /// What this module's job is doing, such as "Solving grade", or null when no job is active.
   public String activeJob() {
     requireEdt();
-    return active == null ? null : active.solving();
+    if (active == null) return null;
+    return active.waitingForStart ? "Waiting for you to start " + active.solve() : active.solving();
   }
 
   public boolean presentationFailed() {
@@ -526,6 +645,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     private String id;
     private Runnable unsubscribe = () -> {};
     private boolean waitingForDesign;
+    private boolean waitingForStart;
+    private Runnable dismiss = () -> {};
     private boolean cancelled;
     private boolean cancelling;
     private boolean cancelConfirmed;
@@ -955,7 +1076,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       }
       if (contactFailure != null && id == null) return;
       cancelled = true;
-      if (waitingForDesign) {
+      if (waitingForDesign || waitingForStart) {
         stoppedBeforeStart();
         return;
       }
@@ -1042,6 +1163,9 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
 
     private void finish(Update observation, boolean showStatus) {
       terminal = true;
+      waitingForStart = false;
+      dismiss.run();
+      dismiss = () -> {};
       unsubscribe.run();
       unsubscribe = () -> {};
       if (active == this) active = null;
@@ -1089,7 +1213,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
         if (id != null) cancelStarted();
       }
       released = true;
-      if (waitingForDesign) stoppedBeforeStart();
+      if (waitingForDesign || waitingForStart) stoppedBeforeStart();
       if (cancelConfirmed && !terminal)
         finish("cancelled", "The solve is no longer running.", update.progress());
       unsubscribe.run();

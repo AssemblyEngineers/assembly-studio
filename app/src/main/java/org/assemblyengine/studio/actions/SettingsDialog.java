@@ -152,7 +152,12 @@ public final class SettingsDialog {
     var general =
         SettingsGroup.page(
             SettingsGroup.of("Startup", null, width, panel.reopenSites),
-            SettingsGroup.of("Confirmations", null, width, panel.showCommands));
+            SettingsGroup.of("Confirmations", null, width, panel.showCommands),
+            SettingsGroup.of(
+                "Solving",
+                "A solve changes nothing in the site until you accept it.",
+                width,
+                panel.skipSolvePreview));
     var appearance = new ArrayList<Component>();
     appearance.add(
         SettingsGroup.of(
@@ -254,6 +259,8 @@ public final class SettingsDialog {
     private final JCheckBox reopenSites = new JCheckBox(Actions.get("app.reopen-sites").name());
     private final JCheckBox showCommands = new JCheckBox(Actions.get("view.show-commands").name());
     private final JCheckBox reduceMotion = new JCheckBox(Actions.get(ReduceMotion.ID).name());
+    private final JCheckBox skipSolvePreview =
+        new JCheckBox(Actions.get("app.skip-solve-preview").name());
     private final Setting shortcuts = setting("help.keymap", "View keyboard shortcuts");
     private final Setting agent = setting("agent.configure", "Set up agent…");
     private final CardLayout cards = new CardLayout();
@@ -278,6 +285,10 @@ public final class SettingsDialog {
       showCommands.setName("showCommandsInConfirmations");
       showCommands.putClientProperty("studio.actionId", "view.show-commands");
       showCommands.addActionListener(event -> run("view.show-commands"));
+      skipSolvePreview.setOpaque(false);
+      skipSolvePreview.setName("skipSolvePreview");
+      skipSolvePreview.putClientProperty("studio.actionId", "app.skip-solve-preview");
+      skipSolvePreview.addActionListener(event -> run("app.skip-solve-preview"));
       reduceMotion.setOpaque(false);
       reduceMotion.setName("reduceMotion");
       reduceMotion.putClientProperty("studio.actionId", ReduceMotion.ID);
@@ -405,6 +416,8 @@ public final class SettingsDialog {
       showCommands.setSelected(context.isActionSelected("view.show-commands"));
       setAvailability(context, "app.reopen-sites", reopenSites);
       setAvailability(context, "view.show-commands", showCommands);
+      skipSolvePreview.setSelected(context.isActionSelected("app.skip-solve-preview"));
+      setAvailability(context, "app.skip-solve-preview", skipSolvePreview);
       // Read from the preference itself: a workspace answers this command without a handler of its
       // own, so its window cannot say whether it is selected.
       reduceMotion.setSelected(ReduceMotion.selected());

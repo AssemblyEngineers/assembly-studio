@@ -546,6 +546,7 @@ class EarthworksPadReachLiveTest {
           () -> edt(() -> !statusText(view).contains("Solve accepted.")),
           () -> "The earlier acceptance survived the edit: " + state(view));
       runWhenAvailable(view, SOLVE);
+      SolvePreviewSteps.start(view);
       await(
           () ->
               edt(() ->
@@ -570,6 +571,7 @@ class EarthworksPadReachLiveTest {
 
   private static void solveAndAccept(WorkspaceView view) throws Exception {
     runWhenAvailable(view, SOLVE);
+    SolvePreviewSteps.start(view);
     await(
         () -> edt(() -> view.proposals().isOpen() && !proposals(view.proposals()).busy()),
         () -> "The solve did not open Review: " + state(view));
@@ -790,6 +792,7 @@ class EarthworksPadReachLiveTest {
     var view = live.view();
     try {
       runWhenAvailable(view, SOLVE);
+      SolvePreviewSteps.start(view);
       await(
           () -> edt(() -> view.proposals().isOpen() && !proposals(view.proposals()).busy()),
           () -> "The solve did not open Review: " + state(view));

@@ -13,8 +13,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Objects;
 import org.assemblyengine.studio.api.StudioModule;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.testkit.StudioModuleChecks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -61,7 +63,7 @@ class LockedModulesTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"1.0.0", "1.1.0", "1.5.0", "1.9.0", "2.0.0"})
+  @ValueSource(strings = {"1.0.0", "1.1.0", "1.5.0", "1.10.0", "2.0.0"})
   void mismatchedApiHasNoExtractionAndReportsWhy(String version) throws Exception {
     Path site = ExtensionFixtures.copy(temporary.resolve("site"));
     Map<String, byte[]> entries = ExtensionFixtures.component(site);
@@ -76,12 +78,14 @@ class LockedModulesTest {
     assertFalse(problem.message().contains(version));
     assertTrue(problem.details().contains("Extension Studio API: " + version));
     assertTrue(
-        problem.details().contains("Studio supports: 1.6.0, 1.7.0, " + StudioModule.API_VERSION));
+        problem
+            .details()
+            .contains("Studio supports: 1.6.0, 1.7.0, 1.8.0, " + StudioModule.API_VERSION));
     assertFalse(Files.exists(temporary.resolve("cache")));
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"1.6.0", "1.7.0", StudioModule.API_VERSION})
+  @ValueSource(strings = {"1.6.0", "1.7.0", "1.8.0", StudioModule.API_VERSION})
   void aModuleBuiltAgainstAnAdditiveEarlierVersionStillLoads(String version) throws Exception {
     Path site = ExtensionFixtures.copy(temporary.resolve("site"));
     Map<String, byte[]> entries = ExtensionFixtures.component(site);
@@ -93,6 +97,24 @@ class LockedModulesTest {
     var result = LockedModules.read(site, temporary.resolve("cache"));
     assertTrue(result.notices().isEmpty(), () -> result.notices().toString());
     assertEquals(1, result.modules().size());
+  }
+
+  // The checked-in component needs the current API, so this one keeps the proof that bytecode
+  // compiled against an earlier contract still loads and runs.
+  @Test
+  void aComponentCompiledAgainstTheFirstSupportedContractStillLoadsAndRuns() throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    try (var jar = getClass().getResourceAsStream("/extensions/fixture-test-api-1.6.0.jar")) {
+      ExtensionFixtures.pin(
+          site, ExtensionFixtures.entries(Objects.requireNonNull(jar).readAllBytes()));
+    }
+    var result = LockedModules.read(site, temporary.resolve("cache"));
+    assertTrue(result.notices().isEmpty(), () -> result.notices().toString());
+    var module = result.modules().getFirst();
+    try (var loader = new ModuleClassLoader(module.entries())) {
+      var type = loader.loadClass(module.entry()).asSubclass(StudioModule.class);
+      StudioModuleChecks.assertClosesCleanly(type.getConstructor().newInstance());
+    }
   }
 
   @Test

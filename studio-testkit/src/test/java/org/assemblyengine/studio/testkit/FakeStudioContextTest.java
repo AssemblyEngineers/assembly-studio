@@ -620,4 +620,18 @@ class FakeStudioContextTest {
       return null;
     });
   }
+
+  @Test
+  void askingToSolveEverythingOutOfDateIsCountedAndHoldsNothingOpen() throws Exception {
+    var context = new FakeStudioContext();
+    javax.swing.SwingUtilities.invokeAndWait(() -> {
+      assertEquals(0, context.outOfDateSolves());
+      context.jobs().solveOutOfDate();
+      context.jobs().solveOutOfDate();
+      assertEquals(2, context.outOfDateSolves());
+      assertEquals(List.of(), context.outstandingRegistrations());
+      context.close();
+      assertThrows(IllegalStateException.class, context::jobs);
+    });
+  }
 }

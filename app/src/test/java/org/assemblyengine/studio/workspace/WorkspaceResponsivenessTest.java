@@ -323,6 +323,7 @@ class WorkspaceResponsivenessTest {
     await(() -> edt(() -> view.unavailableReason(SOLVE) == null), "Solve available");
     meter.start("solve-review");
     onEdt(() -> view.run(SOLVE));
+    SolvePreviewSteps.start(view);
     await(
         () -> edt(() -> view.proposals().isOpen() && !proposals(view.proposals()).busy()),
         "real solve opened Review");

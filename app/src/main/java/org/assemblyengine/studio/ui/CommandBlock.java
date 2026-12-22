@@ -209,6 +209,15 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
     return this;
   }
 
+  /// Shows the command from the start, for a surface that exists to show it. This does not change
+  /// what other blocks remember.
+  ///
+  /// @return the block, for chaining
+  public CommandBlock open() {
+    unfold(true);
+    return this;
+  }
+
   /// Adds the disclosure of full arguments and environment, inside the block under the command.
   ///
   /// @param label the toggle's text

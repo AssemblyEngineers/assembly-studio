@@ -536,6 +536,7 @@ class WorkspaceStateRestorationLiveTest {
         () -> live.engine().diagnostics().stream().anyMatch(d -> SolveStanding.of(d).needed()),
         () -> "The engine did not report the edit: " + live.engine().diagnostics());
     runWhenAvailable(view, SOLVE);
+    SolvePreviewSteps.start(view);
     await(
         () -> edt(() -> view.proposals().isOpen() && !proposals(view.proposals()).busy()),
         () -> "The solve did not open Review: " + state(view));
@@ -625,6 +626,7 @@ class WorkspaceStateRestorationLiveTest {
               return true;
             }),
         () -> "Review's Solve did not become available after reloading: " + state(view));
+    SolvePreviewSteps.start(view);
     await(
         () ->
             edt(() ->
@@ -698,12 +700,7 @@ class WorkspaceStateRestorationLiveTest {
       });
       ReviewScreenshotTest.shoot("solve-last-selected-element", theme, view, WINDOW);
 
-      SwingUtilities.invokeAndWait(() -> {
-        solve.doClick(0);
-        assertEquals("grade", view.selectedElementForTest());
-        assertEquals("grade", view.view3dPane().sliceView().selected());
-        assertEquals(caret, source.getCaretPosition(), "Solve leaves the caret where it is");
-      });
+      clickSolveAndStart(view, solve, source, caret);
       await(
           () ->
               edt(() ->
@@ -722,6 +719,17 @@ class WorkspaceStateRestorationLiveTest {
     } finally {
       live.close();
     }
+  }
+
+  private static void clickSolveAndStart(
+      WorkspaceView view, JButton solve, JTextComponent source, int caret) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      solve.doClick(0);
+      assertEquals("grade", view.selectedElementForTest());
+      assertEquals("grade", view.view3dPane().sliceView().selected());
+      assertEquals(caret, source.getCaretPosition(), "Solve leaves the caret where it is");
+    });
+    SolvePreviewSteps.start(view);
   }
 
   private static void assertSolvePreviewReady(WorkspaceView view) {

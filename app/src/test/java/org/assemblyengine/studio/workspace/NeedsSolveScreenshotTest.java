@@ -964,6 +964,7 @@ class NeedsSolveScreenshotTest {
         () ->
             "The live Earthworks Solve action did not become clickable: "
                 + edt(() -> view.unavailableReason("extension.earthworks.action.solve")));
+    SolvePreviewSteps.start(view);
   }
 
   private static void captureAddressedStop(WorkspaceView view, Theme theme) throws Exception {
@@ -991,6 +992,7 @@ class NeedsSolveScreenshotTest {
               return true;
             }),
         () -> edt(() -> view.unavailableReason(solveAction)));
+    SolvePreviewSteps.start(view);
     await(
         () -> edt(() -> readyMessages(view, "Pick pad level")),
         () -> "The real pad stop was not addressed: " + edt(() -> text(view, "designMessageText")));
@@ -1104,6 +1106,7 @@ class NeedsSolveScreenshotTest {
               return true;
             }),
         () -> edt(() -> view.unavailableReason(solveAction)));
+    SolvePreviewSteps.start(view);
     await(
         () -> edt(() -> readyMessages(view, "Go to setting")),
         () ->
@@ -1198,6 +1201,7 @@ class NeedsSolveScreenshotTest {
           throw new NoSuchMethodError("solve state provider is incompatible");
       });
     });
+    SolvePreviewSteps.start(view);
     try {
       var hint = "Solve stopped. The extension’s solve controls are unavailable.";
       await(
