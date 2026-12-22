@@ -240,8 +240,13 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
       @Override
       public OwnedJob start(Request request) {
         if (busy()) {
+          // The solve in progress may be one that waits, asked for a second time.
+          var window = host.solveWindow();
+          if (window.waiting()) window.takeKeys(window.typing());
           var sentence = "An extension already has a solve in progress for this site.";
-          jobNotice(componentId, new Notice(sentence, null));
+          // This extension's own solve keeps its notice, which holds its Stop.
+          if (job.busy()) host.commands().status(sentence);
+          else jobNotice(componentId, new Notice(sentence, null));
           throw new ExtensionCalls.Refusal(sentence);
         }
         return host.startJob(job, request);

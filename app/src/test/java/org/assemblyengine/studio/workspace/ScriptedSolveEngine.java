@@ -47,6 +47,12 @@ final class ScriptedSolveEngine {
           r = dict(generation=1, snapshot=None, registry=None)
         elif method == 'ae/elements':
           r = dict(elements=[], versions=docs, stale=False, snapshot='1' * 64)
+        elif method == 'ae/workspace/members':
+          element = dict(kind='test_link', component='fixture.test', name='a')
+          r = dict(compile=1, snapshot='1' * 64, versions=docs, stale=False, element=element,
+                   members=[], solved=dict(solution='absent'))
+        elif method == 'ae/job/start':
+          r = dict(job='a' * 64, directory='.ae/jobs/' + 'a' * 64 + '/')
         elif method == 'ae/job/list':
           r = dict(jobs=[dict(component='fixture.test', name='link', kinds=['test_link'])])
         elif method == 'ae/tool/list':

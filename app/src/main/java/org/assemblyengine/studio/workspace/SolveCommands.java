@@ -111,15 +111,33 @@ final class SolveCommands {
       status.message(refusal);
       return;
     }
+    if (preview.waiting()) {
+      refuseWhileWaiting();
+      return;
+    }
+    // The module asks for its solve only once it has read the selection, and keys pressed until
+    // then are the builder typing on.
+    var typed = preview.typing();
     updates.choosing();
-    solves.selectForSolve(intent);
+    solves.selectForSolve(intent, action -> preview.carryOut(typed, action));
     updates.chosen();
+  }
+
+  /// Says that another solve waits, and gives its card the keys to answer it with.
+  private void refuseWhileWaiting() {
+    status.message(WAITING);
+    preview.takeKeys(preview.typing());
   }
 
   /// Solves every element that is out of date as one review set, against the world snapshot and
   /// block list the design checks use. The preview shows the command and the elements first, unless
   /// the builder has turned it off.
   private void solveOutOfDate() {
+    // The command stays available while a solve waits, so that asking again reaches its card.
+    if (preview.waiting()) {
+      refuseWhileWaiting();
+      return;
+    }
     var why = outOfDateReason();
     if (why != null) {
       status.message(why);
@@ -133,7 +151,7 @@ final class SolveCommands {
     var executable =
         engines.current().map(Engine::executable).orElseGet(() -> Path.of("ae").toAbsolutePath());
     return SolveContent.outOfDate(
-        site.lsp(), StaleSolve.shown(outOfDateInvocation(executable)), runReason());
+        site.lsp(), StaleSolve.shown(outOfDateInvocation(executable)), outOfDateReason());
   }
 
   private Invocation outOfDateInvocation(Path executable) {
@@ -149,19 +167,17 @@ final class SolveCommands {
         engine == null ? null : outOfDateInvocation(engine.executable()).with(engine));
   }
 
-  private String outOfDateReason() {
-    return preview.waiting() ? WAITING : runReason();
-  }
-
   /// Why the solve of everything out of date can't run, apart from a solve waiting in the preview.
-  private String runReason() {
+  private String outOfDateReason() {
     if (site.isDemo()) return "Solving requires a local site. The demo changes no files.";
     return proposals.solveOutOfDateReason(engines.current().isPresent());
   }
 
   private void cancel() {
     var modules = extensions.get();
-    if (proposals.staleSolveRunning()) proposals.cancelStaleSolve();
+    // The waiting solve is the one in front of the builder, and nothing of it has run.
+    if (preview.waiting()) preview.cancel();
+    else if (proposals.staleSolveRunning()) proposals.cancelStaleSolve();
     else if (modules != null && modules.solveWaitingForCheck()) modules.cancelSolveWait();
     else {
       solves.cancelPending();
@@ -170,7 +186,7 @@ final class SolveCommands {
   }
 
   private String cancelReason() {
-    return proposals.staleSolveRunning() || availability.waitingForCheck()
+    return preview.waiting() || proposals.staleSolveRunning() || availability.waitingForCheck()
         ? null
         : "No solve is running or waiting for the design check.";
   }

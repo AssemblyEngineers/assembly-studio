@@ -102,7 +102,9 @@ class SolveSetWorkspaceTest {
     assertFalse(preferences.skipSolvePreview(), "the preview is on until the builder turns it off");
     runWhenAvailable(SOLVE);
     assertTrue(ui(() -> SolvePreviewSteps.showing(view).isPresent()));
-    assertEquals(SolveCommands.WAITING, reason(SOLVE), "one solve waits at a time");
+    SwingUtilities.invokeAndWait(() -> view.run(SOLVE));
+    assertEquals(
+        SolveCommands.WAITING, ui(() -> view.statusBar().message()), "one solve waits at a time");
     SolvePreviewSteps.close(view);
     assertTrue(ui(() -> SolvePreviewSteps.showing(view).isEmpty()));
 

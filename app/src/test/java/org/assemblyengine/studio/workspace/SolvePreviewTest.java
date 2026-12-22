@@ -4,12 +4,15 @@ import static org.assemblyengine.studio.workspace.SolvePreviewSteps.command;
 import static org.assemblyengine.studio.workspace.SolvePreviewSteps.find;
 import static org.assemblyengine.studio.workspace.SolvePreviewSteps.labels;
 import static org.assemblyengine.studio.workspace.SolvePreviewSteps.press;
+import static org.assemblyengine.studio.workspace.SolvePreviewSteps.send;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.KeyEventDispatcher;
+import java.awt.KeyboardFocusManager;
 import java.awt.event.KeyEvent;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
@@ -26,10 +29,12 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.CommandBlock;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// What the solve preview lists and shows, what its keys do, and when it starts nothing.
 class SolvePreviewTest {
@@ -58,6 +63,79 @@ class SolvePreviewTest {
               () -> {});
       preview.setSize(1440, 900);
     });
+  }
+
+  @AfterEach
+  void dispose() throws Exception {
+    SwingUtilities.invokeAndWait(() -> preview.dispose());
+  }
+
+  // Plant: Shift on the way to a capital, or the modifier of a shortcut, counts as typing on and
+  // the card never takes the keys.
+  @Test
+  void aModifierAloneIsNotTyping() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var typed = preview.typing();
+      for (int key :
+          new int[] {
+            KeyEvent.VK_SHIFT,
+            KeyEvent.VK_CONTROL,
+            KeyEvent.VK_ALT,
+            KeyEvent.VK_META,
+            KeyEvent.VK_ALT_GRAPH,
+            KeyEvent.VK_CAPS_LOCK
+          }) send(new JPanel(), KeyEvent.KEY_PRESSED, key);
+      assertFalse(typed.getAsBoolean());
+      send(new JPanel(), KeyEvent.KEY_PRESSED, KeyEvent.VK_A);
+      assertTrue(typed.getAsBoolean());
+    });
+  }
+
+  // Plant: a closed window's preview stays registered with the focus manager for good.
+  @Test
+  void disposingStopsWatchingTheKeys() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var typed = preview.typing();
+      preview.dispose();
+      send(new JPanel(), KeyEvent.KEY_PRESSED, KeyEvent.VK_A);
+      assertFalse(typed.getAsBoolean());
+    });
+  }
+
+  // Plant: the repeats of the Enter or Space that asked for the solve press the card before it has
+  // been read.
+  @ParameterizedTest
+  @ValueSource(ints = {KeyEvent.VK_ENTER, KeyEvent.VK_SPACE})
+  void aKeyDownSinceBeforeTheCardOpenedDoesNotReachItUntilReleased(int key) throws Exception {
+    var reached = new ArrayList<Integer>();
+    KeyEventDispatcher after =
+        event -> {
+          if (event.getID() == KeyEvent.KEY_PRESSED) reached.add(event.getKeyCode());
+          return false;
+        };
+    var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        // Registered after the preview's, so it sees what the preview lets through.
+        keys.addKeyEventDispatcher(after);
+        content.set(SolveContent.outOfDate(language(), SHOWN, null));
+        var source = new JPanel();
+        send(source, KeyEvent.KEY_PRESSED, key);
+        ask();
+        var solve = find(card(), "solvePreviewStart");
+        reached.clear();
+        send(solve, KeyEvent.KEY_PRESSED, key);
+        assertEquals(List.of(), reached, "a repeat is kept from the card");
+        send(source, KeyEvent.KEY_PRESSED, key);
+        assertEquals(List.of(key), reached, "and reaches everything else");
+        send(solve, KeyEvent.KEY_RELEASED, key);
+        reached.clear();
+        send(solve, KeyEvent.KEY_PRESSED, key);
+        assertEquals(List.of(key), reached, "a new press answers the card");
+      });
+    } finally {
+      keys.removeKeyEventDispatcher(after);
+    }
   }
 
   // Plants: listing only the engine's direct findings hides bridge, which the run solves after

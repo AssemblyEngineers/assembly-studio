@@ -102,6 +102,9 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
           }
 
           @Override
+          public void takeKeys(BooleanSupplier typed) {}
+
+          @Override
           public void starting() {}
 
           @Override
@@ -123,6 +126,11 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     /// @param typed what [#typing] returned when the solve was asked for
     /// @return what takes the question down, or null when solves start at once
     Runnable ask(Supplier<Solve> solve, Runnable start, Runnable cancel, BooleanSupplier typed);
+
+    /// Gives the waiting question the keys, for a solve refused because of it.
+    ///
+    /// @param typed what [#typing] returned when the refused solve was asked for
+    void takeKeys(BooleanSupplier typed);
 
     /// Told when a module's solve goes ahead, which is when what the window says about the last one
     /// no longer stands.
@@ -202,7 +210,11 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     if (closed) throw new IllegalStateException("The module’s jobs are closed.");
     var why = window.solveOutOfDate();
     if (why.isPresent()) {
-      notice.accept(new Notice(why.orElseThrow(), null));
+      if (window.waiting()) window.takeKeys(window.typing());
+      var refusal = new Notice(why.orElseThrow(), null);
+      // A running solve keeps its notice, which holds its Stop.
+      if (active == null) notice.accept(refusal);
+      else status.accept(refusal.message());
       throw new ExtensionCalls.Refusal(why.orElseThrow());
     }
     // An earlier refusal of this extension no longer stands. A running solve keeps its notice.
@@ -217,6 +229,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     // A second request cannot replace the active solve or its notice.
     if (busy()) throw new IllegalStateException("This extension already has a solve in progress.");
     if (window.waiting()) {
+      window.takeKeys(window.typing());
       notice.accept(new Notice(SOLVE_WAITING, null));
       throw new ExtensionCalls.Refusal(SOLVE_WAITING);
     }
@@ -278,6 +291,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   private void askThenStart(Handle handle, Request request, Target target, BooleanSupplier typed) {
     // A solve asked for elsewhere may have reached the preview while the solvers were listed.
     if (window.waiting()) {
+      window.takeKeys(typed);
       handle.problem("failed", new Notice(SOLVE_WAITING, null));
       return;
     }
@@ -703,6 +717,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     private boolean terminal;
     private boolean released;
     private boolean observing;
+    private boolean wentAhead;
     private JobClient.Result ended;
     private volatile boolean startSent;
     private JobPreviews.Data data;
@@ -755,6 +770,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
             new Notice("The engine connection changed before the solve could start.", null));
         return;
       }
+      goingAhead();
       String message =
           "Studio lost contact with "
               + solve()
@@ -802,6 +818,9 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     /// The solve is running, or may be. Until then the last stop of its element and what the window
     /// says about the last solve still stand, since a solve can be cancelled or refused first.
     private void goingAhead() {
+      // Later signs of the same solve must not undo what has been said or stopped since.
+      if (wentAhead) return;
+      wentAhead = true;
       stoppedElements.remove(element);
       window.starting();
     }
@@ -1172,6 +1191,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                   else observeResult();
                 } else {
                   cancelled = false;
+                  // Stop pressed before the start was answered leaves this solve unannounced.
+                  goingAhead();
                   lostContact(
                       "Studio couldn’t stop " + solve() + ".",
                       explanation(failure),

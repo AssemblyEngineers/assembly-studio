@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import javax.swing.SwingUtilities;
@@ -151,12 +152,14 @@ public final class ElementSolveWorkflow implements AutoCloseable {
   private static final class Request {
     private final Target target;
     private final Check check;
+    private final Consumer<Runnable> carryOut;
     private StudioAction registration;
 
-    Request(Intent intent, Check check) {
+    Request(Intent intent, Check check, Consumer<Runnable> carryOut) {
       this.target = intent.target();
       this.registration = intent.registration();
       this.check = check;
+      this.carryOut = carryOut;
     }
   }
 
@@ -318,13 +321,15 @@ public final class ElementSolveWorkflow implements AutoCloseable {
     return null;
   }
 
-  public void selectForSolve(Intent intent) {
+  /// @param carryOut runs the module's action once the module has read the selection, for a caller
+  ///   that has something to tell that action about when the solve was asked for
+  public void selectForSolve(Intent intent, Consumer<Runnable> carryOut) {
     retireStaleRequest();
     if (closed || pending != null || agentWriting.getAsBoolean() || !canSelect(intent)) return;
     var check = Check.capture(language);
     var target = intent.target();
     if (!locatable(target) || !check.current(language)) return;
-    pending = new Request(intent, check);
+    pending = new Request(intent, check, carryOut);
     selection.select(target.name(), target.file());
   }
 
@@ -351,7 +356,7 @@ public final class ElementSolveWorkflow implements AutoCloseable {
     var invocation = actions.availableInvocation(request.registration.id());
     if (invocation.isEmpty() || !admitted(request)) return;
     cancelPending();
-    invocation.orElseThrow().run();
+    request.carryOut.accept(invocation.orElseThrow());
   }
 
   private boolean admitted(Request request) {
