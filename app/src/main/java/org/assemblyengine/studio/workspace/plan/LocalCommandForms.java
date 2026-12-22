@@ -97,7 +97,7 @@ public final class LocalCommandForms {
           if (slots.shown(form) != existing) return;
           if (!panel.chooseTarget(before, selection.target(), selection.choices()))
             connection.message(
-                "The open command kept its inputs. Choose the plan or receipt in the form.");
+                "The open command kept its inputs. Choose the plan or applied change in the form.");
         });
   }
 

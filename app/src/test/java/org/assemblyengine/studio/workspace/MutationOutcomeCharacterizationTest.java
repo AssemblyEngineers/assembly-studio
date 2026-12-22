@@ -209,7 +209,7 @@ class MutationOutcomeCharacterizationTest {
     assertTrue(
         shown.summary().contains("This report does not prove the world’s current state."),
         shown.summary());
-    assertTrue(shown.summary().contains("Receipt: "), shown.summary());
+    assertTrue(shown.summary().contains("Record: "), shown.summary());
     assertFalse(shown.summary().contains("Inspect the saved command results"), shown.summary());
   }
 

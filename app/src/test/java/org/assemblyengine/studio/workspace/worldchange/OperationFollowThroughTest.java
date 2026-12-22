@@ -159,7 +159,7 @@ class OperationFollowThroughTest {
         List.of("r-000000000001 " + SNAPSHOT, "r-000000000002 " + SNAPSHOT), runner.checked);
     assertEquals(OperationFollowThrough.Phase.MATCH, follow.state().phase());
     assertEquals(
-        "Applied and verified on sandbox. All 2 receipts match snapshot abababab.",
+        "Applied and verified on sandbox. All 2 applied changes match snapshot abababab.",
         follow.state().text());
     assertEquals(
         List.of(
@@ -193,7 +193,7 @@ class OperationFollowThroughTest {
     assertEquals(List.of("r-000000000001 " + SNAPSHOT), runner.checked);
     assertEquals(OperationFollowThrough.Phase.DIFFERENCES, follow.state().phase());
     assertEquals(
-        "Applied on sandbox. 1 of 1 receipt differs from snapshot abababab. Open the check in Run"
+        "Applied on sandbox. 1 of 1 applied change differs from snapshot abababab. Open the check in Run"
             + " for the cells.",
         follow.state().text());
   }
@@ -237,12 +237,12 @@ class OperationFollowThroughTest {
 
     assertEquals(List.of("r-000000000001"), follow.state().differences());
     assertEquals(List.of("r-000000000002"), follow.state().unchecked());
-    assertTrue(follow.state().text().contains("1 of 3 receipts differ"));
+    assertTrue(follow.state().text().contains("1 of 3 applied changes differ"));
     runner.checks.add(new CheckEvents.Landed("p-1", null, null));
     follow.resume();
 
     assertEquals(OperationFollowThrough.Phase.DIFFERENCES, follow.state().phase());
-    assertTrue(follow.state().text().contains("1 of 3 receipts differ"));
+    assertTrue(follow.state().text().contains("1 of 3 applied changes differ"));
     assertEquals("r-000000000002 " + SNAPSHOT, runner.checked.getLast());
     assertEquals(4, runner.checked.size());
     assertEquals(1, runner.reads.size());
@@ -309,7 +309,7 @@ class OperationFollowThroughTest {
 
     assertEquals(OperationFollowThrough.Phase.ROLLED_BACK, follow.state().phase());
     assertTrue(runner.checked.isEmpty());
-    assertTrue(follow.state().text().contains("The saved rollback receipt details are incomplete"));
+    assertTrue(follow.state().text().contains("The saved rollback details are incomplete"));
   }
 
   @Test
@@ -323,7 +323,7 @@ class OperationFollowThroughTest {
 
     assertEquals(OperationFollowThrough.Phase.INCOMPLETE, follow.state().phase());
     assertEquals(List.of("r-000000000001"), follow.state().unchecked());
-    assertTrue(follow.state().text().contains("1 of 1 receipt was not checked"));
+    assertTrue(follow.state().text().contains("1 of 1 applied change was not checked"));
   }
 
   @Test

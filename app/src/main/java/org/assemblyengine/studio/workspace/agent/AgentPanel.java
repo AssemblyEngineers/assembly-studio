@@ -831,8 +831,8 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
               : turns.cancelling() ? "Stopping the turn." : null;
       case "agent.check-receipts" ->
           switch (turns.receiptRetry()) {
-            case NONE -> "There is no receipt check to retry.";
-            case CHECKING -> "Studio is checking for new receipts.";
+            case NONE -> "There is no check for applied changes to retry.";
+            case CHECKING -> "Studio is checking for new applied changes.";
             case READY -> null;
           };
       case "agent.previous-message" -> thread.messageMoveReason(-1);
@@ -1264,7 +1264,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
     if (checked.problem() != null) {
       showProblem(
           receiptProblem,
-          "Studio couldn’t check for new receipts. Check the world before applying again.",
+          "Studio couldn’t check whether anything was applied. Check the world before applying again.",
           rootCause(checked.problem()).toString(),
           "Retry",
           "agent.check-receipts",
@@ -1273,15 +1273,16 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       if (checked.retryResolved()) clearProblem(receiptProblem);
       for (var id : checked.ids()) {
         var note =
-            "A new receipt appeared during the agent turn. The receipt does not prove what"
+            "A new Apply or Roll back was recorded during the agent turn. The record does not prove what"
                 + " changed in the world. Check the world before applying again.";
         receiptText.setText(note);
         receiptNotice.setVisible(true);
         receiptDetails.removeAll();
-        receiptDetails.add(ProblemDetails.disclosure("agentReceiptDetails", "Receipt " + id));
+        receiptDetails.add(ProblemDetails.disclosure("agentReceiptDetails", "Record " + id));
         receiptDetails.setVisible(true);
-        if (checked.latestConversation()) append("\n" + note + "\nReceipt " + id + "\n");
-        render(() -> actions.status("A new receipt appeared during the agent turn."));
+        if (checked.latestConversation()) append("\n" + note + "\nRecord " + id + "\n");
+        render(
+            () -> actions.status("A new Apply or Roll back was recorded during the agent turn."));
       }
     }
     presentationChanged();
@@ -1505,7 +1506,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
           case SAVE -> "save your design files";
           case SERVER_FILES -> "check which servers files the agent must stay out of";
           case CHECKPOINT -> "save a checkpoint";
-          case INVENTORY -> "check for existing receipts";
+          case INVENTORY -> "check what was already applied";
           case PROMPT -> null;
         };
     if (failed.review()) {

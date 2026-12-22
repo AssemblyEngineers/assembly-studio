@@ -208,7 +208,7 @@ sealed interface RunOutcome {
     return switch (this) {
       case Verified _ ->
           subject.apply()
-              ? "The world was read again after the command and the Apply receipt matches it."
+              ? "The world was read again after the command and the applied change matches it."
               : "The world was read again after the rollback and the compared positions match their"
                   + " original block states.";
       case DoneWithDifferences _ ->
@@ -236,7 +236,7 @@ sealed interface RunOutcome {
           + " does not prove what changed in the world.";
     if (outcome.recovery().available())
       return "Inspect the saved command results before trying again. Studio couldn’t"
-          + " confirm the complete report against the saved receipts.";
+          + " confirm the complete report against the saved records.";
     return "Some cells may already have changed on "
         + subject.server()
         + ". Nothing here proves what the world holds now.";
@@ -256,7 +256,7 @@ sealed interface RunOutcome {
       case NOT_REVIEWED ->
           subject.apply()
               ? "This report does not prove the world’s current state. Fetch a world snapshot and"
-                  + " check the Apply receipt."
+                  + " check the applied change."
               : "This result has no block comparison. Fetch a world snapshot to inspect the affected"
                   + " region.";
       case IN_PROGRESS ->
@@ -282,8 +282,8 @@ sealed interface RunOutcome {
               + " snapshot, so the result is not verified. Fetch a world snapshot to inspect the"
               + " affected region.";
       case CHECK_NOT_POSSIBLE ->
-          "The command finished and the world was read, but Studio can’t check the receipts"
-              + " itself. Open Check receipt against world to do it.";
+          "The command finished and the world was read, but Studio can’t check the applied changes"
+              + " itself. Open Check applied change against world to do it.";
     };
   }
 }

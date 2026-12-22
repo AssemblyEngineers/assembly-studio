@@ -214,7 +214,7 @@ class RollbackFollowThroughTest {
     SwingUtilities.invokeAndWait(follow::resume);
     var result = onEdt(follow::state);
     assertEquals(Optional.of(new Unavailable(Reason.RECEIPTS)), result.restoration());
-    assertTrue(result.text().contains("saved rollback receipt details are incomplete"));
+    assertTrue(result.text().contains("saved rollback details are incomplete"));
     assertTrue(runner.reads.isEmpty() && runner.comparisons.isEmpty());
   }
 

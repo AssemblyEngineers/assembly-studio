@@ -232,8 +232,7 @@ final class ReviewWalks {
 
   private static void samReads(Walk walk) throws Exception {
     walk.step("plan", () -> walk.shortcut("view.plan"));
-    walk.step("plan-current", () -> walk.action("studio.plan-current"));
-    walk.step("plan-history", () -> walk.action("studio.plan-history"));
+    walk.step("plan-history", () -> walk.action("plan.show-history"));
     walk.step("newest-receipt", () -> walk.action("go.newest-receipt"));
     walk.step("runs", () -> walk.shortcut("view.runs"));
     walk.step(

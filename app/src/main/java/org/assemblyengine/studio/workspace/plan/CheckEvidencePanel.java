@@ -31,7 +31,7 @@ final class CheckEvidencePanel extends LocalCommandPanel {
       CommandForm.Selection selection) {
     return showDialog(
         parent,
-        "Check receipt",
+        "Check applied change",
         withEngine(
             withOwner(withSelection(new CheckEvidencePanel(site, () -> {}), selection), owner),
             engines));
@@ -68,14 +68,14 @@ final class CheckEvidencePanel extends LocalCommandPanel {
         deadlineMillis,
         "checkEvidence",
         "Check a completed Apply against a later world snapshot.",
-        "Compare the receipt with a world snapshot fetched after Apply, covering the same area. This reads saved files only, so it cannot confirm the server’s current state.",
-        "Check receipt",
+        "Compare the applied change with a world snapshot fetched after Apply, covering the same area. This reads saved files only, so it cannot confirm the server’s current state.",
+        "Check applied change",
         "Cancel");
   }
 
   @Override
   protected void addFields(FormLayout.Form form) {
-    receipt = targetField(form, "Receipt", "checkEvidenceReceipt");
+    receipt = targetField(form, "Applied change", "checkEvidenceReceipt");
     snapshot = choiceField(form, "World snapshot fetched after Apply", "checkEvidenceSnapshot");
   }
 
@@ -94,7 +94,7 @@ final class CheckEvidencePanel extends LocalCommandPanel {
 
   @Override
   protected String effect(List<Invocation> frozen) {
-    return "Studio will compare receipt "
+    return "Studio will compare applied change "
         + CommandDefaults.shortId(receipt.getText())
         + " with world snapshot "
         + shortSelector(snapshot.getText())
@@ -104,7 +104,7 @@ final class CheckEvidencePanel extends LocalCommandPanel {
   @Override
   protected Invocation invocation() {
     if (receipt.getText().isBlank())
-      throw new IllegalArgumentException("Choose a receipt to check.");
+      throw new IllegalArgumentException("Choose an applied change to check.");
     if (snapshot.getText().isBlank())
       throw new IllegalArgumentException("Choose a world snapshot fetched after Apply.");
     return CheckEvidence.invocation(

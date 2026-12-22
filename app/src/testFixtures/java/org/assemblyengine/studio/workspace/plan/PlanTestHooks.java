@@ -41,14 +41,8 @@ public final class PlanTestHooks {
   public static final String COMPARE_RENDER = PlanComparisonBrowser.RENDER;
   public static final String COMPARE_SWAP = PlanComparisonBrowser.SWAP;
 
-  /// The plan history's row labels.
-  public static final String IN_WORLD = PlanList.IN_WORLD;
-
-  public static final String ROLLED_BACK = PlanList.ROLLED_BACK;
-  public static final String ROLLED_BACK_AGAIN = PlanList.ROLLED_BACK_AGAIN;
-  public static final String CAN_REAPPLY = PlanList.CAN_REAPPLY;
-  public static final String APPLY_AGAIN = PlanList.APPLY_AGAIN;
-  public static final String OUT_OF_DATE = PlanList.OUT_OF_DATE;
+  /// What a plan that was rolled back says while it can be applied again.
+  public static final String APPLY_AGAIN = AppliedChanges.APPLY_AGAIN;
 
   // The command forms.
 
@@ -155,14 +149,9 @@ public final class PlanTestHooks {
     return new Lead(pane.planLead());
   }
 
-  /// The id of a plan history row; fails like a cast when the element is not a row.
-  public static String rowId(Object element) {
-    return ((PlanList.Row) element).id();
-  }
-
-  /// Whether the element is the plan history row with this id.
-  public static boolean isRow(Object element, String id) {
-    return element instanceof PlanList.Row row && row.id().equals(id);
+  /// The id of a row of the applied changes; fails like a cast when the element is not a row.
+  public static String changeId(Object element) {
+    return ((AppliedChanges.Row) element).id();
   }
 
   // Plan freshness.

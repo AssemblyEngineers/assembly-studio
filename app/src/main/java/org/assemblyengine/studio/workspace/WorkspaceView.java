@@ -1220,8 +1220,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     pane.planFindings(
         (id, version) -> savedArtifacts.findings(id, version, localCommandRuns, site.root()));
     pane.world((id, version) -> savedArtifacts.planWorld(id, version, inputs.used()));
-    pane.records.applicable(id -> plans.standing().applicable(id));
-    pane.onSelection(id -> plans.display().openInPlace(id), this::openReceipt);
+    pane.onChangeChosen(this::openReceipt);
     pane.renders()
         .onOpen(
             RenderOpening.opener(
@@ -2757,10 +2756,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     refreshRenderNotice();
     var artifacts = savedArtifacts.artifacts();
     view3d.renders().savedPlanAvailable(!artifacts.plans().isEmpty());
-    planPane.records.showRecords(artifacts, savedArtifacts.dates(), plans.display().selectedId());
+    planPane.showCatalog(artifacts, savedArtifacts.dates(), plans.display().selectedId());
     var displayed = plans.display().displayed();
     if (displayed != null) planPane.updateMetadata(plans.standing().metadata(displayed));
-    else planPane.records.refreshStatus();
     planPane.setActionAvailability(renderCommandReason(), applyCommandReason());
     var compared = activeComparison();
     if (compared != null) compared.refreshActions();
@@ -2821,7 +2819,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// Every pane that shows the saved files follows a published catalog, in this order.
   private void catalogPublished(
       SiteArtifactReads.Catalog state, SavedArtifactCatalog.Published published) {
-    planPane.refreshPlanRows();
     plans.savedFiles().rememberDates(state);
     if (published.expiredResult() != null) status.clearResult(published.expiredResult());
     status.clearProblem(SavedFileRefresh.PROBLEM);
@@ -3619,9 +3616,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "view.material",
         this::showMaterial,
         () ->
-            plans.display().displayed() != null
-                ? null
-                : "Select a plan in the Plan tab to view its material counts.");
+            plans.display().displayed() != null ? null : "Open a plan to see its material counts.");
     inspectorPin.bind(commands);
     commands.bind(
         EditorPanel.DISMISS_MOVE_NOTICE,

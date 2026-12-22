@@ -336,7 +336,7 @@ class StagedOperationTest {
             "You chose to read the world later.",
             summary.getText().lines().findFirst().orElseThrow());
         history.setSelectedIndex(1);
-        assertTrue(summary.getText().contains("the Apply receipt matches it."), summary::getText);
+        assertTrue(summary.getText().contains("the applied change matches it."), summary::getText);
         var latest = runs.history(fixture.site).getLast();
         var unrelated =
             WorldChangeTestHooks.operation(
@@ -439,7 +439,7 @@ class StagedOperationTest {
     awaitState(
         () ->
             picker(panel, "mutationHistory").getItemCount() == count
-                && text(panel, "mutationArguments").getText().contains("receipt " + receipt)
+                && text(panel, "mutationArguments").getText().contains("record " + receipt)
                 && !runs.awaitingHandoff(fixture.site),
         "deferred Apply " + receipt);
     var run = runs.history(fixture.site).getLast();
@@ -484,7 +484,7 @@ class StagedOperationTest {
         () -> view.statusBar().message().contains("Applied and verified on sandbox."),
         "the site's verification result for the second Apply");
     awaitState(
-        () -> text(panel, "mutationSummary").getText().contains("the Apply receipt matches it."),
+        () -> text(panel, "mutationSummary").getText().contains("the applied change matches it."),
         "the selected review's verification result");
     assertTrue(fixture.arguments().contains(SECOND));
     assertFalse(fixture.arguments().contains(FIRST));
@@ -696,7 +696,7 @@ class StagedOperationTest {
             "Roll back completed stages on sandbox. The total is unknown.", panel.headingText());
         acknowledge(panel).doClick(0);
         assertEquals(
-            "Studio can’t name every stage this would roll back. Roll back one receipt instead.",
+            "Studio can’t name every stage this would roll back. Roll back one applied change instead.",
             WorldChangeTestHooks.button(panel, "mutationSubmit").getToolTipText());
         assertFalse(WorldChangeTestHooks.button(panel, "mutationSubmit").isEnabled());
         WorldChangeTestHooks.button(panel, "mutationSubmit").doClick(0);
@@ -751,15 +751,16 @@ class StagedOperationTest {
       var record = fixture.site.resolve("receipts").resolve(THIRD).resolve("receipt.json");
       var saved = Files.move(record, fixture.root.resolve("saved-receipt"));
       try {
-        assertReceiptEntryRefusal(view, "The receipt file is missing.", false);
+        assertReceiptEntryRefusal(view, "The file recording this change is missing.", false);
         Files.createDirectory(record);
         assertEquals(
             ReceiptInspection.Status.UNREADABLE,
             ReceiptInspection.inspect(fixture.site, THIRD).status());
-        assertReceiptEntryRefusal(view, "Studio couldn’t read this receipt.", false);
+        assertReceiptEntryRefusal(
+            view, "Studio couldn’t read the file recording this change.", false);
         assertRollbackRefusal(
             panel,
-            "Studio couldn’t use the selected receipt. Receipt is not a regular file.",
+            "Studio couldn’t use the selected applied change. Receipt is not a regular file.",
             () -> WorldChangeTestHooks.button(panel, "mutationReview").doClick(0));
       } finally {
         Files.deleteIfExists(record);
@@ -806,7 +807,7 @@ class StagedOperationTest {
       var summary = onEdt(() -> text(panel, "mutationSummary"));
       awaitText(
           summary,
-          value -> value.contains("Receipt: r-4"),
+          value -> value.contains("Record: r-4"),
           () -> WorldChangeTestHooks.button(panel, "mutationSubmit").doClick(0),
           "recorded rollback r-4");
       assertEquals(fixture.rollbackArguments(THIRD, false), fixture.arguments());
@@ -993,10 +994,10 @@ class StagedOperationTest {
     assertTrue(choices.snapshots().ids().containsAll(List.of(applied, original)));
     var panel = checkPanel(choices);
     try {
-      checkSnapshot(panel, applied, "The world snapshot matches this receipt.");
+      checkSnapshot(panel, applied, "The world snapshot matches this applied change.");
       fixture.reply(
           notChecked(original, "early_snapshot", "Snapshot was fetched before Apply finished."));
-      checkSnapshot(panel, original, "This receipt could not be checked.");
+      checkSnapshot(panel, original, "This applied change could not be checked.");
       assertTrue(
           onEdt(() -> text(panel, "checkEvidenceResult").getText())
               .contains("Snapshot was fetched before Apply finished."));

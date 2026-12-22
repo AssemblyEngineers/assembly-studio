@@ -117,7 +117,7 @@ class CommandFormTest {
     var available = CommandFixture.recorded(site, Map.of());
     var target = new CommandTarget(site.resolve("other"), APPLY, null);
     var read = CommandTestHooks.readTarget(CommandForm.CHECK, target, available);
-    assertEquals("This receipt belongs to another site.", read.refusal());
+    assertEquals("This applied change belongs to another site.", read.refusal());
   }
 
   @Test

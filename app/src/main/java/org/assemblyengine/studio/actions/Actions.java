@@ -192,7 +192,7 @@ public final class Actions {
 
     addKeyedLocal("view.site", "Site", "meta 1", "alt 1");
     addLocal("go.newest-plan", "Show current plan");
-    addLocal("go.newest-receipt", "Open newest receipt");
+    addLocal("go.newest-receipt", "Open newest applied change");
     addKeyedLocal("view.plan", "Plan", "meta 4", "alt 4");
     addLocal("view.material", "Material");
     // Local planning only: it saves design files and runs `ae plan`, never a server step, so it
@@ -471,7 +471,7 @@ public final class Actions {
         "Record inspected renders…",
         "ae --json receipt note {plan} --by {who} --render {file}");
     addLocal("plan.compare", "Compare with another plan…", "compare plans");
-    addLocal("plan.show-history", "Plan history", "earlier plans receipts history compare");
+    addLocal("plan.show-history", "Show applied changes", "plan history receipts rollback earlier");
     addLocal("plan.show-in-preview", "Show plan in preview", "plan mode top view cells");
     addLocal("plan.copy-id", "Copy plan id");
     addLocal("plan.retry-renders", "Retry saved renders");
@@ -479,7 +479,7 @@ public final class Actions {
     addLocal("plan.retry-read", "Retry reading plan");
     addLocal("plan.cancel-materials", "Cancel counting materials");
     addLocal("plan.retry-materials", "Retry counting materials");
-    addLocal("receipt.retry-read", "Retry reading receipt");
+    addLocal("receipt.retry-read", "Retry reading applied change");
 
     addNonWorldCommand(
         "server.fetch-world", "Fetch world…", "ae --json fetch snapshot; ae --json fetch registry");
@@ -493,10 +493,12 @@ public final class Actions {
         "ae --json apply {plan} --servers {servers} --server {server}");
     addWorldMutationCommand(
         "server.rollback",
-        "Roll back a receipt…",
+        "Roll back an applied change…",
         "ae rollback {receipt} --servers {servers} --server {server}");
     addNonWorldCommand(
-        "server.check", "Check receipt against world…", "ae check {receipt} --snapshot {snapshot}");
+        "server.check",
+        "Check applied change against world…",
+        "ae check {receipt} --snapshot {snapshot}");
     // Runs only the reads shown with the Apply or Roll back that finished, or the local checks
     // that followed them, so it has no chord of its own and never starts a write.
     addLocal("operation.verify", "Verify last operation");
@@ -572,7 +574,7 @@ public final class Actions {
     addLocal("agent.attach-annotation", "Attach annotation");
     addLocal("agent.remove-annotation", "Remove attached annotation");
     addLocal("agent.cancel", "Stop agent turn");
-    addLocal("agent.check-receipts", "Retry checking agent receipts");
+    addLocal("agent.check-receipts", "Retry checking what the agent applied");
     register(
         new StudioAction(
             "agent.allow",
@@ -787,7 +789,6 @@ public final class Actions {
           "plan.render",
           "plan.note",
           "plan.compare",
-          "plan.show-history",
           "plan.retry-renders",
           "plan.stop-render",
           "plan.retry-read",

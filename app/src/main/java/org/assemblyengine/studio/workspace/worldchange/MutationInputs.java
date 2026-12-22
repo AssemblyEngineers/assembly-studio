@@ -33,7 +33,7 @@ import org.assemblyengine.studio.workspace.command.ServerInputs;
 /// come while the form cannot take them wait, and when they are taken they are not put over a field
 /// edited meanwhile.
 final class MutationInputs {
-  // An empty receipt list with only "Choose a saved receipt." gave no reason, and an Apply… button
+  // An empty list with only "Choose an applied change." gave no reason, and an Apply… button
   // beside it no sense. Roll back undoes a finished Apply, once, so with none left Apply is next.
   static final String NO_RECEIPT =
       "Nothing is left to roll back. Only a completed Apply can be rolled back, and only once."
@@ -92,7 +92,9 @@ final class MutationInputs {
             canChoose,
             serverChanged);
     form.field(
-        mode == MutationReview.Mode.APPLY ? "Plan" : "Receipt", FormLayout.slot(artifact), "");
+        mode == MutationReview.Mode.APPLY ? "Plan" : "Applied change",
+        FormLayout.slot(artifact),
+        "");
     artifactHint = form.hintAt(ServerInputs.ROWS, 0);
     artifactHint.setName("mutationArtifactHint");
     if (mode == MutationReview.Mode.APPLY) {
@@ -290,11 +292,11 @@ final class MutationInputs {
     var text = artifact.getText();
     if (text.isBlank()) {
       return !apply
-          ? missingReceipts() ? NO_RECEIPT : "Choose a saved receipt."
+          ? missingReceipts() ? NO_RECEIPT : "Choose an applied change."
           : noPlans() ? CommandDefaults.NO_PLAN : "Choose a saved plan.";
     }
     if (text.matches(apply ? "p-[0-9a-f]{16}" : "r-[0-9]{12}")) return null;
-    return apply ? "Enter a full plan ID." : "Enter a full receipt ID.";
+    return apply ? "Enter a full plan ID." : "Enter the full ID of an applied change.";
   }
 
   /// Whether the site has no plan at all, whichever command this form is for.

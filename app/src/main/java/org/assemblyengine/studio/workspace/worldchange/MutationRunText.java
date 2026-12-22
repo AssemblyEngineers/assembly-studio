@@ -45,8 +45,8 @@ final class MutationRunText {
     var status =
         run.running()
             ? (run.collectingEvidence()
-                ? "Reading saved receipts and the ownership index. Wait for this to finish."
-                : "Running, then reading saved receipts. Cancel asks the command to stop, but cannot undo changes already made.")
+                ? "Reading the saved records and the ownership index. Wait for this to finish."
+                : "Running, then reading the saved records. Cancel asks the command to stop, but cannot undo changes already made.")
             : outcome(run);
     var review = run.review();
     return (evictionNotice.isEmpty() ? "" : evictionNotice + "\n\n")
@@ -112,7 +112,7 @@ final class MutationRunText {
     if (status != MutationOutcome.Status.REPORTED_SUCCESS) return "";
     String text = "\nServer: " + server;
     if (terminal.receiptId() != null)
-      text += "\nReceipt: " + CommandDefaults.shortId(terminal.receiptId());
+      text += "\nRecord: " + CommandDefaults.shortId(terminal.receiptId());
     if (terminal.rollsBack() == null && terminal.cells() != null)
       text +=
           "\nThe engine reported "
@@ -132,7 +132,7 @@ final class MutationRunText {
         + server.sandbox()
         + "\nSites: "
         + server.sites()
-        + "\nPlan or receipt: "
+        + "\nPlan or applied change: "
         + review.artifact()
         + metadata(review);
   }
@@ -158,7 +158,7 @@ final class MutationRunText {
     }
     if (review.receiptMetadata().isPresent()) {
       var r = review.receiptMetadata().orElseThrow();
-      return "\nRecorded receipt kind/state: "
+      return "\nRecorded kind/state: "
           + r.kind()
           + " / "
           + r.state()
@@ -186,7 +186,7 @@ final class MutationRunText {
   }
 
   private static String reviewedStages(MutationReview review) {
-    var text = new StringBuilder("\nOriginal Apply receipts in rollback order");
+    var text = new StringBuilder("\nApplied changes in rollback order");
     for (var stage : review.rollbackScope().orElseThrow().stages())
       text.append('\n')
           .append(stage.label())
@@ -218,7 +218,7 @@ final class MutationRunText {
           text.append("\n\nLocal records read at ").append(evidence.observedAt());
           text.append("\n").append(evidence.reason());
           if (evidence.store() != null)
-            text.append("\nReceipt store: ").append(evidence.store().status());
+            text.append("\nSaved records: ").append(evidence.store().status());
           if (evidence.index() != null)
             text.append("\nOwnership index: ").append(evidence.index().status());
           for (var event : evidence.events())
@@ -228,9 +228,9 @@ final class MutationRunText {
                 .append(event.status())
                 .append("; ")
                 .append(event.reason());
-          text.append("\nNew receipt IDs (origin unknown): ")
+          text.append("\nNew record IDs (origin unknown): ")
               .append(evidence.newReceipts().stream().limit(32).toList());
-          text.append("\nChanged receipt files (origin unknown): ")
+          text.append("\nChanged record files (origin unknown): ")
               .append(evidence.changedReceipts().stream().limit(32).toList());
           if (evidence.newReceipts().size() > 32 || evidence.changedReceipts().size() > 32)
             text.append("\nOnly the first 32 IDs in each list are shown.");
@@ -239,7 +239,7 @@ final class MutationRunText {
         });
     if (notStarted) return text.toString();
     return text.append(
-            "\nThese process reports do not prove the current world or receipt state. Inspect the site’s receipts and fetch a world snapshot to check them. If the command may still be running, check and stop it and its child processes before trying again.")
+            "\nThese process reports do not prove the current state of the world or the saved records. Inspect the site’s records and fetch a world snapshot to check them. If the command may still be running, check and stop it and its child processes before trying again.")
         .toString();
   }
 }

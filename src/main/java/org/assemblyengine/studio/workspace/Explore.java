@@ -151,7 +151,7 @@ final class Explore extends StudioPanel {
           new Entry(
               "World",
               "view.plan",
-              "Plans and receipts",
+              "Plan and applied changes",
               "plan",
               "Check proposed changes or revisit an earlier operation."),
           new Entry(
@@ -165,7 +165,7 @@ final class Explore extends StudioPanel {
               "studio.results",
               "Operation results",
               "receipt",
-              "See which receipts matched the refreshed world and what still needs checking."),
+              "See which applied changes matched the refreshed world and what still needs checking."),
           new Entry(
               "Textures",
               "scene.choose-assets",

@@ -12,8 +12,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Container;
-import java.awt.event.ActionEvent;
-import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -36,16 +34,13 @@ import java.util.WeakHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
-import javax.accessibility.AccessibleContext;
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
-import javax.swing.JList;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -138,7 +133,7 @@ class PlanStagingWorkspaceTest {
         SwingUtilities.invokeAndWait(panel::close);
       }
       site.awaitCurrent(view, LIMIT);
-      openPlanRow(view, site.id(SINGLE));
+      openPlan(view, site.id(SINGLE));
 
       SwingUtilities.invokeAndWait(() -> view.run("view.runs"));
       var entry = view.commandRuns().history(site.root(), "planGeneration").getFirst();
@@ -164,7 +159,7 @@ class PlanStagingWorkspaceTest {
       awaitState(
           () -> site.id(LIMIT).equals(view.planPane().selectedPlanId()),
           "the result of Create plan");
-      openPlanRow(view, site.id(SINGLE));
+      openPlan(view, site.id(SINGLE));
       inspectPreferredPlanAfterClearing(view, theme);
       awaitState(
           () -> site.id(LIMIT).equals(view.planPane().selectedPlanId()),
@@ -510,11 +505,10 @@ class PlanStagingWorkspaceTest {
       site.reopenChoice(view, LIMIT, WIDER);
       SwingUtilities.invokeAndWait(() -> {
         assertTrue(stagingOffered(view));
-        selectAdjacentRow(view, previous);
+        view.selectStoredPlan(previous);
       });
       awaitState(
-          () -> previous.equals(view.planPane().selectedPlanId()),
-          "the previous stage to open from the list");
+          () -> previous.equals(view.planPane().selectedPlanId()), "the previous stage to open");
       onEdt(() -> {
         var disclosure = (AbstractButton) named(view.planPane(), "planDetailsDisclosure");
         disclosure.doClick(0);
@@ -525,8 +519,6 @@ class PlanStagingWorkspaceTest {
         assertFalse(stagingOffered(view));
         assertFalse(named(view.planPane(), "selectedPlanAgain").getParent().isVisible());
         screenshot(view.planPane(), "plan-staging-previous-" + theme.id(), 350, 650);
-        assertEquals(rowIndex(view, previous), planRows(view).getSelectedIndex());
-        assertRow(view, previous, ", Has block changes");
         return null;
       });
     } finally {
@@ -535,7 +527,7 @@ class PlanStagingWorkspaceTest {
   }
 
   @Test
-  void lateDesignEvidenceUpdatesTheNonpreferredRowWithoutMovingSelection() throws Exception {
+  void lateDesignEvidenceUpdatesTheOtherPlanWithoutMovingSelection() throws Exception {
     var site = Site.create(temporary);
     var view = site.open(Theme.LIGHT);
     try {
@@ -543,17 +535,8 @@ class PlanStagingWorkspaceTest {
       String previous = site.id(LIMIT);
       String preferred = site.id(WIDER);
       var delivery = new LinkedBlockingQueue<Runnable>();
-      var selectionEvents = new AtomicInteger();
-      var visibleDataEvents = new AtomicInteger();
       SwingUtilities.invokeAndWait(() -> {
         standIns(view).catalog.set(delivery::add);
-        planRows(view).addListSelectionListener(event -> selectionEvents.incrementAndGet());
-        planRows(view)
-            .getAccessibleContext()
-            .addPropertyChangeListener(event -> {
-              if (AccessibleContext.ACCESSIBLE_VISIBLE_DATA_PROPERTY.equals(
-                  event.getPropertyName())) visibleDataEvents.incrementAndGet();
-            });
         view.dockHost().showPane("site");
       });
       var input = site.root().resolve(DATA.getFirst());
@@ -561,12 +544,10 @@ class PlanStagingWorkspaceTest {
       Files.writeString(input, "{\"ground\":1}");
       var changed = publishAfterInputWrite(view, delivery);
       onEdt(() -> {
-        assertRow(view, previous, ". " + PlanDesignMatch.CHECKING.note());
-        int events = visibleDataEvents.get();
+        assertEquals(PlanDesignMatch.CHECKING.note(), view.planOutOfDateSentence(previous));
         changed.run();
-        assertRow(view, previous, ", Design differs. " + PlanDesignMatch.CHANGED.note());
+        assertEquals(PlanDesignMatch.CHANGED.note(), view.planOutOfDateSentence(previous));
         assertFalse(stagingOffered(view));
-        assertTrue(visibleDataEvents.get() > events);
         return null;
       });
       SwingUtilities.invokeAndWait(view::refreshArtifacts);
@@ -574,15 +555,13 @@ class PlanStagingWorkspaceTest {
       Files.write(input, original);
       var restored = publishAfterInputWrite(view, delivery);
       onEdt(() -> {
-        assertRow(view, previous, ". " + PlanDesignMatch.CHECKING.note());
+        assertEquals(PlanDesignMatch.CHECKING.note(), view.planOutOfDateSentence(previous));
         superseded.run();
-        assertRow(view, previous, ". " + PlanDesignMatch.CHECKING.note());
+        assertEquals(PlanDesignMatch.CHECKING.note(), view.planOutOfDateSentence(previous));
         restored.run();
-        assertRow(view, previous, ", Has block changes");
+        assertEquals("", view.planOutOfDateSentence(previous));
         assertTrue(stagingOffered(view));
         assertEquals(preferred, view.selectedPlanId());
-        assertEquals(rowIndex(view, preferred), planRows(view).getSelectedIndex());
-        assertEquals(0, selectionEvents.get());
         assertEquals("site", view.dockHost().selectedTaskPane());
         return null;
       });
@@ -610,11 +589,10 @@ class PlanStagingWorkspaceTest {
       var delivery = new LinkedBlockingQueue<Runnable>();
       SwingUtilities.invokeAndWait(() -> standIns(view).catalog.set(delivery::add));
       rescan(view, delivery);
-      openPlanRow(view, previous);
-      openPlanRow(view, preferred);
+      openPlan(view, previous);
+      openPlan(view, preferred);
       var scope = onEdt(() -> view.siteMemory().state().planned());
       onEdt(() -> {
-        assertRow(view, previous, ", Has block changes");
         view.dockHost().showPane("site");
         return null;
       });
@@ -626,15 +604,16 @@ class PlanStagingWorkspaceTest {
       rescan(view, delivery);
       onEdt(() -> {
         assertEquals(PlanDesignMatch.DATES, view.planFreshness().facts().design(previous));
-        assertRow(view, previous, ", Cells not read");
         assertEquals(preferred, view.selectedPlanId());
         assertEquals("site", view.dockHost().selectedTaskPane());
         assertEquals(scope, view.siteMemory().state().planned());
         return null;
       });
-      openPlanRow(view, previous);
+      openPlan(view, previous);
       assertEquals(replacementVersion, onEdt(() -> displayedVersion(view, previous)));
       assertEquals(PlanDesignMatch.DATES.note(), onEdt(() -> displayedDesign(view)));
+      // Opening a plan brings up the Plan pane. Publishing a catalog must leave the tab alone.
+      SwingUtilities.invokeAndWait(() -> view.dockHost().showPane("site"));
       Files.writeString(manifest, original);
       Files.setLastModifiedTime(manifest, date);
       assertCatalogPublishesBeforeInspection(view, delivery, previous, replacementVersion);
@@ -644,11 +623,9 @@ class PlanStagingWorkspaceTest {
                   && PlanDesignMatch.CONFIRMED.note().equals(displayedDesign(view)),
           "the restored manifest to be inspected and display its confirmed design");
       onEdt(() -> {
-        assertRow(view, previous, ", Has block changes");
         assertEquals("", view.applyPlanNotice(view.commandTarget(CommandForm.APPLY, previous)));
         assertTrue(displayedDate(view).startsWith("Confirmed "), displayedDate(view));
         assertEquals(scope, view.siteMemory().state().planned());
-        assertEquals(rowIndex(view, previous), planRows(view).getSelectedIndex());
         assertEquals("site", view.dockHost().selectedTaskPane());
         return null;
       });
@@ -671,7 +648,7 @@ class PlanStagingWorkspaceTest {
     var receipt = "r-000000000001";
     new ApplyReceiptFixture(receipt, site.id(LIMIT), "sandbox").save(site.root());
     rescan(view, delivery);
-    openPlanRow(view, id);
+    openPlan(view, id);
     assertEquals(original.version(), onEdt(() -> displayedVersion(view, id)));
     var details = new LinkedBlockingQueue<Runnable>();
     SwingUtilities.invokeAndWait(() -> {
@@ -700,7 +677,6 @@ class PlanStagingWorkspaceTest {
       assertEquals(id, view.newestPlanId());
       assertEquals(version, view.planFreshness().planVersion(id));
       assertEquals(version, view.commandTarget(CommandForm.RENDER, id).version());
-      assertRow(view, id, ", Cells not read");
       view.configureLocalCommand((form, choices) -> {
         assertEquals(CommandForm.RENDER, form);
         opened.add(choices);
@@ -728,7 +704,6 @@ class PlanStagingWorkspaceTest {
     SwingUtilities.invokeAndWait(() -> {
       assertFalse(PlanTestHooks.isReceiptShowing(view.planPane()));
       assertEquals(version, displayedVersion(view, id));
-      assertRow(view, id, ", Has block changes");
       assertNull(view.toolbarWaitReason(CommandFlow.APPLY));
     });
   }
@@ -755,7 +730,6 @@ class PlanStagingWorkspaceTest {
       assertTrue(summary.getText().startsWith(PlanDesignMatch.UNKNOWN.note()), summary::getText);
       assertFalse(named(view.planPane(), "selectedPlanAgain").getParent().isVisible());
       assertFalse(stagingOffered(view));
-      assertRow(view, id, ", Cells not read");
       view.configureLocalCommand((form, choices) -> {
         throw new AssertionError("Render opened for an inspection of the replaced plan.");
       });
@@ -798,47 +772,13 @@ class PlanStagingWorkspaceTest {
     return result;
   }
 
-  private static void openPlanRow(WorkspaceView view, String id) throws Exception {
-    SwingUtilities.invokeAndWait(() -> planRows(view).setSelectedIndex(rowIndex(view, id)));
+  private static void openPlan(WorkspaceView view, String id) throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.selectStoredPlan(id));
     awaitState(() -> id.equals(view.planPane().selectedPlanId()), "the selected plan " + id);
   }
 
   private static boolean stagingOffered(WorkspaceView view) {
     return named(view.planPane(), "selectedPlanChangeStageLimit").getParent().isVisible();
-  }
-
-  private static void selectAdjacentRow(WorkspaceView view, String id) {
-    var list = planRows(view);
-    int distance = rowIndex(view, id) - list.getSelectedIndex();
-    assertEquals(1, Math.abs(distance), "The two confirmed stages should be adjacent.");
-    String action = distance > 0 ? "selectNextRow" : "selectPreviousRow";
-    list.getActionMap()
-        .get(action)
-        .actionPerformed(new ActionEvent(list, ActionEvent.ACTION_PERFORMED, action));
-  }
-
-  private static JList<?> planRows(WorkspaceView view) {
-    return (JList<?>) named(view.planPane(), "planRecords");
-  }
-
-  private static int rowIndex(WorkspaceView view, String id) {
-    var model = planRows(view).getModel();
-    for (int i = 0; i < model.getSize(); i++)
-      if (PlanTestHooks.isRow(model.getElementAt(i), id)) return i;
-    throw new AssertionError("No row for " + id);
-  }
-
-  private static void assertRow(WorkspaceView view, String id, String expectedStatus) {
-    var list = planRows(view);
-    int index = rowIndex(view, id);
-    list.setSize(350, list.getPreferredSize().height);
-    var child = list.getAccessibleContext().getAccessibleChild(index);
-    var name = child.getAccessibleContext().getAccessibleName();
-    assertTrue(name.endsWith(expectedStatus), name);
-    var cell = list.getCellBounds(index, index);
-    var hover =
-        new MouseEvent(list, MouseEvent.MOUSE_MOVED, 0, 0, cell.x + 1, cell.y + 1, 0, false);
-    assertEquals(name, list.getToolTipText(hover));
   }
 
   @ParameterizedTest
@@ -895,7 +835,7 @@ class PlanStagingWorkspaceTest {
           () -> PlanTestHooks.readWhole(view.planPane(), site.id(WIDER)), "the default saved plan");
       site.completeInBackground(view, LIMIT);
       site.awaitCurrent(view, LIMIT);
-      openPlanRow(view, site.id(WIDER));
+      openPlan(view, site.id(WIDER));
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(
             site.id(WIDER),
@@ -940,7 +880,7 @@ class PlanStagingWorkspaceTest {
         assertEquals(preview, view.previewData().displayedPlan());
       });
 
-      openPlanRow(view, site.id(WIDER));
+      openPlan(view, site.id(WIDER));
       site.completeInBackground(view, SINGLE);
       site.awaitCurrent(view, SINGLE);
       SwingUtilities.invokeAndWait(() -> {

@@ -26,7 +26,7 @@ final class OperationResults extends DialogScaffold {
   private final JTextArea report = new JTextArea(16, 0);
   private final JComboBox<ReceiptLink> receipts = new JComboBox<>();
   private final JButton showPlan = Buttons.secondary("Show plan");
-  private final JButton openReceipt = Buttons.secondary("Open receipt");
+  private final JButton openReceipt = Buttons.secondary("Open applied change");
 
   OperationResults(WorkspaceView owner, List<State> saved) {
     super(Width.COMPACT, Risk.ORDINARY);
@@ -40,7 +40,7 @@ final class OperationResults extends DialogScaffold {
     report.setBorder(Ui.pad(px("space-8"), px("space-8"), px("space-8"), px("space-8")));
     report.getAccessibleContext().setAccessibleName("Verification report");
     receipts.setName("operationReceipts");
-    var label = Ui.label("Receipt to open", "text-secondary");
+    var label = Ui.label("Applied change to open", "text-secondary");
     label.setLabelFor(receipts);
     var receiptRow = Ui.row(px("space-8"), label, receipts);
     var contents =
@@ -101,7 +101,7 @@ final class OperationResults extends DialogScaffold {
     receipts.setEnabled(hasReceipts);
     openReceipt.setEnabled(hasReceipts);
     openReceipt.setToolTipText(
-        hasReceipts ? null : "No saved receipt is available for this operation.");
+        hasReceipts ? null : "No saved record is available for this operation.");
   }
 
   private void showReport(State state) {

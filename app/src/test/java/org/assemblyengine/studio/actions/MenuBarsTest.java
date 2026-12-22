@@ -588,7 +588,7 @@ final class MenuBarsTest {
       context.layer.register(
           SiteActions.SiteAction.of(id, "Layout " + id, () -> {}).inMenu("Layout"));
     }
-    for (var id : List.of("studio.explore", "studio.plan-history")) {
+    for (var id : List.of("studio.explore", "studio.outline")) {
       context.layer.register(SiteActions.SiteAction.of(id, "View " + id, () -> {}).inMenu("View"));
     }
   }
@@ -624,7 +624,7 @@ final class MenuBarsTest {
             "› Theme",
             "window.full-screen",
             "-",
-            "studio.plan-history"),
+            "studio.outline"),
         structure(view));
   }
 
@@ -735,7 +735,13 @@ final class MenuBarsTest {
               .anyMatch(i -> demo.getMenu(i).getText().equals("Agent")));
       assertTrue(structure(topMenu(demo, "File")).contains("checkpoint.recover"));
       assertEquals(
-          List.of("plan.repeat", "-", "solve.out-of-date", "-", "plan.show-in-preview"),
+          List.of(
+              "plan.repeat",
+              "-",
+              "solve.out-of-date",
+              "-",
+              "plan.show-history",
+              "plan.show-in-preview"),
           structure(topMenu(demo, "Plan")));
     });
   }

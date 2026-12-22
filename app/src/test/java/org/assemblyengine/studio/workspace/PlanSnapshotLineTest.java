@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
-import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.io.IOException;
@@ -25,7 +24,6 @@ import java.util.function.Predicate;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JLabel;
-import javax.swing.JList;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -51,7 +49,6 @@ import org.assemblyengine.studio.workspace.command.CommandFlow.Design;
 import org.assemblyengine.studio.workspace.command.CommandFlowFacts;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
-import org.assemblyengine.studio.workspace.command.PlanOutOfDate;
 import org.assemblyengine.studio.workspace.command.SnapshotAge;
 import org.assemblyengine.studio.workspace.command.StoredInputs;
 import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
@@ -69,6 +66,8 @@ class PlanSnapshotLineTest {
       "bda553f67f242b910b86c6b2b82363ecbf609b26942769601719cf945125a3a7";
   private static final String FETCHED_LATER = "c".repeat(64);
   private static final String PLAN = "p-49bcd844612d72ac";
+  private static final String OLDER_WORLD =
+      "This plan was made from an older world snapshot than the site uses now.";
   // The block list the fixture's plan holds a copy of.
   private static final String LIST =
       "0fd2c7aea8b8fe911e218e2fc73dfbda98a8421aa3bb9d315ae9e4d4804c40e0";
@@ -568,7 +567,7 @@ class PlanSnapshotLineTest {
   /// All surfaces agree that the snapshot changed, while Apply can still check the server.
   private static void assertOlderSnapshotActions(WorkspaceView view) {
     assertNull(view.unavailableReason("plan.again"), "the plan can be made again");
-    assertOlderSnapshotRow(view);
+    assertOlderSnapshotSaid(view);
     assertEquals(List.of("plan.again"), view.toolbarCommands());
     assertTrue(view.primaryCommand("plan.again"));
     var again = (JButton) find(view, "selectedPlanAgain");
@@ -588,7 +587,7 @@ class PlanSnapshotLineTest {
     assertEquals(PlanTestHooks.PLAN_NEEDS_ENGINE, view.unavailableReason("plan.again"));
     assertEquals(List.of(), view.toolbarCommands());
     assertEquals(PlanTestHooks.PLAN_NEEDS_ENGINE, view.toolbarWaitReason("plan.again"));
-    assertOlderSnapshotRow(view);
+    assertOlderSnapshotSaid(view);
     var line = ((JTextComponent) find(view, "selectedPlanSnapshotLine")).getText();
     assertTrue(line.contains("The site now uses a newer world snapshot"));
     assertTrue(
@@ -598,16 +597,9 @@ class PlanSnapshotLineTest {
     assertTrue(view.unavailableReason("language.restart") != null);
   }
 
-  /// The accessible row identifies the snapshot discrepancy even when its marker must be short.
-  private static void assertOlderSnapshotRow(WorkspaceView view) {
-    var rows = (JList<?>) find(view, "planRecords");
-    assertTrue(
-        rows.getAccessibleContext()
-            .getAccessibleChild(0)
-            .getAccessibleContext()
-            .getAccessibleName()
-            .endsWith(". This plan was made from an older world snapshot than the site uses now."),
-        "the plan's row says what is out of date");
+  /// The reason the plan is out of date names the snapshot discrepancy.
+  private static void assertOlderSnapshotSaid(WorkspaceView view) {
+    assertEquals(OLDER_WORLD, view.planOutOfDateSentence(PLAN));
   }
 
   /// An older plan stays out of date whatever is made now. When the site's newest plan was made
@@ -728,9 +720,7 @@ class PlanSnapshotLineTest {
       WorkspaceTestSupport.awaitLoaded(view);
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(PlanTestHooks.PLAN_DATES_CURRENT, view.unavailableReason("plan.again"));
-        var rows = (JList<?>) find(view, "planRecords");
-        assertEquals(2, rows.getModel().getSize());
-        rows.setSelectedIndex(1);
+        view.selectStoredPlan(older);
       });
       String dateConcern = PlanDesignMatch.NEWER_FILES.note();
       awaitLine(
@@ -795,11 +785,9 @@ class PlanSnapshotLineTest {
             new AtomicReference<>(LanguageServer.State.READY));
     try {
       WorkspaceTestSupport.awaitLoaded(view);
-      awaitRow(view, ". " + PlanDesignMatch.NEWER_FILES.note());
-      SwingUtilities.invokeAndWait(() -> {
-        assertEquals(PlanDesignMatch.NEWER_FILES, view.planFreshness().facts().design(PLAN));
-        assertEquals(PlanOutOfDate.DESIGN_MAY_DIFFER, rowChip(view));
-      });
+      awaitOutOfDate(view, PlanDesignMatch.NEWER_FILES.note()::equals);
+      SwingUtilities.invokeAndWait(() ->
+          assertEquals(PlanDesignMatch.NEWER_FILES, view.planFreshness().facts().design(PLAN)));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
@@ -807,7 +795,7 @@ class PlanSnapshotLineTest {
 
   /// A rolled back plan says it can be applied again only while Apply would open for it and it is
   /// not out of date. Without an engine its Apply is disabled, and after a fetch it is from an
-  /// older world snapshot: in both the row says so and the summary has no "can be applied again".
+  /// older world snapshot: in both the summary has no "can be applied again".
   @Test
   void aRolledBackPlanSaysItCanBeAppliedAgainOnlyWhenItCan() throws Exception {
     Path site = copyOneBoxSite();
@@ -838,57 +826,27 @@ class PlanSnapshotLineTest {
       WorkspaceTestSupport.awaitLoaded(view);
       SwingUtilities.invokeAndWait(() -> view.run("go.newest-plan"));
       // No engine: Apply is disabled, and nothing says the plan can be applied again.
-      awaitRow(view, name -> name.contains(". Rolled back by receipt r-2, "));
-      awaitRolledBack(view, line -> line.startsWith("Rolled back by receipt r-2, "));
+      awaitRolledBack(view, line -> line.startsWith("Rolled back, "));
       SwingUtilities.invokeAndWait(() -> {
         BlockedButtons.assertInert((AbstractButton) find(view, "applyPlan"));
-        assertEquals(PlanTestHooks.ROLLED_BACK, rowChip(view));
-        assertNoReapply(rowName(view));
+        assertEquals("Rolled back", ((JLabel) find(view, "selectedPlanState")).getText());
         assertNoReapply(rolledBackSentence(view));
       });
-      // With an engine Apply opens, and both say it can be applied again.
+      // With an engine Apply opens, and the summary says the plan can be applied again.
       SwingUtilities.invokeAndWait(() -> engines.use(new Engine(site.resolve("ae"))));
-      awaitRow(view, name -> name.endsWith(". " + PlanTestHooks.APPLY_AGAIN));
       awaitRolledBack(view, line -> line.endsWith(" " + PlanTestHooks.APPLY_AGAIN));
-      SwingUtilities.invokeAndWait(() -> {
-        assertTrue(Buttons.acts((AbstractButton) find(view, "applyPlan")));
-        var chip = rowChip(view);
-        assertTrue(
-            chip.equals(PlanTestHooks.ROLLED_BACK_AGAIN) || chip.equals(PlanTestHooks.CAN_REAPPLY),
-            chip);
-      });
-      // A fetch: the plan is from an older world snapshot, which the row says first, and nothing
-      // says it can be applied again.
+      SwingUtilities.invokeAndWait(
+          () -> assertTrue(Buttons.acts((AbstractButton) find(view, "applyPlan"))));
+      // A fetch: the plan is from an older world snapshot, and nothing says it can be applied
+      // again.
       used.set(FETCHED_LATER);
       listeners.forEach(Runnable::run);
-      awaitRow(
-          view,
-          name ->
-              name.contains(
-                  ". This plan was made from an older world snapshot than the site uses now."));
+      awaitOutOfDate(view, said -> said.contains(OLDER_WORLD));
       awaitRolledBack(view, line -> !line.contains(PlanTestHooks.APPLY_AGAIN));
-      SwingUtilities.invokeAndWait(() -> {
-        var chip = rowChip(view);
-        assertTrue(chip.equals("Older snapshot") || chip.equals(PlanTestHooks.OUT_OF_DATE), chip);
-        assertNoReapply(rowName(view));
-        assertNoReapply(rolledBackSentence(view));
-      });
+      SwingUtilities.invokeAndWait(() -> assertNoReapply(rolledBackSentence(view)));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
-  }
-
-  // The words of the first plan row's status chip.
-  @SuppressWarnings("unchecked")
-  private static String rowChip(WorkspaceView view) {
-    var rows = (JList<Object>) find(view, "planRecords");
-    var row =
-        (Container)
-            rows.getCellRenderer()
-                .getListCellRendererComponent(
-                    rows, rows.getModel().getElementAt(0), 0, false, false);
-    return ((JLabel) ((BorderLayout) row.getLayout()).getLayoutComponent(BorderLayout.EAST))
-        .getText();
   }
 
   private static void assertNoReapply(String said) {
@@ -897,14 +855,6 @@ class PlanSnapshotLineTest {
 
   private static String rolledBackSentence(WorkspaceView view) {
     return ((JTextComponent) find(view, "selectedPlanRolledBack")).getText();
-  }
-
-  private static String rowName(WorkspaceView view) {
-    return ((JList<?>) find(view, "planRecords"))
-        .getAccessibleContext()
-        .getAccessibleChild(0)
-        .getAccessibleContext()
-        .getAccessibleName();
   }
 
   /// Opens the site in a workspace whose engine is ready and checks it against the snapshot and
@@ -1028,30 +978,17 @@ class PlanSnapshotLineTest {
     fail("expected <" + expected + "> but the plan summary says <" + shown[0] + ">");
   }
 
-  /// Waits for the first plan row's accessible name to end with `ending`.
-  private static void awaitRow(WorkspaceView view, String ending) throws Exception {
-    awaitRow(view, name -> name.endsWith(ending));
-  }
-
-  /// Waits for the first plan row's accessible name to be one `expected` accepts.
-  private static void awaitRow(WorkspaceView view, Predicate<String> expected) throws Exception {
+  /// Waits for the reason the plan is out of date to be one `expected` accepts.
+  private static void awaitOutOfDate(WorkspaceView view, Predicate<String> expected)
+      throws Exception {
     long deadline = System.nanoTime() + 20_000_000_000L;
     var shown = new String[1];
     while (System.nanoTime() < deadline) {
-      SwingUtilities.invokeAndWait(() -> {
-        var rows = (JList<?>) find(view, "planRecords");
-        shown[0] =
-            rows.getModel().getSize() == 0
-                ? null
-                : rows.getAccessibleContext()
-                    .getAccessibleChild(0)
-                    .getAccessibleContext()
-                    .getAccessibleName();
-      });
-      if (shown[0] != null && expected.test(shown[0])) return;
+      SwingUtilities.invokeAndWait(() -> shown[0] = view.planOutOfDateSentence(PLAN));
+      if (expected.test(shown[0])) return;
       Thread.sleep(25);
     }
-    fail("the plan row says <" + shown[0] + ">");
+    fail("the plan is out of date because <" + shown[0] + ">");
   }
 
   /// Waits for the summary's roll back sentence to be one `expected` accepts.

@@ -194,7 +194,7 @@ class LocalRunHistoryTest {
       assertTrue(format.resultText().startsWith(formatting.summary()));
 
       log.selectLocal(check);
-      assertEquals("Check receipt", log.selected().title());
+      assertEquals("Check applied change", log.selected().title());
       assertEquals(RunLog.State.FINISHED, log.selected().state());
       assertEquals(invocation.preview(), log.selected().command());
       assertNull(check.resultActionLabel(), "Inspection in Run cannot start a second command.");

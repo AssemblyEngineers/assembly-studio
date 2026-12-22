@@ -104,16 +104,16 @@ public final class CommandRunFeedback {
             case CheckEvents.Landed landed ->
                 switch (landed.coverage()) {
                   case FULL ->
-                      "The world snapshot matches this receipt. The server may have changed since it was fetched.";
+                      "The world snapshot matches this applied change. The server may have changed since it was fetched.";
                   case PARTIAL ->
-                      "The world snapshot matches the checked cells of this receipt. Later claims cover the other written cells. The server may have changed since it was fetched.";
+                      "The world snapshot matches the checked cells of this applied change. Later claims cover the other written cells. The server may have changed since it was fetched.";
                   case NONE ->
                       "No cells were checked because later claims cover every written cell.";
                 };
             case CheckEvents.Differs ignored ->
-                "The world snapshot differs from this receipt. Open the raw result for details.";
+                "The world snapshot differs from this applied change. Open the raw result for details.";
             case CheckEvents.NotChecked ignored ->
-                "This receipt could not be checked. Open the raw result for its findings.";
+                "This applied change could not be checked. Open the raw result for its findings.";
             default -> "The check failed. Open the raw result for details.";
           };
       case null, default -> null;

@@ -12,6 +12,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
@@ -28,6 +30,7 @@ import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JMenuItem;
 import javax.swing.JTabbedPane;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
@@ -60,7 +63,7 @@ class WorkspaceDemoPlansTest {
   private static final String RECEIPT = "r-000000000001";
 
   @Test
-  void planRecordsAndPaletteActionsReuseOnePaneWithoutLosingEditorWork() throws Exception {
+  void plansHistoryAndPaletteActionsReuseOnePaneWithoutLosingEditorWork() throws Exception {
     var catalog = SiteArtifacts.read(SITE);
     var view =
         onEdt(() -> {
@@ -73,16 +76,15 @@ class WorkspaceDemoPlansTest {
           view.unavailableReason("go.newest-plan") == null
               && view.unavailableReason("go.newest-receipt") == null);
       var pane = onEdt(() -> component(view, PlanPane.class));
-      var records = onEdt(() -> component(pane.records, JList.class));
       var editor = onEdt(() -> component(view, EditorPanel.class));
       var edited =
           onEdt(() -> {
             var editorTabs = component(editor, JTabbedPane.class);
             var buffer = component(editorTabs.getSelectedComponent(), RSyntaxTextArea.class);
             buffer.append("\nlocal unsaved edit while inspecting plans");
-            assertPlanRecordsHaveOneEntryPoint(view);
+            assertSavedFilesHaveOneEntryPoint(view);
             view.run("view.plan");
-            select(records, PLAN);
+            view.selectStoredPlan(PLAN);
             return buffer.getText();
           });
       await(() -> PLAN.equals(pane.selectedPlanId()) && !pane.material().canCancel());
@@ -108,13 +110,14 @@ class WorkspaceDemoPlansTest {
         view.run("view.material");
         var tabs = component(pane, JTabbedPane.class);
         assertEquals("Material", tabs.getTitleAt(tabs.getSelectedIndex()));
-        select(records, RECEIPT);
+        view.run("plan.show-history");
+        openChange(named(pane, "appliedChanges", JList.class), RECEIPT);
       });
       await(() -> PlanTestHooks.isReceiptShowing(pane));
       SwingUtilities.invokeAndWait(() -> {
         assertSame(
             pane, assertInstanceOf(JTabbedPane.class, pane.getParent()).getSelectedComponent());
-        assertEquals("Plan, selected receipt", pane.getAccessibleContext().getAccessibleName());
+        assertEquals("Plan, applied change", pane.getAccessibleContext().getAccessibleName());
         assertNotNull(view.unavailableReason("view.material"));
         assertTrue(component(pane, ReceiptSummary.class).isVisible());
         assertEquals(edited, editor.currentText());
@@ -126,7 +129,7 @@ class WorkspaceDemoPlansTest {
       SwingUtilities.invokeAndWait(() -> {
         assertEquals("Plan", pane.getAccessibleContext().getAccessibleName());
         CommandPaletteTest.chooseWithoutShortcut(view, "go.newest-receipt");
-        assertEquals("Plan, selected receipt", pane.getAccessibleContext().getAccessibleName());
+        assertEquals("Plan, applied change", pane.getAccessibleContext().getAccessibleName());
         assertEquals(edited, editor.currentText());
       });
     } finally {
@@ -134,8 +137,9 @@ class WorkspaceDemoPlansTest {
     }
   }
 
-  /// Records share the Plan pane, so the View menu and action registry need no separate entries.
-  private static void assertPlanRecordsHaveOneEntryPoint(WorkspaceView view) {
+  /// Saved files share the Plan pane, so the View menu and action registry need no separate
+  /// entries.
+  private static void assertSavedFilesHaveOneEntryPoint(WorkspaceView view) {
     assertNull(component(view, PlanBrowser.class));
     assertTrue(
         Actions.all().stream()
@@ -157,15 +161,20 @@ class WorkspaceDemoPlansTest {
     }
   }
 
-  private static void select(JList<?> records, String id) {
-    for (int index = 0; index < records.getModel().getSize(); index++) {
-      if (PlanTestHooks.isRow(records.getModel().getElementAt(index), id)) {
-        records.clearSelection();
-        records.setSelectedIndex(index);
+  /// Selects the applied change `id` and presses Return on it.
+  private static void openChange(JList<?> changes, String id) {
+    for (int index = 0; index < changes.getModel().getSize(); index++) {
+      if (PlanTestHooks.changeId(changes.getModel().getElementAt(index)).equals(id)) {
+        changes.setSelectedIndex(index);
+        var key = changes.getInputMap().get(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0));
+        changes
+            .getActionMap()
+            .get(key)
+            .actionPerformed(new ActionEvent(changes, ActionEvent.ACTION_PERFORMED, "open"));
         return;
       }
     }
-    fail("Missing record: " + id);
+    fail("Missing applied change: " + id);
   }
 
   @Test
@@ -188,7 +197,7 @@ class WorkspaceDemoPlansTest {
             view.doLayout();
             component(view, DockArea.class).doLayout();
             view.run("scene.mode-plan");
-            select(component(pane.records, JList.class), PLAN);
+            view.selectStoredPlan(PLAN);
           });
           await(() -> PLAN.equals(pane.selectedPlanId()) && !PlanTestHooks.isReceiptShowing(pane));
           onEdt(pane::refreshRenders).get(5, TimeUnit.SECONDS);
@@ -206,6 +215,17 @@ class WorkspaceDemoPlansTest {
         SwingUtilities.invokeAndWait(view::dispose);
       }
     }
+  }
+
+  private static <T extends Component> T named(Component root, String name, Class<T> type) {
+    if (name.equals(root.getName())) return type.cast(root);
+    if (root instanceof Container container) {
+      for (var child : container.getComponents()) {
+        var found = named(child, name, type);
+        if (found != null) return found;
+      }
+    }
+    return null;
   }
 
   private static <T extends Component> T component(Component root, Class<T> type) {

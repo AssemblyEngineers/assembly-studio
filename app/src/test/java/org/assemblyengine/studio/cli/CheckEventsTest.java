@@ -124,7 +124,7 @@ class CheckEventsTest {
     var observation = assertInstanceOf(CommandReport.Check.class, report.observation());
     var unchecked = assertInstanceOf(CheckEvents.NotChecked.class, observation.result());
     assertEquals("AE6010", unchecked.findings().getFirst().code());
-    assertTrue(report.summary().contains("Receipt could not be checked"));
+    assertTrue(report.summary().contains("Applied change could not be checked"));
     assertTrue(report.summary().contains("Too early"));
     assertEquals(stdout, report.stdout());
     assertEquals("warning", report.stderr());
@@ -184,13 +184,13 @@ class CheckEventsTest {
                 RECEIPT,
                 "abc")
             .summary()
-            .contains("Receipt matches world snapshot:"));
+            .contains("Applied change matches world snapshot:"));
     var report =
         CheckEvidence.report(
             new ProcessRunner.Completed(differs, "", ProcessLifecycleFixtures.exited()),
             RECEIPT,
             "abc");
-    assertTrue(report.summary().contains("World snapshot differs from receipt:"));
+    assertTrue(report.summary().contains("World snapshot differs from applied change:"));
     var observation = assertInstanceOf(CommandReport.Check.class, report.observation());
     assertEquals(2, assertInstanceOf(CheckEvents.Differs.class, observation.result()).count());
     var malformed =

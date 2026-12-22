@@ -22,7 +22,7 @@ class ActionsTest {
   @Test
   void eachCheckCommandSaysWhatItChecks() {
     assertEquals("Check formatting…", Actions.get("edit.check-format").name());
-    assertEquals("Check receipt against world…", Actions.get("server.check").name());
+    assertEquals("Check applied change against world…", Actions.get("server.check").name());
     assertEquals("Verify last operation", Actions.get("operation.verify").name());
   }
 

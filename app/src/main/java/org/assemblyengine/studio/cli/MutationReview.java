@@ -428,17 +428,17 @@ public final class MutationReview {
     if (!inspection.available())
       throw new ReviewException(
           Failure.INVALID_ARTIFACT,
-          "Studio couldn’t use the selected receipt. " + inspection.refusal() + ".");
+          "Studio couldn’t use the selected applied change. " + inspection.refusal() + ".");
     var receipt = inspection.metadata();
     if (receipt.liveReviewPresent())
       throw new ReviewException(
-          Failure.INVALID_ARTIFACT, "This receipt includes a live review file.");
+          Failure.INVALID_ARTIFACT, "This applied change includes a live review file.");
     if (mode == Mode.ROLLBACK && receipt.rejectsIndividualRollback())
       throw new ReviewException(
           Failure.INVALID_ARTIFACT, "Only a completed Apply can be rolled back.");
     if (mode == Mode.ROLLBACK_STAGED && receipt.rejectsStagedRollback())
       throw new ReviewException(
-          Failure.INVALID_ARTIFACT, "Choose an Apply receipt that records a stage.");
+          Failure.INVALID_ARTIFACT, "Choose an applied change that records a stage.");
     return receipt;
   }
 
@@ -452,7 +452,7 @@ public final class MutationReview {
         && store.receipts().stream()
             .anyMatch(r -> artifact.equals(r.rollsBack()) && !r.state().equals("failed")))
       throw new ReviewException(
-          Failure.INVALID_ARTIFACT, "A rollback receipt already refers to this Apply.");
+          Failure.INVALID_ARTIFACT, "A rollback of this Apply is already recorded.");
     if (mode == Mode.ROLLBACK && RollbackScope.hasLaterStage(receiptMetadata, store))
       throw new ReviewException(Failure.LATER_STAGE);
     if (mode == Mode.ROLLBACK_STAGED) {

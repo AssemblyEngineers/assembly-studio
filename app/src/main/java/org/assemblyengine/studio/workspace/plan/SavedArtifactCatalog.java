@@ -222,7 +222,7 @@ public final class SavedArtifactCatalog {
         design,
         rollback == null
             ? ""
-            : PlanList.rolledBack(
+            : AppliedChanges.rolledBack(
                 rollback, dates(), freshness.compare(id, dirty) == null && applicable.test(id)));
   }
 

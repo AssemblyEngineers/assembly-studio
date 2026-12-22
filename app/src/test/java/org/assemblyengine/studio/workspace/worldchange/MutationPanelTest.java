@@ -158,7 +158,7 @@ class MutationPanelTest {
     MutationEventDisplay.appendTerminal(text, terminal);
     assertTrue(text.toString().contains("Fault kind: io"));
     assertFalse(text.toString().contains("private"));
-    assertFalse(text.toString().contains("receipt null"));
+    assertFalse(text.toString().contains("record null"));
   }
 
   /// A component of the panel by name. The review and the run button take turns as the primary, so
@@ -312,18 +312,18 @@ class MutationPanelTest {
         "Server configuration is invalid or unavailable for this operation.");
     expected.put(
         MutationReview.Failure.INVALID_ARTIFACT,
-        "The selected plan or receipt could not be read. Choose another file and review the"
+        "The selected plan or applied change could not be read. Choose another and review the"
             + " command again.");
     expected.put(
         MutationReview.Failure.LATER_STAGE,
-        "A later stage is still applied. Choose its receipt or roll back all completed stages.");
+        "A later stage is still applied. Choose that stage or roll back all completed stages.");
     expected.put(
         MutationReview.Failure.RECONCILIATION_REQUIRED,
-        "Earlier receipts or the ownership index need repair. Inspect the site’s records before"
+        "Earlier records or the ownership index need repair. Inspect the site’s records before"
             + " reviewing another world command. Studio has not repaired them.");
     expected.put(
         MutationReview.Failure.INVALID_INPUT,
-        "Check the paths, server name, and full plan or receipt ID.");
+        "Check the paths, server name, and full plan or applied change ID.");
     expected.put(MutationReview.Failure.UNAVAILABLE, general);
     expected.put(MutationReview.Failure.INCOMPLETE_ROLLBACK, general);
     expected.put(MutationReview.Failure.ALREADY_USED, general);
@@ -816,11 +816,10 @@ class MutationPanelTest {
     if (!applyStillDone) screenshots(panel[0], "review-rolled-back");
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(List.of("r-000000000002 dated"), dated);
-      assertNull(findLabel(panel[0], "Earlier receipt"));
       var earlier = findLabel(panel[0], "Earlier apply");
       assertNotNull(earlier);
       assertEquals(
-          "Apply r-1 was rolled back by receipt r-2, seen by Studio 10 Dec 2026, 14:09.",
+          "Apply r-1 was rolled back by r-2, seen by Studio 10 Dec 2026, 14:09.",
           ((JTextArea) earlier.getLabelFor()).getText());
       panel[0].close();
     });
@@ -1303,7 +1302,7 @@ class MutationPanelTest {
       assertTrue(text.indexOf("Command:\n") > 0);
       assertTrue(text.indexOf("These process reports") < text.indexOf("Command:\n"));
       assertTrue(text.contains("check and stop it and its child processes before trying again."));
-      assertTrue(text.contains("Reported stage 2: receipt r-000000000001"));
+      assertTrue(text.contains("Reported stage 2: record r-000000000001"));
       assertTrue(text.contains("Finding code: AE6007"));
       assertFalse(text.contains("private credential"));
       assertTrue(details.getLineWrap());
@@ -1402,7 +1401,7 @@ class MutationPanelTest {
       assertFalse(
           showsText(named(p, "mutationArtifactHint"), MutationPanel.NO_RECEIPT),
           "said once, not under the field as well");
-      assertFalse(showsText(p, "Choose a saved receipt."));
+      assertFalse(showsText(p, "Choose an applied change."));
       // The one way on is named for what it does, and it opens Apply.
       var next = (JButton) named(p, "mutationNext");
       assertTrue(next.isVisible());
@@ -1482,7 +1481,8 @@ class MutationPanelTest {
       p.setSize(compact(), 640);
       var field = (JTextField) named(p, "mutationArtifact");
       for (var problem :
-          Map.of("", "Choose a saved receipt.", "r-1", "Enter a full receipt ID.").entrySet()) {
+          Map.of("", "Choose an applied change.", "r-1", "Enter the full ID of an applied change.")
+              .entrySet()) {
         field.setText(problem.getKey());
         layoutAll(p);
         assertEquals(problem.getValue(), ((JTextArea) named(p, "mutationRunReason")).getText());
@@ -1563,7 +1563,7 @@ class MutationPanelTest {
     try {
       assertTrue(ready.await(10, TimeUnit.SECONDS));
       submitRollbackWithFollowUp(panel[0]);
-      awaitResult(panel[0], "Receipt: r-3");
+      awaitResult(panel[0], "Record: r-3");
       SwingUtilities.invokeAndWait(() -> {});
       assertFalse(Files.exists(site.resolve("receipts/r-000000000003/receipt.json")));
       assertTrue(refresh.isEmpty(), "no automatic refresh without the reported receipt");
@@ -1647,7 +1647,7 @@ class MutationPanelTest {
       assertFalse(named(p, "mutationInputFields").isVisible(), "the form stays away");
       var summary = (JTextArea) named(p, "mutationSummary");
       assertTrue(summary.isVisible());
-      assertTrue(summary.getText().contains("Receipt: r-3"), summary.getText());
+      assertTrue(summary.getText().contains("Record: r-3"), summary.getText());
       assertTrue(summary.getText().contains("The engine reported 0 cells requested for reversal."));
       assertTrue(summary.getText().contains("The engine reported 3 cells left in place."));
       assertTrue(summary.getText().contains("2 cells left because the block changed after Apply."));
@@ -1656,7 +1656,7 @@ class MutationPanelTest {
       assertTrue(details.contains("(3, -1, 1), (3, 1, 1)"));
       assertTrue(summary.getText().contains("Inspect the saved command results"));
       assertTrue(showsText(p, "The engine reported completion"));
-      assertEquals("Run 1 · Roll back receipt · r-1", p.headingText());
+      assertEquals("Run 1 · Roll back change · r-1", p.headingText());
       assertEquals("Close", p.closeButton().getText());
       assertFalse(named(p, "mutationReview").isVisible());
     });

@@ -180,7 +180,7 @@ class CommandDefaultsTest {
     var label = loaded.planDetails().labels().get(APPLIED_PLAN);
     assertEquals("Roll back recorded locally", label.receipts().state());
     assertTrue(label.description().contains("Roll back recorded locally · r-000000000002"));
-    assertTrue(label.description().contains("Apply receipt r-000000000001"));
+    assertTrue(label.description().contains("Rolls back r-000000000001"));
     assertTrue(loaded.receipts().rollbackIds().isEmpty());
   }
 
@@ -194,7 +194,7 @@ class CommandDefaultsTest {
     Files.writeString(site.resolve("receipts/r-000000000001/receipt.json"), "{");
     var unreadable = CommandDefaults.load(site, null, null, null, null, null);
     assertEquals(
-        "Receipt history unavailable",
+        "Apply history unavailable",
         unreadable.planDetails().labels().get(APPLIED_PLAN).receipts().state());
   }
 

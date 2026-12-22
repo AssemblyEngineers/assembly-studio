@@ -139,7 +139,7 @@ class MaterialPanelTest {
     }
     assertTrue(finished.await(5, TimeUnit.SECONDS));
     SwingUtilities.invokeAndWait(() -> {
-      assertTrue(panel[0].text().startsWith("Select a plan"));
+      assertEquals("Open a plan to see its materials.", panel[0].text());
       assertFalse(panel[0].text().contains("old-plan"));
     });
     var completed = new CompletableFuture<?>[1];

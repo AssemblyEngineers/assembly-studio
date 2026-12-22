@@ -67,7 +67,8 @@ class CurrentDesignDeskTest {
       await(
           "the mounted card to show the solve while the current plan becomes stale",
           () ->
-              SOLVE.equals(card(view).getText()) && !view.planOutOfDateSentence(current).isBlank());
+              SOLVE.equals(view.currentDesignPlan().text())
+                  && !view.planOutOfDateSentence(current).isBlank());
       assertPendingSolve(view, current, previous);
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
@@ -82,8 +83,7 @@ class CurrentDesignDeskTest {
     var view = open(DemoSite.open(Path.of("demo/sites/neotrains-east").toAbsolutePath()), null);
     try {
       SwingUtilities.invokeAndWait(() -> {
-        view.run("studio.plan-current");
-        assertEquals("Open a saved plan or receipt from this recorded site.", card(view).getText());
+        view.run("view.plan");
         assertNull(find(view, JButton.class, CommandFlow.PLAN));
         assertNull(find(view, JButton.class, CommandFlow.STAGING));
       });
@@ -99,13 +99,13 @@ class CurrentDesignDeskTest {
         () -> previous.equals(view.planPane().selectedPlanId()));
     SwingUtilities.invokeAndWait(() -> {
       view.run("plan.show-in-preview");
-      view.run("studio.plan-current");
+      view.run("view.plan");
       view.setSize(960, 640);
       layout(view);
     });
     await(
         "the previous plan to be selected while the Current design card is mounted",
-        () -> previous.equals(view.planPane().selectedPlanId()) && card(view) != null);
+        () -> previous.equals(view.planPane().selectedPlanId()));
   }
 
   private static void assertCurrentCard(WorkspaceView view, String current, String previous)
@@ -114,18 +114,11 @@ class CurrentDesignDeskTest {
       assertEquals(current, view.newestPlanId());
       assertEquals(ViewMode.PLAN, view.view3dPane().mode());
       assertTrue(view.previewData().isPlan(previous));
-      assertEquals(
-          "Current plan "
-              + current
-              + "\n"
-              + PlanTestHooks.PLAN_IS_CURRENT
-              + "\nPreview plan "
-              + previous
-              + ".",
-          card(view).getText());
-      var staging = find(view, JButton.class, CommandFlow.STAGING);
-      assertNotNull(staging);
-      assertTrue(Buttons.acts(staging));
+      assertEquals(PlanTestHooks.PLAN_IS_CURRENT, view.currentDesignPlan().text());
+      // The pane says the plan on show is not the current one and offers the way to it.
+      assertTrue(find(view.planPane(), Prose.class, "planLeadEarlier").isVisible());
+      assertTrue(find(view.planPane(), JButton.class, "planLeadShowCurrent").isVisible());
+      assertNull(view.unavailableReason(CommandFlow.STAGING));
       assertNull(find(view, JButton.class, CommandFlow.PLAN));
     });
     screenshot(view, "current");
@@ -148,19 +141,15 @@ class CurrentDesignDeskTest {
   private static void assertPendingSolve(WorkspaceView view, String current, String previous)
       throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      assertEquals(SOLVE, card(view).getText());
+      assertEquals(SOLVE, view.currentDesignPlan().text());
       assertNull(view.currentDesignPlan().id());
       assertFalse(view.toolbarCommands().contains(CommandFlow.APPLY));
       assertNull(find(view, JButton.class, CommandFlow.PLAN));
-      assertNull(find(view, JButton.class, CommandFlow.STAGING));
+      assertNotNull(view.unavailableReason(CommandFlow.STAGING));
       assertNotEquals(SOLVE, view.planOutOfDateSentence(current));
       assertEquals(previous, view.planPane().selectedPlanId());
     });
     screenshot(view, "pending-solve");
-  }
-
-  private static Prose card(WorkspaceView view) {
-    return find(view, Prose.class, "currentDesignPlanStatus");
   }
 
   private static WorkspaceView open(DemoSite model, StudioPreferences preferences)

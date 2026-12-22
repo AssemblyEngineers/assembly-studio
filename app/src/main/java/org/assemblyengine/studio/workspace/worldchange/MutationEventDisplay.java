@@ -30,7 +30,7 @@ final class MutationEventDisplay {
     for (var stage : events.reportedStages().stream().limit(LIMIT).toList()) {
       text.append("\nReported stage ")
           .append(StagePresentation.number(stage.stage()))
-          .append(": receipt ")
+          .append(": record ")
           .append(stage.receiptId());
       if (rollback) {
         text.append(", ").append(RollbackReport.requested(stage.cells()));
@@ -48,7 +48,7 @@ final class MutationEventDisplay {
   static void appendTerminal(StringBuilder text, MutationEvents.Terminal terminal) {
     if (terminal == null) return;
     text.append("\nFinal engine event: ").append(terminal.event());
-    if (terminal.receiptId() != null) text.append("; receipt ").append(terminal.receiptId());
+    if (terminal.receiptId() != null) text.append("; record ").append(terminal.receiptId());
     if (terminal.planId() != null) text.append("; plan ").append(terminal.planId());
     if (terminal.rollsBack() != null) text.append("; rolls back ").append(terminal.rollsBack());
     if (terminal.rollsBack() == null && terminal.cells() != null)

@@ -88,7 +88,7 @@ public final class MutationPanel extends DialogScaffold {
   private final JButton output = Buttons.secondary("Show output");
   private final JButton fetchFirst = Buttons.secondary("Fetch world first…");
   private final JButton fetch = Buttons.secondary("Fetch world first…"),
-      receiptButton = Buttons.secondary("Show receipt");
+      receiptButton = Buttons.secondary("Show applied change");
   private final Progress progress = Progress.bar("Sending cells to the server");
   private final JLabel stageProgress = new JLabel();
   private final Timer progressTimer = new Timer(250, e -> updateStage());
@@ -670,7 +670,7 @@ public final class MutationPanel extends DialogScaffold {
       case INPUTS ->
           mode == MutationReview.Mode.APPLY
               ? "Choose the plan and the server, then review the change."
-              : "Choose the receipt and the server, then review the change.";
+              : "Choose the applied change and the server, then review the rollback.";
       case HISTORY -> history.title(shown);
     };
   }
@@ -1189,7 +1189,7 @@ public final class MutationPanel extends DialogScaffold {
 
   private void previewInputs() {
     if (engines.current().isEmpty() || !inputs.filled()) {
-      commandBlock.show("Choose the server and the plan or receipt.", "");
+      commandBlock.show("Choose the server and the plan or applied change.", "");
       commandBlock.setDetails("");
       return;
     }

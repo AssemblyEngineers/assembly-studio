@@ -54,7 +54,7 @@ public final class OwnershipIndexInspection {
 
   public static Result inspect(Path site, ReceiptStoreInspection.AcceptedReceipts accepted) {
     if (site == null || accepted == null)
-      return fail(Status.REFUSED, "Accepted receipt store required");
+      return fail(Status.REFUSED, "Accepted receipts folder required");
     Path root = site.toAbsolutePath().normalize(),
         index = root.resolve("index"),
         pending = root.resolve(".ae/index/pending.json");

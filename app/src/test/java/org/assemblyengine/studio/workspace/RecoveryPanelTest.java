@@ -100,7 +100,7 @@ public class RecoveryPanelTest {
         assertFalse(text.contains("Results"), text);
         assertFalse(text.contains("reviewed world read"), text);
         assertFalse(text.contains("snapshot from before"));
-        assertFalse(text.contains("Choose a completed Apply receipt"));
+        assertFalse(text.contains("Choose a completed Apply"));
       });
       ReviewScreenshotTest.shootEveryTheme(
           "recovery-rollback-without-follow-up", panel, onEdt(panel::getPreferredSize));
@@ -153,8 +153,8 @@ public class RecoveryPanelTest {
           saved, text -> text.contains("Reported stage 1"), () -> {}, "saved rollback stages");
       assertEquals(
           List.of(
-              "Reported stage 2: receipt r-000000000003, rolls back r-000000000002, 1 cell requested for reversal",
-              "Reported stage 1: receipt r-000000000004, rolls back r-000000000001, 2 cells requested for reversal"),
+              "Reported stage 2: record r-000000000003, rolls back r-000000000002, 1 cell requested for reversal",
+              "Reported stage 1: record r-000000000004, rolls back r-000000000001, 2 cells requested for reversal"),
           reportedStages(onEdt(saved::getText)));
     } finally {
       SwingUtilities.invokeAndWait(reopened::close);
@@ -224,7 +224,7 @@ public class RecoveryPanelTest {
     assertTrue(rendered.await(5, TimeUnit.SECONDS));
     SwingUtilities.invokeAndWait(() -> {
       String text = ((JTextArea) named(panel[0], "recoveryRecords")).getText();
-      assertTrue(text.contains("Receipt store:"));
+      assertTrue(text.contains("Saved records:"));
       assertTrue(text.contains("sampled separately"));
       panel[0].close();
     });
@@ -430,7 +430,7 @@ public class RecoveryPanelTest {
     var preferences = new StudioPreferences(fixture.root.resolve("settings/preferences"));
     var command = new StageFault(plan.id(), index);
     var expectedStage =
-        "Reported stage " + stageNumber + ": receipt " + command.receipt + ", cells 10";
+        "Reported stage " + stageNumber + ": record " + command.receipt + ", cells 10";
     var runs =
         MutationTestRuns.withRecovery(
             preferences.directory(), () -> command, Duration.ofSeconds(10));
@@ -763,10 +763,11 @@ public class RecoveryPanelTest {
 
   private static void assertRefusalDetails(String text) {
     assertTrue(text.contains("Saved local results read at"));
-    assertTrue(text.contains("Reported stage 2: receipt r-000000000001"));
+    assertTrue(text.contains("Reported stage 2: record r-000000000001"));
     assertTrue(text.contains("Finding code: AE6007"));
     assertFalse(text.contains("private credential"));
-    assertFalse(text.contains("receipt null"));
+    assertFalse(text.contains("record null"));
+    assertFalse(text.contains("applied change null"));
   }
 
   private static void assertReopenedRefusal(Path site, MutationRuns runs) {
@@ -860,7 +861,7 @@ public class RecoveryPanelTest {
     Files.createDirectories(malformed.resolve("receipts/invalid"));
     captureInspectedScreenshots(pending, "pending", "Pending index marker: Recorded");
     captureInspectedScreenshots(
-        malformed, "malformed", "Receipts needing repair: Unknown; store inspection incomplete");
+        malformed, "malformed", "Records needing repair: Unknown; store inspection incomplete");
   }
 
   private static void captureInspectedScreenshots(Path site, String state, String expected)

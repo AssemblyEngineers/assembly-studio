@@ -28,26 +28,26 @@ class CheckEvidenceTest {
         new String[][] {
           {
             "{" + BASE + PLAN + "\"verdict\":\"landed\",\"not_checked\":[]}",
-            "Receipt matches world snapshot:"
+            "Applied change matches world snapshot:"
           },
           {
             "{"
                 + BASE
                 + PLAN
                 + "\"verdict\":\"landed\",\"not_checked\":[],\"cells_claimed\":2,\"cells_judged\":1}",
-            "The world snapshot matches the checked cells of receipt "
+            "The world snapshot matches the checked cells of applied change "
                 + RECEIPT
                 + ", plan p-1234567890abcdef (cells checked: 1, cells set aside by later claims: 2)."
           },
           {
             "{" + BASE + PLAN + "\"verdict\":\"differs\",\"cells_differing\":1}",
-            "World snapshot differs from receipt:"
+            "World snapshot differs from applied change:"
           },
           {
             "{"
                 + BASE
                 + "\"verdict\":\"not_checked\",\"findings\":[{\"code\":\"AE6010\",\"cause\":\"early_snapshot\",\"message\":\"Too early\"}]}",
-            "Receipt could not be checked:"
+            "Applied change could not be checked:"
           }
         }) {
       Files.writeString(

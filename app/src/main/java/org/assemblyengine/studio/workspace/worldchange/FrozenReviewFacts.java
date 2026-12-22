@@ -83,9 +83,9 @@ final class FrozenReviewFacts extends StudioPanel {
     facts.exact("Recorded dimension", plan.dimension());
     addSnapshotFacts(facts, snapshotAge, confirmation, outOfDate, fetch);
     if (plan.staged()) addStageProgress(facts, review, plan);
-    if (!previousApply.isEmpty()) facts.exact("Earlier receipt", previousApply);
+    if (!previousApply.isEmpty()) facts.exact("Earlier apply", previousApply);
     else if (!rolledBackApply.isEmpty()) facts.row("Earlier apply", rolledBackApply);
-    else facts.row("Earlier apply", "No finished receipt recorded.");
+    else facts.row("Earlier apply", "None recorded.");
     // The effect line already says a live server cannot be rolled back.
     if (review.server().sandbox())
       facts.row("Afterwards", "Roll back is available on this sandbox.");
@@ -138,7 +138,7 @@ final class FrozenReviewFacts extends StudioPanel {
     } else if (scope instanceof DryRunScope.Unknown) {
       facts.control(
           Prose.small(
-              "Studio couldn’t identify the first pending stage from the saved receipts.",
+              "Studio couldn’t identify the first pending stage from the saved records.",
               "text-secondary"));
     }
   }
@@ -157,9 +157,9 @@ final class FrozenReviewFacts extends StudioPanel {
     facts.row(
         "Afterwards",
         staged
-            ? "The engine starts with the last stage and saves a receipt for each finished stage."
-            : "A rollback receipt records the result.");
-    facts.exact("Target receipt", review.artifact());
+            ? "The engine starts with the last stage and records each finished stage."
+            : "The rollback is added to History.");
+    facts.exact("Applied change", review.artifact());
     facts.exact("Original server", receipt.originalServer());
     String server = review.server().name();
     if (!server.equals(receipt.originalServer()))
@@ -175,7 +175,7 @@ final class FrozenReviewFacts extends StudioPanel {
             ? RollbackReport.cells(total.getAsLong()) + " across " + stages(scope.stages().size())
             : "Total unknown. "
                 + (scope.complete()
-                    ? "A receipt’s cell count is not recorded."
+                    ? "At least one stage has no recorded cell count."
                     : "The site’s records do not account for every completed stage, so"
                         + " Studio cannot name everything this would roll back."));
     for (var stage : scope.stages())
@@ -211,7 +211,7 @@ final class FrozenReviewFacts extends StudioPanel {
     var server = review.server();
     if (!recordDate.isBlank())
       facts.row(
-          review.mode() == MutationReview.Mode.APPLY ? "Plan file" : "Receipt file", recordDate);
+          review.mode() == MutationReview.Mode.APPLY ? "Plan file" : "Record file", recordDate);
     facts.row("Server type", server.sandbox() ? "Sandbox" : "Not marked as a sandbox");
     facts.exact("Loopback port", Long.toString(server.port()));
     facts.exact("Servers file", review.config().toString());
@@ -248,7 +248,7 @@ final class FrozenReviewFacts extends StudioPanel {
       case ROLLBACK ->
           "Studio will ask "
               + server
-              + " to put back the blocks recorded in receipt "
+              + " to put back the blocks replaced by applied change "
               + review.artifact()
               + ".";
       case ROLLBACK_STAGED ->

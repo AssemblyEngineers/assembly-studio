@@ -77,7 +77,6 @@ public final class PlanNotices {
   public void snapshot() {
     var freshness = standing.freshness();
     boolean dirty = standing.designEdited();
-    pane.records.showFreshness(freshness, dirty);
     // Selecting another plan requests a read. The summary still belongs to the inspection on view.
     var recorded = display.displayed();
     if (recorded == null) return;
@@ -146,7 +145,14 @@ public final class PlanNotices {
       return;
     }
     var current = standing.currentDesignPlan();
-    var step = current.nextAction() != null ? current.nextAction() : commands.toolbarStep();
+    var toolbar = commands.toolbarStep();
+    // A plan of the site settings alone can match them, but there is nothing in it to stage or
+    // apply until the site has a design file.
+    if (CommandFlow.NEW_DESIGN.equals(toolbar))
+      current =
+          new PlanFreshness.CurrentDesignPlan(
+              current.id(), PlanFreshness.nextStep(toolbar), toolbar);
+    var step = current.nextAction() != null ? current.nextAction() : toolbar;
     pane.lead(leadState(current, server.get(), step, standing.newestPlanId()));
   }
 

@@ -33,7 +33,7 @@ record CommandLines(
     if (id.equals("server.fetch-world"))
       return "Review the world snapshot and block list commands before fetching.";
     if (id.equals("server.check"))
-      return "Choose a receipt and world snapshot, then review the check command.";
+      return "Choose an applied change and a world snapshot, then review the check command.";
     if (id.equals("edit.check-format"))
       return site.isDemo() ? null : "See the exact command before checking design file formatting.";
     if (id.equals("edit.format"))
@@ -42,7 +42,7 @@ record CommandLines(
       return "Choose the world snapshot, block list and stage limit, then see the exact plan command.";
     if (id.equals("plan.render")) return "Choose the views and see the exact render commands.";
     if (id.equals("plan.note"))
-      return "Choose the receipt and the renders you checked, then verify the exact command.";
+      return "Choose the plan and the renders you checked, then verify the exact command.";
     return site.isDemo() ? recorded(id) : null;
   }
 

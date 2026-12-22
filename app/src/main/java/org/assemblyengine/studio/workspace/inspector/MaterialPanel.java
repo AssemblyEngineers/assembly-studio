@@ -64,7 +64,7 @@ public final class MaterialPanel extends StudioPanel {
         new EmptyState(
             "block-pack",
             Ui.heading("No plan selected"),
-            Ui.small("Choose a plan to see its materials.", "text-secondary"),
+            Ui.small("Open a plan to see its materials.", "text-secondary"),
             null),
         "empty");
     add(PaneContent.fill(content), BorderLayout.CENTER);
@@ -353,7 +353,7 @@ public final class MaterialPanel extends StudioPanel {
     var previous = pending;
     pending = null;
     if (previous != null) previous.cancel(true);
-    setText("Select a plan to see its materials.");
+    setText("Open a plan to see its materials.");
     stateChanged.run();
   }
 

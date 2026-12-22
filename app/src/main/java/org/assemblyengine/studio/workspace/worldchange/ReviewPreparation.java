@@ -63,7 +63,7 @@ final class ReviewPreparation {
       if (rollback == null) return text + ".";
       var when = date.apply(rollback, modified);
       return text
-          + " by receipt "
+          + " by "
           + CommandDefaults.shortId(rollback)
           + ", "
           + Character.toLowerCase(when.charAt(0))
@@ -164,16 +164,16 @@ final class ReviewPreparation {
               "Server configuration is invalid or unavailable for this operation.";
           case INVALID_ARTIFACT ->
               mode == MutationReview.Mode.APPLY
-                  ? "The selected plan or receipt could not be read. Choose another file and review the"
+                  ? "The selected plan or applied change could not be read. Choose another and review the"
                       + " command again."
                   : failure.getMessage();
           case LATER_STAGE ->
-              "A later stage is still applied. Choose its receipt or roll back all completed"
+              "A later stage is still applied. Choose that stage or roll back all completed"
                   + " stages.";
           case RECONCILIATION_REQUIRED ->
-              "Earlier receipts or the ownership index need repair. Inspect the site’s records"
+              "Earlier records or the ownership index need repair. Inspect the site’s records"
                   + " before reviewing another world command. Studio has not repaired them.";
-          case INVALID_INPUT -> "Check the paths, server name, and full plan or receipt ID.";
+          case INVALID_INPUT -> "Check the paths, server name, and full plan or applied change ID.";
           default -> general;
         },
         failure.reason());

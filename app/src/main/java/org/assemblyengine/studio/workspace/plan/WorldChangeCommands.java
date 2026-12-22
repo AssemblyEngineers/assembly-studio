@@ -22,7 +22,7 @@ public final class WorldChangeCommands {
       "The sample can’t change a world. Open a local site to apply a plan.";
 
   public static final String ROLLBACK_IN_SAMPLE =
-      "The sample can’t change a world. Open a local site to roll back a receipt.";
+      "The sample can’t change a world. Open a local site to roll back an applied change.";
 
   private final CommandTargetCapture targets;
   private final PlanStanding standing;
@@ -82,7 +82,7 @@ public final class WorldChangeCommands {
     commands.bindReceipt(
         "server.check",
         this::openCheck,
-        () -> demo ? "Checking a receipt requires a site folder." : null);
+        () -> demo ? "Checking an applied change requires a site folder." : null);
   }
 
   /// Why Check can't take the receipt `id`, beyond what its command binding says, or null.

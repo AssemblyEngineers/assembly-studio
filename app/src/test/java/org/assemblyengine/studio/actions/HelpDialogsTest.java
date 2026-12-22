@@ -96,7 +96,7 @@ final class HelpDialogsTest {
       assertTrue(
           IntStream.range(0, table.getRowCount())
               .anyMatch(row -> save.name().equals(table.getValueAt(row, 0))));
-      filter.setText("roll back a receipt");
+      filter.setText("roll back an applied change");
       assertEquals(0, table.getRowCount());
       filter.setText("[");
       assertEquals(0, table.getRowCount());

@@ -278,7 +278,7 @@ class CompactCommandConfirmationTest {
         var picker = (JComboBox<?>) named(mutation, "mutationArtifactPicker");
         assertEquals("sandbox", field(mutation, "mutationServer").getText());
         var description = picker.getAccessibleContext().getAccessibleDescription();
-        assertTrue(description.contains("Local receipt history across servers"), description);
+        assertTrue(description.contains("Local Apply history across servers"), description);
         assertTrue(description.contains(RECEIPT_SERVER), description);
         assertTrue(picker.getToolTipText().contains(RECEIPT_SERVER));
       }
@@ -337,7 +337,7 @@ class CompactCommandConfirmationTest {
     var picker = (JComboBox<?>) named(render, "renderAllPlanPicker");
     var probe = new PaintedPlanValue();
     picker.setUI(probe);
-    var summary = PLAN + " · No local Apply receipt";
+    var summary = PLAN + " · No Apply recorded";
     var date = "Confirmed " + Dates.format(SAVED.plusSeconds(60));
     var datedSummary = summary + " · " + date;
 

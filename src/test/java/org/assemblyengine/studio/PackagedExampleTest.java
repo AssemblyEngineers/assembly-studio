@@ -433,15 +433,9 @@ class PackagedExampleTest {
         return null;
       });
       await(() ->
-          onEdt(() -> {
-            var status =
-                (JTextComponent)
-                    find(
-                        workspace,
-                        component -> "currentDesignPlanStatus".equals(component.getName()));
-            return status != null
-                && status.getText().equals("This sample contains no saved plans or receipts.");
-          }));
+          onEdt(() ->
+              "Nothing has been applied to the world from this site."
+                  .equals(workspace.unavailableReason("plan.show-history"))));
     }
 
     private static void saveSource(WorkspaceView workspace, String source, String edit)

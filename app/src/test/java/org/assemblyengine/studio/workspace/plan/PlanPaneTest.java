@@ -9,11 +9,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
-import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.event.ActionEvent;
 import java.awt.event.HierarchyEvent;
-import java.awt.event.MouseEvent;
+import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,6 +41,7 @@ import javax.swing.JTable;
 import javax.swing.JTextArea;
 import javax.swing.JToggleButton;
 import javax.swing.JViewport;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
@@ -71,10 +72,8 @@ import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.command.CommandFlowFacts;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
-import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
 import org.assemblyengine.studio.workspace.command.PlanEvidence;
 import org.assemblyengine.studio.workspace.command.PlanHistory;
-import org.assemblyengine.studio.workspace.command.PlanOutOfDate;
 import org.assemblyengine.studio.workspace.command.SnapshotAge;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.worldchange.EarthworksPlanFixture;
@@ -96,7 +95,6 @@ class PlanPaneTest {
     var root = fixture.site();
     var id = fixture.planId();
     var result = PlanInspection.inspect(root, id);
-    var catalogue = SiteArtifacts.read(root);
     assertEquals(PlanCells.Status.AVAILABLE, result.cells().status());
     assertEquals(new PlanInspection.Staging(8, 5), result.manifest().staging().orElseThrow());
     var pane =
@@ -108,14 +106,6 @@ class PlanPaneTest {
       var metadata = new PlanPane.Metadata("File date", PlanPane.ApplyReceipt.NOT_FOUND, "Current");
       edt(() -> pane.showPlan(id, result, metadata, SiteArtifacts.planModified(root, id)))
           .get(10, TimeUnit.SECONDS);
-      edt(() -> {
-        // A command can finish and its cells can be read before the catalogue publishes it.
-        showComparedPlan(pane, catalogue, id, PlanDesignMatch.CONFIRMED);
-        var rows = (JList<?>) find(pane, "planRecords");
-        var row = rows.getAccessibleContext().getAccessibleChild(0).getAccessibleContext();
-        assertTrue(row.getAccessibleName().contains("Has block changes"));
-        return null;
-      });
       capture(pane, 240, 240, "staged-plan-summary-" + theme.id());
       edt(() -> {
         assertVisibleStaging(pane);
@@ -135,12 +125,6 @@ class PlanPaneTest {
           assertTrue(full.endsWith(cell.getText().replace("…", "")) && cell.getText().length() > 1);
           assertTrue(displayed.add(cell.getText()), "Each block ID must look different");
         }
-        var newer = new SiteArtifacts.Plan(id, Instant.now().plusSeconds(1), false, true);
-        showComparedPlan(
-            pane, new SiteArtifacts.Snapshot(List.of(newer), List.of()), id, PlanDesignMatch.DATES);
-        var rows = (JList<?>) find(pane, "planRecords");
-        var row = rows.getAccessibleContext().getAccessibleChild(0).getAccessibleContext();
-        assertTrue(row.getAccessibleName().contains("Cells not read"));
         return null;
       });
     } finally {
@@ -179,40 +163,58 @@ class PlanPaneTest {
     }
   }
 
-  /// With a saved plan listed above it and none chosen, the empty state points to the list rather
-  /// than saying plans will appear, and says so again once the list is empty.
+  /// With saved plans and none on show, the empty state offers the current plan rather than saying
+  /// plans will appear, and says so again once the site has none.
   @ParameterizedTest
   @EnumSource(Theme.class)
-  void theEmptyStateAsksForAChoiceWhenPlansAreListed(Theme theme) throws Exception {
+  void theEmptyStatePointsToTheCurrentPlanWhenTheSiteHasPlans(Theme theme) throws Exception {
+    var dispatched = new ArrayList<String>();
     var pane =
         edt(() -> {
           StudioTheme.install(theme);
-          return new PlanPane(site, id -> {});
+          var view = new PlanPane(site, id -> {});
+          view.attachActions(
+              new ActionContext() {
+                public void run(String id) {
+                  dispatched.add(id);
+                }
+
+                public String commandLine(String id) {
+                  return null;
+                }
+
+                public void status(String text) {}
+              });
+          return view;
         });
     var listed =
         new SiteArtifacts.Snapshot(
-            List.of(new SiteArtifacts.Plan("plan-a", Instant.EPOCH, false, true)), List.of());
+            List.of(new SiteArtifacts.Plan(PLAN, Instant.EPOCH, false, true)),
+            List.of(
+                new SiteArtifacts.Receipt(
+                    "r-00000000000000a1", PLAN, "apply", "done", "sandbox", Instant.EPOCH)));
+    var none = new SiteArtifacts.Snapshot(List.of(), List.of());
     try {
       edt(() -> {
         var hint = (JLabel) find(pane, "selectedPlanEmptyHint");
         assertEquals(PlanPane.NO_PLANS, hint.getText());
-        pane.records.showRecords(listed, Map.of(), null);
-        assertTrue(pane.records.isVisible());
-        assertEquals(PlanPane.CHOOSE_PLAN, hint.getText());
-        return null;
-      });
-      edt(() -> {
+        pane.showCatalog(listed, Map.of(), null);
+        assertEquals(PlanPane.PLANS_LISTED, hint.getText());
+        assertEquals("No plan open", ((JLabel) find(pane, "selectedPlanTitle")).getText());
+        var current = (JButton) find(pane, "selectedPlanCreate");
+        assertTrue(current.isVisible());
+        assertEquals("Show current plan", current.getText());
+        current.doClick(0);
+        assertEquals(List.of("go.newest-plan"), dispatched);
         pane.showHistory();
         return null;
       });
       capture(pane, 320, 380, "plan-history-" + theme.id());
       edt(() -> {
         pane.showSummary();
-        return null;
-      });
-      edt(() -> {
-        pane.records.showRecords(new SiteArtifacts.Snapshot(List.of(), List.of()), Map.of(), null);
+        pane.showCatalog(none, Map.of(), null);
         assertEquals(PlanPane.NO_PLANS, ((JLabel) find(pane, "selectedPlanEmptyHint")).getText());
+        assertFalse(find(pane, "selectedPlanCreate").isVisible());
         return null;
       });
     } finally {
@@ -514,9 +516,10 @@ class PlanPaneTest {
       });
       capture(pane, 320, 380, "plan-header-receipt-" + theme.id());
       edt(() -> {
-        // The header's title is what names a receipt as a receipt, now that the summary has no
-        // line of its own saying so.
-        assertEquals("Receipt r-a1", ((JLabel) find(pane, "selectedPlanTitle")).getText());
+        // The header's title is what names an applied change, since the summary has no line of
+        // its own saying so.
+        assertEquals("Applied change", ((JLabel) find(pane, "selectedPlanTitle")).getText());
+        assertEquals("Plan, applied change", pane.getAccessibleContext().getAccessibleName());
         assertEquals(
             "r-00000000000000a1",
             ((JLabel) find(pane, "selectedPlanTitle")).getToolTipText(),
@@ -533,7 +536,7 @@ class PlanPaneTest {
   }
 
   @Test
-  void choosingInHistoryShowsTheSummaryTab() throws Exception {
+  void openingAChangeInHistoryReturnsToThePlanCard() throws Exception {
     var pane =
         edt(() -> {
           StudioTheme.install(Theme.LIGHT);
@@ -543,25 +546,55 @@ class PlanPaneTest {
       var chosen = new ArrayList<String>();
       var listed =
           new SiteArtifacts.Snapshot(
-              List.of(new SiteArtifacts.Plan(PLAN, Instant.EPOCH, false, true)), List.of());
+              List.of(new SiteArtifacts.Plan(PLAN, Instant.EPOCH, true, true)),
+              List.of(
+                  new SiteArtifacts.Receipt(
+                      "r-00000000000000a1", PLAN, "apply", "done", "local", Instant.EPOCH)));
       edt(() -> {
-        pane.onSelection(chosen::add, chosen::add);
-        pane.records.showRecords(listed, Map.of(), null);
-        tabs(pane).setSelectedIndex(2);
+        pane.onChangeChosen(chosen::add);
+        pane.showCatalog(listed, Map.of(), null);
+        tabs(pane).setSelectedIndex(1);
+        pane.showHistory();
+        assertTrue(pane.historyShowing());
+        var back = (JButton) find(pane, "planHistoryBack");
+        back.doClick(0);
+        assertFalse(pane.historyShowing());
+        assertEquals("Material", tabs(pane).getTitleAt(tabs(pane).getSelectedIndex()));
+        pane.showHistory();
+        var changes = (JList<?>) find(pane, "appliedChanges");
+        changes
+            .getActionMap()
+            .get(changes.getInputMap().get(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0)))
+            .actionPerformed(new ActionEvent(changes, ActionEvent.ACTION_PERFORMED, "open"));
+        assertEquals(List.of("r-00000000000000a1"), chosen, "the row reached the caller");
+        assertFalse(pane.historyShowing());
+        assertEquals("Summary", tabs(pane).getTitleAt(tabs(pane).getSelectedIndex()));
+        pane.showHistory();
+        pane.showMaterial();
+        assertTrue(pane.historyShowing(), "there is no plan whose material could show");
+        pane.showSummary();
+        assertFalse(pane.historyShowing());
         return null;
       });
+    } finally {
+      SwingUtilities.invokeAndWait(pane::close);
+    }
+  }
+
+  @Test
+  void whyAPlanCannotBeAppliedIsNotSaidOfAnAppliedChange() throws Exception {
+    var pane = edt(() -> new PlanPane(site, id -> {}));
+    try {
+      edt(() -> pane.showPlan(PLAN, inspected())).get(5, TimeUnit.SECONDS);
       edt(() -> {
-        assertEquals("History", tabs(pane).getTitleAt(tabs(pane).getSelectedIndex()));
-        ((JList<?>) find(pane, "planRecords")).setSelectedIndex(0);
-        assertEquals(List.of(PLAN), chosen, "the row reached the caller");
-        assertEquals("Summary", tabs(pane).getTitleAt(tabs(pane).getSelectedIndex()));
-        pane.showHistory();
-        assertEquals("History", tabs(pane).getTitleAt(tabs(pane).getSelectedIndex()));
-        pane.showSummary();
-        assertEquals("Summary", tabs(pane).getTitleAt(tabs(pane).getSelectedIndex()));
-        pane.showHistory();
-        assertEquals("History", tabs(pane).getTitleAt(tabs(pane).getSelectedIndex()));
-        assertNotNull(find(pane, "planHistoryCompare"));
+        var reason = (JTextArea) find(pane, "selectedPlanApplyReason");
+        assertTrue(reason.isVisible());
+        var summary = new ReceiptSummary(id -> {}, id -> {}, id -> {});
+        summary.loading(
+            new SiteArtifacts.Receipt(
+                "r-00000000000000a1", PLAN, "apply", "done", "local", Instant.EPOCH));
+        pane.showReceipt(summary);
+        assertFalse(reason.isVisible());
         return null;
       });
     } finally {
@@ -652,7 +685,7 @@ class PlanPaneTest {
     var design = (JTextArea) find(pane, "selectedPlanDesign");
     assertTrue(date.getText().contains("Nov 2026"));
     assertEquals(
-        "No completed Apply receipt found", ((JLabel) find(pane, "selectedPlanState")).getText());
+        "No completed Apply recorded", ((JLabel) find(pane, "selectedPlanState")).getText());
     assertEquals("0 writes, 1 clears", counts(pane));
     assertTrue(summary.getText().isEmpty(), "the counts say everything the summary has");
     assertEquals("Matches current design", design.getText());
@@ -846,12 +879,8 @@ class PlanPaneTest {
       String variant = hasRenders ? "renders" : "empty";
       for (int width : new int[] {320, 480}) {
         capture(pane, width, 640, "plan-pane-" + variant + "-" + theme.id());
-        SwingUtilities.invokeAndWait(() -> {
-          var list = (JList<?>) find(pane, "planRecords");
-          var viewport = (JViewport) list.getParent();
-          assertTrue(list.getWidth() > 0 && list.getWidth() <= viewport.getExtentSize().width);
-          ((JToggleButton) find(pane, "planDetailsDisclosure")).doClick();
-        });
+        SwingUtilities.invokeAndWait(
+            () -> ((JToggleButton) find(pane, "planDetailsDisclosure")).doClick());
         capture(pane, width, 640, "plan-pane-details-" + variant + "-" + theme.id());
         SwingUtilities.invokeAndWait(() -> {
           ((JToggleButton) find(pane, "planDetailsDisclosure")).doClick();
@@ -867,22 +896,11 @@ class PlanPaneTest {
   }
 
   private static void showListedPlan(PlanPane pane) {
-    showComparedPlan(
-        pane,
+    pane.showCatalog(
         new SiteArtifacts.Snapshot(
             List.of(new SiteArtifacts.Plan(PLAN, PLAN_MODIFIED, false, true)), List.of()),
-        PLAN,
-        PlanDesignMatch.DATES);
-  }
-
-  private static void showComparedPlan(
-      PlanPane pane, SiteArtifacts.Snapshot catalog, String id, PlanDesignMatch match) {
-    var facts =
-        new CommandFlow.Facts(
-            List.of(), false, id, false, CommandFlow.Inputs.UNKNOWN, Map.of(id, match));
-    pane.records.showRecords(catalog, Map.of(), id);
-    pane.records.showFreshness(
-        new PlanFreshness(facts, catalog, null, CommandFlow.Inputs.UNKNOWN), false);
+        Map.of(),
+        PLAN);
   }
 
   private static void assertIsometricThumbnailOpensSavedRender(
@@ -939,15 +957,7 @@ class PlanPaneTest {
           StudioTheme.install(Theme.DARK);
           var panel = new PlanPane(site, id -> {});
           panel.onApply(id -> fail("An empty plan should not offer Apply"));
-          panel.records.showRecords(
-              new SiteArtifacts.Snapshot(
-                  List.of(
-                      new SiteArtifacts.Plan(
-                          PLAN, Instant.parse("2026-11-17T12:00:00Z"), false, true)),
-                  List.of()),
-              Map.of(),
-              PLAN);
-          assertFalse(planRecordDescription(panel).contains("Ready to apply"));
+          showListedPlan(panel);
           return panel;
         });
     try {
@@ -957,7 +967,6 @@ class PlanPaneTest {
         BlockedButtons.assertInert(apply);
         assertTrue(apply.getToolTipText().contains("no cells"));
         apply.doClick();
-        assertTrue(planRecordDescription(pane).contains("No cells"));
         assertEquals("0 writes, 0 clears", counts(pane));
         return null;
       });
@@ -1066,7 +1075,6 @@ class PlanPaneTest {
         pane.planFindings((id, version) ->
             id.equals(PLAN) ? PlanEvidence.Findings.ALL_IN_PLACE : PlanEvidence.Findings.NONE);
         pane.world((id, version) -> world.get());
-        pane.refreshPlanRows();
         refreshWorldSummary(pane);
       });
       capture(pane, 320, 360, "plan-design-in-world-" + theme.id());
@@ -1092,7 +1100,6 @@ class PlanPaneTest {
         world.set(new PlanHistory.World(PlanHistory.World.Kind.OTHER_SNAPSHOT, null));
         refreshWorldSummary(pane);
         assertNoCellsToApply(pane);
-        assertTrue(planRecordDescription(pane).contains(PlanList.OUT_OF_DATE));
         world.set(new PlanHistory.World(PlanHistory.World.Kind.CURRENT, null));
         refreshWorldSummary(pane);
       });
@@ -1149,7 +1156,6 @@ class PlanPaneTest {
     BlockedButtons.assertInert((JButton) find(pane, "applyPlan"));
     BlockedButtons.assertInert((JButton) find(pane, "renderPlan"));
     assertFalse(find(pane, "selectedPlanNext").getParent().isVisible(), "nothing to do next");
-    assertTrue(planRecordDescription(pane).contains(PlanList.IN_WORLD));
   }
 
   private static void assertRollbackRequiresFetch(PlanPane pane) {
@@ -1164,8 +1170,6 @@ class PlanPaneTest {
     var next = (JButton) find(pane, "selectedPlanNext");
     assertEquals("Fetch world…", next.getText());
     assertTrue(next.getParent().isVisible());
-    assertTrue(planRecordDescription(pane).contains(PlanList.WORLD_CHANGED));
-    assertFalse(planRecordDescription(pane).contains(PlanList.IN_WORLD));
     // The toolbar uses the same reason, even if its engine check would also block Apply.
     assertEquals(reason, pane.applyReason(PLAN, null));
     assertEquals(reason, pane.applyReason(PLAN, "Choose an engine first."));
@@ -1386,93 +1390,8 @@ class PlanPaneTest {
     }
   }
 
-  /// A plan whose design still matches but whose world snapshot is no longer the one in use says
-  /// that in its row, in place of a remark about the design.
-  @ParameterizedTest
-  @EnumSource(Theme.class)
-  @SuppressWarnings("unchecked")
-  void aPlanRowSaysWhenItWasMadeFromAnOlderSnapshot(Theme theme) throws Exception {
-    String sentence = "This plan was made from an older world snapshot than the site uses now.";
-    Path site = Path.of("src/test/resources/contracts/plan-directory/one-box").toRealPath();
-    var pane =
-        edt(() -> {
-          StudioTheme.install(theme);
-          return new PlanPane(site, id -> fail("No plan selected"));
-        });
-    try {
-      var catalogue =
-          new SiteArtifacts.Snapshot(
-              List.of(
-                  new SiteArtifacts.Plan(PLAN, Instant.parse("2026-12-09T02:51:00Z"), false, true)),
-              List.of());
-      edt(() -> {
-        pane.records.showRecords(catalogue, Map.of(), PLAN);
-        var rows = (JList<?>) find(pane, "planRecords");
-        var row = rows.getAccessibleContext().getAccessibleChild(0).getAccessibleContext();
-        assertTrue(row.getAccessibleName().contains("Design match not checked"));
-        pane.records.showFreshness(
-            PlanOutOfDateTest.withOlderSnapshot(catalogue, PLAN, PlanDesignMatch.DATES), false);
-        assertTrue(row.getAccessibleName().endsWith(". " + sentence), row.getAccessibleName());
-        assertFalse(row.getAccessibleName().contains("Design match"));
-        return null;
-      });
-      // 215 is the Plan pane of the reported window, where the row has least room.
-      for (int width : new int[] {215, 320}) {
-        capture(pane, width, 380, "plan-row-older-snapshot-" + theme.id());
-        edt(() -> {
-          var owner = (JList<Object>) find(pane, "planRecords");
-          var row =
-              (Container)
-                  owner
-                      .getCellRenderer()
-                      .getListCellRendererComponent(
-                          owner, owner.getModel().getElementAt(0), 0, false, false);
-          var chip =
-              (JLabel) ((BorderLayout) row.getLayout()).getLayoutComponent(BorderLayout.EAST);
-          assertEquals(owner.getWidth() < 250 ? "Out of date" : "Older snapshot", chip.getText());
-          row.setSize(owner.getWidth(), owner.getFixedCellHeight());
-          row.doLayout();
-          var insets = chip.getInsets();
-          int needed =
-              chip.getFontMetrics(chip.getFont()).stringWidth(chip.getText())
-                  + insets.left
-                  + insets.right;
-          assertTrue(
-              chip.getWidth() >= needed,
-              "at " + owner.getWidth() + " px the row cuts the marker short");
-          // The short marker stands for a sentence, which the tooltip gives whole.
-          assertTrue(
-              owner
-                  .getToolTipText(
-                      new MouseEvent(
-                          owner,
-                          MouseEvent.MOUSE_MOVED,
-                          0,
-                          0,
-                          5,
-                          owner.getCellBounds(0, 0).y + 2,
-                          0,
-                          false))
-                  .endsWith(". " + sentence));
-          return null;
-        });
-      }
-      edt(() -> {
-        pane.records.showFreshness(
-            new PlanFreshness(CommandFlow.Facts.EMPTY, catalogue, null, CommandFlow.Inputs.UNKNOWN),
-            false);
-        var rows = (JList<?>) find(pane, "planRecords");
-        var row = rows.getAccessibleContext().getAccessibleChild(0).getAccessibleContext();
-        assertTrue(row.getAccessibleName().contains("Design match not checked"));
-        return null;
-      });
-    } finally {
-      SwingUtilities.invokeAndWait(pane::close);
-    }
-  }
-
-  /// A plan whose Apply was rolled back says so in its row and its summary, with the receipt and
-  /// the time, rather than reading as a plan nobody has applied.
+  /// A plan whose Apply was rolled back says so in its summary, with the time, rather than reading
+  /// as a plan nobody has applied.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void aRolledBackPlanSaysSoAndWhen(Theme theme) throws Exception {
@@ -1487,13 +1406,9 @@ class PlanPaneTest {
       var seenAt = when.plusSeconds(90);
       var seen = Map.of("r-000000000002", CommandTestHooks.artifactDate(seenAt, "Seen by Studio"));
       var rollback = PlanHistory.rollbackOf(catalogue, PLAN);
-      var sentence = PlanList.rolledBack(rollback, seen);
-      assertEquals(
-          "Rolled back by receipt r-2, seen by Studio " + Dates.format(seenAt) + ".", sentence);
-      SwingUtilities.invokeAndWait(
-          () -> assertUnavailableApplyHasNoReapplyOffer(pane, catalogue, seen, sentence));
-      assertEquals(sentence, PlanList.rolledBack(rollback, seen, false));
-      var again = PlanList.rolledBack(rollback, seen, true);
+      var sentence = AppliedChanges.rolledBack(rollback, seen, false);
+      assertEquals("Rolled back, seen by Studio " + Dates.format(seenAt) + ".", sentence);
+      var again = AppliedChanges.rolledBack(rollback, seen, true);
       assertEquals(sentence + " It can be applied again.", again);
 
       showPlanThatCanBeReapplied(pane, again);
@@ -1501,7 +1416,6 @@ class PlanPaneTest {
         capture(pane, width, 420, "plan-rolled-back-" + theme.id());
         SwingUtilities.invokeAndWait(() -> assertReapplyOffer(pane, again));
       }
-      assertDesignDifferenceTakesPriority(pane, catalogue, seen, theme, sentence);
 
       var applied = catalogueWithRollback(new SiteArtifacts.Plan(PLAN, when, true, true));
       assertNull(PlanHistory.rollbackOf(applied, PLAN));
@@ -1525,40 +1439,10 @@ class PlanPaneTest {
                 "r-000000000001", plan.id(), "apply", "rolled_back", "sandbox", plan.modified())));
   }
 
-  private static void assertUnavailableApplyHasNoReapplyOffer(
-      PlanPane pane,
-      SiteArtifacts.Snapshot catalogue,
-      Map<String, ArtifactDate> seen,
-      String sentence) {
-    pane.records.showRecords(catalogue, seen, PLAN);
-    pane.records.applicable(id -> false);
-    var owner = (JList<?>) find(pane, "planRecords");
-    assertEquals(PlanList.ROLLED_BACK, planChip(owner).getText());
-    var name = planRowName(owner);
-    assertTrue(name.endsWith(". " + sentence), name);
-    assertFalse(name.contains("reapply") || name.contains("applied again"), name);
-
-    // Catalogue evidence can rule out Apply before the pane reads the manifest.
-    pane.records.applicable(id -> true);
-    var plan = catalogue.plans().getFirst();
-    pane.records.showRecords(
-        new SiteArtifacts.Snapshot(
-            List.of(new SiteArtifacts.Plan(PLAN, plan.modified(), false, false)),
-            catalogue.receipts(),
-            catalogue.server()),
-        seen,
-        PLAN);
-    assertEquals(PlanList.ROLLED_BACK, planChip(owner).getText());
-    name = planRowName(owner);
-    assertFalse(name.contains("reapply") || name.contains("applied again"), name);
-    pane.records.showRecords(catalogue, seen, PLAN);
-  }
-
   private static void showPlanThatCanBeReapplied(PlanPane pane, String sentence) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       pane.onApply(id -> {});
       pane.setActionAvailability(null, null);
-      pane.records.applicable(id -> true);
     });
     // A rolled-back plan needs saved writes for the Summary to offer Apply again.
     var cells =
@@ -1577,14 +1461,6 @@ class PlanPaneTest {
   }
 
   private static void assertReapplyOffer(PlanPane pane, String sentence) {
-    var owner = (JList<?>) find(pane, "planRecords");
-    var status = planChip(owner);
-    assertEquals(
-        owner.getWidth() < 250 ? PlanList.CAN_REAPPLY : PlanList.ROLLED_BACK_AGAIN,
-        status.getText());
-    assertChipWhole(owner, status);
-    var name = planRowName(owner);
-    assertTrue(name.endsWith(". " + sentence), name);
     var line = (JTextArea) find(pane, "selectedPlanRolledBack");
     assertEquals(sentence, line.getText());
     // The sentence belongs with the counts and must stay visible when Details is collapsed.
@@ -1592,205 +1468,6 @@ class PlanPaneTest {
       assertTrue(component.isVisible(), "the sentence is hidden by " + component);
     assertEquals("Rolled back", ((JLabel) find(pane, "selectedPlanState")).getText());
     assertTrue(Buttons.acts((JButton) find(pane, "applyPlan")));
-  }
-
-  private static void assertDesignDifferenceTakesPriority(
-      PlanPane pane,
-      SiteArtifacts.Snapshot catalogue,
-      Map<String, ArtifactDate> seen,
-      Theme theme,
-      String sentence)
-      throws Exception {
-    SwingUtilities.invokeAndWait(() -> {
-      var facts =
-          new CommandFlow.Facts(
-              List.of(),
-              false,
-              PLAN,
-              false,
-              CommandFlow.Inputs.UNKNOWN,
-              Map.of(PLAN, PlanDesignMatch.CHANGED));
-      pane.records.showRecords(catalogue, seen, PLAN);
-      pane.records.showFreshness(
-          new PlanFreshness(facts, catalogue, null, CommandFlow.Inputs.UNKNOWN), false);
-      pane.updateMetadata(
-          new PlanPane.Metadata("File modified", PlanPane.ApplyReceipt.ROLLED_BACK, "", sentence));
-    });
-    capture(pane, 320, 420, "plan-rolled-back-out-of-date-" + theme.id());
-    SwingUtilities.invokeAndWait(() -> {
-      var owner = (JList<?>) find(pane, "planRecords");
-      assertEquals("Design differs", planChip(owner).getText());
-      var name = planRowName(owner);
-      assertTrue(
-          name.endsWith(", Design differs. " + PlanOutOfDate.DESIGN.sentence() + " " + sentence),
-          name);
-      assertEquals(sentence, ((JTextArea) find(pane, "selectedPlanRolledBack")).getText());
-    });
-  }
-
-  private static <E> Container renderedRow(JList<E> owner, int index, boolean selected) {
-    return (Container)
-        owner
-            .getCellRenderer()
-            .getListCellRendererComponent(
-                owner, owner.getModel().getElementAt(index), index, selected, false);
-  }
-
-  private static JLabel rowDetail(Container row) {
-    return (JLabel) ((BorderLayout) row.getLayout()).getLayoutComponent(BorderLayout.EAST);
-  }
-
-  private static JLabel planChip(JList<?> owner) {
-    return rowDetail(renderedRow(owner, 0, false));
-  }
-
-  private static String planRowName(JList<?> owner) {
-    return renderedRow(owner, 0, false).getAccessibleContext().getAccessibleName();
-  }
-
-  // The chip fits at both widths, using shorter text when space is limited.
-  private static void assertChipWhole(JList<?> owner, JLabel chip) {
-    var row = chip.getParent();
-    row.setSize(owner.getWidth(), owner.getFixedCellHeight());
-    row.doLayout();
-    var insets = chip.getInsets();
-    assertTrue(
-        chip.getWidth()
-            >= chip.getFontMetrics(chip.getFont()).stringWidth(chip.getText())
-                + insets.left
-                + insets.right,
-        "at " + owner.getWidth() + " px the row cuts off " + chip.getText());
-  }
-
-  /// In the narrowest Plan pane each status chip says a shorter word whole, not its long words cut
-  /// short, as "Plan needs atte…" and "Design match n…" were.
-  @ParameterizedTest
-  @EnumSource(Theme.class)
-  @SuppressWarnings("unchecked")
-  void narrowRowsShortenTheirStatusInsteadOfCuttingItOff(Theme theme) throws Exception {
-    var pane =
-        edt(() -> {
-          StudioTheme.install(theme);
-          return new PlanPane(site, id -> {});
-        });
-    try {
-      var when = Instant.parse("2026-12-09T02:51:00Z");
-      var catalogue =
-          new SiteArtifacts.Snapshot(
-              List.of(
-                  new SiteArtifacts.Plan("p-4f764bf3aaaaaaaa", when, false, true),
-                  new SiteArtifacts.Plan("p-929367e3bbbbbbbb", when.plusSeconds(60), false, false)),
-              List.of());
-      edt(() -> {
-        pane.records.showRecords(catalogue, Map.of(), null);
-        return null;
-      });
-      for (int width : new int[] {215, 320}) {
-        capture(pane, width, 300, "plan-status-narrow-" + theme.id());
-        edt(() -> {
-          var owner = (JList<Object>) find(pane, "planRecords");
-          var texts = new ArrayList<String>();
-          for (int index = 0; index < owner.getModel().getSize(); index++) {
-            var row =
-                (Container)
-                    owner
-                        .getCellRenderer()
-                        .getListCellRendererComponent(
-                            owner, owner.getModel().getElementAt(index), index, false, false);
-            var chip =
-                (JLabel) ((BorderLayout) row.getLayout()).getLayoutComponent(BorderLayout.EAST);
-            row.setSize(owner.getWidth(), owner.getFixedCellHeight());
-            row.doLayout();
-            texts.add(chip.getText());
-            assertTrue(
-                chip.getWidth()
-                    >= chip.getFontMetrics(chip.getFont()).stringWidth(chip.getText())
-                        + chip.getInsets().left
-                        + chip.getInsets().right,
-                "at " + owner.getWidth() + " px the row cuts off " + chip.getText());
-            var name = row.getAccessibleContext().getAccessibleName();
-            assertTrue(
-                name.endsWith(", Plan needs attention")
-                    || name.endsWith(", Design match not checked"),
-                name);
-          }
-          assertTrue(
-              texts.contains(owner.getWidth() < 250 ? "Blocked" : "Plan needs attention"),
-              texts.toString());
-          return null;
-        });
-      }
-    } finally {
-      SwingUtilities.invokeAndWait(pane::close);
-    }
-  }
-
-  /// An apply and the rollback of it are told apart in the list, by the engine's word for each.
-  @ParameterizedTest
-  @EnumSource(Theme.class)
-  void receiptRowsNameTheirKindInTheEnginesWords(Theme theme) throws Exception {
-    var pane =
-        edt(() -> {
-          StudioTheme.install(theme);
-          return new PlanPane(site, id -> fail("No plan selected"));
-        });
-    try {
-      var when = Instant.parse("2026-12-09T02:51:00Z");
-      var catalogue = catalogueWithRollback(new SiteArtifacts.Plan(PLAN, when, true, true));
-      SwingUtilities.invokeAndWait(() -> pane.records.showRecords(catalogue, Map.of(), PLAN));
-      for (int width : new int[] {215, 320}) {
-        capture(pane, width, 380, "plan-receipt-kinds-" + theme.id());
-        SwingUtilities.invokeAndWait(() -> {
-          var owner = (JList<?>) find(pane, "planRecords");
-          assertAppliedPlanRow(owner);
-          String rollback = assertReceiptRow(owner, 1, "Roll back");
-          String apply = assertReceiptRow(owner, 2, "Apply");
-          assertTrue(rollback.startsWith("Receipt r-000000000002, Roll back, "), rollback);
-          assertTrue(rollback.endsWith(", sandbox"), rollback);
-          assertTrue(apply.startsWith("Receipt r-000000000001, Apply, "), apply);
-          var hover =
-              new MouseEvent(
-                  owner,
-                  MouseEvent.MOUSE_MOVED,
-                  0,
-                  0,
-                  5,
-                  owner.getCellBounds(1, 1).y + 2,
-                  0,
-                  false);
-          assertTrue(owner.getToolTipText(hover).endsWith(". Kind in the receipt: rollback"));
-        });
-      }
-    } finally {
-      SwingUtilities.invokeAndWait(pane::close);
-    }
-  }
-
-  private static void assertAppliedPlanRow(JList<?> owner) {
-    var row = renderedRow(owner, 0, false);
-    var applied = rowDetail(row);
-    assertEquals(owner.getWidth() < 250 ? "Applied" : "Apply recorded", applied.getText());
-    assertChipWhole(owner, applied);
-    assertTrue(row.getAccessibleContext().getAccessibleName().endsWith(", Apply recorded"));
-  }
-
-  private static String assertReceiptRow(JList<?> owner, int index, String kind) {
-    var row = renderedRow(owner, index, false);
-    var detail = rowDetail(row);
-    row.setSize(owner.getWidth(), owner.getFixedCellHeight());
-    row.doLayout();
-    assertEquals(kind + " · sandbox", detail.getText());
-    // The action fits at narrow widths even if only part of the server name can be shown.
-    int needed =
-        detail.getFontMetrics(detail.getFont()).stringWidth(kind) + detail.getInsets().left;
-    assertTrue(
-        detail.getWidth() >= needed, "at " + owner.getWidth() + " px the row cuts off " + kind);
-    return row.getAccessibleContext().getAccessibleName();
-  }
-
-  private static String planRecordDescription(PlanPane pane) {
-    var owner = (JList<?>) find(pane, "planRecords");
-    return renderedRow(owner, 0, true).getAccessibleContext().getAccessibleName();
   }
 
   @ParameterizedTest

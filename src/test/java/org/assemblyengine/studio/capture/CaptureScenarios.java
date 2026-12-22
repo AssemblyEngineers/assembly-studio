@@ -158,20 +158,19 @@ final class CaptureScenarios {
         stage -> stage.run("view.review"));
     add(
         "plans",
-        "The current design's plan status",
+        "The plan and what it would change",
         List.of(LAPTOP),
-        stage -> stage.run("studio.plan-current"));
+        stage -> stage.run("view.plan"));
     add(
         "plan-history",
-        "Saved plans and receipts",
+        "What was applied to the world",
         List.of(LAPTOP),
-        stage -> stage.run("studio.plan-history"));
+        stage -> stage.run("plan.show-history"));
     add(
         "material",
         "The current design's plan materials",
         List.of(LAPTOP),
         stage -> {
-          stage.run("studio.plan-current");
           stage.run("view.material");
           // The count runs off the event thread, and the pane says nothing of it until it starts,
           // so wait for a total rather than for the progress line to go.

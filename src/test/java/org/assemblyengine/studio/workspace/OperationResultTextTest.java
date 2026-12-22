@@ -43,7 +43,7 @@ class OperationResultTextTest {
     assertEquals(
         "Some receipts still need checking.\n\nWorld snapshot\n"
             + SNAPSHOT
-            + "\n\nReceipts\n"
+            + "\n\nApplied changes\n"
             + DIFFERENT
             + "  Differences\n"
             + UNCHECKED
@@ -64,7 +64,7 @@ class OperationResultTextTest {
             "Check later.");
 
     assertEquals(
-        "Check later.\n\nReceipts\n" + UNCHECKED + "  Not checked",
+        "Check later.\n\nApplied changes\n" + UNCHECKED + "  Not checked",
         OperationResultText.verification(state));
   }
 
@@ -79,12 +79,12 @@ class OperationResultTextTest {
             "Read after roll back.");
 
     assertEquals(
-        "Roll back · example · Saved receipts · r-1", OperationResultText.label(state.operation()));
+        "Roll back · example · Saved records · r-1", OperationResultText.label(state.operation()));
     assertEquals(
         "Rollback verification\nNo block comparison result is available.\nRead after roll back."
             + "\n\nWorld snapshot\n"
             + SNAPSHOT
-            + "\n\nRollback receipts\nOriginal Apply receipts are unavailable for this run.\n"
+            + "\n\nRollbacks\nThe original applied changes are unavailable for this run.\n"
             + UNCHECKED,
         OperationResultText.verification(state));
   }
@@ -104,7 +104,7 @@ class OperationResultTextTest {
         report.contains("Positions left alone and unrelated regions are outside the comparison."));
     assertTrue(
         report.endsWith(
-            "Completed reversals and original Apply receipts\n"
+            "Completed reversals and the changes they reversed\n"
                 + REVERSAL
                 + " reverses "
                 + UNCHECKED));

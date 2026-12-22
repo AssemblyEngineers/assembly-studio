@@ -41,7 +41,7 @@ public record PaneSpec(
           case "inspector" -> "Inspect the selected element or site settings.";
           case "agent" -> "Work with an agent on this site.";
           case "review" -> "Decide which changes to keep.";
-          case "plan" -> "Inspect plans and receipts for this site.";
+          case "plan" -> "See what the plan would change and what was applied.";
           case "annotations" -> "View and edit annotations on this site.";
           default -> title();
         };

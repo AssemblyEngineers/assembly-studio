@@ -38,7 +38,6 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
-import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.junit.jupiter.api.AfterEach;
@@ -112,7 +111,6 @@ class CompareAvailabilityTest {
     edt(() -> {
       // Until the read arrives, every surface still gives the last answer it read.
       assertNull(view.unavailableReason(COMPARE));
-      assertTrue(Buttons.acts(compareButton(view)));
       read.run();
       standIns.catalog.set(Runnable::run);
       find.enter();
@@ -130,7 +128,7 @@ class CompareAvailabilityTest {
     copy(STAGED, "staged", plans);
     var view = open(DemoSite.openLocal(site));
     awaitReady(view);
-    edt(() -> compareButton(view).doClick(0));
+    edt(() -> openPlanMenu(view).doClick(0));
     var comparison = edt(view::activeComparison);
     assertNotNull(comparison);
     @SuppressWarnings("unchecked")
@@ -163,9 +161,6 @@ class CompareAvailabilityTest {
 
     var sample = open(DemoSite.open(SAMPLE));
     edt(() -> {
-      sample.run("studio.plan-history");
-      assertFalse(compareButton(sample).isVisible(), "History offers no Compare");
-      assertFalse(compareButton(sample).explanation().isVisible());
       assertNull(menuItem(MenuBars.build(sample), COMPARE), "the Plan menu offers no Compare");
       assertNotEquals(COMPARE, FindActionProbe.search(sample, "Compare plans").first());
       for (var id : List.of(CommandFlow.PLAN, CommandFlow.RENDER)) {
@@ -205,13 +200,12 @@ class CompareAvailabilityTest {
     });
   }
 
-  /// Presses the History button, the Plan menu item and the Find action row in turn. Each opens the
-  /// comparison, which is closed before the next.
+  /// Presses the Plan menu item and the Find action row in turn. Each opens the comparison, which
+  /// is closed before the next.
   private static void pressEachReadySurfaceAndCloseTheComparison(WorkspaceView view)
       throws Exception {
     List<Runnable> presses =
         List.of(
-            () -> compareButton(view).doClick(0),
             () -> {
               var item = openPlanMenu(view);
               assertTrue(item.isEnabled());
@@ -231,18 +225,9 @@ class CompareAvailabilityTest {
 
   private static void assertBlocked(WorkspaceView view, String reason) throws Exception {
     edt(() -> {
-      showHistory(view);
       var full = view.unavailableReason(COMPARE);
       assertNotNull(full);
       assertTrue(full.startsWith(reason), full);
-
-      var button = compareButton(view);
-      assertTrue(button.isVisible(), "a blocked Compare keeps its place");
-      assertFalse(Buttons.acts(button));
-      assertEquals(full, button.getAccessibleContext().getAccessibleDescription());
-      var explanation = button.explanation();
-      assertTrue(explanation.isVisible(), "History says what Compare needs");
-      assertEquals(full, explanation.getText());
 
       var item = openPlanMenu(view);
       assertFalse(item.isEnabled());
@@ -264,19 +249,17 @@ class CompareAvailabilityTest {
   private static void awaitBlocked(WorkspaceView view, String reason) throws Exception {
     await(
         () -> {
-          var shown = compareButton(view).getAccessibleContext().getAccessibleDescription();
-          return !Buttons.acts(compareButton(view)) && shown != null && shown.startsWith(reason);
+          var shown = view.unavailableReason(COMPARE);
+          return shown != null && shown.startsWith(reason);
         },
         "Compare to say: " + reason);
     assertBlocked(view, reason);
   }
 
   private static void awaitReady(WorkspaceView view) throws Exception {
-    edt(() -> showHistory(view));
-    await(() -> Buttons.acts(compareButton(view)), "Compare to be ready");
+    await(() -> view.unavailableReason(COMPARE) == null, "Compare to be ready");
     edt(() -> {
       assertNull(view.unavailableReason(COMPARE));
-      assertFalse(compareButton(view).explanation().isVisible());
       assertTrue(openPlanMenu(view).isEnabled());
       var find = FindActionProbe.search(view, "Compare plans");
       assertEquals(COMPARE, find.first());
@@ -285,12 +268,6 @@ class CompareAvailabilityTest {
 
   private static String reasonOf(WorkspaceView view) throws Exception {
     return edt(() -> view.unavailableReason(COMPARE));
-  }
-
-  private static void showHistory(WorkspaceView view) {
-    var item = menuItem(MenuBars.build(view), "studio.plan-history");
-    assertNotNull(item);
-    item.doClick(0);
   }
 
   private static JMenuItem openPlanMenu(WorkspaceView view) {
@@ -322,10 +299,6 @@ class CompareAvailabilityTest {
           && id.equals(item.getClientProperty("studio.actionId"))) return item;
     }
     return null;
-  }
-
-  private static StudioKit.Command compareButton(WorkspaceView view) {
-    return (StudioKit.Command) find(view, COMPARE);
   }
 
   /// Finds a component by name whether or not it is showing, since a hidden one counts too.

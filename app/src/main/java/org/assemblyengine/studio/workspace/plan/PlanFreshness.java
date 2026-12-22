@@ -92,8 +92,7 @@ public record PlanFreshness(
     return PlanOutOfDate.of(
         issue,
         SnapshotAge.pickerNote(made, before, used, now),
-        SnapshotAge.outOfDate(made, before, used, now),
-        SnapshotAge.rowNote(made, before, used, now));
+        SnapshotAge.outOfDate(made, before, used, now));
   }
 
   String currentPlan(boolean dirty) {
@@ -157,7 +156,7 @@ public record PlanFreshness(
     return new CurrentDesignPlan(null, note + nextStep(action), action);
   }
 
-  private static String nextStep(String action) {
+  static String nextStep(String action) {
     if (CommandFlow.FETCH.equals(action)) return "Fetch a world snapshot and block list first.";
     if (CommandFlow.PLAN.equals(action)) return "Create a plan for the current design.";
     if (CommandFlow.NEW_DESIGN.equals(action)) return "Add a design file before creating a plan.";

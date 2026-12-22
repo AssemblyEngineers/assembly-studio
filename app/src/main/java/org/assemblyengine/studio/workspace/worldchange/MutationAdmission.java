@@ -34,7 +34,7 @@ record MutationAdmission(Refusal review, Refusal dryRun, Refusal write) {
     WAIT_FOR_DRY_RUN("Wait for the dry run to finish."),
     EARLIER_COMMAND("Check the earlier command before trying again."),
     INCOMPLETE_SCOPE(
-        "Studio can’t name every stage this would roll back. Roll back one receipt instead."),
+        "Studio can’t name every stage this would roll back. Roll back one applied change instead."),
     ACKNOWLEDGEMENT("Acknowledge the change before running.");
 
     private final String reason;

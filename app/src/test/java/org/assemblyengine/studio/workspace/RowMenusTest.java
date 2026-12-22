@@ -250,32 +250,6 @@ class RowMenusTest {
   }
 
   @Test
-  void planAndReceiptRowsOfferWhatAppliesToThem() throws Exception {
-    demo();
-    SwingUtilities.invokeAndWait(() -> {
-      var records = view.planPane().records;
-      var list = find(records, JList.class);
-      int plan = -1;
-      int receipt = -1;
-      for (int i = 0; i < list.getModel().getSize(); i++) {
-        var row = list.getModel().getElementAt(i).toString();
-        if (plan < 0 && row.contains("receipt=false")) plan = i;
-        if (receipt < 0 && row.contains("receipt=true")) receipt = i;
-      }
-      assertTrue(plan >= 0, "the demo lists a plan");
-      list.setSelectedIndex(plan);
-      // Compare and Render need a local site, and Apply and Roll back stay in the pane.
-      assertEquals(
-          List.of("plan.show-in-preview", "-", "plan.copy-id"),
-          ContextMenus.ids(records.menuForSelected()));
-      if (receipt >= 0) {
-        list.setSelectedIndex(receipt);
-        assertEquals(List.of("plan.copy-id"), ContextMenus.ids(records.menuForSelected()));
-      }
-    });
-  }
-
-  @Test
   void aRunRowOffersStopWhileRunningAndAlwaysCopyAndClear() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);

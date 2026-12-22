@@ -10,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.awt.Component;
 import java.awt.Container;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
@@ -27,7 +26,6 @@ import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
-import javax.swing.JList;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -41,7 +39,6 @@ import org.assemblyengine.studio.lsp.EngineNotice;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.Theme;
-import org.assemblyengine.studio.ui.Chip;
 import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
@@ -51,7 +48,6 @@ import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.command.PlanDesignMatch;
-import org.assemblyengine.studio.workspace.command.PlanOutOfDate;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.plan.PlanGenerationPanel;
 import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
@@ -265,9 +261,6 @@ class PlanFreshnessWorkspaceTest {
     assertEquals(PlanDesignMatch.CHECKING.note(), planNote(view));
     assertNull(view.currentDesignPlan().id());
     assertTrue(view.planOutOfDateSentence(plan).contains(PlanDesignMatch.CHECKING.note()));
-    var rows = (JList<?>) named(view.planPane(), "planRecords");
-    var marker = WorkspaceTestSupport.component(firstRow(rows), Chip.class).getText();
-    assertTrue(List.of(PlanOutOfDate.CHECKING_DESIGN, "Checking").contains(marker), marker);
     assertFalse(view.toolbarCommands().contains(CommandFlow.APPLY));
     var savedApply = (JButton) named(view.planPane(), "applyPlan");
     assertTrue(savedApply.isEnabled(), "The saved plan remains available for deliberate review.");
@@ -477,8 +470,6 @@ class PlanFreshnessWorkspaceTest {
       String summary = ((JTextArea) named(view.planPane(), "selectedPlanSnapshotLine")).getText();
       assertTrue(summary.contains(SOLVE_STEP), summary);
       assertTrue(summary.contains("Apply opens a review for this saved plan."), summary);
-      assertTrue(
-          rowName((JList<?>) named(view.planPane(), "planRecords")).contains("Design differs"));
       screenshot(view, theme, "undo");
       return null;
     });
@@ -532,7 +523,7 @@ class PlanFreshnessWorkspaceTest {
                 + id
                 + "<br>Confirmed "
                 + Dates.format(Instant.ofEpochMilli(state.planned().createdAt()))
-                + "<br>This site has no local receipts.</html>",
+                + "<br>This site has no record of an Apply.</html>",
             picker.getToolTipText());
         assertFalse(WorldChangeTestHooks.button(panel, "mutationReview").isEnabled());
         assertEquals("", view.applyPlanNotice(target.inspected("sha256:" + "0".repeat(64))));
@@ -543,15 +534,6 @@ class PlanFreshnessWorkspaceTest {
       }
       return null;
     });
-  }
-
-  private static <E> String rowName(JList<E> list) {
-    return firstRow(list).getAccessibleContext().getAccessibleName();
-  }
-
-  private static <E> Component firstRow(JList<E> list) {
-    return list.getCellRenderer()
-        .getListCellRendererComponent(list, list.getModel().getElementAt(0), 0, true, false);
   }
 
   private static void screenshot(WorkspaceView view, Theme theme, String state) throws Exception {

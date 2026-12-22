@@ -163,11 +163,11 @@ public final class MutationOutcome {
               "Studio couldn’t confirm that the command had stopped when it collected the result. If it is still running, stop it and its child processes before trying again. Its output cannot prove what changed in the world.";
           case STARTUP_FAILURE -> "Process startup did not complete; outcome is unknown.";
           case REPORTED_SUCCESS ->
-              "The engine reported completion. This report does not prove the world’s current state. Fetch a world snapshot and check the receipt.";
+              "The engine reported completion. This report does not prove the world’s current state. Fetch a world snapshot and check the applied change.";
           case REPORTED_REFUSAL ->
-              "The engine reported a refusal. This report cannot prove that nothing changed in the world. Inspect the receipt before trying again.";
+              "The engine reported a refusal. This report cannot prove that nothing changed in the world. Inspect the saved record before trying again.";
           case REPORTED_FAULT ->
-              "The engine reported a failure. Some world changes may already have happened. Inspect the receipt before trying again.";
+              "The engine reported a failure. Some world changes may already have happened. Inspect the saved record before trying again.";
           case INTERRUPTED -> "The process was interrupted; outcome is unknown.";
           case LIMITED -> "Process output exceeded the capture limit; outcome is unknown.";
           case INVALID_UTF8 -> "Process output contained invalid UTF-8; outcome is unknown.";

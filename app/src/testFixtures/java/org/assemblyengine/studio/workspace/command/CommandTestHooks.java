@@ -282,9 +282,8 @@ public final class CommandTestHooks {
     return PlanEvidence.applied(receipt);
   }
 
-  public static PlanOutOfDate outOfDate(
-      boolean design, String inputsBrief, String inputsSentence, String inputsNote) {
-    return PlanOutOfDate.of(design, inputsBrief, inputsSentence, inputsNote);
+  public static PlanOutOfDate outOfDate(boolean design, String inputsBrief, String inputsSentence) {
+    return PlanOutOfDate.of(design, inputsBrief, inputsSentence);
   }
 
   public static ServerChoices serverChoicesFromFile(

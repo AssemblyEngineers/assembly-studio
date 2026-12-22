@@ -35,7 +35,7 @@ public record CommandDefaults(
     LocalFiles files,
     Map<String, String> labels) {
   public static final String APPLY_RECORDED = "Apply recorded";
-  public static final String NO_COMPLETED_APPLY = "No completed Apply receipt found";
+  public static final String NO_COMPLETED_APPLY = "No completed Apply recorded";
   private static final Pattern PREFIXED_DIGEST = Pattern.compile("sha256:([0-9a-f]{1,64})");
 
   public CommandDefaults {

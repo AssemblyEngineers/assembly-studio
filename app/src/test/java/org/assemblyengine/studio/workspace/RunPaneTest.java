@@ -685,7 +685,8 @@ class RunPaneTest {
         assertFalse(((JButton) find(pane, "runCancel")).isEnabled());
         assertFalse(((JButton) find(pane, "runClear")).isEnabled());
         assertTrue(
-            textIn(pane).contains("An Apply or Roll back has its receipt in the Plan pane."),
+            textIn(pane)
+                .contains("An Apply or Roll back is listed under History in the Plan pane."),
             "the empty state says where an Apply or Roll back is recorded: " + textIn(pane));
       } finally {
         pane.close();

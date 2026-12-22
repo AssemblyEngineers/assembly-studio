@@ -667,7 +667,7 @@ public final class RenderPanel extends StudioPanel {
         backend == null
             ? "Open a local site to see saved renders."
             : savedPlanAvailable
-                ? "Select a plan to see its renders."
+                ? "Open a plan to see its renders."
                 : "Renders are saved with a plan.");
   }
 

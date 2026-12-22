@@ -50,11 +50,12 @@ checked result. Use the normal app workflow when checking a change.
 Use sentence case for app headings, labels, buttons and menus. Use plain second person
 or neutral statements. State what happened and offer the next action where the user
 needs it. Keep exact Engine commands and output unchanged. Use site, design file,
-element, cells, plan, receipt and finding for Engine concepts. Call the registry a
+element, cells, plan and finding for Engine concepts. Call a receipt an applied change, or a
+rollback when it records one, and call its file a record. Call the registry a
 block list and fetched blocks a world snapshot in interface text.
 
 Keep uncertainty explicit when a command may still be running or the world state is
-unknown. A local receipt or process report records an outcome. Use the date label
+unknown. A local record or process report records an outcome. Use the date label
 that matches what Studio knows, such as File modified or Seen by Studio.
 
 Comments explain the reason for a decision. Use commas, periods or parentheses in

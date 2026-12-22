@@ -101,7 +101,7 @@ public final class ReceiptStoreInspection {
     public String rollbackStoreProblem() {
       return switch (status) {
         case RECORDED -> null;
-        case ABSENT -> "The receipt store is missing.";
+        case ABSENT -> "The receipts folder is missing.";
         // The engine writes a receipt's files one at a time, so a missing one may still be on its
         // way. Studio can't tell a running command from one that stopped.
         case PARTIAL ->
@@ -206,11 +206,11 @@ public final class ReceiptStoreInspection {
     } catch (ReceiptSchema.Unsupported | ReceiptRequestSchema.Unsupported e) {
       return failure(Status.UNSUPPORTED, "Unsupported receipt data");
     } catch (ArtifactJson.LimitException e) {
-      return failure(Status.REFUSED, "Receipt store exceeds inspection limit");
+      return failure(Status.REFUSED, "Receipts folder exceeds inspection limit");
     } catch (IllegalArgumentException | CharacterCodingException e) {
-      return failure(Status.MALFORMED, "Malformed receipt store");
+      return failure(Status.MALFORMED, "Malformed receipts folder");
     } catch (IOException | SecurityException | DirectoryIteratorException e) {
-      return failure(Status.UNREADABLE, "Cannot read receipt store");
+      return failure(Status.UNREADABLE, "Cannot read the receipts folder");
     }
   }
 
@@ -252,7 +252,7 @@ public final class ReceiptStoreInspection {
     return new Inspection(
         new Result(
             Status.ABSENT,
-            "Receipt store absent",
+            "Receipts folder absent",
             List.of(),
             pending,
             new AcceptedReceipts(root, Map.of())),

@@ -247,7 +247,7 @@ public final class OperationReadRunner implements OperationFollowThrough.Runner 
   private static String receiptCheckRefusal(Invocation check) {
     var target = check.readTarget();
     if (target == null)
-      return "The saved check has no reviewed engine. Open Check receipt against world to review a new check.";
+      return "The saved check has no reviewed engine. Open Check applied change against world to review a new check.";
     return switch (target.validateExecutable(check.executable())) {
       case MATCH -> null;
       case CHANGED -> "The reviewed engine has changed. Restore it before retrying.";

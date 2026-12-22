@@ -15,7 +15,7 @@ class NextStepRefusalTest {
   void withNoPlanOpenTheRefusalNamesTheNewestPlan() {
     assertEquals(
         "No plan is open. Apply uses the newest saved plan, p-6078b9ce. This plan records findings"
-            + " that prevent Apply. Select it in Plans to see them.",
+            + " that prevent Apply. Show the current plan to see them.",
         NextStep.newestPlanRefusal(PlanEvidence.FINDINGS, null, NEWEST, false));
   }
 

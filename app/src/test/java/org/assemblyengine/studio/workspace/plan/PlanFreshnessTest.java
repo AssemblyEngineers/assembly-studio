@@ -46,7 +46,7 @@ class PlanFreshnessTest {
     var site = plans(new CommandFlow.Inputs(AFTER, null));
     assertNull(site.compare(NEWEST, false));
     var older = site.compare(SELECTED, false);
-    assertEquals("Older snapshot", older.row());
+    assertEquals("Older world snapshot", older.brief());
     assertTrue(older.inputs());
     assertFalse(older.design());
     assertTrue(older.sentence().contains("older world snapshot"));

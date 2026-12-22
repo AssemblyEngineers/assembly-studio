@@ -18,9 +18,9 @@ public enum CommandForm {
 
   public static final String PLAN_MISSING = "The selected plan is no longer available.";
   private static final String RECEIPT_MISSING =
-      "The selected receipt is no longer available. Choose a saved receipt.";
+      "The selected applied change is no longer available. Choose another.";
   private static final String ROLLBACK_UNAVAILABLE =
-      "This receipt cannot be rolled back. Choose a completed Apply that has not been rolled back.";
+      "This change cannot be rolled back. Choose a completed Apply that has not been rolled back.";
 
   public record Selection(
       CommandDefaults choices, String refusal, CommandTarget target, PlanInspection.Result plan) {
@@ -60,7 +60,7 @@ public enum CommandForm {
   public String selectionChangedReason() {
     return readsPlanTarget()
         ? "This plan changed. Choose it again or choose another plan."
-        : "This receipt changed. Choose it again or choose another receipt.";
+        : "The file recording this change was modified. Choose the change again or choose another.";
   }
 
   String refusal(String id, CommandDefaults available) {
@@ -96,7 +96,7 @@ public enum CommandForm {
       var reason =
           readsPlanTarget()
               ? "This plan belongs to another site."
-              : "This receipt belongs to another site.";
+              : "This applied change belongs to another site.";
       return new Selection(available, reason);
     }
     // Discovery can fail because of another receipt. Only a direct read can say whether the
@@ -128,7 +128,8 @@ public enum CommandForm {
     if (this == CHECK) return readCheckReceipt(target, available, result);
     if (target.changed(result.version()))
       return new Selection(
-          available, "This receipt changed. Read it again before opening the command.");
+          available,
+          "The file recording this change was modified. Read it again before opening the command.");
     if (relationships != null) {
       var reason = ReceiptEligibility.rollbackReason(result.receipt());
       if (reason != null) return new Selection(available, reason);
@@ -148,7 +149,9 @@ public enum CommandForm {
       CommandTarget target, CommandDefaults available, ReceiptInspection.Result result) {
     var refusal =
         checkReceiptRefusal(
-            target, result, "This receipt changed. Read it again before opening the command.");
+            target,
+            result,
+            "The file recording this change was modified. Read it again before opening the command.");
     if (refusal != null) return new Selection(available, refusal);
     // The targeted read can be newer than the headers read for the picker.
     var current =

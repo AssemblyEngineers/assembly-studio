@@ -216,7 +216,7 @@ class WorkspaceFlowTest {
   }
 
   /// The Plan pane leads with the current design: what its next plan would change, where Apply
-  /// would send it, and the step to take. Saved plans and receipts follow as history.
+  /// would send it, and the step to take.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void planPaneLeadsWithTheCurrentDesignAndWhereApplyWouldSendIt(Theme theme) throws Exception {
@@ -240,12 +240,6 @@ class WorkspaceFlowTest {
         assertTrue(Buttons.acts(lead.step()));
         assertFalse(
             find(view.planPane(), "selectedPlanCreate").isVisible(), "one Create plan button");
-        // Compare, beside the history, says why it waits in text a reader can reach.
-        var compare = find(view.planPane(), "planHistoryCompare");
-        BlockedButtons.assertInert(compare);
-        assertEquals(
-            view.unavailableReason("plan.compare"),
-            compare.getAccessibleContext().getAccessibleDescription());
       });
       ReviewScreenshotTest.shoot("plan-pane-lead", theme, view.planPane(), new Dimension(420, 520));
     } finally {

@@ -217,7 +217,7 @@ class CommandFormReadsTest {
       release.countDown();
     }
     assertEquals(
-        "This receipt changed. Read it again before opening the command.",
+        "The file recording this change was modified. Read it again before opening the command.",
         delivered.get(5, TimeUnit.SECONDS).refusal());
     assertEquals(3, calls.get());
   }

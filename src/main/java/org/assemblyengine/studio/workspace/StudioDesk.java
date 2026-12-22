@@ -5,7 +5,6 @@ import static org.assemblyengine.studio.workspace.StudioKit.Command;
 import static org.assemblyengine.studio.workspace.StudioKit.bar;
 import static org.assemblyengine.studio.workspace.StudioKit.command;
 import static org.assemblyengine.studio.workspace.StudioKit.compact;
-import static org.assemblyengine.studio.workspace.StudioKit.copy;
 import static org.assemblyengine.studio.workspace.StudioKit.head;
 import static org.assemblyengine.studio.workspace.StudioKit.sidebar;
 import static org.assemblyengine.studio.workspace.StudioKit.surface;
@@ -64,7 +63,6 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.PaneCard;
-import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Splitter;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
@@ -82,7 +80,6 @@ import org.assemblyengine.studio.workspace.dock.PaneResize;
 import org.assemblyengine.studio.workspace.dock.PaneSpec;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
 import org.assemblyengine.studio.workspace.dock.WorkspaceFit;
-import org.assemblyengine.studio.workspace.plan.PlanFreshness;
 import org.assemblyengine.studio.workspace.run.RunPane;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough;
 
@@ -120,14 +117,8 @@ public final class StudioDesk extends StudioPanel
   private final NoteHandoff handoff;
   private final JLabel cut = Ui.small("", "warning-text");
   private final JPanel warning;
-  private final Prose reason = copy("");
-  private final JPanel planHome = surface(new BorderLayout(), "surface-panel");
-  private final JPanel planBook = plainDeck();
-  private final Command history;
-  private final Command nextStep;
-  private final Command staging;
   private final CellEditor cells;
-  private boolean historic, expanded, placing, disposed;
+  private boolean expanded, placing, disposed;
   private String active = "site", pinned, output, document = "editor";
   private final Map<String, PaneRegion> moved = new HashMap<>();
   private final Map<String, FloatingPane> floating = new LinkedHashMap<>();
@@ -140,8 +131,6 @@ public final class StudioDesk extends StudioPanel
   private final Command expandPreview;
   private final Command inspectorButton;
   private final JPanel surfaces;
-  // The current plan's next step, gone from the stack with its gap when there is none.
-  private final JPanel planSteps;
   private final Command editHere, previewHere;
   private final KeyboardFocusManager keyboard =
       KeyboardFocusManager.getCurrentKeyboardFocusManager();
@@ -197,16 +186,9 @@ public final class StudioDesk extends StudioPanel
     surfaces = bar(editHere, previewHere);
     mountToolbar();
     configureToolActions(actions);
-    registerPlanActions(actions);
     handoff = new NoteHandoff(owner, notes, () -> focusPane("agent"));
     stopSelection = notes.onNoteSelection(this::scheduleRefresh);
     registerExplore();
-    history = command(owner, "studio.plan-history", "View history", "receipt");
-    nextStep = command(owner, CommandFlow.PLAN, "Create plan…", "plan-again");
-    staging =
-        command(owner, CommandFlow.STAGING, Actions.get(CommandFlow.STAGING).name(), "plan-again");
-    planSteps = Ui.row(0, nextStep, staging);
-    mountPlanHome();
     warning =
         bar(
             cut,
@@ -340,29 +322,6 @@ public final class StudioDesk extends StudioPanel
         : "Make the window taller to split the drawer.";
   }
 
-  private void registerPlanActions(SiteActions actions) {
-    actions.register(
-        SiteAction.of(
-                "studio.plan-history",
-                "Show plan history",
-                () -> {
-                  showPane("plan");
-                  historic = true;
-                  updatePlans();
-                  DockHost.focusIn(planBook);
-                })
-            .inMenu("View"));
-    actions.register(
-        SiteAction.of(
-            "studio.plan-current",
-            "Show current design",
-            () -> {
-              showPane("plan");
-              historic = false;
-              updatePlans();
-            }));
-  }
-
   private void registerExplore() {
     registry.register(
         new PaneSpec(
@@ -375,29 +334,6 @@ public final class StudioDesk extends StudioPanel
             false,
             "studio.explore",
             explore));
-  }
-
-  private void mountPlanHome() {
-    int inset = px("space-12");
-    // A command brings its own padding. The text takes the same, so words and icons share one edge
-    // and that edge is the pane title's above them.
-    int lead = px("space-8");
-    reason.setName("currentDesignPlanStatus");
-    planHome.setBorder(Ui.pad(inset, inset - lead, inset, inset));
-    var title = Ui.title("Current design");
-    for (var text : List.of(title, reason)) text.setBorder(Ui.pad(0, lead, 0, 0));
-    var content = Ui.stack(px("space-12"), title, reason);
-    if (!owner.exploringSample()) {
-      content.add(planSteps);
-      var past =
-          copy("Open history to compare saved plans or check receipts from earlier changes.");
-      past.setBorder(Ui.pad(0, lead, 0, 0));
-      content.add(past);
-      content.add(Ui.row(0, history));
-    }
-    planHome.add(content, BorderLayout.NORTH);
-    planBook.add(planHome, "home");
-    owner.view3dPane().onModeChange(this::scheduleRefresh);
   }
 
   private void mountPreviewChrome() {
@@ -536,16 +472,11 @@ public final class StudioDesk extends StudioPanel
             actions.add(command(owner, "annotations.add-by-click", "Annotate", "annotation"));
         case "agent" -> actions.add(command(owner, "view.review", "Review", "proposal"));
         case "review" -> actions.add(command(owner, "view.agent", "Agent", "agent"));
+        case "plan" -> actions.add(command(owner, "plan.show-history", "History", "receipt"));
         default -> {}
       }
     }
-    if (pane.id().equals("plan")) {
-      var savedPlans = surface(new BorderLayout(), "surface-panel");
-      savedPlans.add(historyHead(), BorderLayout.NORTH);
-      savedPlans.add(content);
-      planBook.add(savedPlans, "history");
-      page.add(planBook);
-    } else page.add(content);
+    page.add(content);
     if (pane.id().equals("annotations")) {
       page.add(
           bar(command(owner, "studio.discuss-note", "Discuss with agent", "agent")),
@@ -555,20 +486,6 @@ public final class StudioDesk extends StudioPanel
     if (pane.region() == PaneRegion.RIGHT && pinned == null) pinned = pane.id();
     pages.put(pane.id(), new PanePage(page, List.copyOf(dockedControls), drawerControls));
     deck(pane).add(page, pane.id());
-  }
-
-  /// History says what Compare needs until the site has two plans, since that is the step the
-  /// person can take next.
-  private JPanel historyHead() {
-    var compare = command(owner, "plan.compare", "Compare", "proposal");
-    var needs = compare.explanation();
-    needs.setBorder(Ui.pad(0, px("space-8"), px("space-4"), px("space-8")));
-    var head = surface(new BorderLayout(), "surface-panel");
-    head.add(
-        bar(command(owner, "studio.plan-current", "Current design", "design-file"), compare),
-        BorderLayout.NORTH);
-    head.add(needs);
-    return head;
   }
 
   private DrawerControls mountDrawerControls(
@@ -765,7 +682,6 @@ public final class StudioDesk extends StudioPanel
       refreshCommandButtons();
       if (isOpen("explore")) explore.refresh();
       if (isOpen("agent")) handoff.refresh();
-      if (isOpen("plan")) updatePlans();
     });
   }
 
@@ -774,52 +690,6 @@ public final class StudioDesk extends StudioPanel
   private void refreshCommandButtons() {
     StudioKit.refreshCommands(this);
     for (var pane : floating.values()) StudioKit.refreshCommands(pane.window);
-  }
-
-  private void updatePlans() {
-    select(planBook, historic ? "history" : "home");
-    if (historic) return;
-    var toolbar = owner.toolbarCommands();
-    var current = owner.currentDesignPlan();
-    String message =
-        owner.exploringSample()
-            ? "This sample contains no saved plans or receipts."
-            : owner.demo()
-                ? "Open a saved plan or receipt from this recorded site."
-                : toolbar.contains(CommandFlow.NEW_DESIGN)
-                    ? "Add a design before creating a plan."
-                    : currentPlanMessage(current);
-    if (!message.equals(reason.getText())) reason.setText(message);
-    boolean review =
-        current.id() != null
-            && owner.hasPlanInputs()
-            && (toolbar.contains(CommandFlow.APPLY) || toolbar.contains(CommandFlow.RENDER));
-    history.setText(review ? "Review saved plans" : "View history");
-    nextStep.setVisible(
-        CommandFlow.PLAN.equals(current.nextAction()) && toolbar.contains(CommandFlow.PLAN));
-    nextStep.refresh();
-    staging.setVisible(
-        CommandFlow.STAGING.equals(current.nextAction()) && staging.refresh().isEmpty());
-    planSteps.setVisible(nextStep.isVisible() || staging.isVisible());
-  }
-
-  private String currentPlanMessage(PlanFreshness.CurrentDesignPlan current) {
-    if (current.id() == null) return current.text();
-    var message = "Current plan " + current.id() + "\n" + current.text();
-    if (!isOpen("view3d")) return message;
-    var preview = owner.view3dPane();
-    String shown =
-        switch (preview.mode()) {
-          case SCENE, PLAN, ELEVATION -> {
-            var inspected = owner.previewData().displayedPlan();
-            yield inspected == null ? null : inspected.id();
-          }
-          case RENDER -> preview.renders().selectedPlanId();
-          case PROFILE -> null;
-        };
-    return shown == null || current.id().equals(shown)
-        ? message
-        : message + "\nPreview plan " + shown + ".";
   }
 
   private PaneRegion region(PaneSpec spec) {
@@ -973,10 +843,6 @@ public final class StudioDesk extends StudioPanel
         }
       }
     }
-    if (id.equals("plan")) {
-      historic = true;
-      updatePlans();
-    }
     if (id.equals("explore")) explore.refresh();
     sync();
   }
@@ -993,10 +859,10 @@ public final class StudioDesk extends StudioPanel
       closePane(id);
       focusPane("editor");
     } else if (id.equals("plan")) {
+      // The pane opens on the plan, whatever was last looked up in its history.
       showPane(id);
-      historic = false;
-      updatePlans();
-      DockHost.focusIn(planHome);
+      owner.planPane().showSummary();
+      DockHost.focusIn(owner.planPane());
     } else focusPane(id);
   }
 
@@ -1306,7 +1172,6 @@ public final class StudioDesk extends StudioPanel
     fields.put("source", document);
     fields.put("preview", previewOpen);
     fields.put("last", lastSurface);
-    fields.put("history", historic);
     fields.put("left", saved.left());
     fields.put("right", saved.right());
     if (!Double.isNaN(saved.editor())) fields.put("editor", saved.editor());
@@ -1359,7 +1224,6 @@ public final class StudioDesk extends StudioPanel
             available(fields.get("source"), PaneRegion.CENTER, "editor"), "editor");
     previewOpen = !Boolean.FALSE.equals(fields.get("preview"));
     lastSurface = "view3d".equals(fields.get("last")) ? "view3d" : "editor";
-    historic = Boolean.TRUE.equals(fields.get("history"));
     saved =
         new PaneLayout.Sizes(
             size(fields.get("left"), saved.left()),

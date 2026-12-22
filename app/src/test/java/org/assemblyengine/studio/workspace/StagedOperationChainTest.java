@@ -197,7 +197,7 @@ class StagedOperationChainTest {
           stageRows(panel));
     });
     submit(panel, command);
-    awaitStatus("All 3 receipts match");
+    awaitStatus("All 3 applied changes match");
     var stages = ALL.reversed();
     var added = stages.stream().map(Stage::apply).toList();
     var evidence = recorded(added, List.of());

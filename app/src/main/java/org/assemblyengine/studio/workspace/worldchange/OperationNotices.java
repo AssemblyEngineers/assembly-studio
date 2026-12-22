@@ -60,7 +60,8 @@ public final class OperationNotices {
   public void unreadable() {
     status.persistentProblem(
         "verification-load",
-        verification.unavailableReason() + " Open Plan to review the receipts.",
+        verification.unavailableReason()
+            + " Open History in the Plan pane to review what was applied.",
         "view.plan",
         "Open Plan",
         () -> run.accept("view.plan"));

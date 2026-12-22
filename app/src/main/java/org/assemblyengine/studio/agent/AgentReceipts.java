@@ -40,7 +40,7 @@ public final class AgentReceipts {
     Set<String> current = scan(site);
     current.removeAll(seen);
     if (current.size() > MAX_ENTRIES - seen.size())
-      throw new IOException("Too many receipts to check");
+      throw new IOException("Too many records to check");
     var added = List.copyOf(current);
     seen.addAll(current);
     return added;
@@ -50,14 +50,15 @@ public final class AgentReceipts {
     try {
       requireUnlinkedSite(site);
       Path store = site.resolve("receipts");
-      var storeAttributes = unlinkedAttributes(store, "Linked receipt store");
+      var storeAttributes = unlinkedAttributes(store, "Linked receipts folder");
       var found = new TreeSet<String>();
       if (storeAttributes == null) return found;
-      if (!storeAttributes.isDirectory()) throw new IOException("Receipt store is not a directory");
+      if (!storeAttributes.isDirectory())
+        throw new IOException("The receipts path is not a folder");
       int count = 0;
       try (var entries = Files.newDirectoryStream(store)) {
         for (Path entry : entries) {
-          if (++count > MAX_ENTRIES) throw new IOException("Receipt store exceeds entry limit");
+          if (++count > MAX_ENTRIES) throw new IOException("Receipts folder exceeds entry limit");
           String id = entry.getFileName().toString();
           if (RECEIPT_ID.matcher(id).matches() && published(entry)) found.add(id);
         }
@@ -66,7 +67,7 @@ public final class AgentReceipts {
     } catch (DirectoryIteratorException failure) {
       throw failure.getCause();
     } catch (SecurityException failure) {
-      throw new IOException("Cannot read receipt store", failure);
+      throw new IOException("Cannot read the receipts folder", failure);
     }
   }
 
@@ -80,12 +81,12 @@ public final class AgentReceipts {
   }
 
   private static boolean published(Path entry) throws IOException {
-    var directory = unlinkedAttributes(entry, "Linked receipt entry");
+    var directory = unlinkedAttributes(entry, "Linked entry in the receipts folder");
     if (directory == null || !directory.isDirectory()) return false;
     // The entry can appear before the receipt is published inside it.
-    var receipt = unlinkedAttributes(entry.resolve("receipt.json"), "Linked receipt file");
+    var receipt = unlinkedAttributes(entry.resolve("receipt.json"), "Linked record file");
     if (receipt == null || !receipt.isRegularFile()) return false;
-    if (receipt.size() > MAX_FILE) throw new IOException("Receipt file exceeds size limit");
+    if (receipt.size() > MAX_FILE) throw new IOException("Record file exceeds size limit");
     return true;
   }
 

@@ -483,7 +483,7 @@ public final class OperationFollowThrough {
           List.of(),
           differences,
           OperationStatusText.finished(operation)
-              + " The world was read again. There is no saved receipt to check.");
+              + " The world was read again. There is no saved record to check.");
       return;
     }
     verify(
@@ -512,7 +512,7 @@ public final class OperationFollowThrough {
             snapshot,
             outstanding,
             differences,
-            "Checking receipt " + CommandDefaults.shortId(id) + ".");
+            "Checking applied change " + CommandDefaults.shortId(id) + ".");
     if (!active(checking)) return;
     Invocation check;
     try {

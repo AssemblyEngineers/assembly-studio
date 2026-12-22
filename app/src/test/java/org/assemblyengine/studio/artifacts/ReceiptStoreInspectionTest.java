@@ -37,7 +37,7 @@ class ReceiptStoreInspectionTest {
   void absentAndValidStoresAreDistinct() throws Exception {
     var absent = ReceiptStoreInspection.inspect(temp);
     assertEquals(ReceiptStoreInspection.Status.ABSENT, absent.status());
-    assertEquals("The receipt store is missing.", absent.rollbackStoreProblem());
+    assertEquals("The receipts folder is missing.", absent.rollbackStoreProblem());
     Files.createDirectory(temp.resolve("receipts"));
     var empty = ReceiptStoreInspection.inspect(temp);
     assertEquals(ReceiptStoreInspection.Status.RECORDED, empty.status(), empty.reason());

@@ -20,7 +20,7 @@ final class OperationResultText {
         + " · "
         + operation.server()
         + " · "
-        + Objects.toString(operation.plan(), "Saved receipts")
+        + Objects.toString(operation.plan(), "Saved records")
         + receipt;
   }
 
@@ -29,7 +29,7 @@ final class OperationResultText {
     var report = new StringBuilder(state.text());
     if (state.snapshot() != null) report.append("\n\nWorld snapshot\n").append(state.snapshot());
     var receipts = state.operation().receipts();
-    if (!receipts.isEmpty()) report.append("\n\nReceipts");
+    if (!receipts.isEmpty()) report.append("\n\nApplied changes");
     for (String id : receipts)
       report.append('\n').append(id).append("  ").append(applyStatus(state, id));
     return report.toString();
@@ -83,11 +83,11 @@ final class OperationResultText {
 
   private static void appendReversals(StringBuilder report, Operation operation) {
     if (!operation.reversals().isEmpty()) {
-      report.append("\n\nCompleted reversals and original Apply receipts");
+      report.append("\n\nCompleted reversals and the changes they reversed");
       for (var pair : operation.reversals())
         report.append('\n').append(pair.id()).append(" reverses ").append(pair.rollsBack());
     } else if (!operation.receipts().isEmpty()) {
-      report.append("\n\nRollback receipts\nOriginal Apply receipts are unavailable for this run.");
+      report.append("\n\nRollbacks\nThe original applied changes are unavailable for this run.");
       for (String id : operation.receipts()) report.append('\n').append(id);
     }
   }

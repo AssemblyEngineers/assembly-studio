@@ -33,7 +33,6 @@ import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
-import javax.swing.JList;
 import javax.swing.JTextArea;
 import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
@@ -79,7 +78,7 @@ class ArtifactDispatchTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
-  void compareFromHistoryPromptsForTheMissingSource(boolean chooseNewest) throws Exception {
+  void compareFromTheShownPlanPromptsForTheMissingSource(boolean chooseNewest) throws Exception {
     var site = createSite();
     var older = savePlans(site);
     var selected = chooseNewest ? BOX : older;
@@ -87,14 +86,10 @@ class ArtifactDispatchTest {
     var view = workspace(site);
     try {
       awaitLoaded(view);
-      SwingUtilities.invokeAndWait(() -> {
-        var records = named(view.planPane(), "planRecords", JList.class);
-        int index = chooseNewest ? 0 : 1;
-        assertEquals(selected, PlanTestHooks.rowId(records.getModel().getElementAt(index)));
-        records.setSelectedIndex(index);
-      });
+      SwingUtilities.invokeAndWait(() -> view.selectStoredPlan(selected));
       awaitState(
-          () -> PlanTestHooks.readWhole(view.planPane(), selected), "the plan selected in History");
+          () -> PlanTestHooks.readWhole(view.planPane(), selected),
+          "the chosen plan in the Plan pane");
       var comparison =
           onEdt(() -> {
             view.run("plan.compare");
@@ -553,7 +548,7 @@ class ArtifactDispatchTest {
       SwingUtilities.invokeAndWait(() -> view.run("server.rollback"));
       awaitState(
           () ->
-              "Roll back is unavailable. Malformed receipt store."
+              "Roll back is unavailable. Malformed receipts folder."
                   .equals(view.statusBar().message()),
           "the receipt store's rollback refusal");
     } finally {

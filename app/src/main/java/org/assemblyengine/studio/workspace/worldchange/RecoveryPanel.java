@@ -81,7 +81,7 @@ public final class RecoveryPanel extends DialogScaffold {
                     + " Studio keeps up to "
                     + MutationRuns.recoveryLimit()
                     + " uncertain commands across all sites. Large records can reduce that number."
-                    + " Select Inspect local records to look for reported receipts.")
+                    + " Select Inspect local records to look for what the engine reported.")
             .field("Local records", scroll(records));
     // Each label belongs to the text a person reads, not to the scroll pane around it.
     form.labelAt(0, 0).setLabelFor(list);
@@ -176,21 +176,21 @@ public final class RecoveryPanel extends DialogScaffold {
   private static void appendSavedCommand(StringBuilder text, MutationRecovery command) {
     text.append(operationName(command.mode()));
     if (command.reviewedReceipt() != null)
-      text.append(" receipt ").append(command.reviewedReceipt()).append(" from");
+      text.append(" applied change ").append(command.reviewedReceipt()).append(" from");
     text.append(" plan ").append(command.plan()).append(" on ").append(command.server());
     text.append("\nOutcome unknown.");
     String status = savedStatus(command.capturedStatus());
     if (!status.isEmpty()) text.append(' ').append(status);
     text.append("\nSeen by Studio: ").append(Dates.format(command.observedAt()));
     if (command.reportedReceipt() != null)
-      text.append("\nReported receipt: ").append(command.reportedReceipt());
+      text.append("\nReported record: ").append(command.reportedReceipt());
     var stages = command.stages();
     int omitted = Math.max(0, stages.size() - DISPLAY_LIMIT);
     if (omitted > 0) text.append("\nEarlier reported stages omitted: ").append(omitted);
     for (var stage : stages.subList(omitted, stages.size())) {
       boolean rollback = stage.reverses() != null;
       text.append("\nReported stage ").append(StagePresentation.number(stage.index()));
-      text.append(": receipt ").append(stage.receipt());
+      text.append(": record ").append(stage.receipt());
       if (rollback)
         text.append(", rolls back ")
             .append(stage.reverses())
@@ -205,7 +205,7 @@ public final class RecoveryPanel extends DialogScaffold {
       case REPORTED_FAULT -> "The engine reported a fault.";
       case REPORTED_REFUSAL -> "The engine reported a refusal after recording stages.";
       case REPORTED_SUCCESS ->
-          "The engine reported completion. Studio couldn’t confirm it against saved receipts.";
+          "The engine reported completion. Studio couldn’t confirm it against the saved records.";
       case TERMINATION_UNCONFIRMED ->
           "Studio later confirmed that the command and its tracked child processes had stopped.";
       case INTERRUPTED -> "The command was interrupted.";
@@ -274,7 +274,7 @@ public final class RecoveryPanel extends DialogScaffold {
     else appendFinished(text, run, stoppedAfterCapture);
     text.append("\n\nProcess reports and local records do not prove the current world state. ");
     if (review.mode() == MutationReview.Mode.APPLY)
-      text.append("Fetch a new world snapshot to check an Apply receipt. ");
+      text.append("Fetch a new world snapshot to check an applied change. ");
     if (!stoppedAfterCapture)
       text.append(
           "If a command may still be running, check and stop it and its child processes before trying again.");
@@ -287,7 +287,7 @@ public final class RecoveryPanel extends DialogScaffold {
   private static void appendRunning(StringBuilder text, MutationRuns.Run run) {
     text.append(
         run.collectingEvidence()
-            ? "\nReading saved receipts and the ownership index."
+            ? "\nReading the saved records and the ownership index."
             : "\nRunning. The result will appear when the command finishes.");
     appendProcessFlags(text, run.cancellationRequested(), run.deadlineReached());
   }
@@ -332,7 +332,7 @@ public final class RecoveryPanel extends DialogScaffold {
         .append('\n')
         .append(evidence.reason());
     if (evidence.store() != null)
-      text.append("\nReceipt store: ").append(evidence.store().status());
+      text.append("\nSaved records: ").append(evidence.store().status());
     if (evidence.index() != null)
       text.append("\nOwnership index: ").append(evidence.index().status());
     for (var match : evidence.events().stream().limit(DISPLAY_LIMIT).toList())
@@ -343,13 +343,13 @@ public final class RecoveryPanel extends DialogScaffold {
           .append("; ")
           .append(match.reason());
     if (evidence.events().size() > DISPLAY_LIMIT) text.append("\nAdditional matches omitted.");
-    text.append("\nNew receipt IDs (origin unknown): ")
+    text.append("\nNew record IDs (origin unknown): ")
         .append(evidence.newReceipts().stream().limit(DISPLAY_LIMIT).toList());
-    text.append("\nChanged receipt IDs (origin unknown): ")
+    text.append("\nChanged record IDs (origin unknown): ")
         .append(evidence.changedReceipts().stream().limit(DISPLAY_LIMIT).toList());
     if (evidence.newReceipts().size() > DISPLAY_LIMIT
         || evidence.changedReceipts().size() > DISPLAY_LIMIT)
-      text.append("\nAdditional receipt IDs omitted.");
+      text.append("\nAdditional record IDs omitted.");
   }
 
   private void inspectRecords() {
@@ -389,14 +389,14 @@ public final class RecoveryPanel extends DialogScaffold {
             .append(result.site())
             .append("\nInspection started: ")
             .append(result.observedAt());
-    text.append("\nReceipt store: ").append(store.status()).append("; ").append(store.reason());
+    text.append("\nSaved records: ").append(store.status()).append("; ").append(store.reason());
     text.append("\nPending index marker: ")
         .append(
             store.pendingIndex()
                 ? "Recorded"
                 : (store.acceptedReceipts().isPresent() ? "Not recorded" : "Unknown"));
     var candidates = store.reconciliation();
-    text.append("\nReceipts needing repair: ")
+    text.append("\nRecords needing repair: ")
         .append(
             store.acceptedReceipts().isPresent()
                 ? candidates.size()
@@ -417,7 +417,7 @@ public final class RecoveryPanel extends DialogScaffold {
                     .append(index.status())
                     .append("; ")
                     .append(index.reason()),
-            () -> text.append("\nOwnership index: Unknown; accepted receipt store unavailable."));
+            () -> text.append("\nOwnership index: Unknown; the saved records are unavailable."));
     text.append(
         "\n\nRecords are sampled separately and may change during or after inspection. They do not prove the current world state or who created the files.");
     records.setText(text.toString());

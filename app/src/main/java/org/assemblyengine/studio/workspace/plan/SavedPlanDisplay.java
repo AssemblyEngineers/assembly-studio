@@ -51,6 +51,8 @@ public final class SavedPlanDisplay {
 
   private static final String READ_PLAN = "read-plan";
   private static final String READ_RECEIPT = "read-receipt";
+  private static final String NOTHING_APPLIED =
+      "Nothing has been applied to the world from this site.";
 
   private final SavedArtifactSelection selection;
   private final SiteArtifactReads reads;
@@ -126,11 +128,6 @@ public final class SavedPlanDisplay {
     open(id, Opening.REVEAL_PANE, afterSelection);
   }
 
-  /// Opens a saved plan to inspect where the Plan pane already is, as a click on its row does.
-  public void openInPlace(String id) {
-    open(id, Opening.IN_PLACE, null);
-  }
-
   /// Shows a plan whose files another workflow has already read.
   void show(String id, SiteArtifactReads.PlanDisplay display) {
     showRead(choose(id), Opening.REVEAL_PANE, display, null);
@@ -165,7 +162,7 @@ public final class SavedPlanDisplay {
     problems.clear(READ_PLAN);
     problems.clear(READ_RECEIPT);
     pane.showReceipt(receipts);
-    pane.records.highlight(id);
+    pane.showSummary();
     readReceipt(receipt);
     if (!selection.isCurrent(receipt)) return;
     updates.reveal();
@@ -209,14 +206,11 @@ public final class SavedPlanDisplay {
           updates.reveal();
           pane.showHistory();
         },
-        () ->
-            saved.artifacts().plans().isEmpty() && saved.artifacts().receipts().isEmpty()
-                ? "No saved plans or receipts in this site."
-                : null);
+        () -> saved.artifacts().receipts().isEmpty() ? NOTHING_APPLIED : null);
     commands.bind(
         "go.newest-receipt",
         () -> openReceipt(saved.artifacts().receipts().getFirst().id()),
-        () -> saved.artifacts().receipts().isEmpty() ? "No saved receipts in this site." : null);
+        () -> saved.artifacts().receipts().isEmpty() ? NOTHING_APPLIED : null);
     commands.bind("plan.retry-read", () -> open(selectedPlanId()), this::planRetryReason);
     commands.bind(
         "receipt.retry-read",
@@ -224,7 +218,7 @@ public final class SavedPlanDisplay {
         () ->
             selectedReceiptId() != null && receipts.retryAvailable()
                 ? null
-                : "There is no receipt to read again.");
+                : "There is no applied change to read again.");
   }
 
   private String planRetryReason() {
@@ -254,7 +248,6 @@ public final class SavedPlanDisplay {
     var plan = selection.selectPlan(id, PlanPresentation.INSPECTION);
     reads.clearDetails();
     if (leavingReceipt) pane.clearPlan();
-    if (selection.isCurrent(plan)) pane.records.highlight(id);
     problems.clear(READ_RECEIPT);
     return plan;
   }
@@ -341,8 +334,8 @@ public final class SavedPlanDisplay {
     if (closed || !selection.isCurrent(receipt)) return;
     problems.report(
         READ_RECEIPT,
-        "Open receipt",
-        "Studio couldn’t open receipt " + CommandDefaults.shortId(receipt.id()) + ".",
+        "Open applied change",
+        "Studio couldn’t open applied change " + CommandDefaults.shortId(receipt.id()) + ".",
         failure,
         () -> readReceipt(receipt));
     followReceiptRead(receipt);

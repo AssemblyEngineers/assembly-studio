@@ -205,9 +205,12 @@ row when each fits and take two rows of two in a narrow pane. Conflicts take `wa
 when there are some. The figures are one label to a screen reader, which reads the summary's
 sentence of counts. Anything else the summary says, such as stages, sits under them in the same
 card. Show in preview and the next step the plan offers are quiet buttons in a card of their own,
-and Details is a disclosure in a third. In History the list of plans and receipts fills a card
-under its heading, and a receipt puts its facts and its recorded changes in cards with the
-receipt's wording unchanged. Material puts the cell counts in one card and the block table in
+and Details is a disclosure in a third. The pane always opens on the plan. History, in the pane's
+title bar, turns it over to what was applied to the world or rolled back, newest first, with a way
+back to the plan above the list. Each row is two lines: what happened and on which server, then the
+date. A plan that was never applied is not listed, since it changed nothing. Comparing plans is in
+the Plan menu and the command palette. An applied change puts its facts and its recorded changes in
+cards with the record's wording unchanged. Material puts the cell counts in one card and the block table in
 another, with the table's column names as the card's header and the caveat as quiet text under
 both. Apply and Render stay in the pane's header. When the next step is
 Roll back it is as quiet as Show in preview and only opens its review.

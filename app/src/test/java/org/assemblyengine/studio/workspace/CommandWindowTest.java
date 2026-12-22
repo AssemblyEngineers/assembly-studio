@@ -110,7 +110,11 @@ class CommandWindowTest {
     Files.writeString(file, Files.readString(file) + "\n");
     SwingUtilities.invokeAndWait(() -> check(SECOND));
     awaitState(
-        () -> workspace.statusBar().message().startsWith("The receipt file is not valid."),
+        () ->
+            workspace
+                .statusBar()
+                .message()
+                .startsWith("The file recording this change is not valid."),
         "the refusal for a noncanonical receipt");
     SwingUtilities.invokeAndWait(
         () -> assertFalse(showing(PlanTestHooks.checkEvidencePanelClass())));

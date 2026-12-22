@@ -124,7 +124,7 @@ class OperationResultsTest {
       await(view, () -> receiptNote(view, CommandTestHooks.CHECK_ROLLBACK));
       Files.delete(site.resolve("receipts").resolve(ORIGINAL).resolve("receipt.json"));
       openReceipt(view, 1, ORIGINAL);
-      await(view, () -> receiptNote(view, "The receipt file is missing."));
+      await(view, () -> receiptNote(view, "The file recording this change is missing."));
       SwingUtilities.invokeAndWait(() -> {
         var results = olderRun(view);
         find(results, JButton.class, "operationShowPlan").doClick(0);

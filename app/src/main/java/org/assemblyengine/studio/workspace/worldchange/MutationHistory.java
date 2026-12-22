@@ -35,7 +35,7 @@ final class MutationHistory {
       var mode =
           switch (review.mode()) {
             case APPLY -> "Apply plan";
-            case ROLLBACK -> "Roll back receipt";
+            case ROLLBACK -> "Roll back change";
             case ROLLBACK_STAGED -> "Roll back stages";
           };
       // A frozen review accepts only contract plan and receipt IDs as its artifact.

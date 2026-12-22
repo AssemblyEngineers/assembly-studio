@@ -151,7 +151,7 @@ public class ArtifactBrowser extends DialogScaffold {
       SelectionListener selectionListener,
       boolean standalone) {
     super(Width.WIDE, Risk.ORDINARY);
-    heading(kind.equals("Plan") ? "Choose a saved plan." : "Choose a saved receipt.");
+    heading(kind.equals("Plan") ? "Choose a saved plan." : "Choose an applied change.");
     this.selectionListener = selectionListener;
     this.kind = kind;
     prefix = kind.toLowerCase(Locale.ROOT) + "Browser";

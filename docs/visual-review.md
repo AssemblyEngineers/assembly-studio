@@ -117,8 +117,8 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `agent-asking` | An agent waiting for permission to run a command |
 | `notes` | Notes placed in the world |
 | `review` | Review with no proposal waiting |
-| `plans` | The current design's plan status |
-| `plan-history` | Saved plans and receipts |
+| `plans` | The plan and what it would change |
+| `plan-history` | What was applied to the world |
 | `explore` | Tools and extensions |
 | `inspector` | The selected element's fields |
 | `findings` | The findings drawer below the work |

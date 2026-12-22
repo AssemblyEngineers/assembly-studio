@@ -205,7 +205,7 @@ public final class PlanStanding {
     if (solve != null) return solve;
     if (!dirty && freshness.facts().design(id) == PlanDesignMatch.CHECKING) return "";
     var current = freshness.currentPlan(dirty);
-    if (current != null && !current.equals(id)) return "Review the current plan in Plans.";
+    if (current != null && !current.equals(id)) return "Show the current plan to review it.";
     var blocked = commands.unavailableReason(CommandFlow.PLAN);
     if (blocked == null) return "Create a plan for the current design.";
     return PlanSource.PLAN_NEEDS_ENGINE.equals(blocked) ? blocked : "";

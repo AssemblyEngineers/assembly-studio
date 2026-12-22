@@ -101,7 +101,7 @@ final class NextStep {
     if (reason == null || reason.equals(commandReason) || newest == null || newest.isBlank())
       return reason;
     var lead = planOpen ? "" : "No plan is open. ";
-    var next = PlanEvidence.FINDINGS.equals(reason) ? " Select it in Plans to see them." : "";
+    var next = PlanEvidence.FINDINGS.equals(reason) ? " Show the current plan to see them." : "";
     return lead
         + "Apply uses the newest saved plan, "
         + CommandDefaults.shortId(newest)

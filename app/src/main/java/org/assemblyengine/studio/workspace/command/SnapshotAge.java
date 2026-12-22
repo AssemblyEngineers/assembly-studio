@@ -223,8 +223,7 @@ public final class SnapshotAge {
         + " than the site uses now.";
   }
 
-  /// The short form of [#pickerNote] for a plan's row in the Plan pane, which is as narrow as 215
-  /// px. The row's tooltip gives the whole sentence.
+  /// The short form of [#pickerNote] for a plan in a picker, where the date and state come first.
   public static String rowNote(
       CommandFlow.Inputs made,
       StoredInputs.Stored madeFile,

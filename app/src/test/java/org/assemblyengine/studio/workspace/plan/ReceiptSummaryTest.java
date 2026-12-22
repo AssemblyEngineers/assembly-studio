@@ -86,7 +86,7 @@ class ReceiptSummaryTest {
       assertEquals("0 cells requested for reversal", label(summary, "receiptCells").getText());
       var left = named(summary, "receiptRollbackDetails", JTextArea.class);
       assertTrue(left.isVisible());
-      assertTrue(left.getText().contains("The receipt records 2 cells left in place."));
+      assertTrue(left.getText().contains("The record shows 2 cells left in place."));
       assertTrue(
           left.getText().contains("the block changed after Apply. Positions include (3, 1, 1)."));
       assertTrue(
@@ -137,11 +137,11 @@ class ReceiptSummaryTest {
     assertEquals("Apply recorded", label(summary, "receiptState").getText());
     assertEquals("sandbox", label(summary, "receiptServer").getText());
     assertEquals("Apply", label(summary, "receiptKind").getText());
-    assertEquals("Kind in the receipt: apply", label(summary, "receiptKind").getToolTipText());
+    assertEquals("Recorded as: apply", label(summary, "receiptKind").getToolTipText());
     assertEquals("256 writes, 0 clears", label(summary, "receiptCells").getText());
     var details = named(summary, "receiptDetailsDisclosure", JToggleButton.class);
     var caveat = named(summary, "receiptNote", JTextArea.class);
-    assertEquals("This receipt does not show what is in the world now.", caveat.getText());
+    assertEquals("This record does not show what is in the world now.", caveat.getText());
     assertTrue(caveat.isVisible(), "The world-state caveat is visible before any disclosure");
     assertFalse(named(summary, "receiptActionReason", JTextArea.class).isVisible());
     details.doClick(0);
@@ -183,13 +183,10 @@ class ReceiptSummaryTest {
       assertTrue(c.isVisible(), "the state is hidden by " + c);
     assertId(label(summary, "receiptRollbackTarget"), "r-1", APPLIED);
     assertEquals("Roll back", label(summary, "receiptKind").getText());
-    assertEquals("Kind in the receipt: rollback", label(summary, "receiptKind").getToolTipText());
+    assertEquals("Recorded as: rollback", label(summary, "receiptKind").getToolTipText());
     BlockedButtons.assertInert(rollback);
     assertCheckRefusal(
-        summary,
-        ROLLBACK,
-        APPLIED,
-        "This is a rollback receipt. Check requires a completed Apply receipt.");
+        summary, ROLLBACK, APPLIED, "This is a rollback. Check requires a completed Apply.");
     rollback.doClick(0);
     check.doClick(0);
 
@@ -207,7 +204,7 @@ class ReceiptSummaryTest {
         summary,
         APPLIED,
         ROLLBACK,
-        "This Apply has been rolled back. Check requires a completed Apply receipt.");
+        "This Apply has been rolled back. Check requires a completed Apply.");
     rollback.doClick(0);
     check.doClick(0);
   }
@@ -239,7 +236,7 @@ class ReceiptSummaryTest {
 
     summary.showReceipt(mismatched.metadata(), mismatched.result());
     assertEquals(
-        "The receipt file is not valid. It does not record a verified result.",
+        "The file recording this change is not valid. It does not record a verified result.",
         named(summary, "receiptNote", JTextArea.class).getText());
     BlockedButtons.assertInert(rollback);
     BlockedButtons.assertInert(check);

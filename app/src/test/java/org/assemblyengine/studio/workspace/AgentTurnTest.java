@@ -792,7 +792,8 @@ class AgentTurnTest {
             && area("agentReceiptDetailsOutput").getText().contains(RECEIPT));
     SwingUtilities.invokeAndWait(() -> {
       assertNull(view.unavailableReason("agent.cancel"));
-      assertTrue(transcript().contains("A new receipt appeared during the agent turn."));
+      assertTrue(
+          transcript().contains("A new Apply or Roll back was recorded during the agent turn."));
       assertTrue(
           area("agentReceiptNotice")
               .getText()
@@ -1067,7 +1068,7 @@ class AgentTurnTest {
     settled();
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(area("agentReceiptDetailsOutput").getText().contains(RECEIPT));
-      assertEquals(1, transcript().split("Receipt " + RECEIPT, -1).length - 1);
+      assertEquals(1, transcript().split("Record " + RECEIPT, -1).length - 1);
       assertFalse(view.proposals().isOpen());
     });
   }

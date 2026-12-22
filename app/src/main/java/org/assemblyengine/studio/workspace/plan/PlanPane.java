@@ -3,7 +3,10 @@ package org.assemblyengine.studio.workspace.plan;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Dimension;
+import java.awt.HeadlessException;
 import java.awt.Rectangle;
+import java.awt.Toolkit;
+import java.awt.datatransfer.StringSelection;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -29,12 +32,15 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Chip;
 import org.assemblyengine.studio.ui.Disclosure;
 import org.assemblyengine.studio.ui.EmptyState;
+import org.assemblyengine.studio.ui.FocusReturn;
+import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.InspectorGroup;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.ProblemDetails;
@@ -42,6 +48,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.command.ArtifactDate;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.command.CommandForm;
@@ -50,13 +57,13 @@ import org.assemblyengine.studio.workspace.command.PlanHistory;
 import org.assemblyengine.studio.workspace.inspector.MaterialPanel;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 
-/// Saved plans and their receipts share one selection list and distinct detail views.
+/// The plan on show and what Apply would change, with what was applied before behind History.
 public final class PlanPane extends StudioPanel implements PlanStanding.Evidence {
   public enum ApplyReceipt {
-    NOT_CHECKED("Apply receipts not checked"),
+    NOT_CHECKED("Apply history not checked"),
     NOT_FOUND(CommandDefaults.NO_COMPLETED_APPLY),
     RECORDED(CommandDefaults.APPLY_RECORDED),
-    ROLLED_BACK(PlanList.ROLLED_BACK);
+    ROLLED_BACK(AppliedChanges.ROLLED_BACK);
 
     final String label;
 
@@ -83,14 +90,19 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   private static final Metadata UNCHECKED =
       new Metadata("Date unavailable", ApplyReceipt.NOT_CHECKED, "Current design not checked");
   static final String NO_PLANS = "Plans you create appear here.";
-  static final String CHOOSE_PLAN = "Choose a plan in History to see it here.";
+  static final String PLANS_LISTED = "Show the current plan to see what it would change.";
+  private static final String COPY_ID = "plan.copy-id";
+  private static final String PLAN_VIEW = "plan";
+  private static final String HISTORY_VIEW = "history";
   private static final String SHOW_PLAN = "plan.show-in-preview";
+  private static final String SHOW_CURRENT = PlanLead.SHOW_CURRENT;
   private final CardLayout cards = new CardLayout();
   private final JPanel detailCards = new StudioPanel(cards);
-  public final PlanList records = new PlanList();
+  private final AppliedChanges changes = new AppliedChanges();
+  private final CardLayout views = new CardLayout();
+  private final JPanel viewCards = new StudioPanel(views);
+  private boolean historyShowing;
   private final PlanLead lead = new PlanLead();
-  private final JButton compare = Buttons.quiet("Compare…", Buttons.Height.COMPACT);
-  private final JPanel historyActions = new StudioPanel(new BorderLayout());
   private final Prose snapshotLine = Prose.small("", "text-secondary");
   // Said beside the counts, which stay those of the plan: they do not show the undo.
   private final Prose rolledBackLine = Prose.of("", "text-primary");
@@ -127,13 +139,13 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   private final MaterialPanel material = new MaterialPanel();
   private final PlanRenders renders;
   private static final int MATERIAL_TAB = 1;
-  private static final int HISTORY_TAB = 2;
   private final JTabbedPane planTabs = Tabs.create();
   private PlanLead.State leadState = PlanLead.State.NONE;
   private final JButton render = lead.render();
   private final JButton showInPreview = Buttons.quiet("Show in preview", Buttons.Height.COMPACT);
   private final JButton apply = lead.apply();
-  private final JButton create = Buttons.secondary("Create plan…", Buttons.Height.COMPACT);
+  private final JButton create = Buttons.secondary("Open site…", Buttons.Height.COMPACT);
+  private final JLabel emptyTitle = Ui.heading("No plan yet");
   private final JLabel emptyHint = Ui.small(NO_PLANS, "text-secondary");
   // Under the summary's sentence that the site uses another snapshot or block list: the command
   // the sentence points to, there to press. It is offered only while pressing it would work.
@@ -169,7 +181,6 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
 
   public void world(BiFunction<String, String, PlanHistory.World> world) {
     this.world = Objects.requireNonNull(world);
-    records.world(id -> world.apply(id, version(id)));
   }
 
   private BooleanSupplier designEmpty = () -> false;
@@ -210,8 +221,14 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     renderReason = site == null ? "Open a local site to render this plan." : null;
     renders = new PlanRenders(site, this::renderDisplayedPlan);
     setLayout(new BorderLayout());
-    add(lead, BorderLayout.NORTH);
-    add(planTabs);
+    var planView = new StudioPanel(new BorderLayout());
+    planView.setOpaque(false);
+    planView.add(lead, BorderLayout.NORTH);
+    planView.add(planTabs);
+    viewCards.setOpaque(false);
+    viewCards.add(planView, PLAN_VIEW);
+    viewCards.add(history(), HISTORY_VIEW);
+    add(viewCards);
     planTabs.setName("planTabs");
     setName("selectedPlanPane");
     StudioTheme.bg(this, "surface-panel");
@@ -279,37 +296,42 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     return row;
   }
 
-  /// Saved plans and receipts, with comparison. The list caps its height by its parent's, so its
-  /// parent spans the tab.
   private JPanel history() {
-    compare.setName("planHistoryCompare");
-    compare.putClientProperty("studio.actionId", "plan.compare");
-    compare.addActionListener(e -> {
-      if (actions != null) MenuBars.dispatch(actions, "plan.compare");
+    var back = Buttons.quiet("Back to plan", Buttons.Height.COMPACT);
+    back.setName("planHistoryBack");
+    back.setIcon(Icons.get("chevron-left"));
+    back.addActionListener(event -> {
+      showPlanView();
+      FocusReturn.request(planTabs);
     });
     int pad = StudioTheme.px("space-8");
-    historyActions.setOpaque(false);
-    historyActions.setBorder(Ui.pad(0, pad, 0, pad));
-    historyActions.add(compare, BorderLayout.EAST);
-    var listed = new StudioPanel(new BorderLayout());
-    listed.setOpaque(false);
-    listed.add(records, BorderLayout.NORTH);
+    var title = Ui.heading("Applied changes");
+    var about = Ui.small("What this site has changed in the world.", "text-secondary");
+    // A quiet button brings its own padding. The text takes the same, so its icon and the words
+    // under it share the pane title's edge.
+    int lead = back.getInsets().left;
+    for (var text : List.of(title, about)) text.setBorder(Ui.pad(0, lead, 0, 0));
+    var head = Ui.column(StudioTheme.px("space-4"), Ui.row(0, back), title, about);
+    int inset = PaneContent.inset();
+    head.setBorder(Ui.pad(pad, inset - lead, pad, inset));
     var history = new StudioPanel(new BorderLayout());
     history.setName("planHistory");
     history.setOpaque(false);
-    history.add(historyActions, BorderLayout.NORTH);
-    history.add(listed, BorderLayout.CENTER);
+    history.add(head, BorderLayout.NORTH);
+    history.add(changes);
     return history;
   }
 
-  /// Says what a plan of the current design would change next, and refreshes the history actions.
+  private void showPlanView() {
+    historyShowing = false;
+    views.show(viewCards, PLAN_VIEW);
+  }
+
+  /// Says what a plan of the current design would change next, where Apply would send it.
   void lead(PlanLead.State state) {
     leadState = state;
     refreshHeader();
     showPlanCreation();
-    historyActions.setVisible(records.isVisible());
-    var reason = actions == null ? null : actions.unavailableReason("plan.compare");
-    Buttons.block(compare, reason);
   }
 
   /// Titles the header for what is on show and whether it is the plan the current design would
@@ -322,8 +344,8 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     String full = shownId();
     String name =
         receiptShowing
-            ? (full == null ? "Receipt" : "Receipt " + CommandDefaults.shortId(full))
-            : full == null ? "No plan yet" : "Plan " + CommandDefaults.shortId(full);
+            ? AppliedChanges.title(receipt == null ? null : receipt.recordedKind())
+            : full == null ? noPlan() : "Plan " + CommandDefaults.shortId(full);
     String said =
         receiptShowing ? "" : earlier && !design.getText().isBlank() ? design.getText() : null;
     lead.show(
@@ -383,25 +405,39 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     detailCards.add(PaneContent.fill(scroll), "plan");
     planTabs.addTab("Summary", detailCards);
     planTabs.addTab("Material", material);
-    planTabs.addTab("History", history());
     planTabs.getAccessibleContext().setAccessibleName("Plan information");
   }
 
   private void installEmptyState() {
     create.setName("selectedPlanCreate");
     create.addActionListener(
-        e -> MenuBars.dispatch(actions, actions.demo() ? "file.open-site" : "plan.again"));
+        e -> MenuBars.dispatch(actions, plansListed ? SHOW_CURRENT : "file.open-site"));
     emptyHint.setName("selectedPlanEmptyHint");
     detailCards.add(
-        PaneContent.fill(new EmptyState("plan", Ui.heading("No plan yet"), emptyHint, create)),
-        "empty");
-    records.onListed(this::showEmptyHint);
+        PaneContent.fill(new EmptyState("plan", emptyTitle, emptyHint, create)), "empty");
+    showEmptyHint();
   }
 
-  /// The list sits right above this state, so with plans listed the hint points to it instead.
-  private void showEmptyHint(boolean plansListed) {
-    this.plansListed = plansListed;
-    emptyHint.setText(plansListed ? CHOOSE_PLAN : NO_PLANS);
+  /// What the pane says when no plan is on show: there is none, or there is one to go back to.
+  private void showEmptyHint() {
+    emptyTitle.setText(noPlan());
+    emptyHint.setText(plansListed ? PLANS_LISTED : NO_PLANS);
+  }
+
+  private String noPlan() {
+    return plansListed ? "No plan open" : "No plan yet";
+  }
+
+  /// Follows the site's catalog: what was applied, and whether there is a plan to show.
+  public void showCatalog(
+      SiteArtifacts.Snapshot catalog, Map<String, ArtifactDate> dates, String selected) {
+    changes.show(catalog, dates, selected);
+    boolean listed = !catalog.plans().isEmpty();
+    if (listed == plansListed) return;
+    plansListed = listed;
+    showEmptyHint();
+    updateActions();
+    refreshHeader();
   }
 
   static JPanel artifactHeader(JLabel id, JLabel date, JPanel badge) {
@@ -469,7 +505,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     if (planTabs.getSelectedIndex() == MATERIAL_TAB) planTabs.setSelectedIndex(0);
     updateActions();
     refreshHeader();
-    getAccessibleContext().setAccessibleName("Plan, selected receipt");
+    getAccessibleContext().setAccessibleName("Plan, applied change");
     cards.show(detailCards, "receipt");
   }
 
@@ -481,7 +517,6 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     this.actions = Objects.requireNonNull(actions);
     material.attachActions(actions);
     lead.attachActions(actions);
-    records.attachActions(actions);
     updateActions();
   }
 
@@ -528,13 +563,11 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     }
     selectedPlan = id;
     receiptShowing = false;
-    records.highlight(id);
     cards.show(detailCards, "plan");
     getAccessibleContext().setAccessibleName("Plan");
     var evidence = PlanEvidence.inspect(result);
     var content = new PlanContents(evidence, result.version(), modified);
     contents.put(id, content);
-    recordCells(id, content);
     showCounts(evidence, PlanEvidence.counts(result.cells()));
     countsCard.setVisible(result.manifest() != null);
     updateMetadata(metadata);
@@ -572,15 +605,6 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     return evidence.releases() || evidence.drawsNothing()
         ? evidence.withFindings(planFindings.apply(id, version))
         : evidence;
-  }
-
-  /// A new catalog can establish coverage for a plan the pane has already inspected.
-  public void refreshPlanRows() {
-    contents.forEach(this::recordCells);
-  }
-
-  private void recordCells(String id, PlanContents content) {
-    records.recordCells(id, evidence(id, content).cells(), content.modified(), content.version());
   }
 
   private String version(String id) {
@@ -705,7 +729,6 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     refreshHeader();
     // What the world holds can change with no new plan: an Apply, a Roll back or a fetch.
     updateActions();
-    records.refreshStatus();
     rolledBackLine.setText(metadata.rolledBack());
     rolledBackLine.getAccessibleContext().setAccessibleName(metadata.rolledBack());
     rolledBackLine.setVisible(!metadata.rolledBack().isEmpty());
@@ -724,9 +747,9 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   /// on show.
   public void bind(CommandBindings commands, BooleanSupplier displayed) {
     commands.bind(
-        PlanList.COPY_ID,
-        records::copySelectedPlanId,
-        () -> records.selectedPlanId() == null ? "Select a plan or receipt first." : null);
+        COPY_ID,
+        this::copyPlanId,
+        () -> shownPlanId() == null ? "Open a plan or an applied change first." : null);
     commands.bind(
         "plan.cancel-materials",
         () -> material().cancel(),
@@ -779,33 +802,51 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     refreshHeader();
   }
 
-  /// Shows the summary of the plan or receipt on show.
-  void showSummary() {
+  /// The plan on show, or the one the applied change on show came from.
+  private String shownPlanId() {
+    return receiptShowing ? receipt.planId() : selectedPlan;
+  }
+
+  private void copyPlanId() {
+    try {
+      Toolkit.getDefaultToolkit()
+          .getSystemClipboard()
+          .setContents(new StringSelection(shownPlanId()), null);
+      actions.status("Plan id copied.");
+    } catch (HeadlessException | IllegalStateException unavailable) {
+      actions.status("The clipboard is unavailable.");
+    }
+  }
+
+  /// Shows the summary of the plan or applied change on show.
+  public void showSummary() {
+    showPlanView();
     planTabs.setSelectedIndex(0);
   }
 
-  /// Shows the earlier plans and receipts, and puts the keyboard in their list.
+  /// Shows what was applied to the world, and puts the keyboard in the list.
   void showHistory() {
-    planTabs.setSelectedIndex(HISTORY_TAB);
-    records.requestFocusInWindow();
+    historyShowing = true;
+    views.show(viewCards, HISTORY_VIEW);
+    changes.highlight(receiptShowing ? receipt.selectedId() : null);
+    changes.focusList();
   }
 
-  /// Where the pane learns which plan or receipt the person chose in History. Choosing one shows
-  /// its summary, which is what the person came for.
-  public void onSelection(Consumer<String> plan, Consumer<String> receiptChosen) {
-    records.onSelection(
-        id -> {
-          showSummary();
-          plan.accept(id);
-        },
-        id -> {
-          showSummary();
-          receiptChosen.accept(id);
-        });
+  boolean historyShowing() {
+    return historyShowing;
+  }
+
+  /// Where the pane learns which applied change the person opened from History.
+  public void onChangeChosen(Consumer<String> chosen) {
+    changes.onChosen(id -> {
+      showSummary();
+      chosen.accept(id);
+    });
   }
 
   public void showMaterial() {
     if (receiptShowing || selectedPlan == null) return;
+    showPlanView();
     planTabs.setSelectedIndex(MATERIAL_TAB);
     material.focusContent();
   }
@@ -832,7 +873,8 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     var said = reason != null ? reason : contentNote(selectedPlan, evidence);
     applyBlock.setText(said == null ? "" : said);
     applyBlock.getAccessibleContext().setAccessibleName(said);
-    applyBlock.setVisible(said != null);
+    // The reason is about the plan, which an applied change on show covers.
+    applyBlock.setVisible(said != null && !receiptShowing);
     showRecovery(decision.recovery());
     showPlanCreation();
     showStaging();
@@ -842,7 +884,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     Buttons.block(
         showInPreview,
         actions == null || closed || receiptShowing || selectedPlan == null
-            ? "Select a plan first."
+            ? "Open a plan first."
             : null);
   }
 
@@ -899,8 +941,8 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
       againRow.revalidate();
     }
     // The header keeps the step in one place as plans come and go, so the empty state has none.
-    create.setVisible(actions != null && !closed && actions.demo());
-    create.setText(actions != null && actions.demo() ? "Open site…" : "Create plan…");
+    create.setVisible(actions != null && !closed && (plansListed || actions.demo()));
+    create.setText(plansListed ? Actions.get(SHOW_CURRENT).name() : "Open site…");
   }
 
   private void showStaging() {
@@ -935,7 +977,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
         closed
             ? "This plan pane is closed."
             : selectedPlan == null || receiptShowing
-                ? plansListed ? "Select a plan first." : "Create a plan first."
+                ? plansListed ? "Open a plan first." : "Create a plan first."
                 : reason != null ? reason : callback == null ? "The command is unavailable." : null;
     Buttons.block(button, unavailable);
     if (unavailable == null) button.setToolTipText("Open command confirmation for " + selectedPlan);

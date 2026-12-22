@@ -185,7 +185,7 @@ final class OperationReadRunnerTest {
     assertEquals(restored, onEdt(() -> WorldChangeTestHooks.state(reopened)));
     var guidance = onEdt(() -> WorldChangeTestHooks.unavailableReason(command));
     assertEquals(restored.text(), guidance);
-    assertTrue(guidance.startsWith("Open Check receipt against world."));
+    assertTrue(guidance.startsWith("Open Check applied change against world."));
     assertTrue(guidance.contains(SNAPSHOT));
     for (var receipt : unchecked) assertTrue(guidance.contains(receipt));
     var saved = readCheckpoint(file, site);
@@ -489,7 +489,7 @@ final class OperationReadRunnerTest {
       Files.writeString(fixture.root.resolve(receipt + ".check"), checkStarted(receipt, refresh));
       SwingUtilities.invokeAndWait(() -> first.operationCompleted(operation, true, 1));
       awaitState(
-          () -> first.statusBar().message().contains("1 of 2 receipts were not checked"),
+          () -> first.statusBar().message().contains("1 of 2 applied changes were not checked"),
           "one missing Check result");
       assertSnapshotShown(first, refresh);
       assertMissingReceipt(checkpoint, operation, refresh);
@@ -659,7 +659,7 @@ final class OperationReadRunnerTest {
       view.statusBar().runAction(VERIFY);
     });
     awaitState(
-        () -> view.statusBar().message().contains("All 2 receipts match"),
+        () -> view.statusBar().message().contains("All 2 applied changes match"),
         "the outstanding receipt checked");
     var expected = new ArrayList<>(calls);
     expected.addAll(fixture.fetchArguments("snapshot"));

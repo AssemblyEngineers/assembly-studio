@@ -35,7 +35,7 @@ class ReceiptEligibilityTest {
 
     assertEquals(ReceiptInspection.Status.PARTIAL, result.status(), result.reason());
     assertEquals(
-        "The request saved with this receipt is missing, so its result can’t be verified.",
+        "The request saved with this change is missing, so its result can’t be verified.",
         ReceiptEligibility.readReason(result));
   }
 }

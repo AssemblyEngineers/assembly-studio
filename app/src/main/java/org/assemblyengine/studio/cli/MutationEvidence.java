@@ -340,11 +340,11 @@ public final class MutationEvidence {
       if (!usable) return new Match(id, Status.UNKNOWN, "Store or index unavailable");
       var receipt = current.get(id);
       if (baseline.containsKey(id))
-        return new Match(id, Status.MISMATCH, "Receipt existed before the run");
-      if (receipt == null) return new Match(id, Status.MISMATCH, "Reported receipt is absent");
+        return new Match(id, Status.MISMATCH, "Record existed before the run");
+      if (receipt == null) return new Match(id, Status.MISMATCH, "Reported record is absent");
       var expected = ReceiptExpectation.of(review);
       if (!expected.agreesWith(receipt, event.original()))
-        return new Match(id, Status.MISMATCH, "Receipt metadata differs from the event or review");
+        return new Match(id, Status.MISMATCH, "Record differs from the event or review");
       var original = expected.apply() ? null : current.get(event.original());
       if (!event.agreesWithStage(expected.apply() ? receipt : original))
         return new Match(id, Status.MISMATCH, "Stage differs from the recorded apply");
@@ -353,7 +353,8 @@ public final class MutationEvidence {
             id, Status.MISMATCH, "Original apply is not recorded as rolled back and indexed");
       var inspected = ReceiptInspection.inspect(review.site(), id);
       if (inspected.receipt() == null)
-        return new Match(id, Status.UNKNOWN, "Studio couldn’t read the request for this receipt.");
+        return new Match(
+            id, Status.UNKNOWN, "Studio couldn’t read the request saved with this record.");
       return matchCellEvidence(event, receipt, inspected.receipt());
     }
 
@@ -372,8 +373,8 @@ public final class MutationEvidence {
     // An index-only receipt can still record left cells. Compare them before the zero count.
     if (!receipt.hasRequest())
       return Long.valueOf(0).equals(event.cells())
-          ? new Match(id, Status.CONSISTENT, "Index-only receipt reports zero request cells")
-          : new Match(id, Status.MISMATCH, "Index-only receipt reports nonzero request cells");
+          ? new Match(id, Status.CONSISTENT, "Index-only record reports zero request cells")
+          : new Match(id, Status.MISMATCH, "Index-only record reports nonzero request cells");
     // Inspection has bound the recorded result's count to the request bytes.
     Long requested = inspected.cells();
     if (requested == null) return new Match(id, Status.UNKNOWN, "Request cell count unavailable");

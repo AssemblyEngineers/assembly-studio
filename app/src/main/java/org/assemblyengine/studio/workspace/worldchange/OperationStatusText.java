@@ -52,15 +52,15 @@ final class OperationStatusText {
         + " in an earlier session. "
         + pending
         + (!operation.apply() && operation.reversals().isEmpty()
-            ? " The saved rollback receipt details are incomplete."
+            ? " The saved rollback details are incomplete."
             : "")
         + " Verify last operation shows what it runs.";
   }
 
   static String checkNeedsReview(State saved) {
-    return "Open Check receipt against world. Use saved snapshot "
+    return "Open Check applied change against world. Use saved snapshot "
         + saved.snapshot()
-        + (saved.unchecked().size() == 1 ? " and receipt " : " and receipts ")
+        + (saved.unchecked().size() == 1 ? " and applied change " : " and applied changes ")
         + String.join(", ", saved.unchecked())
         + ". Studio can’t identify the engine used for the earlier Apply.";
   }
@@ -93,7 +93,7 @@ final class OperationStatusText {
 
   static String missingReversals(Operation operation) {
     return finished(operation)
-        + " Rollback comparison is unavailable. The saved rollback receipt details are incomplete.";
+        + " Rollback comparison is unavailable. The saved rollback details are incomplete.";
   }
 
   static String withoutReviewedComparison(Operation operation) {
@@ -139,12 +139,12 @@ final class OperationStatusText {
 
   private static String reason(Reason reason) {
     return switch (reason) {
-      case RECEIPTS -> "The engine couldn’t use the saved rollback receipts.";
+      case RECEIPTS -> "The engine couldn’t use the saved rollback records.";
       case SNAPSHOT -> "The engine couldn’t use the saved snapshot.";
       case DIMENSION -> "The snapshot and rollback refer to different dimensions.";
       case EARLY -> "Studio can’t confirm that the snapshot was taken after the rollback.";
       case COVERAGE -> "The saved snapshot doesn’t cover every rollback position.";
-      case OVERLAP -> "The saved rollback receipts cover some of the same positions.";
+      case OVERLAP -> "The saved rollback records cover some of the same positions.";
       case LIMIT -> "There is more saved rollback data than the engine can compare.";
       case UNREADABLE -> "The engine couldn’t read the saved comparison data.";
       case UNSUPPORTED -> "The connected engine version doesn’t support rollback comparison.";
@@ -163,7 +163,7 @@ final class OperationStatusText {
       return "Applied and verified on "
           + operation.server()
           + ". "
-          + (total == 1 ? "The receipt matches" : "All " + total + " receipts match")
+          + (total == 1 ? "The applied change matches" : "All " + total + " applied changes match")
           + read
           + ".";
     var text = new StringBuilder(finished(operation));
@@ -172,7 +172,7 @@ final class OperationStatusText {
           .append(differences.size())
           .append(" of ")
           .append(total)
-          .append(total == 1 ? " receipt differs" : " receipts differ")
+          .append(total == 1 ? " applied change differs" : " applied changes differ")
           .append(" from")
           .append(read)
           .append(". Open the check in Run for the cells.");
@@ -181,7 +181,7 @@ final class OperationStatusText {
           .append(unchecked.size())
           .append(" of ")
           .append(total)
-          .append(total == 1 ? " receipt was" : " receipts were")
+          .append(total == 1 ? " applied change was" : " applied changes were")
           .append(" not checked against")
           .append(read)
           .append(". Open the check in Run for the reason.");

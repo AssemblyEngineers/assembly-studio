@@ -49,10 +49,10 @@ class StoppedEngineFetchTest {
   private static final String FETCHED = "c".repeat(64);
   private static final String FETCHED_LIST = "5".repeat(64);
   private static final String OLDER_SNAPSHOT =
-      ". This plan was made from an older world snapshot and a different block list than the site"
+      "This plan was made from an older world snapshot and a different block list than the site"
           + " uses now.";
   private static final String OTHER_LIST =
-      ". This plan was made from a different block list than the site uses now.";
+      "This plan was made from a different block list than the site uses now.";
 
   @TempDir Path temp;
   private Path site;
@@ -95,7 +95,7 @@ class StoppedEngineFetchTest {
     try {
       await(() -> uses(local, MADE_FROM));
       await(() -> onEventThread(() -> view.usesSnapshot(MADE_FROM)));
-      assertFalse(rowName(view).contains("than the site uses now"), rowName(view));
+      assertFalse(outOfDate(view).contains("than the site uses now"), outOfDate(view));
 
       ((LanguageServerSession) local.lsp()).disconnect();
       await(() -> local.lsp().context().isEmpty());
@@ -103,7 +103,7 @@ class StoppedEngineFetchTest {
 
       fetch();
 
-      await(() -> rowName(view).endsWith(OLDER_SNAPSHOT));
+      await(() -> outOfDate(view).endsWith(OLDER_SNAPSHOT));
       assertTrue(local.lsp().context().isEmpty(), "no engine has taken the fetch yet");
       assertTrue(onEventThread(() -> view.usesSnapshot(FETCHED)));
       assertFalse(onEventThread(() -> view.usesSnapshot(MADE_FROM)));
@@ -111,7 +111,7 @@ class StoppedEngineFetchTest {
       // The next engine is given the fetch, and the plan reads as it did before the restart.
       SwingUtilities.invokeAndWait(() -> view.run("language.restart"));
       await(() -> uses(local, FETCHED));
-      assertTrue(rowName(view).endsWith(OLDER_SNAPSHOT), rowName(view));
+      assertTrue(outOfDate(view).endsWith(OLDER_SNAPSHOT), outOfDate(view));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
@@ -132,7 +132,7 @@ class StoppedEngineFetchTest {
       ((LanguageServerSession) local.lsp()).disconnect();
       await(() -> local.lsp().context().isEmpty());
       fetch();
-      await(() -> rowName(view).endsWith(OLDER_SNAPSHOT));
+      await(() -> outOfDate(view).endsWith(OLDER_SNAPSHOT));
       var offered = onEventThread(view::toolbarCommands);
 
       // The stand-in reads the request for the fetched snapshot and does not answer it.
@@ -145,7 +145,7 @@ class StoppedEngineFetchTest {
       assertTrue(uses(local, MADE_FROM), "the engine has the earlier snapshot and no other");
       assertTrue(onEventThread(() -> view.usesSnapshot(FETCHED)), "the fetch still stands");
       assertFalse(onEventThread(() -> view.usesSnapshot(MADE_FROM)));
-      assertTrue(rowName(view).endsWith(OLDER_SNAPSHOT), rowName(view));
+      assertTrue(outOfDate(view).endsWith(OLDER_SNAPSHOT), outOfDate(view));
       assertEquals(List.of(), offered, "nothing to run with the engine stopped");
       assertEquals(
           List.of("plan.again"),
@@ -156,7 +156,7 @@ class StoppedEngineFetchTest {
       await(() -> uses(local, FETCHED));
       onEventThread(() -> null);
       assertTrue(onEventThread(() -> view.usesSnapshot(FETCHED)));
-      assertTrue(rowName(view).endsWith(OLDER_SNAPSHOT), rowName(view));
+      assertTrue(outOfDate(view).endsWith(OLDER_SNAPSHOT), outOfDate(view));
     } finally {
       Files.deleteIfExists(hold);
       SwingUtilities.invokeAndWait(view::dispose);
@@ -245,7 +245,7 @@ class StoppedEngineFetchTest {
       await(() -> local.lsp().context().isEmpty());
       fetch();
 
-      await(() -> rowName(view).endsWith(OTHER_LIST));
+      await(() -> outOfDate(view).endsWith(OTHER_LIST));
       assertTrue(onEventThread(() -> view.usesSnapshot(MADE_FROM)));
       assertFalse(onEventThread(() -> view.usesSnapshot(FETCHED)));
     } finally {
@@ -300,16 +300,9 @@ class StoppedEngineFetchTest {
         .orElse(false);
   }
 
-  /// What the plan's row in the Site pane says, read as a screen reader would.
-  private static String rowName(WorkspaceView view) {
-    return onEventThread(() -> {
-      var rows = (javax.swing.JList<?>) find(view, "planRecords");
-      if (rows == null || rows.getModel().getSize() == 0) return "";
-      return rows.getAccessibleContext()
-          .getAccessibleChild(0)
-          .getAccessibleContext()
-          .getAccessibleName();
-    });
+  /// Why the plan is out of date, as its summary and render say it.
+  private static String outOfDate(WorkspaceView view) {
+    return onEventThread(() -> view.planOutOfDateSentence(PLAN));
   }
 
   private static Component find(Container root, String name) {

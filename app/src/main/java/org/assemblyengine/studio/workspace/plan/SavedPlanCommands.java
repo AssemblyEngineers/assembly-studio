@@ -43,7 +43,7 @@ public final class SavedPlanCommands {
         plan -> open(CommandForm.NOTE, plan),
         () ->
             demo
-                ? "Adding a receipt note requires a local site."
+                ? "Recording inspected renders requires a local site."
                 : known.get().noneReason("record renders for"));
   }
 

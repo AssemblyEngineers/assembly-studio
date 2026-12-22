@@ -84,7 +84,7 @@ class MutationDetailsTextTest {
                 "--server")
             + server(THIRD)
             + receipt()
-            + "\nOriginal Apply receipts in rollback order"
+            + "\nApplied changes in rollback order"
             + "\nStage 3 · r-000000000003 · 7 cells"
             + "\nStage 2 · r-000000000002 · 10 cells"
             + "\nStage 1 · r-000000000001 · 10 cells";
@@ -133,12 +133,12 @@ class MutationDetailsTextTest {
   private String server(String artifact) {
     return "\n\nServer: sandbox\nLoopback port: 1\nSandbox: true\nSites: ["
         + root()
-        + "/site]\nPlan or receipt: "
+        + "/site]\nPlan or applied change: "
         + artifact;
   }
 
   private String receipt() {
-    return "\nRecorded receipt kind/state: apply / done"
+    return "\nRecorded kind/state: apply / done"
         + "\nOriginal server: sandbox"
         + "\nSelected server: sandbox"
         + "\nRecorded plan: "

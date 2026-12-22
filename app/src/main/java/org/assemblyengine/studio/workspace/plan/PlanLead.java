@@ -119,7 +119,8 @@ final class PlanLead extends StudioPanel {
     this.state = state;
     this.shown = shown;
     // A recorded sample has no current design of its own to lead with.
-    setVisible(state != State.NONE);
+    // An applied change is on show by itself there, and needs its name and the way back.
+    setVisible(state != State.NONE || shown.receipt());
     title.setText(shown.title());
     sentence.setText(shown.sentence() != null ? shown.sentence() : state.sentence());
     sentence.setVisible(!sentence.getText().isEmpty());

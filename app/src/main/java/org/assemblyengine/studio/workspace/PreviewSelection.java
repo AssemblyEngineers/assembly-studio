@@ -69,7 +69,7 @@ final class PreviewSelection {
 
   private String planUnavailableReason() {
     var plan = plans.selectedPlanId();
-    if (plan == null) return "Select a plan to show in the preview.";
+    if (plan == null) return "Open a plan to show in the preview.";
     if (!preview.isPlan(plan)) return null;
     if (!preview.isPlanAvailable()) return "Studio couldn’t show this plan’s cells.";
     if (!preview.planReason().isEmpty()) return "This plan contains no cells.";

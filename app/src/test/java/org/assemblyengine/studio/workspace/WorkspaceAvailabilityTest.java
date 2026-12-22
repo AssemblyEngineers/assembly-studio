@@ -464,7 +464,7 @@ class WorkspaceAvailabilityTest {
         view.commandLine("server.fetch-world"));
     assertNull(view.unavailableReason("server.servers"));
     assertEquals(
-        "Choose a receipt and world snapshot, then review the check command.",
+        "Choose an applied change and a world snapshot, then review the check command.",
         view.commandLine("server.check"));
     assertFalse(view.commandLine("edit.check-format").startsWith("ae "));
     assertNull(view.unavailableReason("edit.format"));
@@ -509,7 +509,7 @@ class WorkspaceAvailabilityTest {
     assertEquals(
         "Choose the views and see the exact render commands.", view.commandLine("plan.render"));
     assertEquals(
-        "Choose the receipt and the renders you checked, then verify the exact command.",
+        "Choose the plan and the renders you checked, then verify the exact command.",
         view.commandLine("plan.note"));
     assertTrue(view.unavailableReason("server.apply").contains("Choose an engine"));
     assertNotNull(view.unavailableReason("demo.ready"));
@@ -613,7 +613,7 @@ class WorkspaceAvailabilityTest {
         assertEquals(
             "Choose the views and see the exact render commands.", view.commandLine("plan.render"));
         assertEquals(
-            "Choose the receipt and the renders you checked, then verify the exact command.",
+            "Choose the plan and the renders you checked, then verify the exact command.",
             view.commandLine("plan.note"));
         assertNotNull(view.unavailableReason("edit.check-format"));
         assertTrue(view.unavailableReason("server.check").contains("site folder"));

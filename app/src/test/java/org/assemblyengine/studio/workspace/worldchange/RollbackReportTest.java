@@ -31,9 +31,9 @@ class RollbackReportTest {
     assertTrue(text.contains("Across the stages, the engine reported 2 cells left in place."));
     assertTrue(text.contains("Positions include stage 1 (3, 0, 1)."));
     assertTrue(text.contains("Positions include stage 1 (3, 1, 1)."));
-    var last = "Reported stage 2: receipt r-000000000003, 1 cell requested for reversal";
+    var last = "Reported stage 2: record r-000000000003, 1 cell requested for reversal";
     var first =
-        "Reported stage 1: receipt r-000000000004, 0 cells requested for reversal, 2 cells left";
+        "Reported stage 1: record r-000000000004, 0 cells requested for reversal, 2 cells left";
     assertTrue(text.indexOf(last) >= 0);
     assertTrue(text.indexOf(first) > text.indexOf(last));
   }
@@ -50,7 +50,7 @@ class RollbackReportTest {
     assertTrue(
         text.contains("For the stages it reported, the engine listed 2 cells left in place."));
     assertTrue(
-        text.contains("Reported stage 1: receipt r-000000000004, 0 cells requested for reversal"));
+        text.contains("Reported stage 1: record r-000000000004, 0 cells requested for reversal"));
     assertFalse(text.contains("The engine reported 1 cell requested for reversal."));
   }
 
@@ -61,7 +61,7 @@ class RollbackReportTest {
     entries.add(new RollbackLeft.Cell(0, 1, 0, Cause.UNIT));
     entries.add(new RollbackLeft.Cell(1, 1, 0, Cause.CHANGED));
     var text = RollbackReport.recordedLeft(new RollbackLeft(entries));
-    assertTrue(text.startsWith("The receipt records 1,236 cells left in place."));
+    assertTrue(text.startsWith("The record shows 1,236 cells left in place."));
     assertTrue(
         text.contains(
             "1,234 cells left because restoring the original block would remove support for another block."));

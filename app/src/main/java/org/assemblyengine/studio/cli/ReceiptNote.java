@@ -97,7 +97,7 @@ public final class ReceiptNote {
               + ". This records your review only; it does not prove what is in the world now.";
     else if (parsed instanceof ReceiptNoteEvents.Refused refused) {
       var text =
-          new StringBuilder("Receipt note refused: ")
+          new StringBuilder("Recording the inspected renders was refused: ")
               .append(refused.findings().size())
               .append(" findings.");
       CommandSupport.appendFindings(text, refused.findings());

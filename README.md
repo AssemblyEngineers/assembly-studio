@@ -33,7 +33,7 @@ bundle metadata or Java toolchain. To point the app at a different checkout, run
 ## Work in a site
 
 - Open **Explore** or the command palette to find actions and extension tools. Edit design files beside the preview and use **Findings** to return to the affected source.
-- Use **Plans** to review the current design and open history for earlier plans and receipts. Use **Notes** to pin a comment to a cell or discuss it with an agent.
+- Use **Plan** to see what the plan would change, and its History for what was applied to the world. Use **Notes** to pin a comment to a cell or discuss it with an agent.
 - Studio delegates server access and world changes to `ae`. Review the effective command and confirm before it runs. Studio checks and previews designs through `ae serve`.
 - Studio loads an extension's Studio module after you review its identity and fingerprints and give consent. Modules run in the Studio process. Agents run in separate processes with their own permissions.
 

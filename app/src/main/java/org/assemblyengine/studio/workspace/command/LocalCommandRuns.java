@@ -255,7 +255,7 @@ public final class LocalCommandRuns {
         case "renderAll", "renderGeneration" ->
             invocations.size() == 1 ? "Render view" : "Render views";
         case "applyDryRun" -> "Apply dry run";
-        case "checkEvidence" -> "Check receipt";
+        case "checkEvidence" -> "Check applied change";
         case "receiptNote" -> ReceiptNotePanel.TITLE;
         case "formatCheck" -> "Check formatting";
         case "formatRewrite" -> "Format site";

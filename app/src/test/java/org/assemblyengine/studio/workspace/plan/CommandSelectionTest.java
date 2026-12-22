@@ -223,7 +223,8 @@ class CommandSelectionTest {
       var entry = owner.history(site, "checkEvidence").getFirst();
       awaitCompletion(entry);
       assertEquals(0, calls.get(), entry.resultText());
-      assertTrue(entry.resultText().contains("receipt changed"), entry.resultText());
+      assertTrue(
+          entry.resultText().contains("recording this change was modified"), entry.resultText());
       awaitEnabled(run);
       SwingUtilities.invokeAndWait(() -> {
         choose(panel, "checkEvidenceReceiptPicker", OTHER_RECEIPT);
@@ -307,7 +308,7 @@ class CommandSelectionTest {
           () ->
               named(panel, "checkEvidenceSummary", JTextComponent.class)
                   .getText()
-                  .startsWith("This receipt could not be checked."),
+                  .startsWith("This applied change could not be checked."),
           "the Engine refusal in the Check form");
     } finally {
       SwingUtilities.invokeAndWait(panel::close);
@@ -357,7 +358,8 @@ class CommandSelectionTest {
       awaitState(() -> review.isEnabled() || acknowledgement.isVisible(), "review outcome");
       assertFalse(onEdt(acknowledgement::isVisible), "A replacement reached confirmation");
       var details = onEdt(() -> named(panel, "mutationArguments", JTextArea.class).getText());
-      assertTrue(details.contains(apply ? "plan changed" : "receipt changed"), details);
+      assertTrue(
+          details.contains(apply ? "plan changed" : "recording this change was modified"), details);
       SwingUtilities.invokeAndWait(() -> {
         panel.refreshDefaults(defaults);
         choose(panel, "mutationArtifactPicker", id);

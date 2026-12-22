@@ -33,9 +33,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
-import javax.swing.JList;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.cli.CommandReport;
@@ -69,6 +69,7 @@ class EmptyPlanDeskTest {
   private static final Path SOURCE =
       Path.of("app/src/test/resources/contracts/plan-directory/adopt-all-in-place");
   private static final String DISMISS = "statusRecovery";
+  private static final String COMPARE = "plan.compare";
   private static final String IN_PLACE = "nothing_written";
 
   /// Each window's answers to what it asks, kept until the window is gone.
@@ -108,7 +109,7 @@ class EmptyPlanDeskTest {
           Files.getLastModifiedTime(plan.manifestFile(site.root())).toInstant().minusSeconds(60);
       Files.setLastModifiedTime(other.manifestFile(site.root()), FileTime.from(earlier));
       edt(view::refreshArtifacts);
-      await(() -> rows(view).getModel().getSize() == 2, "both plans to be listed");
+      await(() -> view.unavailableReason(COMPARE) == null, "both plans to be read");
       verifySelectionAndCurrentCard(view, plan, other);
     } finally {
       close(view);
@@ -126,9 +127,7 @@ class EmptyPlanDeskTest {
       assertTrue(reopened.commandRuns().history(site.root(), "planGeneration").isEmpty());
       verifySelectionAndCurrentCard(reopened, plan, other);
       edt(() -> reopened.dockHost().closePane("view3d"));
-      capture(reopened, "history");
-      edt(() -> reopened.run("studio.plan-current"));
-      capture(reopened, "current");
+      capture(reopened, "in-place");
     } finally {
       close(reopened);
     }
@@ -146,7 +145,6 @@ class EmptyPlanDeskTest {
       edt(() -> {
         assertEquals(CommandTestHooks.NO_CELLS, applyReason(reopened));
         assertNoToolbarCellActions(reopened);
-        reopened.run("studio.plan-current");
         assertFalse(currentDesign(reopened).contains(PlanEvidence.IN_WORLD));
       });
     } finally {
@@ -168,8 +166,9 @@ class EmptyPlanDeskTest {
           "guidance to add a design");
       edt(() -> {
         assertNoToolbarCellActions(view);
-        view.run("studio.plan-current");
-        assertEquals("Add a design before creating a plan.", currentDesign(view));
+        var lead = PlanTestHooks.planLead(view.planPane());
+        assertEquals("Add a design file before creating a plan.", lead.sentence());
+        assertEquals(Actions.get(CommandFlow.NEW_DESIGN).name(), lead.step().getText());
       });
     } finally {
       close(view);
@@ -246,8 +245,7 @@ class EmptyPlanDeskTest {
     selectPlan(view, other.id());
     assertEquals(CommandTestHooks.NO_CELLS, edt(() -> applyReason(view)));
     edt(() -> {
-      view.run("studio.plan-current");
-      assertTrue(currentDesign(view).startsWith("Current plan " + plan.id()), currentDesign(view));
+      assertEquals(plan.id(), view.currentDesignPlan().id());
       assertTrue(currentDesign(view).contains(PlanEvidence.IN_WORLD), currentDesign(view));
       assertNoToolbarCellActions(view);
     });
@@ -257,20 +255,8 @@ class EmptyPlanDeskTest {
   }
 
   private static void selectPlan(WorkspaceView view, String id) throws Exception {
-    edt(() -> view.run("studio.plan-history"));
-    edt(() -> view.run("plan.show-history"));
-    await(() -> rows(view).getModel().getSize() == 2, "the plan history");
-    edt(() -> {
-      var records = rows(view);
-      for (int index = 0; index < records.getModel().getSize(); index++) {
-        var row = PlanTestHooks.rowId(records.getModel().getElementAt(index));
-        if (row.equals(id)) {
-          records.setSelectedIndex(index);
-          return;
-        }
-      }
-      throw new AssertionError(id + " is absent from history");
-    });
+    await(() -> view.unavailableReason(COMPARE) == null, "both plans to be read");
+    edt(() -> view.selectStoredPlan(id));
     await(() -> id.equals(view.planPane().selectedPlanId()), "to open " + id);
   }
 
@@ -295,17 +281,9 @@ class EmptyPlanDeskTest {
       button.doClick(0);
       assertEquals(0, pressed.get(), name);
     }
-    view.run("plan.show-history");
-    assertTrue(selectedRowDescription(rows(view)).contains(PlanTestHooks.IN_WORLD));
+    // An empty plan writes nothing, so it never shows among the applied changes.
+    assertNotNull(view.unavailableReason("plan.show-history"));
     assertNoToolbarCellActions(view);
-  }
-
-  private static <T> String selectedRowDescription(JList<T> rows) {
-    return rows.getCellRenderer()
-        .getListCellRendererComponent(
-            rows, rows.getSelectedValue(), rows.getSelectedIndex(), true, false)
-        .getAccessibleContext()
-        .getAccessibleName();
   }
 
   private static void assertNoToolbarCellActions(WorkspaceView view) {
@@ -313,12 +291,8 @@ class EmptyPlanDeskTest {
     assertNull(find(view.workspaceToolbar(), JButton.class, "workspaceRender"));
   }
 
-  private static JList<?> rows(WorkspaceView view) {
-    return find(view.planPane(), JList.class, "planRecords");
-  }
-
   private static String currentDesign(WorkspaceView view) {
-    return find(view, JTextComponent.class, "currentDesignPlanStatus").getText();
+    return view.currentDesignPlan().text();
   }
 
   private static String applyReason(WorkspaceView view) {

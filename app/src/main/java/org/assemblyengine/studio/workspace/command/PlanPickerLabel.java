@@ -22,20 +22,20 @@ public record PlanPickerLabel(
   }
 
   public record Receipts(String state, String detail) {
-    private static final String NO_APPLY_RECEIPT = "No local Apply receipt";
+    private static final String NO_APPLY_RECEIPT = "No Apply recorded";
 
     static Receipts read(ReceiptStoreInspection.Result store, List<Receipt> receipts) {
       return switch (store.status()) {
-        case ABSENT -> new Receipts(NO_APPLY_RECEIPT, "This site has no local receipts.");
+        case ABSENT -> new Receipts(NO_APPLY_RECEIPT, "This site has no record of an Apply.");
         case RECORDED -> recorded(receipts);
         default ->
-            new Receipts("Receipt history unavailable", "Local receipt history: " + store.reason());
+            new Receipts("Apply history unavailable", "Local Apply history: " + store.reason());
       };
     }
 
     private static Receipts recorded(List<Receipt> receipts) {
       if (receipts.isEmpty())
-        return new Receipts(NO_APPLY_RECEIPT, "No local receipts for this plan on any server.");
+        return new Receipts(NO_APPLY_RECEIPT, "No Apply of this plan is recorded on any server.");
       var reversed =
           receipts.stream()
               .filter(Receipts::completedRollback)
@@ -52,7 +52,7 @@ public record PlanPickerLabel(
       var latest = receipts.getLast();
       var shown = apply.orElse(rollback == null ? latest : rollback);
       var detail =
-          new StringBuilder("Local receipt history across servers\n").append(describe(shown));
+          new StringBuilder("Local Apply history across servers\n").append(describe(shown));
       if (rollback != null && !rollback.equals(shown))
         detail.append("\n").append(describe(rollback));
       if (!latest.equals(shown) && !latest.equals(rollback))
@@ -78,7 +78,7 @@ public record PlanPickerLabel(
       var description = state(receipt) + " · " + receipt.id() + "\nServer: " + receipt.server();
       if (receipt.stage().isPresent())
         description += "\nStage " + StagePresentation.number(receipt.stage().getAsLong());
-      if (receipt.rollsBack() != null) description += "\nApply receipt " + receipt.rollsBack();
+      if (receipt.rollsBack() != null) description += "\nRolls back " + receipt.rollsBack();
       return description;
     }
   }

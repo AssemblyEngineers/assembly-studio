@@ -26,7 +26,6 @@ import java.util.Map;
 import java.util.TreeMap;
 import javax.swing.JButton;
 import javax.swing.JLabel;
-import javax.swing.JList;
 import javax.swing.JSlider;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -43,7 +42,6 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.command.CommandForm;
-import org.assemblyengine.studio.workspace.plan.PlanTestHooks;
 import org.assemblyengine.studio.workspace.preview.DemoSlices;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -295,20 +293,10 @@ class PlanSliceHistoryTest {
   }
 
   private static void selectPlan(WorkspaceView view, String id) throws Exception {
-    var rows = onEdt(() -> named(view.planPane(), JList.class, "planRecords"));
-    awaitState(() -> rowIndex(rows, id) >= 0, "the plan history row for " + id);
-    SwingUtilities.invokeAndWait(() -> {
-      rows.clearSelection();
-      rows.setSelectedIndex(rowIndex(rows, id));
-    });
-    awaitState(() -> view.previewData().isPlan(id), "plan cells from history for " + id);
-  }
-
-  private static int rowIndex(JList<?> rows, String id) {
-    for (int index = 0; index < rows.getModel().getSize(); index++) {
-      if (PlanTestHooks.isRow(rows.getModel().getElementAt(index), id)) return index;
-    }
-    return -1;
+    awaitState(
+        () -> view.unavailableReason("go.newest-plan") == null, "the saved plans to be read");
+    SwingUtilities.invokeAndWait(() -> view.selectStoredPlan(id));
+    awaitState(() -> view.previewData().isPlan(id), "plan cells of " + id);
   }
 
   private static JSlider slider(WorkspaceView view) {

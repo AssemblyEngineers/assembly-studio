@@ -49,7 +49,7 @@ public final class RollbackReport {
     var cells = new LeftCells();
     cells.add(left, "");
     var text = new StringBuilder();
-    cells.append(text, "The receipt records ", true);
+    cells.append(text, "The record shows ", true);
     return text.toString().stripLeading();
   }
 

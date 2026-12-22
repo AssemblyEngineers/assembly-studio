@@ -28,7 +28,7 @@ final class ReceiptStoreFiles {
     for (Path part = site; part != null; part = part.getParent()) {
       if (Files.isSymbolicLink(part)) throw new Failure(Status.REFUSED, "Linked site path");
     }
-    if (Files.isSymbolicLink(store)) throw new Failure(Status.REFUSED, "Linked receipt store");
+    if (Files.isSymbolicLink(store)) throw new Failure(Status.REFUSED, "Linked receipts folder");
   }
 
   static boolean pendingIndex(Path root) throws IOException {
@@ -42,14 +42,15 @@ final class ReceiptStoreFiles {
 
   static List<Path> receiptDirectories(Path store) throws IOException, Failure {
     if (!Files.isDirectory(store, NOFOLLOW))
-      throw new Failure(Status.UNREADABLE, "Receipt store is not a directory");
+      throw new Failure(Status.UNREADABLE, "The receipts path is not a folder");
     var directories = new TreeMap<String, Path>();
     try (var entries = Files.newDirectoryStream(store)) {
       for (Path entry : entries) {
         if (directories.size() >= MAX_ENTRIES)
-          throw new Failure(Status.REFUSED, "Receipt store exceeds entry limit");
+          throw new Failure(Status.REFUSED, "Receipts folder exceeds entry limit");
         String id = entry.getFileName().toString();
-        if (Files.isSymbolicLink(entry)) throw new Failure(Status.REFUSED, "Linked receipt entry");
+        if (Files.isSymbolicLink(entry))
+          throw new Failure(Status.REFUSED, "Linked entry in the receipts folder");
         if (!id.matches("r-[0-9]{12}") || !Files.isDirectory(entry, NOFOLLOW))
           throw new Failure(Status.MALFORMED, "Invalid receipt entry");
         directories.put(id, entry);
@@ -78,7 +79,7 @@ final class ReceiptStoreFiles {
   }
 
   private static void checkReceiptFile(Path child) throws Failure {
-    if (Files.isSymbolicLink(child)) throw new Failure(Status.REFUSED, "Linked receipt file");
+    if (Files.isSymbolicLink(child)) throw new Failure(Status.REFUSED, "Linked record file");
     if (!Files.isRegularFile(child, NOFOLLOW))
       throw new Failure(Status.UNREADABLE, "Receipt entry is not a file");
   }

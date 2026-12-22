@@ -36,7 +36,7 @@ import org.assemblyengine.studio.workspace.worldchange.RollbackReport;
 
 /// Shows a saved receipt and opens the existing command forms for it.
 public final class ReceiptSummary extends StudioPanel implements Scrollable {
-  private static final String READING = "Reading receipt";
+  private static final String READING = "Reading the saved record";
 
   private final JLabel id = exactValue("receiptId");
   private final JLabel date = named("receiptDate", Ui.small("", "text-secondary"));
@@ -50,7 +50,7 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
   private final JPanel kindRow = artifactFact("Kind", kind);
   private final JPanel planRow = artifactFact("Plan", plan);
   private final JPanel serverRow = artifactFact("Server", server);
-  private final JPanel targetRow = artifactFact("Target receipt", target);
+  private final JPanel targetRow = artifactFact("Rolls back", target);
   private final JLabel cells = named("receiptCells", Ui.label("", "text-primary"));
   private final JLabel changesTitle = Ui.title("Recorded changes");
   private final Prose rollbackDetails =
@@ -77,6 +77,8 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
       named("receiptCheck", Buttons.secondary("Check…", Buttons.Height.COMPACT));
 
   private String selectedReceiptId;
+  private String recordedKind;
+  private String recordedPlan;
   private boolean retryAvailable;
   private ReceiptActions receiptActions;
   private String receiptReason = READING;
@@ -115,7 +117,7 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
       if (receiptActions != null) checkRequested.accept(receiptActions.receiptId());
     });
     retry.setActionCommand("receipt.retry-read");
-    retry.getAccessibleContext().setAccessibleName("Retry reading receipt");
+    retry.getAccessibleContext().setAccessibleName("Retry reading applied change");
     retry.addActionListener(event -> retryRequested.accept(selectedReceiptId));
     retry.setVisible(false);
     updateActions();
@@ -230,7 +232,9 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
     recordDate(ArtifactDate.fileTime(metadata.modified()));
     var kindWord = receipt == null ? metadata.kind() : receipt.kind();
     kind.setText(PlanHistory.kindName(kindWord));
-    kind.setToolTipText(PlanList.kindRecorded(kindWord));
+    kind.setToolTipText(kindWord.isBlank() ? null : "Recorded as: " + kindWord);
+    recordedKind = kindWord;
+    recordedPlan = receipt == null ? metadata.planId() : receipt.planId();
     kindRow.setVisible(!kindWord.isBlank());
     showFacts(receipt == null ? metadata.planId() : receipt.planId(), receipt);
   }
@@ -242,7 +246,7 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
     var checkRefusal = checkRefusal(selectedReceiptId);
     note.setText(
         checkRefusal == null
-            ? "This receipt does not show what is in the world now."
+            ? "This record does not show what is in the world now."
             : checkRefusal);
   }
 
@@ -372,6 +376,16 @@ public final class ReceiptSummary extends StudioPanel implements Scrollable {
   /// The full ID of the receipt on show, or null before one was chosen.
   String selectedId() {
     return selectedReceiptId;
+  }
+
+  /// The kind the record gives, `apply` or `rollback`, or null before one was chosen.
+  String recordedKind() {
+    return recordedKind;
+  }
+
+  /// The plan the change on show came from, or null when its record names none.
+  String planId() {
+    return recordedPlan == null || recordedPlan.isBlank() ? null : recordedPlan;
   }
 
   private static String shortReceiptId(String id) {

@@ -88,7 +88,8 @@ public final class WorldChangeReview implements AutoCloseable {
           panel.openSelection(selection);
           var dialog =
               panel.show(
-                  parent, mode == MutationReview.Mode.APPLY ? "Apply plan" : "Roll back a receipt");
+                  parent,
+                  mode == MutationReview.Mode.APPLY ? "Apply plan" : "Roll back an applied change");
           mutation = panel;
           slots.track(
               form,

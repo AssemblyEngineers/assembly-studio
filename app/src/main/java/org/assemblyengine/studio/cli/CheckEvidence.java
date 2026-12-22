@@ -57,7 +57,7 @@ public final class CheckEvidence {
             summary = landedSummary(receipt, landed);
           } else if (parsed instanceof CheckEvents.Differs differs) {
             summary =
-                "World snapshot differs from receipt: "
+                "World snapshot differs from applied change: "
                     + receipt
                     + ", plan "
                     + differs.planId()
@@ -69,7 +69,7 @@ public final class CheckEvidence {
                     + differs.count();
           } else if (parsed instanceof CheckEvents.NotChecked unchecked) {
             var text =
-                new StringBuilder("Receipt could not be checked: ")
+                new StringBuilder("Applied change could not be checked: ")
                     .append(receipt)
                     .append("; ")
                     .append(unchecked.findings().size())
@@ -97,9 +97,10 @@ public final class CheckEvidence {
     String subject = receipt + ", plan " + landed.planId();
     String summary =
         switch (coverage) {
-          case FULL -> "Receipt matches world snapshot: " + subject;
-          case PARTIAL -> "The world snapshot matches the checked cells of receipt " + subject;
-          case NONE -> "No cells were checked for receipt " + subject;
+          case FULL -> "Applied change matches world snapshot: " + subject;
+          case PARTIAL ->
+              "The world snapshot matches the checked cells of applied change " + subject;
+          case NONE -> "No cells were checked for applied change " + subject;
         };
     if (coverage != CheckEvents.Coverage.FULL) {
       summary +=

@@ -5,15 +5,13 @@ import org.assemblyengine.studio.artifacts.ReceiptInspection.RecordedStatus;
 
 /// Rules about one inspected receipt. Rollback also needs the recorded store relationships.
 public final class ReceiptEligibility {
-  private static final String CHOOSE_COMPLETED_APPLY = " Choose a completed Apply receipt.";
-  static final String CHECK_ROLLBACK =
-      "This is a rollback receipt. Check requires a completed Apply receipt.";
+  private static final String CHOOSE_COMPLETED_APPLY = " Choose a completed Apply.";
+  static final String CHECK_ROLLBACK = "This is a rollback. Check requires a completed Apply.";
   static final String CHECK_ROLLED_BACK =
-      "This Apply has been rolled back. Check requires a completed Apply receipt.";
-  static final String CHECK_FAILED =
-      "This receipt records an Apply failure." + CHOOSE_COMPLETED_APPLY;
+      "This Apply has been rolled back. Check requires a completed Apply.";
+  static final String CHECK_FAILED = "This Apply failed." + CHOOSE_COMPLETED_APPLY;
   static final String CHECK_PREPARED =
-      "This receipt does not record a completed Apply. Check the Apply result or choose a completed Apply receipt.";
+      "This Apply is not recorded as completed. Check its result or choose a completed Apply.";
 
   private ReceiptEligibility() {}
 
@@ -22,13 +20,13 @@ public final class ReceiptEligibility {
   public static String checkReason(RecordedStatus status) {
     if (status == null) return null;
     if ("rollback".equals(status.kind())) return CHECK_ROLLBACK;
-    if (!"apply".equals(status.kind())) return "Check requires a completed Apply receipt.";
+    if (!"apply".equals(status.kind())) return "Check requires a completed Apply.";
     return switch (status.state()) {
       case "done" -> null;
       case "rolled_back" -> CHECK_ROLLED_BACK;
       case "failed" -> CHECK_FAILED;
       case "prepared" -> CHECK_PREPARED;
-      default -> "Check requires a completed Apply receipt.";
+      default -> "Check requires a completed Apply.";
     };
   }
 
@@ -56,15 +54,16 @@ public final class ReceiptEligibility {
   public static String readReason(ReceiptInspection.Result result) {
     return switch (result.status()) {
       case UNVERIFIED -> null;
-      case ABSENT -> "The receipt file is missing.";
-      case MALFORMED -> "The receipt file is not valid. It does not record a verified result.";
-      case UNSUPPORTED -> "This receipt uses a format Studio can’t read.";
-      case REFUSED -> "Studio didn’t open this receipt.";
+      case ABSENT -> "The file recording this change is missing.";
+      case MALFORMED ->
+          "The file recording this change is not valid. It does not record a verified result.";
+      case UNSUPPORTED -> "This change is recorded in a format Studio can’t read.";
+      case REFUSED -> "Studio didn’t open the file recording this change.";
       // The receipt itself parsed, so its kind and plan still show above the reason. Saying it
       // could not be read would contradict them; the gap is the request saved beside it.
       case PARTIAL ->
-          "The request saved with this receipt is missing, so its result can’t be verified.";
-      default -> "Studio couldn’t read this receipt.";
+          "The request saved with this change is missing, so its result can’t be verified.";
+      default -> "Studio couldn’t read the file recording this change.";
     };
   }
 }

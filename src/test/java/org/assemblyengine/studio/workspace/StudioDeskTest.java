@@ -1037,10 +1037,9 @@ class StudioDeskTest {
     assertNotNull(find(view, JButton.class, "studio.discuss-note"));
     assertNotNull(view.unavailableReason("studio.discuss-note"));
     view.run("view.plan");
-    assertNotNull(find(view, JButton.class, "studio.plan-history"));
-    view.run("studio.plan-history");
-    assertNotNull(find(view, JButton.class, "studio.plan-current"));
-    view.run("studio.plan-current");
+    assertNotNull(find(view, JButton.class, "plan.show-history"));
+    view.run("plan.show-history");
+    assertNotNull(find(view, JButton.class, "planHistoryBack"));
     view.run("view.site");
     view.run("view.editor");
     layoutAt(view, 960, 640);
