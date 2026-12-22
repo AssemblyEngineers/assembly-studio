@@ -54,6 +54,11 @@ class DockingHostTest {
   }
 
   private void open(PaneRegistry panes) {
+    create(panes);
+    show(1440, 900);
+  }
+
+  private void create(PaneRegistry panes) {
     registry = panes;
     host =
         DockingHost.tryCreate(
@@ -75,7 +80,10 @@ class DockingHostTest {
     assertNotNull(host);
     frame = new JFrame("Docking host test");
     frame.setContentPane(host);
-    frame.setSize(1440, 900);
+  }
+
+  private void show(int width, int height) {
+    frame.setSize(width, height);
     frame.setVisible(true);
     layoutTree(frame);
   }
@@ -304,6 +312,45 @@ class DockingHostTest {
           split.getDividerLocation(),
           UIScale.scale(4),
           "Editor at 1440 of a " + extent + " pair");
+    });
+  }
+
+  /// The first layout places the dividers before the column has stacked, so at the smallest window
+  /// size the pair between the two side panes is narrower than the preview's minimum. The share
+  /// fitted to that pass is temporary, so the saved one returns when there is room.
+  @Test
+  void theSmallestWindowOpensWithBothSidePanesAndKeepsTheSavedShare() throws Exception {
+    double saved = 0.7;
+    SwingUtilities.invokeAndWait(() -> {
+      host.dispose();
+      frame.dispose();
+      create(DockAreaTest.registry(new ToolWindow("site", "Site", "folder")));
+      host.sizes(
+          new PaneLayout.Sizes(
+              DockOverlay.px("layout-site-width"),
+              DockOverlay.px("dock-properties-width"),
+              saved,
+              PaneLayout.BOTTOM_SHARE));
+      show(960, 640);
+    });
+    settle();
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(host.isOpen("site"));
+      assertTrue(host.isOpen("inspector"));
+      assertDefaultCenter();
+      assertEquals(saved, host.sizes().editor());
+      frame.setSize(1920, 900);
+      layoutTree(frame);
+    });
+    settle();
+    SwingUtilities.invokeAndWait(() -> {
+      var split = ancestorSplit(pane("view3d"), JSplitPane.HORIZONTAL_SPLIT);
+      assertTrue(SwingUtilities.isDescendingFrom(pane("editor"), split.getLeftComponent()));
+      assertEquals(
+          saved * (split.getWidth() - split.getDividerSize()),
+          split.getDividerLocation(),
+          UIScale.scale(4));
+      assertEquals(saved, host.sizes().editor());
     });
   }
 

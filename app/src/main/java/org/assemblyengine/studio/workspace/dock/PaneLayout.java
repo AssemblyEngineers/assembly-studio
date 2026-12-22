@@ -114,11 +114,17 @@ public record PaneLayout(
     return DockOverlay.px("dock-preview-idle-min-width");
   }
 
+  /// Keeps a side-by-side share within both minimum widths, `available` being the pair's width in
+  /// scaled pixels. A NaN share (none chosen yet) stays NaN. The result is for this width only and
+  /// never replaces the saved share.
   static double editorShare(double share, int available, boolean stacked, boolean selectedShape) {
-    if (stacked || available <= 0) return share;
-    double minimum = DockOverlay.px("dock-editor-min-width") / (double) available;
-    double maximum = 1 - minimumPreview(selectedShape) / (double) available;
-    return Math.min(maximum, Math.max(share, minimum));
+    if (stacked || available <= 0 || Double.isNaN(share)) return share;
+    double editor = DockOverlay.px("dock-editor-min-width");
+    double preview = minimumPreview(selectedShape);
+    // With no room for both minimums, putting either pane first would squeeze the other to nothing
+    // as the pair narrows, so both give way in proportion to their minimums.
+    if (available < editor + preview) return editor / (editor + preview);
+    return Math.min(1 - preview / available, Math.max(share, editor / available));
   }
 
   /// The share of the center column's height the bottom region starts with.

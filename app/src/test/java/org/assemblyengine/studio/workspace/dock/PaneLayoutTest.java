@@ -89,6 +89,43 @@ class PaneLayoutTest {
   }
 
   @Test
+  void editorShareStaysWithinTheSplitAtEveryWidth() {
+    int editor = DockOverlay.px("dock-editor-min-width");
+    int preview = PaneLayout.minimumPreview(false);
+    int both = editor + preview;
+    int wide = both + 300;
+    double proportion = editor / (double) both;
+    // Narrower than either minimum, then wide enough for either alone and not for both.
+    var upToBoth =
+        List.of(
+            1,
+            Math.min(editor, preview) - 8,
+            Math.max(editor, preview),
+            (Math.max(editor, preview) + both) / 2,
+            both - 1,
+            both);
+    for (double share : List.of(.05, .5, .95)) {
+      for (int available : upToBoth) {
+        assertEquals(proportion, fitted(share, available), 1e-9, share + " in " + available);
+      }
+    }
+    assertEquals(editor / (double) wide, fitted(.05, wide), 1e-9);
+    assertEquals(.5, fitted(.5, wide), 1e-9);
+    assertEquals(1 - preview / (double) wide, fitted(.95, wide), 1e-9);
+    for (int available : List.of(1, both - 1, both, wide)) {
+      assertTrue(Double.isNaN(fitted(Double.NaN, available)), "No share chosen in " + available);
+    }
+    for (int available = 0; available <= 2 * wide; available++) {
+      double share = fitted(.95, available);
+      assertTrue(share >= 0 && share <= 1, share + " in " + available);
+    }
+  }
+
+  private static double fitted(double share, int available) {
+    return PaneLayout.editorShare(share, available, false, false);
+  }
+
+  @Test
   void deskPairKeepsBothMinimaAcrossContinuousCenterWidths() {
     int least = 300 + 320 + DockOverlay.px("pane-line");
     assertFalse(PaneLayout.deskPairFits(least - 1));
