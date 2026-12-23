@@ -375,7 +375,7 @@ class FindingDestinationDeskTest {
       assertSame(owner, focus.getFocusOwner());
       assertEquals(sizes, view.dockHost().sizes());
       assertTrue(
-          view.statusBar().message().contains("design file is unavailable"),
+          view.statusBar().message().contains("its file is unavailable"),
           () -> "Status after the failed read: " + view.statusBar().message());
     });
   }

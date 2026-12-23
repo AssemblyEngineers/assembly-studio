@@ -64,6 +64,30 @@ final class ServerBannersTest {
     }
   }
 
+  @Test
+  void thePausedBannerSaysWhetherAKitOrADesignFileHasTheFinding() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var kinds =
+          Map.of(
+              "data/kits/bad.aekit", "A kit file has a syntax finding.",
+              "plots/east.ae", "A design file has a syntax finding.");
+      kinds.forEach((file, expected) -> {
+        var finding =
+            new LanguageServer.Diagnostic(
+                file, 0, 0, 1, 1, "AE1001", "Syntax", "parse", "Syntax error");
+        var shown =
+            text(
+                banner(
+                    LanguageServer.State.PAUSED,
+                    List.of(finding),
+                    Optional.empty(),
+                    new AtomicReference<>()));
+        assertTrue(shown.contains(expected), shown);
+      });
+    });
+  }
+
   private static Map<String, BufferedImage> verifyBanners(Theme theme) {
     StudioTheme.install(theme);
     var pausedCapture = new AtomicReference<LanguageServer.Diagnostic>();

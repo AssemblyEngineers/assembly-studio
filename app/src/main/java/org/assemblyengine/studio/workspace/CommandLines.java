@@ -35,9 +35,11 @@ record CommandLines(
     if (id.equals("server.check"))
       return "Choose a receipt and world snapshot, then review the check command.";
     if (id.equals("edit.check-format"))
-      return site.isDemo() ? null : "See the exact command before checking design file formatting.";
+      return site.isDemo()
+          ? null
+          : "See the exact command before checking design and kit file formatting.";
     if (id.equals("edit.format"))
-      return site.isDemo() ? null : "See the exact command before formatting design files.";
+      return site.isDemo() ? null : "See the exact command before formatting design and kit files.";
     if (Set.of(CommandFlow.PLAN, CommandFlow.STAGING).contains(id))
       return "Choose the world snapshot, block list and stage limit, then see the exact plan command.";
     if (id.equals("plan.render")) return "Choose the views and see the exact render commands.";
