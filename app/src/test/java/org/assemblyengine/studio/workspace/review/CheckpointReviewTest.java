@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.proposal.Proposal;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -52,5 +53,29 @@ class CheckpointReviewTest {
       assertFalse(proposal.isOpen());
       assertEquals(proposal.savedCheckpoints().getFirst().id(), rejected.backup());
     }
+  }
+
+  @Test
+  void undoingAKeepNamesWhatItLeaves() throws IOException {
+    var root = Files.createDirectory(temp.resolve("site")).toRealPath();
+    Files.writeString(root.resolve("site.ae"), "site bridge { language = 1 }\n");
+    var shared = Files.createDirectories(root.resolve("shared"));
+    Files.writeString(shared.resolve("wall.aekit"), "shared\n");
+    var kits = Files.createDirectory(root.resolve("data")).resolve("kits");
+    Files.createSymbolicLink(kits, shared);
+    var proposal = Proposal.open(temp.resolve("checkpoints"), root);
+    proposal.startAgentTurn(Optional.empty());
+    Files.delete(kits);
+    Files.writeString(Files.createDirectory(kits).resolve("wall.aekit"), "own\n");
+    var accepted =
+        proposal.acceptForHistory(proposal.review(Optional.empty(), ""), Optional.empty());
+
+    proposal.replayAcceptance(accepted, false);
+
+    assertEquals(
+        "Keep undone. The agent’s changes are open for review again. Some files were left as they"
+            + " are: data/kits/wall.aekit (its folder was a link that Studio doesn’t restore).",
+        ProposalHistory.reopenedReviewMessage(accepted));
+    assertEquals("own\n", Files.readString(kits.resolve("wall.aekit")));
   }
 }

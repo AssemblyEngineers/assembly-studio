@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -89,6 +90,53 @@ class KitReviewTest {
           site.status().contains("Some files were not restored: " + left + "."), site.status());
       assertEquals(KitSite.TEXT, site.text());
       assertTrue(Files.isSymbolicLink(link));
+    }
+  }
+
+  @Test
+  void reviewStaysOpenUntilAKitTheCheckpointHoldsIsBack() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var target = Files.writeString(temporary.resolve("elsewhere.aekit"), KitSite.TEXT);
+      var kit = site.root.resolve(KitSite.KIT);
+      var review =
+          turn(
+              site,
+              () -> {
+                Files.delete(kit);
+                Files.createSymbolicLink(kit, target);
+                Files.writeString(site.root.resolve(NEW), KitSite.TEXT);
+              });
+      var left = "data/kits/wall.aekit (it is a link)";
+      answer(review, true);
+
+      run(site, "proposal.reject");
+      awaitState(
+          () -> !review.busy() && shownStatus(site).contains("Review stays open"), "the undo");
+
+      assertTrue(
+          site.status()
+              .contains(
+                  "Some files were not restored: "
+                      + left
+                      + ". Review stays open so you can undo again once the way is clear."),
+          site.status());
+      assertTrue(edt(review::isOpen));
+      assertFalse(Files.exists(site.root.resolve(NEW)));
+      awaitState(
+          () ->
+              ((Prose) ExtensionUiFixture.named(site.view, "agentDecisionHelp"))
+                  .getText()
+                  .contains("The checkpoint has files that Studio couldn’t put back."),
+          "the advice to clear the way");
+
+      Files.delete(kit);
+      awaitState(
+          () -> site.view.unavailableReason("proposal.reject") == null, "a second Undo changes");
+      run(site, "proposal.reject");
+      awaitState(() -> !review.isOpen() && !review.busy(), "the kit to be put back");
+
+      assertEquals(KitSite.TEXT, site.text());
+      assertTrue(Files.isRegularFile(kit, LinkOption.NOFOLLOW_LINKS));
     }
   }
 
