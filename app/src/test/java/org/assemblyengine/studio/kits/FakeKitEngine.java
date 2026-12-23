@@ -41,6 +41,7 @@ public final class FakeKitEngine {
   private volatile ServeRefusal refusal;
   private volatile boolean holding;
   private volatile boolean paintsSomethingElse;
+  private volatile long bay = 1;
 
   public LanguageServer server() {
     return server;
@@ -77,9 +78,24 @@ public final class FakeKitEngine {
     paintsSomethingElse = true;
   }
 
+  /// How many cells one repeat of each section takes.
+  public void bay(long cells) {
+    bay = cells;
+  }
+
+  /// How many listeners still hear of changes.
+  public int listening() {
+    return listeners.size();
+  }
+
   /// Keeps each reply from now until [#release].
   public void hold() {
     holding = true;
+  }
+
+  /// How many replies wait for [#release].
+  public synchronized int waiting() {
+    return held.size();
   }
 
   public synchronized void release() {
@@ -158,7 +174,7 @@ public final class FakeKitEngine {
     return sheet;
   }
 
-  private static Map<String, Object> read(String text) {
+  private Map<String, Object> read(String text) {
     var sheet = sheet(text);
     var findings = new ArrayList<>();
     for (int line = 0; line < sheet.lines().size(); line++) {
@@ -179,7 +195,7 @@ public final class FakeKitEngine {
     return result;
   }
 
-  private static Map<String, Object> kit(Sheet sheet) {
+  private Map<String, Object> kit(Sheet sheet) {
     var names = new LinkedHashMap<Character, String>();
     sheet.letters().forEach((name, letter) -> names.put(letter.charAt(0), name));
     var sections = new ArrayList<>();
@@ -197,7 +213,7 @@ public final class FakeKitEngine {
                   "name",
                   name,
                   "bay",
-                  1L,
+                  bay,
                   "width",
                   (long) sheet.cells(lines.getFirst()).length(),
                   "height",
