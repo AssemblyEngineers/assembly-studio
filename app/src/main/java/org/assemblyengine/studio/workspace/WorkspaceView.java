@@ -3065,11 +3065,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
     @Override
     public void worldCommandRunning() {
+      forgetReportedMarker();
       runs.last().running();
     }
 
     @Override
     public void worldCommandFinished(MutationRuns.Run run) {
+      forgetReportedMarker();
       runs.last().finished(run);
     }
 
@@ -3080,6 +3082,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       // The review's admission follows ownership even when no catalog refresh is due.
       if (form != null) form.siteFilesMayHaveChanged(List.of());
     }
+  }
+
+  /// A new Apply or Roll back replaces what an earlier result marked in the 3D view.
+  private void forgetReportedMarker() {
+    if (marks != null) marks.forgetUnlisted();
   }
 
   private SiteOperationVerification createOperationVerification() {

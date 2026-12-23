@@ -456,6 +456,10 @@ public final class AllFindings {
       if (!updating && !e.getValueIsAdjusting()) {
         var row = list.getSelectedValue();
         if (row != null) choose(row.finding());
+        else if (selected != null) {
+          selected = null;
+          reportCleared();
+        }
         renderDetail(row);
         reviewChanged.run();
       }
@@ -621,6 +625,7 @@ public final class AllFindings {
     callback.accept(rows.stream().map(Row::finding).toList());
   }
 
+  /// @param callback takes the finding selected, or null when the selection is cleared
   public void onFindingSelected(Consumer<Finding> callback) {
     selection = callback;
   }
@@ -644,6 +649,7 @@ public final class AllFindings {
   }
 
   private void showRows(Filter scope, List<Row> visible) {
+    var before = selected;
     // A new filter starts a fresh walk. Loading the first unfiltered results may introduce a
     // detail, but changing the filter must leave the first match for Next finding to select.
     boolean sameFilter = scope.equals(shownFilter);
@@ -665,6 +671,8 @@ public final class AllFindings {
     } finally {
       updating = false;
     }
+    // A new filter clears the selection. A refresh that loses the row says so through onShown.
+    if (!sameFilter && before != null && selected == null) reportCleared();
   }
 
   private void showCounts(List<Row> visible) {
@@ -1009,6 +1017,10 @@ public final class AllFindings {
         return true;
       }
     return false;
+  }
+
+  private void reportCleared() {
+    if (!comparingFixes.getAsBoolean()) selection.accept(null);
   }
 
   private void choose(Finding finding) {

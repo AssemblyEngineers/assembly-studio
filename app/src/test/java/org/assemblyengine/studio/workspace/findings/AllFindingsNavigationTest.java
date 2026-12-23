@@ -2,11 +2,14 @@ package org.assemblyengine.studio.workspace.findings;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import javax.swing.JComboBox;
+import javax.swing.JList;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -18,6 +21,30 @@ import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.junit.jupiter.api.Test;
 
 class AllFindingsNavigationTest {
+  @Test
+  void aClearedSelectionIsReportedWhetherByHandOrByAFilter() throws Exception {
+    var site =
+        DemoSite.open(
+            Path.of(System.getProperty("studio.root")).resolve("demo/sites/neotrains-east"));
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var findings = new AllFindings(site, new LocalCommandRuns(), opened -> {}, run -> {});
+      var pane = findings.surface();
+      var query = WorkspaceTestSupport.component(pane, JTextField.class);
+      var list = WorkspaceTestSupport.component(pane, JList.class);
+      var told = new ArrayList<Finding>();
+      findings.onFindingSelected(told::add);
+      var first = findings.live().getFirst();
+
+      list.clearSelection();
+      assertNull(findings.selectedFinding());
+      list.setSelectedIndex(0);
+      query.setText("no finding says this");
+
+      assertEquals(Arrays.asList(null, first, null), told);
+    });
+  }
+
   @Test
   void nextAndPreviousWalkOnlyTheLiveFindingsLeftByTheCurrentFilters() throws Exception {
     var site =
