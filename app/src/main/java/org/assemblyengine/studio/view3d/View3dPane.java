@@ -2611,6 +2611,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void modeChanged() {
+    // The profile chart has nothing to draw on, and the palette would cover its legend, its height
+    // axis and its first markers.
+    layers.paletteShown(mode != ViewMode.PROFILE);
     elementPicker.clearTarget();
     outlines.clearHits();
     syncProfileTab();
