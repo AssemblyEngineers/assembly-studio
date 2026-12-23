@@ -624,6 +624,7 @@ public final class ToolPanel {
   private void retryDrawing() {
     if (unavailableReason("tools.retry-drawing") != null) return;
     nextDrawingRequest();
+    showDrawingView();
     if (unboundChoice == null) session.retry();
     else worker.startWith(unboundChoice, session::retry);
     focusCanvas();

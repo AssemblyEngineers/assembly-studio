@@ -72,7 +72,7 @@ title, text and commands share that left edge.
 | A piece of site state beside the site's name | `TitleCapsule` |
 | Wrapped text | `Prose` |
 | 3D, Top, Side and Render | `ModeBar`, which also holds the view's commands |
-| Extension tools for the canvas | The tool palette, which floats over the canvas's leading edge. It is filled from the extension's toolbar group, names each tool when the canvas is wide enough and hides when Select is the only tool |
+| Extension tools for the canvas | The tool palette, which floats over the canvas's leading edge. It is filled from the extension's toolbar group, names each tool when the canvas is wide enough and hides when Select is the only tool, and over the profile chart, which has nothing to draw on |
 | A group of Inspector settings | `InspectorGroup`, with `QuietFields` on its value fields |
 | Right-click menu of a row | `ContextMenus.build`, with `ContextMenus.installKeys` for Shift+F10 and the Context Menu key. Show it with `RowMenuPlacement.show`, which keeps the pointer's x and opens the menu under the row or tab (above it when there is no room below), so the row stays readable |
 | A tooltip that must not cover its own control | `AnchorPlacement.tipOn(component, BELOW or BESIDE)`. Inspector field help opens below its field and the site button's name opens beside it, each flipped when there is no room |

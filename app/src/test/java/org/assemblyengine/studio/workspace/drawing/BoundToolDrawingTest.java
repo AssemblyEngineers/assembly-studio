@@ -5,6 +5,7 @@ import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -22,6 +23,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import javax.imageio.ImageIO;
+import javax.swing.AbstractButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JTextField;
@@ -37,6 +39,7 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.junit.jupiter.api.Test;
@@ -197,6 +200,71 @@ class BoundToolDrawingTest {
         assertNull(ui.panel.session().notice());
       });
     }
+  }
+
+  @Test
+  void aDrawingStartedOrRetriedFromTheProfileChartIsDrawnInTheView() throws Exception {
+    var worker = new Worker();
+    var selected = worker.selection();
+    try (var ui = open(Theme.DARK, worker)) {
+      SwingUtilities.invokeAndWait(() -> {
+        ui.view.setMode(ViewMode.PROFILE);
+        startBound(ui, worker, selected);
+        assertEquals(ViewMode.SCENE, ui.view.mode());
+
+        worker.recheck("channel");
+        MenuBars.dispatch(ui, "tools.commit");
+        ui.view.setMode(ViewMode.PROFILE);
+        worker.recheck("lake");
+        MenuBars.dispatch(ui, "tools.retry-drawing");
+        assertEquals(ViewMode.SCENE, ui.view.mode());
+        assertEquals(OUTLINE, ui.panel.session().drawing());
+      });
+    }
+  }
+
+  @Test
+  void aDrawingLeftForTheProfileChartKeepsItsControls() throws Exception {
+    var worker = new Worker();
+    var selected = worker.selection();
+    try (var ui = open(Theme.DARK, worker)) {
+      SwingUtilities.invokeAndWait(() -> {
+        startBound(ui, worker, selected);
+        ui.view.setMode(ViewMode.PROFILE);
+        ui.view.setSize(960, 640);
+        layout(ui.view);
+        for (var id : List.of("tools.commit", "tools.draw-remove", "tools.cancel")) {
+          var button = shownButton(ui.view, id);
+          assertNotNull(button, id);
+          var at =
+              SwingUtilities.convertPoint(
+                  button, button.getWidth() / 2, button.getHeight() / 2, ui.view);
+          var hit = SwingUtilities.getDeepestComponentAt(ui.view, at.x, at.y);
+          assertTrue(hit == button, () -> id + " is under " + hit);
+        }
+        MenuBars.dispatch(ui, "tools.cancel");
+        assertNull(ui.panel.session().tool());
+      });
+    }
+  }
+
+  private static AbstractButton shownButton(Component component, String id) {
+    if (!component.isVisible()) return null;
+    if (component instanceof AbstractButton button
+        && (id.equals(button.getActionCommand())
+            || id.equals(button.getClientProperty("studio.actionId")))) return button;
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = shownButton(child, id);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  private static void layout(Component component) {
+    component.doLayout();
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) layout(child);
   }
 
   @Test
