@@ -408,7 +408,7 @@ final class DocumentActions implements AutoCloseable {
     var unsaved =
         Stream.concat(
                 editor.dirtyFiles().stream(),
-                panes == null ? Stream.<Path>empty() : panes.unsavedFiles().stream())
+                panes == null ? Stream.<Path>empty() : panes.paintedFiles().stream())
             .distinct()
             .map(Path::toString)
             .collect(Collectors.joining(", "));

@@ -513,6 +513,14 @@ final class KitPanes implements AutoCloseable {
         .toList();
   }
 
+  /// Every kit that Save all would save, those in an extension's format included.
+  List<Path> paintedFiles() {
+    return open.values().stream()
+        .filter(KitPanes::holdsPainting)
+        .map(kit -> inSite(kit.file()))
+        .toList();
+  }
+
   /// Makes painting and saving of every `.aekit` grid wait, one opened meanwhile included.
   void hold(String reason) {
     held = reason;
