@@ -538,6 +538,16 @@ class KitEditorTest {
   }
 
   @Test
+  void aPaintThatChangesTheLegendIsNotSaved() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.reletterPaints();
+    assertEquals(
+        Optional.of(
+            "The engine reads the painted kit differently from your painting. Nothing saved."),
+        refusedSave(engine));
+  }
+
+  @Test
   void aPaintWithNoLetterLeftSaysWhichPaintHasNone() throws Exception {
     var engine = new FakeKitEngine();
     engine.refusePaints(new ServeRefusal(-32803, "No letter left", Map.of("paint", "tie")));

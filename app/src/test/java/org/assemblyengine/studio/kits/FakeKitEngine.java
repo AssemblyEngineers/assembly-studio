@@ -44,6 +44,7 @@ public final class FakeKitEngine {
   private volatile ServeRefusal refusal;
   private volatile boolean holding;
   private volatile boolean paintsSomethingElse;
+  private volatile boolean reletters;
   private volatile long bay = 1;
 
   public LanguageServer server() {
@@ -79,6 +80,11 @@ public final class FakeKitEngine {
   /// Makes every paint leave the text as it was, so it reads back unpainted.
   public void paintSomethingElse() {
     paintsSomethingElse = true;
+  }
+
+  /// Makes every paint also change the last letter of the first line, which no cell need use.
+  public void reletterPaints() {
+    reletters = true;
   }
 
   /// How many cells one repeat of each section takes.
@@ -273,6 +279,7 @@ public final class FakeKitEngine {
     var edits = new ArrayList<Map<String, Object>>();
     var given = paintsSomethingElse ? null : give(sheet, sections);
     if (given != null) edits.add(given);
+    if (reletters) edits.add(reletter(sheet));
     for (var section : sections) {
       var lines = sheet.rows().get((String) section.get("name"));
       var rows = (List<List<String>>) section.get("cells");
@@ -293,6 +300,18 @@ public final class FakeKitEngine {
       }
     }
     return Map.of("edits", edits);
+  }
+
+  private static Map<String, Object> reletter(Sheet sheet) {
+    long line = sheet.naming().getFirst();
+    long end = sheet.lines().get((int) line).length();
+    return Map.of(
+        "range",
+        Map.of(
+            "start", Map.of("line", line, "character", end - 1),
+            "end", Map.of("line", line, "character", end)),
+        "newText",
+        "q");
   }
 
   /// Gives a letter to each painted paint that has none, and the edit that writes them, or null

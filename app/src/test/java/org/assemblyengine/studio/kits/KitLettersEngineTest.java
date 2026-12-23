@@ -68,7 +68,7 @@ class KitLettersEngineTest {
       section s {
         bay = 1
         at = [0, 0]
-        rows = [".."]
+        rows = ["..."]
       }
       """;
 
@@ -146,7 +146,12 @@ class KitLettersEngineTest {
         return null;
       });
       awaitRow(editor, 0, "rail, role, new letter r on save, key 1");
-      // Rope is painted second and met first, so it takes the letter rail had.
+      onEdt(() -> {
+        paint(editor, "rope", 2, 0);
+        return null;
+      });
+      awaitRow(editor, 1, "rope, role, new letter o on save, key 2");
+      // The same two paints are in use, but rope is now met first, so it takes the letter rail had.
       onEdt(() -> {
         paint(editor, "rope", 0, 0);
         return null;
@@ -158,7 +163,7 @@ class KitLettersEngineTest {
       assertEquals(
           THREE_WANT_R
               .replace("legend = {}", "legend = { r = rope a = rail }")
-              .replace("\"..\"", "\"ra\""),
+              .replace("\"...\"", "\"rar\""),
           Files.readString(temporary.resolve("data/kits/wall.aekit")));
     }
   }
