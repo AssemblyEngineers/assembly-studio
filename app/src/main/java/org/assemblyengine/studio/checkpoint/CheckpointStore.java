@@ -13,6 +13,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -32,9 +33,9 @@ import org.assemblyengine.studio.contracts.SitePath;
 /// The checkpoints of one site: Studio's copy of the design from before a turn, the one before that
 /// for undoing an accept, and the restore that puts a copy back.
 ///
-/// A checkpoint holds the design files, the data files they name, the declared component stores and
-/// the design cells of that moment (see [SiteFiles]). Other files under `.ae/`, including
-/// `.ae/components/`, are not part of a checkpoint.
+/// A checkpoint holds the design files, the data files they name, every kit file under `data/`, the
+/// declared component stores and the design cells of that moment (see [SiteFiles]). Other files
+/// under `.ae/`, including `.ae/components/`, are not part of a checkpoint.
 ///
 /// Everything lives in a folder of the store root named for the site and keyed by its real path,
 /// never in the site:
@@ -105,7 +106,9 @@ public final class CheckpointStore {
       var known = Set.copyOf(before.knownData());
       var inputs = new TreeMap<String, String>();
       for (var path : after.dataFiles())
-        if (known.contains(path) && !before.contains(path))
+        // Only a checkpoint from before Studio kept every kit can know a kit and not hold it,
+        // which says nothing about whether the accepted design started to use it.
+        if (known.contains(path) && !before.contains(path) && !SiteFiles.kitPath(path))
           inputs.put(path, after.digests().get(path));
       return Map.copyOf(inputs);
     }
@@ -377,9 +380,21 @@ public final class CheckpointStore {
             designCells,
             storePaths,
             current.dataFiles(),
-            Optional.of(Map.copyOf(expectedDigests)));
+            Optional.of(withUncomparedKits(current, expectedDigests)));
     commit(taken, current);
     return taken;
+  }
+
+  /// A checkpoint from before Studio kept every kit holds no copy of the unnamed ones, so no review
+  /// could compare them. The next checkpoint takes each as it is now.
+  private Map<String, String> withUncomparedKits(Checkpoint from, Map<String, String> reviewed)
+      throws IOException {
+    var all = new HashMap<>(reviewed);
+    var known = Set.copyOf(from.knownData());
+    for (var path : SiteFiles.kitFiles(SiteFiles.dataFiles(site)))
+      if (known.contains(path) && !from.contains(path))
+        all.putIfAbsent(path, siteRestore.present(path));
+    return Map.copyOf(all);
   }
 
   /// Goes back to the checkpoint before the last accept: it becomes current again and the accepted

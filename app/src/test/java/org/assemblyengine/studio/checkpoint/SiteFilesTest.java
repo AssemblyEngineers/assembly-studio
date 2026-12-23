@@ -10,6 +10,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -113,5 +115,21 @@ class SiteFilesTest {
     Files.createDirectories(site.resolve(".ae/plans/p-0000000000000000/.claude/.cc-writes"));
     assertEquals(java.util.List.of("site.ae"), SiteFiles.designFiles(site).stream().toList());
     assertFalse(SiteFiles.designPath(".claude/.cc-writes/site.ae.tmp.1.ae"));
+  }
+
+  @Test
+  void moreKitsThanACheckpointTakesInAreRefusedRatherThanLeftOut() throws Exception {
+    var kits =
+        IntStream.range(0, SiteFiles.MAX_KITS)
+            .mapToObj(number -> "data/kits/" + number + ".aekit")
+            .collect(Collectors.toList());
+    assertEquals(SiteFiles.MAX_KITS, SiteFiles.kitFiles(kits).size());
+    kits.add("data/kits/one-more.aekit");
+
+    var refused = assertThrows(IOException.class, () -> SiteFiles.kitFiles(kits));
+
+    assertEquals(
+        "data holds more than 10,000 kit files, too many for a checkpoint to take in.",
+        refused.getMessage());
   }
 }

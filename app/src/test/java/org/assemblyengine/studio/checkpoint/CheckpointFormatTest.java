@@ -73,7 +73,7 @@ class CheckpointFormatTest {
     assertEquals(Optional.of(taken), open().current());
     var digests = taken.digests();
     assertEquals(
-        "{\"format\":2,\"id\":1,\"created\":\""
+        "{\"format\":3,\"id\":1,\"created\":\""
             + taken.created()
             + "\",\"design\":[{\"path\":\"floor.ae\",\"sha256\":\""
             + digests.get("floor.ae")
@@ -107,11 +107,31 @@ class CheckpointFormatTest {
   void anUnknownManifestFormatIsRefused() throws Exception {
     var taken = open().create(Optional.empty());
     var manifest = taken.directory().resolve("manifest.json");
-    Files.writeString(manifest, text(manifest).replace("\"format\":2", "\"format\":3"));
+    Files.writeString(manifest, text(manifest).replace("\"format\":3", "\"format\":4"));
 
     var refused = assertThrows(IOException.class, this::open);
 
     assertTrue(refused.getMessage().startsWith("Unknown checkpoint format"), refused.getMessage());
+  }
+
+  /// Format 2 listed only the kits that a design named.
+  @Test
+  void aFormatTwoManifestStillReadsAndHoldsNoUnnamedKit() throws Exception {
+    write("data/kits/Old-1.aekit", "# a kit no design names\n");
+    var taken = open().create(Optional.empty());
+    var manifest = taken.directory().resolve("manifest.json");
+    var entry =
+        "{\"path\":\"data/kits/Old-1.aekit\",\"sha256\":\""
+            + taken.digests().get("data/kits/Old-1.aekit")
+            + "\"},";
+    var written = text(manifest);
+    assertTrue(written.contains(entry), written);
+    Files.writeString(manifest, written.replace(entry, "").replace("\"format\":3", "\"format\":2"));
+
+    var read = open().current().orElseThrow();
+
+    assertEquals(List.of("data/roads/curve.txt"), read.dataFiles());
+    assertTrue(read.knownData().contains("data/kits/Old-1.aekit"));
   }
 
   @Test

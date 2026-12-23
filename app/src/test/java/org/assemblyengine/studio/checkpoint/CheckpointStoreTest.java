@@ -182,7 +182,7 @@ class CheckpointStoreTest {
     var manifest = checkpoint.directory().resolve("manifest.json");
     var legacy =
         Files.readString(manifest)
-            .replace("\"format\":2", "\"format\":1")
+            .replace("\"format\":3", "\"format\":1")
             .replace(",\"store_paths\":[],\"store\":[]", "");
     write(manifest, legacy);
     var path = ".ae/earthworks/state.json";
@@ -199,6 +199,104 @@ class CheckpointStoreTest {
     assertEquals(List.of(path), accepted.storeFiles());
     assertEquals("after the legacy checkpoint", accepted.text(path));
     assertEquals(List.of(), reopened.undoAccept().storePaths());
+  }
+
+  /// Formatting rewrites every kit under data, whether or not a design names it.
+  @Test
+  void everyKitUnderDataIsKeptAndRestoredThoughNoDesignNamesIt() throws Exception {
+    var changed = "data/kits/wall.aekit";
+    var deleted = "data/kits/nested/Old-Kit.aekit";
+    var added = "data/kits/new.aekit";
+    write(site.resolve(changed), "wall v1\n");
+    write(site.resolve(deleted), "old v1\n");
+    write(site.resolve("spare.aekit"), "not under data\n");
+    var store = open();
+
+    var checkpoint = store.create(Optional.empty());
+
+    assertEquals(
+        List.of(deleted, changed, "data/roads/curve.txt"),
+        checkpoint.dataFiles().stream().filter(path -> !path.endsWith(".ae")).toList());
+    assertFalse(checkpoint.contains("spare.aekit"));
+    assertFalse(checkpoint.contains("data/loose.txt"));
+    assertEquals(Optional.of(checkpoint), open().current(), "any kit name reads back");
+    write(site.resolve(changed), "wall v2\n");
+    Files.delete(site.resolve(deleted));
+    Files.delete(site.resolve(deleted).getParent());
+    write(site.resolve(added), "new\n");
+    assertEquals(
+        List.of(
+            new FileChange(deleted, FileChange.Kind.DELETED, true),
+            new FileChange(added, FileChange.Kind.ADDED, true),
+            new FileChange(changed, FileChange.Kind.CHANGED, true)),
+        store.changes());
+
+    store.restore();
+
+    assertEquals("wall v1\n", read(changed));
+    assertEquals("old v1\n", read(deleted));
+    assertFalse(Files.exists(site.resolve(added)));
+    assertEquals("not under data\n", read("spare.aekit"));
+    assertEquals(List.of(), store.changes());
+  }
+
+  /// A link is neither followed nor copied, so a library's kits stay as the library has them.
+  @Test
+  void kitsBehindALinkAndInALibraryAreLeftOut() throws Exception {
+    var library = site.resolve(".ae/libraries/abc/data/kits/hall.aekit");
+    write(library, "library\n");
+    var outside = temp.resolve("outside");
+    write(outside.resolve("far.aekit"), "outside\n");
+    Files.createSymbolicLink(site.resolve("data/shared"), outside);
+    Files.createDirectories(site.resolve("data/kits"));
+    Files.createSymbolicLink(
+        site.resolve("data/kits/hall.aekit"),
+        Path.of("../../.ae/libraries/abc/data/kits/hall.aekit"));
+    var store = open();
+
+    var checkpoint = store.create(Optional.empty());
+
+    assertEquals(
+        List.of(), checkpoint.digests().keySet().stream().filter(p -> p.endsWith("kit")).toList());
+    write(library, "changed\n");
+    write(outside.resolve("far.aekit"), "changed\n");
+    assertEquals(List.of(), store.changes());
+  }
+
+  /// A checkpoint copies a data file of any size, and a kit is one. Studio's 1 MiB limit is on
+  /// painting a kit.
+  @Test
+  void aKitTooLargeToPaintIsKeptWhole() throws Exception {
+    var kit = "data/kits/large.aekit";
+    var large = "#".repeat((1 << 20) + 1);
+    write(site.resolve(kit), large);
+    var store = open();
+    store.create(Optional.empty());
+    write(site.resolve(kit), "short\n");
+
+    assertEquals(List.of(new FileChange(kit, FileChange.Kind.CHANGED, true)), store.changes());
+    store.restore();
+
+    assertEquals(large, read(kit));
+  }
+
+  @Test
+  void aKitDeeperThanACheckpointLooksStopsItAndSaysSo() throws Exception {
+    var deepest = "data/a/b/c/d/e/f/seven.aekit";
+    write(site.resolve(deepest), "kit\n");
+    var store = open();
+    assertTrue(store.create(Optional.empty()).contains(deepest));
+    var tooDeep = "data/a/b/c/d/e/f/g/eight.aekit";
+    write(site.resolve(tooDeep), "kit\n");
+
+    var refused = assertThrows(IOException.class, () -> store.create(Optional.empty()));
+
+    assertEquals(
+        tooDeep
+            + " is too many folders deep for a checkpoint to take in. Move it to a shallower"
+            + " folder, then try again.",
+        refused.getMessage());
+    assertThrows(IOException.class, store::changes);
   }
 
   @Test

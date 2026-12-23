@@ -56,10 +56,15 @@ final class RestoreScope {
     var data = SiteFiles.dataFiles(site);
     var known = Set.copyOf(current.knownData());
     var inputs = new ArrayList<String>();
-    for (var path : SiteFiles.namedData(site, design, data)) {
+    var named = new HashSet<>(SiteFiles.namedData(site, design, data));
+    var covered = new TreeSet<>(named);
+    covered.addAll(SiteFiles.kitFiles(data));
+    for (var path : covered) {
       if (current.contains(path)) continue;
-      if (known.contains(path)) inputs.add(path);
-      else delete.add(path);
+      if (!known.contains(path)) delete.add(path);
+      // An unnamed kit that was there and is not held means the checkpoint is from before Studio
+      // kept every kit: there is no copy to put back, and nothing here depends on it.
+      else if (named.contains(path)) inputs.add(path);
     }
     for (var path : stored) if (!current.contains(path)) delete.add(path);
     return new Scope(directoryPlan(current, write, delete, path -> true), inputs);
