@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.junit.jupiter.api.Test;
@@ -59,5 +60,19 @@ class FindingFixTest {
       action.put("edit", Map.of("changes", Map.of(other.toUri().toString(), change)));
       assertNull(FindingFix.read(List.of(action), d, root, file).fix());
     }
+  }
+
+  @Test
+  void theReviewShowsTheLineThatTheFixChanges() throws Exception {
+    // Four lines as the engine counts them: a, b, c and d.
+    var text = "a\rb\nc\nd\n";
+    var range =
+        new WorkspaceEdit.Range(new WorkspaceEdit.Position(2, 0), new WorkspaceEdit.Position(2, 1));
+    var edits = List.of(new WorkspaceEdit.TextEdit(range, "X"));
+    var fix = new FindingFix("Replace", range, "file:///site.ae", edits);
+
+    assertEquals("c", fix.snippets(text).getFirst().before());
+    assertEquals(
+        "a\rb\nX\nd\n", WorkspaceEditApplier.proposedText(Path.of("site.ae"), text, edits));
   }
 }

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.editor;
 
 import java.math.BigDecimal;
 import java.util.Map;
+import org.assemblyengine.studio.contracts.SourceLines;
 
 /// A language-server range uses zero-based UTF-16 coordinates and an exclusive end.
 record LanguageRange(Position start, Position end) {
@@ -36,22 +37,7 @@ record LanguageRange(Position start, Position end) {
     }
 
     int offsetIn(String text) {
-      int start = 0;
-      for (int i = 0; i < line; i++) {
-        int next = text.indexOf('\n', start);
-        if (next < 0) return -1;
-        start = next + 1;
-      }
-      int end = text.indexOf('\n', start);
-      if (end < 0) end = text.length();
-      if (end > start && text.charAt(end - 1) == '\r') end--;
-      if (column > end - start) return -1;
-      int result = start + column;
-      if (result > start
-          && result < end
-          && Character.isHighSurrogate(text.charAt(result - 1))
-          && Character.isLowSurrogate(text.charAt(result))) return -1;
-      return result;
+      return SourceLines.offset(text, line, column);
     }
   }
 }

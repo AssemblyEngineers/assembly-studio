@@ -18,6 +18,7 @@ import java.util.Set;
 import java.util.concurrent.CompletionException;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.contracts.SourceLines;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.json.Json;
@@ -274,7 +275,7 @@ public final class ElementRename {
     long line = start.line();
     int column = (int) start.character();
     for (int index = kind; index < name; index++) {
-      if (text.charAt(index) == '\n') {
+      if (SourceLines.endsLine(text, index)) {
         line++;
         column = 0;
       } else column++;
@@ -293,17 +294,7 @@ public final class ElementRename {
   }
 
   private static int offset(String text, Position position) {
-    if (position.line() < 0 || position.character() < 0) return -1;
-    int start = 0;
-    for (long line = 0; line < position.line(); line++) {
-      int next = text.indexOf('\n', start);
-      if (next < 0) return -1;
-      start = next + 1;
-    }
-    int end = text.indexOf('\n', start);
-    if (end < 0) end = text.length();
-    if (end > start && text.charAt(end - 1) == '\r') end--;
-    return position.character() <= end - start ? start + (int) position.character() : -1;
+    return SourceLines.offset(text, position.line(), position.character());
   }
 
   static FileRevision observeDesign(Path root, Path file) throws IOException {

@@ -23,6 +23,7 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
+import org.assemblyengine.studio.contracts.SourceLines;
 import org.assemblyengine.studio.diff.TextPatch;
 import org.assemblyengine.studio.documents.EditTransaction.DiskWrites;
 import org.assemblyengine.studio.documents.EditTransaction.Write;
@@ -675,8 +676,10 @@ public final class WorkspaceEditApplier {
       Path file, String text, List<WorkspaceEdit.TextEdit> edits, boolean printed) throws Refusal {
     var spans = new ArrayList<Span>();
     for (var edit : edits) {
-      int start = offset(text, edit.range().start());
-      int end = offset(text, edit.range().end());
+      var from = edit.range().start();
+      var to = edit.range().end();
+      int start = SourceLines.offset(text, from.line(), from.character());
+      int end = SourceLines.offset(text, to.line(), to.character());
       if (start < 0 || end < start)
         throw new Refusal(
             "A range of the edit does not fit " + name(file) + ", so the edit was not applied.");
@@ -695,35 +698,6 @@ public final class WorkspaceEditApplier {
       at = span.end();
     }
     return result.append(text, at, text.length()).toString();
-  }
-
-  /// The offset of a 0-based line and a character counted in UTF-16 units, or -1 when the line or
-  /// the character is not in the text or the position is inside a surrogate pair.
-  private static int offset(String text, WorkspaceEdit.Position position) {
-    if (position.line() < 0 || position.character() < 0 || position.character() > text.length())
-      return -1;
-    int start = 0;
-    for (long i = 0; i < position.line(); i++) {
-      int next = lineEnd(text, start);
-      if (next == text.length()) return -1;
-      start = next + (text.startsWith("\r\n", next) ? 2 : 1);
-    }
-    int end = lineEnd(text, start);
-    if (position.character() > end - start) return -1;
-    int result = start + (int) position.character();
-    if (result > start
-        && result < end
-        && Character.isHighSurrogate(text.charAt(result - 1))
-        && Character.isLowSurrogate(text.charAt(result))) return -1;
-    return result;
-  }
-
-  /// Where the line holding `from` ends, as the engine counts lines: at a line feed, a carriage
-  /// return or the pair. The end of the text when nothing ends the line.
-  private static int lineEnd(String text, int from) {
-    int at = from;
-    while (at < text.length() && text.charAt(at) != '\n' && text.charAt(at) != '\r') at++;
-    return at;
   }
 
   private static String name(Path file) {
