@@ -19,6 +19,7 @@ import java.util.Queue;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.documents.StudioDocument;
@@ -38,6 +39,10 @@ class KitPreviewTest {
   private static final String KIT =
       "stone=s wood=w\n[wall]\nleft |s.| right\nleft |.w| right\n[post]\n|s|\n";
   private static final String AS_WRITTEN = "so they’re drawn as written.";
+
+  // Uneven on purpose, so that a cell drawn in another place doesn't pass for itself.
+  private static final String SHAPE =
+      "stone=s wood=w ~tie=t\n[wall]\nleft |s.t| right\nleft |w..| right\n";
 
   @TempDir Path temporary;
 
@@ -112,6 +117,58 @@ class KitPreviewTest {
   }
 
   @Test
+  void aRefusedPaintingIsSaidAndAsksAboutNoText() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    var grids = grids(engine);
+    var states = states(engine, new AtomicInteger());
+    follow(states, question(grids, 0));
+    engine.refusePaints(new ServeRefusal(-32803, "Unreadable kit", Map.of()));
+    follow(states, new KitStates.Question(KIT, true, paint(grids, 0, 1, "wood"), 0));
+    assertEquals(1, engine.sections().size(), "there is no painted text to ask about");
+    assertEquals(
+        "The engine couldn’t work out how these blocks connect, so they’re drawn as last connected,"
+            + " and newly painted ones as written.",
+        note(states));
+  }
+
+  @Test
+  void aReplyOfTheWrongSizeIsNotTaken() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    engine.answerShort();
+    var states = states(engine, new AtomicInteger());
+    follow(states, question(grids(engine), 0));
+    assertNull(block(states, "wall", 0, "stone"));
+    assertEquals(
+        "The engine couldn’t work out how these blocks connect, " + AS_WRITTEN, note(states));
+  }
+
+  @Test
+  void anAnswerFromACompileStudioHasNotHeardOfIsNotAskedForAgain() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    var grids = grids(engine);
+    var states = states(engine, new AtomicInteger());
+    engine.compiledUnheard("compile-2");
+    follow(states, question(grids, 0));
+    engine.compiled("compile-2");
+    onEdt(() -> {
+      states.retry();
+      return null;
+    });
+    flush();
+    assertEquals(1, engine.sections().size());
+    engine.compiled("compile-3");
+    onEdt(() -> {
+      states.retry();
+      return null;
+    });
+    flush();
+    assertEquals(2, engine.sections().size());
+  }
+
+  @Test
   void anAnswerForASectionNoLongerShownLeadsToTheOneThatIs() throws Exception {
     var engine = new FakeKitEngine();
     engine.connects();
@@ -148,6 +205,8 @@ class KitPreviewTest {
     flush();
     assertEquals(before, told.get());
     assertNull(block(states, "wall", 0, "stone"));
+    follow(states, question(grids, 1));
+    assertEquals(1, engine.sections().size(), "a stopped one asks nothing more");
   }
 
   @Test
@@ -274,6 +333,209 @@ class KitPreviewTest {
   }
 
   @Test
+  void theCellsReachThePreviewWhereAndHowTheKitPaintsThem() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.bay(12);
+    var editor = editor(engine, SHAPE);
+    var list = temporary.resolve("blocks.json");
+    onEdt(() -> {
+      editor.previewWith(
+          new KitPreviewFixtures.Scene(null), () -> list, engine.server(), Runnable::run);
+      return null;
+    });
+    flush();
+    var bay = bay(editor);
+    assertEquals(list, bay.blockList());
+    assertEquals(3, bay.width());
+    assertEquals(2, bay.height());
+    assertEquals(12, bay.length());
+    var grids = grids(engine, SHAPE);
+    assertEquals(
+        List.of(
+            cell(grids, 0, 0, "stone", "fake:stone", Map.of()),
+            // A brace takes its flat block.
+            cell(grids, 2, 0, "tie", "fake:tie_flat", Map.of()),
+            cell(grids, 0, 1, "wood", "fake:wood", Map.of())),
+        bay.cells());
+  }
+
+  @Test
+  void theEnginesBlocksAreDrawnOnceItAnswers() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    var editor = editor(engine, SHAPE);
+    engine.hold();
+    onEdt(() -> {
+      editor.previewWith(
+          new KitPreviewFixtures.Scene(null), () -> null, engine.server(), Runnable::run);
+      return null;
+    });
+    assertEquals(List.of(false, false, false), joined(editor));
+    engine.release();
+    flush();
+    assertEquals(List.of(true, true, true), joined(editor));
+    assertEquals("fake:tie", bay(editor).cells().get(1).block());
+  }
+
+  @Test
+  void thePreviewAsksAgainAsTheEngineMovesOnAndSaysWhatItShows() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    engine.checking();
+    var editor = opened(engine, new AtomicReference<>());
+    var checking = "The engine is still checking the design, so blocks are drawn as written.";
+    assertEquals(checking, unconnected(editor));
+    assertEquals(List.of(false, false, false), joined(editor));
+
+    onEdt(() -> {
+      engine.compiled("compile-2");
+      return null;
+    });
+    flush();
+    assertEquals(List.of(true, true, true), joined(editor));
+    assertNull(unconnected(editor));
+    assertEquals(2, engine.sections().size());
+    onEdt(() -> {
+      engine.compiled("compile-2");
+      return null;
+    });
+    flush();
+    assertEquals(2, engine.sections().size(), "nothing that could change the answer happened");
+
+    var stopped =
+        "The engine stopped, so blocks are drawn as last connected, and newly painted ones as"
+            + " written.";
+    onEdt(() -> {
+      engine.state(LanguageServer.State.STOPPED);
+      return null;
+    });
+    flush();
+    assertEquals(stopped, unconnected(editor));
+    assertEquals(List.of(true, true, true), joined(editor));
+    onEdt(() -> {
+      editor.moveTo(1, 0);
+      editor.chooseFill("stone");
+      editor.paintCell();
+      return null;
+    });
+    flush();
+    assertEquals(List.of(true, false, true, true), joined(editor));
+    assertEquals(2, engine.sections().size());
+
+    // A restarted engine has not checked the design again yet.
+    onEdt(() -> {
+      engine.checking();
+      engine.state(LanguageServer.State.READY);
+      return null;
+    });
+    flush();
+    assertEquals(3, engine.sections().size());
+    assertEquals(checking, unconnected(editor));
+    assertEquals(List.of(false, false, false, false), joined(editor));
+    onEdt(() -> {
+      engine.compiled("compile-2");
+      return null;
+    });
+    flush();
+    assertEquals(4, engine.sections().size(), "the same compile as before the restart");
+    assertEquals(List.of(true, true, true, true), joined(editor));
+    assertNull(unconnected(editor));
+  }
+
+  @Test
+  void theNoteAndTheBlockListFollowWhatTheEngineHas() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    engine.compiled(null);
+    var list = new AtomicReference<Path>();
+    var editor = opened(engine, list);
+    var asWritten = ", so blocks are drawn as written.";
+    assertEquals("No world snapshot and block list are chosen" + asWritten, unconnected(editor));
+    assertNull(bay(editor).blockList());
+
+    list.set(temporary.resolve("blocks.json"));
+    onEdt(() -> {
+      engine.chooses("1".repeat(64));
+      return null;
+    });
+    flush();
+    assertEquals(
+        "The engine has no checked design to connect with" + asWritten, unconnected(editor));
+    assertEquals(list.get(), bay(editor).blockList());
+
+    engine.diagnostics(
+        List.of(
+            new LanguageServer.Diagnostic("site.ae", 0, 0, 1, 1, "AE0001", "", "", "A finding.")));
+    onEdt(() -> {
+      engine.compiled(null);
+      return null;
+    });
+    flush();
+    assertEquals("The design has findings" + asWritten, unconnected(editor));
+    assertEquals(1, engine.sections().size());
+
+    onEdt(() -> {
+      engine.compiled("compile-3");
+      return null;
+    });
+    flush();
+    assertNull(unconnected(editor));
+    assertEquals(List.of(true, true, true), joined(editor));
+  }
+
+  @Test
+  void aSaveAsksAboutTheSavedKit() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    var editor = editor(engine);
+    // Over textures, so that the note says how the blocks connect.
+    var scene = new KitPreviewFixtures.Scene(KitPreviewFixtures.archive(temporary));
+    onEdt(() -> {
+      editor.previewWith(scene, () -> null, engine.server(), Runnable::run);
+      return null;
+    });
+    flush();
+    engine.refuseSections(new ServeRefusal(-32803, "Unreadable kit", Map.of()));
+    onEdt(() -> {
+      editor.moveTo(1, 0);
+      editor.chooseFill("wood");
+      editor.paintCell();
+      return null;
+    });
+    flush();
+    assertEquals(
+        "The engine couldn’t work out how these blocks connect, so they’re drawn as last connected,"
+            + " and newly painted ones as written.",
+        unconnected(editor));
+    engine.connects();
+    onEdt(editor::save).get(10, TimeUnit.SECONDS);
+    flush();
+    assertNull(unconnected(editor));
+    assertEquals(
+        Files.readString(temporary.resolve("kit.aekit")), engine.sections().getLast().get("text"));
+  }
+
+  @Test
+  void anotherSectionIsAskedAboutWhenItIsShown() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    var editor = editor(engine);
+    onEdt(() -> {
+      editor.previewWith(
+          new KitPreviewFixtures.Scene(null), () -> null, engine.server(), Runnable::run);
+      return null;
+    });
+    flush();
+    onEdt(() -> {
+      editor.sections().setSelectedIndex(1);
+      return null;
+    });
+    flush();
+    assertEquals("post", engine.sections().getLast().get("section"));
+    assertEquals(1, bay(editor).width());
+  }
+
+  @Test
   void aKitWithNoBlocksKeepsTheFlatDrawingAndSaysSo() throws Exception {
     var file = temporary.resolve("kit.testkit");
     Files.writeString(file, "any");
@@ -332,19 +594,104 @@ class KitPreviewTest {
     }
   }
 
+  private static KitPreviewCanvas.Bay bay(KitEditor editor) throws Exception {
+    return onEdt(() -> KitPreviewFixtures.bay(named(editor, "kitPreviewCanvas")));
+  }
+
+  /// Which of the cells drawn are the engine's blocks.
+  private static List<Boolean> joined(KitEditor editor) throws Exception {
+    return bay(editor).cells().stream()
+        .map(cell -> "true".equals(cell.properties().get("joined")))
+        .toList();
+  }
+
+  /// What the note says of how the blocks connect, under whatever it says of their models.
+  private static String unconnected(KitEditor editor) throws Exception {
+    return note(editor)
+        .lines()
+        .filter(line -> !line.startsWith("Studio has no model"))
+        .findFirst()
+        .orElse(null);
+  }
+
+  private static KitPreviewCanvas.Cell cell(
+      EngineKits.Grids grids,
+      int column,
+      int row,
+      String fill,
+      String block,
+      Map<String, String> properties)
+      throws Exception {
+    var token =
+        grids.kit().fills().stream()
+            .filter(each -> each.id().equals(fill))
+            .findFirst()
+            .orElseThrow()
+            .colorToken();
+    var color = onEdt(() -> StudioTheme.color(token));
+    return new KitPreviewCanvas.Cell(column, row, block, properties, color.getRGB() & 0xffffff);
+  }
+
+  /// The grid of [#SHAPE] in a pane as the workspace opens one, over textures, so that the note
+  /// says more than that there are none.
+  private KitEditor opened(FakeKitEngine engine, AtomicReference<Path> blockList) throws Exception {
+    Files.writeString(temporary.resolve("kit.aekit"), SHAPE);
+    var document = StudioDocument.openInSite(temporary, Path.of("kit.aekit"));
+    var scene = new KitPreviewFixtures.Scene(KitPreviewFixtures.archive(temporary));
+    var editor = new AtomicReference<KitEditor>();
+    var host =
+        new KitView.Host() {
+          @Override
+          public String unavailableReason(String actionId) {
+            return null;
+          }
+
+          @Override
+          public void run(String actionId) {}
+
+          @Override
+          public void openAsText(int line, int column) {}
+
+          @Override
+          public void opened(KitEditor grid) {
+            grid.previewWith(scene, blockList::get, engine.server(), Runnable::run);
+            editor.set(grid);
+          }
+        };
+    onEdt(() -> {
+      StudioTheme.install(Theme.DARK);
+      new KitView(document, "kit.aekit", null, engine.server(), host).start();
+      return null;
+    });
+    flush();
+    return editor.get();
+  }
+
   private StudioDocument document() throws IOException {
-    Files.writeString(temporary.resolve("kit.aekit"), KIT);
+    return document(KIT);
+  }
+
+  private StudioDocument document(String text) throws IOException {
+    Files.writeString(temporary.resolve("kit.aekit"), text);
     return StudioDocument.openInSite(temporary, Path.of("kit.aekit"));
   }
 
   private EngineKits.Grids grids(FakeKitEngine engine) throws Exception {
+    return grids(engine, KIT);
+  }
+
+  private EngineKits.Grids grids(FakeKitEngine engine, String text) throws Exception {
     var kits = new EngineKits(engine.server());
-    return (EngineKits.Grids) onEdt(() -> kits.read(KIT)).get(10, TimeUnit.SECONDS);
+    return (EngineKits.Grids) onEdt(() -> kits.read(text)).get(10, TimeUnit.SECONDS);
   }
 
   private KitEditor editor(FakeKitEngine engine) throws Exception {
-    var document = document();
-    var grids = grids(engine);
+    return editor(engine, KIT);
+  }
+
+  private KitEditor editor(FakeKitEngine engine, String text) throws Exception {
+    var document = document(text);
+    var grids = grids(engine, text);
     return onEdt(() -> {
       StudioTheme.install(Theme.DARK);
       return new KitEditor(document, "kit.aekit", grids, new EngineKits(engine.server()));

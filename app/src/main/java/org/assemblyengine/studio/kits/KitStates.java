@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.stream.IntStream;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
@@ -15,11 +16,14 @@ import org.assemblyengine.studio.lsp.ServeRefusal;
 /// One question is out at a time, and painting meanwhile asks again once it is answered. A cell
 /// painted but not saved is asked about in the text a save would write, which the engine gives.
 ///
+/// An answer comes from the engine's last checked compile, or says the blocks are as written while
+/// it has none. The same question is therefore asked again when that compile changes: after the
+/// first check, after another world snapshot or block list is checked, and after a restart.
+///
 /// Used on the event thread.
 final class KitStates {
   private static final int METHOD_NOT_FOUND = -32601;
-  private static final String AS_WRITTEN = "so they’re drawn as written.";
-  private static final String UNKNOWN = "This engine can’t say how blocks connect, " + AS_WRITTEN;
+  private static final int ERROR = 1;
 
   /// @param original the kit's text as last read or written
   /// @param painted whether cells have been painted since, so the text to ask about differs
@@ -36,24 +40,50 @@ final class KitStates {
 
   private record Key(String original, String section, List<String> cells) {}
 
-  private record Answer(String section, List<String> cells, List<EngineKits.Block> blocks) {}
+  private record Answer(String section, List<String> cells, EngineKits.Shown shown) {}
+
+  /// What an answer depends on besides the question.
+  ///
+  /// @param compile the snapshot of the engine's last checked compile as Studio knows it, or null
+  /// @param checked whether this connection has finished a check
+  private record Source(long connection, String compile, boolean checked) {
+    static Source of(LanguageServer engine) {
+      return new Source(
+          engine.connectionGeneration(),
+          engine.elementsSnapshot().orElse(null),
+          engine.completedDesignCheck().isPresent());
+    }
+
+    /// Whether the engine may answer otherwise than it did when asked from here.
+    ///
+    /// @param answered the compile the answer came from, or null when it came from none
+    boolean outdated(Source now, String answered) {
+      if (now.connection != connection) return true;
+      // The answer can come from a compile Studio had not heard of yet when it asked.
+      if (answered != null && answered.equals(now.compile)) return false;
+      // A check that has published no compile gives the engine nothing new to answer from.
+      if (now.checked != checked) return now.compile != null;
+      // Until a connection's first check ends, the engine has no compile to answer from.
+      return checked && !Objects.equals(now.compile, compile);
+    }
+  }
 
   private final LanguageServer engine;
   private final EngineKits kits;
   private final KitPainting painting;
   private final Runnable changed;
   private Question wanted;
-  // What was last asked, and on which connection, so it is not asked twice.
+  // What was last asked and what the engine had then, so it is not asked twice.
   private Key asked;
-  private long askedOn;
-  // The connection whose engine said it doesn't know the request.
-  private long unknownOn = -1;
+  private Source askedOf;
   private boolean waiting;
-  // Whether the last question found the engine not ready, so a change of its state asks again.
-  private boolean unanswered;
   private boolean stopped;
   private Answer answer;
-  private String note;
+  // The connection whose engine said it doesn't know the request.
+  private long unknownOn = -1;
+  // Why the last question got no answer: the engine wasn't ready, or it couldn't work it out.
+  private String unready;
+  private boolean failed;
 
   /// @param painting gives the text of unsaved painting, or null for a kit that takes none
   /// @param changed told when an answer or the note may have changed
@@ -72,8 +102,6 @@ final class KitStates {
 
   /// The engine's state changed.
   void retry() {
-    if (engine.connectionGeneration() == askedOn && !unanswered) return;
-    asked = null;
     ask();
   }
 
@@ -87,39 +115,92 @@ final class KitStates {
   EngineKits.Block block(String section, int at, String paint) {
     if (answer == null || !answer.section().equals(section)) return null;
     if (at >= answer.cells().size() || !answer.cells().get(at).equals(paint)) return null;
-    return answer.blocks().get(at);
+    return answer.shown().blocks().get(at);
   }
 
-  /// Why the blocks are drawn as the kit writes them, or null while there is nothing to say.
+  /// Why blocks on the screen may not be connected as the engine would place them, and what is
+  /// drawn in their place, or null while there is nothing to say.
   String note() {
-    return note;
+    if (wanted == null) return null;
+    var why = whyNot();
+    if (why == null) return null;
+    var blocks = why.contains("blocks") ? "they’re" : "blocks are";
+    return why
+        + (showsConnected()
+            ? ", so " + blocks + " drawn as last connected, and newly painted ones as written."
+            : ", so " + blocks + " drawn as written.");
+  }
+
+  /// Why the engine has not connected what is painted, or null when it has or is about to.
+  private String whyNot() {
+    if (unready != null) return unready;
+    if (engine.connectionGeneration() == unknownOn)
+      return "This engine can’t say how blocks connect";
+    if (failed) return "The engine couldn’t work out how these blocks connect";
+    if (answer == null || answer.shown().snapshot() != null) return null;
+    if (engine.completedDesignCheck().isEmpty()) return "The engine is still checking the design";
+    var context = engine.chosenContext();
+    if (context.map(chosen -> chosen.snapshot() == null || chosen.registry() == null).orElse(true))
+      return "No world snapshot and block list are chosen";
+    if (engine.diagnostics().stream().anyMatch(finding -> finding.severity() == ERROR))
+      return "The design has findings";
+    return "The engine has no checked design to connect with";
+  }
+
+  /// Whether any cell on the screen is drawn as the engine connected it.
+  private boolean showsConnected() {
+    if (answer == null || answer.shown().snapshot() == null) return false;
+    var shown = wanted.shown();
+    return IntStream.range(0, shown.cells().size())
+        .anyMatch(at ->
+            !shown.cells().get(at).isEmpty()
+                && block(shown.name(), at, shown.cells().get(at)) != null);
   }
 
   private void ask() {
     if (stopped || waiting || wanted == null) return;
-    var unready = EngineKits.unready(engine.state());
-    unanswered = unready != null;
-    if (unready != null) {
-      asked = null;
-      say(unready + " Blocks are drawn as written.");
+    var state = EngineKits.unready(engine.state());
+    if (state != null) {
+      settle(state.substring(0, state.length() - 1), failed);
       return;
     }
-    long generation = engine.connectionGeneration();
-    if (generation == unknownOn) {
-      askedOn = generation;
-      say(UNKNOWN);
+    var source = Source.of(engine);
+    if (source.connection() == unknownOn) {
+      forget();
       return;
     }
     var key = wanted.key();
-    if (key.equals(asked) && generation == askedOn) return;
+    if (key.equals(asked) && !askedOf.outdated(source, answeredBy())) return;
     asked = key;
-    askedOn = generation;
+    askedOf = source;
     waiting = true;
-    say(null);
+    settle(null, failed);
     var question = wanted;
     text(question)
         .thenCompose(text -> kits.section(text, question.shown().name()))
-        .whenComplete((blocks, failure) -> answered(question, generation, blocks, failure));
+        .whenComplete((shown, failure) -> answered(question, shown, failure));
+  }
+
+  /// What an earlier engine answered is not what this one, which can't say, would.
+  private void forget() {
+    boolean shown = answer != null;
+    answer = null;
+    settle(null, false);
+    if (shown) changed.run();
+  }
+
+  /// The compile the answer to the last question came from, or null.
+  private String answeredBy() {
+    return answer == null || failed || !answer.cells().equals(asked.cells())
+        ? null
+        : answer.shown().snapshot();
+  }
+
+  private void settle(String nextUnready, boolean nextFailed) {
+    if (Objects.equals(unready, nextUnready) && failed == nextFailed) return;
+    unready = nextUnready;
+    failed = nextFailed;
+    changed.run();
   }
 
   private CompletableFuture<String> text(Question question) {
@@ -133,35 +214,25 @@ final class KitStates {
         });
   }
 
-  private void answered(
-      Question question, long generation, List<EngineKits.Block> blocks, Throwable failure) {
+  private void answered(Question question, EngineKits.Shown shown, Throwable failure) {
     waiting = false;
     if (stopped) return;
-    var shown = question.shown();
-    if (failure == null && blocks.size() == shown.cells().size()) {
-      answer = new Answer(shown.name(), shown.cells(), blocks);
-      note = null;
-    } else refused(generation, failure);
+    var section = question.shown();
+    if (failure == null && shown.blocks().size() == section.cells().size()) {
+      answer = new Answer(section.name(), section.cells(), shown);
+      failed = false;
+    } else refused(failure);
     changed.run();
     ask();
   }
 
-  private void refused(long generation, Throwable failure) {
+  private void refused(Throwable failure) {
     var cause = failure;
     while (cause instanceof CompletionException && cause.getCause() != null)
       cause = cause.getCause();
-    if (cause instanceof ServeRefusal refusal && refusal.code() == METHOD_NOT_FOUND) {
-      unknownOn = generation;
-      note = UNKNOWN;
-    } else if (cause instanceof LanguageServer.EngineRestartedException) {
-      unanswered = true;
-      asked = null;
-    } else note = "The engine couldn’t work out how these blocks connect, " + AS_WRITTEN;
-  }
-
-  private void say(String next) {
-    if (Objects.equals(note, next)) return;
-    note = next;
-    changed.run();
+    if (cause instanceof ServeRefusal refusal && refusal.code() == METHOD_NOT_FOUND)
+      unknownOn = askedOf.connection();
+    // A restart is no verdict on the blocks, and the connection that replaces this one is asked.
+    else if (!(cause instanceof LanguageServer.EngineRestartedException)) failed = true;
   }
 }

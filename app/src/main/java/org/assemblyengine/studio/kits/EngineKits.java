@@ -81,11 +81,17 @@ public final class EngineKits implements KitPainting {
     return ask(READ, Map.of("text", text), generation, EngineKits::reading);
   }
 
-  /// The block of each cell of the section `name`, row by row from the top left and null for a cell
-  /// that sets none, connected to its neighbors as the engine connects them. One grid answers for
-  /// every station of the bay. Fails as [#read] does, and with the engine's refusal when it refuses
-  /// or does not know the request.
-  CompletableFuture<List<Block>> section(String text, String name) {
+  /// How the blocks of a section connect.
+  ///
+  /// @param snapshot the engine's checked compile whose block list connected them, or null when it
+  ///   had none, and then each block is as the kit writes it
+  /// @param blocks the block of each cell, row by row from the top left, and null for a cell that
+  ///   sets none. One grid answers for every station of the bay.
+  record Shown(String snapshot, List<Block> blocks) {}
+
+  /// How the blocks of the section `name` connect. Fails as [#read] does, and with the engine's
+  /// refusal when it refuses or does not know the request.
+  CompletableFuture<Shown> section(String text, String name) {
     return ask(
         SECTION,
         Map.of("text", text, "section", name),
@@ -93,12 +99,13 @@ public final class EngineKits implements KitPainting {
         EngineKits::connected);
   }
 
-  private static List<Block> connected(Object reply) {
+  private static Shown connected(Object reply) {
+    var result = Json.object(reply);
     var blocks = new ArrayList<Block>();
-    for (var row : Json.array(Json.object(reply).get("rows")))
+    for (var row : Json.array(result.get("rows")))
       for (var cell : Json.array(row))
         blocks.add(cell == null ? null : connectedBlock(Json.object(cell)));
-    return Collections.unmodifiableList(blocks);
+    return new Shown((String) result.get("snapshot"), Collections.unmodifiableList(blocks));
   }
 
   private static Block connectedBlock(Map<String, Object> block) {
