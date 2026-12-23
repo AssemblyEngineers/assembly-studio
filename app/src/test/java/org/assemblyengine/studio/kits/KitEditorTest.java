@@ -3,7 +3,9 @@ package org.assemblyengine.studio.kits;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
@@ -21,6 +23,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
@@ -576,6 +579,19 @@ class KitEditorTest {
       assertTrue(editor.changed(), "the painting stays");
       return null;
     });
+  }
+
+  @Test
+  void aReadAnsweredAfterARestartIsDropped() throws Exception {
+    var engine = new FakeKitEngine();
+    var kits = new EngineKits(engine.server());
+    engine.hold();
+    var reading = onEdt(() -> kits.read("stone=s\n"));
+    engine.state(LanguageServer.State.STOPPED);
+    engine.state(LanguageServer.State.READY);
+    engine.release();
+    var failure = assertThrows(ExecutionException.class, () -> reading.get(10, TimeUnit.SECONDS));
+    assertInstanceOf(LanguageServer.EngineRestartedException.class, failure.getCause());
   }
 
   @Test
