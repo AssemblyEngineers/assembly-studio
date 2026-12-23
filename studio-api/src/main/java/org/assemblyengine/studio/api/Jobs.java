@@ -21,6 +21,18 @@ public interface Jobs {
   ///   the request is refused locally, for example when the engine is unavailable
   OwnedJob start(Request request);
 
+  /// Asks Studio to solve everything out of date, as its own command does. Studio chooses the
+  /// elements and their order and opens the results in its review, so the module gets no handle to
+  /// follow or stop it. Unless the builder has turned the preview off, Studio first shows the
+  /// command and the elements, and nothing runs until the builder starts it there.
+  ///
+  /// @throws IllegalStateException if this service is closed or Studio can't start the solve now,
+  ///   with the reason as its message
+  /// @throws UnsupportedOperationException if the host has no such solve
+  default void solveOutOfDate() {
+    throw new UnsupportedOperationException("This host can’t solve everything out of date.");
+  }
+
   /// The age of a retained solver stop relative to the site's design source revision.
   enum StopAge {
     /// The source revision still matches the revision at the start of the solve.
@@ -29,8 +41,9 @@ public interface Jobs {
     EARLIER
   }
 
-  /// Looks up a stopped solve retained for the current engine connection. A new request for the
-  /// same element clears it. Replacing an addressed value can retire that stop from the lookup.
+  /// Looks up a stopped solve retained for the current engine connection. A new solve of the same
+  /// element clears it once that solve starts, so one that is cancelled or refused first leaves it.
+  /// Replacing an addressed value can retire that stop from the lookup.
   ///
   /// @param element the exact name of the element targeted by the solve
   /// @return the age of the retained stop report, or empty if none is available

@@ -66,6 +66,19 @@ final class StudioPreferencesTest {
   }
 
   @Test
+  void theSolvePreviewStaysUntilTurnedOffAndTheChoiceSurvivesARestart() throws Exception {
+    var file = temporaryDirectory.resolve("solve/preferences.properties");
+    var preferences = new StudioPreferences(file);
+    assertFalse(preferences.skipSolvePreview());
+    preferences.setSkipSolvePreview(true);
+    StudioPreferences.flushPendingWrites().get(5, TimeUnit.SECONDS);
+    assertTrue(new StudioPreferences(file).skipSolvePreview());
+    preferences.setSkipSolvePreview(false);
+    StudioPreferences.flushPendingWrites().get(5, TimeUnit.SECONDS);
+    assertFalse(new StudioPreferences(file).skipSolvePreview());
+  }
+
+  @Test
   void anAgentsChoicesAreRememberedPerOptionNewestFirstAndAtMostFive() throws Exception {
     var file = temporaryDirectory.resolve("agent/preferences.properties");
     var preferences = new StudioPreferences(file);

@@ -135,6 +135,17 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `view-render` | Rendered images of a plan |
 | `view-expanded` | The 3D view filling the work area |
 | `view-hover` | The pointer over the platform |
+| `overlay-3d` | An extension's dashed line, label, box outline and marker in 3D, with its layers in the key |
+| `overlay-top` | The same geometry where it crosses a layer in Top |
+| `overlay-side` | The same geometry where it crosses a section in Side |
+| `overlay-layer-off` | One layer switched off, its row still in the key |
+| `overlay-layers-menu` | The layer switches as `view.overlay-layers` opens them |
+| `overlay-items` | The picker that reaches a pickable overlay item from the keyboard |
+| `profile-panel` | An extension's profile docked below the 3D view |
+| `profile-picked` | A support picked from the keyboard, framed in 3D and marked on the profile |
+| `profile-hover` | The pointer over the profile, with its station and height |
+| `profile-picker` | The picker that reaches a profile marker from the keyboard |
+| `profile-mode` | The same profile as the preview's view |
 | `palette` | The command palette |
 | `settings` | Settings |
 | `site-menu` | The context menu of a design file |
@@ -145,10 +156,17 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `canvas-menu-empty` | The 3D view's menu on empty space, with the view's commands alone |
 | `pavilion` | The sample as Welcome opens it |
 | `pavilion-selected` | The sample's roof ridge selected |
+| `solve-preview` | What a solve of everything out of date will run, before it runs |
+| `solve-preview-one` | What the solve of one element will run, before it runs |
 | `empty-site` | A new site with no design and no engine |
 | `deep-site` | Long names and deep folders |
 | `trust` | The question a new site asks before its engine runs |
 | `welcome` | The window shown with no site open |
+
+The `overlay-` and `profile-` scenarios open a copy of the test extension's site on the pinned
+Engine runtime, so they are listed only when `AE_TEST_RUNTIME` names that runtime's directory, as `AGENTS.md`
+describes. Without it a run leaves them out and still exits with 0, so set it when a change touches
+what extensions draw.
 
 ## Add a scenario
 

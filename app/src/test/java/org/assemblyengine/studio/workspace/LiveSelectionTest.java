@@ -639,6 +639,7 @@ class LiveSelectionTest {
                         + " / "
                         + text(view.elementInspector());
                   }));
+      SolvePreviewSteps.start(view);
       await(
           () -> edt(() -> readyMessages(view, "Pick pad level")),
           () ->

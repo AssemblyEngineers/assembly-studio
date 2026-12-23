@@ -314,7 +314,11 @@ final class PreviewPointer implements AutoCloseable {
   }
 
   private static ZoomAnchor anchorAt(Request request, Pointed found) {
-    var cell = found.cell();
+    // Zooming puts the camera's target at the anchor's depth, and nearby see-through is a sphere
+    // about the target. At the depth of a cell seen through the ground, the sphere would leave the
+    // ground over it and hide the cell, and the camera would end up under the ground.
+    var cell = found.solid();
+    if (cell == null) return null;
     // Camera rays advance one unit along the view for each unit along the ray.
     double depth = WorldCellPick.distance(request.ray(), cell.x(), cell.y(), cell.z());
     return depth > 0 && Double.isFinite(depth)

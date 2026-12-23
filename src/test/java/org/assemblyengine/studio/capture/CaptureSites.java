@@ -1,8 +1,13 @@
 package org.assemblyengine.studio.capture;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.StringJoiner;
 
 /// Writes the synthetic local sites that no recording covers.
 final class CaptureSites {
@@ -30,6 +35,216 @@ final class CaptureSites {
         Files.copy(file, site.resolve(file.getFileName().toString()));
     }
     return site;
+  }
+
+  /// A copy of the checkout's test extension site, with the builder's permission for its component
+  /// written under `state`. The piece only clears air, so the copy gets a wall behind it, and a
+  /// world snapshot of one chunk of flat ground with the sample's block list, so the views have
+  /// blocks to draw around the overlays.
+  static Path extension(Path root, Path state) throws IOException {
+    var source = root.resolve("fixtures/test-extension/site");
+    var site = state.resolve("sites").resolve("test-extension");
+    var consent = Files.createDirectories(state.resolve("extension-consent"));
+    try (var files = Files.walk(source)) {
+      for (var file : files.toList()) {
+        var copy = site.resolve(source.relativize(file));
+        if (Files.isDirectory(file)) Files.createDirectories(copy);
+        else Files.copy(file, copy);
+        var name = file.getFileName().toString();
+        if (name.endsWith(".jar"))
+          Files.writeString(consent.resolve(name.replace(".jar", ".decision")), "allowed\n");
+      }
+    }
+    Files.writeString(
+        site.resolve("context.ae"),
+        """
+        cells back_wall {
+          box = { min = [0, 3, 0] max = [11, 7, 0] }
+          block = "minecraft:smooth_sandstone"
+        }
+        """);
+    blockLists(root, site);
+    // Ground up to the floor of the test piece, at y 3, across the chunk at the origin.
+    snapshot(site.resolve(".ae/snapshots"), new Chunks(0, 0, 1, 1), 64 + 3);
+    return site;
+  }
+
+  /// A run of cells 200 blocks long whose top is 25 blocks under flat ground. No recorded site
+  /// buries anything so long, and a new one would change every capture of a site that did.
+  static Path tunnel(Path root, Path folder) throws IOException {
+    var site = site(folder, "buried_run");
+    Files.writeString(
+        site.resolve("tunnel.ae"),
+        """
+        cells rail_tunnel {
+          box = { min = [28, 34, 29] max = [227, 38, 33] }
+          block = "minecraft:dark_prismarine"
+        }
+        """);
+    blockLists(root, site);
+    // Grass at y 63, far enough around the run that a view of it sees ground and no edge.
+    snapshot(site.resolve(".ae/snapshots"), new Chunks(-8, -12, 32, 24), 64 + 64);
+    return site;
+  }
+
+  private static void blockLists(Path root, Path site) throws IOException {
+    var lists = Files.createDirectories(site.resolve(".ae/registry"));
+    try (var files = Files.list(root.resolve("demo/starter/block-lists/pavilion"))) {
+      for (var list : files.toList()) Files.copy(list, lists.resolve(list.getFileName()));
+    }
+  }
+
+  // The chunks a snapshot covers, from its first one.
+  private record Chunks(int x, int z, int countX, int countZ) {}
+
+  // A world of polished andesite `layers` blocks deep from y -64, whose last layer is grass. A
+  // snapshot is stored under the hash of its bytes.
+  private static void snapshot(Path snapshots, Chunks box, int layers) throws IOException {
+    int section = 16 * 16;
+    var chunks = new StringJoiner(",");
+    // The engine takes chunks by z, then x.
+    for (int z = box.z(); z < box.z() + box.countZ(); z++)
+      for (int x = box.x(); x < box.x() + box.countX(); x++)
+        chunks.add(
+            """
+            {"chunk":[%d,%d],"palette":[{"block":"minecraft:polished_andesite","properties":{}},\
+            {"block":"minecraft:grass_block","properties":{}},\
+            {"block":"minecraft:air","properties":{}}],"runs":[0,%d,1,%d,2,%d],"status":"ok"}\
+            """
+                .formatted(x, z, section * (layers - 1), section, section * (384 - layers)));
+    var text =
+        """
+        {"box":{"count_x":%d,"count_z":%d,"cx":%d,"cz":%d},"chunks":[%s],\
+        "dimension":"minecraft:overworld","height":384,"min_y":-64,"tick":800}\
+        """
+            .formatted(box.countX(), box.countZ(), box.x(), box.z(), chunks);
+    var bytes = text.getBytes(StandardCharsets.UTF_8);
+    try {
+      var name = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+      Files.write(Files.createDirectories(snapshots).resolve(name + ".json"), bytes);
+    } catch (NoSuchAlgorithmException missing) {
+      throw new IllegalStateException(missing);
+    }
+  }
+
+  private static final String WALL_KIT =
+      """
+      # A low stone wall with a lantern on its middle post.
+      kit wall {
+        version = 1
+        roles = {
+          body = "minecraft:stone_bricks"
+          cap = "minecraft:smooth_stone_slab"
+          moss = "minecraft:mossy_stone_bricks"
+          lamp = "minecraft:lantern"
+        }
+        legend = {
+          b = body
+          c = cap
+          m = moss
+          l = lamp
+        }
+      }
+
+      brace web {
+        flat = "minecraft:stone_bricks"
+        gentle = "minecraft:stone_brick_slab"
+        diagonal = "minecraft:stone_brick_stairs[facing=east]"
+        steep = "minecraft:stone_brick_wall"
+      }
+
+      section wall {
+        bay = 4
+        at = [0, 0]
+        rows = [
+          "....l....",
+          "ccccccccc",
+          "bbbmbbbbb",
+          "mbbbbbbmb"
+        ]
+      }
+
+      section gate {
+        bay = 200
+        at = [0, 0]
+        rows = [
+          "b...b",
+          "b...b"
+        ]
+      }
+      """;
+
+  // The legend names a role the kit lacks, and the rows differ in width.
+  private static final String BROKEN_KIT =
+      """
+      kit arch {
+        version = 1
+        roles = { stone = "minecraft:stone" }
+        legend = { s = stone q = quartz }
+      }
+
+      section low {
+        bay = 1
+        at = [0, 0]
+        rows = [ "sss", "ss" ]
+      }
+      """;
+
+  private static final String LIBRARY = "{\"uses\": []}\n";
+
+  private static final String LIBRARY_KIT =
+      """
+      kit deck {
+        version = 1
+        roles = { top = "minecraft:stone" edge = "minecraft:stone_bricks" }
+        legend = { t = top e = edge }
+      }
+
+      section walk {
+        bay = 1
+        at = [0, 0]
+        rows = [ "e...e", "ettte" ]
+      }
+      """;
+
+  /// A site with two kits of its own and one in a locked library, stored under the fingerprint its
+  /// files have.
+  static Path kits(Path folder) throws IOException {
+    var site = site(folder, "kit_yard");
+    var own = Files.createDirectories(site.resolve("data/kits"));
+    Files.writeString(own.resolve("wall.aekit"), WALL_KIT);
+    Files.writeString(own.resolve("arch.aekit"), BROKEN_KIT);
+    var fingerprint = libraryFingerprint();
+    var store = site.resolve(".ae/libraries").resolve(fingerprint);
+    Files.createDirectories(store.resolve("data/kits"));
+    Files.writeString(store.resolve("library.json"), LIBRARY);
+    Files.writeString(site.resolve(libraryKit()), LIBRARY_KIT);
+    Files.writeString(
+        site.resolve("ae.lock"),
+        "{\"components\":{},\"libraries\":{\"fixture.halls\":\"sha256:%s\"}}\n"
+            .formatted(fingerprint));
+    return site;
+  }
+
+  /// The locked library's kit, as a path in the site [#kits] writes.
+  static Path libraryKit() {
+    return Path.of(".ae/libraries", libraryFingerprint(), "data/kits/deck.aekit");
+  }
+
+  private static String libraryFingerprint() {
+    return digest(
+        "[[\"data/kits/deck.aekit\",\"sha256:%s\"],[\"library.json\",\"sha256:%s\"]]"
+            .formatted(digest(LIBRARY_KIT), digest(LIBRARY)));
+  }
+
+  private static String digest(String text) {
+    try {
+      return HexFormat.of()
+          .formatHex(
+              MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
+    } catch (NoSuchAlgorithmException missing) {
+      throw new IllegalStateException(missing);
+    }
   }
 
   static Path deep(Path folder) throws IOException {

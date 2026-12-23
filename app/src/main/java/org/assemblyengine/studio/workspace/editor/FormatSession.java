@@ -9,6 +9,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.SiteCommandOwnership;
@@ -39,7 +40,12 @@ public final class FormatSession {
       OpenFiles files,
       DiskActivity disk,
       EditorFileOperations fileOperations,
-      WorkspaceEditing editing) {}
+      WorkspaceEditing editing,
+      Supplier<OpenBeside> beside) {
+    private boolean unsaved() {
+      return files.dirty() || !beside.get().unsaved().isEmpty();
+    }
+  }
 
   /// An open tab as a format run captured it.
   public record FormatTab(
@@ -119,7 +125,7 @@ public final class FormatSession {
       completed.accept(new Admission(null, "Wait for the agent to finish before formatting."));
       return;
     }
-    if (editors.stream().anyMatch(e -> e.files().dirty())) {
+    if (editors.stream().anyMatch(Participant::unsaved)) {
       completed.accept(
           new Admission(
               null, "Save or discard unsaved changes in all open sites before formatting."));
@@ -134,7 +140,10 @@ public final class FormatSession {
     reserved = true;
     operations.setFormatLocked(true);
     try {
-      editors.forEach(editor -> editor.editing().tabsEditable(false));
+      editors.forEach(editor -> {
+        editor.editing().tabsEditable(false);
+        editor.beside().get().hold("Wait for formatting to finish.");
+      });
       var participants = editors.stream().map(e -> new Resolving(e, e.root())).toList();
       Thread.ofVirtual()
           .name("studio-format-admission")
@@ -190,7 +199,7 @@ public final class FormatSession {
         completed.accept(new Admission(null, refusal, failureDetails));
         return;
       }
-      if (editors.stream().anyMatch(e -> e.files().dirty())) {
+      if (editors.stream().anyMatch(Participant::unsaved)) {
         acquired.release();
         unlock();
         completed.accept(
@@ -223,7 +232,10 @@ public final class FormatSession {
   private void unlock() {
     // Keep admission closed until every editor has been unlocked, including reentrant
     // notifications.
-    editors.forEach(editor -> editor.editing().tabsEditable(true));
+    editors.forEach(editor -> {
+      editor.editing().tabsEditable(true);
+      editor.beside().get().release();
+    });
     for (var editor : List.copyOf(editors)) editor.gate().finishPendingClose();
     editors.removeIf(editor -> editor.gate().closed());
     operations.setFormatLocked(false);
@@ -319,6 +331,7 @@ public final class FormatSession {
                       results.add(read.editor().fileOperations().formatAdopt(tab));
                   unlock();
                   lease.release();
+                  for (var read : reads) read.editor().beside().get().reread();
                 } catch (RuntimeException e) {
                   completed.accept(
                       new Reconciliation(

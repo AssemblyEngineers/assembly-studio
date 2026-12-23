@@ -43,6 +43,7 @@ public record PaneSpec(
           case "review" -> "Decide which changes to keep.";
           case "plan" -> "See what the plan would change and what was applied.";
           case "annotations" -> "View and edit annotations on this site.";
+          case WorkspacePanes.PROFILE -> "Read heights along a section.";
           default -> title();
         };
     return action == null || action.keyText().isBlank()

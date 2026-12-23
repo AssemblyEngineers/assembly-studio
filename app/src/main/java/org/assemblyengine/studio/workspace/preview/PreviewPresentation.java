@@ -33,12 +33,13 @@ public record PreviewPresentation(
             eye,
             eye == null ? null : SiteState.View.FRAMING_GENERATION,
             pane.mode().name(),
-            pane.isSeeThrough(),
+            pane.nearbySeeThroughChosen(),
             savedHeight(pane.cutRegion()),
             pane.rememberSlice(SchematicView.Mode.PLAN),
             pane.rememberSlice(SchematicView.Mode.ELEVATION),
             selection,
-            savedBox(pane.cutRegion()));
+            savedBox(pane.cutRegion()),
+            pane.seeThroughElementChosen());
     var shown =
         new SiteState.Layers(
             localScene == null || localScene.worldShown(),
@@ -117,7 +118,7 @@ public record PreviewPresentation(
       pane.moveTo(new Camera(eye.x(), eye.y(), eye.z(), eye.yaw(), eye.pitch(), eye.distance()));
     }
     // See-through returns to 3D. Profile data is supplied anew each session.
-    pane.setSeeThrough(view.seeThrough());
+    pane.restoreSeeThrough(view.seeThrough(), view.seeThroughElement());
     pane.cutRegion(savedCut(view));
     try {
       var mode = ViewMode.valueOf(view.mode());

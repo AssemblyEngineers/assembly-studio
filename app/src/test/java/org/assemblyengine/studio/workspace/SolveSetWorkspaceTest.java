@@ -53,6 +53,8 @@ class SolveSetWorkspaceTest {
   private Path site;
   private StaleSetSite set;
   private WorkspaceView view;
+  private DemoSite model;
+  private StudioPreferences preferences;
   private SessionOperations operations;
   // What each run of the command answers, in turn.
   private final ConcurrentLinkedQueue<StaleSolveEvents.Outcome> runs =
@@ -62,14 +64,15 @@ class SolveSetWorkspaceTest {
   void open() throws Exception {
     site = Files.createDirectories(temp.resolve("chain")).toRealPath();
     set = StaleSetSite.create(site, CHAIN);
-    var preferences = new StudioPreferences(temp.resolve("config/preferences.properties"));
+    preferences = new StudioPreferences(temp.resolve("config/preferences.properties"));
     preferences.setSiteTrust(site, false);
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var runs = new MutationRuns();
       operations = new SessionOperations();
+      model = DemoSite.openLocal(site);
       view =
-          WorkspaceView.of(DemoSite.openLocal(site))
+          WorkspaceView.of(model)
               .changeTheme(nextTheme -> {})
               .preferences(preferences)
               .mutationRuns(runs)
@@ -84,12 +87,35 @@ class SolveSetWorkspaceTest {
               element -> new JobClient.Binding("design.ae", element, Set.of("solved")));
     });
     WorkspaceTestSupport.awaitLoaded(view);
+    ScriptedSolveEngine.connect(model.lsp(), site, temp);
     until("load the proposal", () -> ui(() -> proposals(view.proposals()).proposal() != null));
   }
 
   @AfterEach
   void close() throws Exception {
     SwingUtilities.invokeAndWait(view::dispose);
+  }
+
+  // Plant: a setting that is remembered but never read still shows the preview.
+  @Test
+  void theSettingStartsTheSolveWithoutThePreview() throws Exception {
+    assertFalse(preferences.skipSolvePreview(), "the preview is on until the builder turns it off");
+    runWhenAvailable(SOLVE);
+    assertTrue(ui(() -> SolvePreviewSteps.showing(view).isPresent()));
+    SwingUtilities.invokeAndWait(() -> view.run(SOLVE));
+    assertEquals(
+        SolveCommands.WAITING, ui(() -> view.statusBar().message()), "one solve waits at a time");
+    SolvePreviewSteps.close(view);
+    assertTrue(ui(() -> SolvePreviewSteps.showing(view).isEmpty()));
+
+    runWhenAvailable("app.skip-solve-preview");
+    assertTrue(preferences.skipSolvePreview());
+    assertTrue(ui(() -> view.isActionSelected("app.skip-solve-preview")));
+    runs.add(recorded("nothing-pending", 0));
+    runWhenAvailable(SOLVE);
+    assertTrue(ui(() -> SolvePreviewSteps.showing(view).isEmpty()));
+    until("finish the solve", () -> runs.isEmpty() && settled());
+    assertTrue(statusText().contains("Nothing is out of date. No files changed."), statusText());
   }
 
   private static StaleSolveEvents.Outcome recorded(String name, int exit) throws IOException {
@@ -103,8 +129,14 @@ class SolveSetWorkspaceTest {
 
   private void solve(StaleSolveEvents.Outcome outcome) throws Exception {
     runs.add(outcome);
-    runWhenAvailable(SOLVE);
+    startSolve();
     until("finish the solve", () -> runs.isEmpty() && settled());
+  }
+
+  /// Asks for the solve and answers the preview with Enter.
+  private void startSolve() throws Exception {
+    runWhenAvailable(SOLVE);
+    SolvePreviewSteps.start(view);
   }
 
   private boolean settled() throws Exception {
@@ -187,7 +219,7 @@ class SolveSetWorkspaceTest {
               return new JobClient.Binding("design.ae", element, Set.of("solved"));
             }));
     runs.add(StaleSolveEvents.parse(set.stdout(), 0));
-    runWhenAvailable(SOLVE);
+    startSolve();
     assertTrue(matching.await(20, java.util.concurrent.TimeUnit.SECONDS));
     assertNull(reason("solve.cancel"), "Cancel is offered while results are matched");
     SwingUtilities.invokeAndWait(() -> view.run("solve.cancel"));
@@ -224,7 +256,7 @@ class SolveSetWorkspaceTest {
               }
               return outcome;
             }));
-    runWhenAvailable(SOLVE);
+    startSolve();
     assertTrue(running.await(20, java.util.concurrent.TimeUnit.SECONDS));
     assertFalse(ui(() -> proposals(view.proposals()).staleSolveCancelledForTest()));
     try {
@@ -256,7 +288,7 @@ class SolveSetWorkspaceTest {
               }
               return outcome;
             }));
-    runWhenAvailable(SOLVE);
+    startSolve();
     assertTrue(running.await(20, java.util.concurrent.TimeUnit.SECONDS));
     var before = statusText();
     try {
@@ -286,7 +318,7 @@ class SolveSetWorkspaceTest {
               // The command wrote its whole review set before the stop landed.
               return outcome;
             }));
-    runWhenAvailable(SOLVE);
+    startSolve();
     assertTrue(running.await(20, java.util.concurrent.TimeUnit.SECONDS));
     SwingUtilities.invokeAndWait(() -> view.run("solve.cancel"));
     finish.countDown();

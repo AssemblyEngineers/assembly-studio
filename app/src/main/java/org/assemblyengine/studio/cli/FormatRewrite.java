@@ -81,7 +81,7 @@ public final class FormatRewrite {
           case FmtEvents.Finished ignored -> summary;
           case FmtEvents.Refused ignored -> "The engine refused to format the saved files.";
           case FmtEvents.IoFailure ignored ->
-              "Formatting stopped at a design file. Some files may have changed.";
+              "Formatting stopped at a design or kit file. Some files may have changed.";
           case FmtEvents.EngineFailure ignored -> "Formatting failed. Some files may have changed.";
           default -> "Studio couldn’t read the formatting result. Some files may have changed.";
         });

@@ -3,7 +3,6 @@ package org.assemblyengine.studio.workspace;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.function.BiConsumer;
-import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.settings.SiteState;
@@ -35,7 +34,7 @@ final class SelectionReveal implements AutoCloseable {
   private final StatusBar status;
   private final CommandBindings commands;
   private final Supplier<Target> currentTarget;
-  private final Consumer<Runnable> movePreview;
+  private final BiConsumer<Runnable, Runnable> movePreview;
   private final BiConsumer<String, Supplier<String>> dispatch;
   private final Runnable availabilityChanged;
   private Phase phase = new Ready(null, null);
@@ -160,7 +159,7 @@ final class SelectionReveal implements AutoCloseable {
       StatusBar status,
       CommandBindings commands,
       Supplier<Target> currentTarget,
-      Consumer<Runnable> movePreview,
+      BiConsumer<Runnable, Runnable> movePreview,
       BiConsumer<String, Supplier<String>> dispatch,
       Runnable availabilityChanged) {
     this.view = view;
@@ -392,19 +391,33 @@ final class SelectionReveal implements AutoCloseable {
     if (!(phase instanceof Ready ready)) return;
     var change = new Changing(target);
     phase = change;
+    boolean handedOver = false;
     try {
-      movePreview.accept(() -> {
-        if (!isCurrent(change)) return;
-        var outcome = update.apply(change);
-        if (isCurrent(change)) complete(change, ready, outcome);
-      });
+      // A preview with no size yet makes the change later, and not at all if it is hidden first.
+      movePreview.accept(
+          () -> {
+            try {
+              if (!isCurrent(change)) return;
+              var outcome = update.apply(change);
+              if (isCurrent(change)) complete(change, ready, outcome);
+            } finally {
+              settle(change, ready);
+            }
+          },
+          () -> settle(change, ready));
+      handedOver = true;
     } finally {
-      if (phase == change || phase == Inactive.SELECTION_CHANGED) {
-        clearStatus();
-        if (phase != Inactive.CLOSED) publishNotice(currentTarget.get(), null, ready.notice());
-      }
-      if (phase instanceof Ready) availabilityChanged.run();
+      if (!handedOver) settle(change, ready);
     }
+  }
+
+  /// Leaves the interaction ready again after a change that did not complete it.
+  private void settle(Changing change, Ready previous) {
+    if (phase == change || phase == Inactive.SELECTION_CHANGED) {
+      clearStatus();
+      if (phase != Inactive.CLOSED) publishNotice(currentTarget.get(), null, previous.notice());
+    }
+    if (phase instanceof Ready) availabilityChanged.run();
   }
 
   private boolean isCurrent(Changing change) {

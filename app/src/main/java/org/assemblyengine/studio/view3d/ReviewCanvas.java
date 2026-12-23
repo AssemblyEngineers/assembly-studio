@@ -79,7 +79,8 @@ final class ReviewCanvas extends StudioPanel implements SceneSource, AutoCloseab
     addMouseMotionListener(mouse);
     addMouseWheelListener(mouse);
     MacGestures.onMagnify(this, magnification -> moveCamera(this.camera.zoom(1 + magnification)));
-    pointer.sceneCells(ray -> changes.pick(ray, pointer.across(), null, world.meshes()));
+    pointer.sceneCells(
+        ray -> changes.pick(ray, pointer.across(), null, world.meshes(), distance -> false));
     var pointing =
         new MouseAdapter() {
           @Override
@@ -310,7 +311,8 @@ final class ReviewCanvas extends StudioPanel implements SceneSource, AutoCloseab
             0,
             0,
             false,
-            look);
+            look,
+            List.of());
     if (renderer == null) renderer = RenderThread.start(this, lastParams, this::attachFrameSink);
     else renderer.update(lastParams);
   }

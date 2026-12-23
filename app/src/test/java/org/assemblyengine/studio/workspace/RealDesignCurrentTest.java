@@ -201,6 +201,7 @@ class RealDesignCurrentTest {
       assertEquals("Solve", solve.getText());
       solve.doClick(0);
     });
+    SolvePreviewSteps.start(view);
     try {
       awaitState(() -> view.proposals().isOpen(), "the Earthworks review after solving grade", 60);
     } catch (AssertionError failure) {

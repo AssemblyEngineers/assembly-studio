@@ -86,6 +86,7 @@ final class TabLayout implements LayoutManager {
   }
 
   private Dimension preferredBannerSize(int width) {
+    if (bannerSlot instanceof TabBanners slot) return slot.preferredSizeForWidth(width);
     if (bannerSlot.getComponentCount() == 0) {
       return new Dimension(width, 0);
     }

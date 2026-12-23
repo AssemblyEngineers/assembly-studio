@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Objects;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.DurableFiles;
+import org.assemblyengine.studio.contracts.LibraryStore;
 import org.assemblyengine.studio.documents.EditTransaction.DiskWrites;
 
 /// One guarded local file change. A rollback checks the proposed bytes again and removes only empty
@@ -46,6 +47,8 @@ final class LocalDocumentWrite {
   void write(String expected, String text, DiskWrites diskWrites) throws IOException {
     confined(root, file);
     var target = root.resolve(file);
+    var locked = LibraryStore.readOnlyReason(root, target);
+    if (locked != null) throw new IOException(locked);
     if (!Objects.equals(diskText(target), expected))
       throw new IOException("the saved document changed");
     if (text == null) {

@@ -9,10 +9,12 @@ import java.awt.Container;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -31,9 +33,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /// The window's picture lookup, given to an Inspector the test builds, asks a loaded extension for
-/// pictures with the selected element's kind and the setting's name, never the element's name. The
-/// Inspector is wired here as the window wires its own, so the window's Inspector is not itself
-/// checked.
+/// pictures with the selected element's kind and the setting's name, never the element's name, and
+/// the lookup is given the element's component. The Inspector is wired here as the window wires its
+/// own, so the window's Inspector is not itself checked.
 class InspectorPicturesTest {
   private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
 
@@ -44,6 +46,7 @@ class InspectorPicturesTest {
     var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
     var view = opened.view();
     var asked = new ArrayList<String>();
+    var components = new HashSet<String>();
     var loaded = new CompletableFuture<Void>();
     var inspector = new ElementInspector[1];
     try {
@@ -81,7 +84,10 @@ class InspectorPicturesTest {
                 (edit, done) -> {},
                 id -> {},
                 true);
-        inspector[0].elementPictures(view.extensions()::pictures);
+        inspector[0].elementPictures((component, kind, member) -> {
+          components.add(component);
+          return view.extensions().pictures(component, kind, member);
+        });
         inspector[0].onMembers(members -> {
           if (members != null) loaded.complete(null);
         });
@@ -91,6 +97,7 @@ class InspectorPicturesTest {
       loaded.get(5, TimeUnit.SECONDS);
       ExtensionUiFixture.edt(() -> {
         assertTrue(asked.contains("test_span.type"), () -> "asked: " + asked);
+        assertEquals(Set.of("fixture.test"), components);
         var picker = find(inspector[0], "field-type", PicturePicker.class);
         assertNotNull(picker, "the span's type is picked from pictures");
         assertEquals("flat_beam", picker.value());

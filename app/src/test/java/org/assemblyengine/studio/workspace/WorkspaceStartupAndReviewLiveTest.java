@@ -292,6 +292,7 @@ class WorkspaceStartupAndReviewLiveTest {
         () -> edt(() -> view.unavailableReason(solve) == null),
         () -> edt(() -> view.unavailableReason(solve)));
     SwingUtilities.invokeAndWait(() -> view.run(solve));
+    SolvePreviewSteps.start(view);
     await(
         () -> edt(() -> view.unavailableReason("proposal.accept") == null),
         () ->

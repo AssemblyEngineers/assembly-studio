@@ -86,6 +86,7 @@ public final class MenuBars {
           "studio.explore",
           "view.runs",
           "view.findings",
+          "view.profile-panel",
           "view.3d",
           "view.editor");
 
@@ -439,6 +440,7 @@ public final class MenuBars {
             "file.add-example-design",
             SEPARATOR,
             "file.open-site",
+            "file.open-kit",
             "file.open-plan",
             "file.start-from-server",
             "file.refresh-site",
@@ -587,7 +589,9 @@ public final class MenuBars {
     for (var id : context.viewPaneActions()) {
       if (!context.siteActions().has(id) || PANE_ORDER.contains(id)) ids.add(id);
     }
-    if (!ids.contains("view.findings")) ids.add("view.findings");
+    // Both can be registered after the bar is built.
+    for (var late : List.of("view.findings", "view.profile-panel"))
+      if (!ids.contains(late)) ids.add(late);
     ids.sort(Comparator.comparingInt(MenuBars::paneOrder));
     return ids.toArray(String[]::new);
   }
@@ -622,6 +626,9 @@ public final class MenuBars {
               preview,
               context,
               surface,
+              "view.overlay-layers",
+              "view.pick-overlay-item",
+              "view.pick-profile-marker",
               SEPARATOR,
               "view.zoom-in",
               "view.zoom-out",
@@ -631,6 +638,7 @@ public final class MenuBars {
               "view.restore-reveal",
               SEPARATOR,
               "scene.toggle-see-through",
+              "scene.see-through-selection",
               "view.nearest-design-layer",
               "view.nearest-changed-layer",
               SEPARATOR,
@@ -1440,7 +1448,8 @@ public final class MenuBars {
       case "scene.toggle-plan" -> new JCheckBoxMenuItem("Plan changes");
       case "scene.toggle-findings" -> new JCheckBoxMenuItem("Finding markers");
       case "scene.toggle-outlines" -> new JCheckBoxMenuItem("Outlines");
-      case "view.soft-wrap-source",
+      case "scene.see-through-selection",
+          "view.soft-wrap-source",
           "view.show-commands",
           "view.pin-inspector",
           "view.inspector-follow",

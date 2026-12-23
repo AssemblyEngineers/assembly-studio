@@ -2,7 +2,9 @@ package org.assemblyengine.studio.view3d;
 
 import java.awt.Component;
 import java.awt.Rectangle;
+import java.util.List;
 import java.util.Objects;
+import org.assemblyengine.studio.lsp.LanguageServer;
 
 /// Where the 3D view's camera looks through: the camera, the surface's size and pixel scale, and
 /// the part of the surface the scene is visible in.
@@ -117,13 +119,15 @@ final class ViewportGeometry {
 
   /// Whether the frame `rendering` shows was drawn with the camera, size, scale and options that
   /// live cell queries use now, so a pick against it finds what is on screen.
-  boolean frameMatchesPickInputs(SceneRendering rendering) {
+  boolean frameMatchesPickInputs(
+      SceneRendering rendering, float seeThrough, List<LanguageServer.Box> element) {
     double scale = renderScale();
     return width() > 0
         && height() > 0
         && rendering.answersInput(
             pose.camera(),
-            pose.seeThrough(),
+            seeThrough,
+            element,
             (int) Math.round(width() * scale),
             (int) Math.round(height() * scale),
             (float) scale,

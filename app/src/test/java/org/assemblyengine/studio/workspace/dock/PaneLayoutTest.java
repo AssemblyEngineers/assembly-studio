@@ -89,6 +89,63 @@ class PaneLayoutTest {
   }
 
   @Test
+  void editorShareStaysWithinTheSplitAtEveryWidth() {
+    int editor = DockOverlay.px("dock-editor-min-width");
+    int preview = PaneLayout.minimumPreview(false);
+    // The two tokens are equal, so unequal minimums are what tell their proportion from a half.
+    assertWithinMinimums(editor, preview);
+    assertWithinMinimums(editor, preview + 120);
+    int both = editor + preview;
+    for (int available : List.of(1, both - 1, both, both + 300)) {
+      assertEquals(
+          PaneLayout.withinMinimums(.95, available, editor, preview),
+          PaneLayout.editorShare(.95, available, false, false),
+          "The tokens' minimums in " + available);
+    }
+    assertEquals(.95, PaneLayout.editorShare(.95, both, true, false), "Stacked has no limits");
+  }
+
+  private static void assertWithinMinimums(int editor, int preview) {
+    int both = editor + preview;
+    int wide = both + 300;
+    double proportion = editor / (double) both;
+    // Narrower than either minimum, then wide enough for either alone and not for both.
+    var upToBoth =
+        List.of(
+            1,
+            Math.min(editor, preview) - 8,
+            Math.max(editor, preview),
+            (Math.max(editor, preview) + both) / 2,
+            both - 1,
+            both);
+    for (double share : List.of(.05, .5, .95)) {
+      for (int available : upToBoth) {
+        assertEquals(
+            proportion,
+            within(share, available, editor, preview),
+            1e-9,
+            share + " in " + available);
+      }
+    }
+    assertEquals(editor / (double) wide, within(.05, wide, editor, preview), 1e-9);
+    assertEquals(.5, within(.5, wide, editor, preview), 1e-9);
+    assertEquals(1 - preview / (double) wide, within(.95, wide, editor, preview), 1e-9);
+    for (int available : List.of(1, both - 1, both, wide)) {
+      assertTrue(
+          Double.isNaN(within(Double.NaN, available, editor, preview)),
+          "No share chosen in " + available);
+    }
+    for (int available = 0; available <= 2 * wide; available++) {
+      double share = within(.95, available, editor, preview);
+      assertTrue(share >= 0 && share <= 1, share + " in " + available);
+    }
+  }
+
+  private static double within(double share, int available, int editor, int preview) {
+    return PaneLayout.withinMinimums(share, available, editor, preview);
+  }
+
+  @Test
   void deskPairKeepsBothMinimaAcrossContinuousCenterWidths() {
     int least = 300 + 320 + DockOverlay.px("pane-line");
     assertFalse(PaneLayout.deskPairFits(least - 1));

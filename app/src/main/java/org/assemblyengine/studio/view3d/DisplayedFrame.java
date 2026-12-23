@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.view3d;
 
+import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.view3d.RenderThread.Frame;
 
 /// Which frame is on screen, and which scene it was drawn from.
@@ -62,9 +64,17 @@ final class DisplayedFrame {
   ///
   /// The retained pixels can outlive their projection or source, and a frame from midway through an
   /// upload cannot authorize queries against the complete live scene either.
+  ///
+  /// The frame must also dim what a pick made now would look past. Another element's cells, or the
+  /// sphere in place of an element's, dim other ground, and the frame on screen still shows the
+  /// old.
+  ///
+  /// @param seeThrough the radius of the sphere the next frame dims, or zero
+  /// @param element the cells of the element the next frame sees through to, or none
   boolean answersInput(
       Camera camera,
-      boolean seeThrough,
+      float seeThrough,
+      List<LanguageServer.Box> element,
       int pixelsWide,
       int pixelsHigh,
       float pixelScale,
@@ -73,7 +83,8 @@ final class DisplayedFrame {
     if (frame == null || frame.isEmpty()) return false;
     var drawn = frame.params();
     return drawn.camera().equals(camera)
-        && (drawn.seeThrough() > 0) == seeThrough
+        && drawn.seeThrough() == seeThrough
+        && drawn.element().equals(element)
         && drawn.matchesViewport(pixelsWide, pixelsHigh, pixelScale, cut)
         && drawn.sceneRevision() == sceneRevision.get();
   }

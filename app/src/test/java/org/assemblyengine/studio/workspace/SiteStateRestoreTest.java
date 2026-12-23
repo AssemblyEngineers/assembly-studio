@@ -236,6 +236,31 @@ class SiteStateRestoreTest {
   }
 
   @Test
+  void theElementSeenThroughToIsSavedAndAModulesRequestIsNot() throws Exception {
+    prepare();
+    var first = open(preferences);
+    try {
+      until(() -> files(first).equals(List.of("site.ae")));
+      SwingUtilities.invokeAndWait(() -> {
+        first.view3dPane().requestSeeThrough("adit", "earthworks");
+        first.view3dPane().restoreSeeThrough(false, "tunnel");
+      });
+    } finally {
+      close(first);
+    }
+    assertEquals("tunnel", saved().view().seeThroughElement());
+    assertFalse(saved().view().seeThrough());
+
+    var second = open(preferences);
+    try {
+      SwingUtilities.invokeAndWait(
+          () -> assertEquals("tunnel", second.view3dPane().seeThroughElementChosen()));
+    } finally {
+      close(second);
+    }
+  }
+
+  @Test
   void aChangeIsSavedAfterAPauseWithoutClosingTheWindow() throws Exception {
     prepare();
     var view = open(preferences);

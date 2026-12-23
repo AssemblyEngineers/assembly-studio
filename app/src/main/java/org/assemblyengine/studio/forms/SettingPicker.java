@@ -293,7 +293,8 @@ final class SettingPicker extends StudioPanel {
   }
 
   private static String description(Member member, MemberPresentation p) {
-    if (!p.help().isEmpty()) return p.help();
+    var help = p.help(member.type());
+    if (!help.isEmpty()) return help;
     return switch (member.type()) {
       case NUMBER -> "A number or fraction.";
       case INTEGER -> "A whole number.";

@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.swing.JComponent;
@@ -35,9 +36,11 @@ record ExtensionPlaces(
 
   /// Adds a module's section to the Inspector until the registration closes.
   interface Sections {
+    /// @param order the module's place among the loaded modules, which a section added late keeps
     Registration add(
         String id,
         String componentId,
+        int order,
         String title,
         JComponent section,
         boolean state,
@@ -46,7 +49,14 @@ record ExtensionPlaces(
 
   /// Draws a module's overlay over the scene until the registration closes.
   interface Overlays {
-    Registration add(String id, Supplier<Viewport.Overlay> overlay);
+    /// @param order the module's place among the loaded modules, which an overlay added late keeps
+    /// @param guard runs the module's pick callbacks inside the boundary for calls into it
+    Registration add(
+        String component,
+        int order,
+        String id,
+        Supplier<Viewport.Overlay> overlay,
+        Consumer<Runnable> guard);
   }
 
   /// Lists a module's profile until the registration closes.

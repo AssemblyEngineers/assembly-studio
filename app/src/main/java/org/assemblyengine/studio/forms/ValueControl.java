@@ -85,7 +85,7 @@ public final class ValueControl {
     }
     control.setName(name);
     control.getAccessibleContext().setAccessibleName(p.label());
-    String help = p.help();
+    String help = p.help(type);
     control.getAccessibleContext().setAccessibleDescription(help);
     control.setToolTipText(Html.literal(help.isEmpty() ? p.label() : help));
     control.setMaximumSize(control.getPreferredSize());

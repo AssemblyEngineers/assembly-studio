@@ -286,6 +286,7 @@ class PlanFreshnessWorkspaceTest {
     saveWiderGrade(view, engine);
     runWhenAvailable(view, CommandFlow.PLAN);
     runWhenAvailable(view, "solve.for-plan");
+    SolvePreviewSteps.start(view);
     runWhenAvailable(view, "proposal.accept");
     awaitState(
         () -> solved(engine) && !view.proposals().isOpen() && view.primaryCommand(CommandFlow.PLAN),

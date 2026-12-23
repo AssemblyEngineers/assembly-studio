@@ -963,6 +963,7 @@ public final class Screens {
       return switch (id) {
         case "app.reopen-sites" -> preferences == null || preferences.reopenSitesAtStartup();
         case "view.show-commands" -> preferences != null && preferences.showCommands();
+        case "app.skip-solve-preview" -> preferences != null && preferences.skipSolvePreview();
         case ReduceMotion.ID -> ReduceMotion.selected();
         default -> false;
       };
@@ -995,6 +996,8 @@ public final class Screens {
           }
         }
         case "view.show-commands" -> preferences.setShowCommands(!preferences.showCommands());
+        case "app.skip-solve-preview" ->
+            preferences.setSkipSolvePreview(!preferences.skipSolvePreview());
         case ReduceMotion.ID -> ReduceMotion.toggle();
         case "help.keymap" -> HelpDialogs.showShortcuts(frame, this);
         case "help.view-controls" -> HelpDialogs.showViewControls(frame, this);
@@ -1080,7 +1083,7 @@ public final class Screens {
             MenuBars.windowActionUnavailableReason(id, this);
         case "file.start-from-server" -> serverUnavailableReason();
         case ReduceMotion.ID -> ReduceMotion.unavailableReason();
-        case "app.reopen-sites", "view.show-commands" ->
+        case "app.reopen-sites", "view.show-commands", "app.skip-solve-preview" ->
             preferences == null
                 ? "Studio can’t save preferences without its settings folder."
                 : null;

@@ -387,7 +387,7 @@ class MemberFormTest {
       var field = named(form, "field-slope", JTextField.class);
       var number = (NumberField) field.getParent();
       assertEquals("3/2", field.getText());
-      assertEquals("Default 3/2.", presentation.help());
+      assertEquals("Default 3/2.", presentation.help(MemberType.NUMBER));
       for (String input :
           List.of("3002399751580330/9007199254740991", "4503599627370497/3002399751580331")) {
         field.setText(input);

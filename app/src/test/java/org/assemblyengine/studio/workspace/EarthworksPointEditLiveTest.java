@@ -94,6 +94,7 @@ final class EarthworksPointEditLiveTest {
 
   private static void solveAndAccept(WorkspaceView view) throws Exception {
     runWhenAvailable(view, "extension.earthworks.action.solve");
+    SolvePreviewSteps.start(view);
     runWhenAvailable(view, ProposalController.ACCEPT);
     awaitState(
         () -> named(view.statusBar(), ACCEPTED) != null && !view.proposals().isOpen(),

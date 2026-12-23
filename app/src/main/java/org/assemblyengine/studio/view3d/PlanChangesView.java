@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.DoublePredicate;
 import org.assemblyengine.studio.artifacts.PlanCellFiles.Change;
 import org.assemblyengine.studio.artifacts.PlanCellFiles.Kind;
 import org.assemblyengine.studio.serve.Point;
@@ -247,8 +248,10 @@ public final class PlanChangesView {
   /// around them, or empty when no plan is drawn.
   ///
   /// @param across how far across the view the ray starts, as a share of its width from the left
+  /// @param dimmed the distances along the ray at which see-through dims the world, so that a
+  ///   changed cell behind it is read
   Optional<View3dPane.PointerPick> pick(
-      Ray ray, double across, CutRegion cut, List<TileMesh> world) {
+      Ray ray, double across, CutRegion cut, List<TileMesh> world, DoublePredicate dimmed) {
     if (plan == null || unavailable() != null) return Optional.empty();
     var changes = plan.changes();
     boolean before = across < look().split();
@@ -256,14 +259,20 @@ public final class PlanChangesView {
     boolean worldOnly = before && plan.worldIsBefore();
     return Optional.of(cancelled -> {
       var ground = WorldCellPick.pick(ray, cut, world, cancelled);
+      var solid =
+          Optional.ofNullable(ground)
+              .flatMap(WorldCellPick.Hit::named)
+              .map(hit -> onWorld(hit, changes));
       if (!worldOnly && !cancelled.getAsBoolean()) {
         var hit = changes.first(ray, change -> isDrawn(change, before, cut));
         if (hit != null && (ground == null || hit.distance() <= ground.distance()))
           return Optional.of(pointed(hit.change()));
+        if (hit != null
+            && WorldCellPick.showsThrough(
+                ray, cut, world, ground, hit.distance(), dimmed, cancelled))
+          return Optional.of(pointed(hit.change()).shownThrough(solid));
       }
-      return Optional.ofNullable(ground)
-          .flatMap(WorldCellPick.Hit::named)
-          .map(hit -> onWorld(hit, changes));
+      return solid;
     });
   }
 
@@ -279,11 +288,8 @@ public final class PlanChangesView {
   }
 
   private static View3dPane.Pointed pointed(Change change) {
-    return new View3dPane.Pointed(
-        new Point(change.x(), change.y(), change.z()),
-        change.element(),
-        true,
-        PlanChangeText.of(change));
+    var cell = new Point(change.x(), change.y(), change.z());
+    return new View3dPane.Pointed(cell, change.element(), true, cell, PlanChangeText.of(change));
   }
 
   void close() {

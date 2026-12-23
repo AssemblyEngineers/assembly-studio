@@ -61,8 +61,8 @@ public final class FormatRewritePanel extends LocalCommandPanel {
         closeDialog,
         120_000,
         "formatRewrite",
-        "Format all saved design files in this site.",
-        "Rewrite formatting in all saved design files, including files not open here. Save or discard open edits and stop other writers first; cancellation or failure can leave partial changes.",
+        "Format all saved design and kit files in this site.",
+        "Rewrite formatting in all saved design and kit files, including files not open here. Save or discard open edits and stop other writers first; cancellation or failure can leave partial changes.",
         "Format site",
         "Cancel");
     this.session = Objects.requireNonNull(session);
@@ -75,7 +75,7 @@ public final class FormatRewritePanel extends LocalCommandPanel {
 
   @Override
   protected String effect(List<Invocation> frozen) {
-    return "Studio will rewrite the formatting of every saved design file in "
+    return "Studio will rewrite the formatting of every saved design and kit file in "
         + siteName()
         + ", including files not open here.";
   }

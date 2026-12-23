@@ -34,6 +34,12 @@ public final class PreviewReadiness {
     return view.mode() == ViewMode.SCENE && !view.showsEmptyState();
   }
 
+  /// Whether the cells of an element seen through to have arrived, so a capture does not take the
+  /// frame before them, which would show the ground whole. Call on the event thread.
+  public static boolean seesElement(View3dPane view) {
+    return !view.params().element().isEmpty();
+  }
+
   /// Why `area` of a finished capture cannot be a drawn scene, or null when it can.
   public static String blank(BufferedImage capture, Rectangle area) {
     var visible = area.intersection(new Rectangle(capture.getWidth(), capture.getHeight()));

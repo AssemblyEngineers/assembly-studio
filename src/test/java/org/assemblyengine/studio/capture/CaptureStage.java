@@ -149,7 +149,7 @@ final class CaptureStage {
     return named(frame, type, name);
   }
 
-  private static <T extends Component> T named(Container root, Class<T> type, String name) {
+  static <T extends Component> T named(Container root, Class<T> type, String name) {
     for (var child : root.getComponents()) {
       if (!child.isVisible()) continue;
       if (type.isInstance(child) && name.equals(child.getName())) return type.cast(child);

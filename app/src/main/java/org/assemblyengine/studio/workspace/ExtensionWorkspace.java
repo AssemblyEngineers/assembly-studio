@@ -4,11 +4,14 @@ import java.awt.Component;
 import java.awt.GraphicsEnvironment;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -82,6 +85,10 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   private final Runnable unsubscribe;
   private List<JComponent> loadNotices = List.of();
   private final Map<String, JComponent> jobNotices = new LinkedHashMap<>();
+
+  /// The components whose solve notice says to answer the waiting solve first.
+  private final Set<String> toldToWait = new HashSet<>();
+
   private JComponent extensionProblem;
   private SolveOwner selectedSolveOwner;
   private final BooleanSupplier trusted;
@@ -147,7 +154,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
         new ExtensionSession(
             site,
             preferencesDirectory,
-            (name, fingerprint) -> ask(host.window(), name, fingerprint),
+            (name, fingerprint, reply) -> host.loadsModule(name, fingerprint, reply),
             this::report,
             problem -> showLoadNotices(List.of(problem)));
     session.recoveryCopies(EditorPanel::allRecoverySnapshots);
@@ -184,6 +191,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
               problem -> jobNotice(componentId, problem),
               host.review()::offerJob,
               refreshAvailability);
+      job.window(host.solveWindow());
       var edit =
           new ExtensionEdits(
               componentId,
@@ -214,7 +222,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
 
     @Override
     public void started(ExtensionSession.LoadedModule module) {
-      presentation.mount(module.name(), module.context());
+      presentation.mount(module.name(), module.place(), module.context());
     }
 
     @Override
@@ -233,11 +241,21 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
       @Override
       public OwnedJob start(Request request) {
         if (busy()) {
+          // The solve in progress may be one that waits, asked for a second time.
+          var window = host.solveWindow();
+          if (window.waiting()) window.takeKeys(window.typing());
           var sentence = "An extension already has a solve in progress for this site.";
-          jobNotice(componentId, new Notice(sentence, null));
+          // This extension's own solve keeps its notice, which holds its Stop.
+          if (job.busy()) host.commands().status(sentence);
+          else jobNotice(componentId, new Notice(sentence, null));
           throw new ExtensionCalls.Refusal(sentence);
         }
         return host.startJob(job, request);
+      }
+
+      @Override
+      public void solveOutOfDate() {
+        job.solveOutOfDate();
       }
 
       @Override
@@ -343,6 +361,17 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   private void jobNotice(String component, Notice problem) {
     if (problem == null) jobNotices.remove(component);
     else jobNotices.put(component, noticeRow("extensionSolveNotice", problem));
+    if (problem != null && problem.message().equals(ExtensionJobs.SOLVE_WAITING))
+      toldToWait.add(component);
+    else toldToWait.remove(component);
+    syncNotices();
+  }
+
+  @Override
+  public void solveAnswered() {
+    if (toldToWait.isEmpty()) return;
+    toldToWait.forEach(jobNotices::remove);
+    toldToWait.clear();
     syncNotices();
   }
 
@@ -869,12 +898,15 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     return Map.of();
   }
 
-  /// The pictures of the first loaded module that pictures the setting `member` of a `kind`
-  /// element, or empty when none does.
+  /// The pictures for the setting `member` of a `kind` element of `component`: the ones of that
+  /// component's module, else of the first loaded module that pictures the setting, else empty.
   @Override
   public Optional<Function<String, Optional<Contributions.Picture>>> pictures(
-      String kind, String member) {
-    for (var module : session.loadedModules()) {
+      String component, String kind, String member) {
+    var modules = new ArrayList<>(session.loadedModules());
+    // The sort is stable, so the other modules keep their order behind the declaring one.
+    modules.sort(Comparator.comparing(module -> !module.name().equals(component)));
+    for (var module : modules) {
       var pictures = module.context().pictures(kind, member);
       if (pictures.isPresent()) return pictures;
     }
@@ -935,20 +967,29 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     camera.close();
   }
 
-  private static boolean ask(Component owner, String name, String fingerprint) {
+  static boolean ask(Component owner, String name, String fingerprint, Consumer<Boolean> reply) {
     if (GraphicsEnvironment.isHeadless() || !owner.isShowing()) {
       throw new IllegalStateException("Extension consent requires a visible Studio window");
     }
     var scaffold = loadConfirmation(name, fingerprint);
+    var load = replyOnChoice(scaffold, reply);
+    scaffold.showModal(owner, "Load extension");
+    return load.getAsBoolean();
+  }
+
+  /// Gives `reply` the choice as it is made, and answers what it was. Every way out of the dialog
+  /// is a dismissal, and only one by the primary button loads. The reply cannot wait for
+  /// `showModal` to return, which a dialog opened later in another window holds back.
+  static BooleanSupplier replyOnChoice(DialogScaffold scaffold, Consumer<Boolean> reply) {
     var load = new boolean[1];
+    scaffold.onDismiss(() -> reply.accept(load[0]));
     scaffold
         .primaryButton()
         .addActionListener(event -> {
           load[0] = true;
           scaffold.dismiss();
         });
-    scaffold.showModal(owner, "Load extension");
-    return load[0];
+    return () -> load[0];
   }
 
   static DialogScaffold loadConfirmation(String name, String fingerprint) {

@@ -26,6 +26,10 @@ public final class Actions {
         "view.show-commands",
         "Show exact commands in confirmations",
         "ae command terminal copy confirm");
+    addLocal(
+        "app.skip-solve-preview",
+        "Start solves without a preview",
+        "ae command solve out of date skip confirm");
     addKeyedLocal(PALETTE, "Find action…", "shift meta A", "shift ctrl A", "command palette");
     addKeyedLocal("app.quit", "Quit Assembly Studio", "meta Q", null);
 
@@ -47,6 +51,7 @@ public final class Actions {
     addKeyedLocal("file.new-design", "New design file…", "meta N", "ctrl N", "create add");
     addLocal("file.refresh-site", "Refresh site files");
     addLocal("file.open-design", "Open file");
+    addLocal("file.open-kit", "Open kit…", "aekit paint grid");
     addLocal("file.copy-relative-path", "Copy relative path");
     // A context menu reaches these for its own row, after the click has selected it, and the
     // palette reaches them for the row already selected.
@@ -218,6 +223,8 @@ public final class Actions {
     addKeyedLocal("view.3d", "Preview", "meta 7", "alt 7");
     addKeyedLocal("view.runs", "Run", "alt 1", "ctrl shift F9", "drawer output jobs");
     addLocal("view.tasks", "Background tasks");
+    // No key of its own: the palette, the View menu and the rail reach it.
+    addLocal("view.profile-panel", "Profile panel");
     addKeyedLocal("view.editor", "Editor", "meta 8", "alt 8");
     addKeyedLocal("view.soft-wrap-source", "Soft wrap", "alt meta W", "ctrl alt W");
     addKeyedLocal("view.review", "Review", "meta 3", "alt 3");
@@ -237,6 +244,9 @@ public final class Actions {
     addKeyedLocal("view.zoom-reset", "Fit to site", "meta 0", "ctrl 0");
     addLocal("view.nearest-design-layer", "Show nearest design layer");
     addLocal("view.nearest-changed-layer", "Show nearest changed layer");
+    addLocal("view.overlay-layers", "Show or hide overlay layers…");
+    addLocal("view.pick-overlay-item", "Pick an overlay item…");
+    addLocal("view.pick-profile-marker", "Pick a profile marker…");
     // Frame selection had no keyboard path, so a builder who selected from the tree had to reach
     // for the pointer to bring the element into view. Shift is added to Find's keystroke because
     // plain letters type in the editor. Elsewhere Control+Shift+F floats the focused pane, so
@@ -370,6 +380,11 @@ public final class Actions {
     addKeyedLocal("scene.mode-elevation", "Side", "alt meta 8", "ctrl alt 8");
     addKeyedLocal("scene.mode-profile", "Profile", "alt meta 9", "ctrl alt 9");
     addKeyedLocal("scene.toggle-see-through", "Show buried cells", "alt meta 0", "ctrl alt 0");
+    addKeyedLocal(
+        "scene.see-through-selection",
+        "See through to selection",
+        "shift alt meta B",
+        "ctrl alt shift B");
     addKeyedLocal("scene.toggle-plan", "Show or hide plan changes", "alt meta 3", "ctrl alt 3");
     addKeyedLocal(
         "scene.show-before",
@@ -795,6 +810,7 @@ public final class Actions {
         || id.equals("job.preview-result")) return false;
     return switch (id) {
       case "file.open-plan",
+          "file.open-kit",
           "file.new-design",
           "finding.move-block",
           "file.dismiss-move-notice",

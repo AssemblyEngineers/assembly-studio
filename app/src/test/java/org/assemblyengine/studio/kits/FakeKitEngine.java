@@ -1,0 +1,300 @@
+package org.assemblyengine.studio.kits;
+
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Proxy;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.regex.Pattern;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.ServeRefusal;
+import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
+
+/// A stand-in for the engine's two kit requests, over a format small enough to read in a test:
+///
+/// ```
+/// # a comment
+/// stone=s wood=w ~tie=t
+/// [wall]
+/// left |s.| right
+/// ```
+///
+/// The first line that is not a comment names the paints and their letters, a brace after `~`. Each
+/// section is a name in brackets and then its rows, the cells between bars, with `.` for none. A
+/// line that starts with `!` is a finding. Painting replaces only the letters between the bars, one
+/// edit for each row it changes, and counts lines as the engine does.
+public final class FakeKitEngine {
+  private static final Pattern LINE_END = Pattern.compile("\r\n|\n|\r");
+
+  private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
+  private final List<Runnable> held = new ArrayList<>();
+  private final List<Map<String, Object>> paints = new CopyOnWriteArrayList<>();
+  private final List<String> saves = new CopyOnWriteArrayList<>();
+  private final LanguageServer server = proxy();
+  private volatile LanguageServer.State state = LanguageServer.State.READY;
+  private volatile long generation = 1;
+  private volatile List<LanguageServer.Diagnostic> diagnostics = List.of();
+  private volatile ServeRefusal refusal;
+  private volatile boolean holding;
+  private volatile boolean paintsSomethingElse;
+  private volatile long bay = 1;
+
+  public LanguageServer server() {
+    return server;
+  }
+
+  /// The parameters of each paint asked.
+  public List<Map<String, Object>> paints() {
+    return paints;
+  }
+
+  /// The texts whose save was reported.
+  public List<String> saves() {
+    return saves;
+  }
+
+  /// Changes the state, as a stop or a start does, and tells whoever listens.
+  public void state(LanguageServer.State next) {
+    if (next == LanguageServer.State.READY && state != next) generation++;
+    state = next;
+    listeners.forEach(Runnable::run);
+  }
+
+  public void diagnostics(List<LanguageServer.Diagnostic> listed) {
+    diagnostics = List.copyOf(listed);
+  }
+
+  /// Refuses every paint with `error`.
+  public void refusePaints(ServeRefusal error) {
+    refusal = error;
+  }
+
+  /// Makes every paint leave the text as it was, so it reads back unpainted.
+  public void paintSomethingElse() {
+    paintsSomethingElse = true;
+  }
+
+  /// How many cells one repeat of each section takes.
+  public void bay(long cells) {
+    bay = cells;
+  }
+
+  /// How many listeners still hear of changes.
+  public int listening() {
+    return listeners.size();
+  }
+
+  /// Keeps each reply from now until [#release].
+  public void hold() {
+    holding = true;
+  }
+
+  /// How many replies wait for [#release].
+  public synchronized int waiting() {
+    return held.size();
+  }
+
+  public synchronized void release() {
+    holding = false;
+    var waiting = List.copyOf(held);
+    held.clear();
+    waiting.forEach(Runnable::run);
+  }
+
+  private synchronized CompletableFuture<Object> reply(Object value, Throwable failure) {
+    var reply = new CompletableFuture<>();
+    Runnable answer =
+        () -> {
+          if (failure == null) reply.complete(value);
+          else reply.completeExceptionally(failure);
+        };
+    if (holding) held.add(answer);
+    else answer.run();
+    return reply;
+  }
+
+  @SuppressWarnings("unchecked")
+  private CompletableFuture<Object> answer(String method, Map<String, Object> params) {
+    return switch (method) {
+      case "ae/workspace/kit" -> reply(read((String) params.get("text")), null);
+      case "ae/workspace/paint" -> {
+        var text = (String) params.get("text");
+        paints.add(params);
+        yield refusal != null
+            ? reply(null, refusal)
+            : reply(paint(text, (List<Map<String, Object>>) params.get("sections")), null);
+      }
+      default -> CompletableFuture.failedFuture(new UnsupportedOperationException(method));
+    };
+  }
+
+  private record Sheet(
+      List<Object> roles,
+      List<Object> braces,
+      Map<String, String> letters,
+      Map<String, List<Integer>> rows,
+      List<String> lines) {
+    String cells(int line) {
+      var row = lines.get(line);
+      return row.substring(row.indexOf('|') + 1, row.lastIndexOf('|'));
+    }
+  }
+
+  private static Sheet sheet(String text) {
+    var sheet =
+        new Sheet(
+            new ArrayList<>(),
+            new ArrayList<>(),
+            new LinkedHashMap<>(),
+            new LinkedHashMap<>(),
+            List.of(LINE_END.split(text, -1)));
+    List<Integer> section = null;
+    boolean named = false;
+    for (int line = 0; line < sheet.lines().size(); line++) {
+      var content = sheet.lines().get(line);
+      if (content.isEmpty() || content.startsWith("#") || content.startsWith("!")) continue;
+      if (content.startsWith("[")) {
+        section = new ArrayList<>();
+        sheet.rows().put(content.substring(1, content.indexOf(']')), section);
+      } else if (!named) {
+        named = true;
+        for (var word : content.split(" ")) {
+          var parts = word.split("=");
+          var brace = parts[0].startsWith("~");
+          var name = brace ? parts[0].substring(1) : parts[0];
+          (brace ? sheet.braces() : sheet.roles()).add(Map.of("name", name));
+          sheet.letters().put(name, parts[1]);
+        }
+      } else if (section != null) section.add(line);
+    }
+    return sheet;
+  }
+
+  private Map<String, Object> read(String text) {
+    var sheet = sheet(text);
+    var findings = new ArrayList<>();
+    for (int line = 0; line < sheet.lines().size(); line++) {
+      var content = sheet.lines().get(line);
+      if (!content.startsWith("!")) continue;
+      var at = Map.of("line", (long) line, "character", 0L);
+      findings.add(
+          Map.of(
+              "code", "AE9999",
+              "cause", "fixture",
+              "name", "Fixture finding",
+              "message", content.substring(1).strip(),
+              "range", Map.of("start", at, "end", at)));
+    }
+    var result = new LinkedHashMap<String, Object>();
+    result.put("findings", findings);
+    result.put("kit", findings.isEmpty() ? kit(sheet) : null);
+    return result;
+  }
+
+  private Map<String, Object> kit(Sheet sheet) {
+    var names = new LinkedHashMap<Character, String>();
+    sheet.letters().forEach((name, letter) -> names.put(letter.charAt(0), name));
+    var sections = new ArrayList<>();
+    sheet
+        .rows()
+        .forEach((name, lines) -> {
+          var cells = new ArrayList<>();
+          for (var line : lines) {
+            var row = new ArrayList<>();
+            for (var letter : sheet.cells(line).toCharArray()) row.add(names.get(letter));
+            cells.add(row);
+          }
+          sections.add(
+              Map.of(
+                  "name",
+                  name,
+                  "bay",
+                  bay,
+                  "width",
+                  (long) sheet.cells(lines.getFirst()).length(),
+                  "height",
+                  (long) lines.size(),
+                  "cells",
+                  cells));
+        });
+    return Map.of("roles", sheet.roles(), "braces", sheet.braces(), "sections", sections);
+  }
+
+  @SuppressWarnings("unchecked")
+  private Map<String, Object> paint(String text, List<Map<String, Object>> sections) {
+    var sheet = sheet(text);
+    var edits = new ArrayList<Map<String, Object>>();
+    for (var section : sections) {
+      var lines = sheet.rows().get((String) section.get("name"));
+      var rows = (List<List<String>>) section.get("cells");
+      for (int index = 0; index < lines.size(); index++) {
+        var letters = new StringBuilder();
+        for (var cell : rows.get(index))
+          letters.append(cell == null ? "." : sheet.letters().get(cell));
+        int line = lines.get(index);
+        if (paintsSomethingElse || letters.toString().equals(sheet.cells(line))) continue;
+        long start = sheet.lines().get(line).indexOf('|') + 1;
+        edits.add(
+            Map.of(
+                "range",
+                    Map.of(
+                        "start", Map.of("line", (long) line, "character", start),
+                        "end", Map.of("line", (long) line, "character", start + letters.length())),
+                "newText", letters.toString()));
+      }
+    }
+    return Map.of("edits", edits);
+  }
+
+  @SuppressWarnings("unchecked")
+  private LanguageServer proxy() {
+    var fallback = new UnavailableLanguageServer();
+    return (LanguageServer)
+        Proxy.newProxyInstance(
+            LanguageServer.class.getClassLoader(),
+            new Class<?>[] {LanguageServer.class},
+            (proxy, method, args) ->
+                switch (method.getName()) {
+                  case "state" -> state;
+                  case "connectionGeneration" -> generation;
+                  case "diagnostics" -> diagnostics;
+                  case "onChange" -> listen((Runnable) args[0]);
+                  case "publishDocumentSave" -> {
+                    saves.add((String) args[1]);
+                    yield null;
+                  }
+                  case "request" ->
+                      args.length == 2
+                          ? answer((String) args[0], (Map<String, Object>) args[1])
+                          : InvocationHandler.invokeDefault(proxy, method, args);
+                  default ->
+                      method.isDefault()
+                          ? InvocationHandler.invokeDefault(proxy, method, args)
+                          : method.invoke(fallback, args);
+                });
+  }
+
+  private Runnable listen(Runnable listener) {
+    listeners.add(listener);
+    return () -> listeners.remove(listener);
+  }
+
+  /// A site with no extension and no lock, holding one kit at `data/kits/wall.aekit`.
+  public static void writeSite(Path root, String kit) throws java.io.IOException {
+    java.nio.file.Files.createDirectories(root.resolve("data/kits"));
+    java.nio.file.Files.writeString(
+        root.resolve("site.ae"),
+        """
+        site kit_yard {
+          language = 1
+          dimension = "minecraft:overworld"
+          bounds = { min = [0, 0, 0] max = [15, 15, 15] }
+        }
+        """);
+    java.nio.file.Files.writeString(root.resolve("data/kits/wall.aekit"), kit);
+  }
+}

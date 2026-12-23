@@ -8,7 +8,11 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
 import java.awt.Polygon;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
@@ -36,11 +40,13 @@ import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JScrollPane;
 import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.documents.StudioDocument;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Prose;
@@ -48,18 +54,34 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
 /// Paints which fill takes each cell of a kit's sections, with one bay of the section drawn in 3D.
-/// The kit file's format belongs to the extension: Studio reads and writes the file only through
-/// it. Saving writes the kit file as a local document, through the same [StudioDocument] check as a
-/// design file, so a file changed on disk since it was opened is never overwritten unasked. Nothing
-/// here reaches a world or a server.
+/// The kit file is read and painted either through the Engine ([KitPainting]) or, for a format of
+/// an extension, through that extension alone. Saving writes the kit file as a local document,
+/// through the same [StudioDocument] check as a design file, so a file changed on disk since it was
+/// opened is never overwritten unasked. Nothing here reaches a world or a server.
 public final class KitEditor extends StudioPanel {
   /// The palette entry for an empty cell, which every kit has.
   static final String EMPTY_LABEL = "Empty";
+
+  // The engine sets no limit on a bay, and the preview is drawn on the event thread. Past 16
+  // repeats the blocks are too small to make out in a short pane, and 16,000 blocks draw in about
+  // 40 ms.
+  private static final int PREVIEW_REPEATS = 16;
+  private static final int PREVIEW_BLOCKS = 16_000;
 
   private final StudioDocument document;
   private final Path file;
   private final String shownPath;
   private Contributions.KitFormat format;
+  private KitPainting painting;
+  // Why this kit takes no painting, or null.
+  private final String readOnly;
+  private final boolean extensionKit;
+  // Set once the host has closed the editor, after which it takes no painting and starts no save.
+  private boolean released;
+  // Why painting and saving wait for now, or null.
+  private String held;
+  // Told of each save, or null for a kit whose saves the Engine does not hear of from here.
+  private LanguageServer language;
   private final List<Contributions.Fill> fills;
   private final List<String[]> cells = new ArrayList<>();
   private final List<Contributions.Section> sections;
@@ -69,9 +91,12 @@ public final class KitEditor extends StudioPanel {
   private final JList<String> palette = new JList<>(paletteNames);
   private final Grid grid;
   private final Preview preview;
+  private final Prose bayNote = Prose.small("", "text-muted");
   private final JLabel status = StudioTheme.fg(new JLabel(), "text-secondary");
   private final JLabel cursorText = StudioTheme.fg(new JLabel(), "text-muted");
   private final JButton save = Buttons.primary("Save kit");
+  private final StudioPanel commands =
+      new StudioPanel(new FlowLayout(FlowLayout.TRAILING, StudioTheme.px("space-8"), 0));
   private String original;
   private int section;
   private int column;
@@ -93,15 +118,42 @@ public final class KitEditor extends StudioPanel {
   public static final int RELOAD = 1;
   public static final int KEEP = 2;
 
-  /// Opens the kit file `document`, read away from the event thread, shown as `shownPath`.
+  private record Backing(Contributions.KitFormat format, KitPainting painting, String readOnly) {}
+
+  /// Opens the kit file `document`, read away from the event thread, shown as `shownPath`, through
+  /// an extension's format.
   public KitEditor(StudioDocument document, String shownPath, Contributions.KitFormat format) {
+    this(
+        document,
+        shownPath,
+        Objects.requireNonNull(format).read(document.text()),
+        new Backing(format, null, null));
+  }
+
+  /// Opens `kit`, which the text of `document` reads as, and saves it through `painting`.
+  public KitEditor(
+      StudioDocument document, String shownPath, Contributions.Kit kit, KitPainting painting) {
+    this(document, shownPath, kit, new Backing(null, Objects.requireNonNull(painting), null));
+  }
+
+  /// Shows `kit` with no way to paint or save it, and says why.
+  public static KitEditor readOnly(
+      StudioDocument document, String shownPath, Contributions.Kit kit, String reason) {
+    return new KitEditor(
+        document, shownPath, kit, new Backing(null, null, Objects.requireNonNull(reason)));
+  }
+
+  private KitEditor(
+      StudioDocument document, String shownPath, Contributions.Kit kit, Backing backing) {
     super(new BorderLayout(StudioTheme.px("space-12"), StudioTheme.px("space-8")));
     this.document = Objects.requireNonNull(document);
     this.file = document.path();
     this.shownPath = Objects.requireNonNull(shownPath);
-    this.format = Objects.requireNonNull(format);
+    this.format = backing.format();
+    this.painting = backing.painting();
+    this.readOnly = backing.readOnly();
+    this.extensionKit = backing.format() != null;
     this.original = document.text();
-    var kit = format.read(original);
     if (kit.sections().isEmpty())
       throw new IllegalArgumentException(shownPath + " has no sections to paint.");
     fills = kit.fills();
@@ -129,14 +181,39 @@ public final class KitEditor extends StudioPanel {
     save.addActionListener(event -> saveAction.run());
     var header = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
     header.setOpaque(false);
-    header.add(title, BorderLayout.WEST);
-    var states = new StudioPanel(new FlowLayout(FlowLayout.LEFT, pad, 0));
-    states.setOpaque(false);
-    states.add(status);
-    states.add(cursorText);
-    header.add(states, BorderLayout.CENTER);
-    header.add(save, BorderLayout.EAST);
-    return header;
+    header.add(onOneBaseline(pad, title, status, cursorText), BorderLayout.CENTER);
+    commands.setOpaque(false);
+    commands.add(save);
+    save.setVisible(readOnly == null);
+    header.add(commands, BorderLayout.EAST);
+    if (readOnly == null) return header;
+    var reason = Prose.small(readOnly, "text-secondary");
+    reason.setName("kitReadOnly");
+    reason.setFocusable(false);
+    var stack = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-4")));
+    stack.setOpaque(false);
+    stack.add(header, BorderLayout.NORTH);
+    stack.add(reason, BorderLayout.SOUTH);
+    return stack;
+  }
+
+  /// The title and what is said of it, sharing a baseline however tall the buttons beside them are.
+  private static JComponent onOneBaseline(int gap, JComponent... texts) {
+    var line = new StudioPanel(new GridBagLayout());
+    line.setOpaque(false);
+    var at = new GridBagConstraints();
+    at.anchor = GridBagConstraints.BASELINE_LEADING;
+    at.insets = new Insets(0, 0, 0, gap);
+    for (var text : texts) {
+      at.weightx = text == texts[texts.length - 1] ? 1 : 0;
+      line.add(text, at);
+    }
+    return line;
+  }
+
+  /// Places a button of the host's ahead of Save kit.
+  public void addHeaderAction(JButton button) {
+    commands.add(button, 0);
   }
 
   private void configureSectionAndPalette() {
@@ -161,11 +238,14 @@ public final class KitEditor extends StudioPanel {
 
   private JComponent paintingWorkspace(int pad) {
     var sectionColumn = column("Sections", sectionList);
-    var paletteColumn = column("Paint with", palette);
+    var paletteColumn = column(readOnly == null ? "Paint with" : "Paints", palette);
+    palette.setEnabled(readOnly == null);
     var help =
         Prose.small(
-            "Arrow keys move, Space paints and Delete empties a cell. 1 to 9 choose a fill, 0"
-                + " chooses Empty.",
+            readOnly == null
+                ? "Arrow keys move, Space paints and Delete empties a cell. 1 to 9 choose a fill,"
+                    + " 0 chooses Empty."
+                : "Arrow keys move over the cells.",
             "text-muted");
     help.setFocusable(false);
     help.setName("kitHelp");
@@ -185,25 +265,46 @@ public final class KitEditor extends StudioPanel {
       gridColumn.add(Box.createVerticalStrut(StudioTheme.px("space-4")));
     }
 
-    var body = new StudioPanel();
-    body.setOpaque(false);
-    body.setLayout(new BoxLayout(body, BoxLayout.X_AXIS));
-    body.add(sectionColumn);
-    body.add(Box.createHorizontalStrut(pad));
-    body.add(gridColumn);
-    body.add(Box.createHorizontalStrut(pad));
-    body.add(paletteColumn);
-    body.add(Box.createHorizontalStrut(pad));
-    body.add(preview);
     showSection(0);
-    // The lists and grid keep their own width; the bay preview takes what is left.
     paletteColumn.setPreferredSize(
         new Dimension(
             StudioTheme.px("dock-navigation-width"), paletteColumn.getPreferredSize().height));
-    for (var part : new JComponent[] {sectionColumn, gridColumn, paletteColumn})
-      part.setMaximumSize(new Dimension(part.getPreferredSize().width, Integer.MAX_VALUE));
+
+    var body = new StudioPanel();
+    body.setOpaque(false);
+    body.setLayout(new BoxLayout(body, BoxLayout.X_AXIS));
+    // The lists and grid keep their own width; the bay preview takes what is left.
+    for (var part : new JComponent[] {sectionColumn, gridColumn, paletteColumn}) {
+      body.add(scrolled(part));
+      body.add(Box.createHorizontalStrut(pad));
+    }
+    bayNote.setName("kitBayNote");
+    bayNote.setFocusable(false);
+    var previewColumn = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-4")));
+    previewColumn.setOpaque(false);
+    previewColumn.add(preview, BorderLayout.CENTER);
+    previewColumn.add(bayNote, BorderLayout.SOUTH);
+    body.add(previewColumn);
     for (var part : body.getComponents()) ((JComponent) part).setAlignmentY(TOP_ALIGNMENT);
     return body;
+  }
+
+  /// A column that scrolls when the pane is too short for it, as the bottom dock often is.
+  private static JScrollPane scrolled(JComponent column) {
+    var scroll = new JScrollPane(column);
+    scroll.setBorder(null);
+    scroll.setOpaque(false);
+    scroll.getViewport().setOpaque(false);
+    int step = StudioTheme.px("row-height-compact");
+    scroll.getVerticalScrollBar().setUnitIncrement(step);
+    scroll.getHorizontalScrollBar().setUnitIncrement(step);
+    // Room for the bar is kept, so that its coming never costs the column its width.
+    int width =
+        column.getPreferredSize().width + scroll.getVerticalScrollBar().getPreferredSize().width;
+    scroll.setPreferredSize(new Dimension(width, column.getPreferredSize().height));
+    scroll.setMaximumSize(new Dimension(width, Integer.MAX_VALUE));
+    scroll.setMinimumSize(new Dimension(0, 0));
+    return scroll;
   }
 
   private static StudioPanel column(String heading, JComponent list) {
@@ -231,6 +332,29 @@ public final class KitEditor extends StudioPanel {
     onChange = Objects.requireNonNull(listener);
   }
 
+  /// Records each save and tells `engine` of it, as the editor does for a text tab, so it checks
+  /// the file again.
+  public void reportSavesTo(LanguageServer engine) {
+    language = Objects.requireNonNull(engine);
+  }
+
+  /// Why this kit takes no painting, or null when it does.
+  public String readOnlyReason() {
+    return readOnly;
+  }
+
+  /// Makes painting and saving wait, for the reason given, or lets them go on with null.
+  public void hold(String reason) {
+    held = reason;
+    updateStatus();
+    onChange.run();
+  }
+
+  /// Why painting and saving wait for now, or null when they don't.
+  public String holdReason() {
+    return held;
+  }
+
   /// How a save asks about a kit file that changed on disk since it was opened: `decide` answers
   /// [#OVERWRITE], [#RELOAD] or [#KEEP], and `reload` reopens the file from disk for the second.
   public void onConflict(ToIntFunction<Path> decide, Runnable reload) {
@@ -243,6 +367,13 @@ public final class KitEditor extends StudioPanel {
 
   public boolean saving() {
     return pendingWrite != null;
+  }
+
+  /// The file's text as last read or written.
+  public String text() {
+    synchronized (document) {
+      return document.text();
+    }
   }
 
   public Path file() {
@@ -283,12 +414,32 @@ public final class KitEditor extends StudioPanel {
     return new Contributions.Kit(fills, current);
   }
 
-  /// Writes the painted kit through the extension's format and saves the file away from the event
-  /// thread. Completes on the event thread with why it couldn't, or empty once the file holds a kit
-  /// that reads back as painted. On reload, completion follows the host's request to reopen.
+  /// Paints the kit's text and saves the file away from the event thread. Completes on the event
+  /// thread with why it couldn't, or empty once the file holds a kit that reads back as painted. On
+  /// reload, completion follows the host's request to reopen.
   public CompletableFuture<Optional<String>> save() {
     if (saving()) return CompletableFuture.completedFuture(Optional.of("The kit is still saving."));
-    return saveAfter(null);
+    if (readOnly != null) return CompletableFuture.completedFuture(Optional.of(readOnly));
+    if (held != null) return CompletableFuture.completedFuture(Optional.of(held));
+    return painting == null ? saveAfter(null) : savePainted();
+  }
+
+  /// The painting is asked for off the event thread, so the save is pending from here on, and more
+  /// cells painted meanwhile leave the kit unsaved.
+  private CompletableFuture<Optional<String>> savePainted() {
+    var pending = new SaveWrite(null, revision, conflict, new CompletableFuture<>());
+    pendingWrite = pending;
+    updateStatus();
+    painting.paint(original, kit()).thenAccept(painted -> painted(pending, painted));
+    return pending.done();
+  }
+
+  private void painted(SaveWrite pending, KitPainting.Painted painted) {
+    if (released) finishConflict(pending, "The kit is closed.");
+    else if (painted.refusal() != null) finishConflict(pending, painted.refusal());
+    else
+      startWrite(
+          new SaveWrite(painted.text(), pending.revision(), pending.prompt(), pending.done()));
   }
 
   /// Serializes the final painting while the extension is still available, even if an earlier write
@@ -299,10 +450,17 @@ public final class KitEditor extends StudioPanel {
     return saveAfter(current);
   }
 
-  /// Releases the extension on the EDT after the host has handled the unload decision. Accepted
+  /// Whether the host has closed the editor.
+  public boolean closed() {
+    return released;
+  }
+
+  /// Releases the extension or the Engine on the EDT once the host closes the editor. Accepted
   /// writes already own their serialized text and can finish independently.
   public void releaseFormat() {
+    released = true;
     format = null;
+    painting = null;
     save.setEnabled(false);
   }
 
@@ -357,11 +515,7 @@ public final class KitEditor extends StudioPanel {
     Thread.ofVirtual()
         .start(() -> {
           try {
-            Optional<StudioDocument.SaveConflict> blocked;
-            synchronized (document) {
-              document.setText(pending.text());
-              blocked = approved == null ? document.trySave() : document.tryOverwrite(approved);
-            }
+            var blocked = replace(pending.text(), approved);
             SwingUtilities.invokeLater(
                 () -> written(pending, blocked.orElse(null), approved != null));
           } catch (IOException failure) {
@@ -374,6 +528,20 @@ public final class KitEditor extends StudioPanel {
             });
           }
         });
+  }
+
+  private Optional<StudioDocument.SaveConflict> replace(
+      String text, StudioDocument.SaveConflict approved) throws IOException {
+    var writes = language == null ? null : language.savedDocumentWrites();
+    synchronized (document) {
+      document.setText(text);
+      // The record keeps the site watcher from reporting a write Studio reports itself.
+      try (var recording = writes == null ? null : writes.beginWrite(file)) {
+        var blocked = approved == null ? document.trySave() : document.tryOverwrite(approved);
+        if (recording != null && blocked.isEmpty()) recording.saved(text);
+        return blocked;
+      }
+    }
   }
 
   private void written(SaveWrite pending, StudioDocument.SaveConflict blocked, boolean retry) {
@@ -400,6 +568,7 @@ public final class KitEditor extends StudioPanel {
     original = pending.text();
     savedHere = true;
     if (revision == pending.revision()) changed = false;
+    if (language != null) language.publishDocumentSave(file, pending.text());
     updateStatus();
     onChange.run();
     pending.done().complete(Optional.empty());
@@ -425,8 +594,12 @@ public final class KitEditor extends StudioPanel {
   }
 
   private void reload(SaveWrite pending) {
-    if (format == null) {
-      finishConflict(pending, "Reopen " + shownPath + " once its extension is on.");
+    if (released) {
+      finishConflict(
+          pending,
+          "Reopen "
+              + shownPath
+              + (extensionKit ? " once its extension is on." : " to read it from disk."));
       return;
     }
     // Unload can replace the callbacks before the conflict is delivered or during its prompt.
@@ -443,13 +616,13 @@ public final class KitEditor extends StudioPanel {
       return;
     }
     pendingWrite = null;
-    if (format != null) updateStatus();
+    if (!released) updateStatus();
     pending.done().complete(Optional.of("Reloaded " + shownPath + " from disk."));
   }
 
   private void finishConflict(SaveWrite pending, String reason) {
     pendingWrite = null;
-    pending.done().complete(format == null ? Optional.of(reason) : failed(reason));
+    pending.done().complete(released ? Optional.of(reason) : failed(reason));
   }
 
   private Optional<String> failed(String reason) {
@@ -486,6 +659,7 @@ public final class KitEditor extends StudioPanel {
   }
 
   private void setCell(String id) {
+    if (readOnly != null || released || held != null) return;
     var current = sections.get(section);
     var target = cells.get(section);
     int at = row * current.width() + column;
@@ -503,6 +677,11 @@ public final class KitEditor extends StudioPanel {
     section = index;
     if (sectionList.getSelectedIndex() != index) sectionList.setSelectedIndex(index);
     moveTo(column, row);
+    var current = sections.get(index);
+    int drawn = repeatsDrawn(current);
+    bayNote.setText(
+        String.format("The preview shows %,d of this bay’s %,d cells.", drawn, current.bay()));
+    bayNote.setVisible(drawn < current.bay());
     grid.revalidate();
     grid.repaint();
     preview.repaint();
@@ -513,6 +692,7 @@ public final class KitEditor extends StudioPanel {
     var id = cells.get(section)[row * current.width() + column];
     String fill = id.isEmpty() ? EMPTY_LABEL : label(id);
     cursorText.setText("Column " + (column + 1) + ", row " + (row + 1) + ": " + fill);
+    grid.showCell(column, row);
     grid.getAccessibleContext()
         .setAccessibleDescription(
             current.name() + ", column " + (column + 1) + ", row " + (row + 1) + ", " + fill);
@@ -530,10 +710,15 @@ public final class KitEditor extends StudioPanel {
 
   private void updateStatus() {
     // A file just opened has nothing to report; Saved only follows a save.
-    status.setText(saving() ? "Saving…" : changed ? "Not saved" : savedHere ? "Saved" : "");
+    status.setText(
+        readOnly != null
+            ? "Read-only"
+            : held != null
+                ? held
+                : saving() ? "Saving…" : changed ? "Not saved" : savedHere ? "Saved" : "");
     status.setVisible(!status.getText().isEmpty());
     StudioTheme.fg(status, "text-secondary");
-    save.setEnabled(format != null && changed && !saving());
+    save.setEnabled(!released && held == null && changed && !saving());
   }
 
   private Color fillColor(String id) {
@@ -636,6 +821,13 @@ public final class KitEditor extends StudioPanel {
       return StudioTheme.px("row-height-compact");
     }
 
+    /// Scrolls a cell into view, with the outline of the cursor around it.
+    private void showCell(int x, int y) {
+      int size = cellSize();
+      int edge = 2 * StudioTheme.px("stroke-focus");
+      scrollRectToVisible(new Rectangle(x * size, y * size, size + edge, size + edge));
+    }
+
     private int left() {
       return StudioTheme.px("stroke-focus");
     }
@@ -687,6 +879,12 @@ public final class KitEditor extends StudioPanel {
     }
   }
 
+  /// How many cells of the section's bay the preview draws.
+  static int repeatsDrawn(Contributions.Section section) {
+    int affordable = Math.max(1, PREVIEW_BLOCKS / (section.width() * section.height()));
+    return Math.min(section.bay(), Math.min(PREVIEW_REPEATS, affordable));
+  }
+
   // Faces turned from the viewer lean toward the canvas behind them, so the shading reads in every
   // theme: a light fill never washes out to white, and a dark one never sinks into black.
   static final double TOP_SHADE = 0.25;
@@ -712,8 +910,9 @@ public final class KitEditor extends StudioPanel {
     public Dimension getPreferredSize() {
       int size = StudioTheme.px("row-height-compact");
       var current = sections.get(section);
-      return new Dimension(
-          (current.width() + current.bay()) * size, (current.height() + current.bay()) * size);
+      // It takes the room the columns leave, so a long bay asks for no more than a short one.
+      int deep = Math.min(current.bay(), 8);
+      return new Dimension((current.width() + deep) * size, (current.height() + deep) * size);
     }
 
     @Override
@@ -726,19 +925,18 @@ public final class KitEditor extends StudioPanel {
         g.fillRect(0, 0, getWidth(), getHeight());
         var current = sections.get(section);
         var target = cells.get(section);
+        int bay = repeatsDrawn(current);
         // Each depth step goes up and to the right by half a block, so a block shows its front,
         // its top and its right side.
         double size =
             Math.min(
-                getWidth() / (current.width() + current.bay() / 2.0 + 1),
-                getHeight() / (current.height() + current.bay() / 2.0 + 1));
+                getWidth() / (current.width() + bay / 2.0 + 1),
+                getHeight() / (current.height() + bay / 2.0 + 1));
         double depth = size / 2;
-        double originX = (getWidth() - (current.width() * size + current.bay() * depth)) / 2;
-        double originY =
-            (getHeight() - (current.height() * size + current.bay() * depth)) / 2
-                + current.bay() * depth;
+        double originX = (getWidth() - (current.width() * size + bay * depth)) / 2;
+        double originY = (getHeight() - (current.height() * size + bay * depth)) / 2 + bay * depth;
         g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
-        for (int z = current.bay() - 1; z >= 0; z--) {
+        for (int z = bay - 1; z >= 0; z--) {
           for (int y = current.height() - 1; y >= 0; y--) {
             for (int x = 0; x < current.width(); x++) {
               var color = fillColor(target[y * current.width() + x]);
@@ -829,10 +1027,12 @@ public final class KitEditor extends StudioPanel {
               return size;
             }
           });
+      // The colors are the key to the grid, so a palette that can't paint keeps them.
+      label.setDisabledIcon(label.getIcon());
       label.setIconTextGap(StudioTheme.px("space-8"));
       // Empty is always 0; only the first nine fills have a digit.
       String key = index == fills.size() ? "  0" : index < 9 ? "  " + (index + 1) : "";
-      label.setText(value + key);
+      label.setText(readOnly == null ? value + key : String.valueOf(value));
       return label;
     }
   }

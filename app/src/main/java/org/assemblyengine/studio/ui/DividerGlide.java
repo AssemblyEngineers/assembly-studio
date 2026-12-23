@@ -132,6 +132,12 @@ final class DividerGlide {
     return gliding;
   }
 
+  /// Whether the edge has yet to arrive. A glide that has arrived still counts as gliding until the
+  /// split is next placed.
+  boolean moving() {
+    return gliding && (progress.running() || progress.get() < 1f);
+  }
+
   /// One step of the glide, for a test that keeps its own clock.
   void step() {
     progress.tick();

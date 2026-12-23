@@ -39,10 +39,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.DoublePredicate;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.stream.DoubleStream;
 import javax.accessibility.Accessible;
 import javax.accessibility.AccessibleContext;
 import javax.swing.AbstractAction;
@@ -64,9 +66,11 @@ import org.assemblyengine.studio.actions.ContextMenus;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.ViewControls;
+import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.Viewport;
+import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.lsp.DesignState;
@@ -200,10 +204,17 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           }
           repaint();
         });
-    slices.view().shapeMouse(event -> !hasToolSession() && shapeMouse(event));
+    slices.view().shapeMouse(event -> !hasToolSession() && sliceShapeMouse(event));
     slices.paintHandles(g -> {
       if (!hasToolSession() && handles != null) handles.paint(g);
     });
+  }
+
+  // A grip or outline that takes the pointer is in front of any overlay item under it.
+  private boolean sliceShapeMouse(MouseEvent event) {
+    boolean taken = shapeMouse(event);
+    if (taken) overlayControls.hover(sliceView(), null);
+    return taken;
   }
 
   private boolean shapeMouse(MouseEvent event) {
@@ -328,17 +339,30 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// @param exact whether `cell` is the cell drawn there. Far ground is drawn in two by two blocks
   ///   at the height of the highest, so there only `x` and `z` are true and the level is not shown
   ///   or copied.
+  /// @param solid the cell the camera goes by, for zooming at the pointer and for walking: that of
+  ///   the nearest solid face or design cell, whether see-through dims it or not. It is `cell`
+  ///   unless that shows through dimmed ground, and null where the ground in front of it names no
+  ///   cell.
   /// @param change what the open plan does to the cell, in words, or null when it does nothing
   public record Pointed(
-      org.assemblyengine.studio.serve.Point cell, String element, boolean exact, String change) {
-    /// A cell no plan changes.
+      org.assemblyengine.studio.serve.Point cell,
+      String element,
+      boolean exact,
+      org.assemblyengine.studio.serve.Point solid,
+      String change) {
+    /// A cell with nothing solid in front of it, and that no plan changes.
     public Pointed(org.assemblyengine.studio.serve.Point cell, String element, boolean exact) {
-      this(cell, element, exact, null);
+      this(cell, element, exact, cell, null);
     }
 
     /// A cell that is the one drawn.
     public Pointed(org.assemblyengine.studio.serve.Point cell, String element) {
       this(cell, element, true);
+    }
+
+    /// This cell as one that shows through dimmed ground, with `ground` in front of it.
+    public Pointed shownThrough(Optional<Pointed> ground) {
+      return new Pointed(cell, element, exact, ground.map(Pointed::cell).orElse(null), change);
     }
   }
 
@@ -404,6 +428,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private volatile ReviewComparison comparison;
   private final SlicePane slices;
   private final ProfileView profile = new ProfileView();
+  // The same chart again, for the panel below the view.
+  private final ProfileView profilePanel = new ProfileView();
+  private Runnable profileSourcesChanged = () -> {};
+  private Consumer<Runnable> profileFrameMove = Runnable::run;
   private final ProfileFeeds profileFeeds = new ProfileFeeds(this::refreshProfile);
   private final RenderPanel renders = new RenderPanel();
   private final List<Consumer<String>> elementPickListeners = new CopyOnWriteArrayList<>();
@@ -417,6 +445,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final SceneFraming framing;
   private final OpeningPreview openingPreview;
   private final ViewPose pose;
+  private final SeeThroughControl seeThrough = new SeeThroughControl();
   private final ViewNavigation navigation;
   private final ViewportGeometry viewport;
   private ViewMode mode = ViewMode.SCENE;
@@ -441,6 +470,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
                     enable.run();
                   });
           });
+  private final OverlayControls overlayControls =
+      new OverlayControls(extensionOverlays, this, canvas, legendShelf.shelf());
 
   private ActionContext actions;
 
@@ -941,14 +972,45 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             ? null
             : selection.terrainFootprint(situation));
     if (!situation.showsScene()) return null;
-    if (pose.seeThrough()) return TerrainNotice.SEE_THROUGH;
+    var through = seeThroughNotice();
+    if (through != null) return through;
     if (siteOutOfView || openingShown()) return null;
     return groundPaths.selectionBelowTerrain(cutRegion()) ? TerrainNotice.BELOW_TERRAIN : null;
   }
 
+  private ModeBar createModeBar() {
+    return new ModeBar(
+        this::chooseMode,
+        this::setSeeThrough,
+        new ModeBar.Selection(this::seeThroughSelection, this::syncSelectionItem),
+        on -> renders.showDetails(on),
+        this::chooseWalk);
+  }
+
+  private void syncSelectionItem(JCheckBoxMenuItem item) {
+    var reason = seeThroughSelectionUnavailable();
+    item.setSelected(seesThroughToSelection());
+    item.setEnabled(reason == null);
+    item.setToolTipText(reason);
+    item.getAccessibleContext()
+        .setAccessibleDescription(
+            reason == null
+                ? "Makes terrain in front of the selected element partly transparent."
+                : reason);
+  }
+
+  // What the preview says while see-through is on, or null while it is off.
+  private TerrainNotice seeThroughNotice() {
+    var shown = seeThrough.showing().shown();
+    if (shown.nearby()) return TerrainNotice.SEE_THROUGH;
+    return shown.element() == null
+        ? null
+        : TerrainNotice.through(shown.element(), shown.extension());
+  }
+
   private void toggleBuriedCells(TerrainNotice expected) {
-    if (terrainNotice() == expected)
-      dispatchPreviewAction(PreviewNotices.TOGGLE_BURIED, () -> setSeeThrough(!pose.seeThrough()));
+    if (Objects.equals(terrainNotice(), expected))
+      dispatchPreviewAction(PreviewNotices.TOGGLE_BURIED, () -> setSeeThrough(!isSeeThrough()));
     else refreshNoticeSlot();
   }
 
@@ -1108,13 +1170,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         new PreviewNotices(this, slices, this::dispatchPreviewAction, this::refreshNoticeSlot);
     slices.outlines(outlines, this::toggleOutlines);
     slices.overlays(extensionOverlays);
+    bindOverlayPointer();
     terrain = new WorldSlices(source, this::worldSlicePainted, this::worldSliceFailed);
     center.setOpaque(false);
     center.add(sceneCard, SCENE_CARD);
     mountPreviewCards();
-    header =
-        new ModeBar(
-            this::chooseMode, this::setSeeThrough, on -> renders.showDetails(on), this::chooseWalk);
+    header = createModeBar();
     syncProfileTab();
     add(header, BorderLayout.NORTH);
     bindSliceInteractions();
@@ -1267,6 +1328,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     center.add(renders, RENDER_CARD);
     installPreviewMenu(renders.cameraKeyTarget(), "Render actions", RENDER_MENU);
     installPreviewMenu(profile, "Profile actions", PROFILE_MENU);
+    profile.onFrame(this::frameProfileCells);
+    profilePanel.onFrame(this::frameProfileCells);
     canvas.add(center, JLayeredPane.DEFAULT_LAYER);
     hints.mountOn(canvas);
     legendShelf.mountTooltipOn(canvas);
@@ -1412,7 +1475,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   @Override
   public void menu(int x, int y) {
     if (!sceneMenuAllowed()) return;
-    click(x, y);
+    // A right click selects what is under it, and never picks an overlay item.
+    if (!annotationClicked(x, y)) picks.click(x, y, pickContext());
     showSceneMenu(x, y);
   }
 
@@ -1742,7 +1806,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     extensionOverlays.close();
     design.close();
     profileFeeds.close();
-    profile.setSeries(List.of());
+    profile.show(List.of());
+    profilePanel.show(List.of());
     if (handles != null) handles.close();
     annotationCanvas.close();
     unsubscribeTheme.run();
@@ -2340,12 +2405,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// Walks with the eye above the cell under the pointer, or at the camera's target when the
-  /// pointer is on none. Already walking, it stays where it is unless the pointer is on a cell.
+  /// pointer is on none. Already walking, it stays where it is unless the pointer is on a cell. The
+  /// cell is the solid one, since a cell seen through the ground has the ground over it.
   public void walkFromHere() {
     if (walkUnavailable() != null) return;
     var pointed = pointer.shown();
-    if (pointed != null) {
-      var cell = pointed.cell();
+    var cell = pointed == null ? null : pointed.solid();
+    if (cell != null) {
       navigation.walkFromCell(cell.x(), cell.y(), cell.z());
     } else if (pose.walking()) {
       var eye = pose.walkingEye();
@@ -2593,6 +2659,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void modeChanged() {
+    // The profile chart has nothing to draw on, and the palette would cover its legend, its height
+    // axis and its first markers.
+    layers.paletteShown(mode != ViewMode.PROFILE);
     elementPicker.clearTarget();
     outlines.clearHits();
     syncProfileTab();
@@ -2686,7 +2755,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void syncProfileTab() {
     header.profileTab(
         !profile.showsEmpty() && mode == ViewMode.PROFILE
-            || profileFeeds.hasPublishedExtensionLines());
+            || profileFeeds.hasPublishedExtensionContent());
   }
 
   private void chooseMode(ViewMode next) {
@@ -2769,26 +2838,125 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   // ---- see-through ----
 
-  /// Whether terrain near the camera's target is drawn translucent.
+  // The radius of the sphere the frame dims, or zero when nearby terrain is not the see-through.
+  private float seeThroughRadius() {
+    return seeThrough.showing().shown().nearby() ? SEE_THROUGH_RADIUS : 0f;
+  }
+
+  /// Where along `ray` see-through dims the world now, by the distance in lengths of the ray's
+  /// direction. Ground dimmed there hides nothing, so whoever answers the pointer reads a design
+  /// cell that shows behind it. Call on the event thread. The answer holds what it needs, so a
+  /// worker can ask it.
+  public DoublePredicate dimmedAlong(Ray ray) {
+    return GlScene.SeeThrough.of(pose.camera(), seeThroughRadius(), seeThrough.showing().boxes())
+        .dimmed(ray);
+  }
+
+  /// Whether see-through shows anything: the terrain near the camera's target, or an element.
   public boolean isSeeThrough() {
-    return pose.seeThrough();
+    return seeThrough.showing().shown().on();
   }
 
   /// Draws the terrain within [#SEE_THROUGH_RADIUS] blocks of the camera's target translucent, so
-  /// tunnels and buried design cells show, or draws it solid again. Turning it on returns to the 3D
-  /// mode, since it has no meaning in the others.
+  /// tunnels and buried design cells show, or turns off whatever see-through shows. Turning it on
+  /// returns to the 3D mode, since it has no meaning in the others.
   public void setSeeThrough(boolean on) {
     if (on) setMode(ViewMode.SCENE);
-    if (pose.seeThrough() != on) {
+    changeSeeThrough(() -> {
+      if (on) seeThrough.state().chooseNearby();
+      else seeThrough.state().turnOff(seeThrough.showing().shown());
+    });
+  }
+
+  /// Reads the elements that see-through names from `server`.
+  public void useElements(LanguageServer server) {
+    seeThrough.use(server);
+  }
+
+  /// Reads the element seen through to again, after the design changed.
+  public void elementsChanged() {
+    changeSeeThrough(() -> {});
+  }
+
+  /// Turns see-through to the selected element on, or off when it is already what see-through shows
+  /// or what the user chose. Does nothing while [#seeThroughSelectionUnavailable] has a reason.
+  public void seeThroughSelection() {
+    if (seeThroughSelectionUnavailable() != null) return;
+    var name = selection.elementName();
+    if (seesThroughToSelection()) {
+      changeSeeThrough(() -> seeThrough.state().turnOff(seeThrough.showing().shown()));
+      return;
+    }
+    setMode(ViewMode.SCENE);
+    changeSeeThrough(() -> seeThrough.state().chooseElement(name));
+  }
+
+  /// Whether the selected element is the one see-through shows or the user chose.
+  public boolean seesThroughToSelection() {
+    var name = selection.elementName();
+    return name != null
+        && (name.equals(seeThrough.showing().shown().element())
+            || name.equals(seeThrough.state().chosenElement()));
+  }
+
+  /// Why see-through cannot be turned on or off for the selection, or null when it can.
+  public String seeThroughSelectionUnavailable() {
+    if (seesThroughToSelection()) return null;
+    var name = selection.elementName();
+    if (name == null) return "Select an element to see through to it.";
+    return seeThrough.mayHaveCells(name) ? null : name + " has no cells to see through to.";
+  }
+
+  /// Holds a module's request to see through to `element` until the returned registration is
+  /// closed.
+  ///
+  /// @param extension the module's id, which the notice names
+  public Registration requestSeeThrough(String element, String extension) {
+    var held = new Registration[1];
+    changeSeeThrough(() -> held[0] = seeThrough.state().request(element, extension));
+    return () -> changeSeeThrough(held[0]::close);
+  }
+
+  /// Whether the user chose to see through nearby terrain, which is saved with the view.
+  public boolean nearbySeeThroughChosen() {
+    return seeThrough.state().chosenNearby();
+  }
+
+  /// The element the user chose to see through to, or null, which is saved with the view.
+  public String seeThroughElementChosen() {
+    return seeThrough.state().chosenElement();
+  }
+
+  /// Puts back a saved choice without ending the requests modules have made.
+  public void restoreSeeThrough(boolean nearby, String element) {
+    if (nearby || element != null) setMode(ViewMode.SCENE);
+    changeSeeThrough(() -> seeThrough.state().restore(nearby, element));
+  }
+
+  // Every change of what see-through shows, from the user, a module or the design, comes through
+  // here, so the frame, the notice and the saved choice follow one answer.
+  private void changeSeeThrough(Runnable change) {
+    var state = seeThrough.state();
+    boolean nearby = state.chosenNearby();
+    var element = state.chosenElement();
+    change.run();
+    // A module closes its requests after the preview has, when both go with the site.
+    if (closed) return;
+    boolean redrawn = seeThrough.refresh();
+    var showing = seeThrough.showing();
+    // The menu item checks itself on a click, whether or not anything changed.
+    header.seeThrough(showing.shown().nearby());
+    boolean chosen =
+        nearby != state.chosenNearby() || !Objects.equals(element, state.chosenElement());
+    if (redrawn) {
       if (mode == ViewMode.SCENE) elementPicker.clearTarget();
       pointer.sceneInputsChanged();
+      pose.seeThrough(showing.shown().on());
+      showReadout();
+      push();
+      publishSelectionVisibility();
     }
-    pose.seeThrough(on);
-    header.seeThrough(on);
-    showReadout();
-    push();
-    publishSelectionVisibility();
-    for (var listener : optionListeners) listener.run();
+    if (redrawn || chosen) for (var listener : optionListeners) listener.run();
   }
 
   // ---- stored renders and slices ----
@@ -3071,6 +3239,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     selection.select(element, file, bounds);
     slices.select(element);
     outlines.select(element, file);
+    profileFeeds.select(element);
     refreshSelectionBounds();
     // The review's view stands in for the scene while it shows, and it is there to look at what
     // changed, so a selection there is brought into view.
@@ -3097,7 +3266,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         canPickSceneCells()
             ? Optional.of(
                 planChanges
-                    .pick(ray, pointer.across(), cutRegion(), source.meshes())
+                    .pick(ray, pointer.across(), cutRegion(), source.meshes(), dimmedAlong(ray))
                     .orElseGet(() -> atRay.apply(ray)))
             : Optional.empty());
     retireScenePointer();
@@ -3272,8 +3441,76 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return profileFeeds.hasExtensions();
   }
 
+  /// The profile chart for the panel. It shows what the Profile view shows, from the same sources.
+  public JComponent profilePanel() {
+    return profilePanel;
+  }
+
+  /// Whether anything supplies a profile for this site.
+  public boolean hasProfiles() {
+    return profileFeeds.hasSources();
+  }
+
+  /// Whether the profile chart is on screen, in the panel or as the preview's view.
+  public boolean profileShowing() {
+    return profilePanel.isShowing() || profile.isShowing();
+  }
+
+  /// Why no profile marker can be picked, or null when one can.
+  public String profileMarkerUnavailableReason() {
+    return profile.markerChoices().isEmpty() ? "The profile has no markers to pick." : null;
+  }
+
+  /// Lists the profile's markers, to choose one from the keyboard.
+  public void chooseProfileMarker() {
+    if (profile.markerChoices().isEmpty()) return;
+    profile.markerPicker().show(profilePanel.isShowing() ? profilePanel : this);
+  }
+
+  /// Runs `listener` after a profile source arrives, goes or changes.
+  public void onProfileSources(Runnable listener) {
+    profileSourcesChanged = Objects.requireNonNull(listener);
+  }
+
+  /// Wraps the camera move that a picked marker makes, so that the workspace can bring the preview
+  /// forward first.
+  public void onProfileFrame(Consumer<Runnable> move) {
+    profileFrameMove = Objects.requireNonNull(move);
+  }
+
+  /// Frames in 3D the cells that a marker picked on the profile stands for.
+  private void frameProfileCells(Jobs.Box cells, Runnable then) {
+    // A pick from the list arrives while the list has the focus, so what counts is where the focus
+    // was in this window.
+    var window = SwingUtilities.getWindowAncestor(this);
+    boolean focused = window != null && window.getMostRecentFocusOwner() == profile;
+    var extent =
+        new SliceSource.Extent(
+            cell(cells.min().x()),
+            cell(cells.min().y()),
+            cell(cells.min().z()),
+            cell(cells.max().x()),
+            cell(cells.max().y()),
+            cell(cells.max().z()));
+    profileFrameMove.accept(() -> {
+      setMode(ViewMode.SCENE);
+      frameFinding(extent);
+      then.run();
+    });
+    // The chart just gave up its place to the view, so the keyboard goes there with it.
+    if (focused) requestFocusInWindow();
+  }
+
+  private static int cell(long coordinate) {
+    return Math.clamp(coordinate, Integer.MIN_VALUE, Integer.MAX_VALUE);
+  }
+
   private void refreshProfile() {
-    profile.setSeries(profileFeeds.series());
+    var data = profileFeeds.data();
+    boolean waiting = profileFeeds.awaitsSelection();
+    profile.show(data, waiting);
+    profilePanel.show(data, waiting);
+    profileSourcesChanged.run();
     syncProfileTab();
     header.revalidate();
     header.repaint();
@@ -3340,8 +3577,140 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return extensionOverlays.register(id, snapshot);
   }
 
+  /// Registers a module's overlay as a layer the builder can switch off, named from `id`.
+  ///
+  /// @param guard runs the module's pick callbacks inside the boundary for calls into it
+  public Registration moduleOverlay(
+      String component,
+      int order,
+      String id,
+      Supplier<Viewport.Overlay> supplier,
+      Consumer<Runnable> guard) {
+    return extensionOverlays.layer(component, order, id, supplier, guard);
+  }
+
+  /// The overlay layers the builder has switched off, to remember for the site.
+  public Set<String> hiddenOverlays() {
+    return extensionOverlays.hidden();
+  }
+
+  public void restoreHiddenOverlays(Set<String> hidden) {
+    extensionOverlays.restoreHidden(hidden);
+  }
+
+  /// Calls `listener`, on the event thread, after the builder switches an overlay layer.
+  public void onOverlaySwitch(Runnable listener) {
+    extensionOverlays.onSwitch(listener);
+  }
+
+  /// Why there is no overlay layer to show or hide, or null.
+  public String overlayLayersUnavailableReason() {
+    return extensionOverlays.layers().isEmpty() ? "No extension has added an overlay." : null;
+  }
+
+  public void chooseOverlayLayers() {
+    var menu = overlayControls.layerMenu();
+    var size = menu.getPreferredSize();
+    menuDisplay.show(
+        menu,
+        canvas.getX() + Math.max(0, canvas.getWidth() - size.width) / 2,
+        canvas.getY() + Math.max(0, canvas.getHeight() - size.height) / 2);
+  }
+
+  /// Why there is no overlay item to pick in this view, or null.
+  public String overlayPickUnavailableReason() {
+    return overlayPicks().isEmpty() ? "Nothing in this view can be picked." : null;
+  }
+
+  /// Lists what the view draws that can be picked, to choose from the keyboard.
+  public void chooseOverlayItem() {
+    var drawn = overlayPicks();
+    if (!drawn.isEmpty()) OverlayControls.picker(drawn).show(this);
+  }
+
+  List<OverlayTargets.Pick> overlayPicks() {
+    if (!takesOverlayPicks()) return List.of();
+    if (mode == ViewMode.SCENE)
+      return openingPreview.drawsLayers(drawingActive) ? extensionOverlays.picks(false) : List.of();
+    boolean slice =
+        (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) && !slices.isPlanShowing();
+    return slice ? extensionOverlays.picks(true) : List.of();
+  }
+
+  private boolean takesOverlayPicks() {
+    return !closed
+        && comparison == null
+        && !isPickingElement()
+        && !hasToolSession()
+        && !picks.annotationArmed()
+        && (annotationCanvas == null || !annotationCanvas.isActive());
+  }
+
+  private OverlayTargets.Pick sceneOverlayAt(int x, int y) {
+    if (mode != ViewMode.SCENE
+        || !takesOverlayPicks()
+        || !openingPreview.drawsLayers(drawingActive)
+        || !editBounds().contains(x, y)
+        || overKey(x, y)) return null;
+    return extensionOverlays.pickAt(false, x, y);
+  }
+
+  private OverlayTargets.Pick sliceOverlayAt(MouseEvent event) {
+    // The rulers and whatever lies over the foot of the view are not the drawing.
+    if (!takesOverlayPicks()
+        || slices.isPlanShowing()
+        || !sliceView().drawingBounds().contains(event.getPoint())) return null;
+    var point = SwingUtilities.convertPoint(sliceView(), event.getPoint(), this);
+    if (overKey(point.x, point.y)) return null;
+    return extensionOverlays.pickAt(true, event.getX(), event.getY());
+  }
+
+  // The key is painted over the overlays, so it hides what is under it.
+  private boolean overKey(int x, int y) {
+    var key = extensionOverlays.paintedKeyBounds();
+    return key != null && key.contains(x, y);
+  }
+
+  private void bindOverlayPointer() {
+    var scene =
+        new MouseAdapter() {
+          @Override
+          public void mouseMoved(MouseEvent event) {
+            overlayControls.hover(View3dPane.this, sceneOverlayAt(event.getX(), event.getY()));
+          }
+
+          @Override
+          public void mouseExited(MouseEvent event) {
+            overlayControls.hover(View3dPane.this, null);
+          }
+        };
+    addMouseListener(scene);
+    addMouseMotionListener(scene);
+    var slice =
+        new MouseAdapter() {
+          @Override
+          public void mouseMoved(MouseEvent event) {
+            overlayControls.hover(sliceView(), sliceOverlayAt(event));
+          }
+
+          @Override
+          public void mouseExited(MouseEvent event) {
+            overlayControls.hover(sliceView(), null);
+          }
+        };
+    sliceView().addMouseListener(slice);
+    sliceView().addMouseMotionListener(slice);
+    sliceView()
+        .overlayClick(event -> {
+          var pick = sliceOverlayAt(event);
+          if (pick != null) pick.run();
+          return pick != null;
+        });
+  }
+
   private void overlaysChanged() {
     if (closed) return;
+    overlayControls.sync();
     slices.overlaysChanged();
     refreshOutlineSetupNotice();
     repaint();
@@ -3349,9 +3718,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private long proposalOverlayRevision;
 
-  public Registration showProposalOverlay(Viewport.Overlay snapshot) {
+  /// @param guard runs the pick callbacks of the module that made the preview
+  public Registration showProposalOverlay(Viewport.Overlay snapshot, Consumer<Runnable> guard) {
     long revision = ++proposalOverlayRevision;
-    var registration = extensionOverlays.register("proposal-preview", snapshot);
+    var registration = extensionOverlays.register("proposal-preview", snapshot, guard);
     return () -> {
       registration.close();
       // A Before/Proposed switch replaces the registration in the same event.
@@ -3376,19 +3746,25 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     slices.revealProposal(proposal.extent, proposal.changes);
   }
 
-  private static SliceSource.Extent proposalExtent(Viewport.Overlay snapshot) {
+  // The blocks in which the slices draw something of a preview, labels aside.
+  static SliceSource.Extent proposalExtent(Viewport.Overlay snapshot) {
     long x0 = Long.MAX_VALUE, y0 = Long.MAX_VALUE, z0 = Long.MAX_VALUE;
     long x1 = Long.MIN_VALUE, y1 = Long.MIN_VALUE, z1 = Long.MIN_VALUE;
-    for (var primitive : snapshot.primitives()) {
-      if (!(primitive instanceof Viewport.ShadedColumn column)) continue;
-      var min = column.minimum();
-      var max = column.maximum();
-      x0 = Math.min(x0, firstCenter(min.x()));
-      y0 = Math.min(y0, firstCenter(min.y()));
-      z0 = Math.min(z0, firstCenter(min.z()));
-      x1 = Math.max(x1, firstCenter(max.x()) - 1);
-      y1 = Math.max(y1, firstCenter(max.y()) - 1);
-      z1 = Math.max(z1, firstCenter(max.z()) - 1);
+    for (var part : OverlayMarks.parts(snapshot)) {
+      var corners = OverlayMarks.corners(part.primitive());
+      if (corners.isEmpty()) continue;
+      // A column's blocks are those whose middle it covers, as in the slices.
+      boolean middles = part.primitive() instanceof Viewport.ShadedColumn;
+      var x = blocks(corners.stream().mapToDouble(Workspace.Point::x), middles);
+      var y = blocks(corners.stream().mapToDouble(Workspace.Point::y), middles);
+      var z = blocks(corners.stream().mapToDouble(Workspace.Point::z), middles);
+      if (x[0] > x[1] || y[0] > y[1] || z[0] > z[1]) continue;
+      x0 = Math.min(x0, x[0]);
+      y0 = Math.min(y0, y[0]);
+      z0 = Math.min(z0, z[0]);
+      x1 = Math.max(x1, x[1]);
+      y1 = Math.max(y1, y[1]);
+      z1 = Math.max(z1, z[1]);
     }
     if (x0 > x1 || y0 > y1 || z0 > z1) return null;
     return new SliceSource.Extent(
@@ -3398,6 +3774,17 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         blockIndex(x1),
         blockIndex(y1),
         blockIndex(z1));
+  }
+
+  // The first and last block along one axis that show these coordinates.
+  private static long[] blocks(DoubleStream coordinates, boolean middles) {
+    var range = coordinates.summaryStatistics();
+    double low = range.getMin();
+    double high = range.getMax();
+    if (middles) return new long[] {firstCenter(low), firstCenter(high) - 1};
+    return new long[] {
+      (long) OverlaySlicePainter.firstBlock(low), (long) OverlaySlicePainter.lastBlock(low, high)
+    };
   }
 
   private static int blockIndex(long value) {
@@ -3568,12 +3955,15 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       }
       case TOOL_SESSION -> {
         if (!toolLayer.mouse(event)) super.processMouseMotionEvent(event);
+        else overlayControls.hover(this, null);
       }
       case SHAPES -> {
         if (mode == ViewMode.SCENE
             && comparison == null
-            && annotationCanvas.handleSceneMouse(event)) return;
-        if (!shapeMouse(event)) super.processMouseMotionEvent(event);
+            && annotationCanvas.handleSceneMouse(event)) overlayControls.hover(this, null);
+        // What takes the pointer is in front, and its event never reaches the hover listener.
+        else if (shapeMouse(event)) overlayControls.hover(this, null);
+        else super.processMouseMotionEvent(event);
       }
     }
   }
@@ -3592,6 +3982,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     // belong to the scene it stands in for.
     if (comparison != null) {
       extensionOverlays.clearChrome((Graphics2D) graphics, getSize(), this::repaint);
+      overlayControls.paintSwitches((Graphics2D) graphics);
       return;
     }
     if (mode == ViewMode.SCENE && openingPreview.drawsLayers(drawingActive))
@@ -3616,9 +4007,17 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         clip.subtract(new Area(hint));
         g.setClip(clip);
       }
-      extensionOverlays.paint(g, pose.camera(), pose.walking(), getWidth(), getHeight(), scene);
-      if (!rendering.failed() && outlines.hasSceneGeometry())
-        outlines.paintScene(g, viewProjection(), getWidth(), getHeight(), scene);
+      extensionOverlays.paint(
+          g,
+          pose.camera(),
+          pose.walking(),
+          getWidth(),
+          getHeight(),
+          scene,
+          () -> {
+            if (!rendering.failed() && outlines.hasSceneGeometry())
+              outlines.paintScene(g, viewProjection(), getWidth(), getHeight(), scene);
+          });
       if (hasToolSession()) toolLayer.paint(g);
       else if (handles != null) handles.paint(g);
       annotationCanvas.paintScene(g, viewProjection(), getWidth(), getHeight());
@@ -3659,6 +4058,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       desired = paintLegend(graphics, scene, slice, key);
       legendNote = extensionOverlays.legendNote();
     } else extensionOverlays.clearChrome(graphics, getSize(), this::repaint);
+    overlayControls.paintSwitches(graphics);
     legendShelf.syncNote(legendNote, this, canvas);
     if (legendShelf.fit(desired)) {
       revalidate();
@@ -3730,12 +4130,19 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// calling this method. A direct caller must supply a point on the canvas.
   @Override
   public void click(int x, int y) {
-    if (!isPickingElement()
+    var item = sceneOverlayAt(x, y);
+    if (annotationClicked(x, y)) return;
+    // A pickable answers the click alone, so the cell behind it stays unselected.
+    if (item != null) item.run();
+    else picks.click(x, y, pickContext());
+  }
+
+  private boolean annotationClicked(int x, int y) {
+    return !isPickingElement()
         && !hasToolSession()
         && comparison == null
         && !picks.annotationArmed()
-        && annotationCanvas.handleSceneClick(x, y)) return;
-    picks.click(x, y, pickContext());
+        && annotationCanvas.handleSceneClick(x, y);
   }
 
   // What the picks need to know of the view's state, read now on the event thread.
@@ -3748,7 +4155,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         openingPreview.picksMeshes(),
         openingPreview.drawsLayers(drawingActive),
         hasShownMesh(),
-        viewport.frameMatchesPickInputs(rendering),
+        viewport.frameMatchesPickInputs(
+            rendering, seeThroughRadius(), seeThrough.showing().boxes()),
         hasToolSession());
   }
 
@@ -3799,12 +4207,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         background.getRed() / 255f,
         background.getGreen() / 255f,
         background.getBlue() / 255f,
-        pose.seeThrough() ? SEE_THROUGH_RADIUS : 0f,
+        seeThroughRadius(),
         MarkStyle.fromTheme(),
         openingPreview.placement(),
         rendering.revision(),
         pose.walking(),
-        planChanges.look());
+        planChanges.look(),
+        seeThrough.showing().boxes());
   }
 
   private void push() {
@@ -3989,6 +4398,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             leads ? notes.notice() : null);
   }
 
+  private String seeThroughReadout() {
+    var shown = seeThrough.showing().shown();
+    if (shown.nearby())
+      return "Terrain within " + (int) SEE_THROUGH_RADIUS + " blocks is partly transparent.";
+    var notice = seeThroughNotice();
+    return notice == null ? "" : notice.message();
+  }
+
   private boolean showsScenePose() {
     return mode == ViewMode.SCENE
         && openingPreview.showsPose(design.engineStarting(), drawingActive);
@@ -4004,9 +4421,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
               guidance,
               pointed,
               pose.isCut() ? "3D cutaway: " + pose.cut().describe() : "",
-              pose.seeThrough()
-                  ? "Terrain within " + (int) SEE_THROUGH_RADIUS + " blocks is partly transparent."
-                  : "");
+              seeThroughReadout());
       case PLAN, ELEVATION -> {
         var cell = shownPlanCell();
         yield notes.slice(
@@ -4016,13 +4431,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             pointed);
       }
       case RENDER -> notes.render();
-      case PROFILE -> {
-        int lineCount = profile.series().size();
-        yield notes.profile(
-            profile.showsEmpty()
-                ? "No profile lines."
-                : lineCount == 1 ? "1 profile line." : lineCount + " profile lines.");
-      }
+      case PROFILE -> notes.profile(profile.summary());
     };
   }
 

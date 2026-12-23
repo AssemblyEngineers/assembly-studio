@@ -101,6 +101,22 @@ class WorldCellPickTest {
   /// The pick stops where the picture does: it passes through what the cut took away, and a face
   /// the view still draws is the cell named, never one hidden behind it.
   @Test
+  void aFaceTheCutawayRemovedDoesNotHideWhatShowsThroughDimmedGround() {
+    var column =
+        List.of(
+            PickMeshes.tile(
+                "column", 0, 0, List.of(Box.block(5, 40, 7, GRAY), Box.block(5, 60, 7, GRAY))));
+    var ray = new Ray(new double[] {5.5, 100, 7.5}, new double[] {0, -1, 0});
+    var cut = CutRegion.above(50);
+    var ground = WorldCellPick.pick(ray, cut, column);
+    assertEquals(new Point(5, 40, 7), ground.cell(), "the block above the cut is not there");
+    // Only the ground is dimmed, so the removed block would hide the cell if it were read.
+    assertTrue(
+        WorldCellPick.showsThrough(
+            ray, cut, column, ground, 90, distance -> distance > 50, () -> false));
+  }
+
+  @Test
   void aCutawayPickStopsAtTheFirstThingTheViewStillDraws() {
     var tower =
         List.of(

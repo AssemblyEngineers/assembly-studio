@@ -41,6 +41,7 @@ import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
@@ -408,21 +409,41 @@ class AnnotationsPanelTest {
     });
   }
 
+  /// Renames `awning` to `shelter` through the prompt. The site watcher reports the test's own
+  /// writes whenever it gets to them, and the editor refuses a rename for as long as it takes to
+  /// read them.
   private void renameReplacement() throws Exception {
     var prompt = new AtomicReference<DialogScaffold>();
-    SwingUtilities.invokeAndWait(() -> view.selectElementForTest("awning"));
-    // Writing the note can leave a design edit settling, and a rename waits for it.
-    awaitAnnotation(
-        () -> edtUnchecked(() -> view.unavailableReason(ElementRenameWorkflow.ACTION) == null));
-    SwingUtilities.invokeAndWait(() -> {
-      standIns.renameDialog.set(prompt::set);
-      assertNull(view.unavailableReason(ElementRenameWorkflow.ACTION));
-      view.run(ElementRenameWorkflow.ACTION);
-      find(prompt.get(), JTextField.class).setText("shelter");
-      assertTrue(prompt.get().primaryButton().isEnabled());
-      prompt.get().primaryButton().doClick(0);
-    });
-    awaitAnnotation(() -> edtUnchecked(prompt.get()::dismissed));
+    awaitAnnotation(() ->
+        edtUnchecked(() -> {
+          view.selectElementForTest("awning");
+          // Asked and acted on in one turn of the event thread, so that no read comes between.
+          if (view.unavailableReason(ElementRenameWorkflow.ACTION) != null) return false;
+          standIns.renameDialog.set(prompt::set);
+          view.run(ElementRenameWorkflow.ACTION);
+          find(prompt.get(), JTextField.class).setText("shelter");
+          assertTrue(prompt.get().primaryButton().isEnabled());
+          prompt.get().primaryButton().doClick(0);
+          return true;
+        }));
+    awaitAnnotation(() ->
+        edtUnchecked(() -> {
+          if (prompt.get().dismissed()) return true;
+          // A read that arrives while the prompt opens the file sends it back to its draft, where
+          // the builder presses Rename again.
+          var rename = prompt.get().primaryButton();
+          if (rename.isEnabled()
+              && says(prompt.get(), "Wait for the current design edit to finish."))
+            rename.doClick(0);
+          return false;
+        }));
+  }
+
+  private static boolean says(Component component, String text) {
+    if (component instanceof JTextComponent shown && text.equals(shown.getText())) return true;
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) if (says(child, text)) return true;
+    return false;
   }
 
   private final class AnnotationDesign {

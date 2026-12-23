@@ -15,6 +15,7 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.DoublePredicate;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
@@ -26,6 +27,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class PlanChangesViewTest {
+  // Ground that see-through dims nowhere.
+  private static final DoublePredicate WHOLE = distance -> false;
+
   private final List<SliceSource.Extent> visited = new ArrayList<>();
   private PlanChangesView view;
 
@@ -181,23 +185,46 @@ class PlanChangesViewTest {
     view.show(plan("p-1", true, PlanChanges.add(0, 5, 0), PlanChanges.remove(0, 0, 0)), true);
     var down = new Ray(new double[] {0.5, 20, 0.5}, new double[] {0, -1, 0});
 
-    var added = view.pick(down, 0.3, null, List.of()).orElseThrow().find(() -> false).orElseThrow();
+    var added =
+        view.pick(down, 0.3, null, List.of(), WHOLE).orElseThrow().find(() -> false).orElseThrow();
     assertEquals(5, added.cell().y());
     assertTrue(added.change().endsWith(" added"), added.change());
 
     var cut = CutRegion.above(3);
     var removed =
-        view.pick(down, 0.3, cut, List.of()).orElseThrow().find(() -> false).orElseThrow();
+        view.pick(down, 0.3, cut, List.of(), WHOLE).orElseThrow().find(() -> false).orElseThrow();
     assertEquals(0, removed.cell().y());
     assertTrue(removed.change().endsWith(" removed"), removed.change());
 
     view.choose(Side.BEFORE);
     assertTrue(
-        view.pick(down, 0.3, null, List.of()).orElseThrow().find(() -> false).isEmpty(),
+        view.pick(down, 0.3, null, List.of(), WHOLE).orElseThrow().find(() -> false).isEmpty(),
         "the world draws Before, and there is none here");
 
     view.show(null, true);
-    assertTrue(view.pick(down, 0.3, null, List.of()).isEmpty());
+    assertTrue(view.pick(down, 0.3, null, List.of(), WHOLE).isEmpty());
+  }
+
+  @Test
+  void aChangeUnderDimmedGroundIsReadWithTheGroundForTheCamera() {
+    view.show(plan("p-1", true, PlanChanges.add(0, 5, 0)), true);
+    var down = new Ray(new double[] {0.5, 20, 0.5}, new double[] {0, -1, 0});
+    var ground =
+        List.of(PickMeshes.tile("ground", 0, 0, List.of(PickMeshes.Box.block(0, 9, 0, 0xFF0000))));
+
+    var covered = view.pick(down, 0.3, null, ground, WHOLE).orElseThrow().find(() -> false);
+    assertEquals(9, covered.orElseThrow().cell().y());
+    assertNull(covered.orElseThrow().change());
+
+    DoublePredicate dimmed = distance -> distance < 14;
+    var seen = view.pick(down, 0.3, null, ground, dimmed).orElseThrow().find(() -> false);
+    assertEquals(5, seen.orElseThrow().cell().y());
+    assertTrue(seen.orElseThrow().change().endsWith(" added"), seen.orElseThrow().change());
+    assertEquals(9, seen.orElseThrow().solid().y());
+
+    view.choose(Side.BEFORE);
+    var before = view.pick(down, 0.3, null, ground, dimmed).orElseThrow().find(() -> false);
+    assertEquals(9, before.orElseThrow().cell().y(), "Before does not draw an added block");
   }
 
   @Test
@@ -206,7 +233,8 @@ class PlanChangesViewTest {
     view.choose(Side.BEFORE);
     var down = new Ray(new double[] {0.5, 20, 0.5}, new double[] {0, -1, 0});
 
-    var hit = view.pick(down, 0.3, null, List.of()).orElseThrow().find(() -> false).orElseThrow();
+    var hit =
+        view.pick(down, 0.3, null, List.of(), WHOLE).orElseThrow().find(() -> false).orElseThrow();
     assertEquals(0, hit.cell().y());
   }
 
@@ -231,7 +259,10 @@ class PlanChangesViewTest {
     var down = new Ray(new double[] {0.5, 20, 0.5}, new double[] {0, -1, 0});
     for (double across : new double[] {0.3, 0.7}) {
       var hit =
-          view.pick(down, across, null, List.of()).orElseThrow().find(() -> false).orElseThrow();
+          view.pick(down, across, null, List.of(), WHOLE)
+              .orElseThrow()
+              .find(() -> false)
+              .orElseThrow();
       assertEquals(across < 0.5 ? 0 : 5, hit.cell().y());
     }
 

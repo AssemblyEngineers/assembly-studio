@@ -25,6 +25,7 @@ import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.DoublePredicate;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
 import java.util.function.Predicate;
@@ -51,6 +52,7 @@ import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.cli.ElementSolve;
 import org.assemblyengine.studio.cli.FetchSnapshot;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
@@ -68,6 +70,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.schematic.SchematicView;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
@@ -87,13 +90,16 @@ import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.view3d.CutRegion;
 import org.assemblyengine.studio.view3d.ElementDiscovery;
 import org.assemblyengine.studio.view3d.HandleLayer;
 import org.assemblyengine.studio.view3d.LayeredScene;
 import org.assemblyengine.studio.view3d.PlanChangesView;
 import org.assemblyengine.studio.view3d.Ray;
+import org.assemblyengine.studio.view3d.SceneSource;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.TestProfile;
+import org.assemblyengine.studio.view3d.TileMesh;
 import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
@@ -130,10 +136,12 @@ import org.assemblyengine.studio.workspace.drawing.DrawingCommands;
 import org.assemblyengine.studio.workspace.drawing.ExtensionCommand;
 import org.assemblyengine.studio.workspace.drawing.HostShapeDrawing;
 import org.assemblyengine.studio.workspace.drawing.ToolPanel;
+import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.ExtensionEditing;
 import org.assemblyengine.studio.workspace.editor.FileNavigator;
 import org.assemblyengine.studio.workspace.editor.FormatSession;
+import org.assemblyengine.studio.workspace.editor.OpenBeside;
 import org.assemblyengine.studio.workspace.editor.RetainedDeclaration;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.editor.WorkPlace;
@@ -290,6 +298,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final AtomicBoolean serverUpdateQueued = new AtomicBoolean();
   private final WorkspaceExtensions extensions;
   private KitPanes kitPanes;
+  // Counts the findings asked for, so a kit finding still being read gives way to a later one.
+  private long findingsAsked;
   private final ExtensionHost extensionHost = new HostedExtensions();
   private final JPanel extensionNotices = new StudioPanel();
 
@@ -325,6 +335,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final AllFindings findings;
   private final FindingFixPresenter findingFixes;
   private final WorkFocus workFocus;
+  private ProfilePane profilePane;
   private final InlineFindings inline;
   private final FindingNavigation findingNavigation;
   private final ConflictPreview conflicts;
@@ -351,6 +362,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final PendingSolves pendingSolves;
   private final ElementSolveWorkflow solves;
   private final SiteCommands siteCommands;
+  private SolvePreview solvePreview;
   private final WorkspaceToolbar toolbar;
   private final AnnotationsPanel annotations;
   // The demo's scene, or null on a local site.
@@ -636,8 +648,37 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             selection,
             this::returnToDesign,
             this::actionWindow);
-    return new FindingNavigation(
-        editor::openFindingLocation, lsp, findings, this::workPlace, arrival);
+    return new FindingNavigation(this::openFindingSource, lsp, findings, this::workPlace, arrival);
+  }
+
+  /// A finding in a kit goes to the grid when the kit reads, and every other to its source.
+  private void openFindingSource(
+      Optional<DiagnosticLocation> target,
+      BooleanSupplier current,
+      Consumer<EditorPanel.DiagnosticNavigation> completed) {
+    long asked = ++findingsAsked;
+    var kit =
+        target
+            .map(DiagnosticLocation::file)
+            .filter(file -> !site.isDemo() && KitFiles.isKit(file))
+            .orElse(null);
+    if (kit == null) {
+      editor.openFindingLocation(target, current, completed);
+      return;
+    }
+    editor.retireNavigation();
+    kitPanes()
+        .openFinding(
+            kit,
+            () -> asked == findingsAsked && current.getAsBoolean(),
+            settled -> editor.openFindingLocation(target, current, completed, settled),
+            () -> completed.accept(EditorPanel.DiagnosticNavigation.SUPERSEDED));
+  }
+
+  /// Opens a file of the site where it belongs: a kit on its grid, anything else as text.
+  private void openSiteFile(Path file) {
+    if (site.isDemo() || !KitFiles.isKit(file)) editor.open(file);
+    else kitPanes().openKit(file, editor.takesFocus());
   }
 
   /// Built with the layout, whose pin choice it follows from the first.
@@ -730,6 +771,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             () -> extensions.solving(),
             this::solveEngine,
             this::agentWriting);
+    solvePreview =
+        new SolvePreview(
+            dock.component(),
+            () -> preferences != null && preferences.skipSolvePreview(),
+            lsp::onChange,
+            this::solveWaitingChanged);
     var solve =
         new SolveCommands(
             site,
@@ -739,7 +786,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             engines,
             proposals,
             status,
-            new SolveUpdates());
+            new SolveUpdates(),
+            solvePreview);
     var solveOptions =
         new SolveOptions(
             solves::options,
@@ -1150,6 +1198,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void configureEditorActions() {
     editor.reportCaretPositionTo(status::right);
+    editor.shareFiles(new GridsBeside());
     if (preferences != null) {
       var loaded = preferences.loaded();
       if (loaded.isDone()) {
@@ -1179,7 +1228,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         site,
         mode,
         new SiteTree.FileActions(
-            editor::open,
+            this::openSiteFile,
             this::copySitePath,
             element -> selections.source().pickInTree(element),
             declaration -> selections.source().pickInTree(declaration),
@@ -1199,6 +1248,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private RecordedPreview configureSceneView(SwitchingScene worldScene) {
     view3d.setName("view3d");
     view3d.attachActions(this);
+    view3d.useElements(lsp);
     // A window with no preferences cannot remember that the hint has done its work, so it would
     // show it at every open; it says nothing instead.
     if (preferences != null)
@@ -1453,33 +1503,62 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         .frame()
         .ifPresent(
             frame -> view3d.restoreSlices(new SiteState.Slice(frame.topLayer(), null), null));
-    view3d.pointerCells(ray -> recordedPointer(ray, cells));
+    view3d.pointerCells(ray -> recordedPointer(ray, view3d, layers, cells::ownerAt));
     if (!recording.diagnostic()) {
       view3d.onScenePick((ray, keepSelection) -> {
         var element =
-            recordedPointer(ray, cells).find(() -> false).map(View3dPane.Pointed::element);
+            recordedPointer(ray, view3d, layers, cells::ownerAt)
+                .find(() -> false)
+                .map(View3dPane.Pointed::element);
         if (element.isPresent() || !keepSelection)
           selections.source().pickInPreview(element.orElse(null));
       });
     }
   }
 
-  private View3dPane.PointerPick recordedPointer(Ray ray, DemoSlices cells) {
-    var world = layers.meshes();
-    var design = layers.designMeshes();
-    var cut = view3d.cutRegion();
+  /// The recorded scene's search as the preview shows it now: `scene`'s tiles, cut and dimmed as
+  /// `preview` draws them.
+  static View3dPane.PointerPick recordedPointer(
+      Ray ray, View3dPane preview, SceneSource scene, Function<Point, Optional<String>> owner) {
+    return recordedPick(
+        ray,
+        preview.cutRegion(),
+        scene.meshes(),
+        scene.designMeshes(),
+        preview.dimmedAlong(ray),
+        owner);
+  }
+
+  /// The search for the cell a ray reaches first in a recorded scene, where the design is drawn
+  /// tiles like the world. A face of the design is read when it is in front of the world's, or when
+  /// it shows through ground that see-through dims.
+  static View3dPane.PointerPick recordedPick(
+      Ray ray,
+      CutRegion cut,
+      List<TileMesh> world,
+      List<TileMesh> design,
+      DoublePredicate dimmed,
+      Function<Point, Optional<String>> owner) {
     return cancelled -> {
       var ground = WorldCellPick.pick(ray, cut, world, cancelled);
       var building = WorldCellPick.pick(ray, cut, design, cancelled);
+      var drawn =
+          Optional.ofNullable(building)
+              .flatMap(WorldCellPick.Hit::named)
+              .map(hit ->
+                  new View3dPane.Pointed(
+                      hit.cell(), owner.apply(hit.cell()).orElse(null), hit.exact()));
       if (building != null && (ground == null || building.distance() < ground.distance()))
-        return building
-            .named()
-            .map(hit ->
-                new View3dPane.Pointed(
-                    hit.cell(), cells.ownerAt(hit.cell()).orElse(null), hit.exact()));
-      return Optional.ofNullable(ground)
-          .flatMap(WorldCellPick.Hit::named)
-          .map(hit -> new View3dPane.Pointed(hit.cell(), null, hit.exact()));
+        return drawn;
+      var solid =
+          Optional.ofNullable(ground)
+              .flatMap(WorldCellPick.Hit::named)
+              .map(hit -> new View3dPane.Pointed(hit.cell(), null, hit.exact()));
+      boolean through =
+          drawn.isPresent()
+              && WorldCellPick.showsThrough(
+                  ray, cut, world, ground, building.distance(), dimmed, cancelled);
+      return through ? drawn.map(seen -> seen.shownThrough(solid)) : solid;
     };
   }
 
@@ -1607,6 +1686,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     inspector.onDesignEdit(this::notice);
     tools.onStateChanged(this::refreshExtensionAvailability);
     tools.onDrawingOpened(this::returnToDesign);
+    tools.afterPreviewChanges(work -> previewCommands.after(work));
     tools.workspaceSelection(selection);
     tools.onSelectElement((element, position) -> {
       var file = Path.of(element.file().orElseThrow());
@@ -1748,6 +1828,27 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return hostFactory.apply(panes, this);
   }
 
+  /// Opens the picker over the chart that is on screen, opening the panel when neither is.
+  private void pickProfileMarker() {
+    if (view3d.profileShowing()) {
+      view3d.chooseProfileMarker();
+      return;
+    }
+    dock.focusPane(WorkspacePanes.PROFILE);
+    // A pane just revealed takes its size on a later turn, and the picker is placed by it.
+    SwingUtilities.invokeLater(view3d::chooseProfileMarker);
+  }
+
+  private ProfilePane createProfilePane() {
+    view3d.onProfileFrame(previewCommands::move);
+    var pane =
+        new ProfilePane(
+            panes, view3d.profilePanel(), view3d::hasProfiles, this::notifyCommandAvailability);
+    view3d.onProfileSources(pane::sync);
+    workFocus.bindEscape(pane.component());
+    return pane;
+  }
+
   private void connectDock() {
     workFocus.install();
     connectAgentStatus();
@@ -1796,7 +1897,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     FocusReturn.install(extensionNotices);
     header.add(extensionNotices, BorderLayout.SOUTH);
     add(header, BorderLayout.NORTH);
-    add(dock.component(), BorderLayout.CENTER);
+    add(solvePreview, BorderLayout.CENTER);
     status.setEngine(serverStatus.control());
     add(status, BorderLayout.SOUTH);
     fillStatus();
@@ -1845,6 +1946,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Every part exists now, so the extensions get their places before anything starts.
   private void startWorkspace() {
+    profilePane = createProfilePane();
     extensions.mount(extensionHost, extensionPlaces());
     presentation.restore(dock);
     workspaceLayout.restore();
@@ -2019,6 +2121,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       case "app.reopen-sites" -> preferences == null || preferences.reopenSitesAtStartup();
       case "view.soft-wrap-source" -> editor.softWrap();
       case "view.show-commands" -> preferences != null && preferences.showCommands();
+      case "app.skip-solve-preview" -> preferences != null && preferences.skipSolvePreview();
       case "view.pin-inspector" -> inspectorPinOn();
       case "view.inspector-follow" -> inspector.following();
       case "scene.toggle-world" ->
@@ -2032,6 +2135,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       case "scene.show-split" -> view3d.comparedChanges().side() == PlanChangesView.Side.SPLIT;
       case "scene.toggle-highlight" -> view3d.comparedChanges().highlighted();
       case "scene.toggle-outlines" -> view3d.outlinesShown();
+      case "scene.see-through-selection" -> view3d.seesThroughToSelection();
       case "scene.mode-3d" -> view3d.mode() == ViewMode.SCENE;
       case "scene.mode-plan" -> view3d.mode() == ViewMode.PLAN;
       case "scene.mode-elevation" -> view3d.mode() == ViewMode.ELEVATION;
@@ -2206,6 +2310,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // Notes on a renamed or removed element are labelled as soon as the design says so.
     annotations.elementsChanged();
     if (localScene != null) localScene.reconcile();
+    view3d.elementsChanged();
     noteNewElements();
     editor.refresh(rememberedSelection.canFollowCaretOnRefresh());
     tree.refresh();
@@ -2377,8 +2482,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public Registration showProposalOverlay(Viewport.Overlay overlay) {
-      return view3d.showProposalOverlay(overlay);
+    public Registration showProposalOverlay(Viewport.Overlay overlay, Consumer<Runnable> guard) {
+      return view3d.showProposalOverlay(overlay, guard);
     }
 
     @Override
@@ -2737,6 +2842,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     refreshCommandAvailability();
   }
 
+  private void solveWaitingChanged() {
+    if (disposed) return;
+    if (!solvePreview.waiting()) extensions.solveAnswered();
+    refreshCommandAvailability();
+  }
+
   private void refreshCommandAvailability() {
     if (disposed) return;
     syncDesignState();
@@ -2750,6 +2861,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void notifyCommandAvailability() {
+    if (solvePreview != null) solvePreview.refresh();
     for (var listener : List.copyOf(availabilityListeners)) listener.run();
   }
 
@@ -3263,7 +3375,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         status,
         commands,
         this::selectionRevealTarget,
-        change -> previewCommands.move(change),
+        (change, dropped) -> previewCommands.move(change, dropped),
         this::dispatch,
         this::arrangementChanged);
   }
@@ -3453,6 +3565,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             preferences == null
                 ? "Studio can’t save preferences without its settings folder."
                 : null);
+    commands.bind(
+        "app.skip-solve-preview",
+        () -> preferences.setSkipSolvePreview(!preferences.skipSolvePreview()),
+        () ->
+            preferences == null
+                ? "Studio can’t save preferences without its settings folder."
+                : null);
     commands.bind("help.keymap", () -> HelpDialogs.showShortcuts(this, this));
     commands.bind("help.view-controls", () -> HelpDialogs.showViewControls(this, this));
     commands.bind("help.findings", () -> HelpDialogs.showFindingDocumentation(this));
@@ -3546,7 +3665,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private String saveReason(EditorCommands text) {
     var kit = focusedKit();
-    if (kit == null) return text.fileReason();
+    if (kit == null) {
+      var reason = text.fileReason();
+      return reason != null ? reason : editor.currentReadOnlyReason();
+    }
+    if (kit.readOnlyReason() != null) return kit.readOnlyReason();
+    if (kit.holdReason() != null) return kit.holdReason();
     if (kit.saving()) return "Wait for the kit to finish saving.";
     return kit.changed() ? null : "The kit has no unsaved changes.";
   }
@@ -3573,6 +3697,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this::showCaretElement,
         () -> editor.editorElementAtAction().isPresent() ? null : "Place the caret in an element.");
     commands.bind("go.file", () -> filePicker().show(this));
+    commands.bind(
+        "file.open-kit",
+        () -> kitPanes().chooseKit(),
+        () -> site.isDemo() ? "Open a site of your own to paint kits." : null);
     commands.bind("go.element", this::showElementNavigator, this::elementNavigationReason);
     var lines = new GoToLineDialog(editor::currentFile, editor::goToLine, editor::focusText, this);
     commands.bind("go.line", lines::show, () -> editor.canGoToLine() ? null : "Open a file first.");
@@ -3624,6 +3752,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.bind("view.editor", () -> dock.focusPane("editor"));
     commands.bind("view.findings", () -> findings.show(status));
     commands.bind(
+        "view.profile-panel",
+        () -> dock.focusPane(WorkspacePanes.PROFILE),
+        () -> view3d.hasProfiles() ? null : "No extension supplies a profile for this site.");
+    commands.bind(
+        "view.pick-profile-marker",
+        this::pickProfileMarker,
+        view3d::profileMarkerUnavailableReason);
+    commands.bind(
         "view.runs",
         () -> {
           // Focus through the host so a pending focus restore cannot take focus back from the list.
@@ -3648,7 +3784,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "annotations.frame",
         () -> {
           dock.revealPreview();
-          annotations.run("annotations.frame");
+          previewCommands.after(() -> annotations.run("annotations.frame"));
         },
         () -> annotations.unavailableReason("annotations.frame"));
     commands.bind(
@@ -3913,8 +4049,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         .then(
             "stop new work",
             built(selectionReveal, () -> selectionReveal.close()),
+            built(previewCommands, () -> previewCommands.drop()),
             // A solver answer still on its way would otherwise reach a closed preview.
             solveOwners::close,
+            built(solvePreview, () -> solvePreview.dispose()),
             built(findingNavigation, () -> findingNavigation.close()),
             built(selections, () -> selections.addresses().close()),
             extensionManagement::close,
@@ -3934,6 +4072,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             built(closing, () -> closing.close()),
             built(documents, () -> documents.close()),
             built(workFocus, () -> workFocus.close()),
+            // Before the extensions retire, so the layout is saved with the panel still in it.
+            built(profilePane, () -> profilePane.close()),
             built(workspaceLayout, () -> workspaceLayout.finishResize()),
             built(engines, () -> engines.cancelDiscovery()),
             built(serverStatus, () -> serverStatus.close()),
@@ -4020,7 +4160,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return FileNavigator.createPicker(
         site.editorFiles(),
         file -> {
-          if (!disposed) editor.open(file);
+          if (!disposed) openSiteFile(file);
         },
         this);
   }
@@ -4148,7 +4288,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return new ExtensionPlaces(
         toolbar,
         inspector::extensionSection,
-        view3d::extensionOverlay,
+        view3d::moduleOverlay,
         view3d::extensionProfile,
         panes,
         dock,
@@ -4165,7 +4305,60 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this,
         this::refreshExtensionAvailability,
         documents::decideConflict,
-        dialogs::askUnsavedKit);
+        dialogs::askUnsavedKit,
+        lsp,
+        new KitTextTabs(editor));
+  }
+
+  private record KitTextTabs(EditorPanel editor) implements KitPlaces.TextViews {
+    @Override
+    public boolean show(Path document, boolean focus) {
+      return editor.showDocument(document, focus);
+    }
+
+    @Override
+    public boolean holds(Path document) {
+      return editor.hasDocument(document);
+    }
+
+    @Override
+    public void open(Path file, int line, int column, Runnable settled) {
+      editor.openAsText(file, line, column, settled);
+    }
+
+    @Override
+    public String busyReason() {
+      return editor.busyReason();
+    }
+  }
+
+  /// The kit grids as the editor shares the site's files with them.
+  private final class GridsBeside implements OpenBeside {
+    @Override
+    public boolean claim(Path document, boolean asked) {
+      return kitPanes != null && kitPanes.claim(document, asked);
+    }
+
+    @Override
+    public List<Path> unsaved() {
+      return kitPanes == null ? List.of() : kitPanes.unsavedFiles();
+    }
+
+    @Override
+    public void hold(String reason) {
+      // Made here if no kit is open yet, so that one opened meanwhile is held too.
+      kitPanes().hold(reason);
+    }
+
+    @Override
+    public void release() {
+      if (kitPanes != null) kitPanes.release();
+    }
+
+    @Override
+    public void reread() {
+      if (kitPanes != null) kitPanes.reread();
+    }
   }
 
   ElementInspector elementInspector() {
@@ -4251,6 +4444,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
+    public boolean loadsModule(String name, String fingerprint, Consumer<Boolean> reply) {
+      return dialogs.decideLoadModule(name, fingerprint, reply);
+    }
+
+    @Override
     public ElementInspector inspector() {
       return inspector;
     }
@@ -4279,8 +4477,66 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     public Jobs.OwnedJob startJob(ExtensionJobs jobs, Jobs.Request request) {
       var started = jobs.start(request);
       solves.cancelPending();
-      proposals.solveStarted();
       return started;
+    }
+
+    @Override
+    public ExtensionJobs.Window solveWindow() {
+      return new ExtensionJobs.Window() {
+        @Override
+        public boolean waiting() {
+          return solvePreview.waiting();
+        }
+
+        @Override
+        public BooleanSupplier typing() {
+          return solvePreview.typing();
+        }
+
+        @Override
+        public Runnable ask(
+            Supplier<ExtensionJobs.Solve> solve,
+            Runnable start,
+            Runnable cancel,
+            BooleanSupplier typed) {
+          return solvePreview.ask(() -> solveContent(solve.get()), start, cancel, typed);
+        }
+
+        @Override
+        public void takeKeys(BooleanSupplier typed) {
+          solvePreview.takeKeys(typed);
+        }
+
+        @Override
+        public void starting() {
+          proposals.solveStarted();
+        }
+
+        @Override
+        public Optional<String> solveOutOfDate() {
+          // The command answers a waiting solve itself, but a module is refused.
+          var why =
+              solvePreview.waiting()
+                  ? SolveCommands.WAITING
+                  : unavailableReason("solve.out-of-date");
+          if (why == null) WorkspaceView.this.run("solve.out-of-date");
+          return Optional.ofNullable(why);
+        }
+      };
+    }
+
+    private SolveContent solveContent(ExtensionJobs.Solve solve) {
+      var context = lsp.chosenContext().orElse(null);
+      var command =
+          solve.element() == null
+              ? ""
+              : ElementSolve.shown(
+                  solve.element(),
+                  solve.component(),
+                  solve.solver(),
+                  SolveContent.snapshot(context),
+                  SolveContent.registry(context));
+      return SolveContent.element(lsp, solve.element(), command, solve.unavailable());
     }
 
     @Override

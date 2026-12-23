@@ -46,6 +46,8 @@ public final class FakeStudioContext implements StudioContext {
   private final Listeners<Workspace.Selected> selections = new Listeners<>();
   private final Map<String, Listeners<Viewport.Finished>> finished = new LinkedHashMap<>();
   private final Listeners<Workspace.CameraPlace> cameras = new Listeners<>();
+  // Keyed by identity, so closing one of two requests for an element leaves the other.
+  private final Map<Object, String> seeThrough = new LinkedHashMap<>();
   private final Map<String, String> files;
   private final Map<String, byte[]> binaryFiles = new LinkedHashMap<>();
   private final Map<String, String> buffers = new ConcurrentHashMap<>();
@@ -87,6 +89,7 @@ public final class FakeStudioContext implements StudioContext {
   private final Controls controls =
       new FakeControls(this::requireUi, this::isOpen, this::startPick);
   private final List<ProposedEdits.Proposal> proposals = new ArrayList<>();
+  private int outOfDateSolves;
   private Workspace.Selected selected = new Workspace.Selected(List.of());
   private Workspace.CameraPlace place =
       new Workspace.CameraPlace(new Workspace.Point(0, 0, 0), new Workspace.Point(0, 0, 0));
@@ -135,6 +138,13 @@ public final class FakeStudioContext implements StudioContext {
   public List<String> openedReceipts() {
     requireOpen();
     return List.copyOf(openedReceipts);
+  }
+
+  /// {@return the elements of the open see-through requests, oldest first} The fake shows nothing
+  /// and applies none of the host's rules about which request wins.
+  public List<String> seeThroughRequests() {
+    requireOpen();
+    return List.copyOf(seeThrough.values());
   }
 
   /// Use after module shutdown and before closing the fake to detect unreleased resources.
@@ -549,6 +559,15 @@ public final class FakeStudioContext implements StudioContext {
         place = value;
         cameras.publish(value);
       }
+
+      @Override
+      public Registration seeThrough(String element) {
+        requireOpen();
+        Objects.requireNonNull(element);
+        var request = new Object();
+        seeThrough.put(request, element);
+        return register("see-through request", () -> seeThrough.remove(request));
+      }
     };
   }
 
@@ -634,45 +653,64 @@ public final class FakeStudioContext implements StudioContext {
   }
 
   /// Provides jobs that start in `running` and can report `cancelled` to their followers. Starting
-  /// a job here does not run a solver or produce job output or a preview.
+  /// a job here does not run a solver or produce job output or a preview. Asking to solve
+  /// everything out of date only counts in [#outOfDateSolves()].
   ///
   /// @return the service for creating simulated jobs owned by this context
   @Override
   public Jobs jobs() {
     requireOpen();
-    return request -> {
-      var handle = register("job " + request.jobId(), () -> {});
-      return new Jobs.OwnedJob() {
-        private final Listeners<Jobs.Update> followers = new Listeners<>();
-        private Jobs.Update state = new Jobs.Update("running", "Test job started", 0);
+    return new Jobs() {
+      @Override
+      public Jobs.OwnedJob start(Jobs.Request request) {
+        return job(request);
+      }
 
-        @Override
-        public Jobs.Update current() {
-          requireOpen();
-          return state;
-        }
-
-        @Override
-        public Registration follow(Consumer<Jobs.Update> listener) {
-          if (!handle.isLive()) throw new IllegalStateException("Job is closed");
-          return followers.add("job listener " + request.jobId(), listener);
-        }
-
-        @Override
-        public void cancel() {
-          requireOpen();
-          state = new Jobs.Update("cancelled", "Test job cancelled", 0);
-          followers.publish(state);
-          close();
-        }
-
-        @Override
-        public void close() {
-          followers.close();
-          handle.close();
-        }
-      };
+      @Override
+      public void solveOutOfDate() {
+        requireOpen();
+        outOfDateSolves++;
+      }
     };
+  }
+
+  private Jobs.OwnedJob job(Jobs.Request request) {
+    var handle = register("job " + request.jobId(), () -> {});
+    return new Jobs.OwnedJob() {
+      private final Listeners<Jobs.Update> followers = new Listeners<>();
+      private Jobs.Update state = new Jobs.Update("running", "Test job started", 0);
+
+      @Override
+      public Jobs.Update current() {
+        requireOpen();
+        return state;
+      }
+
+      @Override
+      public Registration follow(Consumer<Jobs.Update> listener) {
+        if (!handle.isLive()) throw new IllegalStateException("Job is closed");
+        return followers.add("job listener " + request.jobId(), listener);
+      }
+
+      @Override
+      public void cancel() {
+        requireOpen();
+        state = new Jobs.Update("cancelled", "Test job cancelled", 0);
+        followers.publish(state);
+        close();
+      }
+
+      @Override
+      public void close() {
+        followers.close();
+        handle.close();
+      }
+    };
+  }
+
+  /// {@return how many times the module has asked to solve everything out of date}
+  public int outOfDateSolves() {
+    return outOfDateSolves;
   }
 
   /// {@return an edit service whose only effect is adding proposals to [#proposedChanges()]}

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.serve.SceneTile.Layer;
 import org.assemblyengine.studio.ui.CameraActions;
 import org.assemblyengine.studio.view3d.PlanChangesView;
@@ -17,11 +18,47 @@ import org.assemblyengine.studio.workspace.site.SiteMemory;
 
 /// Moving the camera brings the preview forward, even when it is behind another pane. Switching to
 /// saved renders reveals the preview without moving keyboard focus to the scene.
-record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
+record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory, PreviewWait waiting) {
+  PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
+    this(view, dock, memory, new PreviewWait(view));
+  }
+
   void move(Runnable change) {
-    if (!view.isShowing()) dock.focusPane("view3d");
-    change.run();
-    remember();
+    move(change, () -> {});
+  }
+
+  /// Makes a change to the preview, at once unless the preview has never had a size or other
+  /// changes are still waiting for it. `dropped` runs instead when the preview is hidden, or the
+  /// site closes, before a waiting change is made.
+  void move(Runnable change, Runnable dropped) {
+    Runnable made =
+        () -> {
+          change.run();
+          remember();
+        };
+    if (waiting.holding()) {
+      waiting.add(made, dropped);
+      return;
+    }
+    if (!view.isShowing()) {
+      dock.focusPane("view3d");
+      if (waiting.unsized()) {
+        waiting.add(made, dropped);
+        return;
+      }
+    }
+    made.run();
+  }
+
+  /// Runs `work` once the changes still waiting for the preview have been made, and at once when
+  /// none are. Work that depends on a change `move` was given comes through here.
+  void after(Runnable work) {
+    if (waiting.holding()) waiting.add(work, () -> {});
+    else work.run();
+  }
+
+  void drop() {
+    waiting.drop();
   }
 
   private void remember() {
@@ -36,8 +73,37 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
 
   private void renderMode() {
     if (!view.isShowing()) dock.revealPreview();
-    view.setMode(ViewMode.RENDER);
-    remember();
+    after(() -> {
+      view.setMode(ViewMode.RENDER);
+      remember();
+    });
+  }
+
+  private void bindOverlays(CommandBindings commands) {
+    commands.bind("scene.retry-overlay", view::retryOverlay, view::overlayRetryUnavailable);
+    commands.bind(
+        "view.overlay-layers",
+        overPreview(view::chooseOverlayLayers),
+        view::overlayLayersUnavailableReason);
+    commands.bind(
+        "view.pick-overlay-item",
+        overPreview(view::chooseOverlayItem),
+        view::overlayPickUnavailableReason);
+  }
+
+  // A menu or a picker opens over the preview, which a narrow window can hold behind the source.
+  // A revealed pane takes its size on a later turn, and the menu is placed by that size.
+  private Runnable overPreview(Runnable open) {
+    return () -> {
+      if (view.isShowing()) {
+        open.run();
+        return;
+      }
+      dock.revealPreview();
+      SwingUtilities.invokeLater(() -> {
+        if (view.isShowing()) open.run();
+      });
+    };
   }
 
   void bind(CommandBindings commands, boolean demo, Runnable arrangementChanged) {
@@ -74,12 +140,7 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
             demo || view.hasExtensionProfiles()
                 ? null
                 : "No extension supplies a profile for this site.");
-    commands.bind(
-        "scene.toggle-see-through",
-        () -> {
-          move(() -> view.setSeeThrough(!view.isSeeThrough()));
-          arrangementChanged.run();
-        });
+    bindSeeThrough(commands, arrangementChanged);
     commands.bind("scene.toggle-outlines", moving(view::toggleOutlines));
     commands.delegate(
         id -> move(() -> view.runSliceFilter(id)),
@@ -109,11 +170,29 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
         id -> view.renders().runCamera(id),
         this::renderCameraUnavailable,
         CameraActions.ids().toArray(String[]::new));
-    commands.bind("scene.retry-overlay", view::retryOverlay, view::overlayRetryUnavailable);
+    bindOverlays(commands);
     commands.bind(
         "scene.open-blocking-finding", view::openBlockingFinding, view::blockingFindingUnavailable);
     commands.bind(
         "scene.plan-cell-details", view::showPlanCellDetails, view::planCellDetailsUnavailable);
+  }
+
+  private void bindSeeThrough(CommandBindings commands, Runnable arrangementChanged) {
+    commands.bind(
+        "scene.toggle-see-through",
+        () ->
+            move(() -> {
+              view.setSeeThrough(!view.isSeeThrough());
+              arrangementChanged.run();
+            }));
+    commands.bind(
+        "scene.see-through-selection",
+        () ->
+            move(() -> {
+              view.seeThroughSelection();
+              arrangementChanged.run();
+            }),
+        view::seeThroughSelectionUnavailable);
   }
 
   void bindLayers(CommandBindings commands, SceneMarks marks, AnnotationsPanel annotations) {

@@ -61,13 +61,34 @@ For a candidate and test extension update, add `--runtime "$installed_runtime" -
 
 Review the patch, then run `git apply --check engine-pin.patch` and `git apply engine-pin.patch`. Run the test extension lifecycle with `AE_TEST_RUNTIME` set to the verified installation and `./gradlew :app:test --tests '*RealToolSessionTest' -PrealTerrain=absent`. Use the strict candidate builder for independent verification of the reviewed candidate profile.
 
-For live Engine tests, install the pinned runtime with `./gradlew :app:installEngine`.
+For live Engine tests, install the pinned runtime with `./gradlew :app:installEngine`. It lands in
+the directory under `~/.config/assembly-studio/runtimes/` that
+`tools/engine-runtime/runtime-revision` names, which is where the tests look for it.
+
+### Fixture sites
+
+Some tests run against a site that a sibling extension checkout generates. Each test copies the
+site first and never writes to it. Both builds need a Java 25 JDK, Python 3.10 or newer, the pinned
+Engine runtime and the Engine and Studio API packages.
+
+| Site | Build it | Studio finds it in | Or name it with |
+| --- | --- | --- | --- |
+| Earthworks | `./gradlew fixtureSite` in `assembly-earthworks` | `../assembly-earthworks/build/fixture` | `AE_EARTHWORKS_FIXTURE` |
+| Urban Infrastructure, which also holds Earthworks | `./gradlew fixtureSite` in `assembly-urban-infrastructure` | `../assembly-urban-infrastructure/build/fixture` | `AE_URBAN_INFRASTRUCTURE_FIXTURE` |
+
+A test that needs a site you have not built is skipped. A variable that names a missing directory,
+or a site whose component does not match the digest in its `ae.lock`, fails the test instead. The
+two paths under `../` are relative to the Studio checkout, so set the variables when you work in a
+Git worktree somewhere else. For each sibling's package credentials and runtime setup, see
+[Earthworks integration checks](https://github.com/AssemblyEngineers/assembly-earthworks#offline-integration-checks)
+and [Urban Infrastructure build and check](https://github.com/AssemblyEngineers/assembly-urban-infrastructure#build-and-check).
+
+`AE_TEST_RUNTIME` names another runtime directory for the live tests, and `AE_EARTHWORKS_RUNTIME`
+does so for the Earthworks tests when `AE_TEST_RUNTIME` is unset. `AE_EARTHWORKS_COMPONENT` names
+an Earthworks component jar for the tests that only load its Studio module.
+
 The app's `:app:shellScreenshots` suite and workspace responsiveness benchmark both need the
-generated Earthworks fixture. Run `./gradlew fixtureSite` in a sibling `assembly-earthworks`
-checkout to generate the site with `grade.ae`. Studio finds `../assembly-earthworks/build/fixture`
-automatically. Set `AE_EARTHWORKS_FIXTURE` to use a generated fixture in another directory.
-For Earthworks build and runtime setup, see
-[Earthworks integration checks](https://github.com/AssemblyEngineers/assembly-earthworks#offline-integration-checks).
+Earthworks site.
 
 `./gradlew check` leaves out the tests that open windows, because they cover the screen and take the
 keyboard focus. On an Apple silicon Mac they can run in a hidden virtual machine instead:

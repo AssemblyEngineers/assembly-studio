@@ -65,10 +65,10 @@ class TestExtensionContractTest {
       assertEquals("fixture.test.Entry", metadata.get("entry"));
       assertEquals(
           "fixture.test.authoring.Tools", Json.object(metadata.get("authoring")).get("entry"));
-      // The fixture stays on 1.6.0, which Studio still loads, so it proves an older module
-      // runs.
+      // The fixture asks for the solve of everything out of date, which is new in 1.9.0.
+      // LockedModulesTest keeps a copy compiled against 1.6.0.
       assertEquals(
-          java.util.Map.of("api", "1.6.0", "entry", "fixture.test.studio.Studio"),
+          java.util.Map.of("api", "1.9.0", "entry", "fixture.test.studio.Studio"),
           Json.object(metadata.get("studio")));
       assertNotNull(component.getEntry("META-INF/assembly/authoring.jar"));
       var studio = component.getEntry("META-INF/assembly/studio.jar");

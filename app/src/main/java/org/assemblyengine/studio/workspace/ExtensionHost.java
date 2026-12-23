@@ -28,6 +28,10 @@ interface ExtensionHost {
   /// What an extension's prompt opens over.
   Component window();
 
+  /// Asks whether to load the Studio module `name` with this `fingerprint`, and waits until the
+  /// question is off the screen, as [org.assemblyengine.studio.extensions.LoadPrompt#ask] says.
+  boolean loadsModule(String name, String fingerprint, Consumer<Boolean> reply);
+
   /// Where an extension's Inspector sections appear.
   ElementInspector inspector();
 
@@ -45,6 +49,9 @@ interface ExtensionHost {
 
   /// Starts an extension's solve, which supersedes the window's own pending solves.
   Jobs.OwnedJob startJob(ExtensionJobs jobs, Jobs.Request request);
+
+  /// What shows an extension's solve before it starts, and starts the window's own.
+  ExtensionJobs.Window solveWindow();
 
   /// Whether the engine can take a solve now.
   ExtensionWorkspace.SolveEngine solveEngine();

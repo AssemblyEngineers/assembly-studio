@@ -39,6 +39,7 @@ import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -123,6 +124,8 @@ public final class EditorPanel extends ToolWindow
 
   /// The open files in strip order, a read-only view of [#openFiles].
   private final List<Tab> openTabs;
+
+  private OpenBeside beside = new OpenBeside() {};
 
   private String selectedElement;
 
@@ -367,7 +370,7 @@ public final class EditorPanel extends ToolWindow
             this::removeTab);
     formatParticipant =
         new FormatSession.Participant(
-            site.root(), gate, openFiles, disk, fileOperations, workspaceEditing);
+            site.root(), gate, openFiles, disk, fileOperations, workspaceEditing, () -> beside);
     elementRename =
         new EditorElementRename(
             site.root(),
@@ -1498,21 +1501,39 @@ public final class EditorPanel extends ToolWindow
   /// Reserves this editor between the confirmation and publication of all restored buffers. Normal
   /// typing remains available. File commands, closing and formatting must wait.
   public boolean beginRestore(RestoreApproval approval) {
-    if (gate.closed() || isBusy() || writes().pending() || !approval.current(openTabs))
-      return false;
+    if (gate.closed()
+        || isBusy()
+        || writes().pending()
+        || !approval.current(openTabs)
+        || restoreRefusal(approval) != null) return false;
     gate.setBusy(true);
+    beside.hold(RESTORING);
     gate.changed();
     return true;
   }
 
+  /// Why the files of this restore can't be written over now because of work beside the tabs, or
+  /// null when they can.
+  public String restoreRefusal(RestoreApproval approval) {
+    var painting = beside.unsaved().stream().filter(approval::affects).toList();
+    return painting.isEmpty()
+        ? null
+        : "Save the painting in "
+            + painting.stream().map(Path::toString).collect(Collectors.joining(", "))
+            + " before restoring.";
+  }
+
   public void finishFileReconciliation() {
     gate.setBusy(false);
+    beside.release();
+    beside.reread();
     fileOperations.startFollowingDisk(operations);
     gate.changed();
   }
 
   public void syncAfterStartup(RestoredFiles files, Consumer<List<String>> done) {
     syncAfterRestore(files, TabRevisions.untouched(openTabs), false, done);
+    beside.reread();
   }
 
   public void syncAfterRestore(
@@ -1584,6 +1605,22 @@ public final class EditorPanel extends ToolWindow
   /// What a checkpoint replay changes of this editor's strip and tells the builder.
   private final class Replay implements CheckpointReplayRun.Host {
     @Override
+    public List<Path> unsavedBeside() {
+      return beside.unsaved();
+    }
+
+    @Override
+    public void holdBeside() {
+      beside.hold(RESTORING);
+    }
+
+    @Override
+    public void releaseBeside() {
+      beside.release();
+      beside.reread();
+    }
+
+    @Override
     public void unmount(Tab tab) {
       unmountTab(tab);
     }
@@ -1630,6 +1667,8 @@ public final class EditorPanel extends ToolWindow
   public long authoringCaretRevision() {
     return navigation.authoringCaretRevision();
   }
+
+  private static final String RESTORING = "Wait for the files to be restored.";
 
   public static final String SOLVE_ADMISSION_WAIT = "Waiting for the design check to finish.";
 
@@ -1892,6 +1931,49 @@ public final class EditorPanel extends ToolWindow
     navigation.withoutFocus(action);
   }
 
+  /// Whether a source opened now should take the keyboard, which it should not inside
+  /// [#withoutFocus].
+  public boolean takesFocus() {
+    return navigation.intent().takesFocus();
+  }
+
+  /// Names what else holds files of this site open. No new text tab is opened for a file it claims,
+  /// so the two can't overwrite each other. A file already in a tab stays there.
+  public void shareFiles(OpenBeside other) {
+    beside = Objects.requireNonNull(other);
+  }
+
+  /// Opens a site file as text in place of the surface that held it, at a 1-based line and column.
+  /// `settled` runs once the tab is open or will not be.
+  public void openAsText(Path file, int line, int column, Runnable settled) {
+    beginLocation(new EditorOpen.Handover(new Location(file, line, column), settled));
+  }
+
+  /// Whether a tab holds the document at this canonical path.
+  public boolean hasDocument(Path document) {
+    return tabOf(document) != null;
+  }
+
+  private Tab tabOf(Path document) {
+    for (var tab : openTabs) if (tab.buffer.document().path().equals(document)) return tab;
+    return null;
+  }
+
+  /// Gives up any source still being read, when the builder has gone to another surface for theirs.
+  public void retireNavigation() {
+    language.sourceChanged();
+    navigation.advance();
+  }
+
+  /// Selects the tab holding the document at this canonical path, and says whether one does.
+  public boolean showDocument(Path document, boolean focus) {
+    var tab = tabOf(document);
+    if (tab == null) return false;
+    selectLocationTab(tab);
+    if (focus) FocusReturn.request(tab.editor.area());
+    return true;
+  }
+
   public void presentNavigationThrough(
       EditorNavigation.Presentation presentation, Runnable action) {
     navigation.presentThrough(presentation, action);
@@ -1921,14 +2003,29 @@ public final class EditorPanel extends ToolWindow
       Optional<DiagnosticLocation> target,
       BooleanSupplier current,
       Consumer<DiagnosticNavigation> completed) {
+    openFindingLocation(target, current, completed, () -> {});
+  }
+
+  /// As above, where `settled` runs once the text is open or will not be, superseded or not.
+  public void openFindingLocation(
+      Optional<DiagnosticLocation> target,
+      BooleanSupplier current,
+      Consumer<DiagnosticNavigation> completed,
+      Runnable settled) {
     language.sourceChanged();
     navigation.advance();
-    if (fileOperationBlocked()) completed.accept(DiagnosticNavigation.UNAVAILABLE);
-    else if (target.isEmpty()) completed.accept(DiagnosticNavigation.INVALID);
-    else
+    if (!fileOperationBlocked() && target.isPresent()) {
       openLocation(
           new EditorOpen.Finding(
-              target.orElseThrow(), current, outcome -> completed.accept(diagnostic(outcome))));
+              target.orElseThrow(),
+              current,
+              outcome -> completed.accept(diagnostic(outcome)),
+              settled));
+      return;
+    }
+    completed.accept(
+        fileOperationBlocked() ? DiagnosticNavigation.UNAVAILABLE : DiagnosticNavigation.INVALID);
+    settled.run();
   }
 
   private static DiagnosticNavigation diagnostic(Outcome outcome) {
@@ -2092,6 +2189,7 @@ public final class EditorPanel extends ToolWindow
     var existing = openOrRecoverTab(request.destination().file(), read.document());
     if (existing != null) openExistingLocation(attempt, existing);
     else if (read.error() != null) failedOpen(attempt, read.error());
+    else if (claimed(request, read.document())) return;
     else {
       var location = prepareLocation(attempt, read.document()::text);
       if (location != null) mountLocation(attempt, read.document(), location);
@@ -2108,7 +2206,22 @@ public final class EditorPanel extends ToolWindow
     var file = request.destination().file();
     var tab = openOrRecoverTab(file, read.document());
     if (tab != null) request.finish(Outcome.OPENED);
-    else mountInBackground(request, createLocationTab(file, read.document()));
+    else if (!claimed(request, read.document()))
+      mountInBackground(request, createLocationTab(file, read.document()));
+  }
+
+  private boolean claimed(Request request, StudioDocument document) {
+    if (!beside.claim(document.path(), !(request instanceof Restore))) return false;
+    if (request instanceof Restore restore) skip(restore);
+    else refuseOpen(request, Outcome.SUPERSEDED);
+    return true;
+  }
+
+  /// The other surface stands for this saved tab, so the restore goes on with the next.
+  private void skip(Restore restore) {
+    if (tabRestoration != restore.sequence()) return;
+    restore.finish(Outcome.SUPERSEDED);
+    restoreNext(restore.sequence());
   }
 
   private Tab openOrRecoverTab(Path file, StudioDocument disk) {
@@ -2313,6 +2426,8 @@ public final class EditorPanel extends ToolWindow
             loaded,
             () -> MenuBars.dispatch(actionContext, "go.source-change"),
             () -> MenuBars.dispatch(actionContext, "view.soft-wrap-source"));
+    var locked = loaded.readOnlyReason();
+    if (locked != null) tab.lockReadOnly(locked);
     tab.editor.area().setLineWrap(softWrap);
     designHistory.attach(tab.editor);
     tab.editor.onTypingRecorded(() -> {
@@ -2697,22 +2812,37 @@ public final class EditorPanel extends ToolWindow
   }
 
   public boolean canSearch() {
-    return comparing() ? comparison.canSearch() : canEdit(current());
+    return comparing() ? comparison.canSearch() : canRead(current());
   }
 
   public void showFind() {
     if (comparing()) comparison.showFind();
-    else if (canEdit(current())) search.showFind();
+    else if (canRead(current())) search.showFind();
   }
 
   public void showReplace() {
     if (comparing()) {
       if (actionContext != null) actionContext.status("Open the working file to replace text.");
-    } else if (canSearch()) search.showReplace();
+    } else if (canSearch() && currentReadOnlyReason() == null) search.showReplace();
+  }
+
+  /// Why the selected file takes no edits, or null when it does or no file is open.
+  public String currentReadOnlyReason() {
+    return current() == null ? null : current().readOnlyReason();
+  }
+
+  /// Whether the builder can look through this tab's text: a read-only file is searched too.
+  private boolean canRead(Tab tab) {
+    if (canEdit(tab)) return true;
+    return tab != null
+        && tab.readOnlyReason() != null
+        && !gate.closed()
+        && !comparison.comparing()
+        && !gate.busy();
   }
 
   private RSyntaxTextArea searchArea() {
-    return canEdit(current()) ? current().editor.area() : null;
+    return canRead(current()) ? current().editor.area() : null;
   }
 
   private void closeSearch() {
@@ -2976,8 +3106,22 @@ public final class EditorPanel extends ToolWindow
     final TabTitle title;
     private final ElementSourceView elementView;
 
+    // Why the file takes no edits, or null when it does.
+    private String readOnly;
+
     public void saving(boolean saving) {
       title.saving(saving);
+    }
+
+    /// Why this tab takes no edits, or null when it does.
+    public String readOnlyReason() {
+      return readOnly;
+    }
+
+    private void lockReadOnly(String reason) {
+      readOnly = reason;
+      editor.lockReadOnly();
+      bannerSlot.readOnly(reason);
     }
 
     Tab(AeEditor editor, StudioDocument document, Runnable revealChange, Runnable softWrap) {

@@ -16,10 +16,13 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.function.BiPredicate;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Registration;
@@ -44,7 +47,19 @@ final class ExtensionConsent {
   }
 
   LoadDecision request(String name, String fingerprint, BiPredicate<String, String> prompt) {
-    return permission(fingerprint).request(new Question(name, fingerprint, prompt), io);
+    return request(name, fingerprint, prompt, SwingUtilities::invokeLater);
+  }
+
+  /// A request that finds one already pending joins it and shares its answer. Every request offers
+  /// to ask the question, through its own `asker`, which runs the offer later on the EDT. The first
+  /// offer to run asks. `asker` also identifies the requester to [LoadDecision#withdraw].
+  LoadDecision request(
+      String name, String fingerprint, BiPredicate<String, String> prompt, Executor asker) {
+    return request(name, fingerprint, LoadPrompt.onReturn(prompt), asker);
+  }
+
+  LoadDecision request(String name, String fingerprint, LoadPrompt prompt, Executor asker) {
+    return permission(fingerprint).request(new Offer(name, fingerprint, prompt, asker), io);
   }
 
   CompletableFuture<Void> disable(String fingerprint) {
@@ -74,9 +89,10 @@ final class ExtensionConsent {
 
   private record Saved(String name, boolean allowed) {}
 
-  private record Question(String name, String fingerprint, BiPredicate<String, String> prompt) {
-    boolean ask() {
-      return prompt.test(name, fingerprint);
+  /// One window's readiness to ask.
+  private record Offer(String name, String fingerprint, LoadPrompt prompt, Executor asker) {
+    boolean ask(Consumer<Boolean> reply) {
+      return prompt.ask(name, fingerprint, reply);
     }
   }
 
@@ -102,10 +118,20 @@ final class ExtensionConsent {
     private final Permission permission;
     private final long revision;
     private final CompletableFuture<Boolean> answer = new CompletableFuture<>();
+    private final CompletableFuture<Void> lookedUp = new CompletableFuture<>();
+    private final SharedQuestion question = new SharedQuestion(this::current);
 
     private LoadDecision(Permission permission, long revision) {
       this.permission = permission;
       this.revision = revision;
+      answer.whenComplete((allowed, failure) -> lookedUp.complete(null));
+    }
+
+    /// Completes once the saved answer has been looked up and any question it leaves open is with
+    /// the askers of those who joined, without waiting for the reply. A later request hands its
+    /// offer to its asker before it returns.
+    CompletableFuture<Void> lookedUp() {
+      return lookedUp.copy();
     }
 
     CompletableFuture<Boolean> answer() {
@@ -114,6 +140,13 @@ final class ExtensionConsent {
 
     boolean current() {
       return revision == permission.revision;
+    }
+
+    /// Takes back the offer made through `asker`, whose window can no longer ask. A reply still due
+    /// from that window is not used. Once no offer is left the request is cancelled, so that a
+    /// later one asks again. A reply already given stands.
+    void withdraw(Executor asker) {
+      permission.withdraw(this, asker);
     }
 
     /// Registers on the EDT for one deferred notification when this revision retires. An already
@@ -133,8 +166,100 @@ final class ExtensionConsent {
     }
   }
 
+  /// The one question about a decision, which every request that joined offers to ask. One offer
+  /// asks at a time and the rest stand by, so that another window asks if that one goes away. The
+  /// first reply settles it, even while the prompt that gave it has yet to return. This monitor
+  /// guards `offers` and every field that is not final, and is released before an asker or a prompt
+  /// runs.
+  private static final class SharedQuestion {
+    private final BooleanSupplier current;
+    private final List<Offer> offers = new ArrayList<>();
+    private final CompletableFuture<Boolean> reply = new CompletableFuture<>();
+
+    /// No saved answer was found, so offers go to their askers.
+    private boolean open;
+
+    /// The offer whose reply is awaited.
+    private Offer asking;
+
+    /// A prompt has replied or failed, which settles the question for everyone.
+    private boolean replied;
+
+    private SharedQuestion(BooleanSupplier current) {
+      this.current = current;
+    }
+
+    /// Returns true when the caller has to hand the offer to its asker. Until the question opens,
+    /// [#open] does that.
+    synchronized boolean join(Offer offer) {
+      if (replied) return false;
+      offers.add(offer);
+      return open;
+    }
+
+    CompletableFuture<Boolean> open() {
+      List<Offer> waiting;
+      synchronized (this) {
+        open = true;
+        waiting = List.copyOf(offers);
+      }
+      waiting.forEach(this::handOver);
+      return reply;
+    }
+
+    void handOver(Offer offer) {
+      offer.asker().execute(() -> ask(offer));
+    }
+
+    /// Returns the offers to hand over again, which there are when the withdrawn one was asking, or
+    /// nothing once no offer is left.
+    synchronized Optional<List<Offer>> withdraw(Executor asker) {
+      if (!offers.removeIf(offer -> offer.asker() == asker)) return Optional.of(List.of());
+      boolean wasAsking = asking != null && asking.asker() == asker;
+      if (wasAsking) asking = null;
+      if (offers.isEmpty()) return Optional.empty();
+      return Optional.of(wasAsking ? List.copyOf(offers) : List.of());
+    }
+
+    // Returns at once when there is nothing to ask, so the asker's later questions are not held up.
+    private void ask(Offer offer) {
+      synchronized (this) {
+        if (!current.getAsBoolean() || asking != null || !offers.contains(offer)) return;
+        asking = offer;
+      }
+      boolean returned;
+      try {
+        returned = offer.ask(allowed -> answer(offer, allowed));
+      } catch (Throwable failure) {
+        if (settle(offer)) reply.completeExceptionally(failure);
+        else
+          System.getLogger(ExtensionConsent.class.getName())
+              .log(System.Logger.Level.WARNING, "A settled extension question failed", failure);
+        return;
+      }
+      answer(offer, returned);
+    }
+
+    // This can run inside a click. The only thing waiting on `reply` is the save, which goes to the
+    // consent executor, so no module code runs here: each window hears once the save is done and
+    // loads in an EDT event of its own.
+    private void answer(Offer offer, boolean allowed) {
+      if (settle(offer)) reply.complete(allowed);
+    }
+
+    // False once the offer has replied, and when it was withdrawn before it did.
+    private synchronized boolean settle(Offer offer) {
+      if (asking != offer) return false;
+      asking = null;
+      replied = true;
+      offers.clear();
+      return true;
+    }
+  }
+
   /// One owner per decision file. Admission retires older decisions immediately, even if a prompt
-  /// is still open. Disk work never holds the admission monitor while performing IO.
+  /// is still open. Disk work never holds the admission monitor while performing IO. That monitor
+  /// guards `pending`, `lastChange`, `retirementListeners` and writes of `revision`.
   private static final class Permission {
     private final Path file;
     private final Path lockFile;
@@ -149,24 +274,51 @@ final class ExtensionConsent {
       this.lockFile = file.resolveSibling(file.getFileName() + ".lock");
     }
 
-    synchronized LoadDecision request(Question question, Executor io) {
-      if (pending != null) return pending;
-      var decision = new LoadDecision(this, revision);
-      pending = decision;
-      lastChange
-          .handleAsync((unused, failure) -> readForLoad(decision, question.name()), io)
-          .thenCompose(saved -> resolve(decision, question, saved, io))
-          .whenComplete((allowed, failure) -> finish(decision, allowed, failure));
+    LoadDecision request(Offer offer, Executor io) {
+      LoadDecision decision;
+      CompletableFuture<Void> previous = null;
+      boolean handOver;
+      synchronized (this) {
+        if (pending == null) {
+          pending = new LoadDecision(this, revision);
+          previous = lastChange;
+        }
+        decision = pending;
+        handOver = decision.question.join(offer);
+      }
+      if (handOver) decision.question.handOver(offer);
+      if (previous != null) begin(decision, offer.name(), previous, io);
       return decision;
     }
 
+    private void begin(
+        LoadDecision decision, String name, CompletableFuture<Void> previous, Executor io) {
+      previous
+          .handleAsync((unused, failure) -> readForLoad(decision, name), io)
+          .thenCompose(saved -> resolve(decision, name, saved, io))
+          .whenComplete((allowed, failure) -> finish(decision, allowed, failure));
+    }
+
     private CompletableFuture<Boolean> resolve(
-        LoadDecision decision, Question question, Optional<Saved> saved, Executor io) {
+        LoadDecision decision, String name, Optional<Saved> saved, Executor io) {
       if (!decision.current()) return CompletableFuture.completedFuture(false);
       if (saved.isPresent()) return CompletableFuture.completedFuture(saved.get().allowed());
-      return CompletableFuture.supplyAsync(
-              () -> decision.current() && question.ask(), SwingUtilities::invokeLater)
-          .thenApplyAsync(allowed -> saveReply(decision, question.name(), allowed), io);
+      var reply = decision.question.open();
+      decision.lookedUp.complete(null);
+      return reply.thenApplyAsync(allowed -> saveReply(decision, name, allowed), io);
+    }
+
+    private void withdraw(LoadDecision decision, Executor asker) {
+      Optional<List<Offer>> again;
+      synchronized (this) {
+        again = decision.question.withdraw(asker);
+        // Cleared together with the last offer, so that no request joins a question nobody asks.
+        if (again.isEmpty() && pending == decision) pending = null;
+      }
+      if (again.isPresent()) again.get().forEach(decision.question::handOver);
+      else
+        decision.answer.completeExceptionally(
+            new CancellationException("The site stopped loading extensions"));
     }
 
     private void finish(LoadDecision decision, Boolean allowed, Throwable failure) {

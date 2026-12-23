@@ -1,12 +1,17 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
 import java.awt.Container;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -20,14 +25,17 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.extensions.TestKitFormat;
 import org.assemblyengine.studio.kits.KitEditor;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.dock.PaneRegistry;
@@ -38,8 +46,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-/// The host side of the grid editor: a module's kit format offers an open action, the kit opens in
-/// its own pane, and Save kit writes it as a local document from the palette.
+/// The host side of the grid editor: Studio opens a `.aekit` file through the engine, and a
+/// module's kit format offers an open action for a file of another kind. Either kit opens in its
+/// own pane, and Save kit writes it as a local document from the palette.
 class KitWorkspaceTest {
   private static final String OPEN = "extension.fixture.kits.kit-open";
 
@@ -300,6 +309,280 @@ class KitWorkspaceTest {
     public String write(String original, Contributions.Kit kit) {
       writing.run();
       return FORMAT.write(original, kit);
+    }
+  }
+
+  @Test
+  void openKitOpensTheSitesKitWithNoExtensionAndSaveKitWritesIt() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      edt(() -> {
+        site.view.run("file.open-kit");
+        return null;
+      });
+      var editor = site.grid();
+      KitSite.paint(editor);
+      edt(() -> {
+        assertEquals("data/kits/wall.aekit", editor.shownPath());
+        assertNull(site.view.unavailableReason(KitPanes.SAVE));
+        site.view.run(KitPanes.SAVE);
+        return null;
+      });
+      awaitState(() -> !editor.changed() && !editor.saving(), "the kit to save");
+      assertEquals(KitSite.TEXT.replace("|s.|", "|sw|"), site.text());
+      assertEquals(List.of(site.text()), site.engine.saves());
+      assertEquals("Saved data/kits/wall.aekit.", site.status());
+    }
+  }
+
+  @Test
+  void aKitWithAFindingShowsItInPlaceOfAGridAndOpensAsTextThere() throws Exception {
+    var kit = KitSite.TEXT + "! the legend names no paint\n";
+    try (var site = KitSite.open(temporary, kit)) {
+      site.openKit();
+      awaitState(() -> site.inPane("kitFinding") != null, "the finding");
+      edt(() -> {
+        assertTrue(site.view.kitPanes().editors().isEmpty(), "no grid is offered");
+        assertNull(site.inPane("kitGrid"));
+        assertEquals(
+            "the legend names no paint", ((JTextComponent) site.inPane("kitFinding")).getText());
+        assertEquals(
+            "This kit has 1 finding, so it has no grid to paint.",
+            ((JLabel) site.inPane("kitFindingsSummary")).getText());
+        ((JButton) site.inPane("kitOpenAsText")).doClick();
+        return null;
+      });
+      awaitState(
+          () -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text tab");
+      assertEquals(List.of(), site.panes());
+    }
+  }
+
+  @Test
+  void aKitWaitsForTheEngineAndIsReadWhenItIsReady() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      site.engine.state(LanguageServer.State.UNAVAILABLE);
+      site.openKit();
+      edt(() -> {
+        assertNotNull(site.inPane("kitState"));
+        assertTrue(says(site.inPane("kitState"), "The engine isn’t running"));
+        assertNotNull(site.inPane("kitOpenAsText"));
+        assertTrue(site.view.kitPanes().editors().isEmpty());
+        return null;
+      });
+      site.engine.state(LanguageServer.State.READY);
+      assertEquals("data/kits/wall.aekit", site.grid().shownPath());
+    }
+  }
+
+  @Test
+  void unsavedPaintingStaysThroughAnEngineRestartAndThenSaves() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      KitSite.paint(editor);
+      site.engine.state(LanguageServer.State.STOPPED);
+      var refused = edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS);
+      assertEquals(
+          Optional.of(
+              "The engine stopped. Your painting is still open. Save when the engine is ready."),
+          refused);
+      edt(() -> {
+        assertSame(editor, site.inPane("kitEditor"), "the grid still shows while stopped");
+        return null;
+      });
+      site.engine.state(LanguageServer.State.READY);
+      edt(() -> {
+        assertSame(editor, site.inPane("kitEditor"), "and it is the same grid afterwards");
+        assertEquals(List.of(editor), site.view.kitPanes().editors());
+        assertEquals("wood", editor.kit().sections().getFirst().cell(1, 0));
+        assertTrue(editor.changed());
+        return null;
+      });
+      var saved = edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS);
+      assertEquals(Optional.empty(), saved);
+      assertEquals(KitSite.TEXT.replace("|s.|", "|sw|"), site.text());
+    }
+  }
+
+  @Test
+  void aLockedLibrarysKitIsListedAfterTheSitesOwnAndOpensReadOnly() throws Exception {
+    var digest = "a".repeat(64);
+    var directory = Files.createDirectories(temporary.resolve("locked-site"));
+    var data = directory.resolve(".ae/libraries/" + digest + "/data/kits");
+    Files.createDirectories(data);
+    Files.writeString(data.resolve("deck.aekit"), KitSite.TEXT);
+    Files.writeString(
+        directory.resolve("ae.lock"),
+        "{\"libraries\":{\"fixture.halls\":\"sha256:" + digest + "\"}}");
+    Files.writeString(directory.resolve("zeta.aekit"), KitSite.TEXT);
+    var locked = Path.of(".ae/libraries/" + digest + "/data/kits/deck.aekit");
+    var listed = KitFiles.list(directory.toRealPath());
+    assertEquals(
+        List.of("zeta.aekit", "fixture.halls:kits/deck.aekit"),
+        listed.stream().map(KitFiles.Entry::shownPath).toList());
+    assertNull(listed.getFirst().readOnly());
+    var reason = "This kit is in the locked library fixture.halls, so Studio opens it read-only.";
+    assertEquals(reason, listed.getLast().readOnly());
+
+    Files.delete(directory.resolve("zeta.aekit"));
+    try (var site = KitSite.on(temporary, directory)) {
+      edt(() -> {
+        site.view.run("file.open-kit");
+        return null;
+      });
+      var editor = site.grid();
+      edt(() -> {
+        assertEquals("fixture.halls:kits/deck.aekit", editor.shownPath());
+        assertEquals(reason, editor.readOnlyReason());
+        assertEquals(reason, site.view.unavailableReason(KitPanes.SAVE));
+        editor.chooseFill("wood");
+        editor.moveTo(1, 0);
+        editor.paintCell();
+        assertFalse(editor.changed());
+        assertNull(site.inPane("kitOpenAsText"), "a library's text tab would take edits");
+        return null;
+      });
+      assertEquals(KitSite.TEXT, Files.readString(site.root.resolve(locked)));
+    }
+  }
+
+  @Test
+  void anExtensionsFormatForAekitNeitherAddsAnActionNorTakesTheKit() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var reads = new AtomicInteger();
+      var format = new AekitFormat(reads);
+      var offer =
+          edt(() -> site.view.kitPanes().offer("fixture.kits", "Kits", () -> Optional.of(format)));
+      assertFalse(edt(() -> site.view.siteActions().has(OPEN)));
+      edt(() -> offer.open(KitSite.KIT)).get(10, TimeUnit.SECONDS);
+      var editor = site.grid();
+      assertEquals(0, reads.get(), "Studio reads its own kits");
+      edt(() -> {
+        offer.close();
+        assertEquals(List.of(editor), site.view.kitPanes().editors(), "the kit stays open");
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void aFindingInAKitThatReadsGoesToItsGrid() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var finding = finding(1);
+      site.engine.diagnostics(List.of(finding));
+      edt(() -> {
+        site.view.goTo(finding);
+        return null;
+      });
+      site.grid();
+      assertNotEquals(KitSite.KIT, edt(() -> site.view.editorPanel().currentFile()));
+    }
+  }
+
+  @Test
+  void aFindingInAKitThatDoesNotReadGoesToItsPlaceInTheText() throws Exception {
+    var kit = KitSite.TEXT + "! the legend names no paint\n";
+    try (var site = KitSite.open(temporary, kit)) {
+      var finding = finding(4);
+      site.engine.diagnostics(List.of(finding));
+      edt(() -> {
+        site.view.goTo(finding);
+        return null;
+      });
+      awaitState(
+          () -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text tab");
+      assertEquals(List.of(), site.panes());
+    }
+  }
+
+  @Test
+  void aFindingGoesToTheTextWhenTheKitsFindingsAlreadyShowInItsPane() throws Exception {
+    var kit = KitSite.TEXT + "! the legend names no paint\n";
+    try (var site = KitSite.open(temporary, kit)) {
+      site.openKit();
+      awaitState(() -> site.inPane("kitFinding") != null, "the finding");
+      var finding = finding(4);
+      site.engine.diagnostics(List.of(finding));
+      edt(() -> {
+        site.view.goTo(finding);
+        return null;
+      });
+      awaitState(
+          () -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text tab");
+      assertEquals(List.of(), site.panes());
+    }
+  }
+
+  @Test
+  void aFindingGoesToTheTextWhenAnOpenGridHoldsAnOlderKit() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      site.openGrid();
+      Files.writeString(
+          site.root.resolve(KitSite.KIT), KitSite.TEXT + "! the legend names no paint\n");
+      var finding = finding(4);
+      site.engine.diagnostics(List.of(finding));
+      edt(() -> {
+        site.view.goTo(finding);
+        return null;
+      });
+      awaitState(
+          () -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text tab");
+      assertEquals(List.of(), site.panes());
+      assertFalse(edt(() -> site.view.siteActions().has(KitPanes.SAVE)));
+    }
+  }
+
+  @Test
+  void aKitChangedOnDiskIsReadAgainWhenTheBuilderChoosesToReload() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var old = site.openGrid();
+      KitSite.paint(old);
+      var theirs = KitSite.TEXT.replace("|s.|", "|.w|");
+      Files.writeString(site.root.resolve(KitSite.KIT), theirs);
+      var saved =
+          edt(() -> {
+            site.standIns.saveConflict.set(path -> KitEditor.RELOAD);
+            return site.view.kitPanes().save(old);
+          });
+      assertEquals(
+          Optional.of("Reloaded data/kits/wall.aekit from disk."), saved.get(10, TimeUnit.SECONDS));
+      var replacement = site.grid();
+      edt(() -> {
+        assertNotSame(old, replacement);
+        assertEquals("wood", replacement.kit().sections().getFirst().cell(1, 0));
+        assertFalse(replacement.changed());
+        return null;
+      });
+      assertEquals(theirs, site.text());
+    }
+  }
+
+  private static LanguageServer.Diagnostic finding(int line) {
+    return new LanguageServer.Diagnostic(
+        "data/kits/wall.aekit", line, 0, 1, 2, "AE9999", "", "", "A finding.");
+  }
+
+  private static boolean says(Component component, String text) {
+    if (component instanceof JLabel label && text.equals(label.getText())) return true;
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) if (says(child, text)) return true;
+    return false;
+  }
+
+  private record AekitFormat(AtomicInteger reads) implements Contributions.KitFormat {
+    @Override
+    public String extension() {
+      return "aekit";
+    }
+
+    @Override
+    public Contributions.Kit read(String text) {
+      reads.incrementAndGet();
+      return new TestKitFormat().read(text);
+    }
+
+    @Override
+    public String write(String original, Contributions.Kit kit) {
+      return original;
     }
   }
 

@@ -64,7 +64,7 @@ class ApiContractTest {
   @Test
   void levelOnePublishesNoWorldOrRawEngineCapabilities() throws Exception {
     assertEquals(1, StudioModule.API_LEVEL);
-    assertEquals("1.8.0", StudioModule.API_VERSION);
+    assertEquals("1.9.0", StudioModule.API_VERSION);
     List<Class<?>> published = publishedTypes();
     assertFalse(published.isEmpty());
     Set<String> forbidden =
@@ -188,6 +188,30 @@ class ApiContractTest {
         java.util.Set.of(SiteFiles.AppliedReceipt.class.getPermittedSubclasses()));
     assertEquals(
         Optional.class, SiteFiles.Applied.class.getMethod("rollbackCommand").getReturnType());
+  }
+
+  @Test
+  void aCameraBuiltBeforeSeeThroughIgnoresARequestForIt() {
+    var camera =
+        new Workspace.Camera() {
+          @Override
+          public Workspace.CameraPlace current() {
+            return null;
+          }
+
+          @Override
+          public Registration listen(java.util.function.Consumer<Workspace.CameraPlace> listener) {
+            return () -> {};
+          }
+
+          @Override
+          public void requestMove(Workspace.CameraPlace place) {}
+        };
+    var request = camera.seeThrough("tunnel");
+    request.close();
+    request.close();
+    org.junit.jupiter.api.Assertions.assertThrows(
+        NullPointerException.class, () -> camera.seeThrough(null));
   }
 
   @Test

@@ -11,6 +11,7 @@ import java.util.Objects;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import org.assemblyengine.studio.lsp.LanguageServer;
 
 /// The one thread that touches OpenGL for a 3D view.
 ///
@@ -43,6 +44,8 @@ final class RenderThread implements AutoCloseable {
   /// @param sceneRevision the scene change this draw includes, or [#INCOMPLETE_SCENE] during upload
   /// @param walking whether the pose walks, which picks the near plane the draw and the frustum use
   /// @param look how a comparison the scene has is shown
+  /// @param element the cells of the element seen through to, or empty for none. It is compared
+  ///   with the frame's, so give the same list while the cells stay the same
   record Params(
       Camera camera,
       CutRegion cut,
@@ -57,7 +60,8 @@ final class RenderThread implements AutoCloseable {
       long placement,
       long sceneRevision,
       boolean walking,
-      ComparisonLook look) {
+      ComparisonLook look,
+      List<LanguageServer.Box> element) {
     Params(
         Camera camera,
         CutRegion cut,
@@ -85,7 +89,8 @@ final class RenderThread implements AutoCloseable {
           placement,
           sceneRevision,
           false,
-          ComparisonLook.AFTER);
+          ComparisonLook.AFTER,
+          List.of());
     }
 
     Params(
@@ -124,7 +129,13 @@ final class RenderThread implements AutoCloseable {
           placement,
           revision,
           walking,
-          look);
+          look,
+          element);
+    }
+
+    /// Whether any terrain of the frame is drawn translucent.
+    boolean seesThrough() {
+      return seeThrough > 0 || !element.isEmpty();
     }
 
     boolean matchesViewport(int pixelsWide, int pixelsHigh, float pixelScale, CutRegion cutRegion) {
@@ -509,9 +520,8 @@ final class RenderThread implements AutoCloseable {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     var camera = p.camera();
     var see =
-        p.seeThrough() > 0
-            ? new GlScene.SeeThrough(
-                (float) camera.x(), (float) camera.y(), (float) camera.z(), p.seeThrough())
+        p.seesThrough()
+            ? GlScene.SeeThrough.of(camera, p.seeThrough(), p.element())
             : GlScene.SeeThrough.OFF;
     scene.compareAs(p.look(), p.width(), p.height());
     long drawBegun = System.nanoTime();

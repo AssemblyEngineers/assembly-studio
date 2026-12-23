@@ -156,6 +156,7 @@ fun Test.refuseSkippedTests(message: (Long) -> String) {
 
 val displayTests = listOf(
     "*ShellScreenshotTest",
+    "*SolvePreviewWindowTest",
     "*DockingHostTest",
     "*MutationPanelTest.frozenReviewTakesFocusOnCancel",
     "*DialogEditAcceleratorsTest",
@@ -167,6 +168,7 @@ val displayTests = listOf(
     "*QuitExitTest.quitActionLetsASecondStudioCreateItsOwnWindow",
     "*StartupDrawingKeysTest",
     "*FocusAfterChangeWindowTest",
+    "*OverlayCommandsWindowTest",
     "*DialogFocusWindowTest",
     "*WelcomeActionsTest.reopeningAnOpenEarthworksSiteRaisesItsOriginalWindow",
 )
@@ -648,6 +650,11 @@ tasks.register<Test>("offlineTest") {
         includeTestsMatching("*EditorWorkspaceEditTest")
         includeTestsMatching("*SessionOperationsTest")
         includeTestsMatching("*QuitDuringPreviewTest")
+        includeTestsMatching("*KitEditorTest")
+        includeTestsMatching("*KitWorkspaceTest")
+        includeTestsMatching("*KitDocumentIdentityTest")
+        includeTestsMatching("*KitGuardsTest")
+        includeTestsMatching("*LibraryWriteTest")
     }
 }
 

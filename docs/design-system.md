@@ -72,12 +72,13 @@ title, text and commands share that left edge.
 | A piece of site state beside the site's name | `TitleCapsule` |
 | Wrapped text | `Prose` |
 | 3D, Top, Side and Render | `ModeBar`, which also holds the view's commands |
-| Extension tools for the canvas | The tool palette, which floats over the canvas's leading edge. It is filled from the extension's toolbar group, names each tool when the canvas is wide enough and hides when Select is the only tool |
+| Extension tools for the canvas | The tool palette, which floats over the canvas's leading edge. It is filled from the extension's toolbar group, names each tool when the canvas is wide enough and hides when Select is the only tool, and over the profile chart, which has nothing to draw on |
 | A group of Inspector settings | `InspectorGroup`, with `QuietFields` on its value fields |
 | Right-click menu of a row | `ContextMenus.build`, with `ContextMenus.installKeys` for Shift+F10 and the Context Menu key. Show it with `RowMenuPlacement.show`, which keeps the pointer's x and opens the menu under the row or tab (above it when there is no room below), so the row stays readable |
 | A tooltip that must not cover its own control | `AnchorPlacement.tipOn(component, BELOW or BESIDE)`. Inspector field help opens below its field and the site button's name opens beside it, each flipped when there is no room |
 | Entries that cannot run yet, in a list of tools | One fold at the end of the list, closed by default, labelled by the shared reason and a count (`ExploreFold`). Ready entries come first, each entry keeps its own reason when the fold is open, and a search ignores the fold |
 | A key that belongs to a button, in a guide strip | A caption label right after the button (Esc after Cancel, Enter after the confirming button), not a column of key names on its own |
+| What a solve will run, before it runs | The solve preview: an in-window surface over the workspace, `surface-raised` with a `border-subtle` edge, holding the elements, an unfolded `CommandBlock`, Cancel and Solve. It is not a dialog, since a solve changes nothing in the site until it is accepted |
 | Where the preview came from | `ProvenanceNote` |
 | A local path the reader checks but does not edit | `PathText` with `DisplayPath.of`: one line from `~` under the home folder, elided in the middle when long, with the full path in the tooltip and on copy |
 | Vertical groups that hide parts | `Ui.stack`, which leaves no gap for a hidden child |
@@ -145,6 +146,36 @@ Everything that floats over the canvas is one family: `surface-raised` with a `b
   bottom into `surface-raised` over `space-24` while more tools lie below.
 - The legend in Top and Side is a rounded card like the hint.
 
+With more than one extension, what they add stands in the order of their modules: a required module
+before the one that requires it, then by component id. Tools in the palette, Inspector sections,
+overlay layers and panes keep that order, whenever each extension loaded or added them. Studio's own
+overlays stay over every extension's layers. A setting's pictures come from the extension that
+declares the element's kind, and failing that from the first in that order.
+
+What an extension draws over the view is painted over the blocks in 3D, and in Top and Side where
+it crosses the layer or section shown. A slice covers one block, from its number up to the next,
+and shows the part of a line, shape or box outline inside it, seen along the slice's axis. What has
+some thickness along the axis includes its lower bound and not its upper one, so a box from Y 5 to
+6 shows and can be picked on layer 5 only. A flat box, shape or line, and a label, at exactly 6
+belong to layer 6. A shape seen edge on is a line, and a line seen end on is a dot. Shaded columns
+keep the rule the cells have and show when they cover the middle of the block. A solve preview
+counts a layer as changed when what it shows there differs, labels and tints aside.
+
+- A dashed line has dashes of `space-6` and gaps of `space-4` at every zoom, in the line's own color
+  and width. Dashes set a measure apart from a solid edge in every theme, including high contrast,
+  where two neutral tokens can look alike.
+- A label is a pill like the size label, centred on its point: its text in `text-primary` on
+  `surface-raised` with a `border-subtle` edge, led by a dot in the label's color. The text is one
+  line in the type size the extension names. Labels go over every overlay's lines and over the
+  design's outlines, and under its grips.
+- Over an item that can be picked the pointer is a hand and the tooltip is the item's description.
+  A click calls the extension and selects nothing behind it. A right click still selects and opens
+  the menu. `view.pick-overlay-item` lists the items the view draws, for the keyboard.
+- Each overlay is a layer with a check box on its row in the legend, named from the overlay's id.
+  `view.overlay-layers` opens the same switches as a menu. A layer switched off draws nothing,
+  keeps its row and stays off for the site, in Studio's own state and never in the site folder. A
+  layer's caption is in `text-secondary`, so it reads as a note under the name.
+
 A recorded sample has no outlines to fit, so its home is the recorded camera. When the palette
 covers that framing, or the pane is too narrow to hold the recorded subject,
 `SceneProjection.frameRecorded` fits the subject into the clear part of the canvas, and the
@@ -211,6 +242,40 @@ same bar, and opens on Split. The world keeps its blocks and the design is drawn
 neither side says what the world holds. Where a changed shape was is a dashed outline in `accent` on
 the Before side, and where it is a solid one on the After side. What there is to say about the cells
 of a side, such as why they are missing, stands above the view (`ReviewSideNote`).
+
+## Profile chart
+
+The Profile view and the Profile panel below the preview draw one chart from the same sources, so
+opening one does not close the other. From the back it draws the grid, the bands, the lines, the
+selected distance, the markers and what is under the pointer.
+
+- Bands stand for ground, cover and water. Each is filled at the alpha of `dock-overlay`, so a band
+  under a band still shows, and its legend swatch is edged in the band's color. A line or band that
+  names no color takes the next of the chart's drawing tokens.
+- A marker is a stem from its low to its high height with a foot, a head and a label. Shape and line
+  style tell the states apart, so they read in high contrast.
+
+| State | Head | Stem | Token |
+|---|---|---|---|
+| Normal | Square | Solid | `cad-dimension` |
+| Moved | Diamond | Solid | `cad-role-2` |
+| Skipped | Cross | Dashed | `text-muted` |
+| Warning | Triangle | Solid | `warning-text` |
+
+- A label that would cover another label or a marker's head is left out, never the marker. Warnings
+  are placed first, then moved, skipped and normal marks. The pointer and the picker still give the
+  label. A label near the start of the section moves right, clear of the height numbers.
+- The selected distance is a `cad-selection` line at `stroke-selection` across the plot. It breaks
+  at a label it would cross.
+- Under the pointer a hairline follows the distance, or a `cad-hover` ring goes round a marker, and
+  a readout card (`surface-raised`, `border-subtle`) gives the station and height in the code face.
+  A station is kilometers and meters, one block to a meter, such as `1+042.5`.
+- A click picks the marker under the pointer, a head before a stem or a label, or else the distance.
+  Past the end of the section, where the axis of a side on chart goes on, there is nothing to pick.
+  `view.pick-profile-marker` lists the markers along the section, for the keyboard. Picking a marker
+  that has cells frames them in 3D.
+- A source that names an element shows while that element is selected, and stays while nothing else
+  with a profile is.
 
 ## Inspector
 

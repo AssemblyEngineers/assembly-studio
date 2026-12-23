@@ -5,11 +5,13 @@ import java.nio.file.ClosedWatchServiceException;
 import java.nio.file.Path;
 import java.nio.file.StandardWatchEventKinds;
 import java.nio.file.WatchService;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.BiPredicate;
@@ -23,7 +25,9 @@ import org.assemblyengine.studio.extensions.ExtensionConsent.LoadDecision;
 
 /// Owns the consented Studio parts of one open site, separately from its language service. Disk
 /// verification runs in the background; module startup, shutdown and contributions use the EDT. A
-/// changed lock closes these modules and asks to reopen, never silently loads different code.
+/// module's place is a required module before the one that requires it, then by component id,
+/// whenever it loads. A changed lock closes these modules and asks to reopen, never silently loads
+/// different code.
 public final class ExtensionSession implements AutoCloseable {
   private final Path site;
   private final Path cache;
@@ -33,14 +37,20 @@ public final class ExtensionSession implements AutoCloseable {
   private ExtensionWatchdog watchdog;
   // Given by start(Host); only the constructor Earthworks' host test still calls sets it early.
   private Host host;
-  private final BiPredicate<String, String> prompt;
+  private final LoadPrompt prompt;
   private final Consumer<Notice> notice;
   private final Consumer<Notice> invalidated;
   private final List<Notice> loadNotices = new ArrayList<>();
   private final List<LoadAttempt> attempts = new ArrayList<>();
   private final List<Runnable> availabilityListeners = new ArrayList<>();
   private final ExecutorService io = Executors.newVirtualThreadPerTaskExecutor();
+  // In the order of their places.
   private final List<Loaded> loaded = new ArrayList<>();
+  // Both on the EDT.
+  private final Deque<Runnable> questions = new ArrayDeque<>();
+  private boolean asking;
+  // One object for the life of the session, which is how consent knows this window's offers.
+  private final Executor asker = this::queueQuestion;
   private final CompletableFuture<Void> ready = new CompletableFuture<>();
   private volatile WatchService watcher;
   private volatile boolean closed;
@@ -53,6 +63,16 @@ public final class ExtensionSession implements AutoCloseable {
       Path site,
       Path stateDirectory,
       BiPredicate<String, String> prompt,
+      Consumer<Notice> notice,
+      Consumer<Notice> invalidated) {
+    this(site, stateDirectory, LoadPrompt.onReturn(prompt), notice, invalidated);
+  }
+
+  /// As the constructor above, for a prompt that says what was chosen before it returns.
+  public ExtensionSession(
+      Path site,
+      Path stateDirectory,
+      LoadPrompt prompt,
       Consumer<Notice> notice,
       Consumer<Notice> invalidated) {
     this(
@@ -77,7 +97,7 @@ public final class ExtensionSession implements AutoCloseable {
         site,
         stateDirectory,
         java.util.Objects.requireNonNull(host),
-        prompt,
+        LoadPrompt.onReturn(prompt),
         notice,
         invalidated,
         new ExtensionConsent(stateDirectory.resolve("extension-consent")));
@@ -88,6 +108,17 @@ public final class ExtensionSession implements AutoCloseable {
       Path stateDirectory,
       Host host,
       BiPredicate<String, String> prompt,
+      Consumer<Notice> notice,
+      Consumer<Notice> invalidated,
+      ExtensionConsent consent) {
+    this(site, stateDirectory, host, LoadPrompt.onReturn(prompt), notice, invalidated, consent);
+  }
+
+  ExtensionSession(
+      Path site,
+      Path stateDirectory,
+      Host host,
+      LoadPrompt prompt,
       Consumer<Notice> notice,
       Consumer<Notice> invalidated,
       ExtensionConsent consent) {
@@ -240,7 +271,9 @@ public final class ExtensionSession implements AutoCloseable {
 
   /// Identifies a started module without exposing its class loader or implementation to UI
   /// adapters.
-  public record LoadedModule(String name, String fingerprint, ModuleContext context) {}
+  ///
+  /// @param place where its contributions stand among the other modules', whenever it started
+  public record LoadedModule(String name, String fingerprint, int place, ModuleContext context) {}
 
   private record LoadAttempt(
       String name,
@@ -264,9 +297,11 @@ public final class ExtensionSession implements AutoCloseable {
   private record ModuleRuntime(
       ModuleClassLoader loader, ExtensionWatchdog.Identity identity, Registration reporter) {}
 
-  private record Loaded(ModuleRuntime runtime, StudioModule module, ModuleContext context) {
+  private record Loaded(
+      ModuleRuntime runtime, StudioModule module, int place, ModuleContext context) {
     LoadedModule view() {
-      return new LoadedModule(runtime.identity().name(), runtime.identity().fingerprint(), context);
+      return new LoadedModule(
+          runtime.identity().name(), runtime.identity().fingerprint(), place, context);
     }
   }
 
@@ -334,13 +369,33 @@ public final class ExtensionSession implements AutoCloseable {
     host.loadNotices(List.copyOf(loadNotices));
     // The host can close or invalidate this session before it acquires its subscriptions.
     if (!live()) return;
-    var decisions =
-        snapshot.modules().stream().map(this::requestLoad).toArray(CompletableFuture<?>[]::new);
-    CompletableFuture.allOf(decisions).whenComplete((unused, failure) -> checksFinished());
+    requestFrom(snapshot.modules(), new ArrayList<>());
   }
 
-  private CompletableFuture<Void> requestLoad(LockedModules.Module module) {
-    LoadDecision decision = consent.request(module.name(), module.fingerprint(), this::askConsent);
+  // Each module is looked up after the one before it, without waiting for that one's answer. A
+  // saved answer then loads at once, and questions still reach this window in module order.
+  // This window offers to ask even where another has the same question: the first to get to it
+  // asks, and one is left to ask if that window goes away.
+  private void requestFrom(
+      List<LockedModules.Module> modules, List<CompletableFuture<Void>> settled) {
+    if (!live()) return;
+    int place = settled.size();
+    if (place == modules.size()) {
+      CompletableFuture.allOf(settled.toArray(CompletableFuture<?>[]::new))
+          .whenComplete((unused, failure) -> checksFinished());
+      return;
+    }
+    var module = modules.get(place);
+    LoadDecision decision = consent.request(module.name(), module.fingerprint(), prompt, asker);
+    settled.add(requestLoad(module, place, decision));
+    decision
+        .lookedUp()
+        .whenComplete(
+            (unused, failure) -> SwingUtilities.invokeLater(() -> requestFrom(modules, settled)));
+  }
+
+  private CompletableFuture<Void> requestLoad(
+      LockedModules.Module module, int place, LoadDecision decision) {
     var answer = decision.answer();
     var retirement = decision.onRetired(this::availabilityChanged);
     attempts.add(new LoadAttempt(module.name(), decision, answer, retirement));
@@ -348,7 +403,7 @@ public final class ExtensionSession implements AutoCloseable {
     answer.whenComplete((allowed, failure) ->
         SwingUtilities.invokeLater(() -> {
           try {
-            if (mayLoad(decision)) finishLoad(module, decision, allowed, failure);
+            if (mayLoad(decision)) finishLoad(module, place, decision, allowed, failure);
           } finally {
             settled.complete(null);
           }
@@ -356,18 +411,28 @@ public final class ExtensionSession implements AutoCloseable {
     return settled;
   }
 
-  private boolean askConsent(String name, String fingerprint) {
-    if (live()) {
-      boolean allowed = prompt.test(name, fingerprint);
-      if (live()) return allowed;
-    }
-    // A site can close while its question is queued or pumping a nested event loop.
-    // Cancel the request so another site can still ask about these bytes.
-    throw new CancellationException("The site stopped loading extensions");
+  // Keeps this window to one open question of its own. A dialog pumps events, so a later question
+  // arrives while an earlier one is still open and waits here, until the earlier call returns. That
+  // can be after its choice, when another window has opened a dialog in the meantime.
+  private void queueQuestion(Runnable question) {
+    SwingUtilities.invokeLater(() -> {
+      questions.add(question);
+      if (asking) return;
+      asking = true;
+      try {
+        while (!questions.isEmpty()) questions.remove().run();
+      } finally {
+        asking = false;
+      }
+    });
   }
 
   private void finishLoad(
-      LockedModules.Module module, LoadDecision decision, Boolean allowed, Throwable failure) {
+      LockedModules.Module module,
+      int place,
+      LoadDecision decision,
+      Boolean allowed,
+      Throwable failure) {
     if (failure != null) {
       loadNotices.add(
           new Notice(
@@ -375,11 +440,11 @@ public final class ExtensionSession implements AutoCloseable {
               "Fingerprint: " + module.fingerprint() + "\n" + ExtensionCalls.details(failure)));
       host.loadNotices(List.copyOf(loadNotices));
     } else if (allowed) {
-      load(module, decision);
+      load(module, place, decision);
     }
   }
 
-  private void load(LockedModules.Module prepared, LoadDecision decision) {
+  private void load(LockedModules.Module prepared, int place, LoadDecision decision) {
     ModuleRuntime runtime = registerRuntime(prepared);
     ModuleContext context = null;
     Loaded candidate = null;
@@ -390,13 +455,13 @@ public final class ExtensionSession implements AutoCloseable {
       Class<? extends StudioModule> entry =
           Class.forName(prepared.entry(), true, runtime.loader()).asSubclass(StudioModule.class);
       if (!mayLoad(decision)) return;
-      var starting = new Loaded(runtime, entry.getConstructor().newInstance(), context);
+      var starting = new Loaded(runtime, entry.getConstructor().newInstance(), place, context);
       candidate = starting;
       // Module code can pump a nested EDT loop. This call owns rollback until publication.
       if (!mayLoad(decision)) return;
       if (!startModule(starting) || !mayLoad(decision)) return;
       host.started(starting.view());
-      if (live()) published = decision.publish(() -> loaded.add(starting));
+      if (live()) published = decision.publish(() -> insert(starting));
     } catch (Throwable failure) {
       ExtensionCalls.report(prepared.name(), "Studio module construction", failure);
     } finally {
@@ -405,6 +470,12 @@ public final class ExtensionSession implements AutoCloseable {
         else stop(candidate);
       }
     }
+  }
+
+  private void insert(Loaded module) {
+    int at = loaded.size();
+    while (at > 0 && loaded.get(at - 1).place() > module.place()) at--;
+    loaded.add(at, module);
   }
 
   private boolean mayLoad(LoadDecision decision) {
@@ -479,8 +550,13 @@ public final class ExtensionSession implements AutoCloseable {
     checksFinished();
   }
 
+  // A site can close or change while its question is queued or pumping a nested event loop.
+  // Withdrawing lets another site still ask about these bytes.
   private void clearAttempts() {
-    for (var attempt : attempts) attempt.retirement().close();
+    for (var attempt : attempts) {
+      attempt.decision().withdraw(asker);
+      attempt.retirement().close();
+    }
     attempts.clear();
   }
 

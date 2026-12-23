@@ -1,15 +1,29 @@
 package org.assemblyengine.studio.capture;
 
+import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Point;
+import java.awt.event.ActionEvent;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import javax.swing.AbstractButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JPopupMenu;
 import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.KeyStroke;
+import javax.swing.MenuSelectionManager;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.capture.CaptureScenario.SiteKind;
 import org.assemblyengine.studio.capture.CaptureScenario.Steps;
+import org.assemblyengine.studio.ui.QuickPicker;
+import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.PreviewPoints;
+import org.assemblyengine.studio.view3d.PreviewReadiness;
 import org.assemblyengine.studio.workspace.WorkspaceParts;
 import org.assemblyengine.studio.workspace.editor.FileTabs;
 
@@ -33,6 +47,11 @@ final class CaptureScenarios {
     plans();
     preview();
     overlays();
+    extensionOverlays();
+    seeThrough();
+    profilePanel();
+    kits();
+    solves();
     otherSites();
   }
 
@@ -269,6 +288,223 @@ final class CaptureScenarios {
         });
   }
 
+  /// The test extension's two overlays over the pavilion: a dashed clearance line with its height,
+  /// the box of an opening, a support to pick, and a switch in the key for each layer.
+  private void extensionOverlays() {
+    // The site's cells and its extension need the pinned Engine, which not every checkout has.
+    if (System.getenv("AE_TEST_RUNTIME") == null) return;
+    add(
+        "overlay-3d",
+        "An extension's dashed line, label, box and marker in 3D, with its layers in the key",
+        SiteKind.EXTENSION,
+        List.of(SMALL, LAPTOP),
+        CaptureScenarios::showOverlays);
+    add(
+        "overlay-top",
+        "The same geometry where it crosses layer 5 in Top",
+        SiteKind.EXTENSION,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          frameOverlays(stage);
+          stage.run("scene.mode-plan");
+          var pane = WorkspaceParts.preview(stage.workspace());
+          stage.edt(() -> {
+            pane.sliceView().setLayerY(5);
+            pane.sliceView().fit();
+          });
+        });
+    add(
+        "overlay-side",
+        "The same geometry where it crosses section 6 in Side",
+        SiteKind.EXTENSION,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          frameOverlays(stage);
+          stage.run("scene.mode-elevation");
+          var pane = WorkspaceParts.preview(stage.workspace());
+          stage.edt(() -> {
+            // The marker for Top's layer stays clear of the dashed line at height 5.5.
+            pane.sliceView().setLayerY(2);
+            pane.sliceView().setSectionZ(6);
+            pane.sliceView().fit();
+          });
+        });
+    add(
+        "overlay-layer-off",
+        "One layer switched off, its row still in the key",
+        SiteKind.EXTENSION,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          showOverlays(stage);
+          var pane = WorkspaceParts.preview(stage.workspace());
+          stage.edt(() -> pane.restoreHiddenOverlays(Set.of("fixture.test/guide")));
+        });
+    add(
+        "overlay-layers-menu",
+        "The layer switches as the command opens them",
+        SiteKind.EXTENSION,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          // At 1280 wide the source is in front, so the command has to bring the preview up.
+          frameOverlays(stage);
+          stage.run("view.overlay-layers");
+        });
+    add(
+        "overlay-items",
+        "The picker that reaches a pickable overlay item from the keyboard",
+        SiteKind.EXTENSION,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          showOverlays(stage);
+          // The picker lists what the view has painted.
+          stage.paintNow();
+          stage.open("view.pick-overlay-item");
+        });
+  }
+
+  /// See-through to a run of cells 200 blocks long buried 25 blocks under flat ground.
+  private void seeThrough() {
+    // The site's cells need the pinned Engine, which not every checkout has.
+    if (System.getenv("AE_TEST_RUNTIME") == null) return;
+    add(
+        "see-through-element",
+        "A buried run seen end to end through the ground in front of it",
+        SiteKind.TUNNEL,
+        List.of(SMALL, LAPTOP),
+        CaptureScenarios::seeThroughRun);
+    add(
+        "see-through-menu",
+        "The view options with see-through to the selection checked",
+        SiteKind.TUNNEL,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          seeThroughRun(stage);
+          stage.capture(1);
+          var more = stage.named(AbstractButton.class, "previewOptions");
+          stage.edt(() -> {
+            more.doClick();
+            alignRight(more);
+          });
+        });
+  }
+
+  // The options open rightward from a button at the window's edge. A screen with room beyond the
+  // window would leave them there, outside the capture.
+  private static void alignRight(AbstractButton under) {
+    var open = MenuSelectionManager.defaultManager().getSelectedPath();
+    var popup = (JPopupMenu) open[0];
+    var at = under.getLocationOnScreen();
+    popup.setLocation(at.x + under.getWidth() - popup.getWidth(), at.y + under.getHeight());
+  }
+
+  private static void seeThroughRun(CaptureStage stage) throws Exception {
+    var pane = WorkspaceParts.preview(stage.workspace());
+    stage.await("the design's outlines", () -> pane.outlinesExtent() != null);
+    select(stage, "rail_tunnel");
+    stage.edt(() -> WorkspaceParts.maximize(stage.workspace(), "view3d"));
+    stage.run("scene.mode-3d");
+    stage.edt(
+        () -> pane.moveTo(new Camera(128, 40, 31, Math.toRadians(20), Math.toRadians(32), 190)));
+    stage.await("the run to check", () -> pane.seeThroughSelectionUnavailable() == null);
+    stage.run("scene.see-through-selection");
+    stage.await("the world to load", () -> !available(stage, "scene.cancel-loading"));
+    stage.await("the element's cells", () -> PreviewReadiness.seesElement(pane));
+  }
+
+  /// The test extension's bridge profile: a deck over a ground band with a support in each marker
+  /// state.
+  private void profilePanel() {
+    // The same site as the overlays, so it needs the same pinned Engine.
+    if (System.getenv("AE_TEST_RUNTIME") == null) return;
+    var sizes = List.of(SMALL, LAPTOP);
+    add(
+        "profile-panel",
+        "An extension's profile docked below the 3D view",
+        SiteKind.EXTENSION,
+        sizes,
+        CaptureScenarios::showProfilePanel);
+    add(
+        "profile-picked",
+        "A support picked from the keyboard, framed in 3D and marked on the profile",
+        SiteKind.EXTENSION,
+        sizes,
+        stage -> {
+          showProfilePanel(stage);
+          pickProfileMarker(stage, "P4");
+        });
+    add(
+        "profile-hover",
+        "The pointer over the profile, with its station and height",
+        SiteKind.EXTENSION,
+        sizes,
+        stage -> {
+          showProfilePanel(stage);
+          stage.paintNow();
+          var chart = stage.named(Component.class, "profileChart");
+          stage.hover(chart, new Point(chart.getWidth() / 3, chart.getHeight() / 3));
+        });
+    add(
+        "profile-picker",
+        "The picker that reaches a profile marker from the keyboard",
+        SiteKind.EXTENSION,
+        sizes,
+        stage -> {
+          showProfilePanel(stage);
+          stage.open("view.pick-profile-marker");
+        });
+    add(
+        "profile-mode",
+        "The same profile as the preview's view",
+        SiteKind.EXTENSION,
+        sizes,
+        stage -> {
+          var pane = WorkspaceParts.preview(stage.workspace());
+          stage.await("the extension's profile", pane::hasProfiles);
+          stage.await("the design's outlines", () -> pane.outlinesExtent() != null);
+          stage.run("scene.mode-profile");
+        });
+  }
+
+  private static void showProfilePanel(CaptureStage stage) throws Exception {
+    var pane = WorkspaceParts.preview(stage.workspace());
+    stage.await("the extension's profile", pane::hasProfiles);
+    stage.await("the design's outlines", () -> pane.outlinesExtent() != null);
+    stage.await("the extension's layers", () -> pane.overlayLayersUnavailableReason() == null);
+    stage.run("view.profile-panel");
+    stage.run("scene.mode-3d");
+    stage.edt(
+        () -> pane.moveTo(new Camera(6, 4.5, 6, Math.toRadians(205), Math.toRadians(24), 17)));
+  }
+
+  private static void pickProfileMarker(CaptureStage stage, String label) throws Exception {
+    stage.open("view.pick-profile-marker");
+    stage.edt(() -> {
+      for (var window : stage.frame().getOwnedWindows()) {
+        if (!window.isShowing()) continue;
+        var search = CaptureStage.named(window, JTextField.class, "profileMarkerSearch");
+        if (search == null) continue;
+        search.setText(label);
+        ((QuickPicker<?>) SwingUtilities.getAncestorOfClass(QuickPicker.class, search))
+            .chooseSelected();
+      }
+    });
+  }
+
+  // A narrow window holds the preview behind the source until a view command asks for it.
+  private static void showOverlays(CaptureStage stage) throws Exception {
+    frameOverlays(stage);
+    stage.run("scene.mode-3d");
+  }
+
+  private static void frameOverlays(CaptureStage stage) throws Exception {
+    var pane = WorkspaceParts.preview(stage.workspace());
+    stage.await("the design's outlines", () -> pane.outlinesExtent() != null);
+    stage.edt(() -> WorkspaceParts.maximize(stage.workspace(), "view3d"));
+    stage.await("the extension's layers", () -> pane.overlayLayersUnavailableReason() == null);
+    stage.edt(
+        () -> pane.moveTo(new Camera(6, 4.5, 6, Math.toRadians(205), Math.toRadians(24), 17)));
+  }
+
   private void overlays() {
     add("palette", "The command palette", List.of(LAPTOP), stage -> stage.open("app.palette"));
     add("settings", "Settings", List.of(LAPTOP), stage -> stage.open("app.settings"));
@@ -372,6 +608,136 @@ final class CaptureScenarios {
       if (match != null) return match;
     }
     return null;
+  }
+
+  private void kits() {
+    add(
+        "kit-picker",
+        "The site's kits, then a locked library's",
+        SiteKind.KITS,
+        List.of(LAPTOP),
+        stage -> stage.open("file.open-kit"));
+    add(
+        "kit-grid",
+        "A kit open on its grid, with one cell painted",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          openKit(stage, "wall");
+          awaitKit(stage, "kitGrid");
+          stage.edt(() -> {
+            var palette = stage.named(JList.class, "kitPalette");
+            palette.setSelectedIndex(2);
+            press(stage.named(JComponent.class, "kitGrid"), "SPACE");
+          });
+        });
+    add(
+        "kit-finding",
+        "A kit that does not read, with its findings in place of a grid",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          openKit(stage, "arch");
+          awaitKit(stage, "kitFinding");
+        });
+    add(
+        "kit-read-only",
+        "A locked library's kit, open with no way to paint it",
+        SiteKind.KITS,
+        List.of(LAPTOP),
+        stage -> {
+          openKit(stage, "deck");
+          awaitKit(stage, "kitGrid");
+        });
+    add(
+        "kit-long-bay",
+        "A section with a longer bay than the preview draws, which says so",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          openKit(stage, "wall");
+          awaitKit(stage, "kitGrid");
+          stage.edt(() -> stage.named(JList.class, "kitSections").setSelectedIndex(1));
+        });
+    add(
+        "kit-library-text",
+        "A locked library's kit as text beside its grid, both read-only",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          openKit(stage, "deck");
+          awaitKit(stage, "kitGrid");
+          stage.edt(() -> WorkspaceParts.openText(stage.workspace(), CaptureSites.libraryKit()));
+          awaitKit(stage, "editorReadOnly");
+        });
+    add(
+        "kit-engine-off",
+        "A kit opened while the engine is not running",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          stage.await("the engine", () -> available(stage, "language.disconnect"));
+          stage.run("language.disconnect");
+          openKit(stage, "wall");
+          awaitKit(stage, "kitState");
+        });
+  }
+
+  private static void openKit(CaptureStage stage, String name) throws Exception {
+    stage.open("file.open-kit");
+    stage.edt(() -> {
+      for (var window : stage.frame().getOwnedWindows()) {
+        if (!window.isShowing()) continue;
+        var search = CaptureStage.named(window, JTextField.class, "kitPickerSearch");
+        if (search == null) continue;
+        search.setText(name);
+        ((QuickPicker<?>) SwingUtilities.getAncestorOfClass(QuickPicker.class, search))
+            .chooseSelected();
+      }
+    });
+  }
+
+  private static void awaitKit(CaptureStage stage, String name) throws Exception {
+    stage.await("the kit's pane", () -> stage.named(JComponent.class, name) != null);
+  }
+
+  private static void press(JComponent component, String key) {
+    var binding = component.getInputMap().get(KeyStroke.getKeyStroke(key));
+    component.getActionMap().get(binding).actionPerformed(new ActionEvent(component, 0, key));
+  }
+
+  private void solves() {
+    var digests =
+        " --snapshot 6eb8a0c9f7f49cb351c994728667e83eb0ec3fa7ae64f79f6b62aed43e21df27"
+            + " --registry 20ced67f5287ecf35f03f5d281ac188daf997b3ad0d44ba37c5bc0a31aba90f8";
+    add(
+        "solve-preview",
+        "What a solve of everything out of date will run, before it runs",
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          stage.edt(() ->
+              WorkspaceParts.solvePreview(
+                  stage.workspace(),
+                  null,
+                  List.of(
+                      new WorkspaceParts.Waiting("grade", "stale"),
+                      new WorkspaceParts.Waiting("upper_bench", "dependency"),
+                      new WorkspaceParts.Waiting("spur", "absent")),
+                  "ae --json solve --stale" + digests));
+        });
+    add(
+        "solve-preview-one",
+        "What the solve of one element will run, before it runs",
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          select(stage, DECK);
+          stage.edt(() ->
+              WorkspaceParts.solvePreview(
+                  stage.workspace(),
+                  "grade",
+                  List.of(new WorkspaceParts.Waiting("grade", "stale")),
+                  "ae solve grade --component earthworks --solver earthwork" + digests));
+        });
   }
 
   private void otherSites() {

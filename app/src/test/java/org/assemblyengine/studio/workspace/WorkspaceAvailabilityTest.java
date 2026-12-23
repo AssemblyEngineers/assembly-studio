@@ -164,6 +164,7 @@ class WorkspaceAvailabilityTest {
           engine.settings engine.connection engine.details language.choose-engine
           file.open-site file.open-plan file.refresh-site file.save file.save-all file.reload file.close-tab
           file.new-design file.add-example-design file.open-design file.copy-relative-path file.choose-recent-site
+          file.open-kit
           edit.find edit.replace edit.toggle-comment edit.check-format edit.format
           go.file go.line
           edit.select-all
@@ -193,12 +194,12 @@ class WorkspaceAvailabilityTest {
           """
           file.next-tab file.previous-tab file.move-tab-left file.move-tab-right file.start-from-server file.locate-recent-site file.compare-with-disk file.reload-from-disk file.keep-my-version
           file.open-recent-site file.retry-recent-site file.remove-missing-sites
-          file.toggle-missing-sites file.remove-missing-site
-          app.reopen-sites app.reduce-motion view.show-commands go.source-change
+          file.toggle-missing-sites file.remove-missing-site view.overlay-layers view.pick-profile-marker view.pick-overlay-item
+          app.reopen-sites app.reduce-motion view.show-commands app.skip-solve-preview go.source-change
           site.snapshots site.snapshot-details plan.compare plan.show-history plan.staging plan.render plan.note
           extensions.disable extensions.manage
           language.use-default-engine language.restart language.disconnect engine.keep-waiting language.trust language.forget-trust edit.format-document go.hover
-          engine.change-snapshot engine.change-block-list engine.output view.tasks
+          engine.change-snapshot engine.change-block-list engine.output view.profile-panel view.tasks
           edit.undo edit.redo edit.complete
           edit.rename-element
           edit.undo-workspace-edit edit.redo-workspace-edit inspector.addSetting inspector.adoptSetting inspector.removeSetting inspector.removeRow
@@ -253,6 +254,7 @@ class WorkspaceAvailabilityTest {
           view.inspector-follow annotations.frame file.dismiss-move-notice
           element.open-in-editor element.copy-name file.close-other-tabs file.close-tabs-right
           finding.open-selected finding.copy run.open-result run.copy-command plan.copy-id
+          scene.see-through-selection
           """);
 
   private static final Set<String> DEMO_ENABLED =
@@ -278,7 +280,7 @@ class WorkspaceAvailabilityTest {
           slice.toggle-world slice.toggle-write slice.toggle-clear slice.toggle-adopt slice.toggle-held slice.toggle-taken slice.toggle-conflict slice.toggle-below slice.reset-filters
           tools.scratch
           view.annotations scene.toggle-annotations annotations.toggle-through-terrain annotations.refresh
-          scene.mode-3d scene.mode-plan scene.mode-elevation scene.mode-profile scene.mode-render scene.toggle-see-through
+          scene.mode-3d scene.mode-plan scene.mode-elevation view.profile-panel scene.mode-profile scene.mode-render scene.toggle-see-through
           view.theme-dark view.theme-light view.theme-hc
           plan.compare
           plan.show-history
@@ -289,17 +291,18 @@ class WorkspaceAvailabilityTest {
           view.pin-inspector agent.about-turns agent.show-sent
           element.open-in-editor element.copy-name file.show-in-site-tree file.close-other-tabs
           finding.open-selected finding.copy run.copy-command plan.copy-id
+          scene.see-through-selection
           """);
 
   private static final Set<String> DEMO_DISABLED =
       ids(
           """
           edit.undo edit.redo edit.complete edit.format edit.check-format file.start-from-server
-          edit.rename-element file.new-design file.add-example-design file.move-tab-right
+          edit.rename-element file.new-design file.add-example-design file.move-tab-right file.open-kit
           file.open-recent-site file.retry-recent-site file.remove-missing-sites file.compare-with-disk file.reload-from-disk file.keep-my-version
-          file.toggle-missing-sites file.remove-missing-site
+          file.toggle-missing-sites file.remove-missing-site view.overlay-layers view.pick-profile-marker view.pick-overlay-item
           site.snapshots site.snapshot-details
-          app.reopen-sites app.reduce-motion view.show-commands go.source-change
+          app.reopen-sites app.reduce-motion view.show-commands app.skip-solve-preview go.source-change
           file.locate-recent-site engine.change-snapshot engine.change-block-list engine.output view.tasks
           extensions.disable extensions.manage
           edit.undo-workspace-edit edit.redo-workspace-edit inspector.addSetting inspector.adoptSetting inspector.removeSetting inspector.removeRow

@@ -56,14 +56,25 @@ final class PreviewNotices {
   private static final String SHOW_SELECTION = "view.show-selection";
   static final String TOGGLE_BURIED = "scene.toggle-see-through";
 
-  enum TerrainNotice {
-    BELOW_TERRAIN("Selected cells are below terrain.", Actions.get(TOGGLE_BURIED).name()),
-    SEE_THROUGH("Nearby terrain is partly transparent.", "Hide buried cells");
-    private final String message, label;
+  /// What the terrain row says, and the label of its one action, which turns see-through on or off.
+  record TerrainNotice(String message, String label) {
+    static final TerrainNotice BELOW_TERRAIN =
+        new TerrainNotice("Selected cells are below terrain.", Actions.get(TOGGLE_BURIED).name());
+    static final TerrainNotice SEE_THROUGH =
+        new TerrainNotice("Nearby terrain is partly transparent.", "Hide buried cells");
 
-    TerrainNotice(String message, String label) {
-      this.message = message;
-      this.label = label;
+    /// The notice while see-through shows an element.
+    ///
+    /// @param extension the module whose request shows it, or null when the user chose it
+    static TerrainNotice through(String element, String extension) {
+      var told = "terrain in front of " + element + " partly transparent.";
+      String message;
+      if (extension == null) message = "Terrain in front of " + element + " is partly transparent.";
+      else if (extension.isEmpty()) message = "An extension made " + told;
+      else
+        message =
+            Character.toUpperCase(extension.charAt(0)) + extension.substring(1) + " made " + told;
+      return new TerrainNotice(message, SEE_THROUGH.label);
     }
   }
 
@@ -317,13 +328,13 @@ final class PreviewNotices {
   }
 
   void terrainNotice(TerrainNotice notice) {
-    if (terrainNotice == notice) return;
+    if (Objects.equals(terrainNotice, notice)) return;
     terrainNotice = notice;
     Buttons.cancelPress(terrainAction);
     if (notice == null) return;
-    terrainText.setText(notice.message);
-    terrainText.getAccessibleContext().setAccessibleName(notice.message);
-    terrainAction.setText(notice.label);
+    terrainText.setText(notice.message());
+    terrainText.getAccessibleContext().setAccessibleName(notice.message());
+    terrainAction.setText(notice.label());
     terrainBar.revalidate();
     terrainBar.repaint();
   }

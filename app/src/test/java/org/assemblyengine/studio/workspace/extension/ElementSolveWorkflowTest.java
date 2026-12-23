@@ -76,7 +76,7 @@ class ElementSolveWorkflowTest {
       var recall = site.recall();
       assertEquals(site.initialTarget, recall.intent().target());
       assertEquals("Loading solve options for grade.", recall.unavailableReason());
-      site.solves.selectForSolve(recall.intent());
+      site.solves.selectForSolve(recall.intent(), Runnable::run);
       assertNull(site.selection.current());
       site.catalogReady = true;
       site.solves.refresh();
@@ -247,7 +247,7 @@ class ElementSolveWorkflowTest {
       }
       var recall = site.solves.rememberedSolve();
       assertTrue(recall == null || recall.unavailableReason() != null);
-      site.solves.selectForSolve(remembered);
+      site.solves.selectForSolve(remembered, Runnable::run);
       assertNull(site.selection.current());
     });
     assertEquals(List.of(), edt(site::invoked));
@@ -259,7 +259,7 @@ class ElementSolveWorkflowTest {
     SwingUtilities.invokeAndWait(() -> {
       site.rememberSelection();
       site.onElements = () -> site.onCheckRevision = () -> site.connection++;
-      site.solves.selectForSolve(site.recall().intent());
+      site.solves.selectForSolve(site.recall().intent(), Runnable::run);
       assertNull(site.selection.current());
       site.onElements = () -> {};
       site.onCheckRevision = () -> {};
@@ -335,7 +335,7 @@ class ElementSolveWorkflowTest {
       site.checking = true;
       var intent = site.solves.planTarget(List.of(ELEMENT));
       assertNotNull(intent);
-      site.solves.selectForSolve(intent);
+      site.solves.selectForSolve(intent, Runnable::run);
       assertTrue(site.solves.waitingForCheck());
       if (moved) site.boundFile = OTHER;
       site.checking = false;
@@ -462,7 +462,7 @@ class ElementSolveWorkflowTest {
     }
 
     private void requestRemembered() {
-      solves.selectForSolve(recall().intent());
+      solves.selectForSolve(recall().intent(), Runnable::run);
       solves.refresh();
     }
 

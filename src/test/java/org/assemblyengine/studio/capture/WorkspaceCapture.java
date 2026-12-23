@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
@@ -188,6 +189,10 @@ public final class WorkspaceCapture {
           workspace(DemoSite.openLocal(CaptureSites.deep(preferences.directory())), preferences);
       case AGENT_WORKING -> withAgent(CaptureAgent.Pause.WORKING, preferences);
       case AGENT_ASKING -> withAgent(CaptureAgent.Pause.ASKING, preferences);
+      case EXTENSION ->
+          withEngine(CaptureSites.extension(root, preferences.directory()), preferences);
+      case TUNNEL -> withEngine(CaptureSites.tunnel(root, preferences.directory()), preferences);
+      case KITS -> withEngine(CaptureSites.kits(preferences.directory()), preferences);
     };
   }
 
@@ -197,6 +202,14 @@ public final class WorkspaceCapture {
     var pavilion = options.root().resolve("demo/starter/sites/pavilion");
     return workspace(
         DemoSite.openLocal(CaptureSites.copy(pavilion, preferences.directory())), preferences);
+  }
+
+  private JFrame withEngine(Path folder, StudioPreferences preferences) throws IOException {
+    var runtime = Objects.requireNonNull(System.getenv("AE_TEST_RUNTIME"), "AE_TEST_RUNTIME");
+    preferences.setEnginePath(Path.of(runtime, "ae"));
+    var site = DemoSite.openLocal(folder);
+    preferences.setSiteTrust(site.root(), true);
+    return workspace(site, preferences);
   }
 
   private static JFrame workspace(DemoSite site, StudioPreferences preferences) {

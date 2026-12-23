@@ -649,6 +649,7 @@ class WorkspaceDesignStatusLiveTest {
               return true;
             }),
         () -> "Solve did not become clickable");
+    SolvePreviewSteps.start(view);
   }
 
   private static String text(Component view, String name) {

@@ -179,6 +179,7 @@ class ExtensionSiteIsolationTest {
                   new Jobs.Request(
                       "trace", Map.of("path", "piece.ae", "line", "0", "character", "0")));
         });
+    SolvePreviewSteps.start(site.view());
     awaitState(() -> "running".equals(job.current().state()), "the job to start in " + site.root());
     return job;
   }

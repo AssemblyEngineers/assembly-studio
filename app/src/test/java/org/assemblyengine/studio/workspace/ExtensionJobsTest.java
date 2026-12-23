@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -26,6 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -76,6 +78,8 @@ class ExtensionJobsTest {
   private final List<String> notices = new ArrayList<>();
   private Notice currentProblem;
   private final AtomicLong generation = new AtomicLong();
+  private final List<LanguageServer.Element> elements = new ArrayList<>();
+  private final AtomicBoolean outdated = new AtomicBoolean();
   private final RunLog runs = new RunLog();
   private final JobPreviews previews = ReviewTestHooks.jobPreviews(Path.of("/site"));
   private final List<String> completed = new ArrayList<>();
@@ -429,6 +433,11 @@ class ExtensionJobsTest {
 
   private LanguageServer language(
       LanguageServer.State state, LanguageServer.ElementKey target, boolean checking) {
+    return language(state, target, new AtomicBoolean(checking));
+  }
+
+  private LanguageServer language(
+      LanguageServer.State state, LanguageServer.ElementKey target, AtomicBoolean checking) {
     return (LanguageServer)
         java.lang.reflect.Proxy.newProxyInstance(
             LanguageServer.class.getClassLoader(),
@@ -438,8 +447,10 @@ class ExtensionJobsTest {
                   case "state" -> state;
                   case "connectionGeneration" -> generation.get();
                   case "designSourceRevision" -> 0L;
-                  case "checkingDesign" -> checking;
+                  case "checkingDesign" -> checking.get();
+                  case "designCurrent" -> !checking.get() && !outdated.get();
                   case "retainedTarget" -> java.util.Optional.ofNullable(target);
+                  case "elements" -> List.copyOf(elements);
                   case "request", "subscribe" -> protocolCall(owner, method, args);
                   default -> throw new AssertionError(method);
                 });
@@ -854,6 +865,460 @@ class ExtensionJobsTest {
       return null;
     });
     assertTrue(channel.listeners.isEmpty());
+  }
+
+  // Plant: a start that reaches the engine while the builder is still being asked.
+  @Test
+  void aSolveWaitsForTheBuilderBeforeAnythingIsAskedOfTheEngine() throws Exception {
+    open(new JobClient(channel));
+    var window = askedBy();
+    start(REQUEST);
+    answerSolverList(channel.next("ae/job/list"));
+    await(update -> update.message().equals("Waiting for you to start the solve."));
+    ui(() -> {
+      assertEquals(new ExtensionJobs.Solve(null, COMPONENT, "profile", null), window.asked);
+      assertTrue(jobs.busy());
+      assertEquals("Waiting for you to start the solve", jobs.activeJob());
+      assertTrue(channel.calls.isEmpty());
+      window.start.run();
+      return null;
+    });
+    channel.next("ae/job/start");
+  }
+
+  // Plant: a cancelled question leaves the job in progress, or its preview on show.
+  @Test
+  void aSolveCancelledWhileItWaitsNeverStartsAndTakesTheQuestionDown() throws Exception {
+    open(new JobClient(channel));
+    var window = askedBy();
+    start(REQUEST);
+    answerSolverList(channel.next("ae/job/list"));
+    await(update -> update.message().equals("Waiting for you to start the solve."));
+    ui(() -> {
+      window.cancel.run();
+      assertEquals("cancelled", handle.current().state());
+      assertFalse(jobs.busy());
+      assertEquals(1, window.dismissed);
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
+
+    start(REQUEST);
+    answerSolverList(channel.next("ae/job/list"));
+    await(update -> update.message().equals("Waiting for you to start the solve."));
+    ui(() -> {
+      jobs.close();
+      assertEquals(2, window.dismissed);
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  // Plant: a second preview opened over the first, so one of the two is never answered.
+  @Test
+  void anotherSolveThatWaitsRefusesThisOneAndARefusedOutOfDateSolveSaysWhy() throws Exception {
+    open(new JobClient(channel));
+    var window = askedBy();
+    window.waiting = true;
+    ui(() -> {
+      var refusal = assertThrows(ExtensionCalls.Refusal.class, () -> jobs.start(REQUEST));
+      assertEquals(refusal.getMessage(), currentProblem.message());
+      assertFalse(jobs.busy());
+      assertEquals(1, window.keysTaken, "the waiting card gets the keys");
+      window.refusal = "The engine is not ready.";
+      refusal = assertThrows(ExtensionCalls.Refusal.class, jobs::solveOutOfDate);
+      assertEquals("The engine is not ready.", refusal.getMessage());
+      assertEquals("The engine is not ready.", currentProblem.message());
+      assertEquals(2, window.keysTaken);
+      window.refusal = null;
+      jobs.solveOutOfDate();
+      assertNull(currentProblem);
+      jobs.close();
+      assertThrows(IllegalStateException.class, jobs::solveOutOfDate);
+      assertEquals(2, window.outOfDate);
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  // Plants: a stop or a confirmation thrown away when the solve is asked for, so that cancelling
+  // the question loses them although nothing ran.
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void theLastStopStandsUntilASolveGoesAhead(boolean skipped) throws Exception {
+    var target = new LanguageServer.ElementKey("decks.ae", 0, 0, "de".repeat(32));
+    open(language(LanguageServer.State.READY, target, false));
+    var window = askedBy();
+    var request = Jobs.Request.forElement("profile", "crossing");
+    startAndAnswer(request, window);
+    var reply = result("stopped", null);
+    reply.put(
+        "report",
+        Map.of(
+            "summary",
+            "No room.",
+            "stops",
+            List.of(
+                Map.of(
+                    "reason",
+                    "No room",
+                    "box",
+                    Map.of("min", List.of(0, 0, 0), "max", List.of(1, 1, 1))))));
+    var first = channel.next("ae/job/start");
+    first.answer(Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/"));
+    channel.next("ae/job/result").answer(reply);
+    await(update -> update.state().equals("stopped"));
+
+    start(request);
+    answerSolverList(channel.next("ae/job/list"));
+    await(update -> update.message().equals("Waiting for you to start the solve."));
+    ui(() -> {
+      assertTrue(jobs.latestStop("crossing").isPresent(), "asked for, nothing has run");
+      window.cancel.run();
+      assertTrue(jobs.latestStop("crossing").isPresent(), "cancelled, nothing has run");
+      assertEquals(1, window.starting);
+      window.skip = skipped;
+      return null;
+    });
+
+    startAndAnswer(request, window);
+    var start = channel.next("ae/job/start");
+    ui(() -> {
+      assertTrue(jobs.latestStop("crossing").isPresent(), "the engine has not taken the solve");
+      assertEquals(1, window.starting);
+      return null;
+    });
+    start.answer(Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/"));
+    channel.next("ae/job/result");
+    await(update -> update.state().equals("running"));
+    ui(() -> {
+      assertTrue(jobs.latestStop("crossing").isEmpty());
+      assertEquals(2, window.starting);
+      return null;
+    });
+  }
+
+  // Plant: a second solve that reached the preview while the solvers were listed is asked anyway,
+  // which the preview refuses with an error.
+  @Test
+  void aSolveThatStartsToWaitWhileTheSolversAreListedRefusesThisOne() throws Exception {
+    open(new JobClient(channel));
+    var window = askedBy();
+    start(REQUEST);
+    var list = channel.next("ae/job/list");
+    ui(() -> window.waiting = true);
+    answerSolverList(list);
+    var failed = await(update -> update.state().equals("failed"));
+    assertEquals(ExtensionJobs.SOLVE_WAITING, failed.message());
+    ui(() -> {
+      assertEquals(ExtensionJobs.SOLVE_WAITING, currentProblem.message());
+      assertEquals(1, window.keysTaken, "the waiting card gets the keys");
+      assertNull(window.asked);
+      assertFalse(jobs.busy());
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  // Plants: an element named when the preview opened and never read again, so that Enter solves
+  // another one than the card shows; and a name read while a design check is still to move it.
+  @Test
+  void aSolveByPositionIsReadAgainAgainstTheDesignAsItIsNow() throws Exception {
+    var checking = new AtomicBoolean();
+    elements.add(element("first", 0, 4));
+    open(language(LanguageServer.State.READY, null, checking));
+    var window = askedBy();
+    start(REQUEST);
+    answerSolverList(channel.next("ae/job/list"));
+    await(update -> update.message().equals("Waiting for you to start the solve."));
+    ui(() -> {
+      assertEquals("first", window.asked.element());
+      elements.set(0, element("second", 0, 4));
+      elements.add(element("first", 6, 10));
+      assertEquals("second", window.reread.get().element());
+      assertNull(window.reread.get().unavailable());
+      checking.set(true);
+      assertEquals(EditorPanel.SOLVE_ADMISSION_WAIT, window.reread.get().unavailable());
+      checking.set(false);
+      outdated.set(true);
+      assertNotNull(window.reread.get().unavailable(), "no check is coming to name the element");
+      var named = List.copyOf(elements);
+      elements.clear();
+      assertNull(window.reread.get().unavailable(), "with no name on show nothing is claimed");
+      elements.addAll(named);
+      outdated.set(false);
+      window.start.run();
+      assertEquals("Solving second", jobs.activeJob());
+      return null;
+    });
+    channel.next("ae/job/start");
+  }
+
+  // Plant: a refusal takes the place of the running solve's notice, and its Stop goes with it.
+  @Test
+  void aRefusedOutOfDateSolveLeavesARunningSolveItsNotice() throws Exception {
+    open(new JobClient(channel));
+    var window = askedBy();
+    start(REQUEST);
+    answerSolverList(channel.next("ae/job/list"));
+    await(update -> update.message().equals("Waiting for you to start the solve."));
+    ui(() -> {
+      window.start.run();
+      return null;
+    });
+    channel.next("ae/job/start").answer(Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/"));
+    channel.next("ae/job/result");
+    await(update -> update.state().equals("running"));
+    var running = ui(() -> currentProblem);
+    assertEquals("tools.cancel-job", running.actionId());
+    ui(() -> {
+      window.refusal = "The engine is not ready.";
+      assertThrows(ExtensionCalls.Refusal.class, jobs::solveOutOfDate);
+      assertEquals(running, currentProblem);
+      assertEquals("The engine is not ready.", notices.getLast());
+      return null;
+    });
+  }
+
+  // Plant: Stop pressed before the start is answered, and then refused, leaves the last stop and
+  // the last accepted solve standing beside a solve that runs.
+  @Test
+  void aStopThatFailsAfterALateStartSaysTheSolveWentAhead() throws Exception {
+    var window = stoppedOnceAndAskedAgain();
+    var start = channel.next("ae/job/start");
+    ui(() -> {
+      handle.cancel();
+      return null;
+    });
+    start.answer(Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/"));
+    var cancel = channel.next("ae/job/cancel");
+    ui(() -> {
+      assertEquals(1, window.starting, "it may yet be stopped before anything runs");
+      assertTrue(jobs.latestStop("crossing").isPresent());
+      return null;
+    });
+    cancel.future().completeExceptionally(new IOException("Cancel disconnected"));
+    await(update -> update.message().contains("couldn’t stop"));
+    ui(() -> {
+      assertEquals(2, window.starting);
+      assertTrue(jobs.latestStop("crossing").isEmpty());
+      return null;
+    });
+    channel.next("ae/job/result");
+    ui(() -> {
+      handle.cancel();
+      return null;
+    });
+    channel
+        .next("ae/job/cancel")
+        .future()
+        .completeExceptionally(new IOException("Cancel disconnected again"));
+    await(update -> update.message().contains("couldn’t stop"));
+    ui(() -> {
+      assertEquals(2, window.starting, "said once for each solve");
+      return null;
+    });
+  }
+
+  // Plant: a connection that drops after the start was sent leaves the last accepted solve and its
+  // Undo on show beside a solve that may be running.
+  @Test
+  void aConnectionLostAfterTheStartWasSentSaysTheSolveWentAhead() throws Exception {
+    var window = stoppedOnceAndAskedAgain();
+    channel.next("ae/job/start");
+    ui(() -> {
+      assertEquals(1, window.starting);
+      generation.incrementAndGet();
+      jobs.connectionChanged();
+      assertFalse(jobs.busy());
+      assertEquals(2, window.starting);
+      return null;
+    });
+  }
+
+  // Plant: a start whose reply is lost is treated as one that never ran.
+  @Test
+  void aLostStartReplySaysTheSolveWentAheadOnce() throws Exception {
+    var window = stoppedOnceAndAskedAgain();
+    channel
+        .next("ae/job/start")
+        .future()
+        .completeExceptionally(new IOException("Reply disconnected"));
+    await(update -> update.message().contains("may still be running"));
+    ui(() -> {
+      assertEquals(2, window.starting);
+      assertTrue(jobs.latestStop("crossing").isEmpty());
+      generation.incrementAndGet();
+      jobs.connectionChanged();
+      assertEquals(2, window.starting, "said once for each solve");
+      return null;
+    });
+  }
+
+  /// Solves `crossing` into a stop, asks for it again and starts it, so that the start is on its
+  /// way to the engine with the stop still standing.
+  private Asked stoppedOnceAndAskedAgain() throws Exception {
+    var target = new LanguageServer.ElementKey("decks.ae", 0, 0, "de".repeat(32));
+    open(language(LanguageServer.State.READY, target, false));
+    var window = askedBy();
+    var request = Jobs.Request.forElement("profile", "crossing");
+    startAndAnswer(request, window);
+    var reply = result("stopped", null);
+    reply.put(
+        "report",
+        Map.of(
+            "summary",
+            "No room.",
+            "stops",
+            List.of(
+                Map.of(
+                    "reason",
+                    "No room",
+                    "box",
+                    Map.of("min", List.of(0, 0, 0), "max", List.of(1, 1, 1))))));
+    channel.next("ae/job/start").answer(Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/"));
+    channel.next("ae/job/result").answer(reply);
+    await(update -> update.state().equals("stopped"));
+    updates.clear();
+    startAndAnswer(request, window);
+    return window;
+  }
+
+  // Plant: a position outside every block is named after one, so that the card shows an element the
+  // engine will not solve.
+  @Test
+  void aPositionNamesAnElementOnlyInsideItsBlock() throws Exception {
+    open(language(LanguageServer.State.READY, null, false));
+    var window = askedBy();
+    start(new Jobs.Request("profile", Map.of("path", "decks.ae", "line", "2", "character", "5")));
+    answerSolverList(channel.next("ae/job/list"));
+    await(update -> update.message().equals("Waiting for you to start the solve."));
+    ui(() -> {
+      record Block(int first, int firstCharacter, int last, int endCharacter, boolean holds) {}
+      for (var block :
+          List.of(
+              new Block(2, 4, 4, 0, true),
+              new Block(2, 6, 4, 0, false),
+              new Block(0, 9, 4, 0, true),
+              new Block(0, 0, 2, 6, true),
+              new Block(0, 0, 2, 5, false),
+              new Block(3, 0, 4, 0, false),
+              new Block(0, 0, 1, 9, false))) {
+        elements.clear();
+        elements.add(
+            new LanguageServer.Element(
+                "deck",
+                "deck",
+                COMPONENT,
+                "decks.ae",
+                block.first(),
+                block.last(),
+                null,
+                block.firstCharacter(),
+                block.endCharacter(),
+                List.of()));
+        assertEquals(
+            block.holds() ? "deck" : null, window.reread.get().element(), block.toString());
+      }
+      return null;
+    });
+  }
+
+  private static LanguageServer.Element element(String name, int first, int last) {
+    return new LanguageServer.Element(
+        name, "deck", COMPONENT, "decks.ae", first, last, null, 0, 1, List.of());
+  }
+
+  private void startAndAnswer(Jobs.Request request, Asked window) throws Exception {
+    start(request);
+    answerSolverList(channel.next("ae/job/list"));
+    if (window.skip) return;
+    await(update -> update.message().equals("Waiting for you to start the solve."));
+    ui(() -> {
+      window.start.run();
+      return null;
+    });
+  }
+
+  private void open(LanguageServer language) throws Exception {
+    ui(() -> {
+      jobs =
+          new ExtensionJobs(
+              COMPONENT,
+              language,
+              editor,
+              runs,
+              previews,
+              notices::add,
+              this::problem,
+              completed::add,
+              () -> {});
+      return null;
+    });
+  }
+
+  private Asked askedBy() throws Exception {
+    var window = new Asked();
+    ui(() -> {
+      jobs.window(window);
+      return null;
+    });
+    return window;
+  }
+
+  /// A window that asks the builder and keeps the answers for the test to give.
+  private static final class Asked implements ExtensionJobs.Window {
+    boolean waiting;
+    String refusal;
+    boolean skip;
+    ExtensionJobs.Solve asked;
+    Supplier<ExtensionJobs.Solve> reread;
+    int starting;
+    int keysTaken;
+    Runnable start;
+    Runnable cancel;
+    int dismissed;
+    int outOfDate;
+
+    @Override
+    public boolean waiting() {
+      return waiting;
+    }
+
+    @Override
+    public BooleanSupplier typing() {
+      return () -> false;
+    }
+
+    @Override
+    public Runnable ask(
+        Supplier<ExtensionJobs.Solve> solve,
+        Runnable start,
+        Runnable cancel,
+        BooleanSupplier typed) {
+      if (skip) return null;
+      asked = solve.get();
+      reread = solve;
+      this.start = start;
+      this.cancel = cancel;
+      return () -> dismissed++;
+    }
+
+    @Override
+    public void takeKeys(BooleanSupplier typed) {
+      keysTaken++;
+    }
+
+    @Override
+    public void starting() {
+      starting++;
+    }
+
+    @Override
+    public Optional<String> solveOutOfDate() {
+      outOfDate++;
+      return Optional.ofNullable(refusal);
+    }
   }
 
   @Test

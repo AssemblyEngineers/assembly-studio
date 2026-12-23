@@ -79,7 +79,9 @@ import org.assemblyengine.studio.workspace.dock.PaneRegistry;
 import org.assemblyengine.studio.workspace.dock.PaneResize;
 import org.assemblyengine.studio.workspace.dock.PaneSpec;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
+import org.assemblyengine.studio.workspace.dock.WindowPlacement;
 import org.assemblyengine.studio.workspace.dock.WorkspaceFit;
+import org.assemblyengine.studio.workspace.dock.WorkspacePanes;
 import org.assemblyengine.studio.workspace.run.RunPane;
 import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough;
 
@@ -142,6 +144,14 @@ public final class StudioDesk extends StudioPanel
   private Map<String, Object> beforeInspect;
   private long revision;
   private PaneLayout.Sizes saved = PaneLayout.Sizes.defaults();
+  // The profile panel comes and goes with the module that supplies it, which loads after the
+  // arrangement is restored. Where it was waits here until it is back.
+  private Place away;
+
+  /// Where a pane was: its region, whether it was the one in front there and whether it floated.
+  ///
+  /// @param bounds where its floating window was, or null when that is not known
+  private record Place(PaneRegion region, boolean front, boolean floating, Rectangle bounds) {}
 
   StudioDesk(PaneRegistry registry, WorkspaceView owner) {
     this(registry, owner, BackgroundRead.readers());
@@ -461,7 +471,7 @@ public final class StudioDesk extends StudioPanel
       page.add(head, BorderLayout.NORTH);
       var actions = (JPanel) head.getComponent(0);
       switch (pane.id()) {
-        case "run", "findings" ->
+        case "run", "findings", WorkspacePanes.PROFILE ->
             drawerControls = mountDrawerControls(pane, actions, dockedControls);
         case "site" -> actions.add(command(owner, "file.new-design", "New file", "design-file"));
         case "inspector" -> {
@@ -490,7 +500,11 @@ public final class StudioDesk extends StudioPanel
 
   private DrawerControls mountDrawerControls(
       PaneSpec pane, JPanel toolbar, List<Command> dockedControls) {
-    var other = registry.find(pane.id().equals("run") ? "findings" : "run");
+    // Run and Findings each offer the other. The profile has its button on the rail only.
+    var other =
+        pane.id().equals(WorkspacePanes.PROFILE)
+            ? null
+            : registry.find(pane.id().equals("run") ? "findings" : "run");
     if (other != null)
       addDockedControl(
           toolbar, dockedControls, command(owner, other.viewAction(), other.title(), other.icon()));
@@ -633,12 +647,79 @@ public final class StudioDesk extends StudioPanel
   @Override
   public void added(PaneSpec pane) {
     mount(pane);
+    comeBack(pane);
     rebuildRail();
     sync();
   }
 
+  private void comeBack(PaneSpec pane) {
+    var was = away;
+    var id = pane.id();
+    if (was == null || !id.equals(WorkspacePanes.PROFILE)) return;
+    away = null;
+    placePage(pane, was.region());
+    if (was.floating()) {
+      // A module that reloads while the builder works must not take the keyboard from them.
+      if (isShowing()) floatPane(id, was.bounds(), false);
+      else showPane(id);
+    } else if (was.front()) {
+      switch (was.region()) {
+        case LEFT -> {
+          automatic = false;
+          active = id;
+        }
+        case RIGHT -> pinned = id;
+        case BOTTOM -> output = id;
+        case CENTER -> document = id;
+      }
+    }
+  }
+
+  /// Another pane took or gave up the front of a region, so an absent pane no longer claims it.
+  private void forgetFront(PaneRegion region) {
+    if (away != null && away.region() == region)
+      away = new Place(region, false, away.floating(), away.bounds());
+  }
+
+  /// Where a saved arrangement had the profile panel, or null when it had it nowhere to speak of.
+  private static Place awayIn(Map<String, Object> fields, boolean reopening) {
+    var id = WorkspacePanes.PROFILE;
+    var region = PaneRegion.BOTTOM;
+    if (fields.get("locations") instanceof Map<?, ?> locations
+        && locations.get(id) instanceof String name)
+      for (var candidate : PaneRegion.values())
+        if (candidate.name().equals(name)) region = candidate;
+    boolean front = id.equals(fields.get(slot(region)));
+    boolean floating = fields.get("floating") instanceof List<?> list && list.contains(id);
+    // A reopened site docks what floated, in front of its region, so no window opens on its own.
+    if (floating && reopening) return new Place(region, true, false, null);
+    return front || floating || region != PaneRegion.BOTTOM
+        ? new Place(region, front, floating, null)
+        : null;
+  }
+
+  /// The field of a saved arrangement that names the pane in front of a region.
+  private static String slot(PaneRegion region) {
+    return switch (region) {
+      case LEFT -> "active";
+      case RIGHT -> "pinned";
+      case BOTTOM -> "output";
+      case CENTER -> "source";
+    };
+  }
+
   @Override
   public void removed(PaneSpec pane) {
+    var id = pane.id();
+    if (id.equals(WorkspacePanes.PROFILE)) {
+      var detached = floating.get(id);
+      away =
+          new Place(
+              region(pane),
+              id.equals(active) || id.equals(pinned) || id.equals(output) || id.equals(document),
+              detached != null,
+              detached == null ? null : detached.window.getBounds());
+    }
     unfloat(pane.id());
     moved.remove(pane.id());
     closed.remove(pane.id());
@@ -820,6 +901,7 @@ public final class StudioDesk extends StudioPanel
     if (pane == null) return;
     revision++;
     closed.remove(id);
+    forgetFront(region(pane));
     var detached = floating.get(id);
     if (detached != null) {
       detached.window.toFront();
@@ -889,6 +971,7 @@ public final class StudioDesk extends StudioPanel
     var spec = registry.find(id);
     if (spec == null || !spec.closable()) return;
     revision++;
+    forgetFront(region(spec));
     clearSlot(id);
     unfloat(id);
     closed.remove(id);
@@ -1072,6 +1155,12 @@ public final class StudioDesk extends StudioPanel
 
   @Override
   public void floatPane(String id) {
+    floatPane(id, null, true);
+  }
+
+  /// Moves a pane into its own window, at `bounds` when they are known and a screen still shows
+  /// them. The window takes the keyboard only when `focus` is set.
+  private void floatPane(String id, Rectangle bounds, boolean focus) {
     var pane = registry.find(id);
     if (pane == null
         || !pane.floatable()
@@ -1087,13 +1176,21 @@ public final class StudioDesk extends StudioPanel
     closed.remove(id);
     floating.put(id, detached);
     page.detachInto(dialog);
-    dialog.setSize(
-        Math.max(px("dock-properties-width"), size.width),
-        Math.max(px("layout-preview-min-height"), size.height));
-    dialog.setLocationRelativeTo(this);
+    // The screen the bounds were on may be gone.
+    var back = WindowPlacement.returned(bounds, WindowPlacement.screens());
+    if (back != null) dialog.setBounds(back);
+    else {
+      dialog.setSize(
+          Math.max(px("dock-properties-width"), size.width),
+          Math.max(px("layout-preview-min-height"), size.height));
+      dialog.setLocationRelativeTo(this);
+    }
     sync();
+    if (!focus) dialog.setAutoRequestFocus(false);
     dialog.setVisible(true);
-    DockHost.focusIn(pane.component());
+    if (focus) DockHost.focusIn(pane.component());
+    // Raising the window later, to show the pane, is a request for it.
+    else dialog.setAutoRequestFocus(true);
   }
 
   private final class FloatingPane {
@@ -1181,7 +1278,21 @@ public final class StudioDesk extends StudioPanel
     fields.put("locations", locations);
     fields.put("floating", List.copyOf(floating.keySet()));
     if (includeView) fields.put("scene", owner.layoutView());
+    if (away != null) keepAway(fields, locations);
     return fields;
+  }
+
+  /// Keeps what was known of an absent pane, so that a window closed before it came back does not
+  /// lose its place.
+  private void keepAway(Map<String, Object> fields, Map<String, String> locations) {
+    var id = WorkspacePanes.PROFILE;
+    if (away.region() != PaneRegion.BOTTOM) locations.put(id, away.region().name());
+    if (away.front()) fields.put(slot(away.region()), id);
+    if (away.floating()) {
+      var detached = new ArrayList<>(floating.keySet());
+      detached.add(id);
+      fields.put("floating", detached);
+    }
   }
 
   private String available(Object value, PaneRegion target, String fallback) {
@@ -1237,6 +1348,7 @@ public final class StudioDesk extends StudioPanel
           if (!reopening && isShowing()) floatPane(id);
           else showPane(id);
         }
+    if (registry.find(WorkspacePanes.PROFILE) == null) away = awayIn(fields, reopening);
     sync();
     arranged.run();
   }
@@ -1406,6 +1518,7 @@ public final class StudioDesk extends StudioPanel
     lastSurface = "editor";
     previewOnly = false;
     beforeInspect = null;
+    away = null;
     closed.clear();
     for (var id : List.copyOf(floating.keySet())) unfloat(id);
     for (var pane : registry.panes()) placePage(pane, pane.region());

@@ -125,6 +125,24 @@ public class WorkspaceModesTest {
   }
 
   @Test
+  void seeThroughSelectionShowsItsCheckAndShowBuriedCellsTurnsItOff() throws Exception {
+    onEdt(() -> {
+      var id = "scene.see-through-selection";
+      view.reveal("platform_deck");
+      assertNull(view.unavailableReason(id));
+      assertFalse(view.isActionSelected(id));
+      view.run(id);
+      assertTrue(view.isActionSelected(id));
+      assertEquals("platform_deck", view.view3dPane().seeThroughElementChosen());
+      var seeThrough = org.assemblyengine.studio.actions.Actions.get("scene.toggle-see-through");
+      assertEquals("Hide buried cells", view.actionName(seeThrough));
+      view.run("scene.toggle-see-through");
+      assertFalse(view.isActionSelected(id));
+      assertFalse(view.view3dPane().isSeeThrough());
+    });
+  }
+
+  @Test
   void topShowsEveryRecordedLayer() throws Exception {
     onEdt(() -> {
       view.run("scene.mode-plan");

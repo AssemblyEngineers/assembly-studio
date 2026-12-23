@@ -58,6 +58,8 @@ final class PreviewCanvas {
   private static final Integer DIVIDER_LAYER = JLayeredPane.PALETTE_LAYER - 1;
   private PlanChangesBar planBar;
   private SplitDivider divider;
+  // Whether the view on the canvas is one the palette stands over.
+  private boolean paletteShown = true;
   private AnnotationBar annotationBar;
   private AnnotationPopover annotationPopover;
   private Supplier<Rectangle> annotationPopoverAnchor;
@@ -156,7 +158,7 @@ final class PreviewCanvas {
   private int layOutPalette(int bottomReserve, int gap) {
     if (palette == null) return 0;
     var size = palette.getPreferredSize();
-    if (!palette.isVisible() || size.width <= 0 || size.height <= 0) {
+    if (!paletteShown || !palette.isVisible() || size.width <= 0 || size.height <= 0) {
       paletteLayer.setBounds(0, 0, 0, 0);
       return 0;
     }
@@ -174,6 +176,9 @@ final class PreviewCanvas {
   /// `space-8` past its trailing edge, or 0 while the palette is hidden or has no size. It reads
   /// the palette's preferred width, which is where the next layout puts it, so the pane's own
   /// layout can frame the scene before the canvas has laid the palette out.
+  ///
+  /// [#paletteShown] does not count here: a camera set while the chart is showing is seen in the 3D
+  /// view, which has the palette.
   int paletteClearEdge() {
     if (palette == null || !palette.isVisible()) return 0;
     var size = palette.getPreferredSize();
@@ -188,11 +193,21 @@ final class PreviewCanvas {
     return paletteLayer.getBounds();
   }
 
+  /// Takes the palette off the canvas, or puts it back. Off the canvas it takes no click and no
+  /// stop in the focus traversal, and its commands stay in the menus and the command palette.
+  void paletteShown(boolean shown) {
+    if (paletteShown == shown) return;
+    paletteShown = shown;
+    if (paletteLayer != null) paletteLayer.setVisible(shown);
+    canvas.revalidate();
+  }
+
   /// Floats the drawing tools over the canvas, in place of an earlier palette.
   void palette(JComponent tools) {
     if (paletteLayer != null) canvas.remove(paletteLayer);
     palette = tools;
     paletteLayer = PaletteEdge.around(tools);
+    paletteLayer.setVisible(paletteShown);
     canvas.add(paletteLayer, JLayeredPane.PALETTE_LAYER);
     canvas.revalidate();
   }

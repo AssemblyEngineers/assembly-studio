@@ -94,13 +94,20 @@ public final class DockArea extends StudioPanel implements DockHost {
   }
 
   private void watchDivider(JSplitPane split, Runnable remember) {
-    // Mouse and keyboard moves both change the location. Ignore the writes made during layout.
+    // Mouse and keyboard moves both change the location. Ignore the writes made during layout, and
+    // those of a keyboard resize, which records its moves when the builder keeps them.
     split.addPropertyChangeListener(
         JSplitPane.DIVIDER_LOCATION_PROPERTY,
         ignored -> {
-          if (!resizing) remember.run();
+          if (!resizing && split.getClientProperty(PaneResize.PENDING) == null) remember.run();
         });
-    split.putClientProperty(PaneResize.SAVE, (Runnable) () -> sizeRevision++);
+    split.putClientProperty(
+        PaneResize.SAVE,
+        (Runnable)
+            () -> {
+              sizeRevision++;
+              remember.run();
+            });
     if (split.getUI() instanceof javax.swing.plaf.basic.BasicSplitPaneUI ui) {
       ui.getDivider()
           .addMouseListener(

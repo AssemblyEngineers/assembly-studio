@@ -542,7 +542,7 @@ class AgentToolTextTest {
         engineEffect("ae plan --snapshot x --registry y").orElseThrow().heading());
     assertEquals(
         "Render plan images?", engineEffect("/opt/e/ae --json render p-1").orElseThrow().heading());
-    assertEquals("Format design files?", engineEffect("ae fmt").orElseThrow().heading());
+    assertEquals("Format design and kit files?", engineEffect("ae fmt").orElseThrow().heading());
     assertTrue(engineEffect("ae fmt --check").isEmpty(), "a check is asked about as it was");
     assertTrue(engineEffect("echo hi").isEmpty(), "Studio cannot say what a shell command does");
     assertTrue(engineEffect("ae plan; rm -rf x").isEmpty(), "a chain is not simple");

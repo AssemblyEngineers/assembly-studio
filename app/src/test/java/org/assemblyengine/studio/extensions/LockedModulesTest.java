@@ -12,9 +12,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.assemblyengine.studio.api.StudioModule;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.testkit.StudioModuleChecks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -43,6 +46,43 @@ class LockedModulesTest {
   }
 
   @Test
+  void aRequiredModuleComesBeforeTheOneThatRequiresItAndThenTheLowerId() throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    StandInComponent.pin(site, "zeta", List.of());
+    StandInComponent.pin(site, "alpha", List.of("bridge"));
+    // Passes alpha's requirement of zeta on, with no Studio part of its own.
+    StandInComponent.pinEngineOnly(site, "bridge", List.of("zeta"));
+    StandInComponent.pin(site, "beta", List.of());
+    assertEquals(
+        List.of("beta", "fixture.test", "zeta", "alpha"), names(site, temporary.resolve("cache")));
+  }
+
+  @Test
+  void componentsThatRequireEachOtherAreStillAllListed() throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    StandInComponent.pin(site, "first", List.of("second"));
+    StandInComponent.pin(site, "second", List.of("first"));
+    assertEquals(
+        List.of("fixture.test", "first", "second"), names(site, temporary.resolve("cache")));
+  }
+
+  @Test
+  void aModuleThatOnlyRequiresACycleStillComesAfterIt() throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    StandInComponent.pin(site, "alpha", List.of("mid"));
+    StandInComponent.pin(site, "mid", List.of("north"));
+    StandInComponent.pin(site, "north", List.of("mid"));
+    assertEquals(
+        List.of("fixture.test", "mid", "north", "alpha"), names(site, temporary.resolve("cache")));
+  }
+
+  private static List<String> names(Path site, Path cache) throws Exception {
+    return LockedModules.read(site, cache).modules().stream()
+        .map(LockedModules.Module::name)
+        .toList();
+  }
+
+  @Test
   void fingerprintMismatchRefusesBeforeReadingMetadataOrExtractingAnything() throws Exception {
     Path site = ExtensionFixtures.copy(temporary.resolve("site"));
     var lock = Json.object(Json.read(site.resolve("ae.lock")));
@@ -61,7 +101,7 @@ class LockedModulesTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"1.0.0", "1.1.0", "1.5.0", "1.9.0", "2.0.0"})
+  @ValueSource(strings = {"1.0.0", "1.1.0", "1.5.0", "1.10.0", "2.0.0"})
   void mismatchedApiHasNoExtractionAndReportsWhy(String version) throws Exception {
     Path site = ExtensionFixtures.copy(temporary.resolve("site"));
     Map<String, byte[]> entries = ExtensionFixtures.component(site);
@@ -76,12 +116,14 @@ class LockedModulesTest {
     assertFalse(problem.message().contains(version));
     assertTrue(problem.details().contains("Extension Studio API: " + version));
     assertTrue(
-        problem.details().contains("Studio supports: 1.6.0, 1.7.0, " + StudioModule.API_VERSION));
+        problem
+            .details()
+            .contains("Studio supports: 1.6.0, 1.7.0, 1.8.0, " + StudioModule.API_VERSION));
     assertFalse(Files.exists(temporary.resolve("cache")));
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"1.6.0", "1.7.0", StudioModule.API_VERSION})
+  @ValueSource(strings = {"1.6.0", "1.7.0", "1.8.0", StudioModule.API_VERSION})
   void aModuleBuiltAgainstAnAdditiveEarlierVersionStillLoads(String version) throws Exception {
     Path site = ExtensionFixtures.copy(temporary.resolve("site"));
     Map<String, byte[]> entries = ExtensionFixtures.component(site);
@@ -93,6 +135,24 @@ class LockedModulesTest {
     var result = LockedModules.read(site, temporary.resolve("cache"));
     assertTrue(result.notices().isEmpty(), () -> result.notices().toString());
     assertEquals(1, result.modules().size());
+  }
+
+  // The checked-in component needs the current API, so this one keeps the proof that bytecode
+  // compiled against an earlier contract still loads and runs.
+  @Test
+  void aComponentCompiledAgainstTheFirstSupportedContractStillLoadsAndRuns() throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    try (var jar = getClass().getResourceAsStream("/extensions/fixture-test-api-1.6.0.jar")) {
+      ExtensionFixtures.pin(
+          site, ExtensionFixtures.entries(Objects.requireNonNull(jar).readAllBytes()));
+    }
+    var result = LockedModules.read(site, temporary.resolve("cache"));
+    assertTrue(result.notices().isEmpty(), () -> result.notices().toString());
+    var module = result.modules().getFirst();
+    try (var loader = new ModuleClassLoader(module.entries())) {
+      var type = loader.loadClass(module.entry()).asSubclass(StudioModule.class);
+      StudioModuleChecks.assertClosesCleanly(type.getConstructor().newInstance());
+    }
   }
 
   @Test

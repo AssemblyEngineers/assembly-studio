@@ -3,12 +3,15 @@ package fixture.test.studio;
 import java.awt.BorderLayout;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import javax.swing.BorderFactory;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.StudioContext;
@@ -27,6 +30,8 @@ public final class Studio implements StudioModule, ProfileSource {
 
   private final List<Registration> registrations = new ArrayList<>();
   private final List<Runnable> profileListeners = new ArrayList<>();
+  // Where the builder last picked on the profile, which the chart marks.
+  private OptionalDouble picked = OptionalDouble.empty();
   private StudioContext context;
   private JPanel pane;
   private JLabel status;
@@ -84,17 +89,81 @@ public final class Studio implements StudioModule, ProfileSource {
                 Optional::empty,
                 this::greet)));
     registrations.add(
+        context.action(
+            new Contributions.Action(
+                "solve-out-of-date",
+                "Solve out of date from test extension",
+                "Ask Studio to solve everything that is out of date.",
+                Optional.of("solve"),
+                Optional.empty(),
+                Optional::empty,
+                () -> context.jobs().solveOutOfDate())));
+    registrations.add(
         context.pane(new Contributions.Pane("status", "Test extension", "right", () -> pane)));
     registrations.add(
-        context.toolbar(new Contributions.ToolbarGroup("tools", "Test tools", List.of("greet"))));
+        context.toolbar(
+            new Contributions.ToolbarGroup(
+                "tools", "Test tools", List.of("greet", "solve-out-of-date"))));
     registrations.add(
         context.inspector(
             new Contributions.InspectorSection(
                 "details", "Test extension details", () -> inspector)));
     registrations.add(context.overlay("guide", () -> guide));
+    var clearance = clearance();
+    registrations.add(context.overlay("clearance", () -> clearance));
     registrations.add(context.checkpointStore(".ae/fixture-test"));
     registrations.add(context.profile("terrain-section", this));
     registrations.add(context.tokens().listen(this::applyTheme));
+  }
+
+  /// A dashed clearance line with its height, the box of an opening and a support to pick.
+  private Viewport.Overlay clearance() {
+    var dimension = "cad-dimension";
+    var stroke = "stroke-selection";
+    var top = new Workspace.Point(7.5, 5.5, 6.5);
+    var support = new Workspace.Point(10, 5, 6);
+    var corner = new Workspace.Point(11, 6, 7);
+    return new Viewport.Overlay(
+        List.of(
+            new Viewport.Line(
+                new Workspace.Point(1, 5.5, 6.5),
+                new Workspace.Point(10, 5.5, 6.5),
+                dimension,
+                stroke,
+                Viewport.LineStyle.DASHED),
+            new Viewport.Line(
+                new Workspace.Point(7.5, 3, 6.5),
+                top,
+                dimension,
+                stroke,
+                Viewport.LineStyle.DASHED),
+            new Viewport.Label(top, "2.5 blocks clear", dimension, "ui-caption"),
+            new Viewport.Outline(
+                new Workspace.Point(2, 4, 5),
+                new Workspace.Point(5, 7, 8),
+                "cad-protection",
+                stroke,
+                Viewport.LineStyle.SOLID),
+            new Viewport.Pickable(
+                List.of(
+                    new Viewport.ShadedColumn(support, corner, "cad-snap"),
+                    new Viewport.Outline(
+                        support, corner, "cad-snap", stroke, Viewport.LineStyle.SOLID)),
+                "Show the support",
+                this::showSupport)),
+        List.of(
+            new Viewport.LegendEntry("Clearance", dimension),
+            new Viewport.LegendEntry("Opening", "cad-protection"),
+            new Viewport.LegendEntry("Support", "cad-snap")),
+        "");
+  }
+
+  private void showSupport() {
+    status.setText("Support picked");
+    var target = new Workspace.Point(10.5, 5.5, 6.5);
+    context
+        .camera()
+        .requestMove(new Workspace.CameraPlace(new Workspace.Point(17, 11, 16), target));
   }
 
   private void showSolveState(Workspace.Selected selected) {
@@ -112,13 +181,54 @@ public final class Studio implements StudioModule, ProfileSource {
     for (var listener : List.copyOf(profileListeners)) listener.run();
   }
 
+  // A short bridge along X from (1, 12), inside the site's first chunk: a level deck over a dip,
+  // on four supports.
   @Override
   public List<Line> lines() {
+    return List.of(new Line("Deck", List.of(new Point(0, 9), new Point(14, 9))));
+  }
+
+  @Override
+  public List<Band> bands() {
+    var surface =
+        List.of(
+            new Point(0, 6),
+            new Point(2, 5),
+            new Point(5, 2),
+            new Point(9, 1),
+            new Point(12, 4),
+            new Point(14, 6));
+    var floor = List.of(new Point(0, 0), new Point(14, 0));
+    return List.of(new Band("Ground", surface, floor, "cad-plan-adopt"));
+  }
+
+  @Override
+  public List<Marker> markers() {
     return List.of(
-        new Line("Intact ground", List.of(new Point(0, 63), new Point(7, 69), new Point(17, 65))),
-        new Line(
-            "Target",
-            List.of(new Point(0, 63), new Point(7, 66 + invocations % 3), new Point(17, 65))));
+        support(1, 2, 5, MarkerState.NORMAL),
+        support(2, 5, 2, MarkerState.MOVED),
+        support(3, 9, 1, MarkerState.SKIPPED),
+        support(4, 12, 4, MarkerState.WARNING));
+  }
+
+  private static Marker support(int number, int along, int ground, MarkerState state) {
+    var cells = new Jobs.Box(new Jobs.Cell(1 + along, ground, 12), new Jobs.Cell(1 + along, 8, 12));
+    return new Marker("p" + number, along, ground, 9, "P" + number, state, Optional.of(cells));
+  }
+
+  @Override
+  public OptionalDouble selectedAt() {
+    return picked;
+  }
+
+  @Override
+  public void picked(Pick pick) {
+    picked = OptionalDouble.of(pick.distance());
+    status.setText(
+        pick.marker()
+            .map(id -> "Picked " + id.toUpperCase(Locale.ROOT))
+            .orElse("Picked " + Math.round(pick.distance()) + " blocks along"));
+    for (var listener : List.copyOf(profileListeners)) listener.run();
   }
 
   @Override

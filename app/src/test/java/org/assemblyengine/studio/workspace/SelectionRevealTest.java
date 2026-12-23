@@ -16,6 +16,7 @@ import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.event.ActionEvent;
 import java.awt.event.HierarchyEvent;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
@@ -28,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.swing.JButton;
@@ -422,8 +424,84 @@ class SelectionRevealTest {
             new Dimension(width, 900),
             () -> assertBuriedNoticeFits(pane));
       verifyTerrainNoticeAfterThemeSwitch(fixture, theme);
+      verifyElementSeeThrough(fixture, camera);
       verifyBuriedToggle(fixture, camera);
     }
+  }
+
+  // The pointer of the live preview, from the Engine's design cells and the saved ground over them.
+  // The ground's face covers the foundation's cell from one block up.
+  @Test
+  void thePointerReadsTheBuriedCellThatSeeThroughShows() throws Exception {
+    try (var fixture = open(FOUNDATION)) {
+      var view = fixture.view();
+      var pane = fixture.pane();
+      var ground = new Point(7, Terrain.SAVED_FACE - 1, 7);
+      var buried = new Point(7, -62, 7);
+      fixture.terrain().serveBuriedCell();
+      fixture.terrain().answerCells();
+      fixture.showGround();
+      awaitState(() -> !view.sceneLayers().meshes().isEmpty(), "the saved ground face");
+      SwingUtilities.invokeAndWait(() -> {
+        pane.moveTo(new Camera(7.5, -61.5, 7.5, 0, Math.toRadians(89), 20));
+        layout(view);
+        View3dPaneTest.startHeadless(pane);
+      });
+      View3dPaneTest.awaitCurrentSceneFrame(pane);
+      awaitState(() -> ground.equals(pointedAtCenter(pane)), "the ground over the cell");
+
+      var whole = cameraMoves(pane);
+
+      SwingUtilities.invokeAndWait(() -> view.run("scene.see-through-selection"));
+      View3dPaneTest.awaitCurrentSceneFrame(pane);
+      awaitState(() -> buried.equals(pointedAtCenter(pane)), "the cell seen through the ground");
+      assertEquals(whole, cameraMoves(pane), "zooming and walking still go by the ground");
+      View3dPaneTest.awaitCurrentSceneFrame(pane);
+      awaitState(() -> buried.equals(pointedAtCenter(pane)), "back where it was");
+
+      SwingUtilities.invokeAndWait(() -> view.run("scene.see-through-selection"));
+      View3dPaneTest.awaitCurrentSceneFrame(pane);
+      awaitState(() -> ground.equals(pointedAtCenter(pane)), "the ground once it is whole again");
+    }
+  }
+
+  // Where zooming at the middle of the view and walking from there each put the camera. The view
+  // is left where it was.
+  private static List<Camera> cameraMoves(View3dPane pane) throws Exception {
+    var moved = new ArrayList<Camera>();
+    var home = new Camera[1];
+    SwingUtilities.invokeAndWait(() -> {
+      home[0] = pane.camera();
+      pointedAtCenter(pane);
+      pane.zoomAt(0.5, pane.getWidth() / 2, pane.getHeight() / 2);
+      moved.add(pane.camera());
+      pane.moveTo(home[0]);
+    });
+    View3dPaneTest.awaitCurrentSceneFrame(pane);
+    SwingUtilities.invokeAndWait(() -> {
+      pointedAtCenter(pane);
+      pane.walkFromHere();
+      moved.add(pane.camera());
+      pane.leaveWalk();
+      pane.moveTo(home[0]);
+    });
+    return moved;
+  }
+
+  // The cell under the middle of the view, found before returning. Call on the event thread.
+  private static Point pointedAtCenter(View3dPane pane) {
+    pane.dispatchEvent(
+        new MouseEvent(
+            pane,
+            MouseEvent.MOUSE_MOVED,
+            System.currentTimeMillis(),
+            0,
+            pane.getWidth() / 2,
+            pane.getHeight() / 2,
+            0,
+            false));
+    pane.restPointerForTest();
+    return pane.pointedCell().orElse(null);
   }
 
   private static void awaitBuried(View3dPane pane) throws Exception {
@@ -475,6 +553,35 @@ class SelectionRevealTest {
         StudioTheme.refreshTree(fixture.view());
       });
     }
+  }
+
+  // Seeing through to the selection answers the question the row asks, and turning it off asks it
+  // again. The command comes before the element's cells, as with a live Engine, and the window has
+  // to hand them to the preview when they arrive.
+  private static void verifyElementSeeThrough(Fixture fixture, Camera camera) throws Exception {
+    var pane = fixture.pane();
+    awaitBuried(pane);
+    SwingUtilities.invokeAndWait(() -> {
+      fixture.view().run("scene.see-through-selection");
+      assertTrue(pane.seesThroughToSelection());
+      assertFalse(pane.isSeeThrough(), "nothing is dimmed yet, so nothing is claimed");
+      var text = (JTextArea) named(pane, "previewTerrainNotice");
+      assertEquals("Selected cells are below terrain.", text.getText());
+      fixture.terrain().answerCells();
+    });
+    awaitState(pane::isSeeThrough, "see-through once the element's cells arrive");
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(camera, pane.camera());
+      var text = (JTextArea) named(pane, "previewTerrainNotice");
+      assertEquals("Terrain in front of foundation is partly transparent.", text.getText());
+      pressSpace(buriedToggle(pane, "Hide buried cells"));
+      assertFalse(pane.isSeeThrough());
+    });
+    awaitBuried(pane);
+    SwingUtilities.invokeAndWait(() -> {
+      var text = (JTextArea) named(pane, "previewTerrainNotice");
+      assertEquals("Selected cells are below terrain.", text.getText());
+    });
   }
 
   private static void verifyBuriedToggle(Fixture fixture, Camera camera) throws Exception {
@@ -854,6 +961,8 @@ class SelectionRevealTest {
                 switch (method.getName()) {
                   case "state" -> LanguageServer.State.READY;
                   case "context", "chosenContext" -> Optional.ofNullable(terrain.context);
+                  case "onChange" -> terrain.listen((Runnable) args[0]);
+                  case "elementCells" -> terrain.elementCells((String) args[0]);
                   case "elements", "shownElements" -> elements;
                   case "elementVersions", "fileVersions" -> versions;
                   case "elementsSnapshot" -> Optional.of(SNAPSHOT);
@@ -923,9 +1032,35 @@ class SelectionRevealTest {
     private final Path site;
     private final AtomicLong cellReplies = new AtomicLong();
     private volatile LanguageContext context;
+    private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
+    private volatile boolean cellsAnswered;
+    private volatile boolean buriedCell;
 
     Terrain(Path site) {
       this.site = site;
+    }
+
+    Runnable listen(Runnable listener) {
+      listeners.add(listener);
+      return () -> listeners.remove(listener);
+    }
+
+    Optional<LanguageServer.ElementCells> elementCells(String name) {
+      if (!cellsAnswered || !name.equals(FOUNDATION)) return Optional.empty();
+      var runs = List.of(new LanguageServer.Run(-62, 7, 7, 1, "write", "minecraft:stone"));
+      return Optional.of(
+          new LanguageServer.ElementCells(name, Map.of(FILE, 1, "site.ae", 1), runs));
+    }
+
+    // Puts the foundation's one cell, two blocks under the ground's face, in the design's cells.
+    void serveBuriedCell() {
+      buriedCell = true;
+    }
+
+    // As a live Engine does when a read it was asked for comes back.
+    void answerCells() {
+      cellsAnswered = true;
+      listeners.forEach(Runnable::run);
     }
 
     void writeFiles() throws IOException {
@@ -1005,9 +1140,11 @@ class SelectionRevealTest {
       return reply;
     }
 
-    // Selection reveal uses the outline and top faces, so the cell index is empty in any region.
+    // Selection reveal uses the outline and top faces, so the cell index is empty in any region
+    // unless a test asks for the buried cell.
     CompletableFuture<Object> designCells(Map<?, ?> params) {
-      var content = Json.encode(Map.of("region", params.get("region"), "runs", List.of()));
+      var runs = buriedCell ? List.of(buriedRun()) : List.of();
+      var content = Json.encode(Map.of("region", params.get("region"), "runs", runs));
       // Give concurrent requests separate files so a reader never sees a partially rewritten reply.
       var path = ".ae/scene/cells/%064x.json".formatted(cellReplies.incrementAndGet());
       try {
@@ -1030,6 +1167,30 @@ class SelectionRevealTest {
         return CompletableFuture.failedFuture(failure);
       }
     }
+  }
+
+  private static Map<String, Object> buriedRun() {
+    return Map.of(
+        "x",
+        7L,
+        "y",
+        -62L,
+        "z",
+        7L,
+        "length",
+        1L,
+        "role",
+        "write",
+        "owner",
+        FOUNDATION,
+        "block",
+        "minecraft:stone",
+        "held",
+        false,
+        "in_place",
+        false,
+        "properties",
+        Map.of());
   }
 
   private record Fixture(WorkspaceView view, Terrain terrain) implements AutoCloseable {

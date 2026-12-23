@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.contracts.DiskOrder;
@@ -71,7 +72,8 @@ class SiteStateStoreTest {
             new SiteState.Dated(1794900030000L, SiteState.DateSource.CONFIRMED, "", true),
             "r-000000000001",
             new SiteState.Dated(
-                1794900060000L, SiteState.DateSource.SEEN, "p-0123456789abcdef apply")));
+                1794900060000L, SiteState.DateSource.SEEN, "p-0123456789abcdef apply")),
+        Set.of("earthworks/kept-areas", "earthworks/work-limit"));
   }
 
   @Test
@@ -181,6 +183,22 @@ class SiteStateStoreTest {
     var text = Files.readString(store.file());
     assertTrue(text.contains("\"framingGeneration\": " + SiteState.View.FRAMING_GENERATION));
     assertEquals(SiteState.View.FRAMING_GENERATION, store.load().view().framingGeneration());
+  }
+
+  @Test
+  void theElementSeenThroughToIsSavedWithTheViewAndAbsentFromOlderFiles() throws Exception {
+    var store =
+        storeWith(
+            """
+            {"format": 1, "view": {"mode": "SCENE", "seeThrough": true}}
+            """);
+    assertNull(store.load().view().seeThroughElement());
+
+    var view =
+        new SiteState.View(null, null, "SCENE", false, null, null, null, null, null, "tunnel");
+    store.save(SiteState.empty().withView(view));
+    assertEquals(view, store.load().view());
+    assertTrue(Files.readString(store.file()).contains("\"seeThroughElement\": \"tunnel\""));
   }
 
   @Test

@@ -53,15 +53,15 @@ public final class FormatCheckPanel extends LocalCommandPanel {
         closeDialog,
         deadlineMillis,
         "formatCheck",
-        "Find formatting problems in the saved design files.",
-        "Check formatting in saved design files. Unsaved edits and editor findings are not changed.",
+        "Find formatting problems in the saved design and kit files.",
+        "Check formatting in saved design and kit files. Unsaved edits and editor findings are not changed.",
         "Check formatting",
         "Cancel");
   }
 
   @Override
   protected String effect(java.util.List<Invocation> frozen) {
-    return "Studio will check the formatting of every saved design file in "
+    return "Studio will check the formatting of every saved design and kit file in "
         + siteName()
         + ". No file is changed.";
   }

@@ -1,7 +1,6 @@
 package org.assemblyengine.studio.view3d;
 
 import java.awt.AlphaComposite;
-import java.awt.BasicStroke;
 import java.awt.Dimension;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
@@ -11,37 +10,47 @@ import java.awt.font.LineBreakMeasurer;
 import java.awt.font.TextAttribute;
 import java.awt.font.TextLayout;
 import java.awt.geom.AffineTransform;
-import java.awt.geom.Path2D;
-import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
 import java.text.AttributedString;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.Viewport;
-import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.schematic.SchematicView.Mode;
 import org.assemblyengine.studio.theme.StudioTheme;
 
 /// EDT-owned extension snapshots. These are vector overlays, never scene cells or meshes.
+///
+/// An overlay a module registers is a layer the builder can switch off. Which layers are off is
+/// Studio's to remember: nothing here lets a module read or change it.
 final class ExtensionOverlayLayer {
   private final LongSupplier clock;
   private final long slowCall;
   private boolean queued;
   private final Runnable changed;
   private final BiConsumer<String, Runnable> failure;
-  private final Painter painter = new Painter();
-  private final Rectangle2D.Double sliceColumn = new Rectangle2D.Double();
+  private final OverlayScenePainter painter = new OverlayScenePainter();
+  private final OverlayTargets sceneTargets = new OverlayTargets();
+  private final OverlayTargets sliceTargets = new OverlayTargets();
   private final List<Key> keys = new ArrayList<>();
+  private final List<SwitchRow> switchRows = new ArrayList<>();
+  // Ids of switched-off layers, kept for layers not registered now as well.
+  private final Set<String> hidden = new LinkedHashSet<>();
+  private final List<Runnable> switchListeners = new CopyOnWriteArrayList<>();
   // Paint reads only the snapshots already published on the EDT.
   private List<Entry> entries = List.of();
   private Entry visibleFailure;
@@ -69,30 +78,131 @@ final class ExtensionOverlayLayer {
   }
 
   Registration register(String id, Supplier<Viewport.Overlay> supplier) {
-    return add(id, Objects.requireNonNull(supplier), null);
+    return add(new Entry(id, Objects.requireNonNull(supplier)), null);
   }
 
   Registration register(String id, Viewport.Overlay snapshot) {
-    return add(id, null, Objects.requireNonNull(snapshot));
+    return register(id, snapshot, Runnable::run);
   }
 
-  private Registration add(
-      String id, Supplier<Viewport.Overlay> supplier, Viewport.Overlay snapshot) {
+  /// Registers an overlay Studio itself puts up for a module, which has no switch.
+  Registration register(String id, Viewport.Overlay snapshot, Consumer<Runnable> guard) {
+    var entry = new Entry(id, null);
+    entry.guard = Objects.requireNonNull(guard);
+    return add(entry, Objects.requireNonNull(snapshot));
+  }
+
+  /// Registers a module's layer under `component/id`, as the only module's would be.
+  Registration layer(
+      String component, String id, Supplier<Viewport.Overlay> supplier, Consumer<Runnable> guard) {
+    return layer(component, 0, id, supplier, guard);
+  }
+
+  /// Registers a module's layer under `component/id`. Layers are listed and drawn in the order of
+  /// their modules, whenever each was added.
+  ///
+  /// @param order the module's place among the loaded modules
+  /// @param guard runs the module's callbacks inside the boundary for calls into it
+  Registration layer(
+      String component,
+      int order,
+      String id,
+      Supplier<Viewport.Overlay> supplier,
+      Consumer<Runnable> guard) {
+    var entry = new Entry(component + "/" + id, Objects.requireNonNull(supplier));
+    entry.guard = Objects.requireNonNull(guard);
+    entry.name = layerName(id);
+    entry.component = component;
+    entry.order = order;
+    return add(entry, null);
+  }
+
+  private Registration add(Entry entry, Viewport.Overlay snapshot) {
     requireEdt();
     if (closed) throw new IllegalStateException("The 3D view is closed.");
-    Objects.requireNonNull(id, "id");
-    if (id.isBlank()) throw new IllegalArgumentException("An overlay needs an id.");
-    for (var entry : entries) {
-      if (entry.id.equals(id)) throw new IllegalArgumentException("Duplicate overlay id: " + id);
+    Objects.requireNonNull(entry.id, "id");
+    if (entry.id.isBlank()) throw new IllegalArgumentException("An overlay needs an id.");
+    for (var other : entries) {
+      if (other.id.equals(entry.id))
+        throw new IllegalArgumentException("Duplicate overlay id: " + entry.id);
     }
-    var entry = new Entry(id, supplier);
     entry.snapshot = snapshot;
+    entry.live = () -> entry.active && shown(entry);
     var next = new ArrayList<>(entries);
-    next.add(entry);
+    next.add(placeFor(entry), entry);
     entries = List.copyOf(next);
-    if (supplier != null) invalidate();
+    if (entry.supplier != null) invalidate();
     changed.run();
     return () -> remove(entry);
+  }
+
+  // A module's layer goes before the layers of later modules and before Studio's own overlays,
+  // which stay on top. Studio's go last, as they are added.
+  private int placeFor(Entry entry) {
+    if (entry.component == null) return entries.size();
+    int at = 0;
+    while (at < entries.size()
+        && entries.get(at).component != null
+        && entries.get(at).order <= entry.order) at++;
+    return at;
+  }
+
+  // `work-limit` reads Work limit.
+  private static String layerName(String id) {
+    var words = id.replaceAll("[-._/]+", " ").strip();
+    if (words.isEmpty()) return id;
+    return Character.toUpperCase(words.charAt(0)) + words.substring(1);
+  }
+
+  // Two modules may register one id, and then each name says whose it is.
+  private String title(Entry entry) {
+    if (entry.name == null) return "";
+    for (var other : entries) {
+      if (other != entry && entry.name.equals(other.name))
+        return entry.name + " (" + entry.component + ")";
+    }
+    return entry.name;
+  }
+
+  /// A module's layer as the key and the menu list it.
+  record Layer(String id, String name, boolean shown) {}
+
+  List<Layer> layers() {
+    requireEdt();
+    return entries.stream()
+        .filter(entry -> entry.name != null)
+        .map(entry -> new Layer(entry.id, title(entry), shown(entry)))
+        .toList();
+  }
+
+  private boolean shown(Entry entry) {
+    return entry.name == null || !hidden.contains(entry.id);
+  }
+
+  /// Switches a layer on or off, as the builder asked.
+  void show(String id, boolean on) {
+    requireEdt();
+    if (on ? !hidden.remove(id) : !hidden.add(id)) return;
+    changed.run();
+    for (var listener : switchListeners) listener.run();
+  }
+
+  /// The ids of the switched-off layers, to remember for the site.
+  Set<String> hidden() {
+    return Set.copyOf(hidden);
+  }
+
+  /// Puts back what was remembered for the site.
+  void restoreHidden(Set<String> ids) {
+    requireEdt();
+    hidden.clear();
+    hidden.addAll(ids);
+    changed.run();
+  }
+
+  /// Calls `listener` after the builder switches a layer.
+  void onSwitch(Runnable listener) {
+    switchListeners.add(listener);
   }
 
   private void remove(Entry entry) {
@@ -128,40 +238,67 @@ final class ExtensionOverlayLayer {
 
   void paint(
       Graphics2D graphics, Camera camera, boolean walking, int width, int height, Rectangle scene) {
+    paint(graphics, camera, walking, width, height, scene, () -> {});
+  }
+
+  /// Draws the 3D view's overlays.
+  ///
+  /// @param design draws the design's outlines, which go under the labels
+  void paint(
+      Graphics2D graphics,
+      Camera camera,
+      boolean walking,
+      int width,
+      int height,
+      Rectangle scene,
+      Runnable design) {
     requireEdt();
-    if (width <= 0 || height <= 0) return;
+    if (width <= 0 || height <= 0) {
+      design.run();
+      return;
+    }
     painter.prepare(camera, walking, width, height);
-    paintEntries(graphics, scene, null);
+    paintEntries(graphics, scene, null, design);
+  }
+
+  // Only what is on screen or could be: a switched-off layer draws nothing and answers nothing.
+  private List<OverlayMarks.Part> shownParts() {
+    var parts = new ArrayList<OverlayMarks.Part>();
+    for (var entry : entries) {
+      if (!entry.active || entry.paintFailed || entry.snapshot == null || !shown(entry)) continue;
+      parts.addAll(OverlayMarks.parts(entry.snapshot));
+    }
+    return parts;
+  }
+
+  // A column with a corner missing is reported when it is drawn. These reads can come first.
+  private Stream<Viewport.ShadedColumn> shownColumns() {
+    return shownParts().stream()
+        .map(OverlayMarks.Part::primitive)
+        .filter(Viewport.ShadedColumn.class::isInstance)
+        .map(Viewport.ShadedColumn.class::cast)
+        .filter(column -> column.minimum() != null && column.maximum() != null);
   }
 
   /// Whether an extension draws shaded cells anywhere, such as the last solve's ghosted ground.
   boolean hasShadedCells() {
     requireEdt();
-    for (var entry : entries) {
-      if (!entry.active || entry.paintFailed || entry.snapshot == null) continue;
-      for (var primitive : entry.snapshot.primitives())
-        if (primitive instanceof Viewport.ShadedColumn) return true;
-    }
-    return false;
+    return shownColumns().findAny().isPresent();
   }
 
   /// The layer or section nearest `at` that an extension's shaded cells cross, or null for none.
   Integer nearestShaded(Mode mode, int at) {
     requireEdt();
     Integer found = null;
-    for (var entry : entries) {
-      if (!entry.active || entry.paintFailed || entry.snapshot == null) continue;
-      for (var primitive : entry.snapshot.primitives()) {
-        if (!(primitive instanceof Viewport.ShadedColumn column)) continue;
-        double low = mode == Mode.PLAN ? column.minimum().y() : column.minimum().z();
-        double high = mode == Mode.PLAN ? column.maximum().y() : column.maximum().z();
-        int first = (int) Math.ceil(low - .5);
-        int last = (int) Math.ceil(high - .5) - 1;
-        if (last < first) continue;
-        int candidate = Math.max(first, Math.min(last, at));
-        if (found == null || Math.abs((long) candidate - at) < Math.abs((long) found - at))
-          found = candidate;
-      }
+    for (var column : shownColumns().toList()) {
+      double low = mode == Mode.PLAN ? column.minimum().y() : column.minimum().z();
+      double high = mode == Mode.PLAN ? column.maximum().y() : column.maximum().z();
+      int first = (int) Math.ceil(low - .5);
+      int last = (int) Math.ceil(high - .5) - 1;
+      if (last < first) continue;
+      int candidate = Math.max(first, Math.min(last, at));
+      if (found == null || Math.abs((long) candidate - at) < Math.abs((long) found - at))
+        found = candidate;
     }
     return found;
   }
@@ -169,99 +306,7 @@ final class ExtensionOverlayLayer {
   /// A column crosses a layer or section if it covers the centre of that block.
   boolean hasSliceContent(Mode mode, int at) {
     requireEdt();
-    for (var entry : entries) {
-      if (!entry.active || entry.paintFailed || entry.snapshot == null) continue;
-      for (var primitive : entry.snapshot.primitives())
-        if (primitive instanceof Viewport.ShadedColumn column && crosses(column, mode, at))
-          return true;
-    }
-    return false;
-  }
-
-  /// Draws the shaded columns that cross the active schematic plane.
-  void paintSlice(
-      Graphics2D graphics, AffineTransform transform, Mode mode, int at, Rectangle scene) {
-    requireEdt();
-    var g = (Graphics2D) graphics.create();
-    try {
-      g.clip(scene);
-      paintEntries(g, scene, transform == null ? null : new SliceView(transform, mode, at));
-    } finally {
-      g.dispose();
-    }
-  }
-
-  private record SliceView(AffineTransform transform, Mode mode, int at) {}
-
-  private void paintEntries(Graphics2D graphics, Rectangle scene, SliceView slice) {
-    keys.clear();
-    if (closed || entries.isEmpty() || scene.isEmpty()) return;
-    var shading =
-        AlphaComposite.SrcOver.derive(StudioTheme.color("dock-overlay").getAlpha() / 255f);
-    for (var entry : entries) {
-      var snapshot = entry.snapshot;
-      if (!entry.active || entry.paintFailed || snapshot == null) continue;
-      paintEntry(graphics, scene, slice, shading, entry, snapshot);
-    }
-  }
-
-  private void paintEntry(
-      Graphics2D graphics,
-      Rectangle scene,
-      SliceView slice,
-      AlphaComposite shading,
-      Entry entry,
-      Viewport.Overlay snapshot) {
-    var g = (Graphics2D) graphics.create();
-    try {
-      var caption = snapshot.caption();
-      if (entry.disabled)
-        caption = caption.isEmpty() ? "Overlay out of date" : caption + " (out of date)";
-      g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-      if (slice != null) g.setComposite(shading);
-      boolean drawn = false;
-      var colors = snapshot.legend().isEmpty() ? null : new HashSet<String>();
-      for (var primitive : snapshot.primitives()) {
-        if (!entry.active) break;
-        if (!paintPrimitive(g, scene, slice, shading, primitive)) continue;
-        drawn = true;
-        if (colors != null) colors.add(colorToken(primitive));
-      }
-      // The key describes only primitives that reached this view and still belong to it.
-      if (!entry.active || !drawn) return;
-      var visibleLegend =
-          colors == null
-              ? List.<Viewport.LegendEntry>of()
-              : snapshot.legend().stream()
-                  .filter(swatch -> colors.contains(swatch.colorToken()))
-                  .toList();
-      if (!visibleLegend.isEmpty() || !caption.isEmpty())
-        keys.add(new Key(entry, visibleLegend, caption));
-    } catch (Throwable cause) {
-      paintFailed(entry, cause);
-    } finally {
-      g.dispose();
-    }
-  }
-
-  private boolean paintPrimitive(
-      Graphics2D g,
-      Rectangle scene,
-      SliceView slice,
-      AlphaComposite shading,
-      Viewport.Primitive primitive) {
-    if (slice == null) return painter.paint(g, primitive, shading, scene);
-    return primitive instanceof Viewport.ShadedColumn column
-        && crosses(column, slice.mode(), slice.at())
-        && paintSliceColumn(g, slice.transform(), slice.mode(), column, scene);
-  }
-
-  private static String colorToken(Viewport.Primitive primitive) {
-    return switch (primitive) {
-      case Viewport.Line line -> line.colorToken();
-      case Viewport.Shape shape -> shape.colorToken();
-      case Viewport.ShadedColumn column -> column.colorToken();
-    };
+    return shownColumns().anyMatch(column -> crosses(column, mode, at));
   }
 
   private static boolean crosses(Viewport.ShadedColumn column, Mode mode, int at) {
@@ -273,30 +318,192 @@ final class ExtensionOverlayLayer {
         : min.z() <= plane && plane < max.z();
   }
 
-  private boolean paintSliceColumn(
-      Graphics2D g,
+  /// Draws what crosses the active schematic plane.
+  void paintSlice(
+      Graphics2D graphics, AffineTransform transform, Mode mode, int at, Rectangle scene) {
+    paintSlice(graphics, transform, mode, at, scene, () -> {});
+  }
+
+  /// @param design draws the design's outlines, which go under the labels
+  void paintSlice(
+      Graphics2D graphics,
       AffineTransform transform,
       Mode mode,
-      Viewport.ShadedColumn column,
-      Rectangle scene) {
-    var min = column.minimum();
-    var max = column.maximum();
-    double x = transform.getTranslateX() + min.x() * transform.getScaleX();
-    double row = mode == Mode.PLAN ? min.z() : max.y();
-    double y = transform.getTranslateY() + row * transform.getScaleY();
-    double height = mode == Mode.PLAN ? max.z() - min.z() : max.y() - min.y();
-    sliceColumn.setRect(
-        x,
-        y,
-        (max.x() - min.x()) * transform.getScaleX(),
-        height * Math.abs(transform.getScaleY()));
-    if (!sliceColumn.intersects(scene)) return false;
-    g.setColor(StudioTheme.color(column.colorToken()));
-    g.fill(sliceColumn);
-    return true;
+      int at,
+      Rectangle scene,
+      Runnable design) {
+    requireEdt();
+    if (transform == null) {
+      design.run();
+      return;
+    }
+    var g = (Graphics2D) graphics.create();
+    try {
+      g.clip(scene);
+      paintEntries(g, scene, new OverlaySlicePainter(transform, mode, at), design);
+    } finally {
+      g.dispose();
+    }
+  }
+
+  /// The pickable drawn at a point of the 3D view or the slice, or null.
+  OverlayTargets.Pick pickAt(boolean slice, double x, double y) {
+    requireEdt();
+    var pick = (slice ? sliceTargets : sceneTargets).at(x, y);
+    return pick == null || !pick.live().getAsBoolean() ? null : pick;
+  }
+
+  /// Every pickable the 3D view or the slice last drew.
+  List<OverlayTargets.Pick> picks(boolean slice) {
+    requireEdt();
+    return (slice ? sliceTargets : sceneTargets)
+        .picks().stream().filter(pick -> pick.live().getAsBoolean()).toList();
+  }
+
+  // One overlay's share of a pass: what of it reached the view.
+  private static final class Drawing {
+    final Entry entry;
+    final Viewport.Overlay snapshot;
+    final List<OverlayMarks.Part> parts;
+    final Set<String> colors = new HashSet<>();
+    boolean drawn;
+
+    Drawing(Entry entry) {
+      this.entry = entry;
+      snapshot = entry.snapshot;
+      parts = OverlayMarks.parts(snapshot);
+    }
+
+    void note(boolean reached, Viewport.Primitive primitive) {
+      if (!reached) return;
+      drawn = true;
+      colors.add(OverlayMarks.colorToken(primitive));
+    }
+  }
+
+  /// @param slice draws into a slice, or null for the 3D view
+  /// @param design draws what goes over the overlays' geometry and under their labels
+  private void paintEntries(
+      Graphics2D graphics, Rectangle scene, OverlaySlicePainter slice, Runnable design) {
+    keys.clear();
+    var targets = slice == null ? sceneTargets : sliceTargets;
+    targets.reset(shownParts().stream().anyMatch(part -> part.pickable() != null));
+    if (closed || entries.isEmpty() || scene.isEmpty()) {
+      design.run();
+      return;
+    }
+    var shading =
+        AlphaComposite.SrcOver.derive(StudioTheme.color("dock-overlay").getAlpha() / 255f);
+    var drawings = new ArrayList<Drawing>(entries.size());
+    for (var entry : entries) {
+      if (!entry.active || entry.paintFailed || entry.snapshot == null || !shown(entry)) continue;
+      var drawing = new Drawing(entry);
+      drawings.add(drawing);
+      paintGeometry(graphics, scene, slice, shading, targets, drawing);
+    }
+    design.run();
+    // Labels go over every overlay's geometry and the design's outlines, so no line crosses one.
+    for (var drawing : drawings) paintLabels(graphics, scene, slice, targets, drawing);
+    for (var entry : entries) {
+      addKey(entry, drawings.stream().filter(d -> d.entry == entry).findFirst().orElse(null));
+    }
+  }
+
+  private void paintGeometry(
+      Graphics2D graphics,
+      Rectangle scene,
+      OverlaySlicePainter slice,
+      AlphaComposite shading,
+      OverlayTargets targets,
+      Drawing drawing) {
+    draw(
+        graphics,
+        drawing.entry,
+        g -> {
+          for (var part : drawing.parts) {
+            if (!drawing.entry.active) return;
+            if (part.primitive() instanceof Viewport.Label) continue;
+            targets.owner(pick(drawing.entry, part.pickable()));
+            drawing.note(
+                slice == null
+                    ? painter.paint(g, part.primitive(), shading, scene, targets)
+                    : slice.paint(g, part.primitive(), shading, scene, targets),
+                part.primitive());
+          }
+        });
+  }
+
+  private void paintLabels(
+      Graphics2D graphics,
+      Rectangle scene,
+      OverlaySlicePainter slice,
+      OverlayTargets targets,
+      Drawing drawing) {
+    draw(
+        graphics,
+        drawing.entry,
+        g -> {
+          for (var part : drawing.parts) {
+            if (!drawing.entry.active || drawing.entry.paintFailed) return;
+            if (!(part.primitive() instanceof Viewport.Label label)) continue;
+            targets.owner(pick(drawing.entry, part.pickable()));
+            var at = slice == null ? painter.anchor(label.at()) : slice.anchor(label.at());
+            drawing.note(
+                at != null && OverlayMarks.label(g, label, at.x, at.y, scene, targets), label);
+          }
+        });
+  }
+
+  private void draw(Graphics2D graphics, Entry entry, Consumer<Graphics2D> marks) {
+    var g = (Graphics2D) graphics.create();
+    try {
+      g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+      g.setRenderingHint(
+          RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+      marks.accept(g);
+    } catch (Throwable cause) {
+      paintFailed(entry, cause);
+    } finally {
+      g.dispose();
+    }
+  }
+
+  private OverlayTargets.Pick pick(Entry entry, Viewport.Pickable pickable) {
+    if (pickable == null) return null;
+    return new OverlayTargets.Pick(pickable, title(entry), entry.guard, entry.live);
+  }
+
+  // The key describes only primitives that reached this view. A layer keeps its row, switched off
+  // or with nothing in this view, so it can be switched again.
+  private void addKey(Entry entry, Drawing drawing) {
+    if (!entry.active || entry.paintFailed || entry.snapshot == null) return;
+    var legend = List.<Viewport.LegendEntry>of();
+    var caption = "";
+    if (drawing != null && drawing.drawn) {
+      legend =
+          drawing.snapshot.legend().stream()
+              .filter(swatch -> drawing.colors.contains(swatch.colorToken()))
+              .toList();
+      caption = drawing.snapshot.caption();
+      if (entry.disabled)
+        caption = caption.isEmpty() ? "Overlay out of date" : caption + " (out of date)";
+    }
+    Toggle toggle = null;
+    if (entry.name != null && (!shown(entry) || !entry.snapshot.primitives().isEmpty()))
+      toggle = new Toggle(entry.id, title(entry), shown(entry));
+    if (toggle != null || !legend.isEmpty() || !caption.isEmpty())
+      keys.add(new Key(entry, legend, caption, toggle));
   }
 
   record LegendNote(Rectangle bounds, String text) {}
+
+  /// A layer's switch as the last pass painted it in the key, in the surface's coordinates. The
+  /// check box itself is painted over `bounds` at its leading edge.
+  record SwitchRow(String id, String name, boolean shown, Rectangle bounds) {}
+
+  List<SwitchRow> switchRows() {
+    return List.copyOf(switchRows);
+  }
 
   private Rectangle paintedKey;
 
@@ -355,10 +562,10 @@ final class ExtensionOverlayLayer {
       int inset = StudioTheme.px("space-12");
       var available = new Rectangle(drawing);
       available.grow(-inset, -inset);
-      int width =
-          Math.min(
-              viewport.width / 2 - inset,
-              Math.max(drawing.width / (combined ? 2 : 3), (combined ? 6 : 3) * inset));
+      int share = Math.max(drawing.width / (combined ? 2 : 3), (combined ? 6 : 3) * inset);
+      // A narrow view's share is less than a check box and a layer's name need.
+      if (includeExtension) share = Math.max(share, switchKeyWidth(g.getFontMetrics()));
+      int width = Math.min(viewport.width / 2 - inset, share);
       var stack = measureKeys(g, width, viewport.height / 2, cells, includeExtension);
       if (stack.isEmpty()) {
         clearChrome(g, viewport, repaint);
@@ -397,8 +604,30 @@ final class ExtensionOverlayLayer {
     }
   }
 
+  // The width at which every layer's name, swatch labels and caption words show whole, or zero
+  // with no switch in the key.
+  private int switchKeyWidth(FontMetrics metrics) {
+    int widest = 0;
+    for (var key : keys) {
+      if (key.toggle() == null) continue;
+      try {
+        widest = Math.max(widest, wholeWidth(metrics, key));
+      } catch (Throwable cause) {
+        paintFailed(key.owner(), cause);
+      }
+    }
+    return widest;
+  }
+
+  private static int wholeWidth(FontMetrics metrics, Key key) {
+    int content = contentWidth(metrics, key, List.of(), key.entries().size());
+    for (var word : key.caption().split("\\s+"))
+      content = Math.max(content, metrics.stringWidth(word));
+    return content + switchSize() + StudioTheme.px("space-6") + 2 * StudioTheme.px("space-8");
+  }
+
   void clearChrome(Graphics2D g, Dimension viewport, Consumer<Rectangle> repaint) {
-    keyPaintReady(g, null, viewport, repaint);
+    if (keyPaintReady(g, null, viewport, repaint)) switchRows.clear();
   }
 
   private boolean keyPaintReady(
@@ -426,59 +655,115 @@ final class ExtensionOverlayLayer {
     List<MeasuredKey> stack = new ArrayList<>(keys.size() + 1);
     int available = height;
     if (!cells.isEmpty())
-      available -= measureKey(g, width, available, new Key(studioKey, cells, ""), stack);
+      available -= measureKey(g, width, available, new Key(studioKey, cells, "", null), stack);
     if (!includeExtension) return stack;
+    available -= measureLayers(g, width, available, cells, stack);
     // Captions take precedence over keys that merely label their colors.
     for (var key : keys) {
-      if (key.owner().active && !key.caption().isEmpty())
+      if (key.toggle() == null && key.owner().active && !key.caption().isEmpty())
         available -= measureKey(g, width, available, key, stack);
     }
     for (int i = keys.size() - 1; i >= 0; i--) {
       var key = keys.get(i);
-      if (key.owner().active && key.caption().isEmpty()) {
-        if (cells.isEmpty()) {
-          available -= measureKey(g, width, available, key, stack);
-        } else {
-          var unique =
-              key.entries().stream()
-                  .filter(swatch ->
-                      cells.stream().noneMatch(cell -> cell.label().equals(swatch.label())))
-                  .toList();
-          if (!unique.isEmpty())
-            available -= measureKey(g, width, available, new Key(key.owner(), unique, ""), stack);
-        }
+      if (key.toggle() == null && key.owner().active && key.caption().isEmpty()) {
+        var unique = unlisted(key.entries(), cells);
+        if (!unique.isEmpty())
+          available -=
+              measureKey(g, width, available, new Key(key.owner(), unique, "", null), stack);
       }
     }
     return stack;
   }
 
+  // Switches come first and in the order the layers registered, and each layer's swatches take only
+  // what the switches below it leave.
+  private int measureLayers(
+      Graphics2D g,
+      int width,
+      int height,
+      List<Viewport.LegendEntry> cells,
+      List<MeasuredKey> stack) {
+    var layers = keys.stream().filter(k -> k.toggle() != null && k.owner().active).toList();
+    int switchOnly =
+        2 * StudioTheme.px("space-8")
+            + switchHeight(g.getFontMetrics())
+            + StudioTheme.px("space-4");
+    int taken = 0;
+    for (int i = 0; i < layers.size(); i++) {
+      var key = layers.get(i);
+      int below = (layers.size() - 1 - i) * switchOnly;
+      var unique = unlisted(key.entries(), cells);
+      taken +=
+          measureKey(
+              g,
+              width,
+              height - taken - below,
+              new Key(key.owner(), unique, key.caption(), key.toggle()),
+              stack);
+    }
+    return taken;
+  }
+
+  // Studio's own key already names a role the cells and an extension share.
+  private static List<Viewport.LegendEntry> unlisted(
+      List<Viewport.LegendEntry> entries, List<Viewport.LegendEntry> cells) {
+    return entries.stream()
+        .filter(swatch -> cells.stream().noneMatch(cell -> cell.label().equals(swatch.label())))
+        .toList();
+  }
+
+  // The box a layer's check box takes in the key.
+  static int switchSize() {
+    return StudioTheme.px("icon-md");
+  }
+
+  private static int switchHeight(FontMetrics metrics) {
+    return Math.max(metrics.getHeight(), switchSize());
+  }
+
   private int measureKey(
       Graphics2D g, int maxWidth, int maxHeight, Key key, List<MeasuredKey> stack) {
     try {
-      int padding = StudioTheme.px("space-8");
-      int swatchAndGap = StudioTheme.px("space-8") + StudioTheme.px("space-6");
-      int textWidth = maxWidth - 2 * padding;
-      if (textWidth <= swatchAndGap) return 0;
-      var metrics = g.getFontMetrics();
-      int row = Math.max(metrics.getHeight(), StudioTheme.px("space-8"));
-      int maxRows = (maxHeight - 2 * padding) / row;
-      if (maxRows <= 0) return 0;
-      var lines = layoutCaption(g, metrics, key.caption(), textWidth, maxRows);
-      if (lines == null) return 0;
-      int width = 0;
-      for (var line : lines) width = Math.max(width, (int) Math.ceil(line.getAdvance()));
-      int rows = Math.min(key.entries().size(), maxRows - lines.size());
-      for (int i = 0; i < rows; i++)
-        width = Math.max(width, swatchAndGap + metrics.stringWidth(key.entries().get(i).label()));
-      if (lines.isEmpty() && rows == 0) return 0;
-      int height = 2 * padding + (lines.size() + rows) * row;
-      stack.add(
-          new MeasuredKey(key, lines, rows, Math.min(width, textWidth) + 2 * padding, height));
-      return height + StudioTheme.px("space-4");
+      var measured = measure(g, maxWidth, maxHeight, key);
+      if (measured == null) return 0;
+      stack.add(measured);
+      return measured.height() + StudioTheme.px("space-4");
     } catch (Throwable cause) {
       paintFailed(key.owner(), cause);
       return 0;
     }
+  }
+
+  // Null when the key has nothing it can show in the room. A switch keeps its row whatever else
+  // has to go.
+  private static MeasuredKey measure(Graphics2D g, int maxWidth, int maxHeight, Key key) {
+    int padding = StudioTheme.px("space-8");
+    var metrics = g.getFontMetrics();
+    var toggle = key.toggle();
+    int head = toggle == null ? 0 : switchHeight(metrics);
+    int indent = toggle == null ? 0 : switchSize() + StudioTheme.px("space-6");
+    int textWidth = maxWidth - 2 * padding - indent;
+    if (textWidth <= StudioTheme.px("space-8") + StudioTheme.px("space-6")) return null;
+    int row = Math.max(metrics.getHeight(), StudioTheme.px("space-8"));
+    int room = maxHeight - 2 * padding - head;
+    if (room < (toggle == null ? row : 0)) return null;
+    var lines = layoutCaption(g, metrics, key.caption(), textWidth, room / row);
+    if (lines == null && toggle == null) return null;
+    if (lines == null) lines = List.of();
+    int rows = Math.min(key.entries().size(), room / row - lines.size());
+    if (toggle == null && lines.isEmpty() && rows == 0) return null;
+    int width = Math.min(contentWidth(metrics, key, lines, rows), textWidth);
+    int height = 2 * padding + head + (lines.size() + rows) * row;
+    return new MeasuredKey(key, lines, rows, width + indent + 2 * padding, height);
+  }
+
+  private static int contentWidth(FontMetrics metrics, Key key, List<TextLayout> lines, int rows) {
+    int swatchAndGap = StudioTheme.px("space-8") + StudioTheme.px("space-6");
+    int width = key.toggle() == null ? 0 : metrics.stringWidth(key.toggle().name());
+    for (var line : lines) width = Math.max(width, (int) Math.ceil(line.getAdvance()));
+    for (int i = 0; i < rows; i++)
+      width = Math.max(width, swatchAndGap + metrics.stringWidth(key.entries().get(i).label()));
+    return width;
   }
 
   /// Null indicates overflow. A caption is shown whole or the key is omitted.
@@ -543,22 +828,13 @@ final class ExtensionOverlayLayer {
 
   private void paintStack(
       Graphics2D g, List<MeasuredKey> stack, Rectangle bounds, boolean combined) {
+    switchRows.clear();
     if (combined) paintKeyBase(g, bounds.x, bounds.y, bounds.width, bounds.height);
     int y = bounds.y;
     int gap = StudioTheme.px("space-4");
     for (var key : stack) {
       try {
-        String caption = key.key().caption();
-        int width = bounds.width - 2 * StudioTheme.px("space-8");
-        if (key.lines().size() == 1 && shortenCaption(g.getFontMetrics(), width, caption))
-          legendNote =
-              new LegendNote(
-                  new Rectangle(
-                      bounds.x,
-                      y,
-                      bounds.width,
-                      g.getFontMetrics().getHeight() + 2 * StudioTheme.px("space-8")),
-                  caption);
+        noteShortened(g, key, bounds, y);
         paintKey(g, key, bounds.x, y, combined);
       } catch (Throwable cause) {
         paintFailed(key.key().owner(), cause);
@@ -567,7 +843,23 @@ final class ExtensionOverlayLayer {
     }
   }
 
-  private static void paintKey(Graphics2D g, MeasuredKey measured, int x, int y, boolean combined) {
+  private void noteShortened(Graphics2D g, MeasuredKey key, Rectangle bounds, int y) {
+    String caption = key.key().caption();
+    int width = bounds.width - 2 * StudioTheme.px("space-8");
+    if (key.lines().size() != 1 || !shortenCaption(g.getFontMetrics(), width, caption)) return;
+    // The note sits over the caption alone, so it never takes the clicks meant for a switch.
+    int top = key.key().toggle() == null ? y : y + switchHeight(g.getFontMetrics());
+    legendNote =
+        new LegendNote(
+            new Rectangle(
+                bounds.x,
+                top,
+                bounds.width,
+                g.getFontMetrics().getHeight() + 2 * StudioTheme.px("space-8")),
+            caption);
+  }
+
+  private void paintKey(Graphics2D g, MeasuredKey measured, int x, int y, boolean combined) {
     int padding = StudioTheme.px("space-8");
     int gap = StudioTheme.px("space-6");
     int swatch = StudioTheme.px("space-8");
@@ -576,39 +868,58 @@ final class ExtensionOverlayLayer {
     var entries = measured.key().entries();
     int width = measured.width();
     int height = measured.height();
-    int labelWidth = width - 2 * padding - gap - swatch;
     if (!combined) paintKeyBase(g, x, y, width, height);
 
     int left = x + padding;
     int line = y + padding;
     var foreground = StudioTheme.color("text-primary");
+    var toggle = measured.key().toggle();
+    if (toggle != null) {
+      int head = switchHeight(metrics);
+      int indent = switchSize() + gap;
+      var area = new Rectangle(left, line, width - 2 * padding, head);
+      switchRows.add(new SwitchRow(toggle.id(), toggle.name(), toggle.shown(), area));
+      g.setColor(toggle.shown() ? foreground : StudioTheme.color("text-muted"));
+      g.drawString(
+          fitted(metrics, toggle.name(), area.width - indent, row),
+          left + indent,
+          line + (head - metrics.getHeight()) / 2 + metrics.getAscent());
+      line += head;
+      left += indent;
+    }
+    int labelWidth = x + width - padding - left - gap - swatch;
     for (var title : measured.lines()) {
-      g.setColor(foreground);
+      // Quieter than the name over it, so a caption does not read as part of that name.
+      g.setColor(StudioTheme.color("text-secondary"));
       title.draw(g, left, line + metrics.getAscent());
       line += row;
     }
     for (int i = 0; i < measured.rows(); i++) {
       var entry = entries.get(i);
       paintSwatch(g, entry.colorToken(), left, line + (row - swatch) / 2, swatch);
-      var label = entry.label();
-      if (metrics.stringWidth(label) > labelWidth)
-        label =
-            SwingUtilities.layoutCompoundLabel(
-                metrics,
-                label,
-                null,
-                SwingConstants.CENTER,
-                SwingConstants.LEFT,
-                SwingConstants.CENTER,
-                SwingConstants.LEFT,
-                new Rectangle(labelWidth, row),
-                new Rectangle(),
-                new Rectangle(),
-                0);
       g.setColor(foreground);
-      g.drawString(label, left + swatch + gap, line + metrics.getAscent());
+      g.drawString(
+          fitted(metrics, entry.label(), labelWidth, row),
+          left + swatch + gap,
+          line + metrics.getAscent());
       line += row;
     }
+  }
+
+  private static String fitted(FontMetrics metrics, String label, int width, int row) {
+    if (metrics.stringWidth(label) <= width) return label;
+    return SwingUtilities.layoutCompoundLabel(
+        metrics,
+        label,
+        null,
+        SwingConstants.CENTER,
+        SwingConstants.LEFT,
+        SwingConstants.CENTER,
+        SwingConstants.LEFT,
+        new Rectangle(width, row),
+        new Rectangle(),
+        new Rectangle(),
+        0);
   }
 
   /// The key floats over the canvas, so it takes the camera hint's rounded surface and edge: one
@@ -671,9 +982,12 @@ final class ExtensionOverlayLayer {
       long started = clock.getAsLong();
       Viewport.Overlay snapshot = null;
       boolean failed = false;
+      boolean same = false;
       try {
         // ExtensionSession's heartbeat identifies a blocking callback by its extension class.
         snapshot = Objects.requireNonNull(entry.supplier.get(), "Overlay snapshot is null.");
+        // Comparing calls `equals` on the module's pick callbacks, so it is its code as well.
+        same = Objects.equals(entry.snapshot, snapshot);
       } catch (RuntimeException | LinkageError cause) {
         failed = true;
       }
@@ -686,7 +1000,7 @@ final class ExtensionOverlayLayer {
         entry.disabled = true;
         report(entry, false);
         updated = true;
-      } else if (!Objects.equals(entry.snapshot, snapshot)) {
+      } else if (!same) {
         entry.snapshot = snapshot;
         updated = true;
       }
@@ -740,7 +1054,11 @@ final class ExtensionOverlayLayer {
     changed.run();
   }
 
-  private record Key(Entry owner, List<Viewport.LegendEntry> entries, String caption) {}
+  private record Toggle(String id, String name, boolean shown) {}
+
+  /// @param toggle the layer's switch, or null for a key with nothing to switch
+  private record Key(
+      Entry owner, List<Viewport.LegendEntry> entries, String caption, Toggle toggle) {}
 
   private record MeasuredKey(Key key, List<TextLayout> lines, int rows, int width, int height) {}
 
@@ -753,6 +1071,13 @@ final class ExtensionOverlayLayer {
   private static final class Entry {
     final String id;
     final Supplier<Viewport.Overlay> supplier;
+    Consumer<Runnable> guard = Runnable::run;
+    BooleanSupplier live;
+    // Both null unless the overlay is a module's layer.
+    String name;
+    String component;
+    // The module's place among the loaded modules.
+    int order;
     boolean active = true;
     boolean paintFailed;
     boolean disabled;
@@ -762,259 +1087,6 @@ final class ExtensionOverlayLayer {
     Entry(String id, Supplier<Viewport.Overlay> supplier) {
       this.id = id;
       this.supplier = supplier;
-    }
-  }
-
-  private static final class Painter {
-    private static final int[][] FACES = {
-      {0, 1, 3, 2}, {4, 6, 7, 5}, {0, 4, 5, 1},
-      {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 5, 7, 3}
-    };
-    private Camera camera;
-    private boolean walking;
-    private float[] matrix;
-    private int width;
-    private int height;
-    private BasicStroke stroke;
-    private final Path2D.Double path = new Path2D.Double();
-    private final double[] corners = new double[32];
-    private double[] a = new double[128];
-    private double[] b = new double[128];
-
-    void prepare(Camera next, boolean nextWalking, int nextWidth, int nextHeight) {
-      if (camera != next || walking != nextWalking || width != nextWidth || height != nextHeight) {
-        camera = next;
-        walking = nextWalking;
-        width = nextWidth;
-        height = nextHeight;
-        matrix = next.viewProjection((double) width / height, walking);
-      }
-    }
-
-    boolean paint(
-        Graphics2D g, Viewport.Primitive primitive, AlphaComposite shading, Rectangle scene) {
-      return switch (primitive) {
-        case Viewport.Line line -> {
-          finite(line.from());
-          finite(line.to());
-          g.setColor(StudioTheme.color(line.colorToken()));
-          int size = StudioTheme.px(line.sizeToken());
-          if (size <= 0) throw new IllegalArgumentException("Line stroke must be positive.");
-          if (stroke == null || stroke.getLineWidth() != size) stroke = new BasicStroke(size);
-          g.setStroke(stroke);
-          transform(line.from().x(), line.from().y(), line.from().z(), a, 0);
-          transform(line.to().x(), line.to().y(), line.to().z(), a, 4);
-          if (!clipLine()) yield false;
-          double x1 = screenX(a, 0), y1 = screenY(a, 0), x2 = screenX(a, 4), y2 = screenY(a, 4);
-          if (!scene.intersectsLine(x1, y1, x2, y2)) yield false;
-          path.reset();
-          path.moveTo(x1, y1);
-          path.lineTo(x2, y2);
-          g.draw(path);
-          yield true;
-        }
-        case Viewport.Shape shape -> {
-          planar(shape.vertices());
-          g.setColor(StudioTheme.color(shape.colorToken()));
-          ensureCapacity(shape.vertices().size());
-          int offset = 0;
-          for (var vertex : shape.vertices()) {
-            transform(vertex.x(), vertex.y(), vertex.z(), a, offset);
-            offset += 4;
-          }
-          yield fill(g, shape.vertices().size(), scene);
-        }
-        case Viewport.ShadedColumn column -> {
-          var min = column.minimum();
-          var max = column.maximum();
-          finite(min);
-          finite(max);
-          if (min.x() > max.x() || min.y() > max.y() || min.z() > max.z()) {
-            throw new IllegalArgumentException("Column minimum must not exceed its maximum.");
-          }
-          g.setColor(StudioTheme.color(column.colorToken()));
-          // The docking overlay token supplies the shared translucent-overlay opacity.
-          var composite = g.getComposite();
-          g.setComposite(shading);
-          boolean drawn = false;
-          try {
-            for (int corner = 0; corner < 8; corner++) {
-              transform(
-                  (corner & 1) == 0 ? min.x() : max.x(),
-                  (corner & 2) == 0 ? min.y() : max.y(),
-                  (corner & 4) == 0 ? min.z() : max.z(),
-                  corners,
-                  corner * 4);
-            }
-            for (var face : FACES) {
-              for (int i = 0; i < face.length; i++) {
-                System.arraycopy(corners, face[i] * 4, a, i * 4, 4);
-              }
-              drawn |= fill(g, face.length, scene);
-            }
-          } finally {
-            g.setComposite(composite);
-          }
-          yield drawn;
-        }
-      };
-    }
-
-    private void ensureCapacity(int count) {
-      // Clipping either depth plane can split a concave polygon's edges.
-      int needed = Math.multiplyExact(Math.addExact(Math.multiplyExact(count, 4), 8), 4);
-      if (a.length >= needed) return;
-      a = new double[needed];
-      b = new double[needed];
-    }
-
-    private void transform(double x, double y, double z, double[] out, int offset) {
-      for (int row = 0; row < 4; row++) {
-        double value =
-            matrix[row] * x + matrix[row + 4] * y + matrix[row + 8] * z + matrix[row + 12];
-        if (!Double.isFinite(value)) {
-          throw new IllegalArgumentException("Overlay projection is not finite.");
-        }
-        out[offset + row] = value;
-      }
-    }
-
-    private boolean clipLine() {
-      for (int plane = 0; plane < 2; plane++) {
-        double from = depth(a, 0, plane);
-        double to = depth(a, 4, plane);
-        if (from < 0 && to < 0) return false;
-        if (from < 0 || to < 0) {
-          double fraction = from / (from - to);
-          int outside = from < 0 ? 0 : 4;
-          for (int axis = 0; axis < 4; axis++) {
-            a[outside + axis] = a[axis] + fraction * (a[4 + axis] - a[axis]);
-          }
-        }
-      }
-      return a[3] > 0 && a[7] > 0;
-    }
-
-    private boolean fill(Graphics2D g, int count, Rectangle scene) {
-      // Clip in homogeneous space before dividing by w. Java2D clips the viewport sides.
-      for (int plane = 0; plane < 2 && count > 0; plane++) {
-        int output = 0;
-        int previous = (count - 1) * 4;
-        double previousDepth = depth(a, previous, plane);
-        for (int i = 0; i < count; i++) {
-          int current = i * 4;
-          double currentDepth = depth(a, current, plane);
-          if ((previousDepth < 0) != (currentDepth < 0)) {
-            double fraction = previousDepth / (previousDepth - currentDepth);
-            for (int axis = 0; axis < 4; axis++) {
-              b[output * 4 + axis] =
-                  a[previous + axis] + fraction * (a[current + axis] - a[previous + axis]);
-            }
-            output++;
-          }
-          if (currentDepth >= 0) {
-            System.arraycopy(a, current, b, output * 4, 4);
-            output++;
-          }
-          previous = current;
-          previousDepth = currentDepth;
-        }
-        var swap = a;
-        a = b;
-        b = swap;
-        count = output;
-      }
-      if (count < 3) return false;
-      path.reset();
-      for (int i = 0; i < count; i++) {
-        if (a[i * 4 + 3] <= 0) return false;
-        double x = screenX(a, i * 4);
-        double y = screenY(a, i * 4);
-        if (i == 0) path.moveTo(x, y);
-        else path.lineTo(x, y);
-      }
-      path.closePath();
-      if (!path.intersects(scene)) return false;
-      g.fill(path);
-      return true;
-    }
-
-    private static double depth(double[] vertices, int offset, int plane) {
-      return projected(
-          vertices[offset + 3] + (plane == 0 ? vertices[offset + 2] : -vertices[offset + 2]));
-    }
-
-    private double screenX(double[] vertices, int offset) {
-      return projected((vertices[offset] / vertices[offset + 3] + 1) * width / 2);
-    }
-
-    private double screenY(double[] vertices, int offset) {
-      return projected((1 - vertices[offset + 1] / vertices[offset + 3]) * height / 2);
-    }
-
-    private static double projected(double value) {
-      if (!Double.isFinite(value)) {
-        throw new IllegalArgumentException("Overlay projection is not finite.");
-      }
-      return value;
-    }
-
-    private static void finite(Workspace.Point point) {
-      Objects.requireNonNull(point, "Overlay point is null.");
-      if (!Double.isFinite(point.x())
-          || !Double.isFinite(point.y())
-          || !Double.isFinite(point.z())) {
-        throw new IllegalArgumentException("Overlay coordinates must be finite.");
-      }
-    }
-
-    private static void planar(List<Workspace.Point> vertices) {
-      if (vertices.size() < 3) throw new IllegalArgumentException("A shape needs three vertices.");
-      for (var vertex : vertices) finite(vertex);
-      var origin = vertices.getFirst();
-      double scale = 0;
-      for (var vertex : vertices) {
-        scale =
-            Math.max(
-                scale,
-                Math.max(
-                    Math.abs(vertex.x() - origin.x()),
-                    Math.max(
-                        Math.abs(vertex.y() - origin.y()), Math.abs(vertex.z() - origin.z()))));
-      }
-      if (!Double.isFinite(scale) || scale == 0) {
-        throw new IllegalArgumentException("Shape extent must be finite and nonzero.");
-      }
-      double nx = 0;
-      double ny = 0;
-      double nz = 0;
-      double length = 0;
-      for (int i = 1; i + 1 < vertices.size(); i++) {
-        var p = vertices.get(i);
-        var q = vertices.get(i + 1);
-        double px = (p.x() - origin.x()) / scale;
-        double py = (p.y() - origin.y()) / scale;
-        double pz = (p.z() - origin.z()) / scale;
-        double qx = (q.x() - origin.x()) / scale;
-        double qy = (q.y() - origin.y()) / scale;
-        double qz = (q.z() - origin.z()) / scale;
-        nx = py * qz - pz * qy;
-        ny = pz * qx - px * qz;
-        nz = px * qy - py * qx;
-        length = Math.hypot(Math.hypot(nx, ny), nz);
-        if (length > 1e-12) break;
-      }
-      if (length <= 1e-12) throw new IllegalArgumentException("Shape vertices are collinear.");
-      for (var vertex : vertices) {
-        double distance =
-            (nx * ((vertex.x() - origin.x()) / scale)
-                    + ny * ((vertex.y() - origin.y()) / scale)
-                    + nz * ((vertex.z() - origin.z()) / scale))
-                / length;
-        if (Math.abs(distance) > 1e-8) {
-          throw new IllegalArgumentException("Shape vertices must be planar.");
-        }
-      }
     }
   }
 }

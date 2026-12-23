@@ -73,7 +73,8 @@ class ExtensionWorkspaceBeforeMountTest {
         var element = recorded.lsp().elements().getFirst();
         var address =
             new Jobs.Subject(element.name(), "solution", OptionalInt.empty(), Optional.empty());
-        assertEquals(Optional.empty(), extensions.pictures(element.kind(), "solution"));
+        assertEquals(
+            Optional.empty(), extensions.pictures(element.component(), element.kind(), "solution"));
         assertEquals(java.util.Map.of(), extensions.cellRoleNames(element.component()));
         assertNull(extensions.levelReach(element.component(), address));
         assertEquals(List.of(), extensions.stopsFor(element.name()));
@@ -123,8 +124,8 @@ class ExtensionWorkspaceBeforeMountTest {
   private static ExtensionPlaces places(WorkspaceToolbar toolbar) {
     return new ExtensionPlaces(
         toolbar,
-        (id, component, title, section, state, message) -> () -> {},
-        (id, overlay) -> () -> {},
+        (id, component, order, title, section, state, message) -> () -> {},
+        (component, order, id, overlay, guard) -> () -> {},
         (id, profile) -> () -> {},
         null,
         null,

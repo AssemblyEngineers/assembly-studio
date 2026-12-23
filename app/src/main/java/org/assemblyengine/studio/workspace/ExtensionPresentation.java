@@ -2,11 +2,11 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -62,11 +62,12 @@ final class ExtensionPresentation implements AutoCloseable {
     stopToolbarAvailability = commands.onAvailabilityChanged(this::refreshToolbarAvailability);
   }
 
-  void mount(String componentId, ModuleContext context) {
+  /// @param place the module's place among the site's modules, which need not mount in that order
+  void mount(String componentId, int place, ModuleContext context) {
     if (closed) throw new IllegalStateException("The extension presentation is closed");
     if (modules.containsKey(componentId))
       throw new IllegalArgumentException("Duplicate module " + componentId);
-    Mount mount = new Mount(componentId, context);
+    Mount mount = new Mount(componentId, place, context);
     modules.put(componentId, mount);
     try {
       mount.refresh();
@@ -99,7 +100,9 @@ final class ExtensionPresentation implements AutoCloseable {
   private void refreshToolbar() {
     if (closed) return;
     List<WorkspaceToolbar.ExtensionGroup> groups = new ArrayList<>();
-    for (var module : modules.values()) {
+    var placed = new ArrayList<>(modules.values());
+    placed.sort(Comparator.comparingInt(module -> module.order));
+    for (var module : placed) {
       if (module.closed || module.context.isClosed()) continue;
       for (var group : module.context.toolbarGroups()) {
         var commands = new ArrayList<ExtensionCommand>();
@@ -159,6 +162,7 @@ final class ExtensionPresentation implements AutoCloseable {
 
   private final class Mount implements AutoCloseable {
     private final String componentId;
+    private final int order;
     private final String extensionLabel;
     private final ModuleContext context;
     private final Map<String, Mounted<Contributions.Action>> actions = new LinkedHashMap<>();
@@ -176,8 +180,9 @@ final class ExtensionPresentation implements AutoCloseable {
     private boolean refreshingKit;
     private boolean closed;
 
-    Mount(String componentId, ModuleContext context) {
+    Mount(String componentId, int place, ModuleContext context) {
       this.componentId = componentId;
+      order = place;
       extensionLabel = MemberNames.label(componentId.substring(componentId.lastIndexOf('.') + 1));
       this.context = context;
       changes = context.onContributionsChanged(this::refresh);
@@ -220,10 +225,13 @@ final class ExtensionPresentation implements AutoCloseable {
               places
                   .overlays()
                   .add(
-                      componentId + "/" + id,
+                      componentId,
+                      order,
+                      id,
                       () ->
                           ExtensionCalls.call(
-                              componentId, "viewport overlay " + id, supplier::get, () -> null)));
+                              componentId, "viewport overlay " + id, supplier::get, () -> null),
+                      picked -> ExtensionCalls.run(componentId, "action overlay pick", picked)));
       sync(profiles, context.profiles(), this::profile);
     }
 
@@ -270,35 +278,7 @@ final class ExtensionPresentation implements AutoCloseable {
     private Registration profile(String id, ProfileSource source) {
       return places
           .profiles()
-          .add(
-              componentId + "/" + id,
-              new ProfileSource() {
-                @Override
-                public List<Line> lines() {
-                  return ExtensionCalls.call(
-                      componentId, "profile " + id, () -> List.copyOf(source.lines()), List::of);
-                }
-
-                @Override
-                public boolean sideOn() {
-                  return ExtensionCalls.call(
-                      componentId, "profile " + id, source::sideOn, () -> false);
-                }
-
-                @Override
-                public Registration listen(Runnable changed) {
-                  var subscription =
-                      ExtensionCalls.call(
-                          componentId,
-                          "subscribe to profile " + id,
-                          () -> Objects.requireNonNull(source.listen(changed)),
-                          () -> null);
-                  return () -> {
-                    if (subscription != null)
-                      ExtensionCalls.run(componentId, "close profile " + id, subscription::close);
-                  };
-                }
-              });
+          .add(componentId + "/" + id, new GuardedProfile(componentId, id, source));
     }
 
     private Registration action(Contributions.Action action) {
@@ -366,7 +346,15 @@ final class ExtensionPresentation implements AutoCloseable {
             .panes()
             .register(
                 new PaneSpec(
-                    id, pane.title(), "inspect", region, 1_000, true, true, action, window));
+                    id,
+                    pane.title(),
+                    "inspect",
+                    region,
+                    1_000 + order,
+                    true,
+                    true,
+                    action,
+                    window));
       } catch (RuntimeException | LinkageError failure) {
         commands.siteActions().remove(action);
         throw failure;
@@ -383,6 +371,7 @@ final class ExtensionPresentation implements AutoCloseable {
           .add(
               componentId + "/" + section.id(),
               componentId,
+              order,
               section.title(),
               content(section.content(), "inspector section " + section.title()),
               section.stateLine(),
@@ -406,6 +395,7 @@ final class ExtensionPresentation implements AutoCloseable {
                 .add(
                     "host-fallback/" + componentId,
                     componentId,
+                    order,
                     "Solve state",
                     fallbackSolve,
                     true,

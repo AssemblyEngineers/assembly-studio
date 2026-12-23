@@ -134,6 +134,11 @@ public final class AeEditor {
     return scroll;
   }
 
+  /// Makes this editor read-only for as long as it is open.
+  public void lockReadOnly() {
+    area.lockReadOnly();
+  }
+
   /// The text area, for callers that move the caret or read the selection.
   public RSyntaxTextArea area() {
     return area;
