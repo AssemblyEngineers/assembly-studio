@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.kits;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -14,14 +16,15 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
 
-/// Reads and paints a kit through `ae serve`. Both requests are given the text of the kit and
-/// nothing else, so they work on unsaved text and Studio needs no reader of the format. A reply
-/// from a connection that has since been replaced is never used.
+/// Reads and paints a kit through `ae serve`. Every request is given the text of the kit and no
+/// file, so they work on unsaved text and Studio needs no reader of the format. A reply from a
+/// connection that has since been replaced is never used.
 ///
 /// Every method is called on the event thread and its future completes there.
 public final class EngineKits implements KitPainting {
   private static final String READ = "ae/workspace/kit";
   private static final String PAINT = "ae/workspace/paint";
+  private static final String SECTION = "ae/workspace/section";
 
   /// What a text reads as: exactly one of a kit's grids and its findings.
   public sealed interface Reading {}
@@ -37,6 +40,21 @@ public final class EngineKits implements KitPainting {
   /// @param line the 1-based line where the finding starts
   /// @param column the 1-based column where it starts, in UTF-16 units
   public record Finding(String code, String message, int line, int column) {}
+
+  /// A block with its properties.
+  record Block(String id, Map<String, String> properties) {
+    /// The block a kit file writes as `text`, such as `minecraft:lantern[hanging=false]`.
+    static Block written(String text) {
+      int open = text.indexOf('[');
+      if (open < 0) return new Block(text, Map.of());
+      var properties = new LinkedHashMap<String, String>();
+      for (var property : text.substring(open + 1, text.length() - 1).split(",")) {
+        int equals = property.indexOf('=');
+        properties.put(property.substring(0, equals), property.substring(equals + 1));
+      }
+      return new Block(text.substring(0, open), properties);
+    }
+  }
 
   private final LanguageServer engine;
 
@@ -61,6 +79,33 @@ public final class EngineKits implements KitPainting {
 
   private CompletableFuture<Reading> read(String text, long generation) {
     return ask(READ, Map.of("text", text), generation, EngineKits::reading);
+  }
+
+  /// The block of each cell of the section `name`, row by row from the top left and null for a cell
+  /// that sets none, connected to its neighbors as the engine connects them. One grid answers for
+  /// every station of the bay. Fails as [#read] does, and with the engine's refusal when it refuses
+  /// or does not know the request.
+  CompletableFuture<List<Block>> section(String text, String name) {
+    return ask(
+        SECTION,
+        Map.of("text", text, "section", name),
+        engine.connectionGeneration(),
+        EngineKits::connected);
+  }
+
+  private static List<Block> connected(Object reply) {
+    var blocks = new ArrayList<Block>();
+    for (var row : Json.array(Json.object(reply).get("rows")))
+      for (var cell : Json.array(row))
+        blocks.add(cell == null ? null : connectedBlock(Json.object(cell)));
+    return Collections.unmodifiableList(blocks);
+  }
+
+  private static Block connectedBlock(Map<String, Object> block) {
+    var properties = new LinkedHashMap<String, String>();
+    Json.object(block.get("properties"))
+        .forEach((name, value) -> properties.put(name, String.valueOf(value)));
+    return new Block(Objects.requireNonNull((String) block.get("block")), properties);
   }
 
   @Override

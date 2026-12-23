@@ -241,6 +241,7 @@ class WorkspaceAvailabilityTest {
           inspector.recover-setting inspector.retry-edit inspector.retry-settings scene.render-details scene.retry-overlay scene.retry-renders
           render.orbit-left render.orbit-right render.tilt-up render.tilt-down render.move-closer render.move-farther
           render.pan-left render.pan-right render.pan-forward render.pan-back render.raise-target render.lower-target render.reset-camera
+          kit.orbit-left kit.orbit-right kit.orbit-up kit.orbit-down
           scene.retry-edit
           scene.finding-source scene.plan-cell-details scene.open-blocking-finding scene.go-to-solving-element
           design.cancel-save
@@ -345,6 +346,7 @@ class WorkspaceAvailabilityTest {
           inspector.recover-setting inspector.retry-edit inspector.retry-settings scene.render-details scene.retry-overlay scene.retry-renders
           render.orbit-left render.orbit-right render.tilt-up render.tilt-down render.move-closer render.move-farther
           render.pan-left render.pan-right render.pan-forward render.pan-back render.raise-target render.lower-target render.reset-camera
+          kit.orbit-left kit.orbit-right kit.orbit-up kit.orbit-down
           scene.retry-edit
           scene.finding-source scene.plan-cell-details scene.open-blocking-finding scene.go-to-solving-element
           design.cancel-save

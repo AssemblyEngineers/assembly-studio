@@ -2,9 +2,11 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
 import java.nio.file.Path;
+import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.view3d.SceneSource;
 import org.assemblyengine.studio.workspace.dock.DockHost;
 import org.assemblyengine.studio.workspace.dock.PaneRegistry;
 
@@ -21,6 +23,8 @@ import org.assemblyengine.studio.workspace.dock.PaneRegistry;
 ///   saves
 /// @param language reads and paints the site's `.aekit` files, and hears of their saves
 /// @param texts the window's text tabs
+/// @param world the scene of the 3D view, whose textures the previews of kits draw blocks with
+/// @param blockList the site's block list, or null while it has none
 record KitPlaces(
     PaneRegistry panes,
     DockHost dock,
@@ -30,7 +34,9 @@ record KitPlaces(
     ToIntFunction<Path> decideConflict,
     ToIntFunction<String> askUnsavedKit,
     LanguageServer language,
-    TextViews texts) {
+    TextViews texts,
+    SceneSource world,
+    Supplier<Path> blockList) {
   /// The text tabs, as a kit's grid needs them.
   interface TextViews {
     /// Selects the tab holding the document at this canonical path, and says whether one does.

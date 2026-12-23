@@ -142,7 +142,8 @@ public final class KeyBindings {
     }
     for (var action : Actions.all()) {
       if (Availability.hidden(context, action.id()) != null) continue;
-      if (previewShortcut(action.id()) || renderShortcut(action.id())) continue;
+      if (previewShortcut(action.id()) || renderShortcut(action.id()) || kitShortcut(action.id()))
+        continue;
       // The native Preferences handler already handles Command-comma.
       if (nativeSettings && action.id().equals("app.settings")) continue;
       bind(target, condition, context, focusOwner, action);
@@ -169,6 +170,12 @@ public final class KeyBindings {
   /// and from every other pane.
   public static boolean renderShortcut(String id) {
     return id.startsWith("render.");
+  }
+
+  /// Whether the key orbits a kit's bay preview. These are letters, so the preview binds them on
+  /// itself when it has focus. A window-wide binding would take them from the editor.
+  public static boolean kitShortcut(String id) {
+    return id.startsWith("kit.orbit-");
   }
 
   public static boolean previewShortcut(String id) {

@@ -191,7 +191,8 @@ class KeyBindingsTest {
       var keys = target.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
       for (var registered : Actions.all()) {
         if (KeyBindings.previewShortcut(registered.id())
-            || KeyBindings.renderShortcut(registered.id())) {
+            || KeyBindings.renderShortcut(registered.id())
+            || KeyBindings.kitShortcut(registered.id())) {
           assertNull(target.getActionMap().get(registered.id()));
           assertNull(keys.get(registered.keyStroke()));
           continue;

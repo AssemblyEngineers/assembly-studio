@@ -52,6 +52,19 @@ a square and a brace's a disc. A paint with no letter says in words which one a 
 there is none left for it. The corner of the cell on the path is filled, and the column beside the
 grid gives its column and row and the length of the bay.
 
+Beside the grid, one bay of the section is drawn in 3D with the kit's blocks, on the canvas color.
+A drag orbits it, and so do the `kit.orbit-` actions, whose keys (Shift with I, J, K and L) work
+only while the preview has focus, ringed in `focus-ring`. It stands as a path running east would
+have it, the section across and the bay running away, with the renderer's ground grid and fog. The
+textures are the 3D view's, so a site with no world snapshot shows its cells as cubes in their paint
+colors. A block with no model is such a cube too. A kit of an extension's format, which names no
+blocks, and a computer that can't draw 3D keep a flat drawing in the fill colors, seen from above and
+to one side, with the grid's cursor outlined on it.
+
+The note under the preview, in `ui-small` and `text-muted`, says only what differs from the blocks as
+the engine would place them: no textures, a block with no model, an engine that can't say how blocks
+connect (they are drawn as written), or how much of a long bay is drawn.
+
 A palette row there is one line: the name, then the block in `code-small` and `text-muted`, cut off
 with an ellipsis, then the digit. The row leaves out the `minecraft:` namespace, and its tooltip and
 accessible description keep the whole id. Only a paint with something to say of its letter takes a

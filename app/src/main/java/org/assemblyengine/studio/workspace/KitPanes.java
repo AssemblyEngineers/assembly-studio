@@ -67,6 +67,7 @@ import org.assemblyengine.studio.workspace.editor.FileNavigator;
 /// post what they read back.
 final class KitPanes implements AutoCloseable {
   static final String SAVE = "kit.save";
+  static final String NO_PREVIEW = "Open a kit to orbit its preview.";
   private static final int MAX_DEPTH = 8;
   private static final int MAX_BYTES = 1 << 20;
   // Long enough for a program that replaces a file to have written the new one.
@@ -352,7 +353,10 @@ final class KitPanes implements AutoCloseable {
     var ready = new OpenKit(null, kit.paneId(), document, editor, kit.view());
     open.put(document, ready);
     editor.reportSavesTo(places.language());
+    editor.previewWith(places.world(), places.blockList(), places.language());
     wire(editor, relative, () -> openKit(relative, true));
+    // Orbiting from the palette or a menu turns the preview last used.
+    editor.preview().addFocusListener(new LastFocused(editor));
     if (held != null) editor.hold(held);
     // The file can go while the engine reads what it held.
     if (lost.containsKey(document)) editor.outsideChange(lostNotice(ready));
@@ -1118,6 +1122,16 @@ final class KitPanes implements AutoCloseable {
     if (kit.editor() != null) retire(kit.editor());
     if (kit.file().equals(inUse)) inUse = last == null ? null : last.file();
     return true;
+  }
+
+  /// Why the preview of the kit last used can't orbit, or null when it can.
+  String orbitUnavailable() {
+    if (last == null) return NO_PREVIEW;
+    return last.orbits() ? null : "This kit’s preview is a flat drawing.";
+  }
+
+  void orbit(String action) {
+    if (last != null) last.orbit(action);
   }
 
   /// Closes a grid already taken out of the open kits.
