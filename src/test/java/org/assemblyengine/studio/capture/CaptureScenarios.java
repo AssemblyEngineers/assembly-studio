@@ -4,14 +4,18 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Point;
+import java.awt.event.ActionEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import javax.swing.AbstractButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JPopupMenu;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import javax.swing.KeyStroke;
 import javax.swing.MenuSelectionManager;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.capture.CaptureScenario.SiteKind;
@@ -45,6 +49,7 @@ final class CaptureScenarios {
     extensionOverlays();
     seeThrough();
     profilePanel();
+    kits();
     solves();
     otherSites();
   }
@@ -587,6 +592,81 @@ final class CaptureScenarios {
       if (match != null) return match;
     }
     return null;
+  }
+
+  private void kits() {
+    add(
+        "kit-picker",
+        "The site's kits, then a locked library's",
+        SiteKind.KITS,
+        List.of(LAPTOP),
+        stage -> stage.open("file.open-kit"));
+    add(
+        "kit-grid",
+        "A kit open on its grid, with one cell painted",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          openKit(stage, "wall");
+          awaitKit(stage, "kitGrid");
+          stage.edt(() -> {
+            var palette = stage.named(JList.class, "kitPalette");
+            palette.setSelectedIndex(2);
+            press(stage.named(JComponent.class, "kitGrid"), "SPACE");
+          });
+        });
+    add(
+        "kit-finding",
+        "A kit that does not read, with its findings in place of a grid",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          openKit(stage, "arch");
+          awaitKit(stage, "kitFinding");
+        });
+    add(
+        "kit-read-only",
+        "A locked library's kit, open with no way to paint it",
+        SiteKind.KITS,
+        List.of(LAPTOP),
+        stage -> {
+          openKit(stage, "deck");
+          awaitKit(stage, "kitGrid");
+        });
+    add(
+        "kit-engine-off",
+        "A kit opened while the engine is not running",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          stage.await("the engine", () -> available(stage, "language.disconnect"));
+          stage.run("language.disconnect");
+          openKit(stage, "wall");
+          awaitKit(stage, "kitState");
+        });
+  }
+
+  private static void openKit(CaptureStage stage, String name) throws Exception {
+    stage.open("file.open-kit");
+    stage.edt(() -> {
+      for (var window : stage.frame().getOwnedWindows()) {
+        if (!window.isShowing()) continue;
+        var search = CaptureStage.named(window, JTextField.class, "kitPickerSearch");
+        if (search == null) continue;
+        search.setText(name);
+        ((QuickPicker<?>) SwingUtilities.getAncestorOfClass(QuickPicker.class, search))
+            .chooseSelected();
+      }
+    });
+  }
+
+  private static void awaitKit(CaptureStage stage, String name) throws Exception {
+    stage.await("the kit's pane", () -> stage.named(JComponent.class, name) != null);
+  }
+
+  private static void press(JComponent component, String key) {
+    var binding = component.getInputMap().get(KeyStroke.getKeyStroke(key));
+    component.getActionMap().get(binding).actionPerformed(new ActionEvent(component, 0, key));
   }
 
   private void solves() {

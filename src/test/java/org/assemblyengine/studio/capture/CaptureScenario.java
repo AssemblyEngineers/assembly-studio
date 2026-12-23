@@ -33,6 +33,9 @@ record CaptureScenario(
     /// A local site on flat ground with a run of cells 200 blocks long buried under it, open on the
     /// pinned Engine runtime that `AE_TEST_RUNTIME` names.
     TUNNEL,
+    /// A local site with no extension, holding kits of its own and one of a locked library, trusted
+    /// and open on the pinned Engine runtime that `AE_TEST_RUNTIME` names.
+    KITS,
     /// No site: the Welcome window.
     WELCOME
   }

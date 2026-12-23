@@ -192,6 +192,7 @@ public final class WorkspaceCapture {
       case EXTENSION ->
           withEngine(CaptureSites.extension(root, preferences.directory()), preferences);
       case TUNNEL -> withEngine(CaptureSites.tunnel(root, preferences.directory()), preferences);
+      case KITS -> withEngine(CaptureSites.kits(preferences.directory()), preferences);
     };
   }
 
