@@ -36,6 +36,9 @@ record CaptureScenario(
     /// A local site with no extension, holding kits of its own and one of a locked library, trusted
     /// and open on the pinned Engine runtime that `AE_TEST_RUNTIME` names.
     KITS,
+    /// A local site with no extension, holding kits with many paints and with paints the legend has
+    /// no letter for, trusted and open on the pinned Engine runtime that `AE_TEST_RUNTIME` names.
+    KIT_PAINTS,
     /// No site: the Welcome window.
     WELCOME
   }

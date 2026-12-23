@@ -146,6 +146,10 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `profile-hover` | The pointer over the profile, with its station and height |
 | `profile-picker` | The picker that reaches a profile marker from the keyboard |
 | `profile-mode` | The same profile as the preview's view |
+| `kit-26-paints` | A kit with 26 roles, its grid holding one of each |
+| `kit-new-letter` | A role with no letter in use, with the letter a save adds |
+| `kit-braces` | Braces below the roles, one of them in use |
+| `kit-no-letter-left` | A paint the legend has no letter left for, and why |
 | `palette` | The command palette |
 | `settings` | Settings |
 | `site-menu` | The context menu of a design file |

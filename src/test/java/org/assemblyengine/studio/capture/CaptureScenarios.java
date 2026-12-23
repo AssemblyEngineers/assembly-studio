@@ -670,6 +670,7 @@ final class CaptureScenarios {
           stage.edt(() -> WorkspaceParts.openText(stage.workspace(), CaptureSites.libraryKit()));
           awaitKit(stage, "editorReadOnly");
         });
+    kitPaints();
     add(
         "kit-engine-off",
         "A kit opened while the engine is not running",
@@ -681,6 +682,91 @@ final class CaptureScenarios {
           openKit(stage, "wall");
           awaitKit(stage, "kitState");
         });
+  }
+
+  private void kitPaints() {
+    add(
+        "kit-26-paints",
+        "A kit with 26 roles, the grid holding one cell of each and the palette at its end",
+        SiteKind.KIT_PAINTS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          openKit(stage, "many");
+          awaitKit(stage, "kitGrid");
+          stage.edt(() -> {
+            var palette = stage.named(JList.class, "kitPalette");
+            palette.setSelectedIndex(25);
+            palette.ensureIndexIsVisible(26);
+          });
+        });
+    add(
+        "kit-new-letter",
+        "A role with no letter in use, with the letter a save adds",
+        SiteKind.KIT_PAINTS,
+        List.of(SMALL, LAPTOP),
+        stage -> paintNewLetters(stage, 2));
+    add(
+        "kit-braces",
+        "Braces below the roles, one in use, and their blocks",
+        SiteKind.KIT_PAINTS,
+        List.of(SMALL, LAPTOP),
+        stage -> paintNewLetters(stage, 4));
+    add(
+        "kit-no-letter-left",
+        "A paint the legend has no letter left for, which was not painted and says why",
+        SiteKind.KIT_PAINTS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          openKit(stage, "full");
+          awaitKit(stage, "kitGrid");
+          stage.edt(() -> {
+            var palette = stage.named(JList.class, "kitPalette");
+            var grid = stage.named(JComponent.class, "kitGrid");
+            palette.setSelectedIndex(2);
+            press(grid, "SPACE");
+            palette.setSelectedIndex(3);
+            press(grid, "RIGHT");
+            press(grid, "SPACE");
+            palette.ensureIndexIsVisible(3);
+          });
+          stage.await("the letter", () -> rowSays(stage, 2, "new letter z on save"));
+        });
+  }
+
+  /// Paints the lamp post and the web, then shows the palette from the row given down.
+  private static void paintNewLetters(CaptureStage stage, int row) throws Exception {
+    openKit(stage, "lamps");
+    awaitKit(stage, "kitGrid");
+    stage.edt(() -> {
+      var palette = stage.named(JList.class, "kitPalette");
+      var grid = stage.named(JComponent.class, "kitGrid");
+      palette.setSelectedIndex(2);
+      press(grid, "RIGHT");
+      press(grid, "RIGHT");
+      press(grid, "SPACE");
+      palette.setSelectedIndex(4);
+      press(grid, "DOWN");
+      press(grid, "SPACE");
+      palette.setSelectedIndex(row);
+    });
+    // The unused brace is asked about last, so its letter is the last to arrive.
+    stage.await("the letters", () -> rowSays(stage, 5, "new letter t if painted"));
+    stage.edt(() -> {
+      var palette = stage.named(JList.class, "kitPalette");
+      palette.ensureIndexIsVisible(5);
+      palette.ensureIndexIsVisible(row);
+    });
+  }
+
+  private static boolean rowSays(CaptureStage stage, int row, String words) {
+    var palette = stage.named(JList.class, "kitPalette");
+    var name =
+        palette
+            .getAccessibleContext()
+            .getAccessibleChild(row)
+            .getAccessibleContext()
+            .getAccessibleName();
+    return name.contains(words);
   }
 
   private static void openKit(CaptureStage stage, String name) throws Exception {
