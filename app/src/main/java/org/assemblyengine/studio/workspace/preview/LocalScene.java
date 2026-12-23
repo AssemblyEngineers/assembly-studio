@@ -695,14 +695,15 @@ public final class LocalScene implements AutoCloseable {
       Optional<DesignLayer.Picked> design) {
     return cancelled -> {
       var world = WorldCellPick.pick(ray, cut, meshes, cancelled);
-      // A cell that shows through dimmed ground is read as though no ground were in front of it.
+      var solid = nearest(ray, world, design);
       boolean through =
           design
               .map(cell -> WorldCellPick.distance(ray, cell.x(), cell.y(), cell.z()))
               .filter(far ->
                   WorldCellPick.showsThrough(ray, cut, meshes, world, far, dimmed, cancelled))
               .isPresent();
-      return nearest(ray, through ? null : world, design);
+      // A cell that shows through dimmed ground is read as though no ground were in front of it.
+      return through ? nearest(ray, null, design).map(seen -> seen.shownThrough(solid)) : solid;
     };
   }
 

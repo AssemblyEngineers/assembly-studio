@@ -95,6 +95,7 @@ import org.assemblyengine.studio.view3d.ElementDiscovery;
 import org.assemblyengine.studio.view3d.HandleLayer;
 import org.assemblyengine.studio.view3d.LayeredScene;
 import org.assemblyengine.studio.view3d.Ray;
+import org.assemblyengine.studio.view3d.SceneSource;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.TestProfile;
 import org.assemblyengine.studio.view3d.TileMesh;
@@ -1466,25 +1467,30 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         .frame()
         .ifPresent(
             frame -> view3d.restoreSlices(new SiteState.Slice(frame.topLayer(), null), null));
-    view3d.pointerCells(ray -> recordedPointer(ray, cells));
+    view3d.pointerCells(ray -> recordedPointer(ray, view3d, layers, cells::ownerAt));
     if (!recording.diagnostic()) {
       view3d.onScenePick((ray, keepSelection) -> {
         var element =
-            recordedPointer(ray, cells).find(() -> false).map(View3dPane.Pointed::element);
+            recordedPointer(ray, view3d, layers, cells::ownerAt)
+                .find(() -> false)
+                .map(View3dPane.Pointed::element);
         if (element.isPresent() || !keepSelection)
           selections.source().pickInPreview(element.orElse(null));
       });
     }
   }
 
-  private View3dPane.PointerPick recordedPointer(Ray ray, DemoSlices cells) {
+  /// The recorded scene's search as the preview shows it now: `scene`'s tiles, cut and dimmed as
+  /// `preview` draws them.
+  static View3dPane.PointerPick recordedPointer(
+      Ray ray, View3dPane preview, SceneSource scene, Function<Point, Optional<String>> owner) {
     return recordedPick(
         ray,
-        view3d.cutRegion(),
-        layers.meshes(),
-        layers.designMeshes(),
-        view3d.dimmedAlong(ray),
-        cells::ownerAt);
+        preview.cutRegion(),
+        scene.meshes(),
+        scene.designMeshes(),
+        preview.dimmedAlong(ray),
+        owner);
   }
 
   /// The search for the cell a ray reaches first in a recorded scene, where the design is drawn
@@ -1500,19 +1506,23 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return cancelled -> {
       var ground = WorldCellPick.pick(ray, cut, world, cancelled);
       var building = WorldCellPick.pick(ray, cut, design, cancelled);
-      if (building != null
-          && (ground == null
-              || building.distance() < ground.distance()
-              || WorldCellPick.showsThrough(
-                  ray, cut, world, ground, building.distance(), dimmed, cancelled)))
-        return building
-            .named()
-            .map(hit ->
-                new View3dPane.Pointed(
-                    hit.cell(), owner.apply(hit.cell()).orElse(null), hit.exact()));
-      return Optional.ofNullable(ground)
-          .flatMap(WorldCellPick.Hit::named)
-          .map(hit -> new View3dPane.Pointed(hit.cell(), null, hit.exact()));
+      var drawn =
+          Optional.ofNullable(building)
+              .flatMap(WorldCellPick.Hit::named)
+              .map(hit ->
+                  new View3dPane.Pointed(
+                      hit.cell(), owner.apply(hit.cell()).orElse(null), hit.exact()));
+      if (building != null && (ground == null || building.distance() < ground.distance()))
+        return drawn;
+      var solid =
+          Optional.ofNullable(ground)
+              .flatMap(WorldCellPick.Hit::named)
+              .map(hit -> new View3dPane.Pointed(hit.cell(), null, hit.exact()));
+      boolean through =
+          drawn.isPresent()
+              && WorldCellPick.showsThrough(
+                  ray, cut, world, ground, building.distance(), dimmed, cancelled);
+      return through ? drawn.map(seen -> seen.shownThrough(solid)) : solid;
     };
   }
 
