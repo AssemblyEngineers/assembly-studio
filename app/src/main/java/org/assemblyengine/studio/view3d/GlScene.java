@@ -153,11 +153,13 @@ final class GlScene {
   /// A tile's GPU resources.
   ///
   /// A weak reference lets sync compare mesh identity without retaining the source's direct vertex
-  /// buffer after eviction from the cache.
+  /// buffer after eviction from the cache. The mesh can so be gone while the tile is still drawn,
+  /// and what a draw needs of it is kept here.
   ///
   /// @param arena the slot for a shared world skin, or null for a standalone tile
   /// @param array the vertex array for a standalone tile's opaque quads, or zero for a shared skin
   /// @param translucent the standalone translucent draw state, or null if unused
+  /// @param marksChange whether the tile marks a change, and is left out without the highlight
   private record GpuTile(
       WeakReference<TileMesh> mesh,
       Bounds bounds,
@@ -167,7 +169,8 @@ final class GlScene {
       int buffer,
       Pass pass,
       Translucent translucent,
-      SkinArena.Slot arena) {
+      SkinArena.Slot arena,
+      boolean marksChange) {
     TileMesh source() {
       return mesh.get();
     }
@@ -893,7 +896,8 @@ final class GlScene {
                 0,
                 Pass.WORLD,
                 null,
-                slot));
+                slot,
+                ComparedCells.marksChange(skin.key())));
     stats.uploads++;
     if (previous != null) toFree.add(previous);
     return true;
@@ -1006,7 +1010,8 @@ final class GlScene {
         tile.buffer,
         tile.pass,
         translucent,
-        null);
+        null,
+        ComparedCells.marksChange(mesh.key()));
   }
 
   private static void freeBuffers(int array, int buffer) {
@@ -1562,7 +1567,7 @@ final class GlScene {
     hideFor(pass);
     for (GpuTile tile : nearToFar) {
       if (tile.pass() != pass || tile.inArena()) continue;
-      if (!highlighted && ComparedCells.marksChange(tile.source().key())) continue;
+      if (!highlighted && tile.marksChange()) continue;
       Bounds bounds = tile.bounds();
       if (inCut(bounds)) continue;
       if (culled(tile, pass)) continue;
@@ -1723,6 +1728,12 @@ final class GlScene {
     stats.sortNanos += System.nanoTime() - sortBegun;
     stats.sorts++;
     return true;
+  }
+
+  /// Lets go of the mesh of every tile that has been sent, as the collector may once the source has
+  /// dropped them, at a moment a test chooses.
+  void releaseMeshesForTest() {
+    for (GpuTile tile : tiles.values()) tile.mesh().clear();
   }
 
   /// Deletes every GL object this scene made.
