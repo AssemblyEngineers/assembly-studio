@@ -7,16 +7,20 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
+import java.awt.Container;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.swing.AbstractButton;
 import javax.swing.JLabel;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -122,12 +126,27 @@ class KitReviewTest {
           site.status());
       assertTrue(edt(review::isOpen));
       assertFalse(Files.exists(site.root.resolve(NEW)));
+      // The builder is not sent back to where Review was opened from, since it is not over.
+      assertTrue(edt(review::agentTaskSelected), "Review stays in front");
       awaitState(
           () ->
               ((Prose) ExtensionUiFixture.named(site.view, "agentDecisionHelp"))
                   .getText()
                   .contains("The checkpoint has files that Studio couldn’t put back."),
           "the advice to clear the way");
+      assertTrue(edt(() -> offered(review, "proposal.reject")), "Undo changes");
+      assertTrue(edt(() -> offered(review, "proposal.accept")), "Keep changes");
+
+      // With no file left to decide, a second Undo is still about the whole checkpoint.
+      awaitState(() -> site.view.unavailableReason("proposal.reject") == null, "Undo changes");
+      edt(() -> {
+        ((JLabel) ExtensionUiFixture.named(site.view, "statusMessage")).setText("");
+        return null;
+      });
+      run(site, "proposal.reject");
+      awaitState(
+          () -> !review.busy() && shownStatus(site).contains("Review stays open"), "the undo");
+      assertTrue(edt(review::isOpen));
 
       Files.delete(kit);
       awaitState(
@@ -517,6 +536,19 @@ class KitReviewTest {
       return null;
     });
     return asked;
+  }
+
+  /// Whether Review shows a button for `command`.
+  private static boolean offered(ReviewTestHooks.Proposals review, String command) {
+    return offered(review.pane().component(), command);
+  }
+
+  private static boolean offered(Component component, String command) {
+    if (!component.isVisible()) return false;
+    if (component instanceof AbstractButton button
+        && command.equals(button.getClientProperty("studio.actionId"))) return true;
+    return component instanceof Container container
+        && Arrays.stream(container.getComponents()).anyMatch(child -> offered(child, command));
   }
 
   /// The status bar's words, for a condition that is checked on the event thread.
