@@ -113,6 +113,16 @@ class KitPaletteTest {
   }
 
   @Test
+  void eachSwatchShowsItsPaintsLetter() throws Exception {
+    var editor = open(KIT);
+    onEdt(() -> {
+      var image = swatchImage(editor, 0);
+      assertTrue(marked(image, 0, 0, image.getWidth()), "the stone swatch has its letter");
+      return null;
+    });
+  }
+
+  @Test
   void aBraceHasAnotherSwatchThanARole() throws Exception {
     var editor = open(KIT);
     onEdt(() -> {
@@ -328,13 +338,17 @@ class KitPaletteTest {
 
   /// The pixel just inside the top left corner of a row's swatch.
   private static int corner(KitEditor editor, int row) {
+    return swatchImage(editor, row).getRGB(2, 2);
+  }
+
+  private static BufferedImage swatchImage(KitEditor editor, int row) {
     var icon = swatch(cell(editor, row));
     var image =
         new BufferedImage(icon.getIconWidth(), icon.getIconHeight(), BufferedImage.TYPE_INT_ARGB);
     var graphics = image.createGraphics();
     icon.paintIcon(null, graphics, 0, 0);
     graphics.dispose();
-    return image.getRGB(2, 2);
+    return image;
   }
 
   private static Icon swatch(Component component) {
