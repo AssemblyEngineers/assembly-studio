@@ -23,6 +23,7 @@ import java.util.stream.IntStream;
 import javax.swing.Icon;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -91,6 +92,66 @@ class KitPaletteTest {
     });
     // The paint not in use is told of the next free letter.
     awaitRow(editor, 3, "web, brace, new letter b if painted, key 4");
+  }
+
+  @Test
+  void fivePaintsAreInViewInTheDefaultDock() throws Exception {
+    var editor = open("a=a b=b c=c d=d e=e f=f g=g\n[wall]\nleft |a.| right\n");
+    onEdt(() -> {
+      // What the dock gives the editor in a 1440 by 900 window.
+      editor.setSize(1124, 189);
+      layOut(editor);
+      var list = editor.palette();
+      var fifth = list.getCellBounds(4, 4);
+      assertTrue(
+          list.getVisibleRect().contains(fifth),
+          "the fifth paint " + fifth + " lies in " + list.getVisibleRect());
+      return null;
+    });
+  }
+
+  @Test
+  void aRowLeavesTheVanillaNamespaceOutAndItsTooltipKeepsIt() throws Exception {
+    var details =
+        new KitDetails(
+            List.of(
+                new KitDetails.Paint("stone", false, List.of("minecraft:stone")),
+                new KitDetails.Paint("beam", false, List.of("create:metal_girder"))),
+            List.of(new KitDetails.Letter("s", "stone"), new KitDetails.Letter("b", "beam")),
+            List.of());
+    onEdt(() -> {
+      StudioTheme.install(Theme.DARK);
+      var fills =
+          List.of(
+              new Contributions.Fill("stone", "stone", "kit-paint-1"),
+              new Contributions.Fill("beam", "beam", "kit-paint-2"));
+      var rows =
+          new PaintRows(fills, details.paints(), new KitLetters(null, details, () -> {}), true);
+      var list = new JList<>(new String[] {"stone", "beam", "Empty"});
+      var stone = (JComponent) rows.getListCellRendererComponent(list, "stone", 0, false, false);
+      assertTrue(texts(stone).contains("stone"), texts(stone).toString());
+      assertFalse(texts(stone).contains("minecraft:stone"), texts(stone).toString());
+      assertEquals("minecraft:stone", stone.getToolTipText());
+      assertEquals(
+          "Block minecraft:stone", stone.getAccessibleContext().getAccessibleDescription());
+      var beam = (JComponent) rows.getListCellRendererComponent(list, "beam", 1, false, false);
+      assertTrue(texts(beam).contains("create:metal_girder"), texts(beam).toString());
+      return null;
+    });
+  }
+
+  @Test
+  void paintingSaysWhatTheCellUnderTheCursorNowHolds() throws Exception {
+    var editor = open(KIT);
+    onEdt(() -> {
+      editor.moveTo(1, 0);
+      var said = named(editor, "kitCursor");
+      assertEquals("Column 2, row 1: Empty", said.getText());
+      editor.chooseFill("stone");
+      editor.paintCell();
+      assertEquals("Column 2, row 1: stone", said.getText());
+      return null;
+    });
   }
 
   @Test
@@ -317,6 +378,31 @@ class KitPaletteTest {
       StudioTheme.install(Theme.DARK);
       return new KitEditor(document, "wall.aekit", grids, new EngineKits(engine.server()));
     });
+  }
+
+  private static JLabel named(Container container, String name) {
+    for (var child : container.getComponents()) {
+      if (child instanceof JLabel label && name.equals(label.getName())) return label;
+      if (child instanceof Container inner) {
+        var found = named(inner, name);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+
+  private static void layOut(Container container) {
+    container.doLayout();
+    for (var child : container.getComponents()) if (child instanceof Container inner) layOut(inner);
+  }
+
+  private static List<String> texts(Container container) {
+    var texts = new ArrayList<String>();
+    for (var child : container.getComponents()) {
+      if (child instanceof JLabel label) texts.add(label.getText());
+      if (child instanceof Container inner) texts.addAll(texts(inner));
+    }
+    return texts;
   }
 
   private static BufferedImage drawn(Component component, Dimension size) {

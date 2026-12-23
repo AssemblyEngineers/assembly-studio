@@ -801,7 +801,7 @@ public final class KitEditor extends StudioPanel {
     revision++;
     updateStatus();
     followLetters();
-    describeCursor();
+    sayCursor();
     grid.repaint();
     preview.repaint();
     onChange.run();
@@ -842,14 +842,20 @@ public final class KitEditor extends StudioPanel {
   }
 
   private void showCursor() {
+    grid.showCell(column, row);
+    sayCursor();
+    grid.repaint();
+    if (preview != null) preview.repaint();
+  }
+
+  /// Names the cell under the cursor and what is in it, in the header and to assistive technology.
+  /// Painting changes it as surely as moving does.
+  private void sayCursor() {
     var current = sections.get(section);
     var id = cells.get(section)[row * current.width() + column];
     String fill = id.isEmpty() ? EMPTY_LABEL : label(id);
     cursorText.setText("Column " + (column + 1) + ", row " + (row + 1) + ": " + fill);
-    grid.showCell(column, row);
     describeCursor();
-    grid.repaint();
-    if (preview != null) preview.repaint();
   }
 
   /// Says what is under the cursor to assistive technology, with its letter and whether the cell is
