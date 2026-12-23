@@ -7,6 +7,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.json.Json;
@@ -26,7 +27,7 @@ public final class EngineKits implements KitPainting {
   public sealed interface Reading {}
 
   /// A text with no finding. The palette holds the roles, then the braces, in file order.
-  public record Grids(Contributions.Kit kit) implements Reading {}
+  public record Grids(Contributions.Kit kit, KitDetails details) implements Reading {}
 
   public record Findings(List<Finding> findings) implements Reading {}
 
@@ -63,22 +64,24 @@ public final class EngineKits implements KitPainting {
   }
 
   @Override
-  public CompletableFuture<Painted> paint(String original, Contributions.Kit kit) {
+  public CompletableFuture<Painted> paint(String original, Grids painted) {
     var unready = unready(engine.state());
     if (unready != null)
       return CompletableFuture.completedFuture(
           Painted.refused(
               unready + " Your painting is still open. Save when the engine is ready."));
     long generation = engine.connectionGeneration();
-    var params = Map.of("text", original, "sections", sections(kit));
+    var params = Map.of("text", original, "sections", sections(painted.kit()));
     return ask(PAINT, params, generation, reply -> edited(original, reply))
-        .thenCompose(text -> read(text, generation).thenApply(back -> checked(back, kit, text)))
+        .thenCompose(text -> read(text, generation).thenApply(back -> checked(back, painted, text)))
         .exceptionally(failure -> Painted.refused(reason(failure) + " Nothing saved."));
   }
 
-  private static Painted checked(Reading back, Contributions.Kit painted, String text) {
-    return back instanceof Grids grids && grids.kit().equals(painted)
-        ? Painted.of(text)
+  private static Painted checked(Reading back, Grids painted, String text) {
+    return back instanceof Grids grids
+            && grids.kit().equals(painted.kit())
+            && grids.details().follows(painted.details(), painted.kit())
+        ? Painted.of(text, grids.details())
         : Painted.refused(
             "The engine reads the painted kit differently from your painting. Nothing saved.");
   }
@@ -127,14 +130,47 @@ public final class EngineKits implements KitPainting {
     var tooLong = tooLong(Json.array(kit.get("sections")));
     if (tooLong != null) return tooLong;
     var fills = new ArrayList<Contributions.Fill>();
+    var paints = new ArrayList<KitDetails.Paint>();
     for (var group : List.of("roles", "braces"))
-      for (var paint : Json.array(kit.get(group))) {
-        var name = (String) Json.object(paint).get("name");
-        fills.add(new Contributions.Fill(name, name, KitColors.token(fills.size())));
+      for (var value : Json.array(kit.get(group))) {
+        var paint = paint(Json.object(value), group.equals("braces"));
+        paints.add(paint);
+        fills.add(
+            new Contributions.Fill(paint.name(), paint.name(), KitColors.token(fills.size())));
       }
+    var sections = Json.array(kit.get("sections"));
     return new Grids(
-        new Contributions.Kit(
-            fills, Json.array(kit.get("sections")).stream().map(EngineKits::section).toList()));
+        new Contributions.Kit(fills, sections.stream().map(EngineKits::section).toList()),
+        new KitDetails(
+            paints,
+            Json.array(kit.get("legend")).stream().map(EngineKits::letter).toList(),
+            sections.stream().map(EngineKits::spot).toList()));
+  }
+
+  private static KitDetails.Paint paint(Map<String, Object> paint, boolean brace) {
+    var slopes = brace ? List.of("flat", "gentle", "diagonal", "steep") : List.of("block");
+    var blocks = slopes.stream().map(slope -> block(Json.object(paint.get(slope)))).toList();
+    return new KitDetails.Paint((String) paint.get("name"), brace, blocks);
+  }
+
+  /// A block as a kit file writes it, such as `minecraft:lantern[hanging=false]`.
+  private static String block(Map<String, Object> block) {
+    var states =
+        Json.object(block.get("properties")).entrySet().stream()
+            .map(property -> property.getKey() + "=" + property.getValue())
+            .collect(Collectors.joining(","));
+    var id = (String) block.get("id");
+    return states.isEmpty() ? id : id + "[" + states + "]";
+  }
+
+  private static KitDetails.Letter letter(Object value) {
+    var letter = Json.object(value);
+    return new KitDetails.Letter((String) letter.get("letter"), (String) letter.get("paint"));
+  }
+
+  private static KitDetails.Spot spot(Object section) {
+    var at = Json.array(Json.object(section).get("at"));
+    return new KitDetails.Spot(number(at.get(0)), number(at.get(1)));
   }
 
   /// The engine sets no limit on a bay.

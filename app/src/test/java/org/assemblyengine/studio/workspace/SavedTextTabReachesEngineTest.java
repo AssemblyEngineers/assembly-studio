@@ -16,6 +16,8 @@ import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
+import org.assemblyengine.studio.kits.EngineKits;
+import org.assemblyengine.studio.kits.KitDetails;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.kits.KitPainting;
 import org.assemblyengine.studio.lsp.EngineWaits;
@@ -58,9 +60,14 @@ class SavedTextTabReachesEngineTest {
     Files.writeString(file, "before\n");
     var log = temporary.resolve("engine.log");
     var kit =
-        new Contributions.Kit(
-            List.of(new Contributions.Fill("stone", "stone", "cad-role-1")),
-            List.of(new Contributions.Section("wall", 1, 1, 1, List.of(""))));
+        new EngineKits.Grids(
+            new Contributions.Kit(
+                List.of(new Contributions.Fill("stone", "stone", "cad-role-1")),
+                List.of(new Contributions.Section("wall", 1, 1, 1, List.of("")))),
+            new KitDetails(
+                List.of(new KitDetails.Paint("stone", false, List.of("minecraft:stone"))),
+                List.of(new KitDetails.Letter("s", "stone")),
+                List.of(new KitDetails.Spot(0, 0))));
     try (var server = new LiveLanguageServer(engine(log), root)) {
       EngineWaits.awaitReady(server);
       var document = StudioDocument.openInSite(root, Path.of("data/kits/wall.aekit"));
@@ -74,7 +81,7 @@ class SavedTextTabReachesEngineTest {
                     kit,
                     (original, painted) ->
                         CompletableFuture.completedFuture(
-                            new KitPainting.Painted("after\n", null)));
+                            new KitPainting.Painted("after\n", painted.details(), null)));
             editor.reportSavesTo(server);
             editor.chooseFill("stone");
             editor.paintCell();

@@ -55,9 +55,11 @@ import org.assemblyengine.studio.ui.Ui;
 
 /// Paints which fill takes each cell of a kit's sections, with one bay of the section drawn in 3D.
 /// The kit file is read and painted either through the Engine ([KitPainting]) or, for a format of
-/// an extension, through that extension alone. Saving writes the kit file as a local document,
-/// through the same [StudioDocument] check as a design file, so a file changed on disk since it was
-/// opened is never overwritten unasked. Nothing here reaches a world or a server.
+/// an extension, through that extension alone. A kit read through the Engine also shows the blocks
+/// and legend letters of its paints, and where each section stands on its path. Saving writes the
+/// kit file as a local document, through the same [StudioDocument] check as a design file, so a
+/// file changed on disk since it was opened is never overwritten unasked. Nothing here reaches a
+/// world or a server.
 public final class KitEditor extends StudioPanel {
   /// The palette entry for an empty cell, which every kit has.
   static final String EMPTY_LABEL = "Empty";
@@ -85,6 +87,12 @@ public final class KitEditor extends StudioPanel {
   private final List<Contributions.Fill> fills;
   private final List<String[]> cells = new ArrayList<>();
   private final List<Contributions.Section> sections;
+  // What the engine says beyond the grids, and the legend letters. Both are null for a kit of an
+  // extension's format.
+  private KitDetails details;
+  private final KitLetters letters;
+  private final JLabel path = Ui.small("", "text-primary");
+  private final JLabel bay = Ui.small("", "text-primary");
   private final DefaultListModel<String> sectionNames = new DefaultListModel<>();
   private final JList<String> sectionList = new JList<>(sectionNames);
   private final DefaultListModel<String> paletteNames = new DefaultListModel<>();
@@ -118,7 +126,8 @@ public final class KitEditor extends StudioPanel {
   public static final int RELOAD = 1;
   public static final int KEEP = 2;
 
-  private record Backing(Contributions.KitFormat format, KitPainting painting, String readOnly) {}
+  private record Backing(
+      Contributions.KitFormat format, KitDetails details, KitPainting painting, String readOnly) {}
 
   /// Opens the kit file `document`, read away from the event thread, shown as `shownPath`, through
   /// an extension's format.
@@ -127,20 +136,28 @@ public final class KitEditor extends StudioPanel {
         document,
         shownPath,
         Objects.requireNonNull(format).read(document.text()),
-        new Backing(format, null, null));
+        new Backing(format, null, null, null));
   }
 
-  /// Opens `kit`, which the text of `document` reads as, and saves it through `painting`.
+  /// Opens the kit of `grids`, which the text of `document` reads as, and saves it through
+  /// `painting`.
   public KitEditor(
-      StudioDocument document, String shownPath, Contributions.Kit kit, KitPainting painting) {
-    this(document, shownPath, kit, new Backing(null, Objects.requireNonNull(painting), null));
+      StudioDocument document, String shownPath, EngineKits.Grids grids, KitPainting painting) {
+    this(
+        document,
+        shownPath,
+        grids.kit(),
+        new Backing(null, grids.details(), Objects.requireNonNull(painting), null));
   }
 
-  /// Shows `kit` with no way to paint or save it, and says why.
+  /// Shows the kit of `grids` with no way to paint or save it, and says why.
   public static KitEditor readOnly(
-      StudioDocument document, String shownPath, Contributions.Kit kit, String reason) {
+      StudioDocument document, String shownPath, EngineKits.Grids grids, String reason) {
     return new KitEditor(
-        document, shownPath, kit, new Backing(null, null, Objects.requireNonNull(reason)));
+        document,
+        shownPath,
+        grids.kit(),
+        new Backing(null, grids.details(), null, Objects.requireNonNull(reason)));
   }
 
   private KitEditor(
@@ -153,6 +170,8 @@ public final class KitEditor extends StudioPanel {
     this.painting = backing.painting();
     this.readOnly = backing.readOnly();
     this.extensionKit = backing.format() != null;
+    this.details = backing.details();
+    this.letters = details == null ? null : new KitLetters(painting, details, this::showLetters);
     this.original = document.text();
     if (kit.sections().isEmpty())
       throw new IllegalArgumentException(shownPath + " has no sections to paint.");
@@ -170,6 +189,24 @@ public final class KitEditor extends StudioPanel {
     configureSectionAndPalette();
     add(paintingWorkspace(pad), BorderLayout.CENTER);
     updateStatus();
+    followLetters();
+  }
+
+  /// Asks which letters the paints as they now stand would have.
+  private void followLetters() {
+    if (letters != null) letters.follow(original, details, kit());
+  }
+
+  private void showLetters() {
+    // Setting a row to itself has the list measure it again.
+    for (int i = 0; i < paletteNames.size(); i++) paletteNames.set(i, paletteNames.get(i));
+    describeCursor();
+    grid.repaint();
+  }
+
+  /// The engine's state changed, so letters it could not give before may be had now.
+  void engineChanged() {
+    if (letters != null) letters.retry();
   }
 
   private JComponent header(int pad) {
@@ -232,19 +269,27 @@ public final class KitEditor extends StudioPanel {
     palette.getAccessibleContext().setAccessibleName("Paint with");
     palette.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
     palette.setSelectedIndex(0);
-    palette.setCellRenderer(new Swatches());
+    palette.setCellRenderer(
+        details == null
+            ? new Swatches()
+            : new PaintRows(fills, details.paints(), letters, readOnly == null));
     palette.addListSelectionListener(event -> grid.repaint());
   }
 
   private JComponent paintingWorkspace(int pad) {
-    var sectionColumn = column("Sections", sectionList);
-    var paletteColumn = column(readOnly == null ? "Paint with" : "Paints", palette);
+    var sectionColumn = column(new StudioPanel(), "Sections", sectionList);
+    var paletteColumn =
+        column(
+            details == null ? new StudioPanel() : new NavigationWidth(),
+            readOnly == null ? "Paint with" : "Paints",
+            palette);
     palette.setEnabled(readOnly == null);
     var help =
         Prose.small(
             readOnly == null
-                ? "Arrow keys move, Space paints and Delete empties a cell. 1 to 9 choose a fill,"
-                    + " 0 chooses Empty."
+                ? "Arrow keys move, Space paints and Delete empties a cell. 1 to 9 choose a "
+                    + (details == null ? "fill" : "paint")
+                    + ", 0 chooses Empty."
                 : "Arrow keys move over the cells.",
             "text-muted");
     help.setFocusable(false);
@@ -266,27 +311,96 @@ public final class KitEditor extends StudioPanel {
     }
 
     showSection(0);
-    paletteColumn.setPreferredSize(
-        new Dimension(
-            StudioTheme.px("dock-navigation-width"), paletteColumn.getPreferredSize().height));
+    if (details == null)
+      paletteColumn.setPreferredSize(
+          new Dimension(
+              StudioTheme.px("dock-navigation-width"), paletteColumn.getPreferredSize().height));
 
     var body = new StudioPanel();
     body.setOpaque(false);
     body.setLayout(new BoxLayout(body, BoxLayout.X_AXIS));
     // The lists and grid keep their own width; the bay preview takes what is left.
-    for (var part : new JComponent[] {sectionColumn, gridColumn, paletteColumn}) {
-      body.add(scrolled(part));
+    body.add(scrolled(sectionColumn));
+    body.add(Box.createHorizontalStrut(pad));
+    body.add(scrolled(gridColumn));
+    body.add(Box.createHorizontalStrut(pad));
+    if (details != null) {
+      body.add(sectionFacts());
       body.add(Box.createHorizontalStrut(pad));
     }
+    body.add(scrolled(paletteColumn));
+    body.add(Box.createHorizontalStrut(pad));
     bayNote.setName("kitBayNote");
     bayNote.setFocusable(false);
     var previewColumn = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-4")));
     previewColumn.setOpaque(false);
     previewColumn.add(preview, BorderLayout.CENTER);
     previewColumn.add(bayNote, BorderLayout.SOUTH);
+    // Asking for no width has the preview give way first, so the columns, one more of them for an
+    // engine kit, keep the grid whole in a narrow window.
+    if (details != null)
+      previewColumn.setPreferredSize(new Dimension(0, previewColumn.getPreferredSize().height));
     body.add(previewColumn);
     for (var part : body.getComponents()) ((JComponent) part).setAlignmentY(TOP_ALIGNMENT);
     return body;
+  }
+
+  /// Where the section lies on its path and how long its bay is, in a column beside the grid. It is
+  /// short, so it stays in view in a low pane, and it never gives up its width to scroll.
+  private JComponent sectionFacts() {
+    var facts = new StudioPanel();
+    facts.setOpaque(false);
+    facts.setLayout(new BoxLayout(facts, BoxLayout.Y_AXIS));
+    var through = Ui.small("Path runs through", "text-secondary");
+    through.setIcon(new PathMark(StudioTheme.px("space-8"), "text-secondary"));
+    through.setIconTextGap(StudioTheme.px("space-4"));
+    through.setLabelFor(path);
+    var length = Ui.small("One bay is", "text-secondary");
+    length.setLabelFor(bay);
+    path.setName("kitPathCell");
+    bay.setName("kitBay");
+    for (var line : new JComponent[] {through, path, length, bay}) {
+      line.setAlignmentX(LEFT_ALIGNMENT);
+      facts.add(line);
+      facts.add(Box.createVerticalStrut(StudioTheme.px(line == path ? "space-8" : "space-2")));
+    }
+    facts.setMinimumSize(facts.getPreferredSize());
+    facts.setMaximumSize(new Dimension(facts.getPreferredSize().width, Integer.MAX_VALUE));
+    return facts;
+  }
+
+  /// A palette column as wide as a navigation pane however long its block names are, and as tall as
+  /// its rows are once their letters are known.
+  private static final class NavigationWidth extends StudioPanel {
+    @Override
+    public Dimension getPreferredSize() {
+      return new Dimension(
+          StudioTheme.px("dock-navigation-width"), super.getPreferredSize().height);
+    }
+  }
+
+  /// The corner that marks the cell on the path, in the grid and beside it.
+  private record PathMark(int size, String token) implements Icon {
+    @Override
+    public void paintIcon(Component c, Graphics g, int x, int y) {
+      paint(g, StudioTheme.color(token), x, y, size);
+    }
+
+    /// A triangle in the bottom right corner of the square of `size` at `x`, `y`.
+    static void paint(Graphics graphics, Color color, int x, int y, int size) {
+      graphics.setColor(color);
+      graphics.fillPolygon(new int[] {x + size, x + size, x}, new int[] {y, y + size, y + size}, 3);
+    }
+
+    @Override
+    public int getIconWidth() {
+      return size;
+    }
+
+    @Override
+    public int getIconHeight() {
+      return size;
+    }
   }
 
   /// A column that scrolls when the pane is too short for it, as the bottom dock often is.
@@ -307,8 +421,7 @@ public final class KitEditor extends StudioPanel {
     return scroll;
   }
 
-  private static StudioPanel column(String heading, JComponent list) {
-    var column = new StudioPanel();
+  private static StudioPanel column(StudioPanel column, String heading, JComponent list) {
     column.setOpaque(false);
     column.setLayout(new BoxLayout(column, BoxLayout.Y_AXIS));
     var label = Ui.small(heading, "text-secondary");
@@ -427,10 +540,12 @@ public final class KitEditor extends StudioPanel {
   /// The painting is asked for off the event thread, so the save is pending from here on, and more
   /// cells painted meanwhile leave the kit unsaved.
   private CompletableFuture<Optional<String>> savePainted() {
-    var pending = new SaveWrite(null, revision, conflict, new CompletableFuture<>());
+    var pending = new SaveWrite(null, null, revision, conflict, new CompletableFuture<>());
     pendingWrite = pending;
     updateStatus();
-    painting.paint(original, kit()).thenAccept(painted -> painted(pending, painted));
+    painting
+        .paint(original, new EngineKits.Grids(kit(), details))
+        .thenAccept(painted -> painted(pending, painted));
     return pending.done();
   }
 
@@ -439,7 +554,12 @@ public final class KitEditor extends StudioPanel {
     else if (painted.refusal() != null) finishConflict(pending, painted.refusal());
     else
       startWrite(
-          new SaveWrite(painted.text(), pending.revision(), pending.prompt(), pending.done()));
+          new SaveWrite(
+              painted.text(),
+              painted.details(),
+              pending.revision(),
+              pending.prompt(),
+              pending.done()));
   }
 
   /// Serializes the final painting while the extension is still available, even if an earlier write
@@ -461,6 +581,7 @@ public final class KitEditor extends StudioPanel {
     released = true;
     format = null;
     painting = null;
+    if (letters != null) letters.stop();
     save.setEnabled(false);
   }
 
@@ -488,7 +609,7 @@ public final class KitEditor extends StudioPanel {
     } finally {
       serializing = false;
     }
-    var next = new SaveWrite(text, revision, conflict, new CompletableFuture<>());
+    var next = new SaveWrite(text, null, revision, conflict, new CompletableFuture<>());
     if (previous == null) return startWrite(next);
     return previous
         .done()
@@ -498,6 +619,7 @@ public final class KitEditor extends StudioPanel {
 
   private record SaveWrite(
       String text,
+      KitDetails details,
       long revision,
       ConflictPrompt prompt,
       CompletableFuture<Optional<String>> done) {}
@@ -570,6 +692,10 @@ public final class KitEditor extends StudioPanel {
     if (revision == pending.revision()) changed = false;
     if (language != null) language.publishDocumentSave(file, pending.text());
     updateStatus();
+    if (pending.details() != null) {
+      details = pending.details();
+      if (!released) followLetters();
+    }
     onChange.run();
     pending.done().complete(Optional.empty());
   }
@@ -663,14 +789,36 @@ public final class KitEditor extends StudioPanel {
     var current = sections.get(section);
     var target = cells.get(section);
     int at = row * current.width() + column;
-    if (target[at].equals(id)) return;
+    var before = target[at];
+    if (before.equals(id)) return;
     target[at] = id;
+    if (noLetterFor(id)) {
+      target[at] = before;
+      failed(noLetterReason(id));
+      return;
+    }
     changed = true;
     revision++;
     updateStatus();
+    followLetters();
+    describeCursor();
     grid.repaint();
     preview.repaint();
     onChange.run();
+  }
+
+  /// Whether the painting, with `id` just put in a cell, needs more letters than the legend has
+  /// left, which no save could give.
+  private boolean noLetterFor(String id) {
+    return details != null && !id.isEmpty() && details.unlettered(kit()).size() > details.free();
+  }
+
+  private String noLetterReason(String paint) {
+    var why =
+        details.free() == 0
+            ? "The legend already uses all 26 letters"
+            : "Your new paints take the last of the 26 letters";
+    return why + ", so " + label(paint) + " can’t have one.";
   }
 
   private void showSection(int index) {
@@ -682,6 +830,12 @@ public final class KitEditor extends StudioPanel {
     bayNote.setText(
         String.format("The preview shows %,d of this bay’s %,d cells.", drawn, current.bay()));
     bayNote.setVisible(drawn < current.bay());
+    if (details != null) {
+      var spot = details.spots().get(index);
+      path.setText("Column " + (spot.column() + 1) + ", row " + (spot.row() + 1));
+      bay.setText(
+          String.format("%,d %s long", current.bay(), current.bay() == 1 ? "block" : "blocks"));
+    }
     grid.revalidate();
     grid.repaint();
     preview.repaint();
@@ -693,11 +847,32 @@ public final class KitEditor extends StudioPanel {
     String fill = id.isEmpty() ? EMPTY_LABEL : label(id);
     cursorText.setText("Column " + (column + 1) + ", row " + (row + 1) + ": " + fill);
     grid.showCell(column, row);
-    grid.getAccessibleContext()
-        .setAccessibleDescription(
-            current.name() + ", column " + (column + 1) + ", row " + (row + 1) + ", " + fill);
+    describeCursor();
     grid.repaint();
     if (preview != null) preview.repaint();
+  }
+
+  /// Says what is under the cursor to assistive technology, with its letter and whether the cell is
+  /// the one on the path.
+  private void describeCursor() {
+    var current = sections.get(section);
+    var id = cells.get(section)[row * current.width() + column];
+    var said = new StringBuilder(current.name());
+    said.append(", column ").append(column + 1).append(", row ").append(row + 1);
+    said.append(", ").append(id.isEmpty() ? EMPTY_LABEL : label(id));
+    if (details != null) {
+      if (!id.isEmpty())
+        letters
+            .letter(id)
+            .ifPresent(letter -> {
+              boolean added = letters.standing(id) == KitLetters.Standing.ON_SAVE;
+              said.append(added ? ", new letter " : ", letter ").append(letter);
+              if (added) said.append(" on save");
+            });
+      var spot = details.spots().get(section);
+      if (spot.column() == column && spot.row() == row) said.append(", on the path");
+    }
+    grid.getAccessibleContext().setAccessibleDescription(said.toString());
   }
 
   private String label(String id) {
@@ -849,6 +1024,33 @@ public final class KitEditor extends StudioPanel {
       return getPreferredSize();
     }
 
+    /// The letter of each painted cell, so its paint never rests on color alone, and the corner of
+    /// the cell on the path.
+    private void paintMarks(Graphics2D g, int size) {
+      var current = sections.get(section);
+      var target = cells.get(section);
+      for (int y = 0; y < current.height(); y++) {
+        for (int x = 0; x < current.width(); x++) {
+          var id = target[y * current.width() + x];
+          if (id.isEmpty()) continue;
+          var color = fillColor(id);
+          int px = left() + x * size;
+          int py = top() + y * size;
+          letters.letter(id).ifPresent(letter -> PaintRows.letter(g, letter, color, px, py, size));
+        }
+      }
+      var spot = details.spots().get(section);
+      var id = target[spot.row() * current.width() + spot.column()];
+      var ink = id.isEmpty() ? StudioTheme.color("text-primary") : KitColors.ink(fillColor(id));
+      int mark = StudioTheme.px("space-8");
+      PathMark.paint(
+          g,
+          ink,
+          left() + (spot.column() + 1) * size - mark - 1,
+          top() + (spot.row() + 1) * size - mark - 1,
+          mark);
+    }
+
     @Override
     protected void paintComponent(Graphics graphics) {
       var g = (Graphics2D) graphics.create();
@@ -869,10 +1071,21 @@ public final class KitEditor extends StudioPanel {
             g.drawRect(px, py, size, size);
           }
         }
+        if (details != null) paintMarks(g, size);
         int focus = StudioTheme.px("stroke-focus");
         g.setColor(StudioTheme.color(hasFocus() ? "focus-ring" : "accent"));
         g.setStroke(new BasicStroke(focus));
         g.drawRect(left() + column * size, top() + row * size, size, size);
+        // Some of the 26 paints are as blue as the cursor, so a line of the ground sets it off.
+        if (details != null) {
+          g.setColor(StudioTheme.color("surface-base"));
+          g.setStroke(new BasicStroke(hairline));
+          g.drawRect(
+              left() + column * size + focus,
+              top() + row * size + focus,
+              size - 2 * focus,
+              size - 2 * focus);
+        }
       } finally {
         g.dispose();
       }
