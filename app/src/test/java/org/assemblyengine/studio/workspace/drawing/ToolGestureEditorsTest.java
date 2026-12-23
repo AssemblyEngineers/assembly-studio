@@ -286,7 +286,7 @@ class ToolGestureEditorsTest {
     var requests = new ArrayList<String>();
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      var editor = new ToolRangeEditor(state.ranges(), "", context(requests), () -> {});
+      var editor = new ToolRangeEditor(state.ranges(), List.of(), "", context(requests), () -> {});
       assertEquals("station", editor.range());
       assertEquals("1/6", editor.from());
       assertEquals("6.25", editor.to());
@@ -315,6 +315,7 @@ class ToolGestureEditorsTest {
       editor[0] =
           new ToolRangeEditor(
               state.ranges(),
+              List.of(),
               " Use Update road_1 to save the edit to the design file.",
               context(new ArrayList<>()),
               () -> {});
@@ -322,6 +323,43 @@ class ToolGestureEditorsTest {
     });
     assertEquals(StudioTheme.px("dialog-width-compact"), editor[0].getPreferredSize().width);
     ReviewScreenshotTest.shoot("tool-range-editor", theme, editor[0], editor[0].getPreferredSize());
+  }
+
+  // Plant: leaving the note hidden says nothing about a line Studio cannot show.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void rangeEditorSaysThatItCannotShowARangeLine(Theme theme) throws Exception {
+    var state = state("ranges", "range-fraction-decimal");
+    var editor = new ToolRangeEditor[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      editor[0] =
+          new ToolRangeEditor(
+              state.ranges(),
+              List.of(),
+              " Use Update road_1 to save the edit to the design file.",
+              context(new ArrayList<>()),
+              () -> {});
+      var note =
+          descendants(editor[0]).stream()
+              .filter(component -> "toolRangeLines".equals(component.getName()))
+              .map(JTextArea.class::cast)
+              .findFirst()
+              .orElseThrow();
+      assertFalse(note.isVisible());
+      editor[0].states(state.ranges(), List.of("height", "cant"));
+      assertEquals(
+          "Studio can’t show this tool’s range lines for height and cant yet. Enter their"
+              + " stations as numbers.",
+          note.getText());
+      editor[0].states(state.ranges(), List.of("height"));
+      assertEquals(
+          "Studio can’t show this tool’s range line for height yet. Enter its stations as"
+              + " numbers.",
+          note.getText());
+      assertTrue(note.isVisible());
+    });
+    ReviewScreenshotTest.shoot("tool-range-lines", theme, editor[0], editor[0].getPreferredSize());
   }
 
   @Test

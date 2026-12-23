@@ -84,7 +84,7 @@ final class GestureEditors {
       updatePick();
     }
     if (rangeEditor != null && session.session() != null) {
-      rangeEditor.states(session.ranges());
+      rangeEditor.states(session.ranges(), session.rangeLines());
       var notice = session.notice();
       rangeEditor.message(session.message(), notice != null && notice.details() != null);
     }
@@ -225,6 +225,7 @@ final class GestureEditors {
     rangeEditor =
         new ToolRangeEditor(
             session.ranges(),
+            session.rangeLines(),
             finishGuidance(),
             context,
             () -> {

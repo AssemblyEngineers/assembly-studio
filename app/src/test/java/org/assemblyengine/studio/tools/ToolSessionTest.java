@@ -1078,6 +1078,43 @@ class ToolSessionTest {
     });
   }
 
+  // Plants: taking lines only from a preview the session shows misses the change during the commit,
+  // since a line is not sent again; keeping the old lines when the list is empty fails the last.
+  @Test
+  void rangeLinesFollowEveryReplyOfThisSessionThatSendsThem() throws Exception {
+    edt(() -> {
+      var line = Map.of("range", "height", "start", 0L, "cells", List.of(List.of(1L, 2L, 3L)));
+      var begun = new LinkedHashMap<>(Json.object(BEGUN));
+      begun.put("lines", List.of(line));
+      session.begin(TOOL, TARGET);
+      channel.reply("ae/tool/begin", begun);
+      assertEquals(List.of("height"), session.rangeLines());
+
+      var unchanged = preview("1", new Point(3000, 5000, 10000));
+      channel.emit("ae/tool/preview", unchanged);
+      assertEquals(List.of("height"), session.rangeLines());
+
+      // A preview that arrives while the commit is out is not shown. Its lines still count.
+      session.commit();
+      channel.pending("ae/tool/commit");
+      var moved = new LinkedHashMap<>(preview("1", new Point(3000, 5000, 10000)));
+      moved.put(
+          "lines", List.of(line, Map.of("range", "cant", "start", 0L, "cells", line.get("cells"))));
+      channel.emit("ae/tool/preview", moved);
+      assertEquals(List.of("height", "cant"), session.rangeLines());
+
+      var other = new LinkedHashMap<>(preview("2", new Point(3000, 5000, 10000)));
+      other.put("lines", List.of());
+      channel.emit("ae/tool/preview", other);
+      assertEquals(List.of("height", "cant"), session.rangeLines());
+
+      var gone = new LinkedHashMap<>(preview("1", new Point(3000, 5000, 10000)));
+      gone.put("lines", List.of());
+      channel.emit("ae/tool/preview", gone);
+      assertEquals(List.of(), session.rangeLines());
+    });
+  }
+
   @Test
   void insertAndRemoveFlushMovesAndTheirRepliesReplaceRenumberedHandles() throws Exception {
     edt(() -> {
