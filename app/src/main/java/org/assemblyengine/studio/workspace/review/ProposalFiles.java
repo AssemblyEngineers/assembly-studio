@@ -571,13 +571,16 @@ final class ProposalFiles extends StudioPanel {
   private void showDecisionScope(String finishAdvice) {
     var pending = pending();
     int undecided = pending.size();
-    var finish = reopened ? null : ReviewDecisions.finish(pending, decisions);
+    var finish =
+        reopened
+            ? null
+            : ReviewDecisions.finish(pending, decisions, !review.compared().unrestored().isEmpty());
     remaining.setText(files(undecided) + " to decide");
     remaining.setVisible(!reopened && finish == null);
     showProgress(rows.size() - undecided, rows.size(), !reopened && finish == null);
     rejectAll.setText(reopened ? "Undo changes" : "Undo changes…");
     acceptAll.setVisible(finish != Finish.UNCHANGED);
-    rejectAll.setVisible(finish == null);
+    rejectAll.setVisible(finish == null || finish == Finish.UNRESTORED);
     closeUnchanged.setVisible(finish == Finish.UNCHANGED);
     // A reopened review has no Send back command. Keep the draft in the shared comment editor.
     comments.setVisible(!reopened);
@@ -589,6 +592,10 @@ final class ProposalFiles extends StudioPanel {
               + " leaves your files and open edits as they are.";
     else if (finish == Finish.UNCHANGED)
       help = "The saved files match the checkpoint. You can close this review and keep working.";
+    else if (finish == Finish.UNRESTORED)
+      help =
+          "The checkpoint has files that Studio couldn’t put back. Clear what is in their way and"
+              + " choose Undo changes, or choose Keep changes to close this review without them.";
     else if (finish == Finish.KEPT)
       help =
           "Keep changes records the kept versions shown here. Save or undo any open edits to those"

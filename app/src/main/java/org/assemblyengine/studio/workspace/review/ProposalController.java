@@ -1790,7 +1790,11 @@ public final class ProposalController
             reloadFailures);
       }
       case CHECKPOINT -> {
-        closeReview();
+        // Review stays open for a kit the checkpoint holds and could not put back.
+        if (isOpen()) {
+          endReviewDecision();
+          refresh();
+        } else closeReview();
         restored(
             agent,
             restoreMessage(decision.rejection(result.restoration()), result) + result.notRestored(),

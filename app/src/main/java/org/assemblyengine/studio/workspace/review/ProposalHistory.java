@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
+import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.editor.AeEditor.DraftMark;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Proposal;
@@ -75,6 +76,17 @@ final class ProposalHistory {
   }
 
   static String reopenedReviewMessage(Proposal.Acceptance decision) {
+    var files = decision.files();
+    // Undo never removes a file its checkpoint cannot account for.
+    var stayed =
+        files.leftAlone().stream().filter(file -> !files.before().contains(file.path())).toList();
+    var said = reopenedReview(decision);
+    return stayed.isEmpty()
+        ? said
+        : said + " Some files were left as they are: " + LeftAlone.list(stayed, 3, ", ") + ".";
+  }
+
+  private static String reopenedReview(Proposal.Acceptance decision) {
     if (decision.agent()) return "Keep undone. The agent’s changes are open for review again.";
     return decision.source() == null
         ? CHECKPOINT_UNDONE

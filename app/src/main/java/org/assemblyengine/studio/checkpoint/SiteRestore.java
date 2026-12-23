@@ -93,14 +93,16 @@ final class SiteRestore {
     return new Restoration(written, deleted, created, removed);
   }
 
-  /// The deletions that must come before the writes: what stands at, or under, another spelling of
-  /// a written path.
+  /// The deletions that must come before the writes: what stands at or under a written path or
+  /// another spelling of it, and a file where one of its folders belongs.
   private Set<String> inTheWay(Restoration plan) throws IOException {
-    var others = new LinkedHashSet<String>();
+    var others = new LinkedHashSet<>(plan.written());
     for (var path : plan.written()) otherSpelling(path).ifPresent(others::add);
     var found = new LinkedHashSet<String>();
     for (var path : plan.deleted())
-      if (others.stream().anyMatch(other -> path.equals(other) || path.startsWith(other + "/")))
+      if (others.stream()
+          .anyMatch(other ->
+              path.equals(other) || path.startsWith(other + "/") || other.startsWith(path + "/")))
         found.add(path);
     return found;
   }
@@ -161,6 +163,15 @@ final class SiteRestore {
     return SiteFiles.regularFile(site, file) && SiteFiles.spelled(site, path)
         ? SiteFiles.digest(site, Path.of(path))
         : CheckpointStore.MISSING_FILE;
+  }
+
+  /// [#present] of a file about to be written, where a folder at its path or a file in place of one
+  /// of its folders means there is none yet.
+  String standing(String path) throws IOException {
+    var why = SiteFiles.blocked(site, path);
+    return LeftAlone.FOLDER_IN_PLACE.equals(why) || LeftAlone.FILE_IN_PLACE.equals(why)
+        ? CheckpointStore.MISSING_FILE
+        : present(path);
   }
 
   private boolean put(
