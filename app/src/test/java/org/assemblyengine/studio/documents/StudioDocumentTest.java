@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import org.assemblyengine.studio.contracts.DiskOrder;
 import org.junit.jupiter.api.Test;
@@ -44,6 +45,50 @@ class StudioDocumentTest {
     Files.writeString(file, "restored in site");
     assertEquals(
         "restored in site", StudioDocument.openInSite(directory, Path.of("missing.ae")).text());
+  }
+
+  @Test
+  void aFolderThatIsGoneIsMadeAgainOnlyWhenOverwritingIsAgreed() throws IOException {
+    var site = directory.toRealPath();
+    var kit = site.resolve("data/kits/halls/wall.aekit");
+    Files.createDirectories(kit.getParent());
+    Files.writeString(kit, "as read");
+    var document = StudioDocument.openInSite(site, site.relativize(kit));
+    document.setText("painted");
+    Files.delete(kit);
+    Files.delete(kit.getParent());
+    Files.delete(kit.getParent().getParent());
+
+    var conflict = document.trySaveRemakingFolder().orElseThrow();
+
+    assertFalse(Files.exists(site.resolve("data/kits")), "asking makes no folder");
+    assertEquals(Optional.empty(), document.tryOverwriteRemakingFolder(conflict));
+    assertEquals("painted", Files.readString(kit));
+  }
+
+  /// A folder is never made through a link, wherever on the way to the file it is.
+  @ParameterizedTest
+  @ValueSource(strings = {"data", "data/kits"})
+  void noFolderIsMadeThroughALinkThatLeavesTheSite(String linked) throws IOException {
+    var site = Files.createDirectory(directory.resolve("site")).toRealPath();
+    var outside = Files.createDirectory(directory.resolve("outside"));
+    var kit = site.resolve("data/kits/halls/wall.aekit");
+    Files.createDirectories(kit.getParent());
+    Files.writeString(kit, "as read");
+    var document = StudioDocument.openInSite(site, site.relativize(kit));
+    document.setText("painted");
+    Files.delete(kit);
+    for (var folder = kit.getParent(); ; folder = folder.getParent()) {
+      Files.delete(folder);
+      if (folder.equals(site.resolve(linked))) break;
+    }
+    Files.createSymbolicLink(site.resolve(linked), outside);
+
+    assertThrows(IOException.class, document::trySaveRemakingFolder);
+
+    try (var left = Files.list(outside)) {
+      assertEquals(List.of(), left.toList());
+    }
   }
 
   @Test
