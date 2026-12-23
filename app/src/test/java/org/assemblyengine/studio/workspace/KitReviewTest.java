@@ -1,0 +1,388 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.swing.JLabel;
+import org.assemblyengine.studio.kits.KitEditor;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/// Review and the saves before an agent's turn take in kit files, whether or not a design names
+/// them. The site's one design file names none.
+class KitReviewTest {
+  private static final Path OTHER = Path.of("data/kits/other.aekit");
+  private static final Path NEW = Path.of("data/kits/new.aekit");
+  private static final String FORMATTED = KitSite.TEXT.replace("# a wall", "# A wall");
+  private static final String PAINTED = KitSite.TEXT.replace("|s.|", "|sw|");
+  private static final String ELSEWHERE = KitSite.TEXT.replace("|s.|", "|ww|");
+  private static final String REFUSED =
+      "Save the painting in data/kits/wall.aekit before restoring.";
+
+  @TempDir Path temporary;
+
+  @Test
+  void aTurnThatRewritesCreatesAndDeletesKitsIsReviewedAndUndone() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      Files.writeString(site.root.resolve(OTHER), KitSite.TEXT);
+      var review =
+          turn(
+              site,
+              () -> {
+                Files.writeString(site.root.resolve(KitSite.KIT), FORMATTED);
+                Files.writeString(site.root.resolve(NEW), KitSite.TEXT);
+                Files.delete(site.root.resolve(OTHER));
+              });
+
+      var files = edt(() -> review.review().files());
+      assertEquals(
+          List.of(NEW.toString(), OTHER.toString(), KitSite.KIT.toString()),
+          files.stream().map(file -> file.path()).toList());
+      assertEquals(KitSite.TEXT, files.getLast().before());
+      assertEquals(FORMATTED, files.getLast().after());
+
+      answer(review, true);
+      run(site, "proposal.reject");
+      awaitState(() -> !review.isOpen() && !review.busy(), "the turn to be undone");
+
+      assertEquals(KitSite.TEXT, site.text());
+      assertEquals(KitSite.TEXT, Files.readString(site.root.resolve(OTHER)));
+      assertFalse(Files.exists(site.root.resolve(NEW)));
+    }
+  }
+
+  @Test
+  void anAgentsKitCanNotBeUndoneWhileItIsPainted() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var review = turn(site, () -> Files.writeString(site.root.resolve(KitSite.KIT), FORMATTED));
+      var editor = site.openGrid();
+      KitSite.paint(editor);
+      var asked = answer(review, true);
+
+      for (var command : List.of("proposal.reject", "proposal.reject-file")) {
+        edt(() -> {
+          review.pane().selectFile(KitSite.KIT.toString());
+          return null;
+        });
+        run(site, command);
+        awaitState(() -> !review.busy(), command + " to end");
+        assertEquals(REFUSED, site.status(), command);
+      }
+
+      assertEquals(List.of(), asked);
+      assertEquals(FORMATTED, site.text());
+      edt(() -> {
+        assertTrue(editor.changed());
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void restoringACheckpointAsksAboutPaintedKitsAndDropsThePaintingOnlyWhenAgreed()
+      throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var review = proposals(site.view.proposals());
+      awaitState(() -> site.view.unavailableReason("checkpoint.save") == null, "checkpoints");
+      run(site, "checkpoint.save");
+      awaitState(() -> !review.busy(), "the checkpoint");
+      Files.writeString(site.root.resolve(KitSite.KIT), FORMATTED);
+      Files.writeString(site.root.resolve(NEW), KitSite.TEXT);
+      run(site, "proposal.review");
+      awaitState(() -> site.view.unavailableReason("proposal.reject") == null, "the comparison");
+      var wall = site.openGrid();
+      var added = open(site, NEW, 2);
+      KitSite.paint(wall);
+      KitSite.paint(added);
+
+      var declined = answer(review, false);
+      run(site, "proposal.reject");
+      awaitState(() -> !review.busy(), "the declined restore");
+
+      assertEquals(List.of(List.of(NEW, KitSite.KIT)), declined);
+      assertEquals(FORMATTED, site.text());
+      edt(() -> {
+        assertTrue(wall.changed());
+        assertTrue(added.changed());
+        return null;
+      });
+
+      answer(review, true);
+      run(site, "proposal.reject");
+      awaitState(() -> !review.isOpen() && !review.busy(), "the restore");
+
+      assertEquals(KitSite.TEXT, site.text());
+      assertFalse(Files.exists(site.root.resolve(NEW)));
+      awaitState(
+          () -> {
+            var editors = site.view.kitPanes().editors();
+            return editors.size() == 1
+                && editors.getFirst() != wall
+                && !editors.getFirst().changed();
+          },
+          "the grid to follow the restored file, and the deleted kit's to close");
+      assertEquals(KitSite.TEXT, edt(() -> site.view.kitPanes().editors().getFirst().text()));
+      assertEquals(List.of(), edt(() -> site.view.kitPanes().unsavedFiles()));
+    }
+  }
+
+  @Test
+  void paintingAddedWhileARestoreAsksIsKept() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var review = proposals(site.view.proposals());
+      awaitState(() -> site.view.unavailableReason("checkpoint.save") == null, "checkpoints");
+      run(site, "checkpoint.save");
+      awaitState(() -> !review.busy(), "the checkpoint");
+      Files.writeString(site.root.resolve(KitSite.KIT), FORMATTED);
+      run(site, "proposal.review");
+      awaitState(() -> site.view.unavailableReason("proposal.reject") == null, "the comparison");
+      var editor = site.openGrid();
+      KitSite.paint(editor);
+      edt(() -> {
+        review.confirmationForTest((plan, unsaved) -> {
+          editor.moveTo(0, 0);
+          editor.paintCell();
+          return true;
+        });
+        return null;
+      });
+
+      run(site, "proposal.reject");
+      awaitState(() -> !review.busy(), "the restore to be refused");
+
+      assertEquals(REFUSED, site.status());
+      assertEquals(FORMATTED, site.text());
+      edt(() -> {
+        assertTrue(editor.changed());
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void aSavedCopyIsNotRecoveredOverAPaintedKit() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var review = turn(site, () -> Files.writeString(site.root.resolve(KitSite.KIT), FORMATTED));
+      answer(review, true);
+      run(site, "proposal.reject");
+      awaitState(() -> !review.isOpen() && !review.busy(), "the turn to be undone");
+      var editor = site.openGrid();
+      KitSite.paint(editor);
+      var confirmed = new AtomicInteger();
+      edt(() -> {
+        review.recoveryForTest(
+            saved -> Optional.of(saved.getFirst().id()),
+            (recovery, id) -> confirmed.incrementAndGet() > 0);
+        return null;
+      });
+
+      run(site, ReviewTestHooks.RECOVER);
+      awaitState(
+          () -> !review.busy() && shownStatus(site).startsWith("Save or undo your edits to "),
+          "the recovery to be refused");
+
+      assertTrue(
+          site.status()
+              .startsWith(
+                  "Save or undo your edits to data/kits/wall.aekit before recovering checkpoint "),
+          site.status());
+      assertEquals(KitSite.TEXT, site.text());
+      assertEquals(0, confirmed.get());
+    }
+  }
+
+  @Test
+  void anAgentsTurnSavesThePaintedKitsAfterTheDesignFiles() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      KitSite.paint(editor);
+      var design = site.root.resolve("site.ae");
+      var text = "# edited\n" + Files.readString(design);
+      edt(() -> {
+        site.view.editorPanel().current().editor.area().setText(text);
+        return null;
+      });
+
+      assertEquals(Optional.empty(), saveForAgent(site));
+
+      assertEquals(text, Files.readString(design));
+      assertEquals(PAINTED, site.text());
+    }
+  }
+
+  @Test
+  void anAgentsTurnDoesNotStartOverAKitThatChangedOutsideStudio() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      KitSite.paint(editor);
+      var asked = new AtomicInteger();
+      edt(() -> {
+        site.view.stopWatchingSiteForTest();
+        site.standIns.saveConflict.set(path -> {
+          asked.incrementAndGet();
+          return KitEditor.OVERWRITE;
+        });
+        return null;
+      });
+      Files.writeString(site.root.resolve(KitSite.KIT), ELSEWHERE);
+
+      assertEquals(
+          Optional.of("data/kits/wall.aekit changed outside Studio. Your edits are still open."),
+          saveForAgent(site));
+
+      assertEquals(0, asked.get());
+      assertEquals(ELSEWHERE, site.text());
+      edt(() -> {
+        assertTrue(editor.changed());
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void anAgentsTurnDoesNotStartWhenAKitCanNotBeSaved() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      KitSite.paint(editor);
+      site.engine.state(LanguageServer.State.STOPPED);
+
+      assertEquals(
+          Optional.of("Studio couldn’t save data/kits/wall.aekit. Your edits are still open."),
+          saveForAgent(site));
+
+      assertEquals(KitSite.TEXT, site.text());
+    }
+  }
+
+  @Test
+  void aCanceledQuestionAboutADesignFileNamesEveryFileStillUnsaved() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      KitSite.paint(editor);
+      var design = site.root.resolve("site.ae");
+      edt(() -> {
+        site.view.stopWatchingSiteForTest();
+        site.standIns.saveConflict.set(path -> KitEditor.KEEP);
+        site.view.editorPanel().current().editor.area().setText("# edited\n");
+        return null;
+      });
+      Files.writeString(design, "# written by another program\n");
+
+      run(site, "file.save-all");
+
+      awaitState(
+          () -> "Studio didn’t save site.ae, data/kits/wall.aekit.".equals(shownStatus(site)),
+          "every unsaved file to be named");
+      assertEquals(KitSite.TEXT, site.text());
+    }
+  }
+
+  @Test
+  void aKitWhoseFolderIsGoneIsAskedAboutAndWrittenWhenAgreed() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      KitSite.paint(editor);
+      var asked = new AtomicInteger();
+      edt(() -> {
+        site.view.stopWatchingSiteForTest();
+        site.standIns.saveConflict.set(path -> {
+          asked.incrementAndGet();
+          return KitEditor.KEEP;
+        });
+        return null;
+      });
+      var file = site.root.resolve(KitSite.KIT);
+      Files.delete(file);
+      Files.delete(file.getParent());
+
+      var kept = edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS);
+
+      assertEquals(1, asked.get());
+      assertTrue(kept.isPresent());
+      assertFalse(Files.exists(file.getParent()), "keeping the painting makes no folder");
+
+      edt(() -> {
+        site.standIns.saveConflict.set(path -> KitEditor.OVERWRITE);
+        return null;
+      });
+      assertEquals(
+          Optional.empty(), edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS));
+      assertEquals(PAINTED, site.text());
+    }
+  }
+
+  @FunctionalInterface
+  private interface Edits {
+    void make() throws Exception;
+  }
+
+  /// An agent turn that changes files, with Review open on it.
+  private static ReviewTestHooks.Proposals turn(KitSite site, Edits edits) throws Exception {
+    var review = proposals(site.view.proposals());
+    awaitState(() -> review.agentTurnUnavailableReason() == null, "agent checkpoint controls");
+    var turn = edt(review.controller()::prepareAgentTurn).get(10, TimeUnit.SECONDS);
+    edits.make();
+    edt(() -> review.controller().finishAgentTurn(turn, () -> true)).get(10, TimeUnit.SECONDS);
+    awaitState(() -> site.view.unavailableReason("proposal.reject") == null, "Undo changes");
+    return review;
+  }
+
+  /// Answers the question a restore asks, and records the unsaved files each question names.
+  private static List<List<Path>> answer(ReviewTestHooks.Proposals review, boolean yes)
+      throws Exception {
+    var asked = new ArrayList<List<Path>>();
+    edt(() -> {
+      review.confirmationForTest((plan, unsaved) -> {
+        asked.add(List.copyOf(unsaved));
+        return yes;
+      });
+      return null;
+    });
+    return asked;
+  }
+
+  /// The status bar's words, for a condition that is checked on the event thread.
+  private static String shownStatus(KitSite site) {
+    return ((JLabel) ExtensionUiFixture.named(site.view, "statusMessage")).getText();
+  }
+
+  private static KitEditor open(KitSite site, Path kit, int count) throws Exception {
+    edt(() -> site.view.kitPanes().openKit(kit, true)).get(10, TimeUnit.SECONDS);
+    awaitState(() -> site.view.kitPanes().editors().size() == count, "the grid of " + kit);
+    return edt(() -> site.view.kitPanes().editors().getLast());
+  }
+
+  private static void run(KitSite site, String command) throws Exception {
+    edt(() -> {
+      site.view.run(command);
+      return null;
+    });
+  }
+
+  /// @return why the turn can't start, or empty once it may
+  private static Optional<String> saveForAgent(KitSite site) throws Exception {
+    var answer = new CompletableFuture<Optional<String>>();
+    edt(() -> {
+      site.view
+          .documentsForTest()
+          .saveForAgent(
+              () -> answer.complete(Optional.empty()), why -> answer.complete(Optional.of(why)));
+      return null;
+    });
+    return answer.get(10, TimeUnit.SECONDS);
+  }
+}

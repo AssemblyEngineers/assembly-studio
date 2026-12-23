@@ -128,7 +128,7 @@ public final class KitEditor extends StudioPanel {
   private long revision;
   private Runnable saveAction = this::save;
   private Runnable onChange = () -> {};
-  private ConflictPrompt conflict = new ConflictPrompt(path -> KEEP, () -> {});
+  private ConflictPrompt conflict = new ConflictPrompt(path -> KEEP, () -> {}, true);
 
   /// The answers to a kit file that changed on disk, as for a design file.
   public static final int OVERWRITE = 0;
@@ -526,7 +526,8 @@ public final class KitEditor extends StudioPanel {
   /// How a save asks about a kit file that changed on disk since it was opened: `decide` answers
   /// [#OVERWRITE], [#RELOAD] or [#KEEP], and `reload` reopens the file from disk for the second.
   public void onConflict(ToIntFunction<Path> decide, Runnable reload) {
-    conflict = new ConflictPrompt(Objects.requireNonNull(decide), Objects.requireNonNull(reload));
+    conflict =
+        new ConflictPrompt(Objects.requireNonNull(decide), Objects.requireNonNull(reload), true);
   }
 
   public String shownPath() {
@@ -619,16 +620,34 @@ public final class KitEditor extends StudioPanel {
   /// thread with why it couldn't, or empty once the file holds a kit that reads back as painted. On
   /// reload, completion follows the host's request to reopen.
   public CompletableFuture<Optional<String>> save() {
+    return save(conflict);
+  }
+
+  /// Saves as [#save] does, but asks nothing about a file that changed on disk or is gone: then
+  /// nothing is written, `changedOnDisk` runs on the event thread, and the answer says why.
+  public CompletableFuture<Optional<String>> saveWithoutAsking(Runnable changedOnDisk) {
+    Objects.requireNonNull(changedOnDisk);
+    return save(
+        new ConflictPrompt(
+            path -> {
+              changedOnDisk.run();
+              return KEEP;
+            },
+            () -> {},
+            false));
+  }
+
+  private CompletableFuture<Optional<String>> save(ConflictPrompt prompt) {
     if (saving()) return CompletableFuture.completedFuture(Optional.of("The kit is still saving."));
     if (readOnly != null) return CompletableFuture.completedFuture(Optional.of(readOnly));
     if (held != null) return CompletableFuture.completedFuture(Optional.of(held));
-    return painting == null ? saveAfter(null) : savePainted();
+    return painting == null ? saveAfter(null, prompt) : savePainted(prompt);
   }
 
   /// The painting is asked for off the event thread, so the save is pending from here on, and more
   /// cells painted meanwhile leave the kit unsaved.
-  private CompletableFuture<Optional<String>> savePainted() {
-    var pending = new SaveWrite(null, null, revision, conflict, new CompletableFuture<>());
+  private CompletableFuture<Optional<String>> savePainted(ConflictPrompt prompt) {
+    var pending = new SaveWrite(null, null, revision, prompt, new CompletableFuture<>());
     pendingWrite = pending;
     updateStatus();
     painting
@@ -655,7 +674,7 @@ public final class KitEditor extends StudioPanel {
   public CompletableFuture<Optional<String>> saveOnUnload() {
     var current = pendingWrite;
     if (current != null && current.revision() == revision) return current.done();
-    return saveAfter(current);
+    return saveAfter(current, conflict);
   }
 
   /// Whether the host has closed the editor.
@@ -674,7 +693,7 @@ public final class KitEditor extends StudioPanel {
     save.setEnabled(false);
   }
 
-  private CompletableFuture<Optional<String>> saveAfter(SaveWrite previous) {
+  private CompletableFuture<Optional<String>> saveAfter(SaveWrite previous, ConflictPrompt prompt) {
     var source = format;
     if (source == null) return CompletableFuture.completedFuture(Optional.of("The kit is closed."));
     if (serializing)
@@ -698,7 +717,7 @@ public final class KitEditor extends StudioPanel {
     } finally {
       serializing = false;
     }
-    var next = new SaveWrite(text, null, revision, conflict, new CompletableFuture<>());
+    var next = new SaveWrite(text, null, revision, prompt, new CompletableFuture<>());
     if (previous == null) return startWrite(next);
     return previous
         .done()
@@ -713,7 +732,9 @@ public final class KitEditor extends StudioPanel {
       ConflictPrompt prompt,
       CompletableFuture<Optional<String>> done) {}
 
-  private record ConflictPrompt(ToIntFunction<Path> decide, Runnable reload) {}
+  /// @param asks whether it puts a question to the builder, whose answer the host's latest
+  ///   callbacks then take
+  private record ConflictPrompt(ToIntFunction<Path> decide, Runnable reload, boolean asks) {}
 
   private CompletableFuture<Optional<String>> startWrite(SaveWrite pending) {
     pendingWrite = pending;
@@ -748,7 +769,10 @@ public final class KitEditor extends StudioPanel {
       document.setText(text);
       // The record keeps the site watcher from reporting a write Studio reports itself.
       try (var recording = writes == null ? null : writes.beginWrite(file)) {
-        var blocked = approved == null ? document.trySave() : document.tryOverwrite(approved);
+        var blocked =
+            approved == null
+                ? document.trySaveRemakingFolder()
+                : document.tryOverwriteRemakingFolder(approved);
         if (recording != null && blocked.isEmpty()) recording.saved(text);
         return blocked;
       }
@@ -796,7 +820,8 @@ public final class KitEditor extends StudioPanel {
   private void resolveConflict(SaveWrite pending, StudioDocument.SaveConflict blocked) {
     int choice;
     try {
-      choice = conflict.decide().applyAsInt(file);
+      var prompt = pending.prompt().asks() ? conflict : pending.prompt();
+      choice = prompt.decide().applyAsInt(file);
     } catch (RuntimeException | LinkageError failure) {
       finishConflict(
           pending, "Studio couldn’t ask what to do with " + shownPath + ". Nothing saved.");

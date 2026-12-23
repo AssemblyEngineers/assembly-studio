@@ -19,6 +19,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
@@ -1137,7 +1138,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private DocumentActions createDocumentActions(
       WorkspacePrompts prompts, Consumer<Runnable> reloadAfterSave) {
     return new DocumentActions(
-        site.root(), editor, dialogs, problems, status, this::run, prompts, reloadAfterSave);
+        site.root(),
+        editor,
+        dialogs,
+        problems,
+        status,
+        this::run,
+        prompts,
+        reloadAfterSave,
+        () -> kitPanes);
   }
 
   private WorkspaceClosing createClosing() {
@@ -2816,6 +2825,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (marks != null) marks.worldSnapshot(inputs.used().snapshot());
   }
 
+  DocumentActions documentsForTest() {
+    return documents;
+  }
+
   AgentPanel agentPanelForTest() {
     return agent;
   }
@@ -4372,6 +4385,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     public void hold(String reason) {
       // Made here if no kit is open yet, so that one opened meanwhile is held too.
       kitPanes().hold(reason);
+    }
+
+    @Override
+    public Map<Path, Long> droppable() {
+      return kitPanes == null ? Map.of() : kitPanes.droppable();
+    }
+
+    @Override
+    public void drop(Set<Path> written, Set<Path> deleted) {
+      if (kitPanes != null) kitPanes.drop(written, deleted);
     }
 
     @Override

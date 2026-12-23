@@ -125,6 +125,7 @@ final class CheckpointRestore {
         subject,
         () -> checkpoints.restore(operation),
         result -> {
+          editor.dropRestoredWork(approval, result.applied().plan());
           editor.syncAfterRestore(
               RestoredFiles.from(result.applied()),
               approval.revisions(),
@@ -204,7 +205,9 @@ final class CheckpointRestore {
       status.message("Your files already match checkpoint " + recovery.id() + ".");
       return;
     }
-    var approval = new RestoreApproval(editor.openTabs(), plan, review.proposal().checkpoint());
+    var approval =
+        new RestoreApproval(
+            editor.openTabs(), plan, review.proposal().checkpoint(), editor.droppableWork());
     var unsaved = approval.unsaved();
     if (!unsaved.isEmpty()) {
       status.message(

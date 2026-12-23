@@ -2,6 +2,8 @@ package org.assemblyengine.studio.workspace.editor;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /// The files of a site that something beside the editor's tabs holds open and may write: the kit
 /// grids. A grid and a tab must never write over each other, so a grid keeps its file from opening
@@ -20,6 +22,16 @@ public interface OpenBeside {
   default List<Path> unsaved() {
     return List.of();
   }
+
+  /// The files whose unsaved work a restore may drop once the builder has agreed, relative to the
+  /// site, each with the revision of that work.
+  default Map<Path, Long> droppable() {
+    return Map.of();
+  }
+
+  /// Drops the unsaved work on files a restore has just written or deleted, which the builder
+  /// agreed to lose. Those written are read again by the next [#reread].
+  default void drop(Set<Path> written, Set<Path> deleted) {}
 
   /// Makes painting and saving wait, for the reason given, until [#release].
   default void hold(String reason) {}
