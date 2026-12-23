@@ -157,6 +157,11 @@ public final class KitPreviewFixtures {
     }
   }
 
+  /// Where a preview looks from, for a test to tell that it turned.
+  public static Object view(Component preview) {
+    return ((KitPreviewCanvas) preview).view();
+  }
+
   /// Ends a preview as a graphics failure does.
   public static void failGraphics(Component preview) {
     ((KitPreviewCanvas) preview).fail(new IllegalStateException("no OpenGL 4.1 here"));

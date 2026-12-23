@@ -40,6 +40,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.KitPreviewCanvas;
+import org.assemblyengine.studio.view3d.KitPreviewFixtures;
 import org.assemblyengine.studio.workspace.dock.PaneRegistry;
 import org.assemblyengine.studio.workspace.dock.PaneSpec;
 import org.junit.jupiter.api.Test;
@@ -325,7 +326,9 @@ class KitWorkspaceTest {
         assertInstanceOf(KitPreviewCanvas.class, opened.preview());
         for (var id : KitPreviewCanvas.ORBIT_ACTIONS) {
           assertNull(site.view.unavailableReason(id), id);
+          var before = KitPreviewFixtures.view(opened.preview());
           site.view.run(id);
+          assertNotEquals(before, KitPreviewFixtures.view(opened.preview()), id);
         }
         return null;
       });
