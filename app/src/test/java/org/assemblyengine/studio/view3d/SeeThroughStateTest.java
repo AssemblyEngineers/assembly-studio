@@ -77,11 +77,55 @@ class SeeThroughStateTest {
     state.chooseNearby();
     state.request("tunnel", "earthworks");
     assertEquals(Shown.NEARBY, shown());
-    state.turnOff(design);
-    assertEquals(asked("tunnel", "earthworks"), shown(), "turning off your own choice keeps it");
-
     state.chooseElement("gallery");
     assertEquals(Shown.OFF, shown(), "a choice with no cells yet still holds the request back");
+  }
+
+  @Test
+  void movingTheUsersSeeThroughIsNotTurningItOff() {
+    state.request("shaft", "rail");
+    state.chooseNearby();
+    state.chooseElement("tunnel");
+    state.chooseElement("adit");
+    state.chooseNearby();
+    state.restore(false, null);
+    assertEquals(asked("shaft", "rail"), shown(), "it waited through every move");
+  }
+
+  @Test
+  void turningOffAChosenElementEndsEveryRequestAndRefusesWhatWasShownAndAskedFor() {
+    state.chooseElement("tunnel");
+    state.request("adit", "rail");
+    state.turnOff(design);
+    assertEquals(Shown.OFF, shown(), "the waiting request does not take its place");
+    state.request("tunnel", "earthworks");
+    assertEquals(Shown.OFF, shown(), "the element that was shown is refused");
+    state.request("adit", "rail");
+    assertEquals(Shown.OFF, shown(), "so is the one an ended request asked for");
+    state.request("shaft", "rail");
+    assertEquals(asked("shaft", "rail"), shown(), "a later request for another element shows");
+  }
+
+  @Test
+  void turningOffNearbyTerrainEndsEveryRequestAndRefusesWhatEachAskedFor() {
+    state.chooseNearby();
+    state.request("tunnel", "earthworks");
+    state.request("adit", "rail");
+    state.turnOff(design);
+    assertEquals(Shown.OFF, shown());
+    state.request("adit", "rail");
+    state.request("tunnel", "earthworks");
+    assertEquals(Shown.OFF, shown(), "both are refused");
+    state.request("shaft", "rail");
+    assertEquals(asked("shaft", "rail"), shown());
+  }
+
+  @Test
+  void turningOffWhenNothingShowsLeavesRequestsWaiting() {
+    state.request("gallery", "earthworks");
+    state.turnOff(design);
+    drawn.add("gallery");
+    assertEquals(asked("gallery", "earthworks"), shown());
   }
 
   @Test
@@ -99,8 +143,8 @@ class SeeThroughStateTest {
     state.turnOff(design);
 
     state.chooseElement("tunnel");
-    state.turnOff(design);
     state.request("tunnel", "earthworks");
+    state.restore(false, null);
     assertEquals(asked("tunnel", "earthworks"), shown(), "the user turned it on, which lifts it");
   }
 

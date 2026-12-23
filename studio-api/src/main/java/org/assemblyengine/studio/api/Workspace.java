@@ -168,10 +168,12 @@ public interface Workspace {
     ///
     /// The request holds until it is closed, the module unloads or the site closes. The newest open
     /// request shows. An unknown element shows nothing, and shows once the element exists. The
-    /// user's choice wins: while the user has see-through on, requests wait and show nothing. A
-    /// user who turns off what a request shows ends every open request, and later requests for that
-    /// element do nothing until the site closes or the user turns on see-through to it. A request
-    /// changes neither the preview's mode, the camera nor the selection, and is never saved.
+    /// user's choice wins: while the user has see-through on, requests wait and show nothing, also
+    /// while the user moves it elsewhere. A user who turns see-through off ends every open request.
+    /// Later requests then do nothing for the element that was shown and, when what was turned off
+    /// was the user's own see-through, for each element an ended request asked for. That lasts
+    /// until the site closes or the user turns on see-through to the element. A request changes
+    /// neither the preview's mode, the camera nor the selection, and is never saved.
     ///
     /// A host whose preview cannot see through does nothing.
     ///

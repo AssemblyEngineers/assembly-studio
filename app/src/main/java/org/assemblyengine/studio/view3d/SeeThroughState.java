@@ -11,8 +11,9 @@ import org.assemblyengine.studio.api.Registration;
 /// module while the user has none. Call on the event thread.
 ///
 /// The user's choice wins. A request made while the user has see-through on waits, even when that
-/// choice has no cells to show yet. Turning off what a request shows is a refusal: it ends every
-/// open request, and that element is not asked for again until the user turns see-through on to it.
+/// choice has no cells to show yet, and keeps waiting while the user moves their choice. Turning
+/// see-through off ends every open request, so the ground is whole afterwards. It is also a
+/// refusal: an element refused is not asked for again until the user turns see-through on to it.
 /// Only the user's choice is saved with a view.
 final class SeeThroughState {
   /// What the design says of an element named here.
@@ -95,12 +96,20 @@ final class SeeThroughState {
     element = savedNearby ? null : savedElement;
   }
 
+  /// The user turns see-through off. Turning off their own choice refuses its element and every
+  /// element a waiting request asked for, since each of those would otherwise show at once. Turning
+  /// off what a request shows refuses that element.
   void turnOff(Design design) {
-    var shown = shown(design);
-    if (shown.extension() != null) {
-      requests.clear();
+    if (nearby || element != null) {
+      if (element != null) refused.add(element);
+      for (var request : requests) refused.add(request.element);
+    } else {
+      var shown = shown(design);
+      // With nothing shown there is nothing to turn off, and requests go on waiting.
+      if (shown.element() == null) return;
       refused.add(shown.element());
     }
+    requests.clear();
     nearby = false;
     element = null;
   }
