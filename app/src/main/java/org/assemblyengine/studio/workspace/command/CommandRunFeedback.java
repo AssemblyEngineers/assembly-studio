@@ -112,8 +112,9 @@ public final class CommandRunFeedback {
                 };
             case CheckEvents.Differs ignored ->
                 "The world snapshot differs from this applied change. Open the raw result for details.";
-            case CheckEvents.NotChecked ignored ->
-                "This applied change could not be checked. Open the raw result for its findings.";
+            case CheckEvents.NotChecked unchecked ->
+                "This applied change could not be checked.\n"
+                    + FindingReport.text(unchecked.findings());
             default -> "The check failed. Open the raw result for details.";
           };
       case null, default -> null;

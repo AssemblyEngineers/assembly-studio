@@ -28,6 +28,11 @@ public record EngineFinding(
     return code.equals("AE5007") && cause.equals("nothing_written");
   }
 
+  /// Whether this names cells that a failed change could not put back.
+  public boolean notPutBack() {
+    return code.equals("AE6019");
+  }
+
   /** A finding with no world cells. */
   public EngineFinding(
       String code, String cause, String message, String path, Long line, Long column, String name) {

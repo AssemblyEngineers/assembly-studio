@@ -1019,6 +1019,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     panel.serverInputs().rememberIn(memory);
     panel.onServerRecovery(siteCommands.servers()::recover);
     panel.onOpenReceipt(plans.display()::openReceipt);
+    panel.onShowFinding(
+        finding -> showFindingInPreview(Findings.fromEngine(List.of(finding)).getFirst()));
     panel.planConfirmation(plans.standing()::confirmation);
     panel.planNotice(plans.standing()::applyNotice);
     // The same date and source label as the receipt list gives.
@@ -1034,7 +1036,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     public void connect(CommandForm form, JDialog dialog) {
       attachCommandActions(dialog);
       var panel = (LocalCommandPanel) dialog.getContentPane();
-      if (form == CommandForm.RENDER)
+      if (form == CommandForm.RENDER || form == CommandForm.CHECK)
         panel.bindResultAction(WorkspaceView.this::commandResultAction);
       if (form == CommandForm.FETCH) panel.snapshotInUse(inputs::usesSnapshot);
     }
@@ -3943,7 +3945,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// Opens what a finished command made. A result that arrives after the window closed is dropped.
   void commandResultAction(LocalCommandRuns.Entry entry) {
     if (disposed) return;
-    if (!entry.renderFindings().isEmpty()) findings.showEarlier(entry, status);
+    if (!entry.renderFindings().isEmpty() || !entry.uncheckedFindings().isEmpty())
+      findings.showEarlier(entry, status);
     else if (entry.operation.equals("renderAll"))
       plans.finished().renderFinished(entry.invocations);
     else forms.planning().followUp(entry);

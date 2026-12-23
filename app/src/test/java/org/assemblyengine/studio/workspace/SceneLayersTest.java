@@ -10,19 +10,34 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.cli.CheckEvents;
+import org.assemblyengine.studio.cli.CommandReport;
+import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.MutationEvidence;
+import org.assemblyengine.studio.cli.MutationReview;
+import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.cli.MutationTestRuns;
+import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
+import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings;
@@ -35,8 +50,11 @@ import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.assemblyengine.studio.workspace.preview.SceneMarks;
+import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
+import org.assemblyengine.studio.workspace.worldchange.StagedOperationFixture;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -371,6 +389,117 @@ class SceneLayersTest {
     assertEquals(65.5, after.y(), 0.001);
     assertEquals(-41.5, after.z(), 0.001);
     assertTrue(before.x() != after.x());
+  }
+
+  /// A command's report shows a finding that no list holds, through the same way to its cells.
+  @Test
+  void showInViewOnAnApplyResultMarksAndFramesTheCellsItCouldNotPutBack(@TempDir Path temporary)
+      throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    var plan = fixture.savePlan(7, 7);
+    String stream;
+    try (var in =
+        SceneLayersTest.class.getResourceAsStream(
+            "/cli/mutation/apply-failed-not-put-back-json.jsonl")) {
+      stream =
+          new String(in.readAllBytes(), StandardCharsets.UTF_8)
+              .replace("p-fa33de085ac59a25", plan.id())
+              .replace("[[1,0,0],[2,0,0]]", "[[92,65,-40],[93,65,-40]]");
+    }
+    var result = new ProcessRunner.Nonzero(1, stream, "", ProcessLifecycleFixtures.exited());
+    var runs =
+        MutationTestRuns.create(
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    return result;
+                  }
+
+                  public void cancel() {}
+                },
+            Duration.ofMinutes(1),
+            (review, outcome) ->
+                new MutationEvidence.Result(
+                    Instant.EPOCH,
+                    MutationEvidence.Status.UNKNOWN,
+                    "Not read.",
+                    null,
+                    null,
+                    List.of(),
+                    List.of(),
+                    List.of()));
+    var run =
+        runs.submit(
+            MutationReview.capture(
+                MutationReview.Mode.APPLY,
+                fixture.engines.current().orElseThrow(),
+                fixture.site,
+                fixture.config,
+                "sandbox",
+                plan.id()));
+    run.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    until(() -> view.sceneLayers().findings().count() == 1);
+    var panel = new AtomicReference<MutationPanel>();
+    SwingUtilities.invokeAndWait(() -> {
+      hideToolPalette();
+      panel.set(
+          new MutationPanel(
+              fixture.site,
+              runs,
+              MutationReview.Mode.APPLY,
+              fixture.engines,
+              MutationReview::capture));
+      view.mutationFormForTest(panel.get());
+    });
+    var history = (JComboBox<?>) ExtensionUiFixture.named(panel.get(), "mutationHistory");
+    until(() -> history.getItemCount() == 1);
+
+    SwingUtilities.invokeAndWait(() -> {
+      history.setSelectedItem(run);
+      ((JButton) ExtensionUiFixture.named(panel.get(), "mutationShowInView")).doClick(0);
+    });
+
+    // The list's one marker and the report's.
+    until(() -> view.sceneLayers().findings().count() == 2);
+    assertEquals(93.0, view.view3dPane().camera().x(), 0.001);
+
+    SwingUtilities.invokeAndWait(() -> {
+      for (var finding : Findings.of(site, Findings.Source.LIVE_AND_PLAN))
+        if (!finding.cells().isEmpty()) view.allFindings().select(finding);
+    });
+    until(() -> view.sceneLayers().findings().count() == 1);
+  }
+
+  @Test
+  void showFindingsForAnUncheckedChangeSelectsItsFindingsInTheList() throws Exception {
+    var finding = new EngineFinding("AE6010", "not_done", "Not checked.", null, null, null, null);
+    var report =
+        new CommandReport(
+            "Checked",
+            "",
+            "",
+            ProcessRunner.Lifecycle.notLaunched(),
+            new CommandReport.Check(new CheckEvents.NotChecked(List.of(finding))));
+    var entry =
+        view.commandRuns()
+            .submit(
+                "checkEvidence",
+                new Invocation(Path.of("/ae").toAbsolutePath(), site.root(), List.of("check")),
+                new LocalCommandPanel.Run() {
+                  public CommandReport run(Invocation invocation) {
+                    return report;
+                  }
+
+                  public void cancel() {}
+                },
+                10_000);
+    until(() -> !entry.running());
+
+    SwingUtilities.invokeAndWait(() -> view.commandResultAction(entry));
+
+    until(() ->
+        view.allFindings().selectedFinding() != null
+            && view.allFindings().selectedFinding().code().equals("AE6010"));
   }
 
   @Test

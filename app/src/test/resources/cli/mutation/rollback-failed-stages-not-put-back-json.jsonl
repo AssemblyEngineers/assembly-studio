@@ -1,0 +1,3 @@
+{"command":"rollback","event":"started","receipt_id":"r-000000000001","server":"sandbox"}
+{"cells":1,"event":"stage_finished","path":"receipts/r-000000000003","receipt_id":"r-000000000003","rolls_back":"r-000000000002","stage":1}
+{"event":"refused","findings":[{"cause":"durability_stalled","code":"AE6007","message":"The transaction failed: durability_stalled.","path":"receipts/r-000000000004"},{"cause":"changed","cells":[[3,0,1]],"code":"AE6019","message":"The failed receipt r-000000000004 left cells that could not be put back: changed.","name":"r-000000000004","path":"receipts/r-000000000004"}]}

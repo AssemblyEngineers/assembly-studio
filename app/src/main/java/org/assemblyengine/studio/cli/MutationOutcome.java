@@ -98,6 +98,8 @@ public final class MutationOutcome {
         events.status() == MutationEvents.Status.INCOMPLETE
             ? Completeness.PARTIAL
             : Completeness.COMPLETE;
+    if (events.onlyEarlierCellsLeft())
+      return new Result(status, completeness, EARLIER_CELLS_LEFT, events);
     // The engine's Check refuses a rollback receipt, so a finished rollback must not lead there.
     if (status == Status.REPORTED_SUCCESS && mode != MutationReview.Mode.APPLY)
       return new Result(status, completeness, ROLLBACK_REPORTED, events);
@@ -147,6 +149,11 @@ public final class MutationOutcome {
       }
     }
   }
+
+  /// Says nothing of this run having changed the world, and does not warn against another one.
+  private static final String EARLIER_CELLS_LEFT =
+      "The engine reported cells that an earlier change could not put back, and sent nothing after"
+          + " settling that change. This report does not prove the world’s current state.";
 
   /// The process report can establish completion. A comparison needs saved block samples.
   public static final String ROLLBACK_REPORTED =

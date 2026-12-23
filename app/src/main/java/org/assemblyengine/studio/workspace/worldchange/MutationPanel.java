@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace.worldchange;
 
+import java.awt.Component;
 import java.awt.event.ActionListener;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
@@ -18,6 +19,7 @@ import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -28,7 +30,9 @@ import org.assemblyengine.studio.cli.MutationOutcome;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.MutationRuns.ReadChoice;
+import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.DialogScaffold;
@@ -96,6 +100,10 @@ public final class MutationPanel extends DialogScaffold {
   private Supplier<CommandFlow.Inputs> siteUses = () -> CommandFlow.Inputs.UNKNOWN;
   private final MutationReviewLifetime lifetime = new MutationReviewLifetime();
   private String reportedReceipt;
+  // One way into the view for each finding of the result on show that has cells.
+  private final JPanel cellActions = Ui.column(StudioTheme.px("space-4"));
+  private Consumer<EngineFinding> showFinding;
+  private List<EngineFinding> findingsWithCells = List.of();
 
   private BiFunction<String, Instant, String> receiptDate =
       (receipt, modified) -> ArtifactDate.fileTime(modified);
@@ -309,6 +317,7 @@ public final class MutationPanel extends DialogScaffold {
             .full(stageProgress)
             .full(progress)
             .full(summary)
+            .full(cellActions)
             .full(facts)
             .full(output)
             .full(dryRun.result())
@@ -445,6 +454,36 @@ public final class MutationPanel extends DialogScaffold {
 
   public void onOpenReceipt(Consumer<String> open) {
     openReceipt = Objects.requireNonNull(open);
+  }
+
+  /// @param show brings a finding's cells into view
+  public void onShowFinding(Consumer<EngineFinding> show) {
+    showFinding = Objects.requireNonNull(show);
+  }
+
+  /// Replaces the buttons only when the findings change, so a button keeps the keyboard focus while
+  /// the result's other words are refreshed.
+  private void offerCells(List<EngineFinding> findings) {
+    var placed = findings.stream().filter(finding -> !finding.cells().isEmpty()).toList();
+    if (showFinding == null || placed.equals(findingsWithCells)) return;
+    findingsWithCells = placed;
+    cellActions.removeAll();
+    for (var finding : placed) {
+      // A finding that names no record is told apart by its code.
+      var subject = finding.name() == null ? finding.code() : finding.name();
+      var button =
+          Buttons.secondary(
+              placed.size() == 1 ? "Show in view" : "Show cells of " + subject + " in view");
+      button.setName("mutationShowInView");
+      button.setActionCommand("scene.show-finding");
+      button.setAlignmentX(Component.LEFT_ALIGNMENT);
+      button.addActionListener(event -> {
+        if (closed) return;
+        dismiss();
+        showFinding.accept(finding);
+      });
+      cellActions.add(button);
+    }
   }
 
   LocalCommandRuns commandRunsForTest() {
@@ -845,6 +884,7 @@ public final class MutationPanel extends DialogScaffold {
     fetch.setVisible(result && actions != null && step == RunOutcome.Step.FETCH);
     output.setVisible(result && shown.terminationWasUnconfirmed());
     receiptButton.setVisible(result && reportedReceipt != null && openReceipt != null);
+    cellActions.setVisible(result && !findingsWithCells.isEmpty());
   }
 
   private void updateProgress(boolean running) {
@@ -1175,6 +1215,7 @@ public final class MutationPanel extends DialogScaffold {
     commandBlock.show(CommandConfirmation.commands(List.of(review.invocation())));
     setDetails(MutationRunText.savedRunDetails(run, history.evictionNotice()));
     reportedReceipt = null;
+    offerCells(List.of());
     step = null;
     outcome = null;
     if (run.running()) say(summary, MutationRunText.runningSummary(review));
@@ -1197,6 +1238,7 @@ public final class MutationPanel extends DialogScaffold {
       Optional<String> live) {
     var report = MutationRunText.reported(result, run.review());
     reportedReceipt = report.receipt();
+    offerCells(report.findings());
     displayedVerification = live;
     displayedState = runCheck.verification(run);
     say(
