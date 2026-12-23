@@ -212,7 +212,7 @@ class CommandWindowTest {
     var run = (AbstractButton) onEdt(() -> ExtensionUiFixture.named(panel, "checkEvidenceRun"));
     var snapshot =
         (JTextField) onEdt(() -> ExtensionUiFixture.named(panel, "checkEvidenceSnapshot"));
-    // The form reads the site's choices again as its window opens, which empties what was typed.
+    // The form fills its inputs when it has read the site, which can be after this has typed.
     awaitState(
         () -> {
           if (!"3490".equals(snapshot.getText())) snapshot.setText("3490");
