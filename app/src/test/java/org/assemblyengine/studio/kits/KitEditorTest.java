@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -38,6 +39,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Prose;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -673,6 +675,76 @@ class KitEditorTest {
       assertNotNull(named(editor, "kitReadOnly"));
       return null;
     });
+  }
+
+  @Test
+  void aLongBayIsDrawnInPartAndSaysSo() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.bay(200_000);
+    var editor = wall(engine);
+    onEdt(() -> {
+      var note = (Prose) named(editor, "kitBayNote");
+      assertTrue(note.isVisible());
+      assertEquals("The preview shows 64 of this bay’s 200,000 cells.", note.getText());
+      editor.setSize(1200, 300);
+      layout(editor);
+      var image = new BufferedImage(1200, 300, BufferedImage.TYPE_INT_ARGB);
+      editor.paint(image.createGraphics());
+      return null;
+    });
+    assertEquals(64, KitEditor.repeatsDrawn(section(4, 200_000)));
+    assertEquals(3, KitEditor.repeatsDrawn(section(4, 3)));
+    assertEquals(3, KitEditor.repeatsDrawn(section(5_000, 200_000)), "a large section");
+    assertEquals(1, KitEditor.repeatsDrawn(section(40_000, 200_000)));
+  }
+
+  @Test
+  void aShortBayIsDrawnWholeWithNoNote() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.bay(64);
+    var editor = wall(engine);
+    onEdt(() -> {
+      assertFalse(named(editor, "kitBayNote").isVisible());
+      return null;
+    });
+  }
+
+  @Test
+  void aBayPastWhatStudioCanHoldSaysSoInPlaceOfTheReply() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.bay(3_000_000_000L);
+    var kits = new EngineKits(engine.server());
+    var reading = onEdt(() -> kits.read(WALL)).get(10, TimeUnit.SECONDS);
+    assertEquals(
+        new EngineKits.TooLarge(
+            "The section wall has a bay of 3000000000 cells, which is more than Studio can show."),
+        reading);
+  }
+
+  @Test
+  void aClosedOrHeldGridTakesNoPaint() throws Exception {
+    var engine = new FakeKitEngine();
+    var held = wall(engine);
+    var closed = wall(engine);
+    onEdt(() -> {
+      held.hold("Wait for formatting to finish.");
+      paintFirst(held);
+      assertFalse(held.changed());
+      assertEquals(Optional.of("Wait for formatting to finish."), held.save().getNow(null));
+      assertEquals("Wait for formatting to finish.", ((JLabel) named(held, "kitStatus")).getText());
+      held.hold(null);
+      paintFirst(held);
+      assertTrue(held.changed());
+      closed.releaseFormat();
+      paintFirst(closed);
+      assertFalse(closed.changed());
+      assertEquals("stone", closed.kit().sections().getFirst().cell(0, 0));
+      return null;
+    });
+  }
+
+  private static Contributions.Section section(int cells, int bay) {
+    return new Contributions.Section("wall", cells, 1, bay, Collections.nCopies(cells, "stone"));
   }
 
   private Optional<String> refusedSave(FakeKitEngine engine) throws Exception {
