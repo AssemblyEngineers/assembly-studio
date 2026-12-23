@@ -18,16 +18,32 @@ class DisplayedFrameTest {
   void aFrameDrawnWithSeeThroughAnswersInputOnlyWhileItIsOn() throws Exception {
     for (var drawn : List.of(params(24, List.of()), params(0, ELEMENT))) {
       var displayed = shown(drawn);
-      assertTrue(answers(displayed, true));
-      assertFalse(answers(displayed, false));
+      assertTrue(answers(displayed, drawn.seeThrough(), drawn.element()));
+      assertFalse(answers(displayed, 0, List.of()));
     }
     var whole = shown(params(0, List.of()));
-    assertTrue(answers(whole, false));
-    assertFalse(answers(whole, true));
+    assertTrue(answers(whole, 0, List.of()));
+    assertFalse(answers(whole, 24, List.of()));
+    assertFalse(answers(whole, 0, ELEMENT));
   }
 
-  private static boolean answers(DisplayedFrame displayed, boolean seeThrough) {
-    return displayed.answersInput(CAMERA, seeThrough, 640, 480, 1, null);
+  /// The choice can change while the frame stays on screen, as while the design is checked, and
+  /// picking would then look past other ground than the frame dims.
+  @Test
+  void aFrameThatDimsOtherGroundThanTheNextOneAnswersNoInput() throws Exception {
+    var other = List.of(new LanguageServer.Box(0, 0, 9, 199, 4, 13));
+    var nearby = shown(params(24, List.of()));
+    assertFalse(answers(nearby, 0, ELEMENT), "the sphere drawn, an element chosen");
+    assertFalse(answers(nearby, 12, List.of()), "another radius");
+    var element = shown(params(0, ELEMENT));
+    assertFalse(answers(element, 24, List.of()), "an element drawn, the sphere chosen");
+    assertFalse(answers(element, 0, other), "one element drawn, another chosen");
+    assertTrue(answers(element, 0, List.copyOf(ELEMENT)), "the same cells read again");
+  }
+
+  private static boolean answers(
+      DisplayedFrame displayed, float seeThrough, List<LanguageServer.Box> element) {
+    return displayed.answersInput(CAMERA, seeThrough, element, 640, 480, 1, null);
   }
 
   private static RenderThread.Params params(float radius, List<LanguageServer.Box> element) {

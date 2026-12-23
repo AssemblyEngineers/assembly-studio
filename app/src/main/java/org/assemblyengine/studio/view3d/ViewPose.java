@@ -137,10 +137,6 @@ final class ViewPose {
         : CutRegion.section(CutRegion.Face.MAX_Z, plane - 1);
   }
 
-  boolean seeThrough() {
-    return seeThrough;
-  }
-
   /// Sets see-through, and returns whether it differs from the setting in force.
   boolean seeThrough(boolean on) {
     boolean changed = seeThrough != on;

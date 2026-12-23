@@ -4095,7 +4095,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         openingPreview.picksMeshes(),
         openingPreview.drawsLayers(drawingActive),
         hasShownMesh(),
-        viewport.frameMatchesPickInputs(rendering),
+        viewport.frameMatchesPickInputs(
+            rendering, seeThroughRadius(), seeThrough.showing().boxes()),
         hasToolSession());
   }
 

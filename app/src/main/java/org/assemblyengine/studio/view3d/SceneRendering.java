@@ -1,7 +1,9 @@
 package org.assemblyengine.studio.view3d;
 
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.view3d.RenderThread.Frame;
 
 /// The 3D view's render thread, the mailbox its frames come through and the frame on screen.
@@ -93,12 +95,14 @@ final class SceneRendering {
 
   boolean answersInput(
       Camera camera,
-      boolean seeThrough,
+      float seeThrough,
+      List<LanguageServer.Box> element,
       int pixelsWide,
       int pixelsHigh,
       float pixelScale,
       CutRegion cut) {
-    return displayed.answersInput(camera, seeThrough, pixelsWide, pixelsHigh, pixelScale, cut);
+    return displayed.answersInput(
+        camera, seeThrough, element, pixelsWide, pixelsHigh, pixelScale, cut);
   }
 
   /// Records that graphics failed. The mailbox is sealed with the frame on screen taken off before
