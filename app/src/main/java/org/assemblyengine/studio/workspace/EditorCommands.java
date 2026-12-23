@@ -58,7 +58,7 @@ record EditorCommands(
         text::toggleComment,
         () -> text.canToggleComment() ? null : "Open an editable design file first.");
     commands.bind("edit.find", editor::showFind, this::searchReason);
-    commands.bind("edit.replace", editor::showReplace, this::searchReason);
+    commands.bind("edit.replace", editor::showReplace, this::replaceReason);
     commands.bind(
         "go.back",
         editor::goBack,
@@ -125,6 +125,11 @@ record EditorCommands(
 
   private String searchReason() {
     return editor.canSearch() ? null : "Open an editable file first.";
+  }
+
+  private String replaceReason() {
+    var reason = searchReason();
+    return reason != null ? reason : editor.currentReadOnlyReason();
   }
 
   private String editorServiceReason(String id) {

@@ -1,0 +1,83 @@
+package org.assemblyengine.studio.contracts;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.regex.Pattern;
+import org.assemblyengine.studio.json.Json;
+
+/// The store of a site's locked libraries, `.ae/libraries`. A library's files are fixed by its
+/// fingerprint, so Studio reads them and never writes them.
+public final class LibraryStore {
+  private static final Path FOLDER = Path.of(".ae", "libraries");
+  private static final Pattern FINGERPRINT = Pattern.compile("sha256:([0-9a-f]{64})");
+
+  private LibraryStore() {}
+
+  /// Whether `file` is in the store of the site at `root`. Give the file's real path, so that a
+  /// link which leads into the store counts.
+  public static boolean holds(Path root, Path file) {
+    if (file.startsWith(root)) {
+      var relative = root.relativize(file);
+      if (relative.getNameCount() > 1
+          && relative.getName(0).toString().equalsIgnoreCase(".ae")
+          && relative.getName(1).toString().equalsIgnoreCase("libraries")) return true;
+    }
+    // The store may itself be a link to another folder.
+    try {
+      return file.startsWith(root.resolve(FOLDER).toRealPath());
+    } catch (IOException missing) {
+      return false;
+    }
+  }
+
+  /// Why Studio opens `file` read-only, or null when it is not in the store.
+  public static String readOnlyReason(Path root, Path file) {
+    if (!holds(root, file)) return null;
+    var what = String.valueOf(file.getFileName()).endsWith(".aekit") ? "kit" : "file";
+    var library = libraryOf(root, file);
+    return "This "
+        + what
+        + (library == null
+            ? " is in the site’s folder of locked libraries"
+            : " is in the locked library " + library)
+        + ", so Studio opens it read-only.";
+  }
+
+  /// The id of the locked library whose data holds `file`, or null when the lock names none.
+  public static String libraryOf(Path root, Path file) {
+    var store = root.resolve(FOLDER);
+    if (!file.startsWith(store)) return null;
+    var relative = store.relativize(file);
+    if (relative.getNameCount() < 3 || !relative.getName(1).toString().equals("data")) return null;
+    var digest = relative.getName(0).toString();
+    for (var library : libraries(root).entrySet())
+      if (library.getValue().equals(digest)) return library.getKey();
+    return null;
+  }
+
+  /// Each locked library's id and the folder its files are in.
+  public static Map<String, Path> folders(Path root) {
+    var folders = new TreeMap<String, Path>();
+    libraries(root).forEach((id, digest) -> folders.put(id, root.resolve(FOLDER).resolve(digest)));
+    return folders;
+  }
+
+  /// Each locked library's id and the digest that names its folder. A missing or unreadable lock
+  /// names none.
+  private static Map<String, String> libraries(Path root) {
+    var found = new TreeMap<String, String>();
+    try {
+      var lock = Json.object(Json.parse(Files.readString(root.resolve("ae.lock"))));
+      for (var entry : Json.object(lock.get("libraries")).entrySet()) {
+        var fingerprint = FINGERPRINT.matcher(String.valueOf(entry.getValue()));
+        if (fingerprint.matches()) found.put(entry.getKey(), fingerprint.group(1));
+      }
+    } catch (IOException | RuntimeException unreadable) {
+      return Map.of();
+    }
+    return found;
+  }
+}

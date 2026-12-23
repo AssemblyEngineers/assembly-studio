@@ -5,18 +5,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.TreeMap;
-import java.util.regex.Pattern;
 import java.util.stream.Stream;
-import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.contracts.LibraryStore;
 
 /// The `.aekit` files a builder can open: the site's own, and those of the libraries its lock
 /// names. A library's files are fixed by its fingerprint, so those open read-only.
 final class KitFiles {
   private static final String ENDING = ".aekit";
-  private static final Path STORE = Path.of(".ae", "libraries");
-  private static final Pattern FINGERPRINT = Pattern.compile("sha256:([0-9a-f]{64})");
   private static final int MAX_DEPTH = 8;
 
   private KitFiles() {}
@@ -36,55 +31,35 @@ final class KitFiles {
   static List<Entry> list(Path root) throws IOException {
     var entries = new ArrayList<Entry>();
     for (var file : walk(root, root))
-      if (!file.toString().startsWith(".")) entries.add(describe(root, file));
-    for (var digest : libraries(root).values()) {
-      var data = root.resolve(STORE).resolve(digest).resolve("data");
+      if (!file.toString().startsWith(".")) entries.add(listed(root, file));
+    for (var folder : LibraryStore.folders(root).values()) {
+      var data = folder.resolve("data");
       if (Files.isDirectory(data))
         for (var file : walk(root, data)) entries.add(describe(root, file));
     }
     return entries;
   }
 
+  /// One of the site's own names for a kit. A link may lead into a library, so the file it leads to
+  /// decides whether the kit takes painting.
+  private static Entry listed(Path root, Path file) throws IOException {
+    var real = root.resolve(file).toRealPath();
+    return new Entry(file, shown(file), LibraryStore.readOnlyReason(root.toRealPath(), real));
+  }
+
   /// How the file at `relative`, a path inside the site with no link left in it, opens.
   static Entry describe(Path root, Path relative) {
-    var shown = shown(relative);
-    if (!relative.startsWith(STORE)) return new Entry(relative, shown, null);
-    if (relative.getNameCount() > 4 && relative.getName(3).toString().equals("data")) {
-      var digest = relative.getName(2).toString();
-      for (var library : libraries(root).entrySet()) {
-        if (!library.getValue().equals(digest)) continue;
-        return new Entry(
-            relative,
-            library.getKey() + ":" + shown(relative.subpath(4, relative.getNameCount())),
-            "This kit is in the locked library "
-                + library.getKey()
-                + ", so Studio opens it read-only.");
-      }
-    }
-    return new Entry(
-        relative,
-        shown,
-        "This kit is in the site’s folder of locked libraries, so Studio opens it read-only.");
+    var file = root.resolve(relative);
+    var library = LibraryStore.libraryOf(root, file);
+    var shown =
+        library == null
+            ? shown(relative)
+            : library + ":" + shown(relative.subpath(4, relative.getNameCount()));
+    return new Entry(relative, shown, LibraryStore.readOnlyReason(root, file));
   }
 
   private static String shown(Path relative) {
     return relative.toString().replace('\\', '/');
-  }
-
-  /// Each locked library's id and the folder of the store its files are in. A missing or unreadable
-  /// lock names none.
-  private static Map<String, String> libraries(Path root) {
-    var found = new TreeMap<String, String>();
-    try {
-      var lock = Json.object(Json.parse(Files.readString(root.resolve("ae.lock"))));
-      for (var entry : Json.object(lock.get("libraries")).entrySet()) {
-        var fingerprint = FINGERPRINT.matcher(String.valueOf(entry.getValue()));
-        if (fingerprint.matches()) found.put(entry.getKey(), fingerprint.group(1));
-      }
-    } catch (IOException | RuntimeException unreadable) {
-      return Map.of();
-    }
-    return found;
   }
 
   private static List<Path> walk(Path root, Path from) throws IOException {

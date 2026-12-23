@@ -36,7 +36,14 @@ record KitPlaces(
     /// Selects the tab holding the document at this canonical path, and says whether one does.
     boolean show(Path document, boolean focus);
 
-    /// Opens a site file as text at a 1-based line and column.
-    void open(Path file, int line, int column);
+    /// Whether a tab holds the document at this canonical path.
+    boolean holds(Path document);
+
+    /// Opens a site file as text at a 1-based line and column. `settled` runs once the tab is open
+    /// or will not be.
+    void open(Path file, int line, int column, Runnable settled);
+
+    /// Why the editor can't take a file now, or null when it can.
+    String busyReason();
   }
 }

@@ -44,7 +44,7 @@ public final class KitView extends StudioPanel {
     void opened(KitEditor editor);
   }
 
-  private final StudioDocument document;
+  private StudioDocument document;
   private final String shownPath;
   private final String readOnly;
   private final LanguageServer engine;
@@ -97,6 +97,25 @@ public final class KitView extends StudioPanel {
     unsubscribe.run();
   }
 
+  public String shownPath() {
+    return shownPath;
+  }
+
+  /// The file's text as this view last read or wrote it.
+  public String text() {
+    return editor == null ? document.text() : editor.text();
+  }
+
+  /// Reads the kit again from `fresh`, the file as it now is. The caller makes sure any grid holds
+  /// nothing unsaved.
+  public void reread(StudioDocument fresh) {
+    if (editor != null) editor.releaseFormat();
+    editor = null;
+    document = Objects.requireNonNull(fresh);
+    asked = -1;
+    refresh();
+  }
+
   private void refresh() {
     if (closed || editor != null) return;
     var state = engine.state();
@@ -129,6 +148,7 @@ public final class KitView extends StudioPanel {
       switch (reading) {
         case EngineKits.Findings findings -> showFindings(findings.findings());
         case EngineKits.Grids grids -> showGrid(grids);
+        case EngineKits.TooLarge large -> showState("Too large to show", large.reason(), null);
       }
     }
   }

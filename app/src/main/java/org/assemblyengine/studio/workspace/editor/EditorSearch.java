@@ -208,7 +208,7 @@ public final class EditorSearch extends StudioPanel {
   public boolean replaceCurrent() {
     var area = area();
     String needle = query.getText();
-    if (area == null || needle.isEmpty()) return false;
+    if (area == null || needle.isEmpty() || readOnly(area)) return false;
     if (!needle.equals(area.getSelectedText())) {
       find(true);
       return false;
@@ -224,7 +224,7 @@ public final class EditorSearch extends StudioPanel {
   public int replaceAll() {
     var area = area();
     String needle = query.getText();
-    if (area == null || needle.isEmpty()) return 0;
+    if (area == null || needle.isEmpty() || readOnly(area)) return 0;
     String text = area.getText();
     int first = text.indexOf(needle);
     if (first < 0) {
@@ -249,6 +249,13 @@ public final class EditorSearch extends StudioPanel {
 
   private RSyntaxTextArea area() {
     return disposed ? null : selected.get();
+  }
+
+  /// The bar may have been opened for replacing on another tab.
+  private boolean readOnly(RSyntaxTextArea area) {
+    if (area.isEditable()) return false;
+    say("This file is read-only.");
+    return true;
   }
 
   /// Searches again on every edit of the query. Attribute changes do not change the text.

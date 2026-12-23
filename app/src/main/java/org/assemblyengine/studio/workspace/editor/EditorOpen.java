@@ -23,7 +23,7 @@ final class EditorOpen {
     SUPERSEDED
   }
 
-  sealed interface Request permits Visit, Jump, History, Restore, Rename {
+  sealed interface Request permits Visit, Jump, History, Restore, Rename, Handover {
     Location destination();
 
     default LoadMode loadMode() {
@@ -114,8 +114,13 @@ final class EditorOpen {
     }
   }
 
-  /// The workspace callback presents a live finding. A superseded presentation has no UI result.
-  record Finding(DiagnosticLocation target, BooleanSupplier current, Consumer<Outcome> present)
+  /// The workspace callback presents a live finding. A superseded presentation has no UI result,
+  /// but `settled` runs for every outcome.
+  record Finding(
+      DiagnosticLocation target,
+      BooleanSupplier current,
+      Consumer<Outcome> present,
+      Runnable settled)
       implements DiagnosticJump {
     @Override
     public LoadMode loadMode() {
@@ -130,6 +135,7 @@ final class EditorOpen {
     @Override
     public void finish(Outcome outcome) {
       if (outcome != Outcome.SUPERSEDED) present.accept(outcome);
+      settled.run();
     }
   }
 
@@ -183,6 +189,20 @@ final class EditorOpen {
     public void finish(Outcome outcome) {
       if (outcome == Outcome.OPENED) opened.run();
       else refused.run();
+    }
+  }
+
+  /// Another surface gives its file up to the text, so it hears of every outcome and nothing is
+  /// opened later.
+  record Handover(Location destination, Runnable settled) implements Request {
+    @Override
+    public boolean needsAvailableEditor() {
+      return true;
+    }
+
+    @Override
+    public void finish(Outcome outcome) {
+      settled.run();
     }
   }
 

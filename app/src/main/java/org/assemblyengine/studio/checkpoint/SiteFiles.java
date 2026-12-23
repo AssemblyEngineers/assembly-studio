@@ -158,6 +158,9 @@ public final class SiteFiles {
     if (parts[0].equalsIgnoreCase("components"))
       throw new IllegalArgumentException(
           "The component directory cannot be checkpointed: " + directory);
+    // A restore writes what a checkpoint holds, and a locked library is never written.
+    if (parts[0].equalsIgnoreCase("libraries"))
+      throw new IllegalArgumentException("The library store cannot be checkpointed: " + directory);
     for (var part : parts)
       if (!STORE_DIRECTORY.matcher(part).matches())
         throw new IllegalArgumentException("Not a canonical checkpoint store path: " + directory);

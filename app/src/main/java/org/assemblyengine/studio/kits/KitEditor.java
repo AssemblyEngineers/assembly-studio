@@ -70,8 +70,10 @@ public final class KitEditor extends StudioPanel {
   // Why this kit takes no painting, or null.
   private final String readOnly;
   private final boolean extensionKit;
-  // Set once the host has closed the editor, after which it starts no save.
+  // Set once the host has closed the editor, after which it takes no painting and starts no save.
   private boolean released;
+  // Why painting and saving wait for now, or null.
+  private String held;
   // Told of each save, or null for a kit whose saves the Engine does not hear of from here.
   private LanguageServer language;
   private final List<Contributions.Fill> fills;
@@ -328,6 +330,18 @@ public final class KitEditor extends StudioPanel {
     return readOnly;
   }
 
+  /// Makes painting and saving wait, for the reason given, or lets them go on with null.
+  public void hold(String reason) {
+    held = reason;
+    updateStatus();
+    onChange.run();
+  }
+
+  /// Why painting and saving wait for now, or null when they don't.
+  public String holdReason() {
+    return held;
+  }
+
   /// How a save asks about a kit file that changed on disk since it was opened: `decide` answers
   /// [#OVERWRITE], [#RELOAD] or [#KEEP], and `reload` reopens the file from disk for the second.
   public void onConflict(ToIntFunction<Path> decide, Runnable reload) {
@@ -393,6 +407,7 @@ public final class KitEditor extends StudioPanel {
   public CompletableFuture<Optional<String>> save() {
     if (saving()) return CompletableFuture.completedFuture(Optional.of("The kit is still saving."));
     if (readOnly != null) return CompletableFuture.completedFuture(Optional.of(readOnly));
+    if (held != null) return CompletableFuture.completedFuture(Optional.of(held));
     return painting == null ? saveAfter(null) : savePainted();
   }
 
@@ -631,7 +646,7 @@ public final class KitEditor extends StudioPanel {
   }
 
   private void setCell(String id) {
-    if (readOnly != null) return;
+    if (readOnly != null || released || held != null) return;
     var current = sections.get(section);
     var target = cells.get(section);
     int at = row * current.width() + column;
@@ -680,10 +695,12 @@ public final class KitEditor extends StudioPanel {
     status.setText(
         readOnly != null
             ? "Read-only"
-            : saving() ? "Saving…" : changed ? "Not saved" : savedHere ? "Saved" : "");
+            : held != null
+                ? held
+                : saving() ? "Saving…" : changed ? "Not saved" : savedHere ? "Saved" : "");
     status.setVisible(!status.getText().isEmpty());
     StudioTheme.fg(status, "text-secondary");
-    save.setEnabled(!released && changed && !saving());
+    save.setEnabled(!released && held == null && changed && !saving());
   }
 
   private Color fillColor(String id) {

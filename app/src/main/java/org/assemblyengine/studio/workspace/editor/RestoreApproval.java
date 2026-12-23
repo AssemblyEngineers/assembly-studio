@@ -42,6 +42,11 @@ public final class RestoreApproval {
     return unsaved;
   }
 
+  /// Whether the restore writes or deletes this file.
+  boolean affects(Path file) {
+    return affected.contains(file);
+  }
+
   /// A dialog can remain open across a review decision or the start of an agent turn.
   public boolean covers(Optional<Checkpoint> current) {
     return checkpoint.equals(current.map(Checkpoint::id));
