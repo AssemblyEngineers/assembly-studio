@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.kits;
 
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -17,6 +18,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -29,6 +31,8 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.extensions.SpanTypesFixture;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.RepeatedTest;
@@ -39,11 +43,15 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /// The grid editor: it paints a kit section from the keyboard and round-trips it to its file,
-/// through a kit format only the test extension knows.
+/// through the engine's two kit requests or through a kit format only the test extension knows.
 class KitEditorTest {
   private static final Path OUT =
       Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
   private static final String KIT = "kits/stone.testkit";
+  // Both line endings and a lone carriage return, which the engine also counts as a line break.
+  private static final String WALL =
+      "# a wall\r\n# kept 🧱\rstone=s wood=w ~tie=t\r\n[wall]\r\n"
+          + "🧱 |s.| right\r\nleft |.w| right\n\n# tail\n";
 
   @TempDir Path temporary;
 
@@ -488,6 +496,199 @@ class KitEditorTest {
           before.replace("\nbarrier . . . . . barrier\n", "\nleg . . . . . barrier\n"),
           Files.readString(other));
     }
+  }
+
+  @Test
+  void aKitReadThroughTheEngineIsSavedChangingOnlyThePaintedLetters() throws Exception {
+    var engine = new FakeKitEngine();
+    var editor = wall(engine);
+    var saved =
+        onEdt(() -> {
+          assertEquals(3, editor.palette().getModel().getSize() - 1, "roles, then braces");
+          assertEquals("tie", editor.palette().getModel().getElementAt(2));
+          editor.chooseFill("tie");
+          editor.moveTo(1, 0);
+          editor.paintCell();
+          return editor.save();
+        });
+    assertEquals(Optional.empty(), saved.get(10, TimeUnit.SECONDS));
+    var after = WALL.replace("|s.|", "|st|");
+    assertEquals(after, Files.readString(temporary.resolve("wall.aekit")));
+    assertEquals(List.of(after), engine.saves(), "the engine hears of the save once");
+    onEdt(() -> {
+      assertFalse(editor.changed());
+      assertEquals("Saved", ((JLabel) named(editor, "kitStatus")).getText());
+      return null;
+    });
+  }
+
+  @Test
+  void aPaintTheEngineReadsDifferentlyIsNotSaved() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.paintSomethingElse();
+    assertEquals(
+        Optional.of(
+            "The engine reads the painted kit differently from your painting. Nothing saved."),
+        refusedSave(engine));
+  }
+
+  @Test
+  void aPaintWithNoLetterLeftSaysWhichPaintHasNone() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.refusePaints(new ServeRefusal(-32803, "No letter left", Map.of("paint", "tie")));
+    assertEquals(
+        Optional.of(
+            "The legend already uses all 26 letters, so tie can’t have one. Nothing saved."),
+        refusedSave(engine));
+  }
+
+  @Test
+  void nothingIsAskedOrSavedWhileTheEngineStarts() throws Exception {
+    var engine = new FakeKitEngine();
+    var editor = wall(engine);
+    engine.state(LanguageServer.State.RELOADING);
+    var saved = onEdt(() -> paintFirst(editor).save());
+    assertEquals(
+        Optional.of(
+            "The engine is starting. Your painting is still open. Save when the engine is ready."),
+        saved.get(10, TimeUnit.SECONDS));
+    assertTrue(engine.paints().isEmpty());
+    assertEquals(WALL, Files.readString(temporary.resolve("wall.aekit")));
+    onEdt(() -> {
+      assertTrue(editor.changed());
+      return null;
+    });
+  }
+
+  @Test
+  void aReplyFromAReplacedConnectionIsNotWritten() throws Exception {
+    var engine = new FakeKitEngine();
+    var editor = wall(engine);
+    engine.hold();
+    var saved = onEdt(() -> paintFirst(editor).save());
+    engine.state(LanguageServer.State.STOPPED);
+    engine.state(LanguageServer.State.READY);
+    engine.release();
+    assertEquals(
+        Optional.of("The engine restarted. Nothing saved."), saved.get(10, TimeUnit.SECONDS));
+    assertEquals(WALL, Files.readString(temporary.resolve("wall.aekit")));
+    onEdt(() -> {
+      assertTrue(editor.changed(), "the painting stays");
+      return null;
+    });
+  }
+
+  @Test
+  void aCellPaintedWhileTheSaveRunsStaysUnsaved() throws Exception {
+    var engine = new FakeKitEngine();
+    var editor = wall(engine);
+    engine.hold();
+    var saved =
+        onEdt(() -> {
+          var first = paintFirst(editor).save();
+          assertTrue(editor.saving());
+          assertEquals(Optional.of("The kit is still saving."), editor.save().getNow(null));
+          editor.moveTo(0, 1);
+          editor.paintCell();
+          return first;
+        });
+    engine.release();
+    assertEquals(Optional.empty(), saved.get(10, TimeUnit.SECONDS));
+    assertEquals(WALL.replace("|s.|", "|w.|"), Files.readString(temporary.resolve("wall.aekit")));
+    onEdt(() -> {
+      assertTrue(editor.changed());
+      assertEquals("wood", editor.kit().sections().getFirst().cell(0, 1));
+      return null;
+    });
+  }
+
+  @Test
+  void aKitClosedWhileItIsPaintedIsNotWritten() throws Exception {
+    var engine = new FakeKitEngine();
+    var editor = wall(engine);
+    engine.hold();
+    var saved =
+        onEdt(() -> {
+          var first = paintFirst(editor).save();
+          editor.releaseFormat();
+          return first;
+        });
+    engine.release();
+    assertEquals(Optional.of("The kit is closed."), saved.get(10, TimeUnit.SECONDS));
+    assertEquals(WALL, Files.readString(temporary.resolve("wall.aekit")));
+  }
+
+  @Test
+  void aKitReadThroughTheEngineAndChangedOnDiskIsNotOverwrittenUnasked() throws Exception {
+    var engine = new FakeKitEngine();
+    var editor = wall(engine);
+    var file = temporary.resolve("wall.aekit");
+    Files.writeString(file, WALL + "# theirs\n");
+    var saved =
+        onEdt(() -> {
+          editor.onConflict(path -> KitEditor.KEEP, () -> {});
+          return paintFirst(editor).save();
+        });
+    assertEquals(
+        Optional.of("wall.aekit changed on disk. Nothing saved; your painting is still open."),
+        saved.get(10, TimeUnit.SECONDS));
+    assertEquals(WALL + "# theirs\n", Files.readString(file));
+    assertTrue(engine.saves().isEmpty());
+  }
+
+  @Test
+  void aReadOnlyKitTakesNoPaintAndSaysWhy() throws Exception {
+    var engine = new FakeKitEngine();
+    var writable = wall(engine);
+    var document = StudioDocument.openInSite(temporary, Path.of("wall.aekit"));
+    onEdt(() -> {
+      var editor =
+          KitEditor.readOnly(document, "wall.aekit", writable.kit(), "It is in a library.");
+      editor.chooseFill("wood");
+      editor.moveTo(1, 0);
+      editor.paintCell();
+      press(editor.grid(), "SPACE");
+      assertEquals(writable.kit(), editor.kit());
+      assertFalse(editor.changed());
+      assertEquals(Optional.of("It is in a library."), editor.save().getNow(null));
+      assertFalse(named(editor, "kitSave").isVisible());
+      assertFalse(editor.palette().isEnabled());
+      assertEquals("Read-only", ((JLabel) named(editor, "kitStatus")).getText());
+      assertNotNull(named(editor, "kitReadOnly"));
+      return null;
+    });
+  }
+
+  private Optional<String> refusedSave(FakeKitEngine engine) throws Exception {
+    var editor = wall(engine);
+    var saved = onEdt(() -> paintFirst(editor).save()).get(10, TimeUnit.SECONDS);
+    assertEquals(WALL, Files.readString(temporary.resolve("wall.aekit")), "nothing written");
+    onEdt(() -> {
+      assertTrue(editor.changed(), "the painting stays");
+      return null;
+    });
+    return saved;
+  }
+
+  private static KitEditor paintFirst(KitEditor editor) {
+    editor.chooseFill("wood");
+    editor.moveTo(0, 0);
+    editor.paintCell();
+    return editor;
+  }
+
+  private KitEditor wall(FakeKitEngine engine) throws Exception {
+    Files.writeString(temporary.resolve("wall.aekit"), WALL);
+    var document = StudioDocument.openInSite(temporary, Path.of("wall.aekit"));
+    var kits = new EngineKits(engine.server());
+    var reading = onEdt(() -> kits.read(document.text())).get(10, TimeUnit.SECONDS);
+    var kit = ((EngineKits.Grids) reading).kit();
+    return onEdt(() -> {
+      StudioTheme.install(Theme.DARK);
+      var editor = new KitEditor(document, "wall.aekit", kit, kits);
+      editor.reportSavesTo(engine.server());
+      return editor;
+    });
   }
 
   private static KitEditor editor(SpanTypesFixture fixture, Contributions.KitFormat format) {
