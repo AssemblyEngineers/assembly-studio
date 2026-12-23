@@ -127,7 +127,7 @@ class KitReviewTest {
       assertTrue(edt(review::isOpen));
       assertFalse(Files.exists(site.root.resolve(NEW)));
       // The builder is not sent back to where Review was opened from, since it is not over.
-      assertTrue(edt(review::agentTaskSelected), "Review stays in front");
+      assertEquals("review", edt(() -> site.view.dockHost().selectedTaskPane()));
       awaitState(
           () ->
               ((Prose) ExtensionUiFixture.named(site.view, "agentDecisionHelp"))
@@ -147,6 +147,8 @@ class KitReviewTest {
       awaitState(
           () -> !review.busy() && shownStatus(site).contains("Review stays open"), "the undo");
       assertTrue(edt(review::isOpen));
+      // Nothing was written, so only the decision itself can show the review again.
+      awaitState(() -> offered(review, "proposal.reject"), "Undo changes to stay offered");
 
       Files.delete(kit);
       awaitState(

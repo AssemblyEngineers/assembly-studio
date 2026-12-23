@@ -34,6 +34,11 @@ class MainStoresTest {
   private Path cache;
   private Path site;
 
+  /// On a disk that keeps two cases apart, the new name is another file, which no design names.
+  private void assumeCaseIgnored() {
+    assumeTrue(Files.exists(site.resolve("SITE.AE")), "needs a disk that ignores case");
+  }
+
   private Proposal mainStore(String name) throws IOException {
     cache = temp.resolve("checkpoints");
     site = Files.createDirectories(temp.resolve("site")).toRealPath();
@@ -227,6 +232,7 @@ class MainStoresTest {
   @Test
   void aKitRenamedToCapitalsInItsEndingCanBeKept() throws Exception {
     var proposal = mainStore("open-turn");
+    assumeCaseIgnored();
     move(WALL, "data/kits/wall.AEKIT");
 
     var accepted =
@@ -239,6 +245,7 @@ class MainStoresTest {
   @Test
   void aDataFileRenamedInCaseAloneCanBeKeptAndUndone() throws Exception {
     var proposal = mainStore("open-turn");
+    assumeCaseIgnored();
     move(CURVE, "data/roads/Curve.txt");
 
     var accepted =
@@ -254,8 +261,7 @@ class MainStoresTest {
   @Test
   void aNamedKitRenamedInCaseIsUndoneUnderItsName() throws Exception {
     var proposal = mainStore("open-turn");
-    // On a disk that keeps the two names apart, the new one is another kit, which stays.
-    assumeTrue(Files.exists(site.resolve("SITE.AE")), "needs a disk that ignores case");
+    assumeCaseIgnored();
     move(WALL, "data/kits/Wall.aekit");
     write("data/kits/Wall.aekit", "changed\n");
 
