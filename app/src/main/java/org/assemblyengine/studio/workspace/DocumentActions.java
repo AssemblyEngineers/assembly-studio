@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
@@ -131,6 +132,8 @@ final class DocumentActions implements AutoCloseable {
 
   /// Asks what to do with a local file that changed on disk under unsaved edits.
   int decideConflict(Path path) {
+    if (conflictDecision == null && Files.notExists(root.resolve(path)))
+      return dialogs.askGoneDecision(path);
     return decideConflict(path, false);
   }
 

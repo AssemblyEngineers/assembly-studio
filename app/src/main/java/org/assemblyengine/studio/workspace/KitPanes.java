@@ -122,7 +122,8 @@ final class KitPanes implements AutoCloseable {
   private final Set<Path> retried = new HashSet<>();
   // The files whose pane has shown a grid. A reading that fails never closes one.
   private final Set<Path> gridded = new HashSet<>();
-  // The files a restore wrote over agreed painting, whose next reading replaces the grid.
+  // The files a restore wrote over agreed painting, whose next reading replaces the grid. Until
+  // that reading ends, the grid takes no painting.
   private final Set<Path> restored = new HashSet<>();
   // The file of the kit in use, which Save kit means again when its grid, read again, is back.
   private Path inUse;
@@ -516,8 +517,12 @@ final class KitPanes implements AutoCloseable {
   void hold(String reason) {
     held = reason;
     for (var kit : open.values())
-      if (kit.view() != null && kit.editor() != null) kit.editor().hold(reason);
+      if (kit.view() != null && kit.editor() != null) kit.editor().hold(holdFor(kit.file()));
     places.refreshAvailability().run();
+  }
+
+  private String holdFor(Path file) {
+    return held == null && restored.contains(file) ? "Reading the restored file." : held;
   }
 
   void release() {
@@ -592,6 +597,10 @@ final class KitPanes implements AutoCloseable {
       discard(kit);
       return;
     }
+    // After a second reading with no restored file, the painting is all there is of the kit, so
+    // the grid has to paint and save it again.
+    if (retried.contains(document) && restored.remove(document) && kit.editor() != null)
+      kit.editor().hold(held);
     boolean news = lost.put(document, why) != why;
     if (kit.editor() != null) tell(kit.editor(), lostNotice(kit));
     else if (news) places.commands().status(lostNotice(kit));
@@ -624,8 +633,8 @@ final class KitPanes implements AutoCloseable {
       var file = inSite(kit.file());
       if (deleted.contains(file)) discard(kit);
       else if (written.contains(file)) {
-        kit.editor().releaseFormat();
         restored.add(kit.file());
+        kit.editor().hold(holdFor(kit.file()));
       }
     }
   }
@@ -913,6 +922,8 @@ final class KitPanes implements AutoCloseable {
     editor.onConflict(
         changed -> answered(editor, places.decideConflict().applyAsInt(relative)),
         () -> {
+          // A file that can't be read now would close the painted grid over nothing.
+          readDocument(root.resolve(relative).normalize(), relative);
           close(editor);
           reopen.run();
         });

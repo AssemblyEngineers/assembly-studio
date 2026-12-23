@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.JLabel;
@@ -342,12 +343,101 @@ class KitReviewTest {
       assertFalse(Files.exists(file.getParent()), "keeping the painting makes no folder");
 
       edt(() -> {
+        site.standIns.saveConflict.set(path -> KitEditor.RELOAD);
+        return null;
+      });
+      assertEquals(
+          Optional.of("data/kits/wall.aekit is gone. Nothing saved; your painting is still open."),
+          edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS));
+      edt(() -> {
+        assertEquals(List.of(editor), site.view.kitPanes().editors());
+        assertTrue(editor.changed());
+        return null;
+      });
+
+      edt(() -> {
         site.standIns.saveConflict.set(path -> KitEditor.OVERWRITE);
         return null;
       });
       assertEquals(
           Optional.empty(), edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS));
       assertEquals(PAINTED, site.text());
+    }
+  }
+
+  @Test
+  void reloadingAKitThatCanNotBeReadKeepsItsPainting() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      KitSite.paint(editor);
+      edt(() -> {
+        site.view.stopWatchingSiteForTest();
+        site.standIns.saveConflict.set(path -> KitEditor.RELOAD);
+        return null;
+      });
+      Files.write(site.root.resolve(KitSite.KIT), new byte[] {(byte) 0xff});
+
+      assertEquals(
+          Optional.of("Studio couldn’t reload data/kits/wall.aekit from disk."),
+          edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS));
+
+      edt(() -> {
+        assertEquals(List.of(editor), site.view.kitPanes().editors());
+        assertTrue(editor.changed());
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void aPaintingCanBeSavedWhenTheRestoredKitIsNotThereToRead() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var review = proposals(site.view.proposals());
+      awaitState(() -> site.view.unavailableReason("checkpoint.save") == null, "checkpoints");
+      run(site, "checkpoint.save");
+      awaitState(() -> !review.busy(), "the checkpoint");
+      Files.writeString(site.root.resolve(KitSite.KIT), FORMATTED);
+      run(site, "proposal.review");
+      awaitState(() -> site.view.unavailableReason("proposal.reject") == null, "the comparison");
+      var editor = site.openGrid();
+      var answers = new ConcurrentLinkedQueue<Runnable>();
+      edt(() -> {
+        site.view.stopWatchingSiteForTest();
+        site.view.kitPanes().answerReadsForTest(answers::add);
+        review.confirmationForTest((plan, unsaved) -> true);
+        return null;
+      });
+      // Painting that the restore is told it may drop.
+      KitSite.paint(editor);
+
+      run(site, "proposal.reject");
+      awaitState(() -> !review.isOpen() && !review.busy(), "the restore");
+      var painted = editor.editRevision();
+      edt(() -> {
+        editor.moveTo(0, 0);
+        editor.paintCell();
+        assertEquals(painted, editor.editRevision(), "no painting until the file is read");
+        return null;
+      });
+      Files.delete(site.root.resolve(KitSite.KIT));
+      edt(() -> {
+        site.view.kitPanes().reread();
+        return null;
+      });
+      awaitState(
+          () -> {
+            for (var answer = answers.poll(); answer != null; answer = answers.poll()) answer.run();
+            return editor.holdReason() == null;
+          },
+          "the grid to take painting again");
+
+      edt(() -> {
+        site.standIns.saveConflict.set(path -> KitEditor.OVERWRITE);
+        return null;
+      });
+      assertEquals(
+          Optional.empty(), edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS));
+      assertEquals(FORMATTED.replace("|s.|", "|sw|"), site.text());
     }
   }
 
