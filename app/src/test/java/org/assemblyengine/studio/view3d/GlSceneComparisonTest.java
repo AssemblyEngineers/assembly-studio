@@ -210,23 +210,42 @@ class GlSceneComparisonTest {
     });
   }
 
+  /// A plan that adds the third and fourth cells, with the marks that say so.
+  private static SceneComparison addedCells() {
+    var run = HiddenCellsTest.run(2, 0, 0, 2);
+    var after = List.of(tops("after", 0, 2, 2, GREEN));
+    var box = new ReviewLayer.Box("roof", -1, ReviewLayer.Kind.ADDED, 2, 0, 0, 2, 1);
+    var marks =
+        ComparedCells.draw("after:", List.of(run), List.of(box), ComparedCells.PLAIN).marks();
+    assertFalse(marks.isEmpty());
+    return new SceneComparison(true, NONE, NONE, after, marks, HiddenCells.of(List.of(run)));
+  }
+
   @Test
   void withoutTheHighlightASideHasNoMarksAndNothingIsFaded() {
     withScene((scene, surface) -> {
-      var run = HiddenCellsTest.run(2, 0, 0, 2);
-      var after = List.of(tops("after", 0, 2, 2, GREEN));
-      var box = new ReviewLayer.Box("roof", -1, ReviewLayer.Kind.ADDED, 2, 0, 0, 2, 1);
-      var marks =
-          ComparedCells.draw("after:", List.of(run), List.of(box), ComparedCells.PLAIN).marks();
-      assertFalse(marks.isEmpty());
-      var comparison =
-          new SceneComparison(true, NONE, NONE, after, marks, HiddenCells.of(List.of(run)));
+      var comparison = addedCells();
 
       var highlighted = cells(scene, surface, 0, comparison, new ComparisonLook(0, true));
       assertNotEquals(GREEN, highlighted.get(2), "the mark tints the changed cell");
       assertEquals(
           List.of(RED, RED, GREEN, GREEN, RED, RED, RED, RED),
           cells(scene, surface, 0, comparison, new ComparisonLook(0, false)));
+    });
+  }
+
+  @Test
+  void tilesWhoseMeshesWereReleasedAreDrawnAndTheirMarksStillLeftOut() {
+    withScene((scene, surface) -> {
+      var plain = new ComparisonLook(0, false);
+      cells(scene, surface, 0, addedCells(), plain);
+
+      scene.releaseMeshesForTest();
+
+      assertEquals(
+          List.of(RED, RED, GREEN, GREEN, RED, RED, RED, RED), drawn(scene, surface, 0, plain));
+      var highlighted = drawn(scene, surface, 0, new ComparisonLook(0, true));
+      assertNotEquals(GREEN, highlighted.get(2), "the mark tints the changed cell");
     });
   }
 
