@@ -200,6 +200,24 @@ class WorkspaceEditApplierTest {
     assertEquals("x😀Y\n", read("a.ae"));
   }
 
+  /// The engine ends a line at a line feed, a carriage return or the pair, and counts an edit's
+  /// lines so.
+  @Test
+  void aLoneCarriageReturnEndsALineAsTheEngineCountsIt() throws IOException {
+    write("old.ae", "one\rtwo\rthree\r");
+    write("mixed.ae", "one\r\ntwo\rthree\nfour");
+
+    applied(
+        applier.apply(
+            of(
+                edit("old.ae", null, replacing(2, 0, 5, "THREE")),
+                edit("mixed.ae", null, replacing(2, 0, 5, "3"), replacing(3, 0, 4, "4")))));
+
+    assertEquals("one\rtwo\rTHREE\r", read("old.ae"));
+    assertEquals("one\r\ntwo\r3\n4", read("mixed.ae"));
+    refused(applier.apply(of(edit("old.ae", null, replacing(1, 0, 4, "past the line")))));
+  }
+
   @Test
   void overlappingEditsAndRangesOutsideTheTextAreRefused() throws IOException {
     write("a.ae", "abcdef\n");
