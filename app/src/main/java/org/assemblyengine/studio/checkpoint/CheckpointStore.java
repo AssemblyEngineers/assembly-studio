@@ -386,14 +386,14 @@ public final class CheckpointStore {
       throw new StaleReview("The checkpoint for this comparison changed.");
     requireNoUnfinishedRestore();
     // What the checkpoint or the review holds stays held, whether or not a design still names it.
-    var scoped = new TreeSet<>(current.dataFiles());
-    for (var path : expectedDigests.keySet()) if (path.startsWith("data/")) scoped.add(path);
+    var scoped =
+        expectedDigests.keySet().stream().filter(path -> path.startsWith("data/")).toList();
     var taken =
         snapshots.take(
             state.next(),
             designCells,
             storePaths,
-            List.copyOf(scoped),
+            scoped,
             current.dataFiles(),
             Optional.of(withKitsLeftAlone(current, expectedDigests, shownAsLeft)));
     commit(taken, current);
