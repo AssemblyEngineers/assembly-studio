@@ -200,7 +200,7 @@ final class KitPanes implements AutoCloseable {
   private void show(Read read, boolean focus) {
     var path = read.document().path();
     var existing = open.get(path);
-    if (existing != null && existing.editor() != null) {
+    if (existing != null && hasGrid(existing)) {
       reveal(existing, focus);
       return;
     }
@@ -310,8 +310,10 @@ final class KitPanes implements AutoCloseable {
   boolean claim(Path document) {
     var kit = open.get(document);
     if (kit == null || kit.offer() != null) return false;
-    if (kit.editor() == null) {
-      discard(kit);
+    if (!hasGrid(kit)) {
+      // Removing the pane now would change the dock under the source being opened, which is then
+      // dropped as a change of place.
+      if (forget(kit)) SwingUtilities.invokeLater(() -> removePane(kit));
       return false;
     }
     if (kit.editor().readOnlyReason() != null) return false;
@@ -365,10 +367,21 @@ final class KitPanes implements AutoCloseable {
             done.run();
           } else {
             var now = open.get(path);
-            if (now != null && !holdsPainting(now)) discard(now);
+            if (now != null && now.offer() == null && !holdsPainting(now)) release(now);
             asText.run();
           }
         });
+  }
+
+  private static boolean hasGrid(OpenKit kit) {
+    return kit.editor() != null && !kit.editor().closed();
+  }
+
+  /// Stops a `.aekit` pane from reading or painting ahead of the text that is about to replace it.
+  /// The pane itself goes when the text arrives and claims the file.
+  private static void release(OpenKit kit) {
+    kit.view().close();
+    if (kit.editor() != null) kit.editor().releaseFormat();
   }
 
   private static boolean holdsPainting(OpenKit kit) {
@@ -611,6 +624,8 @@ final class KitPanes implements AutoCloseable {
     var window = new ToolWindow(kit.paneId(), "Kit", "inspect");
     window.body().add(body, BorderLayout.CENTER);
     window.putClientProperty(PaneSpec.TITLE_PROPERTY, "Kit " + relative.getFileName());
+    // A pane given up a moment ago may still be listed under this id.
+    places.panes().remove(kit.paneId());
     places
         .panes()
         .register(
@@ -739,15 +754,25 @@ final class KitPanes implements AutoCloseable {
   }
 
   private void discard(OpenKit kit) {
-    if (!open.remove(kit.file(), kit)) return;
+    if (forget(kit)) removePane(kit);
+  }
+
+  /// Gives the file up, leaving the pane for [#removePane].
+  private boolean forget(OpenKit kit) {
+    if (!open.remove(kit.file(), kit)) return false;
     var editor = kit.editor();
     if (kit.view() != null) kit.view().close();
     if (editor != null) {
       if (last == editor) last = editors().isEmpty() ? null : editors().getLast();
       editor.releaseFormat();
+      if (editors().isEmpty()) places.commands().siteActions().remove(SAVE);
     }
-    places.panes().remove(kit.paneId());
-    if (editor != null && editors().isEmpty()) places.commands().siteActions().remove(SAVE);
+    return true;
+  }
+
+  private void removePane(OpenKit kit) {
+    // The same file may have a new pane under the same id by now.
+    if (!open.containsKey(kit.file())) places.panes().remove(kit.paneId());
   }
 
   private OpenKit opened(KitEditor editor) {

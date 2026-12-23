@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
@@ -384,8 +385,13 @@ class KitWorkspaceTest {
           Optional.of(
               "The engine stopped. Your painting is still open. Save when the engine is ready."),
           refused);
+      edt(() -> {
+        assertSame(editor, site.inPane("kitEditor"), "the grid still shows while stopped");
+        return null;
+      });
       site.engine.state(LanguageServer.State.READY);
       edt(() -> {
+        assertSame(editor, site.inPane("kitEditor"), "and it is the same grid afterwards");
         assertEquals(List.of(editor), site.view.kitPanes().editors());
         assertEquals("wood", editor.kit().sections().getFirst().cell(1, 0));
         assertTrue(editor.changed());
@@ -485,6 +491,43 @@ class KitWorkspaceTest {
       awaitState(
           () -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text tab");
       assertEquals(List.of(), site.panes());
+    }
+  }
+
+  @Test
+  void aFindingGoesToTheTextWhenTheKitsFindingsAlreadyShowInItsPane() throws Exception {
+    var kit = KitSite.TEXT + "! the legend names no paint\n";
+    try (var site = KitSite.open(temporary, kit)) {
+      site.openKit();
+      awaitState(() -> site.inPane("kitFinding") != null, "the finding");
+      var finding = finding(4);
+      site.engine.diagnostics(List.of(finding));
+      edt(() -> {
+        site.view.goTo(finding);
+        return null;
+      });
+      awaitState(
+          () -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text tab");
+      assertEquals(List.of(), site.panes());
+    }
+  }
+
+  @Test
+  void aFindingGoesToTheTextWhenAnOpenGridHoldsAnOlderKit() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      site.openGrid();
+      Files.writeString(
+          site.root.resolve(KitSite.KIT), KitSite.TEXT + "! the legend names no paint\n");
+      var finding = finding(4);
+      site.engine.diagnostics(List.of(finding));
+      edt(() -> {
+        site.view.goTo(finding);
+        return null;
+      });
+      awaitState(
+          () -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text tab");
+      assertEquals(List.of(), site.panes());
+      assertFalse(edt(() -> site.view.siteActions().has(KitPanes.SAVE)));
     }
   }
 
