@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -121,6 +122,23 @@ class CheckpointCellsTest {
         List.of());
   }
 
+  private static Review review(Review.ComparedFiles compared) {
+    var plain = review();
+    return new Review(
+        plain.checkpoint(),
+        plain.created(),
+        compared,
+        plain.design(),
+        plain.designNote(),
+        plain.before(),
+        plain.after(),
+        plain.annotations(),
+        plain.beforeUnread(),
+        plain.afterUnread(),
+        plain.beforeReadAgain(),
+        plain.beforeAgain());
+  }
+
   private static Review added() {
     return review(
         new Review.FileDiff(
@@ -145,6 +163,21 @@ class CheckpointCellsTest {
     assertEquals(CheckpointCells.READING, says(ask(added(), inputs(SNAPSHOT))));
     assertEquals(1, engines.size());
     assertEquals(1, engines.get(0).asked.size(), "the engine was ready, so it was asked at once");
+  }
+
+  @Test
+  void aChangedKitThatNoDesignNamesDoesNotStopTheCellsBeingReadAgain() {
+    var design = added().files().getFirst();
+    var kit =
+        new Review.FileDiff(
+            "data/kits/spare.aekit", FileChange.Kind.CHANGED, true, true, "old", "new");
+    var compared = new Review.ComparedFiles(List.of(design, kit), Map.of(), List.of(), Set.of());
+    assertEquals(CheckpointCells.DATA_CHANGED, says(ask(review(compared), inputs(SNAPSHOT))));
+
+    var unnamed =
+        new Review.ComparedFiles(
+            List.of(design, kit), Map.of(), List.of(), Set.of("data/kits/spare.aekit"));
+    assertEquals(CheckpointCells.READING, says(ask(review(unnamed), inputs(SNAPSHOT))));
   }
 
   @Test
