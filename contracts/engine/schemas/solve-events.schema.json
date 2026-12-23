@@ -28,7 +28,10 @@
     "staleFinished": {
       "type": "object", "additionalProperties": false, "required": ["event", "review"],
       "properties": {"event": {"const": "finished"}, "review": {"type": "array", "items": {"allOf": [
-        {"$ref": "#/$defs/result"}, {"properties": {"outcome": {"const": "done"}}}]}}}
+        {"$ref": "#/$defs/result"}, {"properties": {"outcome": {"const": "done"}}}]}},
+        "pending": {
+          "description": "The elements that need a solve once the review set is accepted, in code point order. Absent when there are none.",
+          "type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/designName"}}}
     },
     "started": {
       "type": "object", "additionalProperties": false,
@@ -91,7 +94,38 @@
     "edit": {
       "type": "object", "additionalProperties": false, "required": ["documentChanges"],
       "properties": {"documentChanges": {"type": "array", "minItems": 1,
-        "prefixItems": [{"$ref": "#/$defs/solvedFile"}, {"$ref": "#/$defs/solverStore"}], "items": false}}
+        "prefixItems": [{"$ref": "#/$defs/solvedFile"}, {"oneOf": [{"$ref": "#/$defs/solverStore"}, {"$ref": "#/$defs/designFile"}]}],
+        "items": {"$ref": "#/$defs/designFile"}}}
+    },
+    "designFile": {
+      "description": "Text edits to one design file, which apply to the text with the fingerprint. A null fingerprint is a file to create, and its one edit inserts the whole text.",
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "uri", "version", "fingerprint", "edits"],
+      "properties": {
+        "kind": {"const": "designFile"},
+        "uri": {"$ref": "#/$defs/localFileUri"},
+        "version": {"type": "null"},
+        "fingerprint": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/storeFingerprint"}]},
+        "edits": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/textEdit"}}
+      }
+    },
+    "textEdit": {
+      "description": "An edit as the Language Server Protocol gives it, with positions in UTF-16 code units.",
+      "type": "object", "additionalProperties": false, "required": ["range", "newText"],
+      "properties": {
+        "range": {
+          "type": "object", "additionalProperties": false, "required": ["start", "end"],
+          "properties": {"start": {"$ref": "#/$defs/textPosition"}, "end": {"$ref": "#/$defs/textPosition"}}
+        },
+        "newText": {"type": "string"}
+      }
+    },
+    "textPosition": {
+      "type": "object", "additionalProperties": false, "required": ["line", "character"],
+      "properties": {
+        "line": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+        "character": {"type": "integer", "minimum": 0, "maximum": 2147483647}
+      }
     },
     "solvedFile": {
       "type": "object", "additionalProperties": false,
