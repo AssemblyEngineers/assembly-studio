@@ -164,6 +164,39 @@ class KitPreviewTest {
   }
 
   @Test
+  void aCompileNamedBeforeTheOneThatAnsweredIsAskedAboutWhenItComesBack() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    var states = states(engine, new AtomicInteger());
+    engine.compiledWithoutLists("unchosen");
+    // Restarted with a snapshot and a block list chosen, it answers from their compile while
+    // Studio still names the one before.
+    engine.compiledUnheard("chosen");
+    follow(states, question(grids(engine), 0));
+    assertEquals(connected("stone"), block(states, "wall", 0, "stone"));
+    engine.compiled("chosen");
+    onEdt(() -> {
+      states.retry();
+      return null;
+    });
+    flush();
+    assertEquals(1, engine.sections().size());
+
+    // Both cleared, with the design as it was, the first compile has the same name again.
+    engine.compiledWithoutLists("unchosen");
+    onEdt(() -> {
+      states.retry();
+      return null;
+    });
+    flush();
+    assertEquals(2, engine.sections().size());
+    assertEquals(new EngineKits.Block("fake:stone", Map.of()), block(states, "wall", 0, "stone"));
+    assertEquals(
+        "No world snapshot and block list are chosen, so blocks are drawn as written.",
+        note(states));
+  }
+
+  @Test
   void anAnswerFromACompileStudioHasNotHeardOfIsNotAskedForAgain() throws Exception {
     var engine = new FakeKitEngine();
     engine.connects();
