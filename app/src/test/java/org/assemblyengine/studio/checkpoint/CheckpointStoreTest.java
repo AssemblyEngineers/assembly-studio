@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -493,6 +494,26 @@ class CheckpointStoreTest {
     var all = tree(site);
     if (renamed.endsWith("Curve.txt")) all.remove(renamed);
     return all;
+  }
+
+  @Test
+  void aChangedKitCountsAsDataOnlyWhenADesignNamesIt() throws Exception {
+    write(
+        site.resolve("plots/kits.ae"),
+        "resource Track { surface = curveFile(source = \"kits/named.aekit\") }\n");
+    write(site.resolve("data/kits/named.aekit"), "named\n");
+    write(site.resolve("data/kits/spare.aekit"), "spare\n");
+    var store = open();
+    store.create(Optional.empty());
+    write(site.resolve("data/kits/named.aekit"), "named, painted\n");
+    write(site.resolve("data/kits/spare.aekit"), "spare, painted\n");
+
+    var compared = store.compare();
+
+    assertEquals(
+        List.of("data/kits/named.aekit", "data/kits/spare.aekit"),
+        compared.changes().stream().map(FileChange::path).toList());
+    assertEquals(Set.of("data/kits/spare.aekit"), compared.unnamedKits());
   }
 
   private void writeRenameSite() throws IOException {
