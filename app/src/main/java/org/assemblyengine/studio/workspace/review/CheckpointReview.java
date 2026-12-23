@@ -95,7 +95,7 @@ final class CheckpointReview {
       if (leftAlone.isEmpty()) return "";
       var left = " Some files were not restored: " + LeftAlone.list(leftAlone, 3, ", ") + ".";
       return heldOpen
-          ? left + " Review stays open so you can undo again once the way is clear."
+          ? left + " Review stays open so you can try again once the way is clear."
           : left;
     }
 

@@ -122,7 +122,7 @@ class KitReviewTest {
               .contains(
                   "Some files were not restored: "
                       + left
-                      + ". Review stays open so you can undo again once the way is clear."),
+                      + ". Review stays open so you can try again once the way is clear."),
           site.status());
       assertTrue(edt(review::isOpen));
       assertFalse(Files.exists(site.root.resolve(NEW)));
