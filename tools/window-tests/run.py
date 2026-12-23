@@ -66,10 +66,38 @@ def answers():
     return reply.returncode == 0
 
 
+def shows_windows():
+    """Whether a program in the machine can reach its screen. Now and then macOS starts without
+    that working, and then every program that opens a window waits for ever."""
+    count = 'ObjC.import("AppKit"); $.NSScreen.screens.count'
+    try:
+        reply = tart(
+            "exec", MACHINE, "/usr/bin/osascript", "-l", "JavaScript", "-e", count,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=45,
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return reply.returncode == 0 and reply.stdout.strip() not in ("", "0")
+
+
 def start():
-    """Starts the machine without a window. Returns its process, or None if it already ran."""
+    """Starts the machine and checks its screen. Returns its process, or None if it already ran."""
     if answers():
+        if not shows_windows():
+            sys.exit(f"The test machine is running without a working screen. Run: tart stop {MACHINE}")
         return None
+    for attempt in range(2):
+        process = boot()
+        if shows_windows():
+            return process
+        stop(process)
+        if attempt == 0:
+            print("The test machine started without a working screen. Restarting it.", flush=True)
+    sys.exit("The test machine started twice without a working screen.")
+
+
+def boot():
+    """Starts the machine without a window on this computer and waits for it to answer."""
     log = pathlib.Path(tempfile.gettempdir()) / f"{MACHINE}.log"
     with log.open("w") as output:
         process = subprocess.Popen(
