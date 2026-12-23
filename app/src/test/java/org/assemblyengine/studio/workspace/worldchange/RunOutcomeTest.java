@@ -188,6 +188,128 @@ class RunOutcomeTest {
     assertEquals(RunOutcome.Tone.ERROR, RunOutcome.of(refused, null).tone());
   }
 
+  /// The refusal of a command that found the cells of the change `settled` when it settled it.
+  private static ProcessRunner.Result settledRefusal(
+      String command, String key, String input, String settled) {
+    var start =
+        "{\"event\":\"started\",\"command\":\"%s\",\"server\":\"sandbox\",\"%s\":\"%s\"}\n"
+            .formatted(command, key, input);
+    var refused =
+        "{\"event\":\"refused\",\"findings\":[{\"code\":\"AE6019\",\"cause\":\"changed\","
+            + "\"message\":\"Left.\",\"name\":\"%s\",\"cells\":[[1,0,0]]}]}\n";
+    return new ProcessRunner.Nonzero(
+        1, start + refused.formatted(settled), "", ProcessLifecycleFixtures.exited());
+  }
+
+  /// A run of `mode` on a site whose records say three changes went to `recorded`, ending with the
+  /// cells of the change `settled` left.
+  private static MutationRuns.Run settledOn(
+      Path temporary, MutationReview.Mode mode, String recorded, String settled) throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    var applied = fixture.savePlan(27, 10, 10, 7);
+    fixture.saveApplied(applied, 10, 10, 7);
+    for (var id : List.of("r-000000000001", "r-000000000002", "r-000000000003")) {
+      var record = fixture.site.resolve("receipts/" + id + "/receipt.json");
+      Files.writeString(
+          record, Files.readString(record).replace("\"sandbox\"", "\"" + recorded + "\""));
+    }
+    boolean apply = mode == MutationReview.Mode.APPLY;
+    var input = apply ? fixture.savePlan(7, 7).id() : "r-000000000003";
+    var result =
+        settledRefusal(
+            apply ? "apply" : "rollback", apply ? "plan_id" : "receipt_id", input, settled);
+    var runs =
+        MutationTestRuns.create(
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    return result;
+                  }
+
+                  public void cancel() {}
+                },
+            Duration.ofMinutes(1),
+            MutationEvidence::inspect);
+    var run =
+        runs.submit(
+            MutationReview.capture(
+                mode,
+                fixture.engines.current().orElseThrow(),
+                fixture.site,
+                fixture.config,
+                "sandbox",
+                input));
+    run.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    return run;
+  }
+
+  private static String guidance(RunOutcome outcome, MutationRuns.Run run) {
+    return outcome.guidance(RunOutcome.Subject.of(run), ReadChoice.NONE, Optional.empty());
+  }
+
+  @Test
+  void aSettledEarlierChangeIsAWarningWithNoStepThatNamesOnlyTheServerOnRecord(
+      @TempDir Path temporary) throws Exception {
+    var apply = MutationReview.Mode.APPLY;
+    var run =
+        settledOn(Files.createDirectory(temporary.resolve("a")), apply, "live", "r-000000000001");
+    var outcome = RunOutcome.of(run, null);
+    assertEquals(new RunOutcome.EarlierCellsLeft(Optional.of("live"), false, false), outcome);
+    assertEquals(RunOutcome.Tone.WARN, outcome.tone());
+    assertNull(outcome.step(Optional.empty()));
+    assertEquals(
+        "The engine settled an earlier change to live that had been cut off, and could not put back"
+            + " all of its cells. It sent nothing after that. Review the command again to go on.",
+        guidance(outcome, run));
+
+    var unrecorded =
+        settledOn(Files.createDirectory(temporary.resolve("b")), apply, "live", "r-000000000009");
+    var unnamed = RunOutcome.of(unrecorded, null);
+    assertEquals(new RunOutcome.EarlierCellsLeft(Optional.empty(), false, false), unnamed);
+    assertTrue(
+        guidance(unnamed, unrecorded)
+            .startsWith("The engine settled an earlier change that had been cut off,"),
+        guidance(unnamed, unrecorded));
+  }
+
+  @Test
+  void aRollbackWhoseOwnChangeFailedDoesNotAskToBeReviewedAgain(@TempDir Path temporary)
+      throws Exception {
+    var lost =
+        "The change you were rolling back had been cut off. The engine settled it as failed, could"
+            + " not put back all of its cells, and sent nothing after that. A failed change cannot"
+            + " be rolled back. Check the cells that were left in the game and set any that are"
+            + " wrong by hand.";
+    var one =
+        settledOn(
+            Files.createDirectory(temporary.resolve("a")),
+            MutationReview.Mode.ROLLBACK,
+            "sandbox",
+            "r-000000000003");
+    assertEquals(lost, guidance(RunOutcome.of(one, null), one));
+
+    var staged =
+        settledOn(
+            Files.createDirectory(temporary.resolve("b")),
+            MutationReview.Mode.ROLLBACK_STAGED,
+            "sandbox",
+            "r-000000000003");
+    assertEquals(
+        lost
+            + " If other stages of the plan are still applied, review the command again to roll"
+            + " them back.",
+        guidance(RunOutcome.of(staged, null), staged));
+
+    var other =
+        settledOn(
+            Files.createDirectory(temporary.resolve("c")),
+            MutationReview.Mode.ROLLBACK,
+            "sandbox",
+            "r-000000000009");
+    var text = guidance(RunOutcome.of(other, null), other);
+    assertTrue(text.endsWith(" Review the command again to go on."), text);
+  }
+
   @Test
   void aProcessThatEndsWithoutAReportLeavesTheWorldUnknown(@TempDir Path temporary)
       throws Exception {

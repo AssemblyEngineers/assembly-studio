@@ -74,8 +74,42 @@ sealed interface RunOutcome {
   record CanceledBeforeStart() implements RunOutcome {}
 
   /// The engine settled an earlier change that was cut off, found cells it could not put back, and
-  /// sent nothing more. Another run goes on from there.
-  record EarlierCellsLeft() implements RunOutcome {}
+  /// sent nothing more.
+  ///
+  /// @param server where the saved records say the settled changes were sent, when they say one
+  ///   server for all of them. The command may have named another.
+  /// @param lostTarget whether one of them is the change this command was to roll back, which
+  ///   failed and so cannot be rolled back
+  /// @param staged whether the command was to roll back a staged plan, which can have other stages
+  record EarlierCellsLeft(Optional<String> server, boolean lostTarget, boolean staged)
+      implements RunOutcome {
+    private static EarlierCellsLeft of(CompletionEvidence evidence, MutationReview review) {
+      var settled = evidence.reported().reportedEvents().reportedTerminal().findings();
+      var servers = settled.stream().map(f -> evidence.sentTo(f.name())).distinct().toList();
+      boolean rollback = review.mode() != MutationReview.Mode.APPLY;
+      return new EarlierCellsLeft(
+          servers.size() == 1 ? servers.getFirst() : Optional.empty(),
+          rollback && settled.stream().anyMatch(f -> review.artifact().equals(f.name())),
+          review.mode() == MutationReview.Mode.ROLLBACK_STAGED);
+    }
+
+    private String guidance() {
+      if (lostTarget) {
+        return "The change you were rolling back had been cut off. The engine settled it as failed,"
+            + " could not put back all of its cells, and sent nothing after that. A failed change"
+            + " cannot be rolled back. Check the cells that were left in the game and set any that"
+            + " are wrong by hand."
+            + (staged
+                ? " If other stages of the plan are still applied, review the command again to roll"
+                    + " them back."
+                : "");
+      }
+      return "The engine settled an earlier change"
+          + server.map(name -> " to " + name).orElse("")
+          + " that had been cut off, and could not put back all of its cells. It sent nothing after"
+          + " that. Review the command again to go on.";
+    }
+  }
 
   /// The command failed, was interrupted, was cut short or cannot be accounted for. Some cells may
   /// have changed, so the world must be read before anything is assumed.
@@ -132,7 +166,7 @@ sealed interface RunOutcome {
     if (evidence.ownershipUnresolved()) return new WorldUnknown(Cause.STILL_RUNNING, recovery);
     if (evidence.terminationUnconfirmed())
       return new WorldUnknown(Cause.STOPPED_UNCONFIRMED, recovery);
-    if (evidence.onlyEarlierCellsLeft()) return new EarlierCellsLeft();
+    if (evidence.onlyEarlierCellsLeft()) return EarlierCellsLeft.of(evidence, run.review());
     if (!evidence.reportedSuccess())
       return new WorldUnknown(causeOf(evidence.reported().status()), recovery);
     if (!evidence.savedRecordsAgree()) return new WorldUnknown(Cause.RECORDS_DISAGREE, recovery);
@@ -277,11 +311,7 @@ sealed interface RunOutcome {
       case DoneWithDifferences _ ->
           "The world was read again after the command, and some of what was checked does not match."
               + " Open the check in Run for the cells.";
-      case EarlierCellsLeft _ ->
-          "The engine settled an earlier change to "
-              + subject.server()
-              + " that had been cut off, and could not put back all of its cells. It sent nothing"
-              + " after that. Review the command again to go on.";
+      case EarlierCellsLeft left -> left.guidance();
       case CanceledBeforeStart _ ->
           "You cancelled before Studio started the command, so nothing was sent to "
               + subject.server()

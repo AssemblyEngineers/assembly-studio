@@ -374,23 +374,48 @@ class MutationOutcomeCharacterizationTest {
         assertTrue(button.isVisible() && button.getParent().isVisible() && button.isFocusable());
         button.doClick(0);
       });
+      assertTrue(panel.get().dismissed(), "the result closes to leave the view clear");
       assertEquals(List.of("AE6019"), shownFindings.stream().map(EngineFinding::code).toList());
     } finally {
       SwingUtilities.invokeAndWait(panel.get()::close);
     }
   }
 
-  /// An Apply can settle two earlier changes that were cut off, and then names both.
-  @Test
-  void eachFindingWithCellsHasItsOwnWayIntoTheView(@TempDir Path temporary) throws Exception {
-    var fixture = new StagedOperationFixture(temporary);
-    var plan = fixture.savePlan(7, 7);
-    var one = recorded("apply-reconciled-not-put-back-json", plan.id());
+  /// Saves the records of three applied changes of another plan, as sent to `server`.
+  private static void recordChanges(StagedOperationFixture fixture, String server)
+      throws IOException {
+    var applied = fixture.savePlan(27, 10, 10, 7);
+    fixture.saveApplied(applied, 10, 10, 7);
+    for (var id : List.of("r-000000000001", "r-000000000002", "r-000000000003")) {
+      var record = fixture.site.resolve("receipts/" + id + "/receipt.json");
+      Files.writeString(
+          record, Files.readString(record).replace("\"sandbox\"", "\"" + server + "\""));
+    }
+  }
+
+  /// The stream of an Apply that settled two earlier changes, both of which left cells.
+  private static String settledTwo(String plan) {
+    var one = recorded("apply-reconciled-not-put-back-json", plan);
     var finding = one.substring(one.indexOf("[{\"cause\"") + 1, one.lastIndexOf("]}"));
-    var two =
-        one.replace(finding, finding + "," + finding.replace("r-000000000001", "r-000000000002"));
-    var result = new ProcessRunner.Nonzero(1, two, "", ProcessLifecycleFixtures.exited());
-    var runs = MutationTestRuns.create(() -> command(result), Duration.ofMinutes(1), CONSISTENT);
+    return one.replace(
+        finding, finding + "," + finding.replace("r-000000000001", "r-000000000002"));
+  }
+
+  /// The labels of the ways into the view that a finished Apply's result offers, then the finding
+  /// the last of them showed, then whether they are still on show once the form is back.
+  private record Offered(List<String> labels, List<String> shown, boolean afterEditing) {}
+
+  private static Offered offeredFor(
+      Path temporary, String recordedServer, Function<String, String> stream) throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    recordChanges(fixture, recordedServer);
+    var plan = fixture.savePlan(7, 7);
+    var result =
+        new ProcessRunner.Nonzero(
+            1, stream.apply(plan.id()), "", ProcessLifecycleFixtures.exited());
+    var runs =
+        MutationTestRuns.create(
+            () -> command(result), Duration.ofMinutes(1), MutationEvidence::inspect);
     var run =
         runs.submit(
             MutationReview.capture(
@@ -416,19 +441,56 @@ class MutationOutcomeCharacterizationTest {
     try {
       awaitRuns(panel.get(), 1);
       read(panel.get(), run);
+      var labels = new ArrayList<String>();
+      var afterEditing = new AtomicReference<Boolean>();
       SwingUtilities.invokeAndWait(() -> {
         var buttons = new ArrayList<JButton>();
         buttons(panel.get(), buttons);
-        assertEquals(
-            List.of("Show cells of r-000000000001 in view", "Show cells of r-000000000002 in view"),
-            buttons.stream().map(JButton::getText).toList());
-        buttons.getLast().doClick(0);
+        for (var button : buttons) if (button.getParent().isVisible()) labels.add(button.getText());
+        ((AbstractButton) ExtensionUiFixture.named(panel.get(), "mutationEdit")).doClick(0);
+        afterEditing.set(buttons.stream().anyMatch(button -> button.getParent().isVisible()));
+        if (!buttons.isEmpty()) buttons.getLast().doClick(0);
       });
-      assertEquals(
-          List.of("r-000000000002"), shownFindings.stream().map(EngineFinding::name).toList());
+      return new Offered(
+          labels, shownFindings.stream().map(EngineFinding::name).toList(), afterEditing.get());
     } finally {
       SwingUtilities.invokeAndWait(panel.get()::close);
     }
+  }
+
+  /// An Apply can settle two earlier changes that were cut off, and then names both.
+  @Test
+  void eachFindingWithCellsHasItsOwnWayIntoTheView(@TempDir Path temporary) throws Exception {
+    var offered = offeredFor(temporary, "sandbox", MutationOutcomeCharacterizationTest::settledTwo);
+    assertEquals(
+        List.of("Show cells of r-000000000001 in view", "Show cells of r-000000000002 in view"),
+        offered.labels());
+    assertEquals(List.of("r-000000000002"), offered.shown());
+    assertFalse(offered.afterEditing(), "no result is on show once the inputs are being edited");
+  }
+
+  /// The settled change went to another server, so its cells may be in another world.
+  @Test
+  void cellsOfAChangeSentElsewhereAreNotOfferedInTheView(@TempDir Path temporary) throws Exception {
+    var elsewhere =
+        offeredFor(
+            Files.createDirectory(temporary.resolve("a")),
+            "live",
+            MutationOutcomeCharacterizationTest::settledTwo);
+    assertEquals(List.of(), elsewhere.labels());
+    var unrecorded =
+        offeredFor(
+            Files.createDirectory(temporary.resolve("b")),
+            "sandbox",
+            plan -> settledTwo(plan).replace("r-00000000000", "r-90000000000"));
+    assertEquals(List.of(), unrecorded.labels());
+    // A transaction this command sent went where the command says, whatever the records hold.
+    var own =
+        offeredFor(
+            Files.createDirectory(temporary.resolve("c")),
+            "live",
+            plan -> recorded("apply-failed-not-put-back-json", plan));
+    assertEquals(List.of("Show in view"), own.labels());
   }
 
   private static void buttons(Component component, List<JButton> found) {
