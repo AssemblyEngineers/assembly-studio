@@ -92,9 +92,16 @@ public final class MutationEvents {
     }
   }
 
+  /// @param warnings what a sandbox apply warned of as it started, which says nothing about how it
+  ///   ended
   public record Evidence(
-      Status status, List<Stage> reportedStages, Terminal reportedTerminal, String reason) {
+      Status status,
+      List<EngineFinding> warnings,
+      List<Stage> reportedStages,
+      Terminal reportedTerminal,
+      String reason) {
     public Evidence {
+      warnings = List.copyOf(warnings);
       reportedStages = List.copyOf(reportedStages);
     }
 
@@ -146,6 +153,7 @@ public final class MutationEvents {
     private final List<Stage> stages = new ArrayList<>();
     private final Set<String> receipts = new HashSet<>();
     private final Set<String> originals = new HashSet<>();
+    private List<EngineFinding> warnings = List.of();
     private long sum;
     private long previous;
     private Terminal terminal;
@@ -167,7 +175,7 @@ public final class MutationEvents {
       for (int i = 1; i < lines.length - 1; i++) {
         if (lines[i].isEmpty()) throw bad("empty line");
         if (terminal != null) throw bad("event after terminal");
-        accept(object(Json.parse(lines[i])));
+        accept(object(Json.parse(lines[i])), i == 1);
       }
       if (!lines[lines.length - 1].isEmpty()) throw bad("truncated line");
     }
@@ -181,14 +189,21 @@ public final class MutationEvents {
           || !inputFullId.equals(string(start, idKey))) throw bad("start mismatch");
     }
 
-    private void accept(Map<String, Object> event) {
+    private void accept(Map<String, Object> event, boolean afterStart) {
       switch (string(event, "event")) {
+        case "warned" -> warned(event, afterStart);
         case "stage_finished" -> stageFinished(event);
         case "finished" -> terminal = finished(event);
         case "refused" -> terminal = refused(event);
         case "failed" -> terminal = failed(event);
         default -> throw bad("unexpected event");
       }
+    }
+
+    /// Only an apply warns, once, directly after it starts.
+    private void warned(Map<String, Object> event, boolean afterStart) {
+      if (!apply || !afterStart) throw bad("unexpected warning");
+      warnings = findings(event);
     }
 
     /// Apply reports increasing stage numbers. Staged rollback unwinds them in reverse.
@@ -292,6 +307,7 @@ public final class MutationEvents {
       if (exit != expected) throw bad("exit mismatch");
       return new Evidence(
           status,
+          warnings,
           stages,
           terminal,
           "These events describe what the engine reported, not the world’s current state.");
@@ -300,6 +316,7 @@ public final class MutationEvents {
     Evidence incomplete() {
       return new Evidence(
           Status.INCOMPLETE,
+          warnings,
           stages,
           terminal,
           "Incomplete or invalid reported event stream; outcome is unknown.");
@@ -307,12 +324,17 @@ public final class MutationEvents {
   }
 
   private static Terminal refused(Map<String, Object> event) {
+    return new Terminal("refused", null, null, null, null, null, findings(event), null, null, null);
+  }
+
+  /// The findings of a `refused` or `warned` event, which holds nothing else.
+  private static List<EngineFinding> findings(Map<String, Object> event) {
     keys(event, Set.of("event", "findings"), Set.of());
     if (!(event.get("findings") instanceof List<?> findings) || findings.isEmpty())
       throw bad("invalid findings");
     var parsed = new ArrayList<EngineFinding>();
     for (Object finding : findings) parsed.add(EngineFinding.parse(object(finding)));
-    return new Terminal("refused", null, null, null, null, null, parsed, null, null, null);
+    return parsed;
   }
 
   private static Terminal failed(Map<String, Object> event) {

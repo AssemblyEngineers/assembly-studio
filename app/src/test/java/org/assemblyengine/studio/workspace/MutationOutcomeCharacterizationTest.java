@@ -309,6 +309,29 @@ class MutationOutcomeCharacterizationTest {
   }
 
   @Test
+  void aWarnedApplyShowsItsWarningsAndStillSucceeds(@TempDir Path temporary) throws Exception {
+    var shown =
+        shownAfter(
+            temporary,
+            plan ->
+                new ProcessRunner.Completed(
+                    recorded("apply-warned-settings-json", plan),
+                    "",
+                    ProcessLifecycleFixtures.exited()),
+            CONSISTENT);
+    assertTrue(shown.banner().contains("Applied, not checked yet"), shown.banner());
+    assertTrue(
+        shown
+            .summary()
+            .contains(
+                "\nEngine warning: The sandbox differs from the live server live in"
+                    + " random_tick_speed.\nEngine warning: The sandbox differs from the live server"
+                    + " live in tile_drops."),
+        shown.summary());
+    assertTrue(shown.details().contains("Warning code: AE6004"), shown.details());
+  }
+
+  @Test
   void showInViewClosesTheResultAndShowsTheFindingsCells(@TempDir Path temporary) throws Exception {
     var fixture = new StagedOperationFixture(temporary);
     var plan = fixture.savePlan(7, 7);

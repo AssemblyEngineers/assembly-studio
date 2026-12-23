@@ -12,6 +12,8 @@ final class StageProgress implements Consumer<byte[]> {
   private final ByteArrayOutputStream line = new ByteArrayOutputStream();
   private String start;
   private boolean ended;
+  // Whether the next line is the one directly after the start, where a warning can be.
+  private boolean afterStart = true;
   // Zero means no report yet. A resumed command can first report a later stage.
   private volatile int finished;
 
@@ -46,6 +48,13 @@ final class StageProgress implements Consumer<byte[]> {
               plan,
               server,
               false);
+      boolean warning = afterStart && !evidence.warnings().isEmpty();
+      afterStart = false;
+      if (warning) {
+        // Later lines are read after the warning, as the stream has them.
+        start += text + "\n";
+        continue;
+      }
       if (evidence.reportedStages().size() != 1) {
         ended = true;
         return;

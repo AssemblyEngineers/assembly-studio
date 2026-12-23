@@ -95,7 +95,8 @@ final class MutationRunText {
     if (events == null) return new ReportedResult(null, "", List.of());
     var terminal = events.reportedTerminal();
     String receipt = terminal == null ? null : terminal.receiptId();
-    var text = new StringBuilder(terminalText(terminal, result.status()));
+    var text = new StringBuilder(warningText(events.warnings()));
+    text.append(terminalText(terminal, result.status()));
     if (review.mode() != MutationReview.Mode.APPLY)
       RollbackReport.appendProcess(text, result, false);
     var stages = events.reportedStages();
@@ -109,6 +110,13 @@ final class MutationRunText {
     }
     return new ReportedResult(
         receipt, text.toString(), terminal == null ? List.of() : terminal.findings());
+  }
+
+  /// The warnings stand before how the command ended, in the order the engine sent the two.
+  private static String warningText(List<EngineFinding> warnings) {
+    return warnings.stream()
+        .map(warning -> "\nEngine warning: " + warning.message())
+        .collect(Collectors.joining());
   }
 
   private static String terminalText(

@@ -27,6 +27,10 @@ final class MutationEventDisplay {
     if (events == null) return;
     boolean rollback = mode != MutationReview.Mode.APPLY;
     if (rollback) RollbackReport.appendProcess(text, outcome, true);
+    for (var warning : events.warnings().stream().limit(LIMIT).toList()) {
+      if (warning.code().matches("AE[1-8][0-9]{3}"))
+        text.append("\nWarning code: ").append(warning.code());
+    }
     for (var stage : events.reportedStages().stream().limit(LIMIT).toList()) {
       text.append("\nReported stage ")
           .append(StagePresentation.number(stage.stage()))

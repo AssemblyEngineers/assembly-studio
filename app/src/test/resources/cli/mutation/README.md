@@ -11,3 +11,11 @@ The `*-not-put-back-*` streams are the `stdout.txt` of the fixtures of the same 
 unchanged from Assembly Engine commit `6fe8b58a` under
 `engine/conformance/fixtures/{apply,rollback}/`. They are recorded contract examples of a refusal
 that names the cells a failed change could not put back (`AE6019`).
+
+`apply-warned-settings-json.jsonl` is the `stdout.txt` of the Engine fixture
+`apply/warned-settings-json`, copied unchanged from commit `8f9cd020`: a sandbox apply that warns as
+it starts and finishes.
+
+`apply-warned-then-refused-made-up.jsonl` is not an Engine fixture. The Engine records a warning
+before a refusal only as text (`apply/warned-then-refused`), so this joins the first two lines of
+`apply-warned-settings-json.jsonl` to the refusal of `apply-failed-not-put-back-json.jsonl`.

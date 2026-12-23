@@ -1,0 +1,3 @@
+{"command":"apply","event":"started","plan_id":"p-fa33de085ac59a25","server":"sandbox"}
+{"event":"warned","findings":[{"cause":"random_tick_speed","code":"AE6004","message":"The sandbox differs from the live server live in random_tick_speed.","name":"live"},{"cause":"tile_drops","code":"AE6004","message":"The sandbox differs from the live server live in tile_drops.","name":"live"}]}
+{"cells":256,"event":"finished","path":"receipts/r-000000000001","plan_id":"p-fa33de085ac59a25","receipt_id":"r-000000000001"}
