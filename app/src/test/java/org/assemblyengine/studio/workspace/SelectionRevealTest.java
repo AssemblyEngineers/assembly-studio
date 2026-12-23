@@ -450,14 +450,42 @@ class SelectionRevealTest {
       View3dPaneTest.awaitCurrentSceneFrame(pane);
       awaitState(() -> ground.equals(pointedAtCenter(pane)), "the ground over the cell");
 
+      var whole = cameraMoves(pane);
+
       SwingUtilities.invokeAndWait(() -> view.run("scene.see-through-selection"));
       View3dPaneTest.awaitCurrentSceneFrame(pane);
       awaitState(() -> buried.equals(pointedAtCenter(pane)), "the cell seen through the ground");
+      assertEquals(whole, cameraMoves(pane), "zooming and walking still go by the ground");
+      View3dPaneTest.awaitCurrentSceneFrame(pane);
+      awaitState(() -> buried.equals(pointedAtCenter(pane)), "back where it was");
 
       SwingUtilities.invokeAndWait(() -> view.run("scene.see-through-selection"));
       View3dPaneTest.awaitCurrentSceneFrame(pane);
       awaitState(() -> ground.equals(pointedAtCenter(pane)), "the ground once it is whole again");
     }
+  }
+
+  // Where zooming at the middle of the view and walking from there each put the camera. The view
+  // is left where it was.
+  private static List<Camera> cameraMoves(View3dPane pane) throws Exception {
+    var moved = new ArrayList<Camera>();
+    var home = new Camera[1];
+    SwingUtilities.invokeAndWait(() -> {
+      home[0] = pane.camera();
+      pointedAtCenter(pane);
+      pane.zoomAt(0.5, pane.getWidth() / 2, pane.getHeight() / 2);
+      moved.add(pane.camera());
+      pane.moveTo(home[0]);
+    });
+    View3dPaneTest.awaitCurrentSceneFrame(pane);
+    SwingUtilities.invokeAndWait(() -> {
+      pointedAtCenter(pane);
+      pane.walkFromHere();
+      moved.add(pane.camera());
+      pane.leaveWalk();
+      pane.moveTo(home[0]);
+    });
+    return moved;
   }
 
   // The cell under the middle of the view, found before returning. Call on the event thread.

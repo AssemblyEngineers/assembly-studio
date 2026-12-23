@@ -60,18 +60,18 @@ class SeeThroughPointerTest {
       pane.setSeeThrough(true);
     });
     var buried = new Point(8, 30, 8);
-    assertEquals(design(buried), read(8, 8, buried), "behind dimmed ground");
+    assertEquals(through(buried), read(8, 8, buried), "behind dimmed ground");
     assertEquals(ground(9, 8), read(9, 8, buried), "beside the cell");
 
     var under = new Point(8, FLOOR - 5, 8);
     // The floor is 10 blocks under the sphere's middle, so it is dimmed and hides nothing either.
-    assertEquals(design(under), read(8, 8, under, floor()), "behind two dimmed faces");
+    assertEquals(through(under), read(8, 8, under, floor()), "behind two dimmed faces");
 
     var far = new Point(40, 30, 8);
     assertEquals(ground(40, 8), read(40, 8, far), "behind ground outside the sphere");
 
     var deep = new Point(8, 0, 8);
-    assertEquals(design(deep), read(8, 8, deep), "out of the sphere, behind dimmed ground only");
+    assertEquals(through(deep), read(8, 8, deep), "out of the sphere, behind dimmed ground only");
     var walled = read(8, 8, deep, List.of(face("low", 0, 64, 2, 0, 64)));
     assertEquals(ground(8, 8), walled, "a face outside the sphere hides what is under it");
   }
@@ -81,14 +81,14 @@ class SeeThroughPointerTest {
     SwingUtilities.invokeAndWait(() -> pane.restoreSeeThrough(false, "tunnel"));
     // The element's cells are x 0 to 7 at y 30 and z 8, grown by a little over 3 blocks.
     var own = new Point(4, 30, 8);
-    assertEquals(design(own), read(4, 8, own), "behind dimmed ground");
+    assertEquals(through(own), read(4, 8, own), "behind dimmed ground");
     assertEquals(ground(5, 8), read(5, 8, own), "beside the cell, still in the dimmed ground");
 
     var besideIt = new Point(20, 30, 8);
     assertEquals(ground(20, 8), read(20, 8, besideIt), "behind ground that is not dimmed");
 
     var other = new Point(4, 10, 8);
-    assertEquals(design(other), read(4, 8, other), "another's cell, behind dimmed ground only");
+    assertEquals(through(other), read(4, 8, other), "another's cell, behind dimmed ground only");
     // The floor is beyond the element's far side, so it is not dimmed.
     assertEquals(ground(4, 8), read(4, 8, other, floor()), "under a floor that is whole");
   }
@@ -114,7 +114,7 @@ class SeeThroughPointerTest {
       search[0] = search(4, 8, buried, List.of());
       pane.setSeeThrough(false);
     });
-    assertEquals(design(buried), search[0].find(() -> false));
+    assertEquals(through(buried), search[0].find(() -> false));
   }
 
   private Optional<View3dPane.Pointed> read(int x, int z, Point cell) throws Exception {
@@ -153,8 +153,10 @@ class SeeThroughPointerTest {
     return List.of(face("floor", 0, 64, FLOOR, 0, 64));
   }
 
-  private static Optional<View3dPane.Pointed> design(Point cell) {
-    return Optional.of(new View3dPane.Pointed(cell, "tunnel"));
+  // A cell of the design read through the surface, which the camera still goes by.
+  private static Optional<View3dPane.Pointed> through(Point cell) {
+    var seen = new View3dPane.Pointed(cell, "tunnel");
+    return Optional.of(seen.shownThrough(ground((int) cell.x(), (int) cell.z())));
   }
 
   // The cell of the ground's surface in column (x, z).

@@ -339,10 +339,28 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// @param exact whether `cell` is the cell drawn there. Far ground is drawn in two by two blocks
   ///   at the height of the highest, so there only `x` and `z` are true and the level is not shown
   ///   or copied.
-  public record Pointed(org.assemblyengine.studio.serve.Point cell, String element, boolean exact) {
+  /// @param solid the cell the camera goes by, for zooming at the pointer and for walking: that of
+  ///   the nearest solid face or design cell, whether see-through dims it or not. It is `cell`
+  ///   unless that shows through dimmed ground, and null where the ground in front of it names no
+  ///   cell.
+  public record Pointed(
+      org.assemblyengine.studio.serve.Point cell,
+      String element,
+      boolean exact,
+      org.assemblyengine.studio.serve.Point solid) {
+    /// A cell with nothing solid in front of it.
+    public Pointed(org.assemblyengine.studio.serve.Point cell, String element, boolean exact) {
+      this(cell, element, exact, cell);
+    }
+
     /// A cell that is the one drawn.
     public Pointed(org.assemblyengine.studio.serve.Point cell, String element) {
       this(cell, element, true);
+    }
+
+    /// This cell as one that shows through dimmed ground, with `ground` in front of it.
+    public Pointed shownThrough(Optional<Pointed> ground) {
+      return new Pointed(cell, element, exact, ground.map(Pointed::cell).orElse(null));
     }
   }
 
@@ -2358,12 +2376,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// Walks with the eye above the cell under the pointer, or at the camera's target when the
-  /// pointer is on none. Already walking, it stays where it is unless the pointer is on a cell.
+  /// pointer is on none. Already walking, it stays where it is unless the pointer is on a cell. The
+  /// cell is the solid one, since a cell seen through the ground has the ground over it.
   public void walkFromHere() {
     if (walkUnavailable() != null) return;
     var pointed = pointer.shown();
-    if (pointed != null) {
-      var cell = pointed.cell();
+    var cell = pointed == null ? null : pointed.solid();
+    if (cell != null) {
       navigation.walkFromCell(cell.x(), cell.y(), cell.z());
     } else if (pose.walking()) {
       var eye = pose.walkingEye();
