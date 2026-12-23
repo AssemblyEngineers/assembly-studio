@@ -685,14 +685,14 @@ class KitEditorTest {
     onEdt(() -> {
       var note = (Prose) named(editor, "kitBayNote");
       assertTrue(note.isVisible());
-      assertEquals("The preview shows 64 of this bay’s 200,000 cells.", note.getText());
+      assertEquals("The preview shows 16 of this bay’s 200,000 cells.", note.getText());
       editor.setSize(1200, 300);
       layout(editor);
       var image = new BufferedImage(1200, 300, BufferedImage.TYPE_INT_ARGB);
       editor.paint(image.createGraphics());
       return null;
     });
-    assertEquals(64, KitEditor.repeatsDrawn(section(4, 200_000)));
+    assertEquals(16, KitEditor.repeatsDrawn(section(4, 200_000)));
     assertEquals(3, KitEditor.repeatsDrawn(section(4, 3)));
     assertEquals(3, KitEditor.repeatsDrawn(section(5_000, 200_000)), "a large section");
     assertEquals(1, KitEditor.repeatsDrawn(section(40_000, 200_000)));
