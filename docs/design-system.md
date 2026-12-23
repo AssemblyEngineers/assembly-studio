@@ -52,6 +52,11 @@ a square and a brace's a disc. A paint with no letter says in words which one a 
 there is none left for it. The corner of the cell on the path is filled, and the column beside the
 grid gives its column and row and the length of the bay.
 
+A palette row there is one line: the name, then the block in `code-small` and `text-muted`, cut off
+with an ellipsis, then the digit. The row leaves out the `minecraft:` namespace, and its tooltip and
+accessible description keep the whole id. Only a paint with something to say of its letter takes a
+second line, and the swatch is `icon-md`, so that five paints stay in view in a low dock.
+
 ## Type
 
 The interface uses the system face, and `ui-body` is the default. Titles use a real medium face where

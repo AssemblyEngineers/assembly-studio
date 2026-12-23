@@ -3,11 +3,16 @@ package org.assemblyengine.studio.kits;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
 import java.awt.RenderingHints;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import javax.swing.BoxLayout;
 import javax.swing.Icon;
 import javax.swing.JLabel;
@@ -20,10 +25,14 @@ import org.assemblyengine.studio.ui.Ui;
 
 /// The palette of a `.aekit` kit: the roles and then the braces, each with its swatch, name, block
 /// and legend letter, and last the empty cell. The headings are drawn by the first row of their
-/// group, so the list keeps one row for each paint and the arrow keys pass over nothing.
+/// group, so the list keeps one row for each paint and the arrow keys pass over nothing. The dock
+/// is low and a kit can have 26 paints, so a row is one line unless there is something to say of
+/// its letter.
 final class PaintRows implements ListCellRenderer<String> {
   private static final List<String> SLOPES = List.of("Flat", "Gentle", "Diagonal", "Steep");
   private static final String SLOPED = "Changes with the slope";
+  // Left out of the row, where it would push most blocks' own names out of sight.
+  private static final String VANILLA = "minecraft:";
 
   private final List<Contributions.Fill> fills;
   private final List<KitDetails.Paint> paints;
@@ -50,7 +59,8 @@ final class PaintRows implements ListCellRenderer<String> {
     row.setOpaque(selected);
     if (selected) row.setBackground(list.getSelectionBackground());
     int pad = StudioTheme.px("space-4");
-    row.setBorder(Ui.pad(StudioTheme.px("space-2"), pad, StudioTheme.px("space-2"), pad));
+    // Only enough below to keep neighboring swatches apart: more and the dock shows four paints.
+    row.setBorder(Ui.pad(0, pad, StudioTheme.px("stroke-hairline"), pad));
     var swatch = new JLabel(swatch(paint, index));
     swatch.setVerticalAlignment(JLabel.TOP);
     row.add(swatch, BorderLayout.WEST);
@@ -59,8 +69,8 @@ final class PaintRows implements ListCellRenderer<String> {
     text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
     // Empty is always 0; only the first nine paints have a digit.
     var key = !keys ? "" : paint == null ? "0" : index < 9 ? String.valueOf(index + 1) : "";
-    text.add(nameLine(value, key, selected ? list.getSelectionForeground() : null));
-    if (paint != null) describe(text, paint);
+    text.add(line(value, paint, key, selected ? list.getSelectionForeground() : null));
+    if (paint != null) say(text, paint.name());
     row.add(text, BorderLayout.CENTER);
     var cell = new StudioPanel(new BorderLayout());
     cell.setOpaque(false);
@@ -70,26 +80,43 @@ final class PaintRows implements ListCellRenderer<String> {
     return cell;
   }
 
-  private static Component nameLine(String name, String key, Color selected) {
-    var line = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
+  /// The name, then the block in what room is left, then the digit at the right, on one baseline.
+  private static Component line(String name, KitDetails.Paint paint, String key, Color selected) {
+    var line = new StudioPanel(new GridBagLayout());
     line.setOpaque(false);
+    line.setAlignmentX(Component.LEFT_ALIGNMENT);
+    var at = new GridBagConstraints();
+    at.anchor = GridBagConstraints.BASELINE_LEADING;
     var label = Ui.label(name, "text-primary");
     if (selected != null) label.setForeground(selected);
-    line.add(label, BorderLayout.CENTER);
-    if (!key.isEmpty()) line.add(Ui.small(key, "text-muted"), BorderLayout.EAST);
-    line.setAlignmentX(Component.LEFT_ALIGNMENT);
+    line.add(label, at);
+    at.weightx = 1;
+    at.fill = GridBagConstraints.HORIZONTAL;
+    at.insets = new Insets(0, StudioTheme.px("space-8"), 0, 0);
+    line.add(block(paint), at);
+    at.weightx = 0;
+    if (!key.isEmpty()) line.add(Ui.small(key, "text-muted"), at);
     return line;
   }
 
-  private void describe(StudioPanel text, KitDetails.Paint paint) {
-    var block = paint.block();
-    var label = Ui.small(block.orElse(SLOPED), "text-secondary");
+  /// The block of a paint as its row shows it, cut off with an ellipsis when it does not fit.
+  private static JLabel block(KitDetails.Paint paint) {
+    var block = paint == null ? Optional.of("") : paint.block();
+    var shown = block.map(id -> id.startsWith(VANILLA) ? id.substring(VANILLA.length()) : id);
+    var label = Ui.small(shown.orElse(SLOPED), "text-muted");
     if (block.isPresent()) label.setFont(StudioTheme.font("code-small"));
-    text.add(label);
-    var status = status(paint.name());
+    // With no least width of its own it is what gives way, never the name or the digit.
+    label.setMinimumSize(new Dimension(0, label.getPreferredSize().height));
+    return label;
+  }
+
+  private void say(StudioPanel text, String paint) {
+    var status = status(paint);
     if (status.isEmpty()) return;
-    boolean none = letters.standing(paint.name()) == KitLetters.Standing.NONE_LEFT;
-    text.add(Ui.small(status, none ? "warning-text" : "text-muted"));
+    boolean none = letters.standing(paint) == KitLetters.Standing.NONE_LEFT;
+    var label = Ui.small(status, none ? "warning-text" : "text-muted");
+    label.setAlignmentX(Component.LEFT_ALIGNMENT);
+    text.add(label);
   }
 
   /// What a row says of a paint with no letter of its own, or nothing for one with a letter.
@@ -151,10 +178,10 @@ final class PaintRows implements ListCellRenderer<String> {
     return each.toString();
   }
 
-  /// A square for a role and a disc for a brace, the size of a cell and with the letter its cells
+  /// A square for a role and a disc for a brace, as tall as a line and with the letter its cells
   /// show.
   private Icon swatch(KitDetails.Paint paint, int index) {
-    int size = StudioTheme.px("row-height-compact");
+    int size = StudioTheme.px("icon-md");
     var color =
         paint == null
             ? StudioTheme.color("surface-base")

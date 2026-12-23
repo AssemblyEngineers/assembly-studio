@@ -687,17 +687,12 @@ final class CaptureScenarios {
   private void kitPaints() {
     add(
         "kit-26-paints",
-        "A kit with 26 roles, the grid holding one cell of each and the palette at its end",
+        "A kit with 26 roles, the grid holding one cell of each and the palette as it opens",
         SiteKind.KIT_PAINTS,
         List.of(SMALL, LAPTOP),
         stage -> {
           openKit(stage, "many");
           awaitKit(stage, "kitGrid");
-          stage.edt(() -> {
-            var palette = stage.named(JList.class, "kitPalette");
-            palette.setSelectedIndex(25);
-            palette.ensureIndexIsVisible(26);
-          });
         });
     add(
         "kit-new-letter",
