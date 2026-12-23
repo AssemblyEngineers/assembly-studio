@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.KeyboardFocusManager;
+import java.awt.Window;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.WindowAdapter;
@@ -68,6 +69,7 @@ import org.assemblyengine.studio.workspace.editor.FileNavigator;
 final class KitPanes implements AutoCloseable {
   static final String SAVE = "kit.save";
   static final String NO_PREVIEW = "Open a kit to orbit its preview.";
+  static final String HIDDEN_PREVIEW = "Show a kit’s pane to orbit its preview.";
   private static final int MAX_DEPTH = 8;
   private static final int MAX_BYTES = 1 << 20;
   // Long enough for a program that replaces a file to have written the new one.
@@ -1124,14 +1126,34 @@ final class KitPanes implements AutoCloseable {
     return true;
   }
 
-  /// Why the preview of the kit last used can't orbit, or null when it can.
+  /// The kit whose preview the orbit actions turn: the one last used while it is on screen, or else
+  /// one that is, and null while none is.
+  private KitEditor orbited() {
+    if (last != null && onScreen(last.preview())) return last;
+    return editors().stream().filter(kit -> onScreen(kit.preview())).findFirst().orElse(null);
+  }
+
+  /// Whether nothing above `preview` hides it, up to the window or the dock the panes are in. A
+  /// window with no display shows nothing, so this can't ask whether the preview is showing.
+  private boolean onScreen(Component preview) {
+    for (var at = preview; at != null; at = at.getParent()) {
+      if (!at.isVisible()) return false;
+      if (at == places.dock().component() || at instanceof Window) return true;
+    }
+    return false;
+  }
+
+  /// Why no preview on screen can orbit, or null when one can.
   String orbitUnavailable() {
     if (last == null) return NO_PREVIEW;
-    return last.orbits() ? null : "This kit’s preview is a flat drawing.";
+    var editor = orbited();
+    if (editor == null) return HIDDEN_PREVIEW;
+    return editor.orbits() ? null : "This kit’s preview is a flat drawing.";
   }
 
   void orbit(String action) {
-    if (last != null) last.orbit(action);
+    var editor = orbited();
+    if (editor != null) editor.orbit(action);
   }
 
   /// Closes a grid already taken out of the open kits.
