@@ -298,8 +298,7 @@ public final class AgentToolText {
                   new EngineEffect(
                       "Format design and kit files?",
                       "The agent wants to rewrite the formatting of design and kit files in this"
-                          + " site. When the turn ends, Review shows the changes, but it can leave"
-                          + " out a kit file."));
+                          + " site. When the turn ends, Review shows the changes."));
       default -> Optional.empty();
     };
   }
@@ -349,8 +348,8 @@ public final class AgentToolText {
           case TERMINAL ->
               "Studio can’t check what a command will do. Read it before you allow it.";
           case WRITE, DELETE, MOVE ->
-              "When the turn ends, Review shows changes to design files and files under data. It"
-                  + " shows no other file.";
+              "When the turn ends, Review shows changes to design files, to kit files under data"
+                  + " and to data files that a design names. It may leave out any other file.";
           case READ, SEARCH -> "What the agent reads is sent to its model.";
           case FETCH, WEB_SEARCH ->
               "This is a network request. If you allow it, what it names leaves your computer, and"

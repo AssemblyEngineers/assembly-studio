@@ -293,8 +293,8 @@ public final class AgentPolicy {
     for (var folder : sites()) {
       var named = "//" + gitignore(folder.toString().substring(1));
       // Claude Code checks Glob and Grep against Read rules and Write against Edit rules. Allow
-      // edits to design files and files under data because Review lets the builder keep or undo
-      // them afterward.
+      // edits to design files and files under data without a question, since what a design is made
+      // of there (kit files and named data) is what Review lets the builder keep or undo.
       allow.add("Read(" + named + "/**)");
       allow.add("Edit(" + named + "/**/*.ae)");
       allow.add("Edit(" + named + "/data/**)");
@@ -399,8 +399,10 @@ public final class AgentPolicy {
     text.append("You are working in an Assembly Studio site, the folder ")
         .append(site)
         .append(". Work only inside this folder. Studio shows the builder every change you make")
-        .append(" to its .ae files and to files under data in Review, where they keep or undo it.")
-        .append(" The builder is asked before you edit any other file.\n\n");
+        .append(" to its .ae files, to .aekit files under data and to the data files a design")
+        .append(" names in Review, where they keep or undo it. Review can leave out other files")
+        .append(" under data. The builder is asked before you edit a file that is neither a .ae")
+        .append(" file nor under data.\n\n");
     if (engine.isPresent()) {
       var program = engine.get();
       text.append("The Assembly Engine program for this site is ")
