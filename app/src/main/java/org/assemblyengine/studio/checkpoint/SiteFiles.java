@@ -228,9 +228,9 @@ public final class SiteFiles {
     return path.startsWith(DATA + "/") && path.endsWith(KIT);
   }
 
-  /// The regular files under `data/`, and the links there whose names say they are kits. Both are
-  /// sorted and neither is followed.
-  record Data(List<String> files, List<String> kitLinks) {
+  /// The regular files under `data/`, the links there whose names say they are kits, and the links
+  /// there to folders, each ending in `/`. All are sorted and none is followed.
+  record Data(List<String> files, List<String> kitLinks, List<String> folderLinks) {
     boolean has(String path) {
       return Collections.binarySearch(files, path) >= 0
           || Collections.binarySearch(kitLinks, path) >= 0;
@@ -433,12 +433,17 @@ public final class SiteFiles {
   static Data data(Path site) throws IOException {
     var files = new TreeSet<String>();
     var links = new TreeSet<String>();
-    collectData(site, Path.of(DATA), files, links);
-    return new Data(List.copyOf(files), List.copyOf(links));
+    var folders = new TreeSet<String>();
+    collectData(site, Path.of(DATA), files, links, folders);
+    return new Data(List.copyOf(files), List.copyOf(links), List.copyOf(folders));
   }
 
   private static void collectData(
-      Path site, Path relative, TreeSet<String> found, TreeSet<String> kitLinks)
+      Path site,
+      Path relative,
+      TreeSet<String> found,
+      TreeSet<String> kitLinks,
+      TreeSet<String> folderLinks)
       throws IOException {
     var directory = SitePath.observe(site, relative);
     if (directory == null) return;
@@ -451,9 +456,12 @@ public final class SiteFiles {
             Files.readAttributes(child, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (attrs.isSymbolicLink() && (solveData(path) || solveDirectory(path)))
           throw new IOException("Symbolic link in checkpoint path: " + path);
-        if (attrs.isDirectory()) collectData(site, below, found, kitLinks);
+        if (attrs.isDirectory()) collectData(site, below, found, kitLinks, folderLinks);
         else if (attrs.isRegularFile()) found.add(path);
-        else if (attrs.isSymbolicLink() && kitPath(path)) kitLinks.add(path);
+        else if (attrs.isSymbolicLink()) {
+          if (kitPath(path)) kitLinks.add(path);
+          if (Files.isDirectory(child)) folderLinks.add(path + "/");
+        }
       }
     }
     directory.verify();
