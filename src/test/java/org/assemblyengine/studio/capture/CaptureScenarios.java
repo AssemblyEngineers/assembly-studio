@@ -8,13 +8,16 @@ import java.awt.Dimension;
 import java.awt.Point;
 import java.awt.event.ActionEvent;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import javax.swing.AbstractButton;
+import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
@@ -26,9 +29,13 @@ import javax.swing.MenuSelectionManager;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.capture.CaptureScenario.SiteKind;
 import org.assemblyengine.studio.capture.CaptureScenario.Steps;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.MutationReview;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.KitPreviewFixtures;
@@ -36,6 +43,9 @@ import org.assemblyengine.studio.view3d.PreviewPoints;
 import org.assemblyengine.studio.view3d.PreviewReadiness;
 import org.assemblyengine.studio.workspace.WorkspaceParts;
 import org.assemblyengine.studio.workspace.editor.FileTabs;
+import org.assemblyengine.studio.workspace.plan.CaptureCheckForm;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
 
 /// Every scenario the capture run knows. Add one here when a surface gains a state that a reader
 /// would want to see before and after a visual change.
@@ -62,6 +72,7 @@ final class CaptureScenarios {
     profilePanel();
     kits();
     solves();
+    refusedApplies();
     otherSites();
   }
 
@@ -958,6 +969,122 @@ final class CaptureScenarios {
                   List.of(new WorkspaceParts.Waiting("grade", "stale")),
                   "ae solve grade --component earthworks --solver earthwork" + digests));
         });
+  }
+
+  private void refusedApplies() {
+    // Fifteen cells along the east approach and one beside them, with four the engine left out.
+    var cells = new StringBuilder("[");
+    for (int x = 98; x < 113; x++) cells.append('[').append(x).append(",64,-38],");
+    cells.append("[98,64,-37]],\"cells_omitted\":4");
+    add(
+        "apply-cells-left",
+        "A failed Apply that could not put all of its cells back",
+        SiteKind.EMPTY,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          stage.dismissDialog();
+          refusedApply(stage, "apply-failed-not-put-back-json", cells.toString());
+        });
+    add(
+        "apply-cells-left-shown",
+        "The cells a failed Apply left, after Show in view",
+        List.of(LAPTOP),
+        stage -> {
+          var dialog = refusedApply(stage, "apply-failed-not-put-back-json", cells.toString());
+          stage.edt(() ->
+              CaptureStage.named(dialog, AbstractButton.class, "mutationShowInView").doClick(0));
+          stage.await("the dialog to close", () -> !dialog.isShowing());
+          CaptureStage.settle();
+        });
+    add(
+        "apply-earlier-cells-left",
+        "An Apply that stopped at the cells an earlier change could not put back",
+        SiteKind.EMPTY,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          stage.dismissDialog();
+          refusedApply(stage, "apply-reconciled-not-put-back-json", "[[98,64,-38],[99,64,-38]]");
+        });
+    add(
+        "check-cells-left",
+        "A check that could not judge an applied change because cells were left",
+        SiteKind.EMPTY,
+        List.of(LAPTOP),
+        CaptureScenarios::uncheckedChange);
+  }
+
+  private static void uncheckedChange(CaptureStage stage) throws Exception {
+    stage.dismissDialog();
+    var root = Path.of(System.getProperty("studio.capture.root", ".")).toAbsolutePath().normalize();
+    var folder = Files.createTempDirectory("studio-capture-unchecked");
+    var fixture = CaptureSites.unchecked(root, folder);
+    var panel =
+        CaptureStage.ask(() ->
+            CaptureCheckForm.open(
+                stage.workspace(),
+                fixture.site(),
+                WorkspaceEngine.fixed(new Engine(fixture.ae()))));
+    var receipt = held(panel, JTextField.class, "checkEvidenceReceipt");
+    var run = held(panel, AbstractButton.class, "checkEvidenceRun");
+    // The form reads the site's choices as it opens, which would undo anything typed before.
+    stage.await("the site's applied change", () -> !receipt.getText().isEmpty());
+    stage.edt(() -> held(panel, JTextField.class, "checkEvidenceSnapshot").setText("3490"));
+    stage.await("a check that can run", () -> Buttons.acts(run));
+    stage.edt(() -> run.doClick(0));
+    stage.await(
+        "the check's answer",
+        () ->
+            CaptureStage.mentions(panel, "This applied change could not be checked.")
+                || CaptureStage.mentions(panel, "The check failed."));
+    CaptureStage.settle();
+  }
+
+  /// Runs the stand-in's apply and opens Apply on its result.
+  private static Container refusedApply(CaptureStage stage, String recording, String cells)
+      throws Exception {
+    var root = Path.of(System.getProperty("studio.capture.root", ".")).toAbsolutePath().normalize();
+    var folder = Files.createTempDirectory("studio-capture-refusal");
+    var refusal = CaptureSites.refusal(root, folder, recording, cells);
+    var engine = new Engine(refusal.ae());
+    var runs = new MutationRuns();
+    var run =
+        runs.submit(
+            MutationReview.capture(
+                MutationReview.Mode.APPLY,
+                engine,
+                refusal.site(),
+                refusal.servers(),
+                "sandbox",
+                refusal.plan()));
+    run.completion().toCompletableFuture().get(30, TimeUnit.SECONDS);
+    var panel =
+        CaptureStage.ask(() -> {
+          var opened =
+              new MutationPanel(
+                  refusal.site(),
+                  runs,
+                  MutationReview.Mode.APPLY,
+                  WorkspaceEngine.fixed(engine),
+                  MutationReview::capture);
+          WorkspaceParts.connectReview(stage.workspace(), opened);
+          opened.show(stage.workspace(), "Apply plan");
+          return opened;
+        });
+    var history = held(panel, JComboBox.class, "mutationHistory");
+    stage.await("the finished run", () -> history.getItemCount() == 1);
+    stage.edt(() -> history.setSelectedItem(run));
+    CaptureStage.settle();
+    return panel;
+  }
+
+  /// As [CaptureStage#named], but also finds what a closed disclosure or another picker hides.
+  private static <T extends Component> T held(Container root, Class<T> type, String name) {
+    for (var child : root.getComponents()) {
+      if (type.isInstance(child) && name.equals(child.getName())) return type.cast(child);
+      var match = child instanceof Container nested ? held(nested, type, name) : null;
+      if (match != null) return match;
+    }
+    return null;
   }
 
   private void otherSites() {

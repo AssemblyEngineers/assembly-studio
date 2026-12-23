@@ -8,6 +8,7 @@ import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.drawing.ExtensionCommand;
+import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
 
 /// Reaches the panes of an open workspace for the capture run, which lives in its own package.
 public final class WorkspaceParts {
@@ -32,6 +33,11 @@ public final class WorkspaceParts {
   /// An element that waits for a solve, as the engine's finding says it: `cause` is `stale`,
   /// `absent`, or `dependency` for one that waits on another.
   public record Waiting(String element, String cause) {}
+
+  /// Connects a review to the window as opening Apply does, so that its buttons reach the view.
+  public static void connectReview(WorkspaceView view, MutationPanel panel) {
+    view.mutationFormForTest(panel);
+  }
 
   /// Shows the solve preview over the window as a local site with these findings would. The capture
   /// run's site is a recording, which solves nothing, and starting the solve does nothing here.
