@@ -62,9 +62,10 @@ public final class KitEditor extends StudioPanel {
   /// The palette entry for an empty cell, which every kit has.
   static final String EMPTY_LABEL = "Empty";
 
-  // The engine sets no limit on a bay, and the preview is drawn on the event thread. Past 64
-  // repeats the blocks are too small to make out, and 16,000 blocks draw in about 40 ms.
-  private static final int PREVIEW_REPEATS = 64;
+  // The engine sets no limit on a bay, and the preview is drawn on the event thread. Past 16
+  // repeats the blocks are too small to make out in a short pane, and 16,000 blocks draw in about
+  // 40 ms.
+  private static final int PREVIEW_REPEATS = 16;
   private static final int PREVIEW_BLOCKS = 16_000;
 
   private final StudioDocument document;
