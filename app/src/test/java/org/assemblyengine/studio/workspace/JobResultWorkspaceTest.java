@@ -693,6 +693,20 @@ class JobResultWorkspaceTest {
     assertEquals(JobSite.BEFORE, read("decks.ae"));
   }
 
+  // Plant: letting Review keep its own headline says only that the result could not be opened.
+  @Test
+  void anOfferThatEditsADesignFileIsRefusedByNameAndWritesNothing() throws Exception {
+    channel.offerDesignEdit(site);
+    step("job.preview-result");
+    awaitStatus(
+        "Studio can’t accept design file changes (designFile: decks.ae) yet, so it refused the"
+            + " whole result. No files changed.");
+
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertFalse(Files.exists(site.resolve(JobSite.DATA)));
+    assertEquals(JobSite.BEFORE, read("decks.ae"));
+  }
+
   @Test
   void reviewDisclosesTheExactSummaryAndStopsOnRequest() throws Exception {
     preview(JobSite.DONE);

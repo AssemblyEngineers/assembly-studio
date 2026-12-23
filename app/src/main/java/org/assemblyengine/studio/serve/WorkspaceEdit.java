@@ -1,15 +1,24 @@
 package org.assemblyengine.studio.serve;
 
+import java.net.URI;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import org.assemblyengine.studio.json.Json;
 
 /// The edit `ae serve` offers: what to write to the site's files for a printed value, a committed
 /// tool session or an accepted job. Studio shows it and applies it as a local document change; it
 /// never reaches a world.
 ///
-/// @param changes the changes in contract order; a solve contains no text edits
+/// @param changes the changes in contract order; a solve has no [FileEdit], and a design file it
+///   would edit is [Unsupported]
 public record WorkspaceEdit(List<Change> changes) {
+  /// How many files of one kind a refusal names before it counts the rest, since a survey can offer
+  /// hundreds.
+  private static final int NAMED_FILES = 3;
+
   public WorkspaceEdit {
     changes = List.copyOf(changes);
   }
@@ -33,7 +42,8 @@ public record WorkspaceEdit(List<Change> changes) {
   public record TextEdit(Range range, String newText) {}
 
   /// One change of an edit.
-  public sealed interface Change permits FileEdit, SolvedFile, SolverStore, LocalFile {}
+  public sealed interface Change
+      permits FileEdit, SolvedFile, SolverStore, LocalFile, Unsupported {}
 
   public record SolvedFile(
       String oldUri,
@@ -70,6 +80,48 @@ public record WorkspaceEdit(List<Change> changes) {
     }
   }
 
+  /// A change of a kind the Engine offers and Studio cannot apply yet: a `designFile`, which edits
+  /// or creates a design file, or a `dataFile`, a new data file of a survey. It is read, and kept,
+  /// so that whoever would apply the edit refuses all of it by name.
+  ///
+  /// @param uri the file the change would write
+  public record Unsupported(String kind, String uri) implements Change {
+    private String file() {
+      var path = URI.create(uri).getPath();
+      return path.substring(path.lastIndexOf('/') + 1);
+    }
+  }
+
+  /// Why nothing of this edit may be applied, the changes Studio knows included, or empty when it
+  /// holds no change Studio cannot apply.
+  public Optional<String> unsupported() {
+    var entries =
+        changes.stream()
+            .filter(Unsupported.class::isInstance)
+            .map(Unsupported.class::cast)
+            .toList();
+    return entries.isEmpty() ? Optional.empty() : Optional.of(refusal(entries));
+  }
+
+  /// The sentence that refuses these changes, naming each kind and its files.
+  public static String refusal(List<Unsupported> entries) {
+    var files = new LinkedHashMap<String, List<String>>();
+    for (var entry : entries)
+      files.computeIfAbsent(entry.kind(), kind -> new ArrayList<>()).add(entry.file());
+    var named = files.entrySet().stream().map(WorkspaceEdit::named).toList();
+    return "Studio can’t accept "
+        + String.join(" or ", named)
+        + " yet, so it refused the whole result. No files changed.";
+  }
+
+  private static String named(Map.Entry<String, List<String>> kind) {
+    var files = kind.getValue();
+    var listed = String.join(", ", files.subList(0, Math.min(NAMED_FILES, files.size())));
+    if (files.size() > NAMED_FILES) listed += " and " + (files.size() - NAMED_FILES) + " more";
+    var what = kind.getKey().equals("dataFile") ? "new data files" : "design file changes";
+    return what + " (" + kind.getKey() + ": " + listed + ")";
+  }
+
   /// A host-local complete-document operation, never decoded from the Engine's wire format. Null
   /// original text means create; null replacement text means delete. For an open document,
   /// `version` and `expectedText` identify its buffer and `diskText` identifies the saved file.
@@ -78,48 +130,55 @@ public record WorkspaceEdit(List<Change> changes) {
       implements Change {}
 
   static WorkspaceEdit of(Object json) {
-    var changes = new ArrayList<Change>();
-    for (Object item : Wire.array(json, "documentChanges")) {
-      var change = Json.object(item);
-      if ("solvedFile".equals(change.get("kind"))) {
-        changes.add(
-            new SolvedFile(
-                Wire.string(change, "oldUri"),
-                Wire.string(change, "newUri"),
-                Wire.string(change, "designUri"),
-                (Long) change.get("version"),
-                Wire.string(change, "designFingerprint"),
-                (String) change.get("previousFingerprint"),
-                Wire.string(change, "solutionFingerprint")));
-        continue;
-      }
-      if ("solverStore".equals(change.get("kind"))) {
-        changes.add(
-            new SolverStore(
-                Wire.string(change, "directory"),
-                Wire.string(change, "fingerprint"),
-                Wire.string(change, "solutionFingerprint"),
-                Wire.string(change, "designFingerprint"),
-                Wire.array(change, "files").stream()
-                    .map(f ->
-                        new StoreFile(
-                            Wire.string(f, "path"),
-                            Wire.string(f, "oldUri"),
-                            Wire.string(f, "newUri"),
-                            Wire.string(f, "fingerprint")))
-                    .toList()));
-        continue;
-      }
-      if (change.containsKey("kind"))
-        throw new IllegalArgumentException("Studio can’t apply this kind of file change.");
-      var edits = new ArrayList<TextEdit>();
-      for (Object edit : Wire.array(change, "edits"))
-        edits.add(
-            new TextEdit(Range.of(Json.object(edit).get("range")), Wire.string(edit, "newText")));
-      var document = Wire.object(change, "textDocument");
-      changes.add(
-          new FileEdit(Wire.string(document, "uri"), (Long) document.get("version"), edits));
-    }
-    return new WorkspaceEdit(changes);
+    return new WorkspaceEdit(
+        Wire.array(json, "documentChanges").stream().map(WorkspaceEdit::change).toList());
+  }
+
+  private static Change change(Object item) {
+    var change = Json.object(item);
+    if (!change.containsKey("kind")) return fileEdit(change);
+    return switch (Wire.string(change, "kind")) {
+      case "solvedFile" -> solvedFile(change);
+      case "solverStore" -> solverStore(change);
+      case "designFile" -> new Unsupported("designFile", Wire.string(change, "uri"));
+      case "dataFile" -> new Unsupported("dataFile", Wire.string(change, "newUri"));
+      default -> throw new IllegalArgumentException("Studio can’t apply this kind of file change.");
+    };
+  }
+
+  private static SolvedFile solvedFile(Map<String, Object> change) {
+    return new SolvedFile(
+        Wire.string(change, "oldUri"),
+        Wire.string(change, "newUri"),
+        Wire.string(change, "designUri"),
+        (Long) change.get("version"),
+        Wire.string(change, "designFingerprint"),
+        (String) change.get("previousFingerprint"),
+        Wire.string(change, "solutionFingerprint"));
+  }
+
+  private static SolverStore solverStore(Map<String, Object> change) {
+    return new SolverStore(
+        Wire.string(change, "directory"),
+        Wire.string(change, "fingerprint"),
+        Wire.string(change, "solutionFingerprint"),
+        Wire.string(change, "designFingerprint"),
+        Wire.array(change, "files").stream()
+            .map(f ->
+                new StoreFile(
+                    Wire.string(f, "path"),
+                    Wire.string(f, "oldUri"),
+                    Wire.string(f, "newUri"),
+                    Wire.string(f, "fingerprint")))
+            .toList());
+  }
+
+  private static FileEdit fileEdit(Map<String, Object> change) {
+    var edits = new ArrayList<TextEdit>();
+    for (Object edit : Wire.array(change, "edits"))
+      edits.add(
+          new TextEdit(Range.of(Json.object(edit).get("range")), Wire.string(edit, "newText")));
+    var document = Wire.object(change, "textDocument");
+    return new FileEdit(Wire.string(document, "uri"), (Long) document.get("version"), edits);
   }
 }

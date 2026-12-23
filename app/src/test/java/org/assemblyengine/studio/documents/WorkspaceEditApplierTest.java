@@ -236,6 +236,24 @@ class WorkspaceEditApplierTest {
     assertEquals("abcdef\n", read("a.ae"));
   }
 
+  // Plant: skipping the entry instead of refusing it leaves a.ae edited.
+  @Test
+  void aChangeStudioCannotApplyRefusesTheWholeEditByName() throws IOException {
+    write("a.ae", "closed\n");
+    var edit =
+        of(
+            edit("a.ae", null, replacing(0, 0, 6, "CLOSED")),
+            new WorkspaceEdit.Unsupported("designFile", uri("b.ae")));
+
+    var message = refused(applier.apply(edit));
+
+    assertEquals(
+        "Studio can’t accept design file changes (designFile: b.ae) yet, so it refused the whole"
+            + " result. No files changed.",
+        message);
+    assertEquals("closed\n", read("a.ae"));
+  }
+
   @Test
   void aStaleOpenTabRefusesTheWholeEdit() throws IOException {
     write("a.ae", "closed\n");

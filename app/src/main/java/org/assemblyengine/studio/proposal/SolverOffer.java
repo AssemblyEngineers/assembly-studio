@@ -41,6 +41,14 @@ public record SolverOffer(
     }
   }
 
+  /// The offer has a change Studio cannot accept yet. The message names it and is for the builder
+  /// as it stands, since solving again would offer the same.
+  static final class Unsupported extends IOException {
+    Unsupported(String reason) {
+      super(reason);
+    }
+  }
+
   static void require(boolean ok, String why) throws IOException {
     if (!ok) throw new Invalid(why);
   }
@@ -67,6 +75,8 @@ public record SolverOffer(
               && result.refused().isEmpty()
               && result.edit().isPresent(),
           "This result is not for the requested solve.");
+      var refused = result.edit().get().unsupported();
+      if (refused.isPresent()) throw new Unsupported(refused.get());
       var changes = result.edit().get().changes();
       require(
           (changes.size() == 1

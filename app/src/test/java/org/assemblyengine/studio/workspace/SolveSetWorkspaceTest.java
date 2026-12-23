@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -27,6 +28,7 @@ import org.assemblyengine.studio.StaleSetSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -116,6 +118,41 @@ class SolveSetWorkspaceTest {
     assertTrue(ui(() -> SolvePreviewSteps.showing(view).isEmpty()));
     until("finish the solve", () -> runs.isEmpty() && settled());
     assertTrue(statusText().contains("Nothing is out of date. No files changed."), statusText());
+  }
+
+  // Plant: keeping the run's own headline says only that Studio couldn't open these solves.
+  @Test
+  void aSetThatEditsADesignFileIsRefusedByNameAndWritesNothing() throws Exception {
+    var before = files();
+    solve(StaleSolveEvents.parse(editingTheDesign(set.stdout()), 0));
+
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertTrue(
+        statusText()
+            .contains(
+                "Studio can’t accept design file changes (designFile: design.ae) yet, so it"
+                    + " refused the whole result. No files changed."),
+        statusText());
+    assertEquals(before, files());
+  }
+
+  /// The run's output with a design file edit added to the last job's offer.
+  private String editingTheDesign(String stdout) {
+    var lines = new ArrayList<>(stdout.lines().toList());
+    var finished = Json.object(Json.parse(lines.removeLast()));
+    var last = Json.object(Json.array(finished.get("review")).getLast());
+    var start = Map.of("line", 0L, "character", 0L);
+    var design = new LinkedHashMap<String, Object>();
+    design.put("kind", "designFile");
+    design.put("uri", site.resolve("design.ae").toUri().toString());
+    // The command has no open document to give a version of.
+    design.put("version", null);
+    design.put("fingerprint", StaleSetSite.sha(StaleSetSite.DESIGN));
+    design.put(
+        "edits", List.of(Map.of("range", Map.of("start", start, "end", start), "newText", "\n")));
+    Json.array(Json.object(last.get("edit")).get("documentChanges")).add(design);
+    lines.add(Json.encode(finished));
+    return String.join("\n", lines) + "\n";
   }
 
   private static StaleSolveEvents.Outcome recorded(String name, int exit) throws IOException {

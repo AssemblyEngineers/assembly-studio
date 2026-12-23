@@ -45,6 +45,38 @@ public final class JobClient {
     }
   }
 
+  /// A survey a component's authoring module registered. A survey starts from boxes in the world,
+  /// which Studio cannot send yet, so only its name is read, to refuse it by that name.
+  public record Survey(String component, String name) {}
+
+  /// The result of `ae/job/list`.
+  public record Offered(List<Solver> solvers, List<Survey> surveys) {
+    public Offered {
+      solvers = List.copyOf(solvers);
+      surveys = List.copyOf(surveys);
+    }
+
+    private static Offered of(Object json) {
+      var solvers =
+          Wire.array(json, "jobs").stream()
+              .map(solver ->
+                  new Solver(
+                      Wire.string(solver, "component"),
+                      Wire.string(solver, "name"),
+                      Wire.strings(solver, "kinds")))
+              .toList();
+      // The member is left out when there are none.
+      var surveys =
+          Json.object(json).containsKey("surveys")
+              ? Wire.array(json, "surveys").stream()
+                  .map(survey ->
+                      new Survey(Wire.string(survey, "component"), Wire.string(survey, "name")))
+                  .toList()
+              : List.<Survey>of();
+      return new Offered(solvers, surveys);
+    }
+  }
+
   /// The result of `ae/job/start`.
   ///
   /// @param job the job's id, the lowercase SHA-256 digest the engine works out
@@ -170,20 +202,13 @@ public final class JobClient {
 
   /// The solvers the site's components register, in code point order of component and name.
   public CompletableFuture<List<Solver>> list() {
-    return Calls.request(
-        channel,
-        "ae/job/list",
-        null,
-        JOBS,
-        null,
-        json ->
-            Wire.array(json, "jobs").stream()
-                .map(solver ->
-                    new Solver(
-                        Wire.string(solver, "component"),
-                        Wire.string(solver, "name"),
-                        Wire.strings(solver, "kinds")))
-                .toList());
+    return offered().thenApply(Offered::solvers);
+  }
+
+  /// The solvers and surveys the site's components register, each in code point order of component
+  /// and name.
+  public CompletableFuture<Offered> offered() {
+    return Calls.request(channel, "ae/job/list", null, JOBS, null, Offered::of);
   }
 
   /// Starts a job. Starting one whose id names a job that runs returns that job and starts no

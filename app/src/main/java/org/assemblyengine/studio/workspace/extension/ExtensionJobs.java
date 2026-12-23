@@ -245,8 +245,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     handles.add(handle);
     active = handle;
     notice.accept(null);
-    background(handle.ownedClient::list)
-        .whenComplete((solvers, failure) ->
+    background(handle.ownedClient::offered)
+        .whenComplete((offered, failure) ->
             onEdt(() -> {
               if (handle.stoppedBeforeStart()) return;
               if (!handle.currentConnection()) {
@@ -255,21 +255,32 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
               }
               if (failure != null) {
                 handle.fail(failure);
-              } else if (solvers.stream()
+              } else if (offered.solvers().stream()
                   .noneMatch(solver ->
                       solver.component().equals(componentId)
                           && solver.name().equals(request.jobId()))) {
-                handle.problem(
-                    "failed",
-                    new Notice(
-                        JobPreviews.name(componentId) + " doesn’t provide the requested solver.",
-                        "Solver: " + request.jobId() + "\nExtension: " + componentId));
+                handle.problem("failed", notOffered(offered, request.jobId()));
               } else {
                 askThenStart(handle, request, target, typed);
               }
             }));
     changed.run();
     return handle;
+  }
+
+  /// A survey is named apart from a solver that does not exist: the component has it, and Studio is
+  /// what cannot run it.
+  private Notice notOffered(JobClient.Offered offered, String jobId) {
+    boolean survey =
+        offered.surveys().stream()
+            .anyMatch(s -> s.component().equals(componentId) && s.name().equals(jobId));
+    String component = JobPreviews.name(componentId);
+    String details = (survey ? "Survey: " : "Solver: ") + jobId + "\nExtension: " + componentId;
+    return new Notice(
+        survey
+            ? component + " offers " + jobId + " as a survey, which Studio can’t run yet."
+            : component + " doesn’t provide the requested solver.",
+        details);
   }
 
   private String requestedElement(Request request, Target target) {
