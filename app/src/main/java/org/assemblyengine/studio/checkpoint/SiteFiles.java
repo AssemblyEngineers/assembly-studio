@@ -310,7 +310,8 @@ public final class SiteFiles {
     return found.isPresent() && below(found.get()).equals(below(path));
   }
 
-  private static String below(String path) {
+  /// The names of `path` below a component store's folder, or the whole of any other path.
+  static String below(String path) {
     if (!path.startsWith(STORES)) return path;
     int folder = path.indexOf('/', STORES.length());
     return folder < 0 ? path : path.substring(folder);
