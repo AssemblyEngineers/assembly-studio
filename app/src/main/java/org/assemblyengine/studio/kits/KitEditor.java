@@ -947,9 +947,9 @@ public final class KitEditor extends StudioPanel {
 
   /// A file just opened has nothing to report; Saved only follows a save.
   private String standing() {
+    if (readOnly != null) return "Read-only";
     if (held != null) return held;
     if (saving()) return "Saving…";
-    if (readOnly != null) return "Read-only";
     return changed ? "Not saved" : savedHere ? "Saved" : "";
   }
 
