@@ -634,6 +634,27 @@ final class CaptureScenarios {
           awaitKit(stage, "kitGrid");
         });
     add(
+        "kit-long-bay",
+        "A section with a longer bay than the preview draws, which says so",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          openKit(stage, "wall");
+          awaitKit(stage, "kitGrid");
+          stage.edt(() -> stage.named(JList.class, "kitSections").setSelectedIndex(1));
+        });
+    add(
+        "kit-library-text",
+        "A locked library's kit as text beside its grid, both read-only",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          openKit(stage, "deck");
+          awaitKit(stage, "kitGrid");
+          stage.edt(() -> WorkspaceParts.openText(stage.workspace(), CaptureSites.libraryKit()));
+          awaitKit(stage, "editorReadOnly");
+        });
+    add(
         "kit-engine-off",
         "A kit opened while the engine is not running",
         SiteKind.KITS,
