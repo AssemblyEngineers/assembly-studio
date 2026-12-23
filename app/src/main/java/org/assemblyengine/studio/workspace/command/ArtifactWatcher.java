@@ -218,11 +218,12 @@ public final class ArtifactWatcher implements AutoCloseable {
         });
   }
 
-  /// Whether a changed path is one the engine reads as a design file. A `.ae` file under any folder
-  /// whose name starts with a dot is not one: the agent's runtime writes under `.claude`, and such
-  /// a file there marked an open review as needing another check.
+  /// Whether a changed path is one the engine reads as part of the design: a design file or a kit
+  /// file. One under any folder whose name starts with a dot is neither: the agent's runtime writes
+  /// under `.claude`, and such a file there marked an open review as needing another check.
   static boolean designFile(Path relative) {
-    if (!relative.toString().endsWith(".ae")) return false;
+    var name = relative.toString();
+    if (!name.endsWith(".ae") && !name.endsWith(".aekit")) return false;
     for (int i = 0; i < relative.getNameCount() - 1; i++)
       if (relative.getName(i).toString().startsWith(".")) return false;
     return true;
