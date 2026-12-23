@@ -97,6 +97,16 @@ public final class MutationEvents {
     public Evidence {
       reportedStages = List.copyOf(reportedStages);
     }
+
+    /// Whether the command was refused only for cells that an earlier change left behind. The
+    /// engine says so alone when it settles a change that was cut off, then sends nothing more and
+    /// goes on at the next run. A transaction of this command that fails is reported with its own
+    /// finding first.
+    public boolean onlyEarlierCellsLeft() {
+      return status == Status.REFUSED
+          && reportedStages.isEmpty()
+          && reportedTerminal.findings().stream().allMatch(EngineFinding::notPutBack);
+    }
   }
 
   public static Evidence parse(

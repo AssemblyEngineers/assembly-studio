@@ -1,0 +1,2 @@
+{"command":"rollback","event":"started","receipt_id":"r-000000000001","server":"sandbox"}
+{"event":"refused","findings":[{"cause":"expectation_failed","code":"AE6007","message":"The transaction failed: expectation_failed.","path":"receipts/r-000000000002"},{"cause":"changed","cells":[[1,0,12],[2,0,12]],"code":"AE6019","message":"The failed receipt r-000000000002 left cells that could not be put back: changed.","name":"r-000000000002","path":"receipts/r-000000000002"}]}

@@ -394,8 +394,19 @@ public final class LocalCommandRuns {
           : List.of();
     }
 
+    /// Why a check could not judge the applied change, or none for any other run.
+    public synchronized List<EngineFinding> uncheckedFindings() {
+      return finishedWithUsableResult()
+              && report != null
+              && report.observation() instanceof CommandReport.Check check
+              && check.result() instanceof CheckEvents.NotChecked unchecked
+          ? unchecked.findings()
+          : List.of();
+    }
+
     public synchronized String resultActionLabel() {
       if (!finishedWithUsableResult()) return null;
+      if (!uncheckedFindings().isEmpty()) return "Show findings";
       if (operation.equals("planGeneration")
           && report != null
           && report.observation() instanceof CommandReport.Plan plan) {

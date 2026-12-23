@@ -73,6 +73,10 @@ sealed interface RunOutcome {
   /// The command was cancelled before Studio started it. Nothing was sent.
   record CanceledBeforeStart() implements RunOutcome {}
 
+  /// The engine settled an earlier change that was cut off, found cells it could not put back, and
+  /// sent nothing more. Another run goes on from there.
+  record EarlierCellsLeft() implements RunOutcome {}
+
   /// The command failed, was interrupted, was cut short or cannot be accounted for. Some cells may
   /// have changed, so the world must be read before anything is assumed.
   ///
@@ -128,6 +132,7 @@ sealed interface RunOutcome {
     if (evidence.ownershipUnresolved()) return new WorldUnknown(Cause.STILL_RUNNING, recovery);
     if (evidence.terminationUnconfirmed())
       return new WorldUnknown(Cause.STOPPED_UNCONFIRMED, recovery);
+    if (evidence.onlyEarlierCellsLeft()) return new EarlierCellsLeft();
     if (!evidence.reportedSuccess())
       return new WorldUnknown(causeOf(evidence.reported().status()), recovery);
     if (!evidence.savedRecordsAgree()) return new WorldUnknown(Cause.RECORDS_DISAGREE, recovery);
@@ -202,6 +207,7 @@ sealed interface RunOutcome {
       case Verified _ -> Tone.INFO;
       case VerificationPending _ -> Tone.INFO;
       case DoneWithDifferences _ -> Tone.WARN;
+      case EarlierCellsLeft _ -> Tone.WARN;
       case CanceledBeforeStart _ -> Tone.INFO;
       case FailedNothingChanged _ -> Tone.ERROR;
       case WorldUnknown _ -> Tone.ERROR;
@@ -224,6 +230,7 @@ sealed interface RunOutcome {
                   ? "the world differs"
                   : RollbackReport.cells(cells.getAsLong())
                       + (cells.getAsLong() == 1 ? " differs" : " differ"));
+      case EarlierCellsLeft _ -> subject.command() + " stopped at an earlier change";
       case CanceledBeforeStart _ -> subject.command() + " was cancelled before it started";
       case FailedNothingChanged _ -> subject.command() + " did not start";
       case WorldUnknown u ->
@@ -241,7 +248,7 @@ sealed interface RunOutcome {
   /// @param live why a check cannot run right now, or empty
   default Step step(Optional<String> live) {
     return switch (this) {
-      case Verified _, CanceledBeforeStart _, FailedNothingChanged _ -> null;
+      case Verified _, CanceledBeforeStart _, FailedNothingChanged _, EarlierCellsLeft _ -> null;
       case DoneWithDifferences _ -> Step.RUN;
       case WorldUnknown u ->
           u.recovery().available() || u.cause() == Cause.STILL_RUNNING ? Step.INSPECT : Step.FETCH;
@@ -270,6 +277,11 @@ sealed interface RunOutcome {
       case DoneWithDifferences _ ->
           "The world was read again after the command, and some of what was checked does not match."
               + " Open the check in Run for the cells.";
+      case EarlierCellsLeft _ ->
+          "The engine settled an earlier change to "
+              + subject.server()
+              + " that had been cut off, and could not put back all of its cells. It sent nothing"
+              + " after that. Review the command again to go on.";
       case CanceledBeforeStart _ ->
           "You cancelled before Studio started the command, so nothing was sent to "
               + subject.server()

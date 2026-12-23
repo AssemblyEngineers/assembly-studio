@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,6 +43,7 @@ import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.MutationTestRuns;
 import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
 import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
@@ -240,6 +243,176 @@ class MutationOutcomeCharacterizationTest {
     assertTrue(shown.summary().contains("Some cells may already have changed"), shown.summary());
     assertTrue(shown.summary().contains("Engine output: The server refused."), shown.summary());
     assertTrue(shown.details().contains("The engine reported a refusal."), shown.details());
+  }
+
+  /// The engine's recorded stream, naming the plan this site saved.
+  private static String recorded(String name, String plan) {
+    try (var in =
+        MutationOutcomeCharacterizationTest.class.getResourceAsStream(
+            "/cli/mutation/" + name + ".jsonl")) {
+      return new String(in.readAllBytes(), StandardCharsets.UTF_8)
+          .replace("p-fa33de085ac59a25", plan);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  @Test
+  void aFailedApplyShowsWhyAndTheCellsItCouldNotPutBack(@TempDir Path temporary) throws Exception {
+    var shown =
+        shownAfter(
+            temporary,
+            plan ->
+                new ProcessRunner.Nonzero(
+                    1,
+                    recorded("apply-failed-not-put-back-json", plan),
+                    "",
+                    ProcessLifecycleFixtures.exited()),
+            CONSISTENT);
+    assertTrue(shown.banner().contains("Apply stopped before it finished"), shown.banner());
+    assertTrue(
+        shown
+            .summary()
+            .endsWith(
+                "\n\nEngine output: The transaction failed: expectation_failed."
+                    + "\nThe failed receipt r-000000000001 left cells that could not be put back:"
+                    + " changed."
+                    + "\nCells left: X\u00a01,\u00a0Y\u00a00,\u00a0Z\u00a00; X\u00a02,\u00a0Y\u00a00,\u00a0Z\u00a00."),
+        shown.summary());
+    assertTrue(shown.details().contains("Finding code: AE6019"), shown.details());
+  }
+
+  @Test
+  void theCellsAnEarlierChangeLeftAreNotReportedAsThisRunFailing(@TempDir Path temporary)
+      throws Exception {
+    var shown =
+        shownAfter(
+            temporary,
+            plan ->
+                new ProcessRunner.Nonzero(
+                    1,
+                    recorded("apply-reconciled-not-put-back-json", plan),
+                    "",
+                    ProcessLifecycleFixtures.exited()),
+            CONSISTENT);
+    assertTrue(shown.banner().contains("Apply stopped at an earlier change"), shown.banner());
+    assertTrue(shown.summary().contains("Review the command again to go on."), shown.summary());
+    assertTrue(
+        shown.summary().contains("Cells left: X\u00a01,\u00a0Y\u00a00,\u00a0Z\u00a00"),
+        shown.summary());
+    for (var text : List.of(shown.banner(), shown.summary(), shown.details())) {
+      assertFalse(text.contains("may already have changed"), text);
+      assertFalse(text.contains("before trying again"), text);
+      assertFalse(text.contains("Inspect before"), text);
+    }
+    assertFalse(shown.summary().contains("Inspect"), shown.summary());
+  }
+
+  @Test
+  void showInViewClosesTheResultAndShowsTheFindingsCells(@TempDir Path temporary) throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    var plan = fixture.savePlan(7, 7);
+    var result =
+        new ProcessRunner.Nonzero(
+            1,
+            recorded("apply-failed-not-put-back-json", plan.id()),
+            "",
+            ProcessLifecycleFixtures.exited());
+    var runs = MutationTestRuns.create(() -> command(result), Duration.ofMinutes(1), CONSISTENT);
+    var run =
+        runs.submit(
+            MutationReview.capture(
+                MutationReview.Mode.APPLY,
+                fixture.engines.current().orElseThrow(),
+                fixture.site,
+                fixture.config,
+                "sandbox",
+                plan.id()));
+    run.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    var panel = new AtomicReference<MutationPanel>();
+    var shownFindings = new ArrayList<EngineFinding>();
+    SwingUtilities.invokeAndWait(() -> {
+      panel.set(
+          new MutationPanel(
+              fixture.site,
+              runs,
+              MutationReview.Mode.APPLY,
+              fixture.engines,
+              MutationReview::capture));
+      panel.get().onShowFinding(shownFindings::add);
+    });
+    try {
+      awaitRuns(panel.get(), 1);
+      read(panel.get(), run);
+      SwingUtilities.invokeAndWait(() -> {
+        var button = (JButton) ExtensionUiFixture.named(panel.get(), "mutationShowInView");
+        assertEquals("Show in view", button.getText());
+        assertEquals("scene.show-finding", button.getActionCommand());
+        assertTrue(button.isVisible() && button.getParent().isVisible() && button.isFocusable());
+        button.doClick(0);
+      });
+      assertEquals(List.of("AE6019"), shownFindings.stream().map(EngineFinding::code).toList());
+    } finally {
+      SwingUtilities.invokeAndWait(panel.get()::close);
+    }
+  }
+
+  /// An Apply can settle two earlier changes that were cut off, and then names both.
+  @Test
+  void eachFindingWithCellsHasItsOwnWayIntoTheView(@TempDir Path temporary) throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    var plan = fixture.savePlan(7, 7);
+    var one = recorded("apply-reconciled-not-put-back-json", plan.id());
+    var finding = one.substring(one.indexOf("[{\"cause\"") + 1, one.lastIndexOf("]}"));
+    var two =
+        one.replace(finding, finding + "," + finding.replace("r-000000000001", "r-000000000002"));
+    var result = new ProcessRunner.Nonzero(1, two, "", ProcessLifecycleFixtures.exited());
+    var runs = MutationTestRuns.create(() -> command(result), Duration.ofMinutes(1), CONSISTENT);
+    var run =
+        runs.submit(
+            MutationReview.capture(
+                MutationReview.Mode.APPLY,
+                fixture.engines.current().orElseThrow(),
+                fixture.site,
+                fixture.config,
+                "sandbox",
+                plan.id()));
+    run.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    var panel = new AtomicReference<MutationPanel>();
+    var shownFindings = new ArrayList<EngineFinding>();
+    SwingUtilities.invokeAndWait(() -> {
+      panel.set(
+          new MutationPanel(
+              fixture.site,
+              runs,
+              MutationReview.Mode.APPLY,
+              fixture.engines,
+              MutationReview::capture));
+      panel.get().onShowFinding(shownFindings::add);
+    });
+    try {
+      awaitRuns(panel.get(), 1);
+      read(panel.get(), run);
+      SwingUtilities.invokeAndWait(() -> {
+        var buttons = new ArrayList<JButton>();
+        buttons(panel.get(), buttons);
+        assertEquals(
+            List.of("Show cells of r-000000000001 in view", "Show cells of r-000000000002 in view"),
+            buttons.stream().map(JButton::getText).toList());
+        buttons.getLast().doClick(0);
+      });
+      assertEquals(
+          List.of("r-000000000002"), shownFindings.stream().map(EngineFinding::name).toList());
+    } finally {
+      SwingUtilities.invokeAndWait(panel.get()::close);
+    }
+  }
+
+  private static void buttons(Component component, List<JButton> found) {
+    if (component instanceof JButton button && "mutationShowInView".equals(button.getName()))
+      found.add(button);
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) buttons(child, found);
   }
 
   /// The result is read from the top: how it ended, which command it was, what it means and the

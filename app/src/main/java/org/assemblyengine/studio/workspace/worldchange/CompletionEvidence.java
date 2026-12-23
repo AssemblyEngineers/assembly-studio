@@ -64,6 +64,13 @@ record CompletionEvidence(
     return beforeLaunch && reported.status() == MutationOutcome.Status.REVIEW_REFUSED;
   }
 
+  /// Whether the report names only cells that an earlier change left behind.
+  boolean onlyEarlierCellsLeft() {
+    var events = reported.reportedEvents();
+    return reported.status() == MutationOutcome.Status.REPORTED_REFUSAL
+        && events.onlyEarlierCellsLeft();
+  }
+
   boolean stagesReported() {
     var events = reported.reportedEvents();
     return events != null && !events.reportedStages().isEmpty();

@@ -1,0 +1,2 @@
+{"command":"apply","event":"started","plan_id":"p-fa33de085ac59a25","server":"sandbox"}
+{"event":"refused","findings":[{"cause":"changed","cells":[[1,0,0],[2,0,0]],"code":"AE6019","message":"The failed receipt r-000000000001 left cells that could not be put back: changed.","name":"r-000000000001","path":"receipts/r-000000000001"}]}

@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import javax.swing.SwingUtilities;
@@ -53,6 +54,8 @@ public final class SceneMarks {
   private Consumer<Finding> goToSource;
   private Finding sourceFinding;
   private List<Finding> shown = List.of();
+  private List<Finding> listed = List.of();
+  private Finding unlisted;
   // Whether a selection in the list came from a click on a marker, which does not move the camera.
   private boolean clicking;
   private PlanLayer.State framed;
@@ -235,7 +238,21 @@ public final class SceneMarks {
   public void findingsShown(List<Finding> next) {
     if (closed) return;
     if (sourceFinding != null && !next.contains(sourceFinding)) clearFindingProblem();
-    shown = List.copyOf(next);
+    listed = List.copyOf(next);
+    mark();
+  }
+
+  /// A command's report can show a finding that the list doesn't hold. It is marked beside the
+  /// listed ones until another finding is shown or selected.
+  private void markAlso(Finding finding) {
+    unlisted = finding;
+    mark();
+  }
+
+  private void mark() {
+    var all = new ArrayList<>(listed);
+    if (unlisted != null && !all.contains(unlisted)) all.add(unlisted);
+    shown = List.copyOf(all);
     var list = new ArrayList<FindingLayer.Marker>();
     for (int i = 0; i < shown.size(); i++) {
       var cells = shown.get(i).cells().cells();
@@ -267,7 +284,7 @@ public final class SceneMarks {
     var finding = shown.get(id.get());
     clicking = true;
     try {
-      if (select.test(finding)) pane.pickNote(describe(finding));
+      if (finding.equals(unlisted) || select.test(finding)) pane.pickNote(describe(finding));
       else
         showSourceAction(
             finding, "This finding is no longer in the list.", findingDetails(finding));
@@ -292,6 +309,7 @@ public final class SceneMarks {
     if (closed || clicking) return;
     clearFindingProblem();
     if (finding == null) return;
+    if (unlisted != null && !finding.equals(unlisted)) markAlso(null);
     if (!markers.isVisible() || finding.cells().isEmpty()) return;
     lookAt(finding);
   }
@@ -321,6 +339,8 @@ public final class SceneMarks {
     }
     pane.setMode(ViewMode.SCENE);
     markers.setVisible(true);
+    var extra = listed.contains(finding) ? null : finding;
+    if (!Objects.equals(extra, unlisted)) markAlso(extra);
     var cells = finding.cells().cells();
     int[] low = {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE};
     int[] high = {Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE};

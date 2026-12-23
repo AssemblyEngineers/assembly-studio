@@ -13,6 +13,7 @@ import java.awt.Container;
 import java.awt.Point;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -34,15 +35,19 @@ import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.text.BadLocationException;
 import org.assemblyengine.studio.artifacts.ReceiptInspection.RecordedStatus;
+import org.assemblyengine.studio.cli.CheckEvents;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.workspace.ApplyReceiptFixture;
+import org.assemblyengine.studio.workspace.SwingTestSignals;
 import org.assemblyengine.studio.workspace.command.CommandFixture;
 import org.assemblyengine.studio.workspace.command.CommandTarget;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
@@ -132,6 +137,71 @@ class CheckEvidencePanelTest {
     } finally {
       release.countDown();
       SwingUtilities.invokeAndWait(() -> panel.get().close());
+    }
+  }
+
+  @Test
+  void anUncheckedChangeShowsEveryFindingAndOffersThem() throws Exception {
+    var receipt = "r-000000000001";
+    new ApplyReceiptFixture(receipt, CommandFixture.PLAN_A, "sandbox").save(temporary);
+    String stream;
+    try (var in =
+        CheckEvidencePanelTest.class.getResourceAsStream(
+            "/cli/check/check-not-checked-failed-not-put-back-capped.jsonl")) {
+      stream = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+    }
+    var result = CheckEvents.parse(stream, 0, receipt, "3490");
+    var report =
+        new CommandReport(
+            "Checked",
+            stream,
+            "",
+            ProcessRunner.Lifecycle.notLaunched(),
+            new CommandReport.Check(result));
+    var panel = new AtomicReference<CheckEvidencePanel>();
+    var opened = new AtomicReference<List<EngineFinding>>();
+    SwingUtilities.invokeAndWait(() -> {
+      panel.set(
+          new CheckEvidencePanel(
+              temporary,
+              () ->
+                  new CheckEvidencePanel.Run() {
+                    public CommandReport run(Invocation invocation) {
+                      return report;
+                    }
+
+                    public void cancel() {}
+                  },
+              () -> {}));
+      var p = panel.get();
+      LocalCommandPanel.withEngine(p, WorkspaceEngine.fixed(new Engine(temporary.resolve("ae"))));
+      p.bindResultAction(entry -> opened.set(entry.uncheckedFindings()));
+      field(p, "Receipt").setText(receipt);
+      field(p, "Snapshot").setText("3490");
+      button(p, "Run").doClick();
+    });
+    try {
+      SwingTestSignals.awaitState(
+          () -> area(panel.get(), "Summary").getText().startsWith("This applied change"),
+          "the check's summary");
+      SwingUtilities.invokeAndWait(() -> {
+        var summary = area(panel.get(), "Summary").getText();
+        assertTrue(summary.contains("was not checked: not_done."), summary);
+        assertTrue(summary.contains("left cells that could not be put back"), summary);
+        assertTrue(
+            summary.contains(
+                "X\u00a015,\u00a0Y\u00a00,\u00a0Z\u00a00; X\u00a00,\u00a0Y\u00a00,\u00a0Z\u00a01."),
+            summary);
+        assertTrue(summary.endsWith("4 more cells are not listed."), summary);
+        var action = button(panel.get(), "ResultAction");
+        assertEquals("Show findings", action.getText());
+        assertTrue(action.isVisible());
+        action.doClick(0);
+      });
+      assertEquals(
+          List.of("AE6010", "AE6019"), opened.get().stream().map(EngineFinding::code).toList());
+    } finally {
+      SwingUtilities.invokeAndWait(panel.get()::close);
     }
   }
 

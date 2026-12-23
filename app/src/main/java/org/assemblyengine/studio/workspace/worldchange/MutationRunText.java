@@ -1,12 +1,15 @@
 package org.assemblyengine.studio.workspace.worldchange;
 
+import java.util.List;
 import java.util.stream.Collectors;
 import org.assemblyengine.studio.cli.MutationEvents;
 import org.assemblyengine.studio.cli.MutationOutcome;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.StagePresentation;
+import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.FindingReport;
 
 /// The words for a frozen command and for a saved run of one.
 ///
@@ -84,12 +87,12 @@ final class MutationRunText {
   }
 
   /// Process output can identify a receipt even when its local evidence still needs recovery.
-  record ReportedResult(String receipt, String text) {}
+  record ReportedResult(String receipt, String text, List<EngineFinding> findings) {}
 
   /// What the engine reported of a finished run: the receipt it named, if any, and its words.
   static ReportedResult reported(MutationOutcome.Result result, MutationReview review) {
     var events = result.reportedEvents();
-    if (events == null) return new ReportedResult(null, "");
+    if (events == null) return new ReportedResult(null, "", List.of());
     var terminal = events.reportedTerminal();
     String receipt = terminal == null ? null : terminal.receiptId();
     var text = new StringBuilder(terminalText(terminal, result.status()));
@@ -104,14 +107,15 @@ final class MutationRunText {
                   .map(s -> Long.toString(StagePresentation.number(s.stage())))
                   .collect(Collectors.joining(", ")));
     }
-    return new ReportedResult(receipt, text.toString());
+    return new ReportedResult(
+        receipt, text.toString(), terminal == null ? List.of() : terminal.findings());
   }
 
   private static String terminalText(
       MutationEvents.Terminal terminal, MutationOutcome.Status status) {
     if (terminal == null) return "";
     if (!terminal.findings().isEmpty())
-      return "\nEngine output: " + terminal.findings().getFirst().message();
+      return "\nEngine output: " + FindingReport.text(terminal.findings());
     if (terminal.faultMessage() != null) return "\nEngine output: " + terminal.faultMessage();
     if (status != MutationOutcome.Status.REPORTED_SUCCESS) return "";
     return terminal.receiptId() == null
@@ -236,8 +240,13 @@ final class MutationRunText {
               "\nThese saved results may be out of date. Files and the world may have changed since this command ran.");
         });
     if (notStarted) return text.toString();
-    return text.append(
-            "\nThese process reports do not prove the current state of the world or the saved records. Inspect the site’s records and fetch a world snapshot to check them. If the command may still be running, check and stop it and its child processes before trying again.")
-        .toString();
+    text.append(
+        "\nThese process reports do not prove the current state of the world or the saved records. Inspect the site’s records and fetch a world snapshot to check them.");
+    var events = result.reportedEvents();
+    // This one ended by itself, and another run is how it goes on.
+    if (events == null || !events.onlyEarlierCellsLeft())
+      text.append(
+          " If the command may still be running, check and stop it and its child processes before trying again.");
+    return text.toString();
   }
 }
