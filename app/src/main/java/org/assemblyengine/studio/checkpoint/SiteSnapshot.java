@@ -109,6 +109,7 @@ final class SiteSnapshot {
   private List<String> snapshotData(List<String> design, List<String> present, List<String> scope)
       throws IOException {
     var data = new TreeSet<>(SiteFiles.namedData(site, design, present));
+    data.addAll(SiteFiles.kitFiles(present));
     // A reviewed edit can change a data file and remove its last reference in the same decision.
     var existing = Set.copyOf(present);
     for (var path : scope)

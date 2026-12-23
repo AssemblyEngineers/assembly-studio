@@ -16,13 +16,15 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.DesignCellsFile;
 
 /// Studio's copy of a site's design from one moment: its design files, the data files they name,
-/// the component stores declared for that checkpoint, and the Engine's design cells. It never
-/// changes once taken. Paths are relative to the site, joined with `/`.
+/// every kit file under `data/`, the component stores declared for that checkpoint, and the
+/// Engine's design cells. It never changes once taken. Paths are relative to the site, joined with
+/// `/`.
 ///
 /// @param id the number the store gave it, which grows with each checkpoint taken
 /// @param created when it was taken
 /// @param designFiles every design file, sorted, with `site.ae` among them
-/// @param dataFiles the data files a design file named, that existed then, sorted
+/// @param dataFiles the data files a design file named, that existed then, and every kit file under
+///   `data/`, sorted. A checkpoint from before Studio kept every kit holds only the named ones
 /// @param knownData every file under `data/` then, named or not, sorted: a file that is not in this
 ///   list was created later, which is what a restore deletes
 /// @param storePaths the declared component store directories, sorted
@@ -47,7 +49,9 @@ public record Checkpoint(
 
   private static final String MANIFEST = "manifest.json";
   private static final int LEGACY_FORMAT = 1;
-  private static final int FORMAT = 2;
+  // Data files were only those a design named.
+  private static final int NAMED_DATA_FORMAT = 2;
+  private static final int FORMAT = 3;
 
   public Checkpoint {
     designFiles = List.copyOf(designFiles);
@@ -100,8 +104,9 @@ public record Checkpoint(
   }
 
   /// Reads the manifest of the checkpoint in `directory`. Format 1 manifests have no component
-  /// stores; any other unknown format is refused. Every entry must be a plain path inside `site`,
-  /// covered by its category, and named once.
+  /// stores, and formats 1 and 2 list only the kits a design named; any other unknown format is
+  /// refused. Every entry must be a plain path inside `site`, covered by its category, and named
+  /// once.
   ///
   /// @throws IOException if the manifest is missing, unreadable or breaks one of those rules
   static Checkpoint read(Path site, long id, Path directory) throws IOException {
@@ -110,7 +115,9 @@ public record Checkpoint(
       var json = Json.object(Json.read(manifest));
       var format = json.get("format");
       boolean legacy = Long.valueOf(LEGACY_FORMAT).equals(format);
-      if (!legacy && !Long.valueOf(FORMAT).equals(format))
+      if (!legacy
+          && !Long.valueOf(NAMED_DATA_FORMAT).equals(format)
+          && !Long.valueOf(FORMAT).equals(format))
         throw new IOException("Unknown checkpoint format in " + manifest);
       var digests = new LinkedHashMap<String, String>();
       var design = readEntries(site, json.get("design"), digests, SiteFiles::designPath);
@@ -181,7 +188,7 @@ public record Checkpoint(
     StoreFiles.replace(directory.resolve(MANIFEST), manifestText());
   }
 
-  /// The manifest's exact text, which earlier Studio versions also read.
+  /// The manifest's exact text.
   String manifestText() {
     var out = new StringBuilder("{\"format\":").append(FORMAT);
     out.append(",\"id\":").append(id);

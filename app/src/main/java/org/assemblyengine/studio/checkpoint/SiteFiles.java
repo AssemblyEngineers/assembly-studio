@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
@@ -27,7 +28,8 @@ import org.assemblyengine.studio.contracts.SitePath;
 /// whose name starts with a dot and anything under `data/` at the root. A link is never followed
 /// and never copied. A component may separately declare a store directory under `.ae/` to be copied
 /// as data. All files under `data/solved/` and `data/stores/` are covered independently of
-/// declarations or design text.
+/// declarations or design text, and so is every kit file under `data/`: `ae fmt` rewrites those
+/// whether or not a design names them.
 ///
 /// Which data files a design file names depends on the members its kinds declare as data files, and
 /// the kinds come from extensions that Studio does not load. So the data files are found by what
@@ -38,6 +40,12 @@ import org.assemblyengine.studio.contracts.SitePath;
 public final class SiteFiles {
   private static final String DATA = "data";
   private static final String STORES = ".ae/";
+  private static final String KIT = ".aekit";
+
+  // The depth the kit picker walks.
+  private static final int MAX_KIT_NAMES = 8;
+  static final int MAX_KITS = 10_000;
+
   private static final Pattern STORE_DIRECTORY = Pattern.compile("[a-zA-Z0-9_.-]*[a-zA-Z0-9_-]");
 
   private static final Pattern DATA_PATH =
@@ -205,8 +213,38 @@ public final class SiteFiles {
     return path.startsWith("data/solved/") || path.startsWith("data/stores/");
   }
 
+  static boolean kitPath(String path) {
+    return path.startsWith(DATA + "/") && path.endsWith(KIT);
+  }
+
+  /// The kit files among `present`, which is [#dataFiles] and so holds no link and nothing outside
+  /// the site.
+  ///
+  /// @throws IOException if a kit lies deeper, or there are more of them, than a checkpoint takes
+  ///   in. A checkpoint that took some and not others would leave a rewrite that Review neither
+  ///   shows nor restores.
+  static List<String> kitFiles(List<String> present) throws IOException {
+    var kits = present.stream().filter(SiteFiles::kitPath).toList();
+    for (var kit : kits)
+      if (kit.split("/").length > MAX_KIT_NAMES)
+        throw new IOException(
+            kit
+                + " is too many folders deep for a checkpoint to take in. Move it to a shallower"
+                + " folder, then try again.");
+    if (kits.size() > MAX_KITS)
+      throw new IOException(
+          String.format(
+              Locale.ROOT,
+              "data holds more than %,d kit files, too many for a checkpoint to take in.",
+              MAX_KITS));
+    return kits;
+  }
+
+  /// Whether a checkpoint may list `path` with its data files. A kit may have any name, since no
+  /// design has to name it.
   static boolean namedDataPath(String path) {
     return solveData(path)
+        || kitPath(path)
         || path.startsWith(DATA + "/")
             && DATA_PATH.matcher(path.substring(DATA.length() + 1)).matches();
   }

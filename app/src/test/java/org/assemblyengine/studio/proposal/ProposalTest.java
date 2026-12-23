@@ -487,6 +487,54 @@ class ProposalTest {
   }
 
   @Test
+  void aKitThatOnlyARecordFieldNamesIsReviewedAndRestored() throws Exception {
+    write("deck.ae", "span deck {\n  style = { kit = \"kits/wall.aekit\" }\n}\n");
+    write("data/kits/wall.aekit", "first\n");
+    var proposal = open();
+    proposal.start(Optional.empty());
+    write("data/kits/wall.aekit", "formatted\n");
+
+    var diff = file(proposal.review(Optional.empty(), ""), "data/kits/wall.aekit");
+    assertEquals("first\n", diff.before());
+    assertEquals("formatted\n", diff.after());
+    proposal.reject();
+
+    assertEquals("first\n", read("data/kits/wall.aekit"));
+  }
+
+  /// A checkpoint from before Studio kept every kit holds none that a design did not name.
+  @Test
+  void aReviewFromBeforeKitsWereKeptShowsOnlyNewKitsAndCanStillBeKept() throws Exception {
+    write("data/kits/old.aekit", "old\n");
+    write("data/kits/edited.aekit", "before\n");
+    var proposal = open();
+    var taken = proposal.start(Optional.empty());
+    var manifest = taken.directory().resolve("manifest.json");
+    var written = Files.readString(manifest);
+    for (var kit : List.of("data/kits/edited.aekit", "data/kits/old.aekit"))
+      written =
+          written.replace(
+              "{\"path\":\"" + kit + "\",\"sha256\":\"" + taken.digests().get(kit) + "\"},", "");
+    Files.writeString(manifest, written.replace("\"format\":3", "\"format\":2"));
+    var reopened = open();
+    write("data/kits/edited.aekit", "after\n");
+    write("data/kits/new.aekit", "new\n");
+
+    var shown = reopened.review(Optional.empty(), "");
+
+    assertEquals(
+        List.of("data/kits/new.aekit"), shown.files().stream().map(Review.FileDiff::path).toList());
+    assertEquals(Map.of(), shown.compared().referencedData());
+    var accepted = reopened.acceptForHistory(shown, Optional.empty());
+    assertTrue(accepted.files().after().contains("data/kits/old.aekit"));
+    assertEquals(Map.of(), accepted.files().referencedData());
+    reopened.replayAcceptance(accepted, false);
+    assertEquals("old\n", read("data/kits/old.aekit"));
+    assertEquals("after\n", read("data/kits/edited.aekit"));
+    assertFalse(Files.exists(site.resolve("data/kits/new.aekit")));
+  }
+
+  @Test
   void finishingAgentReviewCannotSweepInAnUnreviewedDataFile() throws Exception {
     write("data/loose.bin", "existing outside checkpoint coverage");
     var proposal = open();
