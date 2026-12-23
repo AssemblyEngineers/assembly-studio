@@ -7,18 +7,23 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Container;
 import java.awt.Window;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import javax.swing.AbstractButton;
 import javax.swing.JDialog;
 import javax.swing.JFrame;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.workspace.command.CommandFixture;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
@@ -40,6 +45,8 @@ class CommandWindowTest {
   private static final String SECOND = "r-000000000002";
 
   @TempDir Path site;
+  // A command takes only a site and an engine named without links.
+  private Path root;
   private JFrame frame;
   private WorkspaceView workspace;
   private final MutationRuns runs = new MutationRuns();
@@ -47,23 +54,29 @@ class CommandWindowTest {
   @BeforeEach
   void open() throws Exception {
     Files.writeString(site.resolve("site.ae"), "site = {}\n");
+    root = site.toRealPath();
     for (var receipt : java.util.List.of(FIRST, SECOND)) {
       new ApplyReceiptFixture(receipt, CommandFixture.PLAN_A, "sandbox").save(site);
     }
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      workspace =
-          WorkspaceView.of(DemoSite.openLocal(site))
-              .changeTheme(ignored -> {})
-              .mutationRuns(runs)
-              .engine(WorkspaceEngine.none())
-              .build();
       frame = new JFrame("Command windows");
-      frame.setContentPane(workspace);
-      frame.setSize(960, 640);
-      frame.setVisible(true);
+      open(WorkspaceEngine.none());
     });
     WorkspaceTestSupport.awaitLoaded(workspace);
+  }
+
+  /// Puts a workspace with `engines` in the frame.
+  private void open(WorkspaceEngine engines) {
+    workspace =
+        WorkspaceView.of(DemoSite.openLocal(root))
+            .changeTheme(ignored -> {})
+            .mutationRuns(runs)
+            .engine(engines)
+            .build();
+    frame.setContentPane(workspace);
+    frame.setSize(960, 640);
+    frame.setVisible(true);
   }
 
   @AfterEach
@@ -171,6 +184,67 @@ class CommandWindowTest {
         assertEquals(StudioTheme.color("text-secondary"), form.labelAt(2, 0).getForeground());
       });
     }
+  }
+
+  /// The window binds what "Show findings" does, so only its own Check form can show it works.
+  @Test
+  void checkShowsTheFindingsOfAChangeItCouldNotCheck(@TempDir Path tools) throws Exception {
+    var answer = tools.resolve("events.jsonl");
+    try (var recorded =
+        getClass()
+            .getResourceAsStream("/cli/check/check-not-checked-failed-not-put-back-capped.jsonl")) {
+      Files.copy(recorded, answer);
+    }
+    var ae = Files.writeString(tools.resolve("ae"), "#!/bin/sh\ncat '" + answer + "'\n");
+    assertTrue(ae.toFile().setExecutable(true));
+    var engine = ae.toRealPath();
+    SwingUtilities.invokeAndWait(() -> {
+      workspace.dispose();
+      open(WorkspaceEngine.fixed(new Engine(engine)));
+    });
+    WorkspaceTestSupport.awaitLoaded(workspace);
+    SwingUtilities.invokeAndWait(() -> check(FIRST));
+    awaitState(() -> showing(PlanTestHooks.checkEvidencePanelClass()), "the Check receipt form");
+    var dialog = onEdt(() -> onlyDialog());
+    var panel = onEdt(() -> (LocalCommandPanel) dialog.getContentPane());
+    awaitState(
+        () -> FIRST.equals(CommandTestHooks.selectedTarget(panel)), "Check to target the receipt");
+    var run = (AbstractButton) onEdt(() -> ExtensionUiFixture.named(panel, "checkEvidenceRun"));
+    var snapshot =
+        (JTextField) onEdt(() -> ExtensionUiFixture.named(panel, "checkEvidenceSnapshot"));
+    // The form reads the site's choices again as its window opens, which empties what was typed.
+    awaitState(
+        () -> {
+          if (!"3490".equals(snapshot.getText())) snapshot.setText("3490");
+          return Buttons.acts(run);
+        },
+        "a check that can run",
+        30);
+    SwingUtilities.invokeAndWait(() -> run.doClick(0));
+    awaitState(() -> button(dialog, "Show findings") != null, "the way to the findings", 30);
+
+    SwingUtilities.invokeAndWait(() -> button(dialog, "Show findings").doClick(0));
+
+    awaitState(
+        () ->
+            workspace.allFindings().selectedFinding() != null
+                && workspace.allFindings().selectedFinding().code().equals("AE6010"),
+        "the check's findings in the list",
+        30);
+    SwingUtilities.invokeAndWait(() -> assertFalse(dialog.isShowing()));
+  }
+
+  private static AbstractButton button(Container part, String label) {
+    for (var child : part.getComponents()) {
+      if (child instanceof AbstractButton button
+          && button.isShowing()
+          && label.equals(button.getText())) return button;
+      if (child instanceof Container container) {
+        var found = button(container, label);
+        if (found != null) return found;
+      }
+    }
+    return null;
   }
 
   private boolean showing(Class<?> type) {
