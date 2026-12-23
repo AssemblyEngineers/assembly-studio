@@ -763,11 +763,18 @@ public final class KitEditor extends StudioPanel {
   public void chooseFill(String id) {
     for (int i = 0; i < fills.size(); i++)
       if (fills.get(i).id().equals(id)) {
-        palette.setSelectedIndex(i);
+        choose(i);
         return;
       }
-    if (id.isEmpty()) palette.setSelectedIndex(fills.size());
+    if (id.isEmpty()) choose(fills.size());
     else throw new IllegalArgumentException("No fill " + id);
+  }
+
+  /// Chooses the palette row at `index` and brings it into view, also when it was chosen already
+  /// and has since been scrolled away.
+  private void choose(int index) {
+    palette.setSelectedIndex(index);
+    palette.ensureIndexIsVisible(index);
   }
 
   /// Moves the cursor to a cell, counted from the top left.
@@ -807,10 +814,14 @@ public final class KitEditor extends StudioPanel {
     onChange.run();
   }
 
-  /// Whether the painting, with `id` just put in a cell, needs more letters than the legend has
-  /// left, which no save could give.
+  /// Whether `id`, just put in a cell, has no letter and the painting now needs more letters than
+  /// the legend has left, which no save could give. A paint with a letter is always taken: after a
+  /// save uses the last letters, painting with one is how the others are painted over.
   private boolean noLetterFor(String id) {
-    return details != null && !id.isEmpty() && details.unlettered(kit()).size() > details.free();
+    return details != null
+        && !id.isEmpty()
+        && details.letter(id).isEmpty()
+        && details.unlettered(kit()).size() > details.free();
   }
 
   private String noLetterReason(String paint) {
@@ -932,7 +943,7 @@ public final class KitEditor extends StudioPanel {
           bind(
               KeyStroke.getKeyStroke(KeyEvent.VK_0 + digit, 0),
               "fill" + digit,
-              () -> palette.setSelectedIndex(index));
+              () -> choose(index));
       }
       var mouse =
           new MouseAdapter() {

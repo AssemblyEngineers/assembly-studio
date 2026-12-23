@@ -80,7 +80,9 @@ final class KitLetters {
   Standing standing(String paint) {
     if (details.letter(paint).isPresent()) return Standing.LEGEND;
     if (painting == null) return Standing.ABSENT;
-    if (used.contains(paint)) return Standing.ON_SAVE;
+    // A save can take the last letters while other paint goes in, so a paint in use may have none.
+    if (used.contains(paint))
+      return used.size() > details.free() ? Standing.NONE_LEFT : Standing.ON_SAVE;
     return used.size() < details.free() ? Standing.IF_PAINTED : Standing.NONE_LEFT;
   }
 
