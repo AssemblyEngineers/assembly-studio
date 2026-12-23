@@ -1,23 +1,31 @@
 package org.assemblyengine.studio.view3d;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Color;
 import java.awt.event.ActionEvent;
+import java.awt.event.HierarchyEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import javax.swing.JComponent;
+import javax.swing.RepaintManager;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -77,19 +85,196 @@ class KitPreviewCanvasTest {
   }
 
   @Test
-  void aBuildThatPaintingHasOvertakenIsNotStarted() throws Exception {
+  void oneBuildRunsAtATimeAndOnlyTheNewestWaits() throws Exception {
     var builds = new ArrayList<Runnable>();
-    var events = new ArrayList<Runnable>();
-    var canvas = canvas(new KitPreviewFixtures.Scene(null), builds::add, events::add);
+    var shown = new ArrayList<Integer>();
+    var painted =
+        new ArrayDeque<>(
+            List.of(bay("minecraft:stone", 2, 1, null), bay("minecraft:stone", 3, 1, null)));
+    var made = new AtomicReference<KitPreviewCanvas>();
     onEdt(() -> {
+      made.set(
+          new KitPreviewCanvas(
+              new KitPreviewFixtures.Scene(null),
+              builds::add,
+              Runnable::run,
+              () -> {
+                var canvas = made.get();
+                shown.add(quads(canvas));
+                // Painting on while the first build still runs.
+                while (!painted.isEmpty()) canvas.show(painted.poll());
+                assertEquals(1, builds.size(), "one build runs");
+              },
+              cause -> {}));
+      var canvas = made.get();
       canvas.show(bay("minecraft:stone", 1, 1, null));
-      canvas.show(bay("minecraft:stone", 3, 1, null));
       builds.get(0).run();
-      assertTrue(events.isEmpty());
+      // Cubes in a row: the two ends and four sides each.
+      assertEquals(List.of(6, 14), shown, "the bay painted over while it waited is not built");
+      canvas.show(bay("minecraft:stone", 4, 1, null));
+      canvas.show(bay("minecraft:stone", 5, 1, null));
+      assertEquals(2, builds.size(), "nothing runs, so a build is started, and only one");
+      canvas.close();
       builds.get(1).run();
-      assertEquals(1, events.size());
+      assertEquals(2, shown.size(), "a closed preview builds nothing");
+    });
+  }
+
+  @Test
+  void theBayIsDrawnAlongThePathWithItsRowsDownAndItsColumnsToTheRight() throws Exception {
+    var canvas = canvas(new KitPreviewFixtures.Scene(null), Runnable::run, Runnable::run);
+    var cell = new KitPreviewCanvas.Cell(2, 0, "minecraft:stone", Map.of(), PAINT);
+    onEdt(() -> {
+      // The top right cell of a section 3 wide and 2 high, in a bay of 4.
+      canvas.show(new KitPreviewCanvas.Bay(3, 2, 4, List.of(cell), null));
+      assertArrayEquals(new int[] {0, 4, 1, 2, 2, 3}, box(canvas));
       canvas.close();
     });
+  }
+
+  @Test
+  void airIsDrawnAsNothingAndALiquidAsItsPaintColor() throws Exception {
+    var canvas = canvas(new KitPreviewFixtures.Scene(null), Runnable::run, Runnable::run);
+    onEdt(() -> {
+      for (var air : List.of("minecraft:air", "minecraft:cave_air", "minecraft:void_air")) {
+        canvas.show(bay(air, 2, 1, null));
+        assertEquals(0, quads(canvas), air);
+        assertEquals(List.of(), canvas.plain(), air);
+      }
+      canvas.show(bay("minecraft:water", 1, 1, null));
+      assertEquals(6, quads(canvas));
+      assertEquals(List.of("minecraft:water"), canvas.plain());
+      canvas.close();
+    });
+  }
+
+  @Test
+  void aPropertyTheKitWritesStaysOverTheBlockListsDefault() {
+    var list = BlockList.read(KitPreviewFixtures.blockList(temporary), null);
+    var complete = list.complete(WALL, Map.of("up", "false"));
+    assertEquals("false", complete.get("up"));
+    assertEquals("none", complete.get("north"));
+  }
+
+  @Test
+  void aFinishedBuildAsksForAPaint() throws Exception {
+    var events = new ArrayList<Runnable>();
+    var canvas = canvas(new KitPreviewFixtures.Scene(null), Runnable::run, events::add);
+    var asked = new AtomicInteger();
+    onEdt(() -> {
+      var before = RepaintManager.currentManager(canvas);
+      RepaintManager.setCurrentManager(
+          new RepaintManager() {
+            @Override
+            public void addDirtyRegion(JComponent component, int x, int y, int w, int h) {
+              if (component == canvas) asked.incrementAndGet();
+            }
+          });
+      try {
+        canvas.show(bay("minecraft:stone", 1, 1, null));
+        asked.set(0);
+        events.forEach(Runnable::run);
+        assertTrue(asked.get() > 0);
+      } finally {
+        RepaintManager.setCurrentManager(before);
+        canvas.close();
+      }
+    });
+  }
+
+  @Test
+  void aBuildThatFailsEndsThePreviewAndSaysWhy() throws Exception {
+    var scene = new KitPreviewFixtures.Scene(null);
+    var cause = new AtomicReference<Throwable>();
+    var made = new AtomicReference<KitPreviewCanvas>();
+    onEdt(() -> {
+      made.set(new KitPreviewCanvas(scene, Runnable::run, Runnable::run, () -> {}, cause::set));
+      // A cell with no block is no cell, so the build fails on it.
+      var cell = new KitPreviewCanvas.Cell(0, 0, null, Map.of(), PAINT);
+      made.get().show(new KitPreviewCanvas.Bay(1, 1, 1, List.of(cell), null));
+      assertNotNull(cause.get());
+      assertEquals(0, scene.listening());
+    });
+  }
+
+  @Test
+  void aDragTurnsTheView() throws Exception {
+    var canvas = canvas(new KitPreviewFixtures.Scene(null), Runnable::run, Runnable::run);
+    onEdt(() -> {
+      canvas.setSize(200, 200);
+      var start = canvas.view();
+      int held = InputEvent.BUTTON1_DOWN_MASK;
+      canvas.dispatchEvent(
+          new MouseEvent(
+              canvas, MouseEvent.MOUSE_PRESSED, 0, held, 50, 50, 1, false, MouseEvent.BUTTON1));
+      canvas.dispatchEvent(
+          new MouseEvent(
+              canvas, MouseEvent.MOUSE_DRAGGED, 1, held, 90, 70, 0, false, MouseEvent.NOBUTTON));
+      assertNotEquals(start.yaw(), canvas.view().yaw());
+      assertNotEquals(start.pitch(), canvas.view().pitch());
+      canvas.close();
+    });
+  }
+
+  @Test
+  void theFrameAskedForHasTheScreensPixels() throws Exception {
+    var canvas = canvas(new KitPreviewFixtures.Scene(null), Runnable::run, Runnable::run);
+    onEdt(() -> {
+      canvas.setSize(100, 80);
+      canvas.deviceScale(() -> 2);
+      var params = canvas.params();
+      assertEquals(200, params.width());
+      assertEquals(160, params.height());
+      assertEquals(2f, params.scale());
+      canvas.close();
+    });
+  }
+
+  @Test
+  void theRendererDrawsEachNewBuild() throws Exception {
+    var canvas = canvas(new KitPreviewFixtures.Scene(null), Runnable::run, Runnable::run);
+    var red = new KitPreviewCanvas.Cell(0, 0, "mod:missing", Map.of(), PAINT);
+    var green = new KitPreviewCanvas.Cell(0, 0, "mod:missing", Map.of(), 0x20D040);
+    onEdt(() -> {
+      canvas.setSize(200, 200);
+      canvas.show(new KitPreviewCanvas.Bay(1, 1, 2, List.of(red), null));
+      paintOnce(canvas);
+    });
+    var first = new Color(awaitFrame(canvas));
+    assertTrue(first.getRed() > first.getGreen(), first.toString());
+    // The same size of bay, so the view asks for nothing new by itself.
+    onEdt(() -> canvas.show(new KitPreviewCanvas.Bay(1, 1, 2, List.of(green), null)));
+    await(() -> {
+      var seen = new Color(middle(canvas));
+      return seen.getGreen() > 2 * seen.getRed();
+    });
+    onEdt(canvas::close);
+  }
+
+  @Test
+  void aPreviewNoLongerOnScreenLetsItsRendererGoUntilItIsPaintedAgain() throws Exception {
+    var canvas = canvas(new KitPreviewFixtures.Scene(null), Runnable::run, Runnable::run);
+    onEdt(() -> {
+      canvas.show(bay("minecraft:stone", 2, 2, null));
+      canvas.setSize(120, 120);
+      paintOnce(canvas);
+    });
+    var renderer = canvas.rendererForTest();
+    awaitFrame(canvas);
+    onEdt(() ->
+        canvas.dispatchEvent(
+            new HierarchyEvent(
+                canvas,
+                HierarchyEvent.HIERARCHY_CHANGED,
+                canvas,
+                null,
+                HierarchyEvent.SHOWING_CHANGED)));
+    assertNull(canvas.rendererForTest());
+    await(() -> !renderer.isAlive());
+    onEdt(() -> paintOnce(canvas));
+    awaitFrame(canvas);
+    assertNotEquals(renderer, canvas.rendererForTest());
+    onEdt(canvas::close);
   }
 
   @Test
@@ -206,24 +391,53 @@ class KitPreviewCanvasTest {
 
   /// The middle pixel of the first frame the preview paints that shows a block there.
   private static int awaitFrame(KitPreviewCanvas canvas) throws Exception {
-    var middle = new AtomicReference<Integer>();
+    var seen = new AtomicReference<Integer>();
     var background = canvas.getBackground().getRGB();
     await(() -> {
-      try {
-        onEdt(() -> {
-          var image =
-              new BufferedImage(canvas.getWidth(), canvas.getHeight(), BufferedImage.TYPE_INT_RGB);
-          var g = image.createGraphics();
-          canvas.paint(g);
-          g.dispose();
-          middle.set(image.getRGB(image.getWidth() / 2, image.getHeight() / 2));
-        });
-      } catch (Exception failure) {
-        throw new IllegalStateException(failure);
-      }
-      return middle.get() != background;
+      seen.set(middle(canvas));
+      return seen.get() != background;
     });
+    return seen.get();
+  }
+
+  /// The middle pixel of the preview as it paints now.
+  private static int middle(KitPreviewCanvas canvas) {
+    var middle = new AtomicReference<Integer>();
+    try {
+      onEdt(() -> {
+        var image =
+            new BufferedImage(canvas.getWidth(), canvas.getHeight(), BufferedImage.TYPE_INT_RGB);
+        var g = image.createGraphics();
+        canvas.paint(g);
+        g.dispose();
+        middle.set(image.getRGB(image.getWidth() / 2, image.getHeight() / 2));
+      });
+    } catch (Exception failure) {
+      throw new IllegalStateException(failure);
+    }
     return middle.get();
+  }
+
+  /// The least and greatest x, y and z of the corners drawn, in blocks.
+  private static int[] box(KitPreviewCanvas canvas) {
+    var box = new int[] {99, -99, 99, -99, 99, -99};
+    for (var mesh : canvas.designMeshes()) {
+      var vertices = mesh.vertices();
+      for (int vertex = 0; vertex < 4 * mesh.quadCount(); vertex++) {
+        int at = vertices.position() + vertex * TileMesh.VERTEX_BYTES;
+        var corner =
+            new int[] {
+              mesh.bounds().ox() + vertices.getShort(at) / 64,
+              vertices.getShort(at + 2) / 64,
+              mesh.bounds().oz() + vertices.getShort(at + 4) / 64
+            };
+        for (int axis = 0; axis < 3; axis++) {
+          box[2 * axis] = Math.min(box[2 * axis], corner[axis]);
+          box[2 * axis + 1] = Math.max(box[2 * axis + 1], corner[axis]);
+        }
+      }
+    }
+    return box;
   }
 
   private static void await(BooleanSupplier until) throws Exception {
