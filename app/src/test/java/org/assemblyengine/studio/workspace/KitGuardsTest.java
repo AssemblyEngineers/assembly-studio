@@ -232,7 +232,7 @@ class KitGuardsTest {
   }
 
   @Test
-  void anUndoOfKeptChangesWaitsForPaintingInAKit() throws Exception {
+  void undoingKeptChangesHoldsAKitAndRedoingThemWaitsForPainting() throws Exception {
     var changed = KitSite.TEXT.replace("|s.|", "|sw|");
     var directory = Files.createDirectories(temporary.resolve("kept-site"));
     FakeKitEngine.writeSite(directory, KitSite.TEXT);
@@ -255,22 +255,36 @@ class KitGuardsTest {
         return null;
       });
       awaitState(() -> !review.isOpen() && !review.busy(), "the kept changes");
-      var editor = site.openGrid();
+      var clean = site.openGrid();
+      var held = new CompletableFuture<String>();
+      var undone =
+          edt(() -> {
+            var undo = site.view.undoDesignEdit();
+            held.complete(clean.holdReason());
+            return undo;
+          });
+      assertEquals("Wait for the files to be restored.", held.get(10, TimeUnit.SECONDS));
+      assertEquals(Optional.empty(), undone.get(10, TimeUnit.SECONDS));
+      awaitState(() -> replaced(site, clean), "the grid read again");
+      var editor = edt(() -> site.view.kitPanes().editors().getFirst());
+      assertEquals(KitSite.TEXT, edt(editor::text));
       edt(() -> {
+        assertNull(editor.holdReason());
         editor.chooseFill("wood");
         editor.moveTo(0, 0);
         editor.paintCell();
         return null;
       });
+      awaitState(() -> !site.view.editorPanel().isBusy(), "the undo to end");
 
-      var refusal = edt(site.view::undoDesignEdit).get(10, TimeUnit.SECONDS);
+      var refusal = edt(site.view::redoDesignEdit).get(10, TimeUnit.SECONDS);
 
       assertEquals(
           Optional.of(
-              "Studio can’t undo Keep agent changes because data/kits/wall.aekit has changed."
+              "Studio can’t redo Keep agent changes because data/kits/wall.aekit has changed."
                   + " Your changes are kept."),
           refusal);
-      assertEquals(changed, site.text());
+      assertEquals(KitSite.TEXT, site.text());
       assertTrue(edt(editor::changed));
       edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS);
     }
