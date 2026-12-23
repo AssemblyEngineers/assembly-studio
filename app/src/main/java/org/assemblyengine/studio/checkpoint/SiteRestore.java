@@ -107,16 +107,21 @@ final class SiteRestore {
 
   /// The first part of `path` that is there under another spelling, as it is spelled now.
   private Optional<String> otherSpelling(String path) throws IOException {
-    if (path.startsWith(".ae/")) return Optional.empty();
     var names = path.split("/");
     var at = new StringBuilder();
-    for (var name : names) {
-      at.append(at.isEmpty() ? "" : "/").append(name);
+    // A component store's folder, and what is above it, is used as it is spelled.
+    int first = path.startsWith(".ae/") ? 2 : 0;
+    for (int i = 0; i < names.length; i++) {
+      at.append(at.isEmpty() ? "" : "/").append(names[i]);
+      if (i < first) continue;
       try {
         SitePath.requireWritable(site, Path.of(at.toString()));
         var found = SiteFiles.spelling(site, at.toString());
         if (found.isEmpty()) return found;
-        if (!found.get().equals(at.toString())) return found;
+        var here = SiteFiles.below(at.toString());
+        var there = SiteFiles.below(found.get());
+        if (!there.equals(here))
+          return Optional.of(at.substring(0, at.length() - here.length()) + there);
       } catch (IOException unwritable) {
         // Writing the file is refused for the same reason, and says it.
         return Optional.empty();
