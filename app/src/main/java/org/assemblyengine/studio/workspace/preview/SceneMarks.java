@@ -64,6 +64,8 @@ public final class SceneMarks {
   // The digest of the world snapshot the scene draws, or null when it is not known.
   private String drawnFrom;
   private Runnable showPlan;
+  // The last plan put on show, kept while none is.
+  private String lastPlan;
   // What a review of a proposal says about the cells it draws, or null.
   private String reviewText;
   private boolean closed;
@@ -157,6 +159,9 @@ public final class SceneMarks {
   ///   not known
   public void showPlan(Path site, String id, String madeFrom) {
     if (closed) return;
+    // A report about the last plan's cells says nothing about this one's.
+    if (lastPlan != null && !lastPlan.equals(id)) forgetUnlisted();
+    lastPlan = id;
     var directory = site.resolve(".ae").resolve("plans").resolve(id);
     var load = new PlanLoad(site, id, madeFrom, isDrawn(madeFrom));
     planLoad = load;
@@ -167,6 +172,8 @@ public final class SceneMarks {
   /// The scene now draws the world snapshot with the digest `snapshot`, or one Studio does not know
   /// for null. An open plan is drawn again when that changes what its Before can show.
   public void worldSnapshot(String snapshot) {
+    // A report's cells are what an earlier read of the world held.
+    if (!Objects.equals(snapshot, drawnFrom)) forgetUnlisted();
     drawnFrom = snapshot;
     var open = planLoad;
     if (open != null && open.worldIsBefore != isDrawn(open.madeFrom))
@@ -243,10 +250,16 @@ public final class SceneMarks {
   }
 
   /// A command's report can show a finding that the list doesn't hold. It is marked beside the
-  /// listed ones until another finding is shown or selected.
+  /// listed ones until another finding is shown or selected, the selection is cleared, or
+  /// [#forgetUnlisted] says it is out of date.
   private void markAlso(Finding finding) {
     unlisted = finding;
     mark();
+  }
+
+  /// Takes away the marker a report added. Call it when what the report said may no longer hold.
+  public void forgetUnlisted() {
+    if (!closed && unlisted != null) markAlso(null);
   }
 
   private void mark() {
@@ -308,8 +321,8 @@ public final class SceneMarks {
   public void findingSelected(Finding finding) {
     if (closed || clicking) return;
     clearFindingProblem();
+    if (!Objects.equals(finding, unlisted)) forgetUnlisted();
     if (finding == null) return;
-    if (unlisted != null && !finding.equals(unlisted)) markAlso(null);
     if (!markers.isVisible() || finding.cells().isEmpty()) return;
     lookAt(finding);
   }

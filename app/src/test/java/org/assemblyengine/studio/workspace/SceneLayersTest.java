@@ -397,37 +397,202 @@ class SceneLayersTest {
       throws Exception {
     var fixture = new StagedOperationFixture(temporary);
     var plan = fixture.savePlan(7, 7);
-    String stream;
+    var stream = notPutBack(plan.id(), "[[92,65,-40],[93,65,-40]]");
+    var runs = runs(new ProcessRunner.Nonzero(1, stream, "", ProcessLifecycleFixtures.exited()));
+    var run = apply(fixture, runs, plan.id());
+    until(() -> view.sceneLayers().findings().count() == 1);
+    SwingUtilities.invokeAndWait(this::hideToolPalette);
+    var panel = panelShowing(fixture, runs, run);
+
+    SwingUtilities.invokeAndWait(
+        () -> ((JButton) ExtensionUiFixture.named(panel, "mutationShowInView")).doClick(0));
+
+    // The list's one marker and the report's.
+    until(() -> view.sceneLayers().findings().count() == 2);
+    assertEquals(93.0, view.view3dPane().camera().x(), 0.001);
+
+    SwingUtilities.invokeAndWait(() -> {
+      for (var finding : Findings.of(site, Findings.Source.LIVE_AND_PLAN))
+        if (!finding.cells().isEmpty()) view.allFindings().select(finding);
+    });
+    until(() -> view.sceneLayers().findings().count() == 1);
+  }
+
+  private static Findings.Finding reported(long x) {
+    var finding =
+        EngineFinding.parse(
+            Map.of(
+                "code",
+                "AE6019",
+                "cause",
+                "changed",
+                "message",
+                "Left.",
+                "cells",
+                List.of(List.of(x, 65L, -40L))));
+    return Findings.fromEngine(List.of(finding)).getFirst();
+  }
+
+  private int markers() throws Exception {
+    return onUiThread(() -> view.sceneLayers().findings().count());
+  }
+
+  /// Marks of this test's own, once the view's list has settled, so only this test changes them.
+  private SceneMarks ownMarks() throws Exception {
+    WorkspaceTestSupport.awaitLoaded(view);
+    until(() -> view.sceneLayers().findings().count() == 1);
+    var marks = onUiThread(() -> new SceneMarks(view.view3dPane(), view.sceneLayers()));
+    SwingUtilities.invokeAndWait(() -> marks.findingsShown(List.of()));
+    return marks;
+  }
+
+  @Test
+  void aReportsMarkerStaysThroughARefreshAndGoesWhenItIsOutOfDate() throws Exception {
+    var marks = ownMarks();
+    var report = reported(92);
+    var listed = reported(93);
+    Runnable show = () -> marks.showFinding(report, ignored -> {});
+
+    SwingUtilities.invokeAndWait(() -> {
+      marks.worldSnapshot("first");
+      marks.findingsShown(List.of(listed));
+      show.run();
+    });
+    assertEquals(2, markers());
+    // The list is read again, and the same snapshot is named again.
+    SwingUtilities.invokeAndWait(() -> {
+      marks.findingsShown(List.of(listed));
+      marks.worldSnapshot("first");
+    });
+    assertEquals(2, markers());
+
+    SwingUtilities.invokeAndWait(() -> marks.findingSelected(null));
+    assertEquals(1, markers(), "a cleared selection");
+
+    SwingUtilities.invokeAndWait(show::run);
+    SwingUtilities.invokeAndWait(() -> marks.worldSnapshot("second"));
+    assertEquals(1, markers(), "another world snapshot");
+
+    SwingUtilities.invokeAndWait(() -> {
+      marks.showPlan(site.root(), PLAN, null);
+      show.run();
+      marks.showPlan(site.root(), PLAN, null);
+      marks.clearPlan();
+      marks.showPlan(site.root(), PLAN, null);
+    });
+    assertEquals(2, markers(), "the same plan, left and shown again");
+    SwingUtilities.invokeAndWait(() -> marks.showPlan(site.root(), "p-0000000000000000", null));
+    assertEquals(1, markers(), "another plan");
+  }
+
+  @Test
+  void aListedFindingGetsNoMarkerOfItsOwn() throws Exception {
+    var marks = ownMarks();
+    var listed = reported(92);
+
+    SwingUtilities.invokeAndWait(() -> {
+      marks.findingsShown(List.of(listed));
+      assertTrue(marks.showFinding(listed, ignored -> {}));
+    });
+    assertEquals(1, markers());
+    // Once the list drops it, nothing is left of it in the view.
+    SwingUtilities.invokeAndWait(() -> marks.findingsShown(List.of()));
+    assertEquals(0, markers());
+  }
+
+  /// A report's marker is in no list, so a click on it must not say the list has dropped it.
+  @Test
+  void clickingAReportsMarkerSaysWhereItIs(@TempDir Path temporary) throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    var plan = fixture.savePlan(7, 7);
+    var stream = notPutBack(plan.id(), "[[92,65,-40]]");
+    var runs = runs(new ProcessRunner.Nonzero(1, stream, "", ProcessLifecycleFixtures.exited()));
+    var run = apply(fixture, runs, plan.id());
+    WorkspaceTestSupport.awaitLoaded(view);
+    until(() -> view.sceneLayers().findings().count() == 1);
+    SwingUtilities.invokeAndWait(this::hideToolPalette);
+    var panel = panelShowing(fixture, runs, run);
+    var pane = view.view3dPane();
+
+    SwingUtilities.invokeAndWait(() -> {
+      ((JButton) ExtensionUiFixture.named(panel, "mutationShowInView")).doClick(0);
+      var base = pane.camera();
+      pane.moveTo(new Camera(92.5, 65.5, -39.5, base.yaw(), base.pitch(), base.distance()));
+      View3dPaneTest.layoutAfresh(pane);
+    });
+    until(() -> view.sceneLayers().findings().count() == 2);
+    until(() -> !view.sceneLayers().findings().meshes().isEmpty());
+    View3dPaneTest.awaitCurrentSceneFrame(pane);
+
+    SwingUtilities.invokeAndWait(() -> pane.click(pane.getWidth() / 2, pane.getHeight() / 2));
+
+    String readout = onUiThread(pane::readoutText);
+    assertTrue(readout.contains("Finding at X 92, Y 65, Z -40."), readout);
+    assertFalse(text().contains("no longer in the list"), text());
+  }
+
+  /// The window's own Apply and Roll back runs end what an earlier result marked.
+  @Test
+  void aNewerWorldCommandTakesAwayTheMarkerOfAnEarlierResult(@TempDir Path temporary)
+      throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    var plan = fixture.savePlan(7, 7);
+    var stream = notPutBack(plan.id(), "[[92,65,-40]]");
+    var runs = runs(new ProcessRunner.Nonzero(1, stream, "", ProcessLifecycleFixtures.exited()));
+    SwingUtilities.invokeAndWait(view::dispose);
+    var local = DemoSite.openLocal(fixture.site);
+    SwingUtilities.invokeAndWait(() -> {
+      view = WorkspaceView.of(local).mutationRuns(runs).build();
+      view.view3dPane().setSize(800, 520);
+    });
+    WorkspaceTestSupport.awaitLoaded(view);
+    var first = apply(fixture, runs, plan.id());
+    var panel = panelShowing(fixture, runs, first);
+    var listed = markers();
+
+    SwingUtilities.invokeAndWait(
+        () -> ((JButton) ExtensionUiFixture.named(panel, "mutationShowInView")).doClick(0));
+    until(() -> view.sceneLayers().findings().count() == listed + 1);
+
+    apply(fixture, runs, plan.id());
+    until(() -> view.sceneLayers().findings().count() == listed);
+  }
+
+  private static String notPutBack(String plan, String cells) throws Exception {
     try (var in =
         SceneLayersTest.class.getResourceAsStream(
             "/cli/mutation/apply-failed-not-put-back-json.jsonl")) {
-      stream =
-          new String(in.readAllBytes(), StandardCharsets.UTF_8)
-              .replace("p-fa33de085ac59a25", plan.id())
-              .replace("[[1,0,0],[2,0,0]]", "[[92,65,-40],[93,65,-40]]");
+      return new String(in.readAllBytes(), StandardCharsets.UTF_8)
+          .replace("p-fa33de085ac59a25", plan)
+          .replace("[[1,0,0],[2,0,0]]", cells);
     }
-    var result = new ProcessRunner.Nonzero(1, stream, "", ProcessLifecycleFixtures.exited());
-    var runs =
-        MutationTestRuns.create(
-            () ->
-                new MutationRuns.Command() {
-                  public ProcessRunner.Result run(Invocation invocation) {
-                    return result;
-                  }
+  }
 
-                  public void cancel() {}
-                },
-            Duration.ofMinutes(1),
-            (review, outcome) ->
-                new MutationEvidence.Result(
-                    Instant.EPOCH,
-                    MutationEvidence.Status.UNKNOWN,
-                    "Not read.",
-                    null,
-                    null,
-                    List.of(),
-                    List.of(),
-                    List.of()));
+  private static MutationRuns runs(ProcessRunner.Result result) {
+    return MutationTestRuns.create(
+        () ->
+            new MutationRuns.Command() {
+              public ProcessRunner.Result run(Invocation invocation) {
+                return result;
+              }
+
+              public void cancel() {}
+            },
+        Duration.ofMinutes(1),
+        (review, outcome) ->
+            new MutationEvidence.Result(
+                Instant.EPOCH,
+                MutationEvidence.Status.UNKNOWN,
+                "Not read.",
+                null,
+                null,
+                List.of(),
+                List.of(),
+                List.of()));
+  }
+
+  private static MutationRuns.Run apply(
+      StagedOperationFixture fixture, MutationRuns runs, String plan) throws Exception {
     var run =
         runs.submit(
             MutationReview.capture(
@@ -436,12 +601,16 @@ class SceneLayersTest {
                 fixture.site,
                 fixture.config,
                 "sandbox",
-                plan.id()));
+                plan));
     run.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
-    until(() -> view.sceneLayers().findings().count() == 1);
+    return run;
+  }
+
+  /// The view's Apply window with `run` chosen among the earlier results.
+  private MutationPanel panelShowing(
+      StagedOperationFixture fixture, MutationRuns runs, MutationRuns.Run run) throws Exception {
     var panel = new AtomicReference<MutationPanel>();
     SwingUtilities.invokeAndWait(() -> {
-      hideToolPalette();
       panel.set(
           new MutationPanel(
               fixture.site,
@@ -453,21 +622,8 @@ class SceneLayersTest {
     });
     var history = (JComboBox<?>) ExtensionUiFixture.named(panel.get(), "mutationHistory");
     until(() -> history.getItemCount() == 1);
-
-    SwingUtilities.invokeAndWait(() -> {
-      history.setSelectedItem(run);
-      ((JButton) ExtensionUiFixture.named(panel.get(), "mutationShowInView")).doClick(0);
-    });
-
-    // The list's one marker and the report's.
-    until(() -> view.sceneLayers().findings().count() == 2);
-    assertEquals(93.0, view.view3dPane().camera().x(), 0.001);
-
-    SwingUtilities.invokeAndWait(() -> {
-      for (var finding : Findings.of(site, Findings.Source.LIVE_AND_PLAN))
-        if (!finding.cells().isEmpty()) view.allFindings().select(finding);
-    });
-    until(() -> view.sceneLayers().findings().count() == 1);
+    SwingUtilities.invokeAndWait(() -> history.setSelectedItem(run));
+    return panel.get();
   }
 
   @Test
