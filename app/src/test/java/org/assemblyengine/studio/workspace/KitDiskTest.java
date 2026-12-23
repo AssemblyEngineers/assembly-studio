@@ -25,6 +25,7 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.extensions.TestKitFormat;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.junit.jupiter.api.Test;
@@ -509,6 +510,151 @@ class KitDiskTest {
 
       edt(() -> {
         assertNull(site.view.unavailableReason(KitPanes.SAVE));
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void twoKitsChangedAtOnceLeaveSaveKitWithTheOneInUse() throws Exception {
+    try (var site = quiet(TEXT)) {
+      var other = openOtherThenWall(site);
+      var wall = edt(() -> editors(site).getLast());
+      site.engine.hold();
+      write(site, OTHER);
+      follow(site);
+      awaitState(() -> site.engine.waiting() == 1, "the engine reading the wall");
+      Files.writeString(site.root.resolve(OTHER_KIT), OTHER);
+      follow(site);
+      awaitState(() -> site.engine.waiting() == 2, "the engine reading the other kit");
+
+      // The grid of the kit that is not in use arrives first.
+      site.engine.releaseNewestFirst();
+      awaitState(
+          () ->
+              editors(site).size() == 2
+                  && !editors(site).contains(other)
+                  && !editors(site).contains(wall),
+          "both grids, read again");
+      KitSite.paint(
+          edt(() ->
+              editors(site).stream()
+                  .filter(editor -> editor.file().endsWith("wall.aekit"))
+                  .findFirst()
+                  .orElseThrow()));
+
+      edt(() -> {
+        assertNull(site.view.unavailableReason(KitPanes.SAVE));
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void saveKitStillHasAKitWhileTheOneInUseShowsFindings() throws Exception {
+    try (var site = quiet(TEXT)) {
+      var other = openOtherThenWall(site);
+      write(site, TEXT + "! the legend names no paint\n");
+      follow(site);
+      awaitState(() -> site.inPane("kitFinding") != null, "the finding");
+
+      Files.writeString(site.root.resolve(OTHER_KIT), OTHER);
+      follow(site);
+      awaitState(
+          () -> editors(site).size() == 1 && !editors(site).contains(other),
+          "the other grid, read again");
+
+      edt(() -> {
+        assertEquals("The kit has no unsaved changes.", site.view.unavailableReason(KitPanes.SAVE));
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void keepingThePaintingOverAFileThatCameBackSaysItChanged() throws Exception {
+    try (var site = quiet(TEXT)) {
+      var editor = site.openGrid();
+      KitSite.paint(editor);
+      var answers = hold(site);
+      Files.delete(site.root.resolve(KitSite.KIT));
+      follow(site);
+      // The reading, and the one more that follows it.
+      for (int reading = 0; reading < 2; reading++) {
+        awaitState(() -> !answers.isEmpty(), "a reading of the deleted file");
+        release(answers);
+      }
+      write(site, OTHER);
+      site.standIns.saveConflict.set(path -> KitEditor.KEEP);
+
+      edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS);
+
+      edt(() -> {
+        assertEquals(CHANGED, editor.outsideChange());
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void theKitThatSaveKitFallsBackToKeepsItWhenItsGridIsReadAgain() throws Exception {
+    try (var site = quiet(TEXT)) {
+      openOtherThenWall(site);
+      var wall = edt(() -> editors(site).getLast());
+      var own = Path.of("data/kits/own.testkit");
+      Files.writeString(
+          site.root.resolve(own), "fill s text-muted Stone\nsection wall 2 1 4\ns .\n");
+      var format = new TestKitFormat();
+      var offer =
+          edt(() -> site.view.kitPanes().offer("fixture.kits", "Kits", () -> Optional.of(format)));
+      edt(() -> offer.open(own)).get(10, TimeUnit.SECONDS);
+      awaitState(() -> editors(site).size() == 3, "the extension's grid");
+      // Its extension goes off, so Save kit means the wall again.
+      edt(() -> {
+        offer.close();
+        return null;
+      });
+
+      write(site, OTHER);
+      follow(site);
+      awaitState(
+          () -> editors(site).size() == 2 && !editors(site).contains(wall),
+          "the wall's grid, read again");
+      KitSite.paint(
+          edt(() ->
+              editors(site).stream()
+                  .filter(editor -> editor.file().endsWith("wall.aekit"))
+                  .findFirst()
+                  .orElseThrow()));
+
+      edt(() -> {
+        assertNull(site.view.unavailableReason(KitPanes.SAVE));
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void keepingThePaintingOverAFileThatCantBeReadLeavesTheReadingNothingNewToTell()
+      throws Exception {
+    try (var site = quiet(TEXT)) {
+      var editor = site.openGrid();
+      KitSite.paint(editor);
+      corrupt(site);
+      follow(site);
+      awaitState(() -> UNREAD_PAINTED.equals(editor.outsideChange()), "the file to be said");
+      site.standIns.saveConflict.set(path -> KitEditor.KEEP);
+      edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS);
+      var said = site.status();
+
+      var answers = hold(site);
+      follow(site);
+      awaitState(() -> !answers.isEmpty(), "the reading after the question");
+      release(answers);
+
+      assertEquals(said, site.status());
+      edt(() -> {
+        assertEquals(UNREAD_PAINTED, editor.outsideChange());
         return null;
       });
     }

@@ -118,8 +118,8 @@ final class KitPanes implements AutoCloseable {
   private final Set<Path> retried = new HashSet<>();
   // The files whose pane has shown a grid. A reading that fails never closes one.
   private final Set<Path> gridded = new HashSet<>();
-  // The file Save kit saves once its grid, read again, is back, or null.
-  private Path lastRereading;
+  // The file of the kit in use, which Save kit means again when its grid, read again, is back.
+  private Path inUse;
   // The saves under way, for Save all to wait for.
   private final Map<KitEditor, CompletableFuture<Optional<String>>> writing = new HashMap<>();
   // How many runs of Save all have kits left to save.
@@ -356,8 +356,9 @@ final class KitPanes implements AutoCloseable {
     if (held != null) editor.hold(held);
     // The file can go while the engine reads what it held.
     if (lost.containsKey(document)) editor.outsideChange(lostNotice(ready));
-    // A grid read again takes Save kit back only from the grid it replaced.
-    if (!replaced || document.equals(lastRereading) || last == null) remember(editor);
+    // A grid read again takes Save kit only for the kit in use, or when it is the one grid to save.
+    if (!replaced || document.equals(inUse)) remember(editor);
+    else if (last == null) last = editor;
     if (first) registerSave();
     places.refreshAvailability().run();
     if (awaited != null && awaited.isFor(kit.view())) {
@@ -614,7 +615,6 @@ final class KitPanes implements AutoCloseable {
       expectFocus();
       awaited.awaitIn(kit.view());
     }
-    if (editor != null && last == editor) lastRereading = kit.file();
     open.put(kit.file(), new OpenKit(null, kit.paneId(), kit.file(), null, kit.view()));
     if (editor != null) retire(editor);
     kit.view().reread(read.document());
@@ -622,12 +622,13 @@ final class KitPanes implements AutoCloseable {
 
   /// A save that keeps the painting has just been told what became of the file. The grid takes the
   /// notice now, so the reading that follows the dialog has nothing new to put in the status bar.
+  /// Whether a file that is there can be read is left as the last reading found it.
   private int answered(KitEditor editor, int choice) {
     var kit = opened(editor);
     boolean keeps = choice != KitEditor.OVERWRITE && choice != KitEditor.RELOAD;
     if (!keeps || kit == null || kit.view() == null) return choice;
     if (Files.notExists(editor.file())) lost.put(kit.file(), Lost.DELETED);
-    else lost.remove(kit.file());
+    else lost.remove(kit.file(), Lost.DELETED);
     editor.outsideChange(lost.containsKey(kit.file()) ? lostNotice(kit) : changedNotice(editor));
     return choice;
   }
@@ -891,7 +892,7 @@ final class KitPanes implements AutoCloseable {
   /// Makes `editor` the kit that Save kit saves.
   private void remember(KitEditor editor) {
     last = editor;
-    lastRereading = null;
+    inUse = editor.file();
   }
 
   private void registerSave() {
@@ -1115,6 +1116,7 @@ final class KitPanes implements AutoCloseable {
       if (awaited != null && awaited.isFor(view)) cancelFocus();
     }
     if (kit.editor() != null) retire(kit.editor());
+    if (kit.file().equals(inUse)) inUse = last == null ? null : last.file();
     return true;
   }
 
