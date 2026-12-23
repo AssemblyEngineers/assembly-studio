@@ -4,8 +4,10 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.OptionalInt;
+import java.util.stream.Collectors;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.contracts.EngineFinding;
 
 /** Runs only the fixed apply dry-run command; it does not authorize apply. */
 public final class ApplyDryRun {
@@ -92,15 +94,11 @@ public final class ApplyDryRun {
     CommandReport report(String stdout, int exit) {
       var result = ApplyDryRunEvents.parse(stdout, exit, server, requestedPlan);
       var connectionFailure = connectionFailure(result);
-      var summary = summary(result) + CommandSupport.exitSuffix(OptionalInt.of(exit));
-      return new CommandReport(
-          summary,
-          stdout,
-          "",
-          ProcessRunner.Lifecycle.notLaunched(),
-          result instanceof ApplyDryRunEvents.Rehearsed done
-              ? new CommandReport.DryRun(done.cells())
-              : connectionFailure,
+      var summary =
+          summary(result)
+              + warned(result.warnings())
+              + CommandSupport.exitSuffix(OptionalInt.of(exit));
+      var headline =
           switch (result) {
             case ApplyDryRunEvents.Rehearsed done ->
                 DryRunScope.passed(done.cells(), confirmedScope(done));
@@ -109,7 +107,16 @@ public final class ApplyDryRun {
                 connectionMessage(failure, server, connectionFailure);
             case ApplyDryRunEvents.Failure ignored -> "The dry run failed.";
             default -> "Studio couldn’t read the dry run result.";
-          });
+          };
+      return new CommandReport(
+          summary,
+          stdout,
+          "",
+          ProcessRunner.Lifecycle.notLaunched(),
+          result instanceof ApplyDryRunEvents.Rehearsed done
+              ? new CommandReport.DryRun(done.cells())
+              : connectionFailure,
+          headline + warned(result.warnings()));
     }
 
     private DryRunScope confirmedScope(ApplyDryRunEvents.Rehearsed done) {
@@ -119,6 +126,13 @@ public final class ApplyDryRun {
           ? scope
           : new DryRunScope.Unknown();
     }
+  }
+
+  /// The warnings as lines after what the dry run came to, or nothing when there are none.
+  private static String warned(List<EngineFinding> warnings) {
+    return warnings.stream()
+        .map(warning -> "\nEngine warning: " + warning.message())
+        .collect(Collectors.joining());
   }
 
   private static String summary(ApplyDryRunEvents.Result result) {
