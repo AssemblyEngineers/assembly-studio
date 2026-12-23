@@ -146,7 +146,8 @@ public final class AgentGate {
       return new Ruling(
           Verdict.ALLOW,
           Rule.SITE_EDIT,
-          "Edits a design file or a data file in this site. Review shows the change.");
+          "Edits a design file or a file under data in this site. Review shows changes to design"
+              + " files, kit files and data files that a design names.");
     return quiet(asked.command(), policy)
         ? new Ruling(
             Verdict.ALLOW, Rule.QUIET_COMMAND, "Runs an engine command that only reads or checks.")
@@ -179,7 +180,7 @@ public final class AgentGate {
   private static boolean editsOnlyDesignAndData(AgentCall asked, AgentPolicy policy) {
     if (asked.kind() != AgentToolText.Kind.WRITE || asked.files().isEmpty()) return false;
     var site = AgentPaths.realSite(policy);
-    // Both readings of the path must be a file Review shows, so a link cannot move it into one.
+    // Both readings of the path must be such a file, so a link cannot move it into one.
     return asked.files().stream()
         .allMatch(place ->
             place.inside()
@@ -192,9 +193,9 @@ public final class AgentGate {
     return lexical.startsWith(site) ? site.relativize(lexical) : policy.site().relativize(lexical);
   }
 
-  /// Whether Review shows a change to the file at `relative`, which is also what Studio's rules for
-  /// the Claude adapter allow without asking: a `.ae` file or a file under `data`, and in no
-  /// directory whose name starts with a dot.
+  /// Whether Studio's rules for the Claude adapter allow an edit of the file at `relative` without
+  /// asking: a `.ae` file or a file under `data`, and in no directory whose name starts with a dot.
+  /// Review shows the design files and kit files among these, and the data files a design names.
   private static boolean reviewed(Path relative) {
     int names = relative.getNameCount();
     for (int at = 0; at < names - 1; at++)
