@@ -440,6 +440,7 @@ public final class MenuBars {
             "file.add-example-design",
             SEPARATOR,
             "file.open-site",
+            "file.open-kit",
             "file.open-plan",
             "file.start-from-server",
             "file.refresh-site",

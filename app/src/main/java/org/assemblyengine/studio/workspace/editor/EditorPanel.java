@@ -124,6 +124,8 @@ public final class EditorPanel extends ToolWindow
   /// The open files in strip order, a read-only view of [#openFiles].
   private final List<Tab> openTabs;
 
+  private Predicate<Path> heldElsewhere = document -> false;
+
   private String selectedElement;
 
   private final CardLayout contentCards = new CardLayout();
@@ -1892,6 +1894,35 @@ public final class EditorPanel extends ToolWindow
     navigation.withoutFocus(action);
   }
 
+  /// Whether a source opened now should take the keyboard, which it should not inside
+  /// [#withoutFocus].
+  public boolean takesFocus() {
+    return navigation.intent().takesFocus();
+  }
+
+  /// Names the files another surface holds for editing, by canonical path. No new text tab is
+  /// opened for one, so the two can't overwrite each other. A file already in a tab stays there.
+  public void claimFiles(Predicate<Path> claim) {
+    heldElsewhere = Objects.requireNonNull(claim);
+  }
+
+  /// Gives up any source still being read, when the builder has gone to another surface for theirs.
+  public void retireNavigation() {
+    language.sourceChanged();
+    navigation.advance();
+  }
+
+  /// Selects the tab holding the document at this canonical path, and says whether one does.
+  public boolean showDocument(Path document, boolean focus) {
+    for (var tab : openTabs) {
+      if (!tab.buffer.document().path().equals(document)) continue;
+      selectLocationTab(tab);
+      if (focus) FocusReturn.request(tab.editor.area());
+      return true;
+    }
+    return false;
+  }
+
   public void presentNavigationThrough(
       EditorNavigation.Presentation presentation, Runnable action) {
     navigation.presentThrough(presentation, action);
@@ -2092,6 +2123,7 @@ public final class EditorPanel extends ToolWindow
     var existing = openOrRecoverTab(request.destination().file(), read.document());
     if (existing != null) openExistingLocation(attempt, existing);
     else if (read.error() != null) failedOpen(attempt, read.error());
+    else if (claimed(request, read.document())) return;
     else {
       var location = prepareLocation(attempt, read.document()::text);
       if (location != null) mountLocation(attempt, read.document(), location);
@@ -2108,7 +2140,15 @@ public final class EditorPanel extends ToolWindow
     var file = request.destination().file();
     var tab = openOrRecoverTab(file, read.document());
     if (tab != null) request.finish(Outcome.OPENED);
-    else mountInBackground(request, createLocationTab(file, read.document()));
+    else if (!claimed(request, read.document()))
+      mountInBackground(request, createLocationTab(file, read.document()));
+  }
+
+  private boolean claimed(Request request, StudioDocument document) {
+    if (!heldElsewhere.test(document.path())) return false;
+    // A superseded restore would give up every tab still to come.
+    refuseOpen(request, request instanceof Restore ? Outcome.UNAVAILABLE : Outcome.SUPERSEDED);
+    return true;
   }
 
   private Tab openOrRecoverTab(Path file, StudioDocument disk) {

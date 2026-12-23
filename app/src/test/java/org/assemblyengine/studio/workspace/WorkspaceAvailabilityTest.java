@@ -164,6 +164,7 @@ class WorkspaceAvailabilityTest {
           engine.settings engine.connection engine.details language.choose-engine
           file.open-site file.open-plan file.refresh-site file.save file.save-all file.reload file.close-tab
           file.new-design file.add-example-design file.open-design file.copy-relative-path file.choose-recent-site
+          file.open-kit
           edit.find edit.replace edit.toggle-comment edit.check-format edit.format
           go.file go.line
           edit.select-all
@@ -296,7 +297,7 @@ class WorkspaceAvailabilityTest {
       ids(
           """
           edit.undo edit.redo edit.complete edit.format edit.check-format file.start-from-server
-          edit.rename-element file.new-design file.add-example-design file.move-tab-right
+          edit.rename-element file.new-design file.add-example-design file.move-tab-right file.open-kit
           file.open-recent-site file.retry-recent-site file.remove-missing-sites file.compare-with-disk file.reload-from-disk file.keep-my-version
           file.toggle-missing-sites file.remove-missing-site view.overlay-layers view.pick-profile-marker view.pick-overlay-item
           site.snapshots site.snapshot-details
