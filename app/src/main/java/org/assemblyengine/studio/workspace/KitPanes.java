@@ -33,6 +33,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.swing.JDialog;
 import javax.swing.SwingUtilities;
@@ -932,24 +933,40 @@ final class KitPanes implements AutoCloseable {
     saveEach(new ArrayDeque<>(painted), new ArrayList<>(), done);
   }
 
-  private void saveEach(Deque<KitEditor> left, List<String> refused, Consumer<Boolean> done) {
+  private void saveEach(Deque<KitEditor> left, List<Refusal> refused, Consumer<Boolean> done) {
     var next = left.poll();
     if (next == null) {
-      if (!refused.isEmpty()) places.commands().status(String.join(" ", refused));
+      if (!refused.isEmpty()) places.commands().status(summary(refused));
       done.accept(refused.isEmpty() && !unsaved());
       return;
     }
     save(next)
         .whenComplete((outcome, failure) -> {
-          if (outcome == null) refused.add("Studio couldn’t save " + next.shownPath() + ".");
-          else outcome.ifPresent(reason -> refused.add(named(next.shownPath(), reason)));
+          var reason = outcome == null ? Optional.of("Studio couldn’t save the kit.") : outcome;
+          reason.ifPresent(why -> refused.add(new Refusal(next.shownPath(), why)));
           saveEach(left, refused, done);
         });
   }
 
-  /// A refusal among several has to say which kit it is about, and not every reason does.
-  private static String named(String path, String reason) {
-    return reason.contains(path) ? reason : path + " wasn’t saved. " + reason;
+  private record Refusal(String path, String reason) {
+    /// The reason, saying which kit it is about, which not every reason does.
+    String named() {
+      return reason.contains(path) ? reason : path + " wasn’t saved. " + reason;
+    }
+  }
+
+  /// Every kit's name comes first, since the status bar cuts off what does not fit, and a reason
+  /// they all share is said once.
+  private static String summary(List<Refusal> refused) {
+    var first = refused.getFirst();
+    if (refused.size() == 1) return first.named();
+    var shared = refused.stream().allMatch(each -> each.reason().equals(first.reason()));
+    var reasons =
+        shared
+            ? first.reason()
+            : refused.stream().map(Refusal::named).collect(Collectors.joining(" "));
+    var names = refused.stream().map(Refusal::path).collect(Collectors.joining(", "));
+    return "Studio didn’t save " + names + ". " + reasons;
   }
 
   void unsavedDecisionForTest(ToIntFunction<String> decision) {
