@@ -62,6 +62,11 @@ public final class KitEditor extends StudioPanel {
   /// The palette entry for an empty cell, which every kit has.
   static final String EMPTY_LABEL = "Empty";
 
+  // The engine sets no limit on a bay, and the preview is drawn on the event thread. Past 64
+  // repeats the blocks are too small to make out, and 16,000 blocks draw in about 40 ms.
+  private static final int PREVIEW_REPEATS = 64;
+  private static final int PREVIEW_BLOCKS = 16_000;
+
   private final StudioDocument document;
   private final Path file;
   private final String shownPath;
@@ -85,6 +90,7 @@ public final class KitEditor extends StudioPanel {
   private final JList<String> palette = new JList<>(paletteNames);
   private final Grid grid;
   private final Preview preview;
+  private final Prose bayNote = Prose.small("", "text-muted");
   private final JLabel status = StudioTheme.fg(new JLabel(), "text-secondary");
   private final JLabel cursorText = StudioTheme.fg(new JLabel(), "text-muted");
   private final JButton save = Buttons.primary("Save kit");
@@ -271,7 +277,13 @@ public final class KitEditor extends StudioPanel {
       body.add(scrolled(part));
       body.add(Box.createHorizontalStrut(pad));
     }
-    body.add(preview);
+    bayNote.setName("kitBayNote");
+    bayNote.setFocusable(false);
+    var previewColumn = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-4")));
+    previewColumn.setOpaque(false);
+    previewColumn.add(preview, BorderLayout.CENTER);
+    previewColumn.add(bayNote, BorderLayout.SOUTH);
+    body.add(previewColumn);
     for (var part : body.getComponents()) ((JComponent) part).setAlignmentY(TOP_ALIGNMENT);
     return body;
   }
@@ -664,6 +676,11 @@ public final class KitEditor extends StudioPanel {
     section = index;
     if (sectionList.getSelectedIndex() != index) sectionList.setSelectedIndex(index);
     moveTo(column, row);
+    var current = sections.get(index);
+    int drawn = repeatsDrawn(current);
+    bayNote.setText(
+        String.format("The preview shows %,d of this bay’s %,d cells.", drawn, current.bay()));
+    bayNote.setVisible(drawn < current.bay());
     grid.revalidate();
     grid.repaint();
     preview.repaint();
@@ -861,6 +878,12 @@ public final class KitEditor extends StudioPanel {
     }
   }
 
+  /// How many cells of the section's bay the preview draws.
+  static int repeatsDrawn(Contributions.Section section) {
+    int affordable = Math.max(1, PREVIEW_BLOCKS / (section.width() * section.height()));
+    return Math.min(section.bay(), Math.min(PREVIEW_REPEATS, affordable));
+  }
+
   // Faces turned from the viewer lean toward the canvas behind them, so the shading reads in every
   // theme: a light fill never washes out to white, and a dark one never sinks into black.
   static final double TOP_SHADE = 0.25;
@@ -886,8 +909,9 @@ public final class KitEditor extends StudioPanel {
     public Dimension getPreferredSize() {
       int size = StudioTheme.px("row-height-compact");
       var current = sections.get(section);
-      return new Dimension(
-          (current.width() + current.bay()) * size, (current.height() + current.bay()) * size);
+      // It takes the room the columns leave, so a long bay asks for no more than a short one.
+      int deep = Math.min(current.bay(), 8);
+      return new Dimension((current.width() + deep) * size, (current.height() + deep) * size);
     }
 
     @Override
@@ -900,19 +924,18 @@ public final class KitEditor extends StudioPanel {
         g.fillRect(0, 0, getWidth(), getHeight());
         var current = sections.get(section);
         var target = cells.get(section);
+        int bay = repeatsDrawn(current);
         // Each depth step goes up and to the right by half a block, so a block shows its front,
         // its top and its right side.
         double size =
             Math.min(
-                getWidth() / (current.width() + current.bay() / 2.0 + 1),
-                getHeight() / (current.height() + current.bay() / 2.0 + 1));
+                getWidth() / (current.width() + bay / 2.0 + 1),
+                getHeight() / (current.height() + bay / 2.0 + 1));
         double depth = size / 2;
-        double originX = (getWidth() - (current.width() * size + current.bay() * depth)) / 2;
-        double originY =
-            (getHeight() - (current.height() * size + current.bay() * depth)) / 2
-                + current.bay() * depth;
+        double originX = (getWidth() - (current.width() * size + bay * depth)) / 2;
+        double originY = (getHeight() - (current.height() * size + bay * depth)) / 2 + bay * depth;
         g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
-        for (int z = current.bay() - 1; z >= 0; z--) {
+        for (int z = bay - 1; z >= 0; z--) {
           for (int y = current.height() - 1; y >= 0; y--) {
             for (int x = 0; x < current.width(); x++) {
               var color = fillColor(target[y * current.width() + x]);
