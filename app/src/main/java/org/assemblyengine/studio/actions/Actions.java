@@ -51,6 +51,7 @@ public final class Actions {
     addKeyedLocal("file.new-design", "New design file…", "meta N", "ctrl N", "create add");
     addLocal("file.refresh-site", "Refresh site files");
     addLocal("file.open-design", "Open file");
+    addLocal("file.open-kit", "Open kit…", "aekit paint grid");
     addLocal("file.copy-relative-path", "Copy relative path");
     // A context menu reaches these for its own row, after the click has selected it, and the
     // palette reaches them for the row already selected.
@@ -774,6 +775,7 @@ public final class Actions {
         || id.equals("job.preview-result")) return false;
     return switch (id) {
       case "file.open-plan",
+          "file.open-kit",
           "file.new-design",
           "finding.move-block",
           "file.dismiss-move-notice",

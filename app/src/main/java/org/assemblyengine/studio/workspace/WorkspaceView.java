@@ -135,6 +135,7 @@ import org.assemblyengine.studio.workspace.drawing.DrawingCommands;
 import org.assemblyengine.studio.workspace.drawing.ExtensionCommand;
 import org.assemblyengine.studio.workspace.drawing.HostShapeDrawing;
 import org.assemblyengine.studio.workspace.drawing.ToolPanel;
+import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.ExtensionEditing;
 import org.assemblyengine.studio.workspace.editor.FileNavigator;
@@ -294,6 +295,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final AtomicBoolean serverUpdateQueued = new AtomicBoolean();
   private final WorkspaceExtensions extensions;
   private KitPanes kitPanes;
+  // Counts the findings asked for, so a kit finding still being read gives way to a later one.
+  private long findingsAsked;
   private final ExtensionHost extensionHost = new HostedExtensions();
   private final JPanel extensionNotices = new StudioPanel();
 
@@ -642,8 +645,37 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             selection,
             this::returnToDesign,
             this::actionWindow);
-    return new FindingNavigation(
-        editor::openFindingLocation, lsp, findings, this::workPlace, arrival);
+    return new FindingNavigation(this::openFindingSource, lsp, findings, this::workPlace, arrival);
+  }
+
+  /// A finding in a kit goes to the grid when the kit reads, and every other to its source.
+  private void openFindingSource(
+      Optional<DiagnosticLocation> target,
+      BooleanSupplier current,
+      Consumer<EditorPanel.DiagnosticNavigation> completed) {
+    long asked = ++findingsAsked;
+    var kit =
+        target
+            .map(DiagnosticLocation::file)
+            .filter(file -> !site.isDemo() && KitFiles.isKit(file))
+            .orElse(null);
+    if (kit == null) {
+      editor.openFindingLocation(target, current, completed);
+      return;
+    }
+    editor.retireNavigation();
+    kitPanes()
+        .openFinding(
+            kit,
+            () -> asked == findingsAsked && current.getAsBoolean(),
+            () -> editor.openFindingLocation(target, current, completed),
+            () -> completed.accept(EditorPanel.DiagnosticNavigation.SUPERSEDED));
+  }
+
+  /// Opens a file of the site where it belongs: a kit on its grid, anything else as text.
+  private void openSiteFile(Path file) {
+    if (site.isDemo() || !KitFiles.isKit(file)) editor.open(file);
+    else kitPanes().openKit(file, editor.takesFocus());
   }
 
   /// Built with the layout, whose pin choice it follows from the first.
@@ -1162,6 +1194,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void configureEditorActions() {
     editor.reportCaretPositionTo(status::right);
+    editor.claimFiles(document -> kitPanes != null && kitPanes.claim(document));
     if (preferences != null) {
       var loaded = preferences.loaded();
       if (loaded.isDone()) {
@@ -1191,7 +1224,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         site,
         mode,
         new SiteTree.FileActions(
-            editor::open,
+            this::openSiteFile,
             this::copySitePath,
             element -> selections.source().pickInTree(element),
             declaration -> selections.source().pickInTree(declaration),
@@ -3613,6 +3646,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private String saveReason(EditorCommands text) {
     var kit = focusedKit();
     if (kit == null) return text.fileReason();
+    if (kit.readOnlyReason() != null) return kit.readOnlyReason();
     if (kit.saving()) return "Wait for the kit to finish saving.";
     return kit.changed() ? null : "The kit has no unsaved changes.";
   }
@@ -3639,6 +3673,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this::showCaretElement,
         () -> editor.editorElementAtAction().isPresent() ? null : "Place the caret in an element.");
     commands.bind("go.file", () -> filePicker().show(this));
+    commands.bind(
+        "file.open-kit",
+        () -> kitPanes().chooseKit(),
+        () -> site.isDemo() ? "Open a site of your own to paint kits." : null);
     commands.bind("go.element", this::showElementNavigator, this::elementNavigationReason);
     var lines = new GoToLineDialog(editor::currentFile, editor::goToLine, editor::focusText, this);
     commands.bind("go.line", lines::show, () -> editor.canGoToLine() ? null : "Open a file first.");
@@ -4100,7 +4138,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return FileNavigator.createPicker(
         site.editorFiles(),
         file -> {
-          if (!disposed) editor.open(file);
+          if (!disposed) openSiteFile(file);
         },
         this);
   }
@@ -4245,7 +4283,21 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this,
         this::refreshExtensionAvailability,
         documents::decideConflict,
-        dialogs::askUnsavedKit);
+        dialogs::askUnsavedKit,
+        lsp,
+        new KitTextTabs(editor));
+  }
+
+  private record KitTextTabs(EditorPanel editor) implements KitPlaces.TextViews {
+    @Override
+    public boolean show(Path document, boolean focus) {
+      return editor.showDocument(document, focus);
+    }
+
+    @Override
+    public void open(Path file, int line, int column) {
+      editor.open(file, line, column);
+    }
   }
 
   ElementInspector elementInspector() {

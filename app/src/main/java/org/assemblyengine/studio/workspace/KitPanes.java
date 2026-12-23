@@ -20,29 +20,38 @@ import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.SequencedMap;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 import java.util.stream.Stream;
 import javax.swing.JDialog;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.extensions.ModuleContext;
+import org.assemblyengine.studio.kits.EngineKits;
 import org.assemblyengine.studio.kits.KitEditor;
+import org.assemblyengine.studio.kits.KitView;
+import org.assemblyengine.studio.ui.Icons;
+import org.assemblyengine.studio.ui.ListRows;
+import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.workspace.dock.PaneRegion;
 import org.assemblyengine.studio.workspace.dock.PaneSpec;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
 import org.assemblyengine.studio.workspace.editor.FileNavigator;
 
-/// Opens kit files in Studio's grid editor, through the kit format an extension's Studio module
+/// Opens kit files in Studio's grid editor. A `.aekit` file is Studio's own to open, through the
+/// Engine. A file of another kind opens through the kit format an extension's Studio module
 /// registers. Each open kit is a bottom pane. Saving writes the kit file as a local document; no
 /// world or server is involved.
 final class KitPanes implements AutoCloseable {
@@ -51,7 +60,12 @@ final class KitPanes implements AutoCloseable {
   private static final int MAX_BYTES = 1 << 20;
   private static final Executor FILE_IO = work -> Thread.ofVirtual().start(work);
 
-  private record OpenKit(Offer offer, String paneId, KitEditor editor) {}
+  /// @param offer the extension's offer that opened it, or null for a `.aekit` file
+  /// @param editor the grid, or null while a `.aekit` file has none
+  /// @param view what a `.aekit` file's pane shows, or null for an extension's kit
+  private record OpenKit(Offer offer, String paneId, Path file, KitEditor editor, KitView view) {}
+
+  private record Read(StudioDocument document, KitFiles.Entry entry) {}
 
   private final KitPlaces places;
   private final Path root;
@@ -61,6 +75,7 @@ final class KitPanes implements AutoCloseable {
   private final Set<CompletableFuture<Optional<String>>> pendingSaves = new HashSet<>();
   private ToIntFunction<String> unsavedDecision;
   private KitEditor last;
+  private JDialog kitPicker;
   private boolean closed;
 
   KitPanes(KitPlaces places, Path root) {
@@ -76,14 +91,299 @@ final class KitPanes implements AutoCloseable {
       Supplier<Optional<Contributions.KitFormat>> source) {
     var id = ModuleContext.kitOpenId(componentId);
     var offer = new Offer(id, extensionLabel, source);
+    // Studio opens .aekit files itself, so a format for that suffix adds no action.
+    if (!claimsStudioKits(source))
+      places
+          .commands()
+          .siteActions()
+          .register(
+              SiteActions.SiteAction.of(
+                      offer.action, "Open kit… (" + extensionLabel + ")", offer::choose)
+                  .inMenu("File"));
+    return offer;
+  }
+
+  private static boolean claimsStudioKits(Supplier<Optional<Contributions.KitFormat>> source) {
+    try {
+      return source.get().filter(format -> "aekit".equals(format.extension())).isPresent();
+    } catch (RuntimeException | LinkageError failure) {
+      return false;
+    }
+  }
+
+  /// Lists the site's `.aekit` files and opens the one chosen. Completes after the search and the
+  /// resulting picker or pane has been handled.
+  CompletableFuture<Void> chooseKit() {
+    return CompletableFuture.supplyAsync(this::siteKits, FILE_IO)
+        .handleAsync(this::listed, SwingUtilities::invokeLater)
+        .thenCompose(result -> result);
+  }
+
+  private List<KitFiles.Entry> siteKits() {
+    try {
+      return KitFiles.list(root);
+    } catch (IOException failure) {
+      throw new UncheckedIOException(failure);
+    }
+  }
+
+  private CompletableFuture<Void> listed(List<KitFiles.Entry> kits, Throwable failure) {
+    if (!closed) {
+      if (failure != null) places.commands().status("Studio couldn’t list this site’s kit files.");
+      else if (kits.isEmpty()) places.commands().status("This site has no .aekit kit files.");
+      else if (kits.size() == 1) return openKit(kits.getFirst().file(), true);
+      else showKitPicker(kits);
+    }
+    return CompletableFuture.completedFuture(null);
+  }
+
+  private void showKitPicker(List<KitFiles.Entry> kits) {
+    if (kitPicker != null) kitPicker.dispose();
+    var picker =
+        new QuickPicker<KitFiles.Entry>(
+            "kitPicker",
+            "Search kits",
+            () -> kits,
+            KitFiles.Entry::shownPath,
+            kit -> "",
+            KitFiles.Entry::shownPath,
+            KitPanes::row,
+            new QuickPicker.Recents(0),
+            blank -> "No kit in this site matches your search.",
+            kit -> {
+              openKit(kit.file(), true);
+              return true;
+            });
+    kitPicker = picker.show(places.window());
+  }
+
+  private static ListRows.Cell row(KitFiles.Entry kit) {
+    var name = String.valueOf(kit.file().getFileName());
+    return new ListRows.Cell(
+        name,
+        kit.readOnly() == null ? kit.shownPath() : "Locked library, read-only",
+        Icons.get("inspect"),
+        false,
+        kit.shownPath());
+  }
+
+  /// Opens a `.aekit` file of the site in its pane, read off the EDT.
+  ///
+  /// @param focus whether the pane takes the keyboard
+  CompletableFuture<Void> openKit(Path relative, boolean focus) {
+    if (closed || !root.resolve(relative).normalize().startsWith(root))
+      return CompletableFuture.completedFuture(null);
+    return CompletableFuture.supplyAsync(() -> readKit(relative), FILE_IO)
+        .handleAsync(
+            (read, failure) -> {
+              if (closed) return null;
+              if (failure == null) show(read, focus);
+              else places.commands().status("Studio couldn’t read " + display(relative) + ".");
+              return null;
+            },
+            SwingUtilities::invokeLater);
+  }
+
+  private Read readKit(Path relative) {
+    var document = readDocument(root.resolve(relative).normalize(), relative);
+    try {
+      // What a link leads to decides whether the file is a library's.
+      var real = root.toRealPath();
+      var path = document.path();
+      var inside = path.startsWith(real) ? real.relativize(path) : relative;
+      return new Read(document, KitFiles.describe(root, inside));
+    } catch (IOException failure) {
+      throw new UncheckedIOException(failure);
+    }
+  }
+
+  private void show(Read read, boolean focus) {
+    var path = read.document().path();
+    var existing = open.get(path);
+    if (existing != null && existing.editor() != null) {
+      reveal(existing, focus);
+      return;
+    }
+    // A pane with no grid holds nothing unsaved, so the file is read afresh.
+    if (existing != null) discard(existing);
+    if (places.texts().show(path, focus)) {
+      places
+          .commands()
+          .status(
+              read.entry().shownPath()
+                  + " is open as text. Close its tab to paint it on the grid.");
+      return;
+    }
+    mountKit(read, focus);
+  }
+
+  private void reveal(OpenKit kit, boolean focus) {
+    if (!focus) {
+      places.dock().showPane(kit.paneId());
+      return;
+    }
+    places.dock().focusPane(kit.paneId());
+    if (kit.editor() != null) kit.editor().grid().requestFocusInWindow();
+  }
+
+  private void mountKit(Read read, boolean focus) {
+    var document = read.document();
+    var path = document.path();
+    var relative = read.entry().file();
+    var view =
+        new KitView(
+            document,
+            read.entry().shownPath(),
+            read.entry().readOnly(),
+            places.language(),
+            host(path, relative));
+    var kit = new OpenKit(null, paneId(path), path, null, view);
+    open.put(path, kit);
+    try {
+      register(kit, relative, view);
+      if (open.get(path) != kit) return;
+      view.start();
+      reveal(kit, focus);
+    } catch (RuntimeException | LinkageError failure) {
+      discard(kit);
+      throw failure;
+    }
+  }
+
+  private KitView.Host host(Path document, Path relative) {
+    return new KitView.Host() {
+      @Override
+      public String unavailableReason(String actionId) {
+        return places.commands().unavailableReason(actionId);
+      }
+
+      @Override
+      public void run(String actionId) {
+        MenuBars.dispatch(places.commands(), actionId);
+      }
+
+      @Override
+      public void openAsText(int line, int column) {
+        KitPanes.this.openAsText(document, relative, line, column);
+      }
+
+      @Override
+      public void opened(KitEditor editor) {
+        gridReady(document, relative, editor);
+      }
+    };
+  }
+
+  private void gridReady(Path document, Path relative, KitEditor editor) {
+    var kit = open.get(document);
+    if (kit == null || kit.view() == null) return;
+    boolean first = editors().isEmpty();
+    var ready = new OpenKit(null, kit.paneId(), document, editor, kit.view());
+    open.put(document, ready);
+    editor.reportSavesTo(places.language());
+    wire(editor, relative, () -> openKit(relative, true));
+    last = editor;
+    if (first) registerSave();
+    places.refreshAvailability().run();
+  }
+
+  private void openAsText(Path document, Path relative, int line, int column) {
+    var kit = open.get(document);
+    if (kit == null) return;
+    var editor = kit.editor();
+    if (editor != null && (editor.changed() || editor.saving())) {
+      places
+          .commands()
+          .status(
+              "Save "
+                  + editor.shownPath()
+                  + " before opening it as text, so the painted cells aren’t lost.");
+      return;
+    }
+    // The pane closes first, so the text tab is not refused as a second way to edit the file.
+    discard(kit);
+    places.texts().open(relative, line, column);
+  }
+
+  /// Whether the grid holds this document for painting, so it must not also open as text. A pane
+  /// with no grid gives the file up.
+  boolean claim(Path document) {
+    var kit = open.get(document);
+    if (kit == null || kit.offer() != null) return false;
+    if (kit.editor() == null) {
+      discard(kit);
+      return false;
+    }
+    if (kit.editor().readOnlyReason() != null) return false;
+    reveal(kit, true);
     places
         .commands()
-        .siteActions()
-        .register(
-            SiteActions.SiteAction.of(
-                    offer.action, "Open kit… (" + extensionLabel + ")", offer::choose)
-                .inMenu("File"));
-    return offer;
+        .status(
+            kit.editor().shownPath() + " is open on the grid. Use Open as text there to switch.");
+    return true;
+  }
+
+  /// Shows the place of a finding in a `.aekit` file: the grid when the engine reads the kit, and
+  /// otherwise the text.
+  ///
+  /// @param current whether the builder still wants this finding
+  /// @param asText goes to the place in the text
+  /// @param done runs when the text is not opened
+  void openFinding(Path relative, BooleanSupplier current, Runnable asText, Runnable done) {
+    CompletableFuture.supplyAsync(() -> readKit(relative), FILE_IO)
+        .whenComplete((read, failure) ->
+            SwingUtilities.invokeLater(() -> {
+              if (closed || !current.getAsBoolean()) done.run();
+              else if (failure != null) asText.run();
+              else findingRead(read, current, asText, done);
+            }));
+  }
+
+  private void findingRead(Read read, BooleanSupplier current, Runnable asText, Runnable done) {
+    var path = read.document().path();
+    var existing = open.get(path);
+    if (existing == null && places.texts().show(path, false)) {
+      asText.run();
+      return;
+    }
+    if (existing != null && holdsPainting(existing)) {
+      reveal(existing, true);
+      places
+          .commands()
+          .status(
+              existing.editor().shownPath()
+                  + " has unsaved painting. Save it before going to the finding.");
+      done.run();
+      return;
+    }
+    new EngineKits(places.language())
+        .read(read.document().text())
+        .whenComplete((reading, failure) -> {
+          if (closed || !current.getAsBoolean()) done.run();
+          else if (reading instanceof EngineKits.Grids grids && !grids.kit().sections().isEmpty()) {
+            showCurrent(read);
+            done.run();
+          } else {
+            var now = open.get(path);
+            if (now != null && !holdsPainting(now)) discard(now);
+            asText.run();
+          }
+        });
+  }
+
+  private static boolean holdsPainting(OpenKit kit) {
+    return kit.editor() != null && (kit.editor().changed() || kit.editor().saving());
+  }
+
+  /// Shows the grid of the file as just read, replacing one that holds older text and nothing
+  /// unsaved.
+  private void showCurrent(Read read) {
+    var existing = open.get(read.document().path());
+    if (existing != null
+        && existing.editor() != null
+        && !holdsPainting(existing)
+        && !existing.editor().text().equals(read.document().text())) discard(existing);
+    show(read, true);
   }
 
   final class Offer implements Registration {
@@ -147,6 +447,7 @@ final class KitPanes implements AutoCloseable {
     /// Reads the local document off the EDT. Both the picker and the read can outlive this offer.
     CompletableFuture<Void> open(Path relative) {
       if (format().isEmpty()) return CompletableFuture.completedFuture(null);
+      if (KitFiles.isKit(relative)) return openKit(relative, true);
       Path file = root.resolve(relative).normalize();
       if (!file.startsWith(root)) return CompletableFuture.completedFuture(null);
       return CompletableFuture.supplyAsync(() -> readDocument(file, relative), FILE_IO)
@@ -172,7 +473,7 @@ final class KitPanes implements AutoCloseable {
       if (editor == null || format().isEmpty()) return null;
       existing = open.get(path);
       if (existing != null) return revisit(existing, relative);
-      mountEditor(new OpenKit(this, paneId(path), editor), relative);
+      mountEditor(new OpenKit(this, paneId(path), editor.file(), editor, null), relative);
       return editor;
     }
 
@@ -200,9 +501,8 @@ final class KitPanes implements AutoCloseable {
         places.dock().focusPane(existing.paneId());
         return existing.editor();
       }
-      places
-          .commands()
-          .status(display(relative) + " is already open with " + existing.offer().label + ".");
+      var with = existing.offer() == null ? "" : " with " + existing.offer().label;
+      places.commands().status(display(relative) + " is already open" + with + ".");
       return null;
     }
 
@@ -265,38 +565,15 @@ final class KitPanes implements AutoCloseable {
   private void mountEditor(OpenKit kit, Path relative) {
     var editor = kit.editor();
     String id = kit.paneId();
-    editor.onSave(() -> save(editor));
-    editor.onChange(places.refreshAvailability());
-    editor.onConflict(
-        changed -> places.decideConflict().applyAsInt(relative),
-        () -> {
-          close(editor);
-          kit.offer().open(relative);
-        });
-    editor.addFocusListener(new LastFocused(editor));
-    editor.grid().addFocusListener(new LastFocused(editor));
-    var window = new ToolWindow(id, "Kit", "inspect");
-    window.body().add(editor, BorderLayout.CENTER);
-    window.putClientProperty(PaneSpec.TITLE_PROPERTY, "Kit " + relative.getFileName());
-    boolean first = open.isEmpty();
+    wire(editor, relative, () -> kit.offer().open(relative));
+    boolean first = editors().isEmpty();
     // Reserve the document before registry listeners can dispatch another open.
     open.put(editor.file(), kit);
     last = editor;
     try {
-      if (first)
-        places
-            .commands()
-            .siteActions()
-            .register(
-                SiteActions.SiteAction.of(SAVE, "Save kit", this::saveLast)
-                    .inMenu("File")
-                    .availableWhen(this::saveUnavailable));
+      if (first) registerSave();
       if (opened(editor) == null) return;
-      places
-          .panes()
-          .register(
-              new PaneSpec(
-                  id, "Kit", "inspect", PaneRegion.BOTTOM, 2_000, true, true, null, window));
+      register(kit, relative, editor);
       if (opened(editor) != null) {
         places.dock().focusPane(id);
         editor.grid().requestFocusInWindow();
@@ -307,12 +584,55 @@ final class KitPanes implements AutoCloseable {
     }
   }
 
+  private void wire(KitEditor editor, Path relative, Runnable reopen) {
+    editor.onSave(() -> save(editor));
+    editor.onChange(places.refreshAvailability());
+    editor.onConflict(
+        changed -> places.decideConflict().applyAsInt(relative),
+        () -> {
+          close(editor);
+          reopen.run();
+        });
+    editor.addFocusListener(new LastFocused(editor));
+    editor.grid().addFocusListener(new LastFocused(editor));
+  }
+
+  private void registerSave() {
+    places
+        .commands()
+        .siteActions()
+        .register(
+            SiteActions.SiteAction.of(SAVE, "Save kit", this::saveLast)
+                .inMenu("File")
+                .availableWhen(this::saveUnavailable));
+  }
+
+  private void register(OpenKit kit, Path relative, Component body) {
+    var window = new ToolWindow(kit.paneId(), "Kit", "inspect");
+    window.body().add(body, BorderLayout.CENTER);
+    window.putClientProperty(PaneSpec.TITLE_PROPERTY, "Kit " + relative.getFileName());
+    places
+        .panes()
+        .register(
+            new PaneSpec(
+                kit.paneId(),
+                "Kit",
+                "inspect",
+                PaneRegion.BOTTOM,
+                2_000,
+                true,
+                true,
+                null,
+                window));
+  }
+
   List<KitEditor> editors() {
-    return open.values().stream().map(OpenKit::editor).toList();
+    return open.values().stream().map(OpenKit::editor).filter(Objects::nonNull).toList();
   }
 
   private String saveUnavailable() {
     if (last == null) return "Open a kit first.";
+    if (last.readOnlyReason() != null) return last.readOnlyReason();
     if (last.saving()) return "Wait for the kit to finish saving.";
     if (!last.changed()) return "The kit has no unsaved changes.";
     return null;
@@ -326,7 +646,7 @@ final class KitPanes implements AutoCloseable {
   /// Saves `editor` and says how it went in the status bar.
   CompletableFuture<Optional<String>> save(KitEditor editor) {
     var kit = opened(editor);
-    if (kit == null || kit.offer().format().isEmpty())
+    if (kit == null || kit.offer() != null && kit.offer().format().isEmpty())
       return CompletableFuture.completedFuture(Optional.of("The kit is closed."));
     return trackSave(editor, editor.save());
   }
@@ -363,7 +683,7 @@ final class KitPanes implements AutoCloseable {
 
   /// Whether a kit has painting not yet saved.
   boolean unsaved() {
-    return open.values().stream().map(OpenKit::editor).anyMatch(KitEditor::changed);
+    return editors().stream().anyMatch(KitEditor::changed);
   }
 
   /// Whether a kit is being written.
@@ -415,12 +735,19 @@ final class KitPanes implements AutoCloseable {
 
   private void close(KitEditor editor) {
     var kit = opened(editor);
-    if (kit == null) return;
-    open.remove(editor.file());
-    if (last == editor) last = open.isEmpty() ? null : open.lastEntry().getValue().editor();
-    editor.releaseFormat();
+    if (kit != null) discard(kit);
+  }
+
+  private void discard(OpenKit kit) {
+    if (!open.remove(kit.file(), kit)) return;
+    var editor = kit.editor();
+    if (kit.view() != null) kit.view().close();
+    if (editor != null) {
+      if (last == editor) last = editors().isEmpty() ? null : editors().getLast();
+      editor.releaseFormat();
+    }
     places.panes().remove(kit.paneId());
-    if (open.isEmpty()) places.commands().siteActions().remove(SAVE);
+    if (editor != null && editors().isEmpty()) places.commands().siteActions().remove(SAVE);
   }
 
   private OpenKit opened(KitEditor editor) {
@@ -447,7 +774,8 @@ final class KitPanes implements AutoCloseable {
   @Override
   public void close() {
     closed = true;
-    for (var editor : editors()) close(editor);
+    if (kitPicker != null) kitPicker.dispose();
+    for (var kit : List.copyOf(open.values())) discard(kit);
   }
 
   private final class LastFocused extends FocusAdapter {
