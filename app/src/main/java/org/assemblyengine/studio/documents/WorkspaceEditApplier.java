@@ -704,13 +704,11 @@ public final class WorkspaceEditApplier {
       return -1;
     int start = 0;
     for (long i = 0; i < position.line(); i++) {
-      int next = text.indexOf('\n', start);
-      if (next < 0) return -1;
-      start = next + 1;
+      int next = lineEnd(text, start);
+      if (next == text.length()) return -1;
+      start = next + (text.startsWith("\r\n", next) ? 2 : 1);
     }
-    int end = text.indexOf('\n', start);
-    if (end < 0) end = text.length();
-    if (end > start && text.charAt(end - 1) == '\r') end--;
+    int end = lineEnd(text, start);
     if (position.character() > end - start) return -1;
     int result = start + (int) position.character();
     if (result > start
@@ -718,6 +716,14 @@ public final class WorkspaceEditApplier {
         && Character.isHighSurrogate(text.charAt(result - 1))
         && Character.isLowSurrogate(text.charAt(result))) return -1;
     return result;
+  }
+
+  /// Where the line holding `from` ends, as the engine counts lines: at a line feed, a carriage
+  /// return or the pair. The end of the text when nothing ends the line.
+  private static int lineEnd(String text, int from) {
+    int at = from;
+    while (at < text.length() && text.charAt(at) != '\n' && text.charAt(at) != '\r') at++;
+    return at;
   }
 
   private static String name(Path file) {
