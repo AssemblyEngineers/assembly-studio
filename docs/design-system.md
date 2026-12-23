@@ -54,7 +54,8 @@ grid gives its column and row and the length of the bay.
 
 Beside the grid, one bay of the section is drawn in 3D with the kit's blocks, on the canvas color.
 A drag orbits it, and so do the `kit.orbit-` actions, whose keys (Shift with I, J, K and L) work
-only while the preview has focus, ringed in `focus-ring`. It stands as a path running east would
+only while the preview has focus, ringed in `focus-ring`. The actions are off while no preview is on
+screen. It stands as a path running east would
 have it, the section across and the bay running away, with the renderer's ground grid and fog. The
 textures are the 3D view's, so a site with no world snapshot shows its cells as cubes in their paint
 colors. A block with no model is such a cube too. A kit of an extension's format, which names no
@@ -62,8 +63,10 @@ blocks, and a computer that can't draw 3D keep a flat drawing in the fill colors
 to one side, with the grid's cursor outlined on it.
 
 The note under the preview, in `ui-small` and `text-muted`, says only what differs from the blocks as
-the engine would place them: no textures, a block with no model, an engine that can't say how blocks
-connect (they are drawn as written), or how much of a long bay is drawn.
+the engine would place them: no textures, a block with no model, why the engine hasn't connected them,
+or how much of a long bay is drawn. The engine may be unable to say, not ready, still checking, or
+without a world snapshot, block list or checked design. The note says whether the blocks on screen are
+as written or as last connected.
 
 A palette row there is one line: the name, then the block in `code-small` and `text-muted`, cut off
 with an ellipsis, then the digit. The row leaves out the `minecraft:` namespace, and its tooltip and
