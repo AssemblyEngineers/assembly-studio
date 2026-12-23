@@ -207,6 +207,150 @@ final class CaptureSites {
       }
       """;
 
+  // Twenty-six roles, each with its own letter, and every one of them in a cell.
+  private static final String[] MANY_ROLES = {
+    "deck",
+    "curb",
+    "parapet",
+    "gate",
+    "pier",
+    "footing",
+    "leg",
+    "cap",
+    "beam",
+    "bearing",
+    "springing",
+    "rib",
+    "chord",
+    "tower",
+    "anchorage",
+    "cable",
+    "wall",
+    "band",
+    "plinth",
+    "coping",
+    "lining",
+    "invert",
+    "tunnel_rib",
+    "lamp_light",
+    "portal",
+    "bollard"
+  };
+
+  // A lamp post and a light with no letter, a brace whose block changes with the slope and one
+  // whose block does not.
+  private static final String LAMP_KIT =
+      """
+      kit lamps {
+        version = 1
+        roles = {
+          deck = "minecraft:smooth_stone"
+          parapet = "minecraft:stone_brick_wall"
+          lamp_post = "minecraft:stone_brick_wall"
+          lamp_light = "minecraft:lantern[hanging=false]"
+        }
+        legend = { p = parapet d = deck }
+      }
+
+      brace web {
+        flat = "minecraft:stone_bricks"
+        gentle = "minecraft:stone_brick_slab"
+        diagonal = "minecraft:stone_brick_stairs[facing=east]"
+        steep = "minecraft:stone_brick_wall"
+      }
+
+      brace tie {
+        flat = "minecraft:iron_bars"
+        gentle = "minecraft:iron_bars"
+        diagonal = "minecraft:iron_bars"
+        steep = "minecraft:iron_bars"
+      }
+
+      section footway {
+        bay = 4
+        at = [2, 2]
+        rows = [
+          "p...p",
+          "p...p",
+          "ddddd"
+        ]
+      }
+      """;
+
+  /// A site with a kit of 26 roles, one with paints that have no letter and one whose legend has a
+  /// single letter left for two of them.
+  static Path kitPaints(Path folder) throws IOException {
+    var site = site(folder, "paint_yard");
+    var own = Files.createDirectories(site.resolve("data/kits"));
+    Files.writeString(own.resolve("many.aekit"), manyKit());
+    Files.writeString(own.resolve("lamps.aekit"), LAMP_KIT);
+    Files.writeString(own.resolve("full.aekit"), fullKit());
+    return site;
+  }
+
+  private static String manyKit() {
+    var roles = new StringBuilder();
+    var legend = new StringBuilder();
+    for (int i = 0; i < MANY_ROLES.length; i++) {
+      roles.append("    ").append(MANY_ROLES[i]).append(" = \"minecraft:stone_bricks\"\n");
+      legend
+          .append("    ")
+          .append((char) ('a' + i))
+          .append(" = ")
+          .append(MANY_ROLES[i])
+          .append('\n');
+    }
+    return """
+    kit many {
+      version = 1
+      roles = {
+    %s  }
+      legend = {
+    %s  }
+    }
+
+    section portal {
+      bay = 4
+      at = [6, 1]
+      rows = [
+        "abcdefghijklm",
+        "nopqrstuvwxyz"
+      ]
+    }
+    """
+        .formatted(roles, legend);
+  }
+
+  // Twenty-five letters are taken by two roles, so only one of the other two can have a letter.
+  private static String fullKit() {
+    var legend = new StringBuilder();
+    for (char letter = 'a'; letter < 'z'; letter++)
+      legend.append("    ").append(letter).append(letter % 2 == 0 ? " = stone\n" : " = moss\n");
+    return """
+    kit full {
+      version = 1
+      roles = {
+        stone = "minecraft:stone"
+        moss = "minecraft:moss_block"
+        lamp = "minecraft:lantern"
+        rail = "minecraft:iron_bars"
+      }
+      legend = {
+    %s  }
+    }
+
+    section wall {
+      bay = 1
+      at = [0, 1]
+      rows = [
+        ".....",
+        "bbabb"
+      ]
+    }
+    """
+        .formatted(legend);
+  }
+
   /// A site with two kits of its own and one in a locked library, stored under the fingerprint its
   /// files have.
   static Path kits(Path folder) throws IOException {

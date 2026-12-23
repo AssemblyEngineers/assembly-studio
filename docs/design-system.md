@@ -38,6 +38,20 @@ Magenta belongs to the selected element and blue to the interface. Do not use ei
 `ShapeStroke.ink` chooses between the selection color and the shape colors, so ask it rather than
 naming a role.
 
+The grid of a `.aekit` kit paints with `kit-paint-1` to `kit-paint-26`, one for each letter a legend
+can give. A paint takes the color of its place in the file, roles first and then braces, so a file
+looks the same in every session with nothing stored, and a role added in the middle moves the colors
+after it. The first six are the shape colors, so a small kit looks as shapes do. The other twenty
+were placed by a search that moves them apart from each other, from those six, from the empty cell
+and from the pane, and `KitColorsTest` states how far apart they are. A paint color is a key to a
+cell and nothing else, which is why some are close to magenta or blue.
+
+Color never stands alone there. Each cell and each palette swatch shows the paint's legend letter,
+in `kit-paint-letter-dark` or `kit-paint-letter-light`, whichever contrasts more. A role's swatch is
+a square and a brace's a disc. A paint with no letter says in words which one a save adds, or that
+there is none left for it. The corner of the cell on the path is filled, and the column beside the
+grid gives its column and row and the length of the bay.
+
 ## Type
 
 The interface uses the system face, and `ui-body` is the default. Titles use a real medium face where
