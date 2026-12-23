@@ -2797,7 +2797,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (on) setMode(ViewMode.SCENE);
     changeSeeThrough(() -> {
       if (on) seeThrough.state().chooseNearby();
-      else seeThrough.state().turnOff(seeThrough);
+      else seeThrough.state().turnOff(seeThrough.showing().shown());
     });
   }
 
@@ -2817,7 +2817,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (seeThroughSelectionUnavailable() != null) return;
     var name = selection.elementName();
     if (seesThroughToSelection()) {
-      changeSeeThrough(() -> seeThrough.state().turnOff(seeThrough));
+      changeSeeThrough(() -> seeThrough.state().turnOff(seeThrough.showing().shown()));
       return;
     }
     setMode(ViewMode.SCENE);
@@ -2837,7 +2837,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (seesThroughToSelection()) return null;
     var name = selection.elementName();
     if (name == null) return "Select an element to see through to it.";
-    return seeThrough.hasCells(name) ? null : name + " has no cells to see through to.";
+    return seeThrough.mayHaveCells(name) ? null : name + " has no cells to see through to.";
   }
 
   /// Holds a module's request to see through to `element` until the returned registration is
@@ -2884,7 +2884,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (redrawn) {
       if (mode == ViewMode.SCENE) elementPicker.clearTarget();
       pointer.sceneInputsChanged();
-      pose.seeThrough(showing.dims());
+      pose.seeThrough(showing.shown().on());
       showReadout();
       push();
       publishSelectionVisibility();

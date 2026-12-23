@@ -10,7 +10,10 @@ import java.awt.Component;
 import java.awt.Container;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiFunction;
 import javax.swing.AbstractButton;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
@@ -150,10 +153,76 @@ class SeeThroughPaneTest {
   }
 
   @Test
+  void anElementWhoseCellsAreAllTakenIsNotOfferedAndHidesNoOtherRequest() throws Exception {
+    onEdt(() -> {
+      pane.useElements(
+          answering(
+              "elementCells",
+              (asked, recorded) -> asked[0].equals("old_shed") ? allTaken(recorded) : recorded));
+      select("old_shed");
+      assertEquals(
+          "old_shed has no cells to see through to.", pane.seeThroughSelectionUnavailable());
+
+      pane.requestSeeThrough("platform_deck", "earthworks");
+      pane.requestSeeThrough("old_shed", "rail");
+      assertEquals(
+          "Earthworks made terrain in front of platform_deck partly transparent.", notice());
+    });
+  }
+
+  @Test
+  void cellsNotReadYetClaimNothingUntilTheyArriveAndStandWhileReadAgain() throws Exception {
+    onEdt(() -> {
+      var answered = new AtomicBoolean();
+      pane.useElements(
+          answering(
+              "elementCells", (asked, recorded) -> answered.get() ? recorded : Optional.empty()));
+      select("platform_deck");
+      assertNull(pane.seeThroughSelectionUnavailable());
+      pane.seeThroughSelection();
+      assertEquals("platform_deck", pane.seeThroughElementChosen(), "the command works");
+      assertTrue(pane.seesThroughToSelection());
+      assertFalse(pane.isSeeThrough());
+      assertNull(notice());
+      assertTrue(pane.params().element().isEmpty());
+
+      answered.set(true);
+      pane.elementsChanged();
+      assertEquals("Terrain in front of platform_deck is partly transparent.", notice());
+      var deck = pane.params().element();
+      assertFalse(deck.isEmpty());
+
+      answered.set(false);
+      pane.elementsChanged();
+      assertSame(deck, pane.params().element(), "a design change does not blink");
+    });
+  }
+
+  @Test
+  void turningOffActsOnWhatIsDrawnWhenTheDesignHasMovedOn() throws Exception {
+    onEdt(() -> {
+      var refused = new AtomicBoolean();
+      pane.useElements(
+          answering(
+              "elements",
+              (asked, recorded) -> refused.get() ? withoutBox(recorded, "old_shed") : recorded));
+      pane.requestSeeThrough("old_shed", "earthworks");
+      assertTrue(pane.isSeeThrough());
+      // The design changes and the preview has not heard yet.
+      refused.set(true);
+      pane.setSeeThrough(false);
+      refused.set(false);
+      pane.elementsChanged();
+      assertFalse(pane.isSeeThrough(), "the request ended with what the user saw");
+    });
+  }
+
+  @Test
   void aChosenElementACurrentDesignDropsFallsBackToOff() throws Exception {
     onEdt(() -> {
       var current = new AtomicBoolean();
-      pane.useElements(current(current));
+      // The recorded design never calls itself current, so the answer is the test's to give.
+      pane.useElements(answering("designCurrent", (asked, recorded) -> current.get()));
       pane.restoreSeeThrough(false, "demolished");
       assertEquals("demolished", pane.seeThroughElementChosen(), "a check in flight says nothing");
       current.set(true);
@@ -217,16 +286,49 @@ class SeeThroughPaneTest {
     });
   }
 
-  // The recorded design never calls itself current, so the answer is the test's to give.
-  private LanguageServer current(AtomicBoolean current) {
+  // The recorded design, with its answers to one question rewritten by the test.
+  private LanguageServer answering(String question, BiFunction<Object[], Object, Object> answer) {
     return (LanguageServer)
         Proxy.newProxyInstance(
             LanguageServer.class.getClassLoader(),
             new Class<?>[] {LanguageServer.class},
-            (proxy, method, arguments) ->
-                method.getName().equals("designCurrent")
-                    ? current.get()
-                    : method.invoke(server, arguments));
+            (proxy, method, arguments) -> {
+              var recorded = method.invoke(server, arguments);
+              return method.getName().equals(question)
+                  ? answer.apply(arguments, recorded)
+                  : recorded;
+            });
+  }
+
+  // The element's cells as they are once later elements have taken them all.
+  private static Object allTaken(Object recorded) {
+    var cells = (LanguageServer.ElementCells) ((Optional<?>) recorded).orElseThrow();
+    var runs =
+        cells.runs().stream()
+            .map(run ->
+                new LanguageServer.Run(
+                    run.y(), run.z(), run.x(), run.length(), run.role(), run.block(), "later"))
+            .toList();
+    return Optional.of(new LanguageServer.ElementCells(cells.element(), cells.versions(), runs));
+  }
+
+  // The listing as it is once lowering refuses the element, which takes its box away.
+  private static Object withoutBox(Object listing, String element) {
+    return ((List<?>) listing)
+        .stream()
+            .map(LanguageServer.Element.class::cast)
+            .map(found ->
+                found.name().equals(element)
+                    ? new LanguageServer.Element(
+                        found.name(),
+                        found.kind(),
+                        found.component(),
+                        found.path(),
+                        found.first(),
+                        found.last(),
+                        null)
+                    : found)
+            .toList();
   }
 
   private void select(String element) {

@@ -7,18 +7,19 @@ import java.util.Objects;
 import java.util.Set;
 import org.assemblyengine.studio.api.Registration;
 
-/// Which see-through the preview shows: the user's own choice, or the newest open request of a
-/// module while the user has none. Call on the event thread.
+/// Which see-through the preview shows: the user's own choice, or while the user has none the
+/// newest open request of a module whose element has cells to show. Call on the event thread.
 ///
 /// The user's choice wins. A request made while the user has see-through on waits, even when that
 /// choice has no cells to show yet, and keeps waiting while the user moves their choice. Turning
-/// see-through off ends every open request, so the ground is whole afterwards. It is also a
-/// refusal: an element refused is not asked for again until the user turns see-through on to it.
-/// Only the user's choice is saved with a view.
+/// see-through off ends every open request, so the ground is whole afterwards. It is also a refusal
+/// of every element those requests asked for: a refused element is not asked for again until the
+/// user turns see-through on to it. Only the user's choice is saved with a view.
 final class SeeThroughState {
   /// What the design says of an element named here.
   interface Design {
-    /// Whether the element is declared and has cells to see through to.
+    /// Whether the element has cells of its own to show now. It has none until they are read, or
+    /// while later elements hold all of them.
     boolean hasCells(String element);
 
     /// Whether a current check no longer declares the element. A check that is still running or
@@ -58,14 +59,14 @@ final class SeeThroughState {
 
   Shown shown(Design design) {
     if (nearby) return Shown.NEARBY;
-    if (element != null) return showable(design, element, null);
-    if (requests.isEmpty()) return Shown.OFF;
-    var newest = requests.getLast();
-    return showable(design, newest.element, newest.extension);
-  }
-
-  private static Shown showable(Design design, String element, String extension) {
-    return design.hasCells(element) ? new Shown(false, element, extension) : Shown.OFF;
+    if (element != null)
+      return design.hasCells(element) ? new Shown(false, element, null) : Shown.OFF;
+    // A request with nothing to show must not hide an older one that has something.
+    return requests.reversed().stream()
+        .filter(request -> design.hasCells(request.element))
+        .findFirst()
+        .map(request -> new Shown(false, request.element, request.extension))
+        .orElse(Shown.OFF);
   }
 
   /// Whether the user's choice is the terrain near the camera's target.
@@ -96,19 +97,17 @@ final class SeeThroughState {
     element = savedNearby ? null : savedElement;
   }
 
-  /// The user turns see-through off. Turning off their own choice refuses its element and every
-  /// element a waiting request asked for, since each of those would otherwise show at once. Turning
-  /// off what a request shows refuses that element.
-  void turnOff(Design design) {
-    if (nearby || element != null) {
-      if (element != null) refused.add(element);
-      for (var request : requests) refused.add(request.element);
-    } else {
-      var shown = shown(design);
-      // With nothing shown there is nothing to turn off, and requests go on waiting.
-      if (shown.element() == null) return;
-      refused.add(shown.element());
-    }
+  /// The user turns see-through off, which ends every open request and refuses every element they
+  /// asked for, since each of those would otherwise show at once or later.
+  ///
+  /// @param shown what the preview shows as drawn, which the user is answering, and which the
+  ///   design may have left behind since
+  void turnOff(Shown shown) {
+    // With nothing chosen and nothing drawn there is nothing to turn off, and requests go on
+    // waiting.
+    if (!nearby && element == null && !shown.on()) return;
+    if (element != null) refused.add(element);
+    for (var request : requests) refused.add(request.element);
     requests.clear();
     nearby = false;
     element = null;

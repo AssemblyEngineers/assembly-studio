@@ -17,6 +17,8 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.lsp.LanguageServer.Box;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -221,6 +223,74 @@ class GlSceneSeeThroughTest {
     assertColor(RED, large, ABOVE, new double[] {180, GROUND, 8}, "beside, at twice that");
     // South of the run is the upper half, which a texture left at the first size does not reach.
     assertColor(RED, large, ABOVE, new double[] {180, GROUND, 58}, "south, at twice that");
+  }
+
+  @Test
+  void theRenderThreadHandsTheElementsBoxesToTheScene() throws Exception {
+    var frames = new LinkedBlockingQueue<RenderThread.Frame>();
+    var sink =
+        new RenderThread.Sink() {
+          @Override
+          public void frame(RenderThread.Frame frame) {
+            frames.add(frame);
+          }
+
+          @Override
+          public void failed(Throwable cause) {
+            throw new AssertionError(cause);
+          }
+        };
+    double[] top = {104, 14, 32};
+    try (var thread = new RenderThread(buriedRun(), params(List.of()), sink)) {
+      int off = rgb(whole(frames, List.of()), ABOVE, top);
+      assertTrue((off >> 16) > ((off >> 8) & 0xFF), Integer.toHexString(off));
+      thread.update(params(ELEMENT));
+      int on = rgb(whole(frames, ELEMENT), ABOVE, top);
+      assertTrue(((on >> 8) & 0xFF) > (on >> 16), Integer.toHexString(on));
+    }
+  }
+
+  private static SceneSource buriedRun() {
+    var world = ground();
+    var design = cells(RUN);
+    return new SceneSource() {
+      @Override
+      public TextureAtlas atlas() {
+        return null;
+      }
+
+      @Override
+      public List<TileMesh> meshes() {
+        return world;
+      }
+
+      @Override
+      public List<TileMesh> designMeshes() {
+        return design;
+      }
+
+      @Override
+      public void onChange(Runnable listener) {}
+    };
+  }
+
+  private static RenderThread.Params params(List<Box> element) {
+    return new RenderThread.Params(
+        ABOVE, null, SIZE, SIZE, 1f, 0f, 0f, 1f, 0f, List.of(), 0, 0, false, element);
+  }
+
+  // The first frame drawn for `element` with every mesh uploaded.
+  private static BufferedImage whole(
+      LinkedBlockingQueue<RenderThread.Frame> frames, List<Box> element)
+      throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (System.nanoTime() < deadline) {
+      var frame = frames.poll(100, TimeUnit.MILLISECONDS);
+      if (frame != null
+          && frame.params().element().equals(element)
+          && frame.params().sceneRevision() >= 0) return frame.image();
+    }
+    throw new AssertionError("no whole frame for " + element);
   }
 
   private void upload(List<TileMesh> world, List<TileMesh> design) {
