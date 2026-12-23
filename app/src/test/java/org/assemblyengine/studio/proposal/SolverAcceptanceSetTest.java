@@ -7,13 +7,16 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import org.assemblyengine.studio.StaleSetSite;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -114,6 +117,46 @@ class SolverAcceptanceSetTest {
     assertEquals(SolverAcceptance.Check.DESTINATION_MODIFIED, refusal.check);
     assertEquals(before, snapshot());
     assertEquals(0, checkpoints);
+  }
+
+  // Plant: taking the check out of SolverOffer.Request.supported() loses the sentence that names
+  // the change, and Review is left with its own words.
+  @Test
+  void anOfferWithAChangeStudioCannotAcceptRefusesTheSetByNameAndWritesNothing() throws Exception {
+    var before = snapshot();
+    var requests = new ArrayList<>(requests());
+    var design = site.resolve("design.ae").toUri().toString();
+    requests.set(1, offering(requests.get(1), new WorkspaceEdit.Unsupported("designFile", design)));
+    var refusal =
+        assertThrows(
+            SolverAcceptance.Refusal.class,
+            () -> new SolverAcceptance(site).acceptSet(requests, host));
+    var sentence =
+        "Studio can’t accept design file changes (designFile: design.ae) yet, so it refused the"
+            + " whole result. No files changed.";
+    assertEquals(sentence, refusal.getMessage());
+    assertEquals(sentence, SolverAcceptance.refusalMessage(refusal));
+    assertEquals(Optional.of(sentence), SolverAcceptance.unsupportedMessage(refusal));
+    assertEquals(before, snapshot());
+    assertEquals(0, checkpoints);
+  }
+
+  private static SolverOffer.Request offering(
+      SolverOffer.Request request, WorkspaceEdit.Change change) {
+    var result = request.result();
+    var changes = new ArrayList<>(result.edit().orElseThrow().changes());
+    changes.add(change);
+    return new SolverOffer.Request(
+        request.job(),
+        request.component(),
+        request.binding(),
+        new JobClient.Result(
+            result.job(),
+            result.outcome(),
+            result.files(),
+            result.report(),
+            Optional.of(new WorkspaceEdit(changes)),
+            result.refused()));
   }
 
   // Plant: a checkpoint that records only the first offer's files leaves bridge's and cut's

@@ -9,6 +9,7 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.proposal.SolverAcceptance;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Messages;
@@ -182,7 +183,10 @@ final class JobResultOpening {
     previews.decide(query.id(), query.origin(), "discarded");
     if (review.closed() || opening != null || review.isOpen()) return;
     var shortId = query.id().substring(0, SolveResults.SHORT_JOB);
-    if (problem instanceof ServeError.Unknown) {
+    var unsupported = SolverAcceptance.unsupportedMessage(problem);
+    if (unsupported.isPresent()) {
+      steps.problem(unsupported.get(), problem.toString(), null, null, null);
+    } else if (problem instanceof ServeError.Unknown) {
       steps.problem(
           "The engine doesn’t have a result for job " + shortId + ".",
           problem.toString(),

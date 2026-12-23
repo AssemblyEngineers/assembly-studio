@@ -468,6 +468,8 @@ public final class WorkspaceEditApplier {
                 "The full solve result must be reviewed before its files can be saved.");
         case WorkspaceEdit.LocalFile file -> collectLocal(file);
         case WorkspaceEdit.FileEdit file -> collectText(file);
+        case WorkspaceEdit.Unsupported entry ->
+            throw new Refusal(WorkspaceEdit.refusal(List.of(entry)));
       }
     }
 

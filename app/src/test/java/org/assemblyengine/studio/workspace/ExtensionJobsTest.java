@@ -832,6 +832,27 @@ class ExtensionJobsTest {
     assertTrue(channel.calls.isEmpty());
   }
 
+  // Plant: looking only at `jobs` tells the builder that the component does not provide what it
+  // registered.
+  @Test
+  void aRequestThatNamesASurveyIsRefusedAsOneAndNeverStarted() throws Exception {
+    open(new JobClient(channel));
+    start(REQUEST);
+    channel
+        .next("ae/job/list")
+        .answer(
+            Map.of(
+                "jobs",
+                List.of(),
+                "surveys",
+                List.of(Map.of("component", COMPONENT, "name", "profile", "settings", List.of()))));
+    var failed = await(update -> update.state().equals("failed"));
+    assertEquals(
+        JobPreviews.name(COMPONENT) + " offers profile as a survey, which Studio can’t run yet.",
+        failed.message());
+    assertTrue(channel.calls.isEmpty());
+  }
+
   @Test
   void progressRoutesOnlyOwnedIdsAndFollowRegistrationsUnsubscribeIndependently() throws Exception {
     open(new JobClient(channel));

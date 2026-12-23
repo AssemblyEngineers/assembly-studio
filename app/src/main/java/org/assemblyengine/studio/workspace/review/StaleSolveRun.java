@@ -5,6 +5,7 @@ import java.util.Locale;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction;
+import org.assemblyengine.studio.proposal.SolverAcceptance;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.editor.DesignDocuments;
@@ -80,7 +81,8 @@ final class StaleSolveRun {
         problem -> {
           if (!results.finishRun(run)) return;
           steps.problem(
-              "Studio couldn’t open these solves. No files changed. Solve again.",
+              SolverAcceptance.unsupportedMessage(problem)
+                  .orElse("Studio couldn’t open these solves. No files changed. Solve again."),
               problem.toString(),
               null,
               null,

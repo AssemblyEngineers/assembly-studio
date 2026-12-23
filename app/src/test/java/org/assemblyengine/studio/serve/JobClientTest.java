@@ -146,6 +146,63 @@ class JobClientTest {
         MalformedReply.class, failure(client.result(JOB)), "A refused result cannot offer changes");
   }
 
+  // Plants: rejecting the two kinds while reading makes the result malformed, so the report is
+  // lost and nothing names the kind.
+  @Test
+  void anOfferWithDesignAndDataFilesIsReadAndNamesWhatStudioCannotAccept() throws Exception {
+    var reply =
+        new java.util.LinkedHashMap<>(
+            Json.object(StubChannel.recorded("job.jsonl", "ae/job/result", Map.of("job", JOB))));
+    var changes = new ArrayList<Object>();
+    for (var name : List.of("p1", "p2", "p3", "p4"))
+      changes.add(
+          Map.of(
+              "kind",
+              "dataFile",
+              "oldUri",
+              "file:///site/.ae/jobs/x/" + name,
+              "newUri",
+              "file:///site/data/" + name + ".solution",
+              "fingerprint",
+              "sha256:" + "1".repeat(64)));
+    var created = new java.util.LinkedHashMap<String, Object>();
+    created.put("kind", "designFile");
+    created.put("uri", "file:///site/new%20road.ae");
+    created.put("version", null);
+    created.put("fingerprint", null);
+    var start = Map.of("line", 0L, "character", 0L);
+    created.put(
+        "edits",
+        List.of(Map.of("range", Map.of("start", start, "end", start), "newText", "road r {}")));
+    changes.add(created);
+    reply.put("edit", Map.of("documentChanges", changes));
+
+    var edit = get(new JobClient(StubChannel.answering(reply)).result(JOB)).edit().orElseThrow();
+
+    assertEquals(5, edit.changes().size());
+    assertEquals(
+        Optional.of(
+            "Studio can’t accept new data files (dataFile: p1.solution, p2.solution, p3.solution"
+                + " and 1 more) or design file changes (designFile: new road.ae) yet, so it refused"
+                + " the whole result. No files changed."),
+        edit.unsupported());
+    assertEquals(Optional.empty(), get(client.result(JOB)).edit().orElseThrow().unsupported());
+  }
+
+  @Test
+  void theListSeparatesSurveysFromSolvers() throws Exception {
+    var listed =
+        Json.parse(
+            "{\"jobs\":[{\"component\":\"fixture.gate\",\"name\":\"profile\",\"kinds\":[\"deck\"]}],"
+                + "\"surveys\":[{\"component\":\"fixture.gate\",\"name\":\"ridge\",\"settings\":[]}]}");
+    var client = new JobClient(StubChannel.answering(listed));
+
+    assertEquals(
+        List.of(new JobClient.Survey("fixture.gate", "ridge")), get(client.offered()).surveys());
+    assertEquals(1, get(client.list()).size());
+    assertEquals(List.of(), get(this.client.offered()).surveys());
+  }
+
   @Test
   void aStoppedJobHasNoEditAndADoneJobMayBeRefused() throws Exception {
     var stopped =

@@ -19,6 +19,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
@@ -196,6 +197,8 @@ public final class SolverAcceptance {
     }
 
     private static String message(Check check, IOException detail) {
+      // It says what to do by itself, and another solve would offer the same.
+      if (detail instanceof SolverOffer.Unsupported) return detail.getMessage();
       if (detail instanceof SitePath.ReadFailure failure)
         return failure.getMessage() + " " + failure.permissions() + ", then solve again.";
       String message = detail == null ? check.reason : check.reason + " " + detail.getMessage();
@@ -203,9 +206,20 @@ public final class SolverAcceptance {
     }
   }
 
+  /// The refusal of a result that offers a change Studio cannot accept yet, naming the change.
+  /// Review says it in place of its own words for a result it could not open.
+  public static Optional<String> unsupportedMessage(Throwable failure) {
+    return failure instanceof Refusal refused
+            && refused.getCause() instanceof SolverOffer.Unsupported named
+        ? Optional.of(named.getMessage())
+        : Optional.empty();
+  }
+
   /// Builder-facing text for a known refusal. Technical causes belong in Details.
   public static String refusalMessage(Throwable failure) {
     if (!(failure instanceof Refusal refused)) return null;
+    var unsupported = unsupportedMessage(failure);
+    if (unsupported.isPresent()) return unsupported.get();
     if (refused.check == Check.PENDING_JOURNAL)
       return "Studio couldn’t restore the earlier solve. Keep the pending files, check their permissions, and reopen the site.";
     if (refused.getCause() instanceof SitePath.ReadFailure read)

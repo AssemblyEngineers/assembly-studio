@@ -183,6 +183,31 @@ public final class JobSite {
       return DATA;
     }
 
+    /// Adds a design file edit to the finished job's offer, which Studio cannot accept yet.
+    void offerDesignEdit(Path site) throws Exception {
+      var reply =
+          org.assemblyengine.studio.json.Json.object(
+              here(recorded.request("ae/job/result", Map.of("job", DONE)).join()));
+      var changes =
+          org.assemblyengine.studio.json.Json.array(
+              org.assemblyengine.studio.json.Json.object(reply.get("edit")).get("documentChanges"));
+      var design = site.resolve("decks.ae");
+      var start = Map.of("line", 0L, "character", 0L);
+      changes.add(
+          Map.of(
+              "kind",
+              "designFile",
+              "uri",
+              design.toUri().toString(),
+              "version",
+              1L,
+              "fingerprint",
+              hash(Files.readAllBytes(design)),
+              "edits",
+              List.of(Map.of("range", Map.of("start", start, "end", start), "newText", "\n"))));
+      storeResult = reply;
+    }
+
     private static String hash(byte[] bytes) throws Exception {
       return "sha256:"
           + java.util.HexFormat.of()
