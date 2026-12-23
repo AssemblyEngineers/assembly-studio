@@ -32,6 +32,7 @@ final class LiveToolSession {
   private List<OverlayMark> overlay;
   private List<PickState> picks;
   private List<RangeState> ranges;
+  private List<String> lines;
 
   LiveToolSession(
       ToolClient client,
@@ -45,6 +46,7 @@ final class LiveToolSession {
     overlay = opened.overlay();
     picks = opened.picks();
     ranges = opened.ranges();
+    lines = opened.lines();
     moves = new Timer(16, event -> flush.accept(this));
     moves.setRepeats(false);
   }
@@ -67,6 +69,20 @@ final class LiveToolSession {
 
   List<RangeState> ranges() {
     return ranges;
+  }
+
+  /// The ranges that have a line in the world.
+  List<String> lines() {
+    return lines;
+  }
+
+  /// Takes the lines of a preview, and says whether they changed. A line is sent only when it
+  /// differs from the last one given, so it counts even when the rest of the preview is dropped.
+  boolean takeLines(ToolClient.Preview preview) {
+    if (!id.equals(preview.session())) return false;
+    var before = lines;
+    lines = preview.lines().orElse(lines);
+    return !before.equals(lines);
   }
 
   HandlePoint point(String handle, long index) {
@@ -131,6 +147,7 @@ final class LiveToolSession {
     overlay = state.overlay();
     picks = state.picks().orElse(picks);
     ranges = state.ranges().orElse(ranges);
+    lines = state.lines().orElse(lines);
   }
 
   CompletableFuture<ToolClient.State> insert(String handle, long index, Point position) {
@@ -172,5 +189,6 @@ final class LiveToolSession {
     overlay = List.of();
     picks = List.of();
     ranges = List.of();
+    lines = List.of();
   }
 }

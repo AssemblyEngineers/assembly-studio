@@ -250,6 +250,15 @@ public final class ToolClient {
     return result;
   }
 
+  private static Optional<List<String>> changedLines(Object json) {
+    if (!Json.object(json).containsKey("lines")) return Optional.empty();
+    var ranges =
+        Wire.array(json, "lines").stream().map(line -> Wire.string(line, "range")).toList();
+    // A range has at most one line.
+    uniqueNames(ranges);
+    return Optional.of(ranges);
+  }
+
   private static void uniqueNames(List<String> names) {
     if (new HashSet<>(names).size() != names.size())
       throw new IllegalArgumentException("Repeated declaration name");
@@ -288,31 +297,38 @@ public final class ToolClient {
   ///
   /// @param session the id of the session, the decimal text of a count that starts at 1
   /// @param handles every point of every handle, in the tool's order and then by index
+  /// @param lines the ranges that have a line in the world. Studio cannot show a line or take a
+  ///   station from a place on it yet, so only the names are read, to say so.
   public record Session(
       String session,
       List<HandlePoint> handles,
       List<OverlayMark> overlay,
       List<PickState> picks,
-      List<RangeState> ranges) {
+      List<RangeState> ranges,
+      List<String> lines) {
     public Session {
       handles = List.copyOf(handles);
       overlay = List.copyOf(overlay);
       picks = List.copyOf(picks);
       ranges = List.copyOf(ranges);
+      lines = List.copyOf(lines);
     }
   }
 
-  /// Insert and remove omit selections; only accepted pick and range replies replace them.
+  /// Insert and remove omit selections; only accepted pick and range replies replace them. Lines
+  /// are present only when they differ from the ones the session gave last.
   public record State(
       List<HandlePoint> handles,
       List<OverlayMark> overlay,
       Optional<List<PickState>> picks,
-      Optional<List<RangeState>> ranges) {
+      Optional<List<RangeState>> ranges,
+      Optional<List<String>> lines) {
     public State {
       handles = List.copyOf(handles);
       overlay = List.copyOf(overlay);
       picks = picks.map(List::copyOf);
       ranges = ranges.map(List::copyOf);
+      lines = lines.map(List::copyOf);
     }
 
     private static State of(Object json) {
@@ -321,16 +337,22 @@ public final class ToolClient {
           HandlePoint.all(json, "handles"),
           ToolClient.overlay(json),
           object.containsKey("picks") ? Optional.of(ToolClient.picks(json)) : Optional.empty(),
-          object.containsKey("ranges") ? Optional.of(ToolClient.ranges(json)) : Optional.empty());
+          object.containsKey("ranges") ? Optional.of(ToolClient.ranges(json)) : Optional.empty(),
+          changedLines(json));
     }
   }
 
   /// The `ae/tool/preview` notification: the edit the session would commit at that moment.
   public record Preview(
-      String session, List<HandlePoint> handles, List<OverlayMark> overlay, WorkspaceEdit edit) {
+      String session,
+      List<HandlePoint> handles,
+      List<OverlayMark> overlay,
+      WorkspaceEdit edit,
+      Optional<List<String>> lines) {
     public Preview {
       handles = List.copyOf(handles);
       overlay = List.copyOf(overlay);
+      lines = lines.map(List::copyOf);
     }
 
     static Preview of(Object json) {
@@ -338,7 +360,8 @@ public final class ToolClient {
           Wire.string(json, "session"),
           HandlePoint.all(json, "handles"),
           ToolClient.overlay(json),
-          WorkspaceEdit.of(Wire.object(json, "edit")));
+          WorkspaceEdit.of(Wire.object(json, "edit")),
+          changedLines(json));
     }
   }
 
@@ -419,7 +442,12 @@ public final class ToolClient {
     var session = Wire.string(json, "session");
     renumberings.put(session, new AtomicLong());
     return new Session(
-        session, HandlePoint.all(json, "handles"), overlay(json), picks(json), ranges(json));
+        session,
+        HandlePoint.all(json, "handles"),
+        overlay(json),
+        picks(json),
+        ranges(json),
+        changedLines(json).orElse(List.of()));
   }
 
   /// Moves one point of a handle. The server rounds it to the handle's snap and keeps it in its

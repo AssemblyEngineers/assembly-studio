@@ -80,6 +80,38 @@ class ToolClientTest {
     assertTrue(session.handles().get(1).range().isEmpty());
   }
 
+  // Plant: not reading `lines` leaves both lists empty, and Studio says nothing about the line.
+  @Test
+  void aSessionNamesTheRangesThatHaveALine() throws Exception {
+    var line = Map.of("range", "height", "start", 0L, "cells", List.of(List.of(1L, 2L, 3L)));
+    var begun =
+        Map.of(
+            "session",
+            "1",
+            "handles",
+            List.of(),
+            "overlay",
+            List.of(),
+            "picks",
+            List.of(),
+            "ranges",
+            List.of(),
+            "lines",
+            List.of(line));
+
+    assertEquals(
+        List.of("height"),
+        get(new ToolClient(StubChannel.answering(begun)).begin("fixture.gate", "drag", target))
+            .lines());
+    assertEquals(List.of(), get(client.begin("fixture.gate", "drag", target)).lines());
+    var twice = new LinkedHashMap<String, Object>(begun);
+    twice.put("lines", List.of(line, line));
+    assertInstanceOf(
+        MalformedReply.class,
+        failure(
+            new ToolClient(StubChannel.answering(twice)).begin("fixture.gate", "drag", target)));
+  }
+
   @Test
   void aSecondBeginIsRefusedAsSessionOpenWithTheOpenSession() {
     var open =

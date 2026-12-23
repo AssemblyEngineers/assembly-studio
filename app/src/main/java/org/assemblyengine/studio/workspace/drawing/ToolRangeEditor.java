@@ -19,12 +19,15 @@ final class ToolRangeEditor extends DialogScaffold {
   private final JTextField from = new JTextField();
   private final JTextField to = new JTextField();
   private final JTextArea message = WizardStep.text("toolRangeMessage", "danger-text");
+  private final JTextArea unshown = WizardStep.text("toolRangeLines", "text-secondary");
   private final JButton details = Buttons.quiet("Details", Buttons.Height.COMPACT);
   private List<ToolClient.RangeState> ranges;
 
+  /// @param lines the ranges that have a line in the world
   /// @param close runs once when the editor is closed, however it is closed
   ToolRangeEditor(
       List<ToolClient.RangeState> ranges,
+      List<String> lines,
       String finishGuidance,
       ActionContext context,
       Runnable close) {
@@ -48,12 +51,14 @@ final class ToolRangeEditor extends DialogScaffold {
     from.addActionListener(event -> MenuBars.dispatch(context, "tools.range"));
     to.addActionListener(event -> MenuBars.dispatch(context, "tools.range"));
     intro("Use numbers such as -2, 0.5 or 1/3. This changes only the preview." + finishGuidance);
+    lines(lines);
     details.setVisible(false);
     details.putClientProperty("studio.actionId", "tools.notice-details");
     details.addActionListener(event -> MenuBars.dispatch(context, "tools.notice-details"));
     body(
         WizardStep.page(
             FormLayout.form().field("Tool range", range).pair("From", from, "To", to),
+            unshown,
             message,
             details));
     var preview = primary("Preview range");
@@ -80,7 +85,24 @@ final class ToolRangeEditor extends DialogScaffold {
     fit();
   }
 
-  void states(List<ToolClient.RangeState> states) {
+  /// Says which ranges have a line in the world that Studio cannot show, so the builder knows the
+  /// stations are typed here.
+  private void lines(List<String> ranges) {
+    var named = String.join(" and ", ranges);
+    unshown.setText(
+        ranges.size() == 1
+            ? "Studio can’t show this tool’s range line for "
+                + named
+                + " yet. Enter its stations as numbers."
+            : "Studio can’t show this tool’s range lines for "
+                + named
+                + " yet. Enter their stations as numbers.");
+    unshown.setVisible(!ranges.isEmpty());
+  }
+
+  void states(List<ToolClient.RangeState> states, List<String> lines) {
     ranges = List.copyOf(states);
+    lines(lines);
+    fit();
   }
 }

@@ -887,6 +887,12 @@ public final class ToolSession implements AutoCloseable {
     return live() == null ? List.of() : live().ranges();
   }
 
+  /// The ranges whose line in the world the tool gives and Studio cannot show.
+  public List<String> rangeLines() {
+    requireEdt();
+    return live() == null ? List.of() : live().lines();
+  }
+
   public String message() {
     requireEdt();
     return message;
@@ -1301,10 +1307,10 @@ public final class ToolSession implements AutoCloseable {
   }
 
   private void preview(ToolClient.Preview preview, long arrived) {
-    if (phase == Phase.ACTIVE
-        && live() != null
-        && arrived == link.generation()
-        && live().preview(preview)) changed();
+    if (live() == null || arrived != link.generation()) return;
+    boolean lines = live().takeLines(preview);
+    boolean shown = phase == Phase.ACTIVE && live().preview(preview);
+    if (lines || shown) changed();
   }
 
   public void commit() {
