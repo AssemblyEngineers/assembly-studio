@@ -97,6 +97,49 @@ class SeeThroughPaneTest {
   }
 
   @Test
+  void showBuriedCellsTurnedOffLeavesTheGroundWholeWithARequestWaiting() throws Exception {
+    onEdt(() -> {
+      pane.setSeeThrough(true);
+      pane.requestSeeThrough("old_shed", "earthworks");
+      pane.setSeeThrough(false);
+      assertFalse(pane.isSeeThrough());
+      assertTrue(pane.params().element().isEmpty());
+      pane.requestSeeThrough("old_shed", "earthworks");
+      assertFalse(pane.isSeeThrough(), "what the ended request asked for is refused");
+      pane.requestSeeThrough("platform_deck", "earthworks");
+      assertTrue(pane.isSeeThrough(), "a later request for another element shows");
+    });
+  }
+
+  @Test
+  void theSelectionActionTurnedOffLeavesTheGroundWholeWithARequestWaiting() throws Exception {
+    onEdt(() -> {
+      select("platform_deck");
+      pane.seeThroughSelection();
+      pane.requestSeeThrough("old_shed", "earthworks");
+      pane.seeThroughSelection();
+      assertFalse(pane.isSeeThrough());
+      pane.requestSeeThrough("old_shed", "earthworks");
+      pane.requestSeeThrough("platform_deck", "earthworks");
+      assertFalse(pane.isSeeThrough(), "both elements are refused");
+    });
+  }
+
+  @Test
+  void movingSeeThroughLeavesARequestWaiting() throws Exception {
+    onEdt(() -> {
+      select("platform_deck");
+      pane.seeThroughSelection();
+      pane.requestSeeThrough("old_shed", "earthworks");
+      pane.setSeeThrough(true);
+      pane.seeThroughSelection();
+      // Putting back a view with no see-through is not the user turning it off.
+      pane.restoreSeeThrough(false, null);
+      assertEquals("Earthworks made terrain in front of old_shed partly transparent.", notice());
+    });
+  }
+
+  @Test
   void anElementWithoutCellsMakesTheActionUnavailableAndSaysWhy() throws Exception {
     onEdt(() -> {
       select("ghost");
