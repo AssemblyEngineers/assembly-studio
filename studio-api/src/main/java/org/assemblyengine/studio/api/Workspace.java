@@ -167,13 +167,15 @@ public interface Workspace {
     /// front of its cells is drawn partly transparent. Call on the EDT.
     ///
     /// The request holds until it is closed, the module unloads or the site closes. The newest open
-    /// request shows. An unknown element shows nothing, and shows once the element exists. The
-    /// user's choice wins: while the user has see-through on, requests wait and show nothing, also
-    /// while the user moves it elsewhere. A user who turns see-through off ends every open request.
-    /// Later requests then do nothing for the element that was shown and, when what was turned off
-    /// was the user's own see-through, for each element an ended request asked for. That lasts
-    /// until the site closes or the user turns on see-through to the element. A request changes
-    /// neither the preview's mode, the camera nor the selection, and is never saved.
+    /// request whose element has cells of its own to show is the one shown. A request for an
+    /// unknown element, for one whose cells all belong to later elements, or for one whose cells
+    /// are not read yet shows nothing and leaves an older request showing, and shows once its
+    /// element has cells. The user's choice wins: while the user has see-through on, requests wait
+    /// and show nothing, also while the user moves it elsewhere. A user who turns see-through off
+    /// ends every open request, and later requests do nothing for any element an ended request
+    /// asked for, or for the element the user had chosen. That lasts until the site closes or the
+    /// user turns on see-through to the element. A request changes neither the preview's mode, the
+    /// camera nor the selection, and is never saved.
     ///
     /// A host whose preview cannot see through does nothing.
     ///

@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.swing.JButton;
@@ -479,13 +480,21 @@ class SelectionRevealTest {
   }
 
   // Seeing through to the selection answers the question the row asks, and turning it off asks it
-  // again.
+  // again. The command comes before the element's cells, as with a live Engine, and the window has
+  // to hand them to the preview when they arrive.
   private static void verifyElementSeeThrough(Fixture fixture, Camera camera) throws Exception {
     var pane = fixture.pane();
     awaitBuried(pane);
     SwingUtilities.invokeAndWait(() -> {
       fixture.view().run("scene.see-through-selection");
-      assertTrue(pane.isSeeThrough());
+      assertTrue(pane.seesThroughToSelection());
+      assertFalse(pane.isSeeThrough(), "nothing is dimmed yet, so nothing is claimed");
+      var text = (JTextArea) named(pane, "previewTerrainNotice");
+      assertEquals("Selected cells are below terrain.", text.getText());
+      fixture.terrain().answerCells();
+    });
+    awaitState(pane::isSeeThrough, "see-through once the element's cells arrive");
+    SwingUtilities.invokeAndWait(() -> {
       assertEquals(camera, pane.camera());
       var text = (JTextArea) named(pane, "previewTerrainNotice");
       assertEquals("Terrain in front of foundation is partly transparent.", text.getText());
@@ -876,6 +885,8 @@ class SelectionRevealTest {
                 switch (method.getName()) {
                   case "state" -> LanguageServer.State.READY;
                   case "context", "chosenContext" -> Optional.ofNullable(terrain.context);
+                  case "onChange" -> terrain.listen((Runnable) args[0]);
+                  case "elementCells" -> terrain.elementCells((String) args[0]);
                   case "elements", "shownElements" -> elements;
                   case "elementVersions", "fileVersions" -> versions;
                   case "elementsSnapshot" -> Optional.of(SNAPSHOT);
@@ -945,9 +956,29 @@ class SelectionRevealTest {
     private final Path site;
     private final AtomicLong cellReplies = new AtomicLong();
     private volatile LanguageContext context;
+    private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
+    private volatile boolean cellsAnswered;
 
     Terrain(Path site) {
       this.site = site;
+    }
+
+    Runnable listen(Runnable listener) {
+      listeners.add(listener);
+      return () -> listeners.remove(listener);
+    }
+
+    Optional<LanguageServer.ElementCells> elementCells(String name) {
+      if (!cellsAnswered || !name.equals(FOUNDATION)) return Optional.empty();
+      var runs = List.of(new LanguageServer.Run(-62, 7, 7, 1, "write", "minecraft:stone"));
+      return Optional.of(
+          new LanguageServer.ElementCells(name, Map.of(FILE, 1, "site.ae", 1), runs));
+    }
+
+    // As a live Engine does when a read it was asked for comes back.
+    void answerCells() {
+      cellsAnswered = true;
+      listeners.forEach(Runnable::run);
     }
 
     void writeFiles() throws IOException {

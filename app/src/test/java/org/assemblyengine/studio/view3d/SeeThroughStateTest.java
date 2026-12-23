@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import org.assemblyengine.studio.view3d.SeeThroughState.Shown;
 import org.junit.jupiter.api.Test;
@@ -48,7 +49,7 @@ class SeeThroughStateTest {
     assertNull(state.chosenElement());
     state.chooseElement("adit");
     assertEquals(chosen("adit"), shown());
-    state.turnOff(design);
+    state.turnOff(shown());
     assertEquals(Shown.OFF, shown());
   }
 
@@ -64,12 +65,14 @@ class SeeThroughStateTest {
   }
 
   @Test
-  void anUnknownElementShowsNothingUntilItExists() {
-    state.request("tunnel", "earthworks");
+  void aRequestWithNothingToShowLeavesAnOlderOneShowingUntilItHasCells() {
     state.request("gallery", "earthworks");
-    assertEquals(Shown.OFF, shown(), "the newest names nothing, and no older one stands in");
+    assertEquals(Shown.OFF, shown(), "it names nothing yet");
+    state.request("tunnel", "earthworks");
+    state.request("gallery", "rail");
+    assertEquals(asked("tunnel", "earthworks"), shown(), "the newer one does not hide it");
     drawn.add("gallery");
-    assertEquals(asked("gallery", "earthworks"), shown());
+    assertEquals(asked("gallery", "rail"), shown());
   }
 
   @Test
@@ -96,7 +99,7 @@ class SeeThroughStateTest {
   void turningOffAChosenElementEndsEveryRequestAndRefusesWhatWasShownAndAskedFor() {
     state.chooseElement("tunnel");
     state.request("adit", "rail");
-    state.turnOff(design);
+    state.turnOff(shown());
     assertEquals(Shown.OFF, shown(), "the waiting request does not take its place");
     state.request("tunnel", "earthworks");
     assertEquals(Shown.OFF, shown(), "the element that was shown is refused");
@@ -111,7 +114,7 @@ class SeeThroughStateTest {
     state.chooseNearby();
     state.request("tunnel", "earthworks");
     state.request("adit", "rail");
-    state.turnOff(design);
+    state.turnOff(shown());
     assertEquals(Shown.OFF, shown());
     state.request("adit", "rail");
     state.request("tunnel", "earthworks");
@@ -123,24 +126,27 @@ class SeeThroughStateTest {
   @Test
   void turningOffWhenNothingShowsLeavesRequestsWaiting() {
     state.request("gallery", "earthworks");
-    state.turnOff(design);
+    state.turnOff(shown());
     drawn.add("gallery");
     assertEquals(asked("gallery", "earthworks"), shown());
   }
 
   @Test
-  void turningOffWhatARequestShowsEndsEveryRequestAndRefusesThatElement() {
+  void turningOffWhatARequestShowsEndsEveryRequestAndRefusesWhatEachAskedFor() {
     var older = state.request("adit", "rail");
     state.request("tunnel", "earthworks");
-    state.turnOff(design);
+    state.request("gallery", "earthworks");
+    assertEquals(asked("tunnel", "earthworks"), shown());
+    state.turnOff(shown());
     assertEquals(Shown.OFF, shown(), "the older request ended too");
     older.close();
 
-    state.request("tunnel", "earthworks");
-    assertEquals(Shown.OFF, shown(), "that element is refused");
-    state.request("adit", "rail");
-    assertEquals(asked("adit", "rail"), shown(), "another element is not");
-    state.turnOff(design);
+    drawn.add("gallery");
+    for (var element : List.of("tunnel", "adit", "gallery")) state.request(element, "rail");
+    assertEquals(Shown.OFF, shown(), "shown or waiting, what was asked for is refused");
+    state.request("shaft", "rail");
+    assertEquals(asked("shaft", "rail"), shown(), "another element is not");
+    state.turnOff(shown());
 
     state.chooseElement("tunnel");
     state.request("tunnel", "earthworks");
