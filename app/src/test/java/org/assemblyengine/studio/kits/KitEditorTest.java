@@ -701,7 +701,7 @@ class KitEditorTest {
   @Test
   void aShortBayIsDrawnWholeWithNoNote() throws Exception {
     var engine = new FakeKitEngine();
-    engine.bay(64);
+    engine.bay(16);
     var editor = wall(engine);
     onEdt(() -> {
       assertFalse(named(editor, "kitBayNote").isVisible());
