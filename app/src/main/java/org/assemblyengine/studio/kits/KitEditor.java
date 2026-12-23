@@ -114,6 +114,9 @@ public final class KitEditor extends StudioPanel {
   // A format can trigger unload from inside serialization, before there is a pending disk write.
   private boolean serializing;
   private boolean savedHere;
+  // What has become of the file outside Studio since it was last read or written, as the host says
+  // it, or null while they agree.
+  private String outside;
   // Counts paints, so a save that finishes after more painting leaves the kit unsaved.
   private long revision;
   private Runnable saveAction = this::save;
@@ -482,11 +485,44 @@ public final class KitEditor extends StudioPanel {
     return pendingWrite != null;
   }
 
-  /// The file's text as last read or written.
+  /// The file's text as last read or written. A save that was refused or failed leaves it as it
+  /// was.
   public String text() {
-    synchronized (document) {
-      return document.text();
-    }
+    return original;
+  }
+
+  /// Says in the header what became of the file outside Studio, until a save replaces the file, or
+  /// stops saying it with null.
+  public void outsideChange(String notice) {
+    if (Objects.equals(outside, notice)) return;
+    outside = notice;
+    updateStatus();
+  }
+
+  /// What the header says became of the file outside Studio, or null.
+  public String outsideChange() {
+    return outside;
+  }
+
+  /// Where the builder is in a grid, by name, for a grid read again from disk to take over.
+  ///
+  /// @param paint the id of the chosen fill, or the empty string for Empty
+  record Place(String section, int column, int row, String paint) {}
+
+  Place place() {
+    int index = palette.getSelectedIndex();
+    var paint = index >= 0 && index < fills.size() ? fills.get(index).id() : "";
+    return new Place(sections.get(section).name(), column, row, paint);
+  }
+
+  /// Returns to `place` as far as this grid has it: a section or fill that is gone leaves the first
+  /// one, and the cursor stays inside the section shown.
+  void goTo(Place place) {
+    for (int i = 0; i < sections.size(); i++)
+      if (sections.get(i).name().equals(place.section())) showSection(i);
+    moveTo(place.column(), place.row());
+    if (place.paint().isEmpty() || fills.stream().anyMatch(f -> f.id().equals(place.paint())))
+      chooseFill(place.paint());
   }
 
   public Path file() {
@@ -689,6 +725,7 @@ public final class KitEditor extends StudioPanel {
     pendingWrite = null;
     original = pending.text();
     savedHere = true;
+    outside = null;
     if (revision == pending.revision()) changed = false;
     if (language != null) language.publishDocumentSave(file, pending.text());
     updateStatus();
@@ -901,16 +938,19 @@ public final class KitEditor extends StudioPanel {
   }
 
   private void updateStatus() {
-    // A file just opened has nothing to report; Saved only follows a save.
-    status.setText(
-        readOnly != null
-            ? "Read-only"
-            : held != null
-                ? held
-                : saving() ? "Saving…" : changed ? "Not saved" : savedHere ? "Saved" : "");
+    boolean warn = outside != null && held == null && !saving();
+    status.setText(warn ? outside : standing());
     status.setVisible(!status.getText().isEmpty());
-    StudioTheme.fg(status, "text-secondary");
+    StudioTheme.fg(status, warn ? "danger-text" : "text-secondary");
     save.setEnabled(!released && held == null && changed && !saving());
+  }
+
+  /// A file just opened has nothing to report; Saved only follows a save.
+  private String standing() {
+    if (held != null) return held;
+    if (saving()) return "Saving…";
+    if (readOnly != null) return "Read-only";
+    return changed ? "Not saved" : savedHere ? "Saved" : "";
   }
 
   private Color fillColor(String id) {

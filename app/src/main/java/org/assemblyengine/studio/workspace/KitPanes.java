@@ -56,7 +56,12 @@ import org.assemblyengine.studio.workspace.editor.FileNavigator;
 /// Opens kit files in Studio's grid editor. A `.aekit` file is Studio's own to open, through the
 /// Engine. A file of another kind opens through the kit format an extension's Studio module
 /// registers. Each open kit is a bottom pane. Saving writes the kit file as a local document; no
-/// world or server is involved.
+/// world or server is involved. A `.aekit` pane follows its file on disk, as far as that loses no
+/// painting.
+///
+/// The event thread owns every field and every pane. A change on disk is noticed on the site
+/// watcher's thread and reaches [#reread()] on the event thread; other threads only read files and
+/// post what they read back.
 final class KitPanes implements AutoCloseable {
   static final String SAVE = "kit.save";
   private static final int MAX_DEPTH = 8;
@@ -69,6 +74,11 @@ final class KitPanes implements AutoCloseable {
   private record OpenKit(Offer offer, String paneId, Path file, KitEditor editor, KitView view) {}
 
   private record Read(StudioDocument document, KitFiles.Entry entry) {}
+
+  /// A kit file as a later reading finds it.
+  ///
+  /// @param read null when the file is gone or Studio can't read it
+  private record OnDisk(Read read, boolean deleted) {}
 
   private final KitPlaces places;
   private final Path root;
@@ -85,6 +95,15 @@ final class KitPanes implements AutoCloseable {
   // The files now being opened as text in place of their panes, and how many opens of each.
   private final Map<Path, Integer> yielding = new HashMap<>();
   private AwaitedFocus awaited;
+  // The `.aekit` files being read again, each with the number of its newest reading. An older
+  // reading's answer is dropped, and so is one that a save has overtaken.
+  private final Map<Path, Long> reading = new HashMap<>();
+  private long readings;
+  // The files to read again once their save ends.
+  private final Set<Path> readAfterSave = new HashSet<>();
+  // The open files last found deleted.
+  private final Set<Path> deleted = new HashSet<>();
+  private Executor answers = SwingUtilities::invokeLater;
 
   KitPanes(KitPlaces places, Path root) {
     this.places = places;
@@ -272,6 +291,8 @@ final class KitPanes implements AutoCloseable {
       if (open.get(path) != kit) return;
       reveal(kit, owed);
       view.start();
+      // The file may have changed since it was read, before there was a pane to hear of it.
+      reread(path);
     } catch (RuntimeException | LinkageError failure) {
       discard(kit);
       throw failure;
@@ -311,6 +332,8 @@ final class KitPanes implements AutoCloseable {
     editor.reportSavesTo(places.language());
     wire(editor, relative, () -> openKit(relative, true));
     if (held != null) editor.hold(held);
+    // The file can go while the engine reads what it held.
+    if (deleted.contains(document)) editor.outsideChange(deletedNotice(ready));
     last = editor;
     if (first) registerSave();
     places.refreshAvailability().run();
@@ -468,36 +491,95 @@ final class KitPanes implements AutoCloseable {
     hold(null);
   }
 
-  /// Reads again each `.aekit` pane whose file the disk no longer agrees with. A grid with unsaved
-  /// painting stays, and its save then asks about the change.
+  /// Reads again each `.aekit` pane whose file the disk no longer agrees with, whatever wrote it. A
+  /// grid with unsaved painting stays and says that its file changed, and its save then asks. The
+  /// grid of a deleted file stays too. Studio's own save agrees with its grid, so it changes
+  /// nothing.
   void reread() {
     for (var kit : List.copyOf(open.values())) if (kit.view() != null) reread(kit.file());
   }
 
   private void reread(Path document) {
+    var kit = open.get(document);
+    if (kit == null || kit.view() == null) return;
+    // What a file holds during its own save says nothing yet.
+    if (kit.editor() != null && kit.editor().saving()) {
+      readAfterSave.add(document);
+      return;
+    }
+    long asked = ++readings;
+    reading.put(document, asked);
     var relative = inSite(document);
-    CompletableFuture.supplyAsync(() -> readKit(relative), FILE_IO)
-        .whenComplete((read, failure) -> SwingUtilities.invokeLater(() -> reread(document, read)));
+    CompletableFuture.supplyAsync(() -> onDisk(relative), FILE_IO)
+        .whenComplete((found, failure) ->
+            answers.execute(() -> {
+              if (reading.remove(document, asked))
+                reread(document, failure == null ? found : new OnDisk(null, false));
+            }));
   }
 
-  /// @param read the file as it now is, or null when it can't be read
-  private void reread(Path document, Read read) {
+  private OnDisk onDisk(Path relative) {
+    try {
+      return new OnDisk(readKit(relative), false);
+    } catch (UncheckedIOException failure) {
+      return new OnDisk(null, Files.notExists(root.resolve(relative)));
+    }
+  }
+
+  private void reread(Path document, OnDisk found) {
     var kit = open.get(document);
-    if (closed || kit == null || kit.view() == null || holdsPainting(kit)) return;
+    if (closed || kit == null || kit.view() == null) return;
+    if (found.deleted()) {
+      var notice = deletedNotice(kit);
+      boolean first = deleted.add(document);
+      if (kit.editor() != null) tell(kit.editor(), notice);
+      else if (first) places.commands().status(notice);
+      return;
+    }
+    deleted.remove(document);
+    var read = found.read();
+    if (holdsPainting(kit)) {
+      var editor = kit.editor();
+      boolean agrees = read != null && read.document().text().equals(editor.text());
+      tell(
+          editor,
+          agrees ? null : editor.shownPath() + " changed on disk. Your painting is still open.");
+      return;
+    }
+    if (kit.editor() != null) kit.editor().outsideChange(null);
     if (read == null) {
       places.commands().status("Studio couldn’t read " + kit.view().shownPath() + ".");
       discard(kit);
-      return;
-    }
-    if (read.document().text().equals(kit.view().text())) return;
+    } else if (!read.document().text().equals(kit.view().text())) replaceGrid(kit, read);
+  }
+
+  private String deletedNotice(OpenKit kit) {
+    var path = kit.view().shownPath() + " was deleted.";
+    if (kit.editor() == null) return path;
+    return path
+        + (holdsPainting(kit) ? " Your painting is still open." : " The grid is still open.");
+  }
+
+  private void tell(KitEditor editor, String notice) {
+    if (Objects.equals(editor.outsideChange(), notice)) return;
+    editor.outsideChange(notice);
+    if (notice != null) places.commands().status(notice);
+  }
+
+  private void replaceGrid(OpenKit kit, Read read) {
     var editor = kit.editor();
     if (editor != null && focused() == editor) {
       expectFocus();
       awaited.awaitIn(kit.view());
     }
-    open.put(document, new OpenKit(null, kit.paneId(), document, null, kit.view()));
+    open.put(kit.file(), new OpenKit(null, kit.paneId(), kit.file(), null, kit.view()));
     if (editor != null) retire(editor);
     kit.view().reread(read.document());
+  }
+
+  /// Holds back what later readings of kit files find until the test lets it through.
+  void answerReadsForTest(Executor executor) {
+    answers = executor;
   }
 
   private Path inSite(Path document) {
@@ -800,11 +882,15 @@ final class KitPanes implements AutoCloseable {
   private CompletableFuture<Optional<String>> trackSave(
       KitEditor editor, CompletableFuture<Optional<String>> saving) {
     if (!pendingSaves.add(saving)) return saving;
+    var file = editor.file();
+    // A reading under way may have seen the file before this save wrote it.
+    if (reading.remove(file) != null) readAfterSave.add(file);
     var reported =
         saving.whenComplete((outcome, failure) -> {
           pendingSaves.remove(saving);
           if (outcome != null)
             places.commands().status(outcome.orElse("Saved " + editor.shownPath() + "."));
+          if (!editor.saving() && readAfterSave.remove(file)) reread(file);
           places.refreshAvailability().run();
         });
     places.refreshAvailability().run();
@@ -891,6 +977,9 @@ final class KitPanes implements AutoCloseable {
   /// Gives the file up, leaving the pane for [#removePane].
   private boolean forget(OpenKit kit) {
     if (!open.remove(kit.file(), kit)) return false;
+    reading.remove(kit.file());
+    readAfterSave.remove(kit.file());
+    deleted.remove(kit.file());
     var view = kit.view();
     if (view != null) {
       view.close();

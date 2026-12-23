@@ -6,8 +6,8 @@ import java.util.List;
 /// The files of a site that something beside the editor's tabs holds open and may write: the kit
 /// grids. A grid and a tab must never write over each other, so a grid keeps its file from opening
 /// as text, and an operation that writes the site's files waits for the grid's unsaved work, holds
-/// its painting and saving while it runs, and has it read the file again. Called on the event
-/// thread.
+/// its painting and saving while it runs, and has it read the file again. The editor also asks for
+/// that reading whenever its own tabs follow the disk. Called on the event thread.
 public interface OpenBeside {
   /// Whether one holds this document, by canonical path, so that it opens no text tab now.
   ///

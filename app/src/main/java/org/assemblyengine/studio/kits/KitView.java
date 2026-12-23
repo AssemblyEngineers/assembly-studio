@@ -52,6 +52,8 @@ public final class KitView extends StudioPanel {
   private final Host host;
   private Runnable unsubscribe = () -> {};
   private KitEditor editor;
+  // Where the builder was in the grid being read again, for the next grid, or null.
+  private KitEditor.Place place;
   // The connection whose answer is shown or awaited, or -1 when the next one is to be asked.
   private long asked = -1;
   // Counts the reads asked, so only the latest one's answer is shown.
@@ -107,9 +109,13 @@ public final class KitView extends StudioPanel {
   }
 
   /// Reads the kit again from `fresh`, the file as it now is. The caller makes sure any grid holds
-  /// nothing unsaved.
+  /// nothing unsaved. The next grid starts where this one was left, though the file may read as
+  /// something else in between.
   public void reread(StudioDocument fresh) {
-    if (editor != null) editor.releaseFormat();
+    if (editor != null) {
+      place = editor.place();
+      editor.releaseFormat();
+    }
     editor = null;
     document = Objects.requireNonNull(fresh);
     asked = -1;
@@ -193,6 +199,12 @@ public final class KitView extends StudioPanel {
     // A locked library's text tab would take edits, so a kit of one is not offered as text.
     if (readOnly == null) editor.addHeaderAction(textButton(1, 1));
     replace(editor);
+    if (place != null) {
+      // Laid out first, so that the cursor's cell and the chosen paint can be scrolled to.
+      validate();
+      editor.goTo(place);
+      place = null;
+    }
     host.opened(editor);
   }
 
