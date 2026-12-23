@@ -5,9 +5,11 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.ToIntFunction;
 import org.assemblyengine.studio.serve.DesignCellsFile.Role;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
 import org.assemblyengine.studio.serve.SceneTile;
@@ -32,18 +34,60 @@ public final class BlockMeshes {
   ///   or in conflict, and liquids
   record Built(List<TileMesh> meshes, List<Run> left) {}
 
+  /// What [#paint] made.
+  ///
+  /// @param plain the blocks drawn as cubes of their paint color, for want of a model of their own,
+  ///   in the order the runs name them
+  record Painted(List<TileMesh> meshes, List<String> plain) {}
+
   private final AtlasBuilder atlas;
   private final BlockModels models;
+  private final boolean textured;
 
   BlockMeshes(AtlasBuilder atlas, Optional<Path> archive) {
     this.atlas = atlas;
     this.models = new BlockModels(archive);
+    this.textured = archive.isPresent();
+  }
+
+  /// The atlas the meshes sample, as it is now.
+  TextureAtlas atlas() {
+    return atlas.atlas();
+  }
+
+  /// Whether there is an asset archive to read models from. With none, every block is a plain cube.
+  boolean textured() {
+    return textured;
   }
 
   /// Builds the cells the runs set, one mesh for each tile they lie in. `key` starts every mesh's
   /// key.
   Built build(String key, List<Run> runs) {
-    var drawings = drawings(runs);
+    return build(key, runs, drawings(runs), null);
+  }
+
+  /// Builds the cells as [#build] does, except that a block the archive has no model for, or none
+  /// that can be drawn, is a cube in the color `paint` gives its run, rather than the engine's gray
+  /// cube or nothing at all.
+  Painted paint(String key, List<Run> runs, ToIntFunction<Run> paint) {
+    var drawings = new HashMap<>(drawings(runs));
+    var plain = new LinkedHashSet<String>();
+    for (var run : runs) {
+      if (!setsBlock(run)) continue;
+      // A liquid has no drawing at all.
+      var drawing =
+          drawings.computeIfAbsent(state(run), state -> BlockModels.cube(BlockModels.NO_MODEL));
+      if (BlockModels.isCube(drawing)) plain.add(run.block());
+    }
+    return new Painted(build(key, runs, drawings, paint).meshes(), List.copyOf(plain));
+  }
+
+  /// @param paint the color of a run drawn as a plain cube, or null to leave such cubes gray
+  private Built build(
+      String key,
+      List<Run> runs,
+      Map<BlockModels.State, BlockModels.Drawing> drawings,
+      ToIntFunction<Run> paint) {
     var left = new ArrayList<Run>();
     var drawn = new ArrayList<Run>();
     for (var run : runs)
@@ -58,12 +102,15 @@ public final class BlockMeshes {
         continue;
       }
       var drawing = drawings.get(state(run));
+      if (paint != null && BlockModels.isCube(drawing))
+        drawing = BlockModels.cube(paint.applyAsInt(run));
+      var shown = drawing;
       for (int x = run.x(); x <= run.lastX(); x++) {
         var tile = Tile.of(x, run.z());
         quads +=
             tiles
                 .computeIfAbsent(tile, t -> new Quads())
-                .add(drawing, x, run, side -> hidden(side, beside, drawings));
+                .add(shown, x, run, side -> hidden(side, beside, drawings));
       }
     }
     var meshes = new ArrayList<TileMesh>();

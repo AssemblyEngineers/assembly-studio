@@ -88,6 +88,16 @@ final class BlockModels {
     this.archive = archive;
   }
 
+  /// The plain cube of a block with no model, in `color` in place of the engine's gray.
+  static Drawing cube(int color) {
+    return new Drawing(CUBE.faces(), color, CUBE.hides());
+  }
+
+  /// Whether a drawing is the plain cube that stands for a block with no model.
+  static boolean isCube(Drawing drawing) {
+    return drawing.faces() == CUBE.faces();
+  }
+
   /// The drawings of the states that have one, by state. `atlas` is given their textures.
   synchronized Map<State, Drawing> drawings(Collection<State> states, AtlasBuilder atlas) {
     var fresh = new HashSet<>(states);
