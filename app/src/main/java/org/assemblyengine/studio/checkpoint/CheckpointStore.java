@@ -10,6 +10,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.text.Normalizer;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -380,6 +381,7 @@ public final class CheckpointStore {
             state.next(),
             designCells,
             storePaths,
+            current.dataFiles(),
             current.dataFiles(),
             Optional.of(withKitsLeftAlone(current, expectedDigests)));
     commit(taken, current);
@@ -797,9 +799,19 @@ public final class CheckpointStore {
       if (prior != null) return FileChange.Kind.CHANGED;
       // A file first named by the accepted design may predate the edit. Undo can remove that
       // reference while keeping the original file. A kit the earlier side could not account for
-      // is never removed either.
-      if (knownBefore.contains(path) || kit && (moved || !before.everyKit())) return null;
+      // is never removed either, though one renamed from a held kit is accounted for.
+      if (knownBefore.contains(path)) return null;
+      if (kit && (moved || !before.everyKit()) && !renamed(path)) return null;
       return FileChange.Kind.ADDED;
+    }
+
+    /// Whether a kit held before is now under `path`, a name that differs in case or Unicode form.
+    private boolean renamed(String path) {
+      var name = Normalizer.normalize(path, Normalizer.Form.NFC);
+      return before.digests().keySet().stream()
+          .anyMatch(old ->
+              !after.contains(old)
+                  && Normalizer.normalize(old, Normalizer.Form.NFC).equalsIgnoreCase(name));
     }
   }
 
@@ -1157,7 +1169,14 @@ public final class CheckpointStore {
 
   /// Takes a checkpoint of the site under the next number, with the active store declarations.
   private Checkpoint snapshot(Optional<String> designCells) throws IOException {
-    return snapshots.take(state.next(), designCells, storePaths, List.of(), Optional.empty());
+    var current = state.current();
+    return snapshots.take(
+        state.next(),
+        designCells,
+        storePaths,
+        List.of(),
+        current == null ? List.of() : current.dataFiles(),
+        Optional.empty());
   }
 
   /// Makes `now` the current checkpoint and `before` the previous one, in the one write that
