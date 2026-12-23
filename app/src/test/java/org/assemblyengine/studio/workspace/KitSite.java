@@ -29,6 +29,10 @@ final class KitSite implements AutoCloseable {
 
   final FakeKitEngine engine = new FakeKitEngine();
   final Path root;
+
+  /// Answers to what the window asks, in place of its dialogs.
+  final StandIns standIns = new StandIns();
+
   WorkspaceView view;
 
   private KitSite(Path root) {
@@ -56,6 +60,8 @@ final class KitSite implements AutoCloseable {
               .preferences(preferences)
               .mutationRuns(new MutationRuns())
               .engine(WorkspaceEngine.none())
+              .prompts(site.standIns.prompts())
+              .deliveries(site.standIns.deliveries())
               .build();
         });
     // A finding asked for while the first file is still opening is dropped as a change of place.
