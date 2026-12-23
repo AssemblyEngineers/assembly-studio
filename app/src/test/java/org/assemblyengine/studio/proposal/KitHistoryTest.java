@@ -71,8 +71,13 @@ class KitHistoryTest {
             "folder cleared and restored",
             "file undo",
             "acceptance undone",
+            "stopped and finished",
             "kept again"))
       assertTrue(seen.getOrDefault(expected, 0) > 0, expected + " not reached: " + seen);
+  }
+
+  private interface Restore {
+    void run(Proposal proposal) throws IOException;
   }
 
   private final class History {
@@ -144,7 +149,13 @@ class KitHistoryTest {
       var clearing =
           confirmed.plan().written().stream()
               .anyMatch(path -> Files.isDirectory(site.resolve(path), LinkOption.NOFOLLOW_LINKS));
-      proposal.reject(confirmed);
+      if (random.nextInt(3) > 0) proposal.reject(confirmed);
+      else {
+        var plan = confirmed.plan();
+        stopping(
+            plan.written().size() + plan.deleted().size(),
+            stopping -> stopping.reject(stopping.pendingReject()));
+      }
       if (clearing) count("folder cleared and restored");
       afterUndo();
     }
@@ -160,6 +171,19 @@ class KitHistoryTest {
       proposal.undoReviewedFiles(shown, pending, true);
       count("file undo");
       afterUndo();
+    }
+
+    /// Runs `restore` and stops it after its change number `last`, as a crash after the last one
+    /// does, then opens the store again, which has to finish it.
+    private void stopping(int last, Restore restore) throws IOException {
+      try {
+        restore.run(Proposal.open(cache, site, new Crashing(last)));
+      } catch (Crashing.Crash stopped) {
+        log.add("stopped");
+        count("stopped and finished");
+      }
+      proposal = Proposal.open(cache, site);
+      check(proposal.interruptedRestore().isEmpty(), "the stopped restore was not finished");
     }
 
     /// The comparison as Studio shows it, after it has dropped the decisions it overtook.
@@ -197,7 +221,11 @@ class KitHistoryTest {
       held.clear();
       if (random.nextBoolean()) return;
       var live = contents();
-      proposal.replayAcceptance(accepted, false);
+      if (random.nextInt(3) > 0) proposal.replayAcceptance(accepted, false);
+      else
+        stopping(
+            accepted.files().changes().size(),
+            stopping -> stopping.replayAcceptance(stopping.keepAcceptedProposal(), false));
       log.add("undo the keep");
       count("acceptance undone");
       var after = contents();
