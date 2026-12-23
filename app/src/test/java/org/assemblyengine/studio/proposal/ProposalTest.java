@@ -556,6 +556,39 @@ class ProposalTest {
     assertTrue(stale.getMessage().contains("data/kits/wall.aekit"), stale.getMessage());
   }
 
+  @Test
+  void aLinkedKitThatADesignNamesDoesNotStopTheReviewBeingKept() throws Exception {
+    var target = Files.writeString(site.resolve("elsewhere.txt"), "linked\n");
+    var link = site.resolve("data/kits/wall.aekit");
+    Files.createDirectories(link.getParent());
+    Files.createSymbolicLink(link, target);
+    var proposal = open();
+    proposal.start(Optional.empty());
+    write("deck.ae", "span deck {\n  source = \"kits/wall.aekit\"\n}\n");
+    var shown = proposal.review(Optional.empty(), "");
+
+    proposal.acceptForHistory(shown, Optional.empty());
+
+    assertTrue(Files.isSymbolicLink(link));
+  }
+
+  @Test
+  void aHeldKitThatBecameALinkDoesNotStopTheReviewBeingKept() throws Exception {
+    write("data/kits/wall.aekit", "held\n");
+    var proposal = open();
+    proposal.start(Optional.empty());
+    var target = Files.writeString(site.resolve("elsewhere.txt"), "linked\n");
+    var link = site.resolve("data/kits/wall.aekit");
+    Files.delete(link);
+    Files.createSymbolicLink(link, target);
+    write("deck.ae", "span deck {}\n");
+    var shown = proposal.review(Optional.empty(), "");
+
+    proposal.acceptForHistory(shown, Optional.empty());
+
+    assertTrue(Files.isSymbolicLink(link));
+  }
+
   /// Rewrites a checkpoint as an earlier Studio wrote it, without the kits no design named.
   private static void asFormatTwo(Checkpoint taken, String... unnamed) throws IOException {
     var manifest = taken.directory().resolve("manifest.json");
