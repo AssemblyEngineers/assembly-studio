@@ -10,6 +10,7 @@ import java.awt.event.ActionEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
+import java.util.List;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
@@ -213,6 +214,39 @@ class KeyBindingsTest {
       action.actionPerformed(new ActionEvent(target, ActionEvent.ACTION_PERFORMED, ""));
       assertEquals(java.util.List.of("file.next-tab"), invoked);
       assertEquals(java.util.List.of("Wait for the current file operation."), messages);
+    });
+  }
+
+  @Test
+  void theKitPreviewsKeysAreNeverTheWindows() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var context =
+          new ActionContext() {
+            @Override
+            public void run(String id) {}
+
+            @Override
+            public String commandLine(String id) {
+              return null;
+            }
+
+            @Override
+            public void status(String text) {}
+
+            @Override
+            public String unavailableReason(String id) {
+              return null;
+            }
+          };
+      var target = new JPanel();
+      KeyBindings.install(target, JComponent.WHEN_IN_FOCUSED_WINDOW, context);
+      var keys = target.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+      // Named here rather than asked of KeyBindings, which is what could forget one.
+      for (var id :
+          List.of("kit.orbit-left", "kit.orbit-right", "kit.orbit-up", "kit.orbit-down")) {
+        assertNull(keys.get(Actions.get(id).keyStroke()), id);
+        assertNull(MenuBars.contextItem(id, context, target).getAccelerator(), id);
+      }
     });
   }
 

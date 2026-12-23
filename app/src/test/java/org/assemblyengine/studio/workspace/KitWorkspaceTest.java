@@ -14,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.event.FocusEvent;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -35,6 +36,7 @@ import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.extensions.TestKitFormat;
+import org.assemblyengine.studio.kits.FakeKitEngine;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -330,12 +332,64 @@ class KitWorkspaceTest {
           site.view.run(id);
           assertNotEquals(before, KitPreviewFixtures.view(opened.preview()), id);
         }
+        // A preview under something hidden is not turned.
+        var above = opened.preview().getParent();
+        above.setVisible(false);
+        var before = KitPreviewFixtures.view(opened.preview());
+        for (var id : KitPreviewCanvas.ORBIT_ACTIONS) {
+          assertEquals(KitPanes.HIDDEN_PREVIEW, site.view.unavailableReason(id), id);
+          site.view.run(id);
+        }
+        assertEquals(before, KitPreviewFixtures.view(opened.preview()));
+        above.setVisible(true);
         return null;
       });
     }
     var closed = editor;
     assertTrue(edt(closed::closed));
     assertTrue(edt(() -> ((KitPreviewCanvas) closed.preview()).designMeshes().isEmpty()));
+  }
+
+  @Test
+  void theKitWhosePreviewHasFocusIsTheOneSaveKitMeansAndTheOneShownOrbits() throws Exception {
+    var directory = Files.createDirectories(temporary.resolve("kit-site"));
+    FakeKitEngine.writeSite(directory, KitSite.TEXT);
+    Files.writeString(directory.resolve("data/kits/other.aekit"), KitSite.TEXT);
+    try (var site = KitSite.on(temporary, directory)) {
+      var first = site.openGrid();
+      edt(() -> site.view.kitPanes().openKit(Path.of("data/kits/other.aekit"), true))
+          .get(10, TimeUnit.SECONDS);
+      awaitState(() -> site.view.kitPanes().editors().size() == 2, "the other kit's grid");
+      var second = edt(() -> site.view.kitPanes().editors().getLast());
+      KitSite.paint(second);
+      edt(() -> {
+        assertNull(site.view.unavailableReason(KitPanes.SAVE));
+        // The other kit's tab is in front, so it is its preview that turns.
+        var hidden = KitPreviewFixtures.view(first.preview());
+        var shown = KitPreviewFixtures.view(second.preview());
+        site.view.run("kit.orbit-left");
+        assertEquals(hidden, KitPreviewFixtures.view(first.preview()));
+        assertNotEquals(shown, KitPreviewFixtures.view(second.preview()));
+        for (var listener : first.preview().getFocusListeners())
+          listener.focusGained(new FocusEvent(first.preview(), FocusEvent.FOCUS_GAINED));
+        assertEquals("The kit has no unsaved changes.", site.view.unavailableReason(KitPanes.SAVE));
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void thePreviewCompletesItsBlocksFromTheSitesBlockList() throws Exception {
+    var digest = "1".repeat(64);
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      edt(() -> {
+        site.engine.chooses(digest);
+        return null;
+      });
+      var editor = site.openGrid();
+      var list = site.root.resolve(".ae/registry").resolve(digest + ".json");
+      assertEquals(list, edt(() -> KitPreviewFixtures.bay(editor.preview()).blockList()));
+    }
   }
 
   @Test
