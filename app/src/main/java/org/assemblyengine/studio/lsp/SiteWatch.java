@@ -108,9 +108,9 @@ final class SiteWatch {
 
   /// Studio wrote `files`, relative to the site, other than by saving an open document. Sends them
   /// all to the connection `epoch`, on the calling thread, and records the design sources among
-  /// them so the watcher drops its later report. Only design sources are read and hashed, under the
-  /// write record's lock, which a save worker holds while it writes one file; a store or a jar is
-  /// sent unrecorded, and the watcher reports it once more.
+  /// them, kits included, so the watcher drops its later report. Only design sources are read and
+  /// hashed, under the write record's lock, which a save worker holds while it writes one file; a
+  /// store or a jar is sent unrecorded, and the watcher reports it once more.
   ///
   /// Nothing is recorded while the connection takes no changes, and what was recorded is ended when
   /// the connection moved on before the report went out: the watcher then reports the files, or the
@@ -149,16 +149,18 @@ final class SiteWatch {
     processed.accept(reported, forwarded);
   }
 
-  /// A design file or the site's lock: what Studio writes small and the engine compiles.
+  /// A design file, a kit or the site's lock: what Studio writes small and the engine compiles.
   private boolean designSource(Path file) {
     String name = file.getFileName().toString();
-    return name.endsWith(".ae") || file.equals(site.resolve("ae.lock"));
+    return name.endsWith(".ae") || name.endsWith(".aekit") || file.equals(site.resolve("ae.lock"));
   }
 
   private boolean designSourceEvent(Map<String, Object> change) {
     var file = Path.of(URI.create((String) change.get("uri")));
     String name = file.getFileName().toString();
-    if (!name.endsWith(".ae")) return name.equals("ae.lock") || name.endsWith(".jar");
+    // No kit has an open document, so every change to one is a source edit.
+    if (!name.endsWith(".ae"))
+      return name.equals("ae.lock") || name.endsWith(".aekit") || name.endsWith(".jar");
     var open = openBuffer.apply(site.relativize(file));
     // Studio saving an already checked open buffer is not a second source edit.
     if (open == null || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return true;

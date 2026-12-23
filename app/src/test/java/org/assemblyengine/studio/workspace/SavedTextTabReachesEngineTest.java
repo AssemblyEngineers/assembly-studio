@@ -72,6 +72,7 @@ class SavedTextTabReachesEngineTest {
       EngineWaits.awaitReady(server);
       var document = StudioDocument.openInSite(root, Path.of("data/kits/wall.aekit"));
       var watched = SiteWatchTestSupport.nextObservation(server, file);
+      long sources = server.designSourceRevision();
       var saved =
           onEdt(() -> {
             var editor =
@@ -92,6 +93,7 @@ class SavedTextTabReachesEngineTest {
       server.request("ae/sync", Map.of()).get(5, TimeUnit.SECONDS);
       var lines = Files.readAllLines(log);
       assertEquals(1, count(lines, WATCHED, file.toUri().toString()));
+      assertEquals(sources + 1, server.designSourceRevision(), "one save is one source edit");
       assertEquals("after\n", Files.readString(file));
     }
   }
