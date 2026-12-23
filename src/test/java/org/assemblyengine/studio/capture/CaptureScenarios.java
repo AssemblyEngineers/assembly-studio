@@ -701,6 +701,17 @@ final class CaptureScenarios {
           stage.await("the change", () -> editor.outsideChange() != null);
         });
     add(
+        "kit-unreadable",
+        "A kit with unsaved painting whose file can't be read, its grid kept",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          var editor = paintWall(stage);
+          // No UTF-8 text starts with these bytes.
+          Files.write(editor.file(), new byte[] {(byte) 0xff, (byte) 0xfe});
+          stage.await("the notice", () -> editor.outsideChange() != null);
+        });
+    add(
         "kit-deleted",
         "A kit whose file has been deleted, its grid kept",
         SiteKind.KITS,
