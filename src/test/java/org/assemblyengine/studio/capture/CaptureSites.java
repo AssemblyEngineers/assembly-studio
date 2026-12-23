@@ -127,6 +127,117 @@ final class CaptureSites {
     }
   }
 
+  private static final String WALL_KIT =
+      """
+      # A low stone wall with a lantern on its middle post.
+      kit wall {
+        version = 1
+        roles = {
+          body = "minecraft:stone_bricks"
+          cap = "minecraft:smooth_stone_slab"
+          moss = "minecraft:mossy_stone_bricks"
+          lamp = "minecraft:lantern"
+        }
+        legend = {
+          b = body
+          c = cap
+          m = moss
+          l = lamp
+        }
+      }
+
+      brace web {
+        flat = "minecraft:stone_bricks"
+        gentle = "minecraft:stone_brick_slab"
+        diagonal = "minecraft:stone_brick_stairs[facing=east]"
+        steep = "minecraft:stone_brick_wall"
+      }
+
+      section wall {
+        bay = 4
+        at = [0, 0]
+        rows = [
+          "....l....",
+          "ccccccccc",
+          "bbbmbbbbb",
+          "mbbbbbbmb"
+        ]
+      }
+
+      section gate {
+        bay = 1
+        at = [0, 0]
+        rows = [
+          "b...b",
+          "b...b"
+        ]
+      }
+      """;
+
+  // The legend names a role the kit lacks, and the rows differ in width.
+  private static final String BROKEN_KIT =
+      """
+      kit arch {
+        version = 1
+        roles = { stone = "minecraft:stone" }
+        legend = { s = stone q = quartz }
+      }
+
+      section low {
+        bay = 1
+        at = [0, 0]
+        rows = [ "sss", "ss" ]
+      }
+      """;
+
+  private static final String LIBRARY_KIT =
+      """
+      kit deck {
+        version = 1
+        roles = { top = "minecraft:stone" edge = "minecraft:stone_bricks" }
+        legend = { t = top e = edge }
+      }
+
+      section walk {
+        bay = 1
+        at = [0, 0]
+        rows = [ "e...e", "ettte" ]
+      }
+      """;
+
+  /// A site with two kits of its own and one in a locked library, stored under the fingerprint its
+  /// files have.
+  static Path kits(Path folder) throws IOException {
+    var site = site(folder, "kit_yard");
+    var own = Files.createDirectories(site.resolve("data/kits"));
+    Files.writeString(own.resolve("wall.aekit"), WALL_KIT);
+    Files.writeString(own.resolve("arch.aekit"), BROKEN_KIT);
+    var library = "{\"uses\": []}\n";
+    var files =
+        "[[\"data/kits/deck.aekit\",\"sha256:%s\"],[\"library.json\",\"sha256:%s\"]]"
+            .formatted(digest(LIBRARY_KIT), digest(library));
+    var fingerprint = digest(files);
+    var store = site.resolve(".ae/libraries").resolve(fingerprint);
+    Files.createDirectories(store.resolve("data/kits"));
+    Files.writeString(store.resolve("library.json"), library);
+    Files.writeString(store.resolve("data/kits/deck.aekit"), LIBRARY_KIT);
+    Files.writeString(
+        site.resolve("ae.lock"),
+        "{\"components\":{},\"libraries\":{\"fixture.halls\":\"sha256:%s\"}}\n"
+            .formatted(fingerprint));
+    return site;
+  }
+
+  private static String digest(String text) {
+    try {
+      return HexFormat.of()
+          .formatHex(
+              MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
+    } catch (NoSuchAlgorithmException missing) {
+      throw new IllegalStateException(missing);
+    }
+  }
+
   static Path deep(Path folder) throws IOException {
     var site = site(folder, "northern_harbor_regeneration_masterplan");
     var nested = Path.of("districts", "waterfront", "phase_two", "public_realm", "planting");
