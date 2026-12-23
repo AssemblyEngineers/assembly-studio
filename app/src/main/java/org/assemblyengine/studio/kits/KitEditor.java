@@ -8,7 +8,11 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
 import java.awt.Polygon;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
@@ -36,6 +40,7 @@ import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JScrollPane;
 import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
@@ -167,12 +172,7 @@ public final class KitEditor extends StudioPanel {
     save.addActionListener(event -> saveAction.run());
     var header = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
     header.setOpaque(false);
-    header.add(title, BorderLayout.WEST);
-    var states = new StudioPanel(new FlowLayout(FlowLayout.LEFT, pad, 0));
-    states.setOpaque(false);
-    states.add(status);
-    states.add(cursorText);
-    header.add(states, BorderLayout.CENTER);
+    header.add(onOneBaseline(pad, title, status, cursorText), BorderLayout.CENTER);
     commands.setOpaque(false);
     commands.add(save);
     save.setVisible(readOnly == null);
@@ -186,6 +186,20 @@ public final class KitEditor extends StudioPanel {
     stack.add(header, BorderLayout.NORTH);
     stack.add(reason, BorderLayout.SOUTH);
     return stack;
+  }
+
+  /// The title and what is said of it, sharing a baseline however tall the buttons beside them are.
+  private static JComponent onOneBaseline(int gap, JComponent... texts) {
+    var line = new StudioPanel(new GridBagLayout());
+    line.setOpaque(false);
+    var at = new GridBagConstraints();
+    at.anchor = GridBagConstraints.BASELINE_LEADING;
+    at.insets = new Insets(0, 0, 0, gap);
+    for (var text : texts) {
+      at.weightx = text == texts[texts.length - 1] ? 1 : 0;
+      line.add(text, at);
+    }
+    return line;
   }
 
   /// Places a button of the host's ahead of Save kit.
@@ -242,25 +256,40 @@ public final class KitEditor extends StudioPanel {
       gridColumn.add(Box.createVerticalStrut(StudioTheme.px("space-4")));
     }
 
-    var body = new StudioPanel();
-    body.setOpaque(false);
-    body.setLayout(new BoxLayout(body, BoxLayout.X_AXIS));
-    body.add(sectionColumn);
-    body.add(Box.createHorizontalStrut(pad));
-    body.add(gridColumn);
-    body.add(Box.createHorizontalStrut(pad));
-    body.add(paletteColumn);
-    body.add(Box.createHorizontalStrut(pad));
-    body.add(preview);
     showSection(0);
-    // The lists and grid keep their own width; the bay preview takes what is left.
     paletteColumn.setPreferredSize(
         new Dimension(
             StudioTheme.px("dock-navigation-width"), paletteColumn.getPreferredSize().height));
-    for (var part : new JComponent[] {sectionColumn, gridColumn, paletteColumn})
-      part.setMaximumSize(new Dimension(part.getPreferredSize().width, Integer.MAX_VALUE));
+
+    var body = new StudioPanel();
+    body.setOpaque(false);
+    body.setLayout(new BoxLayout(body, BoxLayout.X_AXIS));
+    // The lists and grid keep their own width; the bay preview takes what is left.
+    for (var part : new JComponent[] {sectionColumn, gridColumn, paletteColumn}) {
+      body.add(scrolled(part));
+      body.add(Box.createHorizontalStrut(pad));
+    }
+    body.add(preview);
     for (var part : body.getComponents()) ((JComponent) part).setAlignmentY(TOP_ALIGNMENT);
     return body;
+  }
+
+  /// A column that scrolls when the pane is too short for it, as the bottom dock often is.
+  private static JScrollPane scrolled(JComponent column) {
+    var scroll = new JScrollPane(column);
+    scroll.setBorder(null);
+    scroll.setOpaque(false);
+    scroll.getViewport().setOpaque(false);
+    int step = StudioTheme.px("row-height-compact");
+    scroll.getVerticalScrollBar().setUnitIncrement(step);
+    scroll.getHorizontalScrollBar().setUnitIncrement(step);
+    // Room for the bar is kept, so that its coming never costs the column its width.
+    int width =
+        column.getPreferredSize().width + scroll.getVerticalScrollBar().getPreferredSize().width;
+    scroll.setPreferredSize(new Dimension(width, column.getPreferredSize().height));
+    scroll.setMaximumSize(new Dimension(width, Integer.MAX_VALUE));
+    scroll.setMinimumSize(new Dimension(0, 0));
+    return scroll;
   }
 
   private static StudioPanel column(String heading, JComponent list) {
@@ -630,6 +659,7 @@ public final class KitEditor extends StudioPanel {
     var id = cells.get(section)[row * current.width() + column];
     String fill = id.isEmpty() ? EMPTY_LABEL : label(id);
     cursorText.setText("Column " + (column + 1) + ", row " + (row + 1) + ": " + fill);
+    grid.showCell(column, row);
     grid.getAccessibleContext()
         .setAccessibleDescription(
             current.name() + ", column " + (column + 1) + ", row " + (row + 1) + ", " + fill);
@@ -754,6 +784,13 @@ public final class KitEditor extends StudioPanel {
 
     private int cellSize() {
       return StudioTheme.px("row-height-compact");
+    }
+
+    /// Scrolls a cell into view, with the outline of the cursor around it.
+    private void showCell(int x, int y) {
+      int size = cellSize();
+      int edge = 2 * StudioTheme.px("stroke-focus");
+      scrollRectToVisible(new Rectangle(x * size, y * size, size + edge, size + edge));
     }
 
     private int left() {
@@ -949,10 +986,12 @@ public final class KitEditor extends StudioPanel {
               return size;
             }
           });
+      // The colors are the key to the grid, so a palette that can't paint keeps them.
+      label.setDisabledIcon(label.getIcon());
       label.setIconTextGap(StudioTheme.px("space-8"));
       // Empty is always 0; only the first nine fills have a digit.
       String key = index == fills.size() ? "  0" : index < 9 ? "  " + (index + 1) : "";
-      label.setText(value + key);
+      label.setText(readOnly == null ? value + key : String.valueOf(value));
       return label;
     }
   }

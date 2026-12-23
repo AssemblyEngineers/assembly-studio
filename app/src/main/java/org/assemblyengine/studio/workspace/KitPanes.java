@@ -161,10 +161,10 @@ final class KitPanes implements AutoCloseable {
     var name = String.valueOf(kit.file().getFileName());
     return new ListRows.Cell(
         name,
-        kit.readOnly() == null ? kit.shownPath() : "Locked library, read-only",
-        Icons.get("inspect"),
+        kit.readOnly() == null ? kit.shownPath() : kit.shownPath() + ", read-only",
+        Icons.get("design-file"),
         false,
-        kit.shownPath());
+        kit.readOnly() == null ? kit.shownPath() : kit.readOnly());
   }
 
   /// Opens a `.aekit` file of the site in its pane, read off the EDT.

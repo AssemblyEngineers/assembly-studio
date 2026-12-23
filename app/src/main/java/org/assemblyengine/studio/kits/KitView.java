@@ -15,6 +15,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.EmptyState;
+import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
@@ -175,6 +176,8 @@ public final class KitView extends StudioPanel {
     var explanation = message == null ? null : Ui.small(message, "text-secondary");
     var empty = new EmptyState("inspect", Ui.heading(title), explanation, action);
     empty.setName("kitState");
+    // The dock's bottom region is short, and the usual margin would cut the action off.
+    empty.setBorder(null);
     show(empty, 1, 1);
   }
 
@@ -186,7 +189,9 @@ public final class KitView extends StudioPanel {
     summary.setName("kitFindingsSummary");
     rows.add(summary);
     for (var finding : findings) {
-      var place = Ui.small("Line " + finding.line() + ", " + finding.code(), "warning-text");
+      // A finding keeps the kit from being read, so each one is an error.
+      var place = Ui.small("Line " + finding.line() + ", " + finding.code(), "danger-text");
+      place.setIcon(Icons.get("error", StudioTheme.px("icon-sm"), "danger-text"));
       var message = Prose.small(finding.message(), "text-primary");
       message.setName("kitFinding");
       rows.add(Ui.stack(StudioTheme.px("space-2"), place, message));
