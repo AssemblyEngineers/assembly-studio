@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.JLabel;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -62,6 +63,31 @@ class KitReviewTest {
       assertEquals(KitSite.TEXT, site.text());
       assertEquals(KitSite.TEXT, Files.readString(site.root.resolve(OTHER)));
       assertFalse(Files.exists(site.root.resolve(NEW)));
+    }
+  }
+
+  @Test
+  void aKitStudioCanNotRestoreIsNamedInReviewAndInTheStatusAndTheRestAreUndone() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var target = Files.writeString(temporary.resolve("elsewhere.aekit"), KitSite.TEXT);
+      var link = site.root.resolve("data/kits/link.aekit");
+      Files.createSymbolicLink(link, target);
+      var review = turn(site, () -> Files.writeString(site.root.resolve(KitSite.KIT), FORMATTED));
+      var left = "data/kits/link.aekit (it is a link)";
+
+      var note = edt(() -> ((Prose) ExtensionUiFixture.named(site.view, "agentApplied")).getText());
+      assertTrue(
+          note.contains("Studio can’t restore these files and leaves them as they are:\n" + left),
+          note);
+
+      answer(review, true);
+      run(site, "proposal.reject");
+      awaitState(() -> !review.isOpen() && !review.busy(), "the turn to be undone");
+
+      assertTrue(
+          site.status().contains("Some files were not restored: " + left + "."), site.status());
+      assertEquals(KitSite.TEXT, site.text());
+      assertTrue(Files.isSymbolicLink(link));
     }
   }
 

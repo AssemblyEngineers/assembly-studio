@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -526,6 +527,31 @@ class AgentTurnTest {
     try (var files = Files.walk(preferences.checkpointsDirectory())) {
       assertFalse(files.anyMatch(file -> file.getFileName().toString().equals("manifest.json")));
     }
+  }
+
+  @Test
+  void theAgentIsToldWhichFilesStudioCanNotRestore() throws Exception {
+    var target = Files.writeString(temporary.resolve("elsewhere.aekit"), "elsewhere");
+    var link = site.resolve("data/kits/link.aekit");
+    Files.createDirectories(link.getParent());
+    Files.createSymbolicLink(link, target);
+    fixture(
+        List.of(
+            blocks(
+                4,
+                "Assembly Studio can’t restore these files if you change them. Leave them as they"
+                    + " are:\ndata/kits/link.aekit (it is a link)",
+                context,
+                "Inspect"),
+            text("No changes"),
+            reply(4, "end_turn")));
+    openSession();
+    send("Inspect");
+    settled();
+    await(() ->
+        ((JLabel) ExtensionUiFixture.named(view, "statusMessage"))
+            .getText()
+            .contains("Studio can’t restore data/kits/link.aekit (it is a link)."));
   }
 
   @Test
@@ -1149,6 +1175,10 @@ class AgentTurnTest {
   }
 
   private Map<String, Object> prompt(int id, String message) {
+    return blocks(id, context, message);
+  }
+
+  private static Map<String, Object> blocks(int id, String... blocks) {
     return expect(
         id,
         "session/prompt",
@@ -1156,8 +1186,7 @@ class AgentTurnTest {
             "sessionId",
             "s",
             "prompt",
-            List.of(
-                Map.of("type", "text", "text", context), Map.of("type", "text", "text", message))));
+            Stream.of(blocks).map(block -> Map.of("type", "text", "text", block)).toList()));
   }
 
   private static Map<String, Object> expect(int id, String method, Map<String, Object> params) {

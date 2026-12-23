@@ -1781,7 +1781,11 @@ public final class ProposalController
                 : "Changes undone. ";
         restored(
             agent,
-            says + "The agent’s version is saved as checkpoint " + result.backup() + ".",
+            says
+                + "The agent’s version is saved as checkpoint "
+                + result.backup()
+                + "."
+                + result.notRestored(),
             result.backup(),
             reloadFailures);
       }
