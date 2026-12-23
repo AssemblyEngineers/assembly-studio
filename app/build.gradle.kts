@@ -776,7 +776,15 @@ tasks.jacocoTestReport {
 
 tasks.check {
     dependsOn(tasks.jacocoTestReport)
-    dependsOn(shellScreenshots)
+    // The display tests open windows and take the keyboard focus, so a check runs them only when
+    // asked. tools/window-tests/run.py runs them where nobody is working.
+    if (providers.gradleProperty("studioDisplay").isPresent) {
+        dependsOn(shellScreenshots)
+    } else {
+        doLast {
+            logger.lifecycle("The display tests did not run. Run tools/window-tests/run.py, or add -PstudioDisplay to run them on this screen.")
+        }
+    }
 }
 
 spotless {

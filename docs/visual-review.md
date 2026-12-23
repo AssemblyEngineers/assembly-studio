@@ -38,7 +38,12 @@ All four are under `build/`, which Git ignores. Do not run `clean` while you sti
 | `-Pscale=2` | Draws at a display scale and adds `@2.0x` to the file name |
 
 A full run in all three themes takes under a minute. It needs a desktop session, because popups and
-dialogs are windows.
+dialogs are windows. To keep them off your screen, run the same task in the hidden test machine, such
+as `tools/window-tests/run.py screenshots -Pscenario=selected -Psize=1440x900`. The machine has no
+graphics hardware, so an image with the 3D view takes about 12 seconds there and a full run most of an
+hour, and one can time out: name the scenarios you need, and use your own screen for a full set. The
+images are then in `build/window-tests/build/`, so compare them only with a baseline captured there
+too.
 
 ## What a run does
 

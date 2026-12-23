@@ -28,6 +28,11 @@ checked result. Use the normal app workflow when checking a change.
 
 - Run everything from the repository root. Use the Gradle daemon; never add `clean`.
 - `./gradlew spotlessApply` before committing, then the tests the change touches.
+- `./gradlew check` leaves out the display tests, which open windows and take the keyboard focus.
+  Run them with `tools/window-tests/run.py`, which uses a hidden virtual machine and writes to
+  `build/window-tests/`. Give it other tasks that open windows as arguments, such as
+  `screenshots -Pscenario=selected`. A 3D capture takes about 12 seconds there and can time
+  out, so name the scenarios a change touches. Run them on the desktop only when the person agrees.
 - The full display run needs a desktop session, a generated Earthworks fixture and the pinned
   Engine runtime. Run `./gradlew fixtureSite` in the sibling `assembly-earthworks` checkout, then
   set `AE_EARTHWORKS_FIXTURE` and `STUDIO_NEXT_EARTHWORKS` to its `build/fixture` directory, and

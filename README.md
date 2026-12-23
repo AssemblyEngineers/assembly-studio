@@ -69,15 +69,29 @@ automatically. Set `AE_EARTHWORKS_FIXTURE` to use a generated fixture in another
 For Earthworks build and runtime setup, see
 [Earthworks integration checks](https://github.com/AssemblyEngineers/assembly-earthworks#offline-integration-checks).
 
-From a macOS desktop session with keyboard focus available, run `./gradlew check -PstudioDisplay`.
+`./gradlew check` leaves out the tests that open windows, because they cover the screen and take the
+keyboard focus. On an Apple silicon Mac they can run in a hidden virtual machine instead:
+
+```sh
+tools/window-tests/run.py --setup   # once: downloads a clean macOS image of about 34 GB
+tools/window-tests/run.py           # runs :app:shellScreenshots
+```
+
+Any arguments are passed to Gradle in the machine, such as `screenshots -Pscenario=selected`.
+The 3D view is drawn without graphics hardware there, so its captures are slow and can time out.
+Reports and images come back to `build/window-tests/`. `--setup` needs [Tart](https://tart.run) and
+leaves a machine named `studio-window-tests`; `tart delete` removes it.
+
+To run everything on your own screen, with keyboard focus available, run
+`./gradlew check -PstudioDisplay`.
 The root `:test` suite defaults to headless even in a desktop session. `-PstudioDisplay` enables
 its window tests. Tests that require environment variables can still skip. Optional root
 Earthworks tests read `STUDIO_NEXT_EARTHWORKS` for the fixture directory and `AE_TEST_RUNTIME`
-for the Engine runtime directory. The app's `:app:test` runs headless, and `check` runs the app's
-window tests separately through `:app:shellScreenshots`. Screenshots go to `app/build/screenshots/`.
+for the Engine runtime directory. The app's `:app:test` runs headless, and with
+`-PstudioDisplay` the `check` task runs the app's window tests through `:app:shellScreenshots`.
+Screenshots go to `app/build/screenshots/`.
 
-On a headless machine, run `./gradlew check -PskipDisplayTests=true`. This keeps `:test` headless
-and skips `:app:shellScreenshots`. If the optional saved terrain captures are unavailable, add
+On a headless machine, run `./gradlew check`. If the optional saved terrain captures are unavailable, add
 `-PrealTerrain=absent` to either `check` command to skip and report tests with missing captures.
 The `:app:test` task still schedules terrain asset preparation, which can download the Minecraft
 client on a cold cache. See [the test extension fixture](fixtures/test-extension/README.md) for its

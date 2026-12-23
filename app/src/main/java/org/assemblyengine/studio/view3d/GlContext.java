@@ -22,6 +22,8 @@ import org.lwjgl.system.MemoryStack;
 final class GlContext implements AutoCloseable {
   // kCGLOGLPVersion_GL4_Core. LWJGL's CGL class has no constant for it.
   private static final int PROFILE_GL4_CORE = 0x4100;
+  private static final boolean SOFTWARE_ALLOWED =
+      "1".equals(System.getenv("STUDIO_SOFTWARE_OPENGL"));
 
   private final long context;
   private final String description;
@@ -34,13 +36,15 @@ final class GlContext implements AutoCloseable {
   /// Creates the context and makes it current on this thread.
   ///
   /// @throws IllegalStateException when the platform has no accelerated 4.1 core profile, which
-  ///   includes every platform but macOS
+  ///   includes every platform but macOS and, unless STUDIO_SOFTWARE_OPENGL is 1, a virtual machine
   static GlContext create() {
     long handle;
     try (MemoryStack stack = MemoryStack.stackPush()) {
       IntBuffer attributes =
           stack.ints(
-              CGL.kCGLPFAAccelerated,
+              // A virtual machine has no graphics hardware to offer, and the hidden test machine
+              // says so. Anywhere else the slow software renderer would hide a real problem.
+              SOFTWARE_ALLOWED ? CGL.kCGLPFAClosestPolicy : CGL.kCGLPFAAccelerated,
               // Without this, a JVM that has started AWT gets error 10017 (no connection) for
               // the format, even though it works before AWT starts.
               CGL.kCGLPFAAllowOfflineRenderers,
