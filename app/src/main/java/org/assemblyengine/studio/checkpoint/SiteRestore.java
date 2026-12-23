@@ -149,7 +149,7 @@ final class SiteRestore {
   void requireApproved(String path, String approved) throws TargetChanged {
     try {
       SitePath.requireWritable(site, Path.of(path));
-      if (present(path).equals(approved)) return;
+      if (standing(path).equals(approved)) return;
     } catch (IOException changed) {
       throw new TargetChanged(path, changed);
     }
@@ -168,10 +168,7 @@ final class SiteRestore {
   /// [#present] of a file about to be written, where a folder at its path or a file in place of one
   /// of its folders means there is none yet.
   String standing(String path) throws IOException {
-    var why = SiteFiles.blocked(site, path);
-    return LeftAlone.FOLDER_IN_PLACE.equals(why) || LeftAlone.FILE_IN_PLACE.equals(why)
-        ? CheckpointStore.MISSING_FILE
-        : present(path);
+    return SiteFiles.displaced(site, path) ? CheckpointStore.MISSING_FILE : present(path);
   }
 
   private boolean put(

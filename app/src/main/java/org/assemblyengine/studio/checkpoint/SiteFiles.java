@@ -281,6 +281,13 @@ public final class SiteFiles {
     return Files.isReadable(at) ? null : LeftAlone.UNREADABLE;
   }
 
+  /// Whether a folder stands at `path`, or a file where one of its folders belongs, so that there
+  /// is no file of that name.
+  static boolean displaced(Path site, String path) throws IOException {
+    var why = blocked(site, path);
+    return LeftAlone.FOLDER_IN_PLACE.equals(why) || LeftAlone.FILE_IN_PLACE.equals(why);
+  }
+
   /// @throws IOException if there are more kits than a checkpoint takes in
   static void requireKitRoom(long kits) throws IOException {
     if (kits > MAX_KITS)

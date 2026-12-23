@@ -158,6 +158,65 @@ class HeldKitsTest {
   }
 
   @Test
+  void anUndoOfAKeepThatStoppedIsFinishedWithTheLeftKitInPlace() throws Exception {
+    write("shared/a.aekit", "shared\n");
+    Files.createDirectories(site.resolve("data"));
+    Files.createSymbolicLink(site.resolve("data/kits"), site.resolve("shared"));
+    var proposal = open();
+    proposal.startAgentTurn(Optional.empty());
+    Files.delete(site.resolve("data/kits"));
+    write("data/kits/a.aekit", "own\n");
+    write("site.ae", "site y {\n}\n");
+    proposal.acceptForHistory(proposal.review(Optional.empty(), ""), Optional.empty());
+
+    var stopping = Proposal.open(cache, site, new Crashing(1));
+    var accepted = stopping.keepAcceptedProposal();
+    assertThrows(Crashing.Crash.class, () -> stopping.replayAcceptance(accepted, false));
+    var reopened = open();
+
+    assertTrue(reopened.reopened());
+    assertEquals("site x {\n}\n", read("site.ae"));
+    assertEquals("own\n", read("data/kits/a.aekit"));
+  }
+
+  @Test
+  void aRedoThatStoppedIsFinishedWithWhatTheUndoPutBackRemoved() throws Exception {
+    write(WALL, "wall\n");
+    var proposal = open();
+    proposal.startAgentTurn(Optional.empty());
+    Files.delete(site.resolve(WALL));
+    write(INNER, "inner\n");
+    var accepted =
+        proposal.acceptForHistory(proposal.review(Optional.empty(), ""), Optional.empty());
+    proposal.replayAcceptance(accepted, false);
+
+    var stopping = Proposal.open(cache, site, new Crashing(2));
+    var held = stopping.keepReopenedAcceptance().orElseThrow();
+    assertThrows(Crashing.Crash.class, () -> stopping.replayAcceptance(held, true));
+    var reopened = open();
+
+    assertEquals(Optional.empty(), reopened.interruptedRestore());
+    assertEquals("inner\n", read(INNER));
+  }
+
+  @Test
+  void anUndoThatStoppedAfterPuttingAKitBackOverAFolderIsFinished() throws Exception {
+    write(WALL, "wall\n");
+    var proposal = open();
+    proposal.startAgentTurn(Optional.empty());
+    Files.delete(site.resolve(WALL));
+    write(INNER, "inner\n");
+
+    var stopping = Proposal.open(cache, site, new Crashing(2));
+    assertThrows(Crashing.Crash.class, () -> stopping.reject(stopping.pendingReject()));
+    var reopened = open();
+
+    assertEquals(Optional.empty(), reopened.interruptedRestore());
+    assertEquals("wall\n", read(WALL));
+    assertFalse(reopened.isOpen());
+  }
+
+  @Test
   void aKitThatMayBeAnUnheldOneMovedIsNotRemovedByUndoingAnAcceptance() throws Exception {
     var deep = "data/a/b/c/d/e/f/g/x.aekit";
     write(deep, "too deep to hold\n");

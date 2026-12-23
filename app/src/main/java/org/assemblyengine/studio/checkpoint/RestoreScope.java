@@ -332,6 +332,7 @@ final class RestoreScope {
     if (!covered || from.contains(path))
       throw new IOException("The restore cannot delete a file outside its changes: " + path);
     SitePath.requireWritable(site, Path.of(path));
-    SiteFiles.regularFile(site, target);
+    // A restore that stopped may already have put a folder or a file here in its place.
+    if (!SiteFiles.displaced(site, path)) SiteFiles.regularFile(site, target);
   }
 }
