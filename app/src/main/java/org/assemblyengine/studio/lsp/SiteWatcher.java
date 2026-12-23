@@ -171,6 +171,7 @@ public final class SiteWatcher implements AutoCloseable {
     if (SitePath.scratch(name) || unwatched(relative)) return false;
     return name.equals("ae.lock")
         || name.endsWith(".ae")
+        || name.endsWith(".aekit")
         || name.endsWith(".jar")
         || name.equals("data")
         || name.startsWith("data/")

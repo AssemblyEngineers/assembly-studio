@@ -18,7 +18,8 @@ import org.junit.jupiter.api.io.TempDir;
 class WatchedSourceChangeTest {
   @TempDir Path directory;
 
-  private List<String> command() throws Exception {
+  /// A stand-in `ae serve` that answers only what a connection needs.
+  static List<String> command(Path directory) throws Exception {
     var script = directory.resolve("serve.py");
     Files.writeString(
         script,
@@ -56,7 +57,7 @@ class WatchedSourceChangeTest {
     var design = directory.resolve("site.ae");
     Files.writeString(design, "site before\n");
     var heard = new AtomicInteger();
-    try (var server = new LiveLanguageServer(command(), directory)) {
+    try (var server = new LiveLanguageServer(command(directory), directory)) {
       server.onDesignChange(heard::incrementAndGet);
       EngineWaits.awaitReady(server);
       server.openDocument(design, "site checked\n");
