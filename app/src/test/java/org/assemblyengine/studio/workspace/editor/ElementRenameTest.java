@@ -32,6 +32,7 @@ import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.proposal.Annotations;
+import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.BeforeEach;
@@ -156,6 +157,16 @@ class ElementRenameTest {
       assertNotNull(rename.result().get(5, TimeUnit.SECONDS));
       assertNoRename(rename, binding, note);
     }
+  }
+
+  @Test
+  void aDeclarationIsFoundThoughCarriageReturnsEndItsLines() throws Exception {
+    var element = new LanguageServer.Element("pad", "box", "kernel", "site.ae", 1, 2, null);
+
+    var name = ElementRename.declarationName("# a\rbox\rpad {\r}\r", element);
+
+    assertEquals(new Position(2, 0), name.start());
+    assertEquals(new Position(2, 3), name.end());
   }
 
   @Test
