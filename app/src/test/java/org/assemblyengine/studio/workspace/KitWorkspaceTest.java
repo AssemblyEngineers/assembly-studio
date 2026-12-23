@@ -531,6 +531,31 @@ class KitWorkspaceTest {
     }
   }
 
+  @Test
+  void aKitChangedOnDiskIsReadAgainWhenTheBuilderChoosesToReload() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var old = site.openGrid();
+      KitSite.paint(old);
+      var theirs = KitSite.TEXT.replace("|s.|", "|.w|");
+      Files.writeString(site.root.resolve(KitSite.KIT), theirs);
+      var saved =
+          edt(() -> {
+            site.standIns.saveConflict.set(path -> KitEditor.RELOAD);
+            return site.view.kitPanes().save(old);
+          });
+      assertEquals(
+          Optional.of("Reloaded data/kits/wall.aekit from disk."), saved.get(10, TimeUnit.SECONDS));
+      var replacement = site.grid();
+      edt(() -> {
+        assertNotSame(old, replacement);
+        assertEquals("wood", replacement.kit().sections().getFirst().cell(1, 0));
+        assertFalse(replacement.changed());
+        return null;
+      });
+      assertEquals(theirs, site.text());
+    }
+  }
+
   private static LanguageServer.Diagnostic finding(int line) {
     return new LanguageServer.Diagnostic(
         "data/kits/wall.aekit", line, 0, 1, 2, "AE9999", "", "", "A finding.");
