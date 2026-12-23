@@ -150,6 +150,9 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `kit-new-letter` | A role with no letter in use, with the letter a save adds |
 | `kit-braces` | Braces below the roles, one of them in use |
 | `kit-no-letter-left` | A paint the legend has no letter left for, and why |
+| `kit-changed-on-disk` | Unsaved painting on a kit whose file another program has written since |
+| `kit-deleted` | A kit whose file has been deleted, its grid kept |
+| `kit-save-all-refused` | Save all with two painted kits and no engine, both named in the status bar |
 | `palette` | The command palette |
 | `settings` | Settings |
 | `site-menu` | The context menu of a design file |

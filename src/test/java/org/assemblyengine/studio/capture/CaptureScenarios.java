@@ -1,10 +1,13 @@
 package org.assemblyengine.studio.capture;
 
+import static java.nio.file.StandardOpenOption.APPEND;
+
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Point;
 import java.awt.event.ActionEvent;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -20,6 +23,7 @@ import javax.swing.MenuSelectionManager;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.capture.CaptureScenario.SiteKind;
 import org.assemblyengine.studio.capture.CaptureScenario.Steps;
+import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.PreviewPoints;
@@ -671,6 +675,7 @@ final class CaptureScenarios {
           awaitKit(stage, "editorReadOnly");
         });
     kitPaints();
+    kitDisk();
     add(
         "kit-engine-off",
         "A kit opened while the engine is not running",
@@ -682,6 +687,66 @@ final class CaptureScenarios {
           openKit(stage, "wall");
           awaitKit(stage, "kitState");
         });
+  }
+
+  private void kitDisk() {
+    add(
+        "kit-changed-on-disk",
+        "A kit with unsaved painting whose file another program has written since",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          var editor = paintWall(stage);
+          Files.writeString(editor.file(), "\n# Written by another program.\n", APPEND);
+          stage.await("the change", () -> editor.outsideChange() != null);
+        });
+    add(
+        "kit-deleted",
+        "A kit whose file has been deleted, its grid kept",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          openKit(stage, "wall");
+          awaitKit(stage, "kitGrid");
+          var editor = shownKit(stage);
+          Files.delete(editor.file());
+          stage.await("the deletion", () -> editor.outsideChange() != null);
+        });
+    add(
+        "kit-save-all-refused",
+        "Save all with two painted kits and no engine to write them, both named",
+        SiteKind.KIT_PAINTS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          paintNewLetters(stage, 2);
+          openKit(stage, "full");
+          stage.await("the second kit", () -> "data/kits/full.aekit".equals(shownPath(stage)));
+          stage.edt(() -> press(stage.named(JComponent.class, "kitGrid"), "SPACE"));
+          stage.await("the engine", () -> available(stage, "language.disconnect"));
+          stage.run("language.disconnect");
+          stage.run("file.save-all");
+          stage.await("the refusals", () -> CaptureStage.mentions(stage.frame(), "full.aekit"));
+        });
+  }
+
+  /// Opens the wall kit and paints one cell of it.
+  private static KitEditor paintWall(CaptureStage stage) throws Exception {
+    openKit(stage, "wall");
+    awaitKit(stage, "kitGrid");
+    stage.edt(() -> {
+      stage.named(JList.class, "kitPalette").setSelectedIndex(2);
+      press(stage.named(JComponent.class, "kitGrid"), "SPACE");
+    });
+    return shownKit(stage);
+  }
+
+  private static KitEditor shownKit(CaptureStage stage) throws Exception {
+    return CaptureStage.ask(() -> stage.named(KitEditor.class, "kitEditor"));
+  }
+
+  private static String shownPath(CaptureStage stage) {
+    var editor = stage.named(KitEditor.class, "kitEditor");
+    return editor == null ? null : editor.shownPath();
   }
 
   private void kitPaints() {
