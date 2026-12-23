@@ -6,3 +6,7 @@ These cases are from Assembly Engine revision `f1e890e0a9240cbc5777486511db87539
 - `applied-index-only` covers an apply that updates local ownership without sending a transaction.
 - `result-of-another-request` picks up the wrong request fingerprint.
 - `review-by-another-name` contains an unlisted review file.
+
+`failed-not-put-back` is the Engine fixture `receipt/failed-not-put-back` from revision `8f9cd020`: an
+apply whose transaction failed and left two cells. The captures use it as the record of the change that a
+later Apply settles.

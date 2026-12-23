@@ -411,6 +411,9 @@ final class CaptureSites {
   /// whose apply prints one of the engine's recorded refusals. It connects to nothing.
   record Refusal(Path site, Path ae, Path servers, String plan) {}
 
+  /// The site keeps the record of the change `r-000000000001`, which a recording can name as one an
+  /// earlier command cut off.
+  ///
   /// @param recording a stream under the app's `cli/mutation` test resources
   /// @param cells what stands in for the recording's two cells, so that they can lie on the
   ///   recorded railway
@@ -429,6 +432,14 @@ final class CaptureSites {
         else Files.copy(file, target);
       }
     }
+    var receipt = "receipts/r-000000000001";
+    Files.createDirectories(site.resolve(receipt));
+    for (var file : List.of("receipt.json", "request.json"))
+      Files.copy(
+          root.resolve(
+                  "app/src/test/resources/contracts/receipt-store/failed-not-put-back/" + receipt)
+              .resolve(file),
+          site.resolve(receipt).resolve(file));
     var events =
         Files.writeString(
             folder.resolve("events.jsonl"),
