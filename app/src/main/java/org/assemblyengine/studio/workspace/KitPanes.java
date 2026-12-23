@@ -963,8 +963,6 @@ final class KitPanes implements AutoCloseable {
           if (!editor.saving()) writing.remove(editor);
           if (outcome != null)
             places.commands().status(outcome.orElse("Saved " + editor.shownPath() + "."));
-          // The save wrote the file, so it is there to read.
-          if (outcome != null && outcome.isEmpty()) lost.remove(file);
           if (!editor.saving() && readAfterSave.remove(file)) reread(file);
           places.refreshAvailability().run();
         });

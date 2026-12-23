@@ -354,6 +354,13 @@ class KitDiskTest {
       awaitState(() -> !answers.isEmpty(), "one more reading, unasked");
       release(answers);
       awaitState(() -> replaced(site, editor), "the grid of the new file");
+
+      // A later gap gets a reading of its own.
+      Files.delete(site.root.resolve(KitSite.KIT));
+      follow(site);
+      awaitState(() -> !answers.isEmpty(), "the reading of the second gap");
+      release(answers);
+      awaitState(() -> !answers.isEmpty(), "one more reading after it too");
     }
   }
 
