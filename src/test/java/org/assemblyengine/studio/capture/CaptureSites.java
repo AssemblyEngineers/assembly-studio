@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.StringJoiner;
 
 /// Writes the synthetic local sites that no recording covers.
@@ -404,6 +405,74 @@ final class CaptureSites {
         "pedestrian_promenade_seasonal_market_stall_foundation",
         30);
     return site;
+  }
+
+  /// A saved plan that can be applied, a servers file with one sandbox, and a stand-in for `ae`
+  /// whose apply prints one of the engine's recorded refusals. It connects to nothing.
+  record Refusal(Path site, Path ae, Path servers, String plan) {}
+
+  /// @param recording a stream under the app's `cli/mutation` test resources
+  /// @param cells what stands in for the recording's two cells, so that they can lie on the
+  ///   recorded railway
+  static Refusal refusal(Path root, Path folder, String recording, String cells)
+      throws IOException {
+    var plan = "p-e97e74ba688be2ce";
+    var saved =
+        root.resolve("app/src/test/resources/contracts/plan-directory/staged/.ae/plans/" + plan);
+    var site = site(folder, "refused-apply");
+    var copy = site.resolve(".ae/plans/" + plan);
+    Files.createDirectories(copy);
+    try (var files = Files.walk(saved)) {
+      for (var file : files.toList()) {
+        var target = copy.resolve(saved.relativize(file).toString());
+        if (Files.isDirectory(file)) Files.createDirectories(target);
+        else Files.copy(file, target);
+      }
+    }
+    var events =
+        Files.writeString(
+            folder.resolve("events.jsonl"),
+            Files.readString(
+                    root.resolve("app/src/test/resources/cli/mutation/" + recording + ".jsonl"))
+                .replace("p-fa33de085ac59a25", plan)
+                .replace("[[1,0,0],[2,0,0]]", cells));
+    var ae = standIn(folder, events, 1);
+    var servers =
+        Files.writeString(
+            folder.resolve("servers.json"),
+            """
+            {"sandbox": {"sites": ["%s"], "sandbox": true, "port": 25580,
+              "key": "d2Fsa3Rocm91Z2gtcGxhY2Vob2xkZXI="}}
+            """
+                .formatted(site.toRealPath()));
+    return new Refusal(site.toRealPath(), ae, servers.toRealPath(), plan);
+  }
+
+  /// A site holding a recorded applied change and the request saved with it, and a stand-in for
+  /// `ae` whose check prints the engine's recorded answer that it could not judge that change.
+  record Unchecked(Path site, Path ae) {}
+
+  static Unchecked unchecked(Path root, Path folder) throws IOException {
+    var site = site(folder, "unchecked-change");
+    var receipt = "receipts/r-000000000001";
+    Files.createDirectories(site.resolve(receipt));
+    for (var file : List.of("receipt.json", "request.json"))
+      Files.copy(
+          root.resolve("app/src/test/resources/contracts/receipt-store/applied/" + receipt)
+              .resolve(file),
+          site.resolve(receipt).resolve(file));
+    var events =
+        root.resolve(
+            "app/src/test/resources/cli/check/check-not-checked-failed-not-put-back-capped.jsonl");
+    return new Unchecked(site.toRealPath(), standIn(folder, events, 0));
+  }
+
+  private static Path standIn(Path folder, Path events, int exit) throws IOException {
+    var ae =
+        Files.writeString(
+            folder.resolve("ae"), "#!/bin/sh\ncat \"" + events + "\"\nexit " + exit + "\n");
+    if (!ae.toFile().setExecutable(true)) throw new IOException("Could not make " + ae + " run");
+    return ae.toRealPath();
   }
 
   private static Path site(Path folder, String name) throws IOException {
