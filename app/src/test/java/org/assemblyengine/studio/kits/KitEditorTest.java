@@ -26,6 +26,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 import javax.swing.JComponent;
@@ -400,6 +401,40 @@ class KitEditorTest {
       assertEquals(failure, saved.get().get(10, TimeUnit.SECONDS));
       assertEquals(failure, unload.get().get(10, TimeUnit.SECONDS));
       assertEquals(theirs, Files.readString(file));
+    }
+  }
+
+  @Test
+  void aSaveOnUnloadAsksEvenWhileASaveThatAsksNothingIsUnderWay() throws Exception {
+    try (var fixture = SpanTypesFixture.start(temporary.resolve("site"))) {
+      var file = fixture.site.resolve(KIT);
+      var document = StudioDocument.openInSite(fixture.site, Path.of(KIT));
+      var before = Files.readString(file);
+      Files.writeString(file, before + "# disk edit\n");
+      var asked = new AtomicInteger();
+      var quiet = new AtomicReference<CompletableFuture<Optional<String>>>();
+      var unload = new AtomicReference<CompletableFuture<Optional<String>>>();
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        var editor = new KitEditor(document, KIT, format(fixture));
+        editor.chooseFill("leg");
+        editor.paintCell();
+        editor.onConflict(
+            path -> {
+              asked.incrementAndGet();
+              return KitEditor.OVERWRITE;
+            },
+            () -> {});
+        quiet.set(editor.saveWithoutAsking(() -> {}));
+        unload.set(editor.saveOnUnload());
+      });
+
+      assertTrue(quiet.get().get(10, TimeUnit.SECONDS).isPresent());
+      assertEquals(Optional.empty(), unload.get().get(10, TimeUnit.SECONDS));
+      assertEquals(1, asked.get());
+      assertEquals(
+          before.replace("\nbarrier . . . . . barrier\n", "\nleg . . . . . barrier\n"),
+          Files.readString(file));
     }
   }
 

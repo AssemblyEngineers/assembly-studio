@@ -291,6 +291,47 @@ class KitWorkspaceTest {
     }
   }
 
+  @Test
+  void aCanceledQuestionAboutADesignFileNamesAPaintedKitOfAnExtension() throws Exception {
+    var standIns = new StandIns();
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK, standIns);
+    copyKit(opened);
+    var view = opened.view();
+    var extra = ExtensionUiFixture.edt(() -> ExtensionUiFixture.extra(opened, "fixture.kits"));
+    try {
+      openAndPaint(view, extra);
+      var design =
+          ExtensionUiFixture.edt(() -> {
+            view.stopWatchingSiteForTest();
+            standIns.saveConflict.set(path -> KitEditor.KEEP);
+            var current = view.editorPanel().current();
+            current.editor.area().append("# edited\n");
+            return opened.site().root().resolve(current.editor.file());
+          });
+      Files.writeString(design, "# written by another program\n");
+
+      ExtensionUiFixture.edt(() -> {
+        view.run("file.save-all");
+        return null;
+      });
+
+      var expected =
+          "Studio didn’t save "
+              + opened.site().root().toRealPath().relativize(design.toRealPath())
+              + ", data/kits/stone.testkit.";
+      SwingTestSignals.awaitState(
+          () ->
+              expected.equals(((JLabel) ExtensionUiFixture.named(view, "statusMessage")).getText()),
+          "every unsaved file to be named");
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        extra.close();
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
   private record ObservedFormat(Runnable reading, Runnable writing)
       implements Contributions.KitFormat {
     private static final TestKitFormat FORMAT = new TestKitFormat();

@@ -674,7 +674,9 @@ public final class KitEditor extends StudioPanel {
   /// must finish first.
   public CompletableFuture<Optional<String>> saveOnUnload() {
     var current = pendingWrite;
-    if (current != null && current.revision() == revision) return current.done();
+    // A save that asks nothing gives up on a changed file, so it can't stand for this one.
+    if (current != null && current.revision() == revision && current.prompt().asks())
+      return current.done();
     return saveAfter(current, conflict);
   }
 
@@ -723,7 +725,9 @@ public final class KitEditor extends StudioPanel {
     return previous
         .done()
         .thenCompose(outcome ->
-            outcome.isEmpty() ? startWrite(next) : CompletableFuture.completedFuture(outcome));
+            outcome.isEmpty() || !previous.prompt().asks()
+                ? startWrite(next)
+                : CompletableFuture.completedFuture(outcome));
   }
 
   private record SaveWrite(
