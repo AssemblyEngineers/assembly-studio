@@ -8,11 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.ProfileSource.Line;
@@ -184,6 +186,34 @@ class ExtensionProfileTest {
         assertTrue(pane.readoutText().contains("No profile lines"));
         assertFalse(pane.hasExtensionProfiles());
         assertEquals(4, pane.headerDragArea().getComponentCount());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane::close);
+    }
+  }
+
+  // A finding or a marker can set the camera while the chart is showing, and the 3D view that shows
+  // the result has the palette back over its leading edge.
+  @Test
+  void aCameraSetFromTheChartStillKeepsClearOfThePalette() throws Exception {
+    var pane = pane(Theme.DARK);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var palette = new JPanel();
+        palette.setPreferredSize(new Dimension(240, 400));
+        pane.previewTools(palette);
+        pane.extensionProfile("earthworks", new Feed(line("Ground")));
+        pane.setSize(900, 600);
+        layout(pane);
+        var cells = new SliceSource.Extent(0, 0, 0, 40, 8, 40);
+        var home = pane.camera();
+        pane.frameFinding(cells);
+        var inView = pane.camera();
+        pane.moveTo(home);
+        pane.setMode(ViewMode.PROFILE);
+        layout(pane);
+        pane.frameFinding(cells);
+        assertEquals(inView, pane.camera());
       });
     } finally {
       SwingUtilities.invokeAndWait(pane::close);
