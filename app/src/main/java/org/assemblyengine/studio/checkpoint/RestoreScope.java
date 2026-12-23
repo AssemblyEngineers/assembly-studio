@@ -38,6 +38,11 @@ final class RestoreScope {
     private final Map<String, String> left = new TreeMap<>();
     // Files that are one of those to write under another name.
     private final Set<String> aliases = new TreeSet<>();
+
+    /// Whether this file is named already, under this spelling or one that differs in case.
+    private boolean listed(String path) {
+      return left.keySet().stream().anyMatch(path::equalsIgnoreCase);
+    }
   }
 
   private final Path site;
@@ -129,11 +134,12 @@ final class RestoreScope {
       }
     }
     unheld.forEach((path, why) -> {
-      if (!current.contains(path)) draft.left.put(path, why);
+      if (!current.contains(path) && !draft.listed(path)) draft.left.put(path, why);
     });
     for (var path : missing) {
       var why = SiteFiles.blocked(site, path);
-      draft.left.put(path, why == null ? LeftAlone.GONE : why);
+      if (why == null) draft.left.put(path, LeftAlone.GONE);
+      else if (!draft.listed(path)) draft.left.put(path, why);
     }
   }
 

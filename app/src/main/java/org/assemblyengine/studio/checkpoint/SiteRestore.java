@@ -183,6 +183,9 @@ final class SiteRestore {
       writes.rename(site.resolve(other.get()), site.resolve(path));
       return true;
     }
+    // A folder put back under its first name can bring the file along, already as wanted.
+    var wanted = from.digests().get(path);
+    if (!approved.equals(wanted) && present(path).equals(wanted)) return true;
     writes.put(
         SiteFiles.required(folder, folder.relativize(copy)),
         site.resolve(path),

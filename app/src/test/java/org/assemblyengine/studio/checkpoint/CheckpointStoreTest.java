@@ -449,6 +449,77 @@ class CheckpointStoreTest {
     if (!to.endsWith("Curve.txt")) assertEquals(after, tree(site));
   }
 
+  @Test
+  void acceptingAFolderInAKitsPlaceDoesNotStopTheAcceptanceBeingUndone() throws Exception {
+    write(site.resolve("data/kits/wall.aekit"), "wall\n");
+    write(site.resolve("data/kits/door.aekit"), "door\n");
+    var store = open();
+    store.create(Optional.empty());
+    Files.delete(site.resolve("data/kits/wall.aekit"));
+    write(site.resolve("data/kits/wall.aekit/inside.txt"), "inside\n");
+    write(site.resolve("data/kits/door.aekit"), "door, painted\n");
+    store.accept(Optional.empty());
+
+    store.replayDecision(store.retainAcceptance(List.of()), false);
+
+    assertEquals("door\n", Files.readString(site.resolve("data/kits/door.aekit")));
+    assertEquals("inside\n", Files.readString(site.resolve("data/kits/wall.aekit/inside.txt")));
+  }
+
+  /// A kit that goes with no copy of it held could be any new kit, but not one renamed from a kit
+  /// that is held.
+  @Test
+  void anAcceptedRenameIsRedoneWhenAnUnheldKitIsGone() throws Exception {
+    write(site.resolve("data/kits/wall.aekit"), "wall\n");
+    var unheld = site.resolve("data/kits/link.aekit");
+    Files.createSymbolicLink(unheld, Files.writeString(site.resolve("elsewhere.txt"), "linked\n"));
+    var store = open();
+    store.create(Optional.empty());
+    var before = tree(site);
+    rename("data/kits", "data/Kits");
+    Files.delete(site.resolve("data/Kits/link.aekit"));
+    var after = tree(site);
+    store.accept(Optional.empty());
+    var replay = store.retainAcceptance(List.of());
+
+    store.replayDecision(replay, false);
+    assertEquals(before.get("data/kits/wall.aekit"), tree(site).get("data/kits/wall.aekit"));
+    store.replayDecision(replay, true);
+
+    assertEquals(after, tree(site));
+  }
+
+  /// No design can name the data file in its new folder, so only the old name is in the decision.
+  @Test
+  void undoingAnAcceptedFolderRenameTakesTheFileThatCameWithTheFolderAsWritten() throws Exception {
+    writeRenameSite();
+    var store = open();
+    store.create(Optional.empty());
+    var before = tree(site);
+    rename("data/roads", "data/Roads");
+    store.accept(Optional.empty());
+
+    store.replayDecision(store.retainAcceptance(List.of()), false);
+
+    assertEquals(before, tree(site));
+  }
+
+  /// A link renamed by case is found under its old name too.
+  @Test
+  void aRenamedLinkIsNamedOnce() throws Exception {
+    write(site.resolve("data/kits/wall.aekit"), "wall\n");
+    var store = open();
+    store.create(Optional.empty());
+    var link = site.resolve("data/kits/wall.aekit");
+    Files.delete(link);
+    Files.createSymbolicLink(link, Files.writeString(site.resolve("elsewhere.txt"), "linked\n"));
+    rename("data/kits", "data/Kits");
+
+    var left = store.pendingRestore().leftAlone();
+
+    assertEquals(1, left.size(), left.toString());
+  }
+
   /// Every change to the site is stopped in turn, as a full disk would and as a crash would.
   @ParameterizedTest
   @MethodSource("renames")

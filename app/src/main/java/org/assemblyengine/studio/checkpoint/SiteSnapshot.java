@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.StaleReview;
@@ -40,6 +41,9 @@ final class SiteSnapshot {
   /// @param designCells the site-relative design cells file to keep, checked against the schema
   /// @param storeDirectories the component store declarations to copy
   /// @param scopedPaths data files a reviewed decision covers, kept even when no design names them
+  /// @param replaced the data the checkpoint before this one holds. A folder or a file in the way
+  ///   of one of them is recorded as being there, so that keeping it is not taken for a deletion
+  ///   that undoing the acceptance would have to reverse
   /// @param reviewed the digests a review showed; the copy must match them exactly
   /// @throws StaleReview if the copied files differ from `reviewed`
   /// @throws IOException if a file cannot be read or copied, the cells are not valid, or there are
@@ -49,12 +53,21 @@ final class SiteSnapshot {
       Optional<String> designCells,
       List<String> storeDirectories,
       List<String> scopedPaths,
+      List<String> replaced,
       Optional<Map<String, String>> reviewed)
       throws IOException {
     var present = SiteFiles.data(site);
     var data = snapshotData(present, scopedPaths);
     SiteFiles.requireKitRoom(data.stream().filter(SiteFiles::kitPath).count());
-    return copy(id, designCells, storeDirectories, present, data, reviewed);
+    var known = known(present);
+    for (var path : replaced) if (SiteFiles.blocked(site, path) != null) known.add(path);
+    return copy(id, designCells, storeDirectories, known, data, reviewed);
+  }
+
+  private static SortedSet<String> known(SiteFiles.Data present) {
+    var known = new TreeSet<>(present.files());
+    known.addAll(present.kitLinks());
+    return known;
   }
 
   /// The copy kept before files are replaced, which must hold what is about to go however many kits
@@ -66,7 +79,7 @@ final class SiteSnapshot {
         id,
         Optional.empty(),
         storeDirectories,
-        present,
+        known(present),
         snapshotData(present, scopedPaths),
         Optional.empty());
   }
@@ -75,7 +88,7 @@ final class SiteSnapshot {
       long id,
       Optional<String> designCells,
       List<String> storeDirectories,
-      SiteFiles.Data present,
+      SortedSet<String> known,
       List<String> data,
       Optional<Map<String, String>> reviewed)
       throws IOException {
@@ -104,8 +117,6 @@ final class SiteSnapshot {
         DesignCellsFile.read(site, designCells.get());
         Files.copy(site.resolve(designCells.get()), directory.resolve(Checkpoint.CELLS));
       }
-      var known = new TreeSet<>(present.files());
-      known.addAll(present.kitLinks());
       var taken =
           new Checkpoint(
               id,
