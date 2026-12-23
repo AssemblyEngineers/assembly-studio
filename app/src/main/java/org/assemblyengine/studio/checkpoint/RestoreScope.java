@@ -6,8 +6,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Predicate;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
@@ -18,11 +21,24 @@ import org.assemblyengine.studio.contracts.SitePath;
 /// since to delete, and [#check] refuses a plan before any write when one of its paths could not
 /// safely be changed or lies outside what the checkpoint covers.
 ///
+/// A plan never deletes a kit whose content the checkpoint cannot account for, and a kit that
+/// cannot be read or written is left out of the plan and named, so the others are still restored.
+///
 /// Not locked: the store calls it only under its own lock.
 final class RestoreScope {
-  /// A plan, and the data files the current design names that existed, unnamed, at the checkpoint.
-  /// Those are inputs an accept depends on, never files a reject deletes.
-  record Scope(Restoration plan, List<String> referencedData) {}
+  /// A plan, the data files the current design names that existed, unheld, at the checkpoint, and
+  /// the kits the plan leaves as they are. The data files are inputs an accept depends on, never
+  /// files a reject deletes.
+  record Scope(Restoration plan, List<String> referencedData, List<LeftAlone> leftAlone) {}
+
+  private static final class Draft {
+    private final List<String> write = new ArrayList<>();
+    private final Set<String> delete = new LinkedHashSet<>();
+    private final List<String> inputs = new ArrayList<>();
+    private final Map<String, String> left = new TreeMap<>();
+    // Files that are one of those to write under another name.
+    private final Set<String> aliases = new TreeSet<>();
+  }
 
   private final Path site;
   private final Path folder;
@@ -38,36 +54,109 @@ final class RestoreScope {
     return inspect(checkpoint).plan();
   }
 
-  /// [#plan], with the data the current design newly names.
+  /// [#plan], with the data the current design newly names and what it leaves alone.
   Scope inspect(Checkpoint current) throws IOException {
-    var write = new ArrayList<String>();
+    var draft = new Draft();
     var stored = SiteFiles.storeFiles(site, current.storePaths());
-    for (var group : List.of(current.designFiles(), current.dataFiles(), current.storeFiles())) {
-      for (var path : group) {
-        var target = SiteFiles.inside(site, path);
-        if (!SiteFiles.regularFile(site, target)
-            || !SiteFiles.digest(site, Path.of(path)).equals(current.digests().get(path)))
-          write.add(path);
+    findWrites(current, draft);
+    var design = SiteFiles.designFiles(site);
+    for (var path : design) if (!current.contains(path)) draft.delete.add(path);
+    findDataDeletes(current, design, draft);
+    // A file is removed before it comes back under its own name, and not left alone.
+    for (var alias : draft.aliases) {
+      if (current.contains(alias)) continue;
+      draft.left.remove(alias);
+      draft.delete.add(alias);
+    }
+    for (var path : stored) if (!current.contains(path)) draft.delete.add(path);
+    var plan = directoryPlan(current, draft.write, List.copyOf(draft.delete), path -> true);
+    var left =
+        draft.left.entrySet().stream()
+            .map(entry -> new LeftAlone(entry.getKey(), entry.getValue()))
+            .toList();
+    return new Scope(plan, draft.inputs, left);
+  }
+
+  private void findWrites(Checkpoint current, Draft draft) throws IOException {
+    for (var group : List.of(current.designFiles(), current.dataFiles(), current.storeFiles()))
+      for (var path : group) findWrite(current, path, draft);
+  }
+
+  private void findWrite(Checkpoint current, String path, Draft draft) throws IOException {
+    var target = SiteFiles.inside(site, path);
+    if (SiteFiles.kitPath(path)) {
+      var why = SiteFiles.blocked(site, path);
+      if (why != null) {
+        draft.left.put(path, why);
+        return;
       }
     }
-    var delete = new ArrayList<String>();
-    var design = SiteFiles.designFiles(site);
-    for (var path : design) if (!current.contains(path)) delete.add(path);
-    var data = SiteFiles.dataFiles(site);
-    var known = Set.copyOf(current.knownData());
-    var inputs = new ArrayList<String>();
-    var named = new HashSet<>(SiteFiles.namedData(site, design, data));
+    if (!SiteFiles.regularFile(site, target)) draft.write.add(path);
+    else if (!SiteFiles.spelled(site, path)) {
+      draft.write.add(path);
+      SiteFiles.spelling(site, path)
+          .filter(found -> found.startsWith("data/"))
+          .ifPresent(draft.aliases::add);
+    } else if (!SiteFiles.digest(site, Path.of(path)).equals(current.digests().get(path)))
+      draft.write.add(path);
+  }
+
+  private void findDataDeletes(Checkpoint current, List<String> design, Draft draft)
+      throws IOException {
+    var data = SiteFiles.data(site);
+    var named = Set.copyOf(SiteFiles.namedData(site, design, data.files()));
+    var unheld = SiteFiles.unheldKits(site, data, named);
     var covered = new TreeSet<>(named);
-    covered.addAll(SiteFiles.kitFiles(data));
+    for (var path : data.files()) if (SiteFiles.kitPath(path)) covered.add(path);
+    covered.removeAll(unheld.keySet());
+    covered.removeIf(current::contains);
+    // Kits that were there, are not held and are gone. A kit that is new may be one of them.
+    var missing =
+        current.knownData().stream()
+            .filter(SiteFiles::kitPath)
+            .filter(path -> !current.contains(path) && !data.has(path))
+            .toList();
+    var known = Set.copyOf(current.knownData());
     for (var path : covered) {
-      if (current.contains(path)) continue;
-      if (!known.contains(path)) delete.add(path);
-      // An unnamed kit that was there and is not held means the checkpoint is from before Studio
-      // kept every kit: there is no copy to put back, and nothing here depends on it.
-      else if (named.contains(path)) inputs.add(path);
+      boolean isNamed = named.contains(path);
+      if (known.contains(path)) {
+        if (isNamed) draft.inputs.add(path);
+        if (SiteFiles.kitPath(path)) draft.left.put(path, LeftAlone.NOT_COVERED);
+      } else {
+        var why = whyKept(current, path, isNamed, !missing.isEmpty());
+        if (why == null) draft.delete.add(path);
+        else draft.left.put(path, why);
+      }
     }
-    for (var path : stored) if (!current.contains(path)) delete.add(path);
-    return new Scope(directoryPlan(current, write, delete, path -> true), inputs);
+    unheld.forEach((path, why) -> {
+      if (!current.contains(path)) draft.left.put(path, why);
+    });
+    for (var path : missing) {
+      var why = SiteFiles.blocked(site, path);
+      draft.left.put(path, why == null ? LeftAlone.GONE : why);
+    }
+  }
+
+  /// Why a file made since `current` was taken is not deleted, or null when it is.
+  private static String whyKept(
+      Checkpoint current, String path, boolean named, boolean kitsMissing) {
+    if (!SiteFiles.kitPath(path)) return null;
+    if (kitsMissing) return LeftAlone.MAY_BE_MOVED;
+    // An earlier checkpoint knew a kit no design names by nothing but its name.
+    return current.everyKit() || named ? null : LeftAlone.NOT_COVERED;
+  }
+
+  /// The changed kits of `plan` that no design names, now or at the checkpoint, so that they change
+  /// nothing the engine places.
+  Set<String> unnamedKits(Checkpoint from, Restoration plan) throws IOException {
+    var kits = new HashSet<String>();
+    for (var path : plan.filePaths()) if (SiteFiles.kitPath(path)) kits.add(path);
+    if (kits.isEmpty()) return kits;
+    var design = SiteFiles.designFiles(site);
+    SiteFiles.namedData(site, design, SiteFiles.dataFiles(site)).forEach(kits::remove);
+    var files = from.directory().resolve("files");
+    SiteFiles.namedData(files, from.designFiles(), from.dataFiles()).forEach(kits::remove);
+    return kits;
   }
 
   /// A plan of `write` and `delete` from `from`, with the solve folders to create or remove among
@@ -105,7 +194,7 @@ final class RestoreScope {
     var all = new ArrayList<FileChange>();
     for (var path : plan.written()) {
       var kind =
-          SiteFiles.regularFile(site, site.resolve(path))
+          SiteFiles.regularFile(site, site.resolve(path)) && SiteFiles.spelled(site, path)
               ? FileChange.Kind.CHANGED
               : FileChange.Kind.DELETED;
       all.add(new FileChange(path, kind, SiteFiles.dataLike(path)));

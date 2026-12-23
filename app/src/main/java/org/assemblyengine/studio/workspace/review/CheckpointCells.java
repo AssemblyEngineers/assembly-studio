@@ -84,6 +84,8 @@ final class CheckpointCells {
     }
     var texts = new LinkedHashMap<String, String>();
     for (var file : review.files()) {
+      // A kit no design names places no cell, so its change leaves the checkpoint's cells alone.
+      if (review.compared().unnamedKits().contains(file.path())) continue;
       if (!canSupplyCheckpointText(file)) {
         retireRead();
         return new Now(Optional.empty(), Optional.of(new Review.Again(DATA_CHANGED, "", false)));

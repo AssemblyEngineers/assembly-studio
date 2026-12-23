@@ -29,7 +29,8 @@ class StoreStateTest {
         Optional.empty(),
         Map.of("site.ae", "0".repeat(64)),
         false,
-        Path.of("checkpoints", Long.toString(id)));
+        Path.of("checkpoints", Long.toString(id)),
+        true);
   }
 
   @Test

@@ -42,12 +42,41 @@ final class SiteSnapshot {
   /// @param scopedPaths data files a reviewed decision covers, kept even when no design names them
   /// @param reviewed the digests a review showed; the copy must match them exactly
   /// @throws StaleReview if the copied files differ from `reviewed`
-  /// @throws IOException if a file cannot be read or copied, or the cells are not valid
+  /// @throws IOException if a file cannot be read or copied, the cells are not valid, or there are
+  ///   more kits than a checkpoint takes in
   Checkpoint take(
       long id,
       Optional<String> designCells,
       List<String> storeDirectories,
       List<String> scopedPaths,
+      Optional<Map<String, String>> reviewed)
+      throws IOException {
+    var present = SiteFiles.data(site);
+    var data = snapshotData(present, scopedPaths);
+    SiteFiles.requireKitRoom(data.stream().filter(SiteFiles::kitPath).count());
+    return copy(id, designCells, storeDirectories, present, data, reviewed);
+  }
+
+  /// The copy kept before files are replaced, which must hold what is about to go however many kits
+  /// there are.
+  Checkpoint takeBackup(long id, List<String> storeDirectories, List<String> scopedPaths)
+      throws IOException {
+    var present = SiteFiles.data(site);
+    return copy(
+        id,
+        Optional.empty(),
+        storeDirectories,
+        present,
+        snapshotData(present, scopedPaths),
+        Optional.empty());
+  }
+
+  private Checkpoint copy(
+      long id,
+      Optional<String> designCells,
+      List<String> storeDirectories,
+      SiteFiles.Data present,
+      List<String> data,
       Optional<Map<String, String>> reviewed)
       throws IOException {
     var directory = checkpoints.resolve(Long.toString(id));
@@ -56,8 +85,6 @@ final class SiteSnapshot {
       var files = directory.resolve("files");
       Files.createDirectories(files);
       var design = SiteFiles.designFiles(site);
-      var present = SiteFiles.dataFiles(site);
-      var data = snapshotData(design, present, scopedPaths);
       var stored = SiteFiles.storeFiles(site, storeDirectories);
       var digests = new LinkedHashMap<String, String>();
       var paths = new ArrayList<String>(design.size() + data.size() + stored.size());
@@ -77,19 +104,22 @@ final class SiteSnapshot {
         DesignCellsFile.read(site, designCells.get());
         Files.copy(site.resolve(designCells.get()), directory.resolve(Checkpoint.CELLS));
       }
+      var known = new TreeSet<>(present.files());
+      known.addAll(present.kitLinks());
       var taken =
           new Checkpoint(
               id,
               Instant.now(),
               design,
               data,
-              present,
+              List.copyOf(known),
               storeDirectories,
               stored,
               Optional.of(SiteFiles.solveDirectories(site)),
               digests,
               cells,
-              directory);
+              directory,
+              true);
       taken.writeManifest();
       // A checkpoint can become the only copy of the site's earlier files as soon as the site
       // changes, so it is on disk before anything names it.
@@ -106,14 +136,15 @@ final class SiteSnapshot {
     }
   }
 
-  private List<String> snapshotData(List<String> design, List<String> present, List<String> scope)
-      throws IOException {
-    var data = new TreeSet<>(SiteFiles.namedData(site, design, present));
-    data.addAll(SiteFiles.kitFiles(present));
+  private List<String> snapshotData(SiteFiles.Data present, List<String> scope) throws IOException {
+    var named = Set.copyOf(SiteFiles.namedData(site, SiteFiles.designFiles(site), present.files()));
+    var data = new TreeSet<>(named);
+    for (var path : present.files()) if (SiteFiles.kitPath(path)) data.add(path);
     // A reviewed edit can change a data file and remove its last reference in the same decision.
-    var existing = Set.copyOf(present);
+    var existing = Set.copyOf(present.files());
     for (var path : scope)
       if (SiteFiles.namedDataPath(path) && existing.contains(path)) data.add(path);
+    data.removeAll(SiteFiles.unheldKits(site, present, named).keySet());
     return List.copyOf(data);
   }
 

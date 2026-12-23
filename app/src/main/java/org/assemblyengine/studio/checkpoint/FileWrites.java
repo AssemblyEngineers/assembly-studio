@@ -71,6 +71,14 @@ public interface FileWrites {
     for (var folder : folders) DurableFiles.forceFolder(folder);
   }
 
+  /// Gives the file or folder at `from` the name `to`, which differs only in a way the disk
+  /// ignores, such as case.
+  ///
+  /// @throws IOException if it cannot be renamed
+  default void rename(Path from, Path to) throws IOException {
+    Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
+  }
+
   /// Removes `target`; a file that is already gone is not an error, since a restore that is
   /// finished after a crash deletes again what the first try removed.
   ///

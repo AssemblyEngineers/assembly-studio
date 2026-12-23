@@ -26,12 +26,15 @@ import org.assemblyengine.studio.serve.DesignCellsFile;
 /// @param dataFiles the data files a design file named, that existed then, and every kit file under
 ///   `data/`, sorted. A checkpoint from before Studio kept every kit holds only the named ones
 /// @param knownData every file under `data/` then, named or not, sorted: a file that is not in this
-///   list was created later, which is what a restore deletes
+///   list was created later, which is what a restore deletes. It lists the links under `data/`
+///   whose names say they are kits too
 /// @param storePaths the declared component store directories, sorted
 /// @param storeFiles every regular file under those directories at the time, sorted
 /// @param digests the SHA-256 of each stored file as lowercase hex, by path
 /// @param hasDesignCells whether the Engine's design cells for that moment were kept
 /// @param directory where the copy lives in the store
+/// @param everyKit whether it was taken to hold every kit it could. An earlier one knows only the
+///   kits a design named, so a restore from it deletes no other
 public record Checkpoint(
     long id,
     Instant created,
@@ -43,7 +46,8 @@ public record Checkpoint(
     Optional<List<String>> solveDirectories,
     Map<String, String> digests,
     boolean hasDesignCells,
-    Path directory) {
+    Path directory,
+    boolean everyKit) {
   /// The name of the design cells copy in a checkpoint's folder.
   static final String CELLS = "design-cells.json";
 
@@ -145,7 +149,8 @@ public record Checkpoint(
               : Optional.empty(),
           digests,
           (Boolean) json.get("design_cells"),
-          directory);
+          directory,
+          Long.valueOf(FORMAT).equals(format));
     } catch (RuntimeException unreadable) {
       throw new IOException("The checkpoint " + id + " is unreadable: " + manifest, unreadable);
     }

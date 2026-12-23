@@ -17,11 +17,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import org.assemblyengine.studio.checkpoint.Checkpoint;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.BackupFailed;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.StaleReview;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.checkpoint.FileWrites;
+import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoChanges;
@@ -502,36 +505,66 @@ class ProposalTest {
     assertEquals("first\n", read("data/kits/wall.aekit"));
   }
 
-  /// A checkpoint from before Studio kept every kit holds none that a design did not name.
+  /// A checkpoint from before Studio kept every kit holds none that a design did not name, and
+  /// cannot say whether a kit made since is one of them under a new name.
   @Test
-  void aReviewFromBeforeKitsWereKeptShowsOnlyNewKitsAndCanStillBeKept() throws Exception {
+  void aReviewFromBeforeKitsWereKeptLeavesThemAloneAndCanStillBeKept() throws Exception {
     write("data/kits/old.aekit", "old\n");
     write("data/kits/edited.aekit", "before\n");
     var proposal = open();
     var taken = proposal.start(Optional.empty());
-    var manifest = taken.directory().resolve("manifest.json");
-    var written = Files.readString(manifest);
-    for (var kit : List.of("data/kits/edited.aekit", "data/kits/old.aekit"))
-      written =
-          written.replace(
-              "{\"path\":\"" + kit + "\",\"sha256\":\"" + taken.digests().get(kit) + "\"},", "");
-    Files.writeString(manifest, written.replace("\"format\":3", "\"format\":2"));
+    asFormatTwo(taken, "data/kits/edited.aekit", "data/kits/old.aekit");
     var reopened = open();
+    write("plots/east.ae", "# changed\n");
     write("data/kits/edited.aekit", "after\n");
     write("data/kits/new.aekit", "new\n");
 
     var shown = reopened.review(Optional.empty(), "");
 
     assertEquals(
-        List.of("data/kits/new.aekit"), shown.files().stream().map(Review.FileDiff::path).toList());
+        List.of("plots/east.ae"), shown.files().stream().map(Review.FileDiff::path).toList());
+    assertEquals(
+        List.of("data/kits/edited.aekit", "data/kits/new.aekit", "data/kits/old.aekit"),
+        shown.compared().leftAlone().stream().map(LeftAlone::path).toList());
     assertEquals(Map.of(), shown.compared().referencedData());
     var accepted = reopened.acceptForHistory(shown, Optional.empty());
     assertTrue(accepted.files().after().contains("data/kits/old.aekit"));
+    assertTrue(accepted.files().after().contains("data/kits/new.aekit"));
     assertEquals(Map.of(), accepted.files().referencedData());
     reopened.replayAcceptance(accepted, false);
     assertEquals("old\n", read("data/kits/old.aekit"));
     assertEquals("after\n", read("data/kits/edited.aekit"));
-    assertFalse(Files.exists(site.resolve("data/kits/new.aekit")));
+    assertEquals("new\n", read("data/kits/new.aekit"));
+  }
+
+  /// The version of a kit that no review showed is still the one the builder was looking at.
+  @Test
+  void aKitThatAComparisonShowedAsAnInputMustNotChangeBeforeItIsKept() throws Exception {
+    write("data/kits/wall.aekit", "before\n");
+    var proposal = open();
+    var taken = proposal.start(Optional.empty());
+    asFormatTwo(taken, "data/kits/wall.aekit");
+    var reopened = open();
+    write("deck.ae", "span deck {\n  source = \"kits/wall.aekit\"\n}\n");
+    var shown = reopened.review(Optional.empty(), "");
+    assertEquals(Set.of("data/kits/wall.aekit"), shown.compared().referencedData().keySet());
+    write("data/kits/wall.aekit", "after the review\n");
+
+    var stale =
+        assertThrows(StaleReview.class, () -> reopened.acceptForHistory(shown, Optional.empty()));
+
+    assertTrue(stale.getMessage().contains("data/kits/wall.aekit"), stale.getMessage());
+  }
+
+  /// Rewrites a checkpoint as an earlier Studio wrote it, without the kits no design named.
+  private static void asFormatTwo(Checkpoint taken, String... unnamed) throws IOException {
+    var manifest = taken.directory().resolve("manifest.json");
+    var written = Files.readString(manifest);
+    for (var kit : unnamed) {
+      var entry = "{\"path\":\"" + kit + "\",\"sha256\":\"" + taken.digests().get(kit) + "\"}";
+      written = written.replace(entry + ",", "").replace("," + entry, "").replace(entry, "");
+    }
+    Files.writeString(manifest, written.replace("\"format\":3", "\"format\":2"));
   }
 
   @Test
