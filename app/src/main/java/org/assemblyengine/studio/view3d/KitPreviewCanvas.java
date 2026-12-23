@@ -5,6 +5,7 @@ import java.awt.Graphics;
 import java.awt.event.ActionEvent;
 import java.awt.event.FocusEvent;
 import java.awt.event.FocusListener;
+import java.awt.event.HierarchyEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -13,10 +14,13 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
+import java.util.function.DoubleSupplier;
 import javax.swing.AbstractAction;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.artifacts.PlanCellFiles;
+import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.serve.DesignCellsFile.Role;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -29,9 +33,10 @@ import org.assemblyengine.studio.ui.StudioPanel;
 /// x, the rows come down in y and the columns run south, to the right of the path.
 ///
 /// Meshes are built away from the event thread and the last frame stays up until the next is ready.
-/// Builds can finish in any order, so each has a number and only a newer one than the one shown is
-/// taken. Everything else is used on the event thread, apart from what [SceneSource] gives the
-/// render thread.
+/// At most one build runs and one waits, the newest, so painting fast on a large section doesn't
+/// pile them up. Each has a number and only a newer one than the one shown is taken. The renderer
+/// and its GL context last only while the preview is on screen. Everything else is used on the
+/// event thread, apart from what [SceneSource] gives the render thread.
 public final class KitPreviewCanvas extends StudioPanel implements SceneSource, AutoCloseable {
   /// A cell of the section that sets a block.
   ///
@@ -73,10 +78,16 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
   private final Consumer<Throwable> failed;
   private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
   private final Runnable worldListener = () -> SwingUtilities.invokeLater(this::texturesChanged);
-  private final FrameMailbox frames = new FrameMailbox(this::present, this::fail);
+  // A mailbox serves one renderer, so each renderer has its own.
+  private FrameMailbox frames = new FrameMailbox(this::present, this::fail);
+  private DoubleSupplier deviceScale = this::screenScale;
   private volatile Built drawn = NOTHING;
-  private volatile long asked;
+  private long asked;
   private long shown;
+  // Guards the build that waits and whether one is running.
+  private final Object queue = new Object();
+  private Runnable next;
+  private boolean building;
   private volatile RenderThread renderer;
   private volatile BlockList listed;
   private RenderThread.Frame frame;
@@ -122,6 +133,9 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
     addMouseMotionListener(mouse);
     addMouseWheelListener(mouse);
     addFocusListener(new Ring());
+    addHierarchyListener(event -> {
+      if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && !isShowing()) release();
+    });
     world.onChange(worldListener);
   }
 
@@ -162,17 +176,36 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
     var blocks = ComparedCells.blocksOf(world);
     textures = blocks;
     long number = ++asked;
-    builds.execute(() -> {
-      // Painting on has made this build of no use before it began.
-      if (number != asked) return;
-      try {
-        listed = BlockList.read(bay.blockList(), listed);
-        var built = draw(bay, blocks, listed);
-        events.execute(() -> publish(number, built));
-      } catch (RuntimeException failure) {
-        events.execute(() -> fail(failure));
+    synchronized (queue) {
+      next = () -> build(number, bay, blocks);
+      if (building) return;
+      building = true;
+    }
+    builds.execute(this::drain);
+  }
+
+  private void drain() {
+    while (true) {
+      Runnable build;
+      synchronized (queue) {
+        build = next;
+        next = null;
+        building = build != null;
+        if (!building) return;
       }
-    });
+      build.run();
+    }
+  }
+
+  private void build(long number, Bay bay, BlockMeshes blocks) {
+    try {
+      listed = BlockList.read(bay.blockList(), listed);
+      var built = draw(bay, blocks, listed);
+      events.execute(() -> publish(number, built));
+    } catch (RuntimeException | Error failure) {
+      // Running out of memory too, which would otherwise leave the preview as it was for good.
+      events.execute(() -> fail(failure));
+    }
   }
 
   /// One run for each cell, the length of the bay.
@@ -180,6 +213,9 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
     var runs = new ArrayList<Run>();
     var paints = new HashMap<Run, Integer>();
     for (var cell : bay.cells()) {
+      // Air is a block with nothing to draw, not one that lacks a model.
+      if (PlanCellFiles.isAir(new PlanCells.Content(cell.block(), cell.properties(), null)))
+        continue;
       var run =
           new Run(
               0,
@@ -308,21 +344,37 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
   }
 
   private void update() {
-    var background = getBackground();
-    var params =
-        new RenderThread.Params(
-            view(),
-            null,
-            getWidth(),
-            getHeight(),
-            1f,
-            background.getRed() / 255f,
-            background.getGreen() / 255f,
-            background.getBlue() / 255f,
-            0,
-            MarkStyle.fromTheme());
+    var params = params();
     if (renderer == null) renderer = RenderThread.start(this, params, frames::attach);
     else renderer.update(params);
+  }
+
+  /// What the renderer is to draw: a frame of device pixels, as the 3D view asks for.
+  RenderThread.Params params() {
+    double scale = deviceScale.getAsDouble();
+    var background = getBackground();
+    return new RenderThread.Params(
+        view(),
+        null,
+        (int) Math.round(getWidth() * scale),
+        (int) Math.round(getHeight() * scale),
+        (float) scale,
+        background.getRed() / 255f,
+        background.getGreen() / 255f,
+        background.getBlue() / 255f,
+        0,
+        MarkStyle.fromTheme());
+  }
+
+  /// Device pixels per pixel on the screen the preview is on, or 1 before it has one.
+  private double screenScale() {
+    var configuration = getGraphicsConfiguration();
+    return configuration == null ? 1 : configuration.getDefaultTransform().getScaleX();
+  }
+
+  /// Stands in for the screen's scale in a test.
+  void deviceScale(DoubleSupplier scale) {
+    deviceScale = scale;
   }
 
   @Override
@@ -368,14 +420,29 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
   public void close() {
     if (closed) return;
     closed = true;
+    synchronized (queue) {
+      next = null;
+    }
     world.removeChangeListener(worldListener);
     drawn = NOTHING;
+    release();
+  }
+
+  /// Ends the renderer, if one runs. The next paint starts another.
+  private void release() {
+    var old = renderer;
+    if (old == null) return;
+    renderer = null;
     var last = frame;
     frame = null;
     frames.close(last);
-    var old = renderer;
-    renderer = null;
-    if (old != null) old.requestStop();
+    frames = new FrameMailbox(this::present, this::fail);
+    old.requestStop();
+  }
+
+  /// What was last asked to be drawn, for tests.
+  Bay wanted() {
+    return wanted;
   }
 
   /// Whether the build shown is the last one asked for and its frame has been drawn, for captures.

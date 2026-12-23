@@ -7,6 +7,7 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -120,10 +121,11 @@ public final class KitPreviewFixtures {
     }
   }
 
-  /// A connection that answers `ae/workspace/section` with `rows` and is asked nothing else.
+  /// A connection that answers `ae/workspace/section` with `rows`, as from a checked compile, and
+  /// is asked nothing else.
   public static LanguageServer answering(List<List<Map<String, Object>>> rows) {
     var result = new LinkedHashMap<String, Object>();
-    result.put("snapshot", null);
+    result.put("snapshot", "fixture-compile");
     result.put("rows", rows);
     return connection(CompletableFuture.completedFuture(result));
   }
@@ -143,7 +145,12 @@ public final class KitPreviewFixtures {
                   case "connectionGeneration" -> 1L;
                   case "state" -> LanguageServer.State.READY;
                   case "request" -> reply;
-                  default -> throw new UnsupportedOperationException(method.getName());
+                  default -> {
+                    // The rest of what a preview reads has an answer of having none.
+                    if (method.isDefault())
+                      yield InvocationHandler.invokeDefault(proxy, method, arguments);
+                    throw new UnsupportedOperationException(method.getName());
+                  }
                 });
   }
 
@@ -155,6 +162,11 @@ public final class KitPreviewFixtures {
       Thread.currentThread().interrupt();
       return false;
     }
+  }
+
+  /// What a preview was last asked to draw.
+  public static KitPreviewCanvas.Bay bay(Component preview) {
+    return ((KitPreviewCanvas) preview).wanted();
   }
 
   /// Where a preview looks from, for a test to tell that it turned.
