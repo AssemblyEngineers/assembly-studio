@@ -7,9 +7,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Pattern;
+import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
@@ -32,7 +34,8 @@ import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 /// not the engine's rule: what the engine gives is tested against the engine.
 ///
 /// Like the engine Studio is pinned to, it does not know how the blocks of a section connect until
-/// [#connects] teaches it.
+/// [#connects] teaches it. It has then checked the design and keeps the compile `compile-1`, until
+/// [#checking] or [#compiled] says otherwise.
 public final class FakeKitEngine {
   private static final Pattern LINE_END = Pattern.compile("\r\n|\n|\r");
 
@@ -52,6 +55,12 @@ public final class FakeKitEngine {
   private final List<Map<String, Object>> sections = new CopyOnWriteArrayList<>();
   private volatile ServeRefusal sectionRefusal =
       new ServeRefusal(-32601, "Method not found", Map.of());
+  // The compile it answers from and the one Studio has heard of, each null for none.
+  private volatile String compile = "compile-1";
+  private volatile String heard = "compile-1";
+  private volatile boolean checked = true;
+  private volatile LanguageContext context;
+  private volatile boolean cutShort;
 
   public LanguageServer server() {
     return server;
@@ -68,9 +77,47 @@ public final class FakeKitEngine {
   }
 
   /// Answers for how a section connects from now on: every block is the one the kit names, with the
-  /// property `joined`.
+  /// property `joined` while there is a compile and as the kit writes it while there is none.
   public void connects() {
     sectionRefusal = null;
+  }
+
+  /// Has not finished its first check, and tells whoever listens.
+  public void checking() {
+    checked = false;
+    compile = null;
+    heard = null;
+    listeners.forEach(Runnable::run);
+  }
+
+  /// Finishes a check that keeps the compile `snapshot`, or none when null, and tells whoever
+  /// listens.
+  public void compiled(String snapshot) {
+    checked = true;
+    compile = snapshot;
+    heard = snapshot;
+    listeners.forEach(Runnable::run);
+  }
+
+  /// Answers from the compile `snapshot` before Studio has heard of it.
+  public void compiledUnheard(String snapshot) {
+    compile = snapshot;
+  }
+
+  /// Has a world snapshot and the block list `list` chosen, and tells whoever listens. None is
+  /// chosen until then.
+  public void chooses(String list) {
+    context =
+        new LanguageContext(
+            1,
+            new LanguageContext.Input("0".repeat(64), "client"),
+            new LanguageContext.Input(list, "client"));
+    listeners.forEach(Runnable::run);
+  }
+
+  /// Answers for how a section connects with one row too few from now on.
+  public void answerShort() {
+    cutShort = true;
   }
 
   /// Refuses every question about a section with `error`.
@@ -181,20 +228,21 @@ public final class FakeKitEngine {
     var sheet = sheet(text);
     var names = new LinkedHashMap<Character, String>();
     sheet.letters().forEach((name, letter) -> names.put(letter.charAt(0), name));
+    var from = compile;
+    var properties = from == null ? Map.of() : Map.of("joined", "true");
     var rows = new ArrayList<>();
     for (var line : sheet.rows().get(section)) {
       var row = new ArrayList<>();
       for (var letter : sheet.cells(line).toCharArray())
         row.add(
             names.containsKey(letter)
-                ? Map.of(
-                    "block", "fake:" + names.get(letter), "properties", Map.of("joined", "true"))
+                ? Map.of("block", "fake:" + names.get(letter), "properties", properties)
                 : null);
       rows.add(row);
     }
     var result = new LinkedHashMap<String, Object>();
-    result.put("snapshot", null);
-    result.put("rows", rows);
+    result.put("snapshot", from);
+    result.put("rows", cutShort ? rows.subList(1, rows.size()) : rows);
     return result;
   }
 
@@ -397,6 +445,12 @@ public final class FakeKitEngine {
                   case "state" -> state;
                   case "connectionGeneration" -> generation;
                   case "diagnostics" -> diagnostics;
+                  case "elementsSnapshot" -> Optional.ofNullable(heard);
+                  case "completedDesignCheck" ->
+                      checked
+                          ? Optional.of(new LanguageServer.DesignCheck(1, heard != null))
+                          : Optional.empty();
+                  case "context", "chosenContext" -> Optional.ofNullable(context);
                   case "onChange" -> listen((Runnable) args[0]);
                   case "publishDocumentSave" -> {
                     saves.add((String) args[1]);
