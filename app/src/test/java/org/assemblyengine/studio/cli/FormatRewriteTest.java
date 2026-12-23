@@ -56,6 +56,22 @@ class FormatRewriteTest {
     assertTrue(startup.summary().contains("partial writes"));
   }
 
+  @Test
+  void aFileErrorSaysSomeFilesMayHaveChanged() {
+    var stream =
+        "{\"event\":\"started\",\"command\":\"fmt\",\"mode\":\"rewrite\"}\n"
+            + "{\"event\":\"failed\",\"fault\":{\"kind\":\"io\",\"message\":\"denied\","
+            + "\"path\":\"data/kits/a.aekit\"}}\n";
+
+    var report =
+        FormatRewrite.report(
+            new ProcessRunner.Nonzero(4, stream, "", ProcessLifecycleFixtures.exited()));
+
+    assertEquals(
+        "Formatting stopped at a design or kit file. Some files may have changed.",
+        report.headline());
+  }
+
   private static String headline(String finish) {
     return FormatRewrite.report(
             new ProcessRunner.Completed(
