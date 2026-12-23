@@ -18,6 +18,7 @@ import org.assemblyengine.studio.agent.AgentProtocol.PromptResult;
 import org.assemblyengine.studio.agent.AgentProtocol.Session;
 import org.assemblyengine.studio.agent.AgentReceipts;
 import org.assemblyengine.studio.agent.AgentReviewMessage;
+import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.workspace.review.AgentReview;
 import org.assemblyengine.studio.workspace.review.ProposalController;
@@ -406,6 +407,8 @@ final class AgentTurnLifecycle implements AutoCloseable {
     var origin = turn.conversation();
     CompletableFuture<PromptResult> result;
     var blocks = turn.outgoing.blocks(turn.subject);
+    if (turn.checkpoint != null && !turn.checkpoint.leftAlone().isEmpty())
+      blocks.addFirst(cannotRestore(turn.checkpoint.leftAlone()));
     // A prompt that never reached the client leaves the instructions owed to the next one.
     boolean instructing = !origin.instructed;
     if (instructing) blocks.addFirst(origin.instructions);
@@ -424,6 +427,11 @@ final class AgentTurnLifecycle implements AutoCloseable {
     receiptTimer.start();
     var shown = turn.review != null ? turn.review.shown() : turn.outgoing.text();
     publish(new Sent(turn.outgoing, shown, turn.review != null, instructing));
+  }
+
+  private static String cannotRestore(List<LeftAlone> files) {
+    return "Assembly Studio can’t restore these files if you change them. Leave them as they are:\n"
+        + LeftAlone.list(files, 50, "\n");
   }
 
   private void promptEnded(Turn turn, PromptResult result, Throwable problem) {

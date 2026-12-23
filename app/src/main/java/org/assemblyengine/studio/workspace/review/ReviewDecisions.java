@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
+import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.proposal.Proposal.RedoKeep;
 import org.assemblyengine.studio.proposal.ProposalView;
@@ -120,9 +121,23 @@ final class ReviewDecisions {
   /// The dialog's scope comes from the admitted decision. A checkpoint restore can touch just one
   /// file or reach files absent from the comparison.
   record Rejection(
-      ProposalView view, Restoration plan, List<String> remaining, boolean wholeCheckpoint) {
+      ProposalView view,
+      Restoration plan,
+      List<String> remaining,
+      boolean wholeCheckpoint,
+      List<LeftAlone> leftAlone) {
     Rejection {
       remaining = List.copyOf(remaining);
+      leftAlone = List.copyOf(leftAlone);
+    }
+
+    Rejection(
+        ProposalView view, Restoration plan, List<String> remaining, boolean wholeCheckpoint) {
+      this(view, plan, remaining, wholeCheckpoint, List.of());
+    }
+
+    Rejection leaving(List<LeftAlone> files) {
+      return new Rejection(view, plan, remaining, wholeCheckpoint, files);
     }
 
     boolean checkpointComparison() {

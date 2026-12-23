@@ -32,6 +32,7 @@ import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.FileChange;
+import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
@@ -122,7 +123,13 @@ public final class ProposalController
   public static final String TOGGLE_PREVIEW = "proposal.togglePreview";
 
   /// The checkpoint reserved before a prompt, and whether this turn opened the proposal.
-  public record AgentTurn(long checkpoint, boolean created) {}
+  ///
+  /// @param leftAlone the files Studio cannot restore, which the agent is told to leave
+  public record AgentTurn(long checkpoint, boolean created, List<LeftAlone> leftAlone) {
+    public AgentTurn(long checkpoint, boolean created) {
+      this(checkpoint, created, List.of());
+    }
+  }
 
   /// What the controller asks of its window.
   public interface Links extends SolvePresentation.Surface, ReviewReturn.Panes {
@@ -1714,7 +1721,7 @@ public final class ProposalController
     var painted = decision.target() == Target.FILES ? Map.<Path, Long>of() : editor.droppableWork();
     var approval =
         new RestoreApproval(editor.openTabs(), plan, decision.view().checkpoint(), painted);
-    var rejection = decision.rejection(plan);
+    var rejection = decision.rejection(plan).leaving(undo.leftAlone());
     var refusal = editor.restoreRefusal(approval);
     if (refusal != null) {
       endReviewDecision();
@@ -1782,7 +1789,7 @@ public final class ProposalController
         closeReview();
         restored(
             agent,
-            restoreMessage(decision.rejection(result.restoration()), result),
+            restoreMessage(decision.rejection(result.restoration()), result) + result.notRestored(),
             result.backup(),
             reloadFailures);
       }

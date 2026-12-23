@@ -50,6 +50,7 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.Availability;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.checkpoint.FileChange;
+import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.diff.TextDiff;
 import org.assemblyengine.studio.findings.Findings;
@@ -1278,6 +1279,13 @@ final class ReviewPane extends ToolWindow {
   }
 
   static String withReferences(String message, Review review) {
+    var left = review.compared().leftAlone();
+    if (!left.isEmpty()) {
+      String kept =
+          "Studio can’t restore these files and leaves them as they are:\n"
+              + LeftAlone.list(left, 10, "\n");
+      message = message.isBlank() ? kept : message + "\n" + kept;
+    }
     var inputs = review.compared().referencedData();
     if (inputs.isEmpty()) return message;
     String paths = String.join(", ", new TreeSet<>(inputs.keySet()));
