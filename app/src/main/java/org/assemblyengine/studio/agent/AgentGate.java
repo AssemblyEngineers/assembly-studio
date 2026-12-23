@@ -147,7 +147,8 @@ public final class AgentGate {
           Verdict.ALLOW,
           Rule.SITE_EDIT,
           "Edits a design file or a file under data in this site. Review shows changes to design"
-              + " files, kit files and data files that a design names.");
+              + " files, kit files and data files that a design names, and names any kit it can’t"
+              + " restore.");
     return quiet(asked.command(), policy)
         ? new Ruling(
             Verdict.ALLOW, Rule.QUIET_COMMAND, "Runs an engine command that only reads or checks.")

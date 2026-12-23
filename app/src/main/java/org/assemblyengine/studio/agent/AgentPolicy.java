@@ -400,8 +400,10 @@ public final class AgentPolicy {
         .append(site)
         .append(". Work only inside this folder. Studio shows the builder every change you make")
         .append(" to its .ae files, to .aekit files under data and to the data files a design")
-        .append(" names in Review, where they keep or undo it. Review can leave out other files")
-        .append(" under data. The builder is asked before you edit a file that is neither a .ae")
+        .append(" names in Review, where they keep or undo it. Review names any kit file it")
+        .append(" can’t restore, such as a link or one more than eight folders deep, so do not")
+        .append(" change or move those. It can leave out other files under data. The builder is")
+        .append(" asked before you edit a file that is neither a .ae")
         .append(" file nor under data.\n\n");
     if (engine.isPresent()) {
       var program = engine.get();

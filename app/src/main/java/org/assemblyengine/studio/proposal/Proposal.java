@@ -539,6 +539,12 @@ public final class Proposal {
     return taken;
   }
 
+  /// The kits Review cannot show and Undo leaves as they are, for the files as they are now.
+  public synchronized List<LeftAlone> leftAlone() throws IOException {
+    requireOpen();
+    return reopenedAcceptance != null ? List.of() : store.compare().leftAlone();
+  }
+
   /// Whether tracked files differ on disk. Uses the same checkpoint comparison as review and
   /// reject, without reading text diffs or requesting today's design cells.
   public synchronized boolean hasChanges() throws IOException {

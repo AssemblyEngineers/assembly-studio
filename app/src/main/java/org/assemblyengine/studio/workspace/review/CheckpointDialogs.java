@@ -16,6 +16,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Recovery;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Saved;
+import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Dates;
@@ -106,7 +107,13 @@ final class CheckpointDialogs {
         destructive(
             "Recover checkpoint " + recovery.id() + "?",
             backupIntro(recovery.id(), backup) + " Nothing changes in the world.");
-    dialog.body(planDetails(recovery.plan(), "Files to put back", "recoverDetails"));
+    var details = planDetails(recovery.plan(), "Files to put back", "recoverDetails");
+    if (recovery.leftAlone().isEmpty()) dialog.body(details);
+    else {
+      var left = Prose.small(leftAsTheyAre(recovery.leftAlone()), "text-secondary");
+      left.setName("recoverConsequences");
+      dialog.body(Ui.column(StudioTheme.px("space-12"), details, left));
+    }
     dialog
         .primary("Recover checkpoint " + recovery.id())
         .addActionListener(e -> {
@@ -236,8 +243,13 @@ final class CheckpointDialogs {
             "This also affects files whose changes you previously kept:\n"
                 + String.join("\n", kept));
     }
+    if (!rejection.leftAlone().isEmpty()) notes.add(leftAsTheyAre(rejection.leftAlone()));
     notes.add("Nothing changes in the world.");
     return String.join("\n\n", notes);
+  }
+
+  private static String leftAsTheyAre(List<LeftAlone> files) {
+    return "Studio leaves these files as they are:\n" + LeftAlone.list(files, 10, "\n");
   }
 
   private static List<String> affectedKeptFiles(Rejection rejection) {

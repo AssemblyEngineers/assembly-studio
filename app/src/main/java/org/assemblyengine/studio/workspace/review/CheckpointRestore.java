@@ -229,7 +229,8 @@ final class CheckpointRestore {
                     + recovery.id()
                     + " recovered. Your files from before are saved as checkpoint "
                     + result.backup()
-                    + ".",
+                    + "."
+                    + result.notRestored(),
                 result.backup(),
                 failures),
         // A recovery has no decision subject, so nothing it does can be reported as one moving.

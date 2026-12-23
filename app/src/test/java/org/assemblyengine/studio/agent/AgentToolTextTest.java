@@ -544,7 +544,10 @@ class AgentToolTextTest {
         "Render plan images?", engineEffect("/opt/e/ae --json render p-1").orElseThrow().heading());
     assertEquals("Format design and kit files?", engineEffect("ae fmt").orElseThrow().heading());
     assertTrue(
-        engineEffect("ae fmt").orElseThrow().line().endsWith("Review shows the changes."),
+        engineEffect("ae fmt")
+            .orElseThrow()
+            .line()
+            .endsWith("Review shows the changes and names any file it can’t restore."),
         "a checkpoint keeps every kit that formatting rewrites");
     assertTrue(engineEffect("ae fmt --check").isEmpty(), "a check is asked about as it was");
     assertTrue(engineEffect("echo hi").isEmpty(), "Studio cannot say what a shell command does");

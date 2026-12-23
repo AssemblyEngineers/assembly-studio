@@ -15,6 +15,7 @@ import org.assemblyengine.studio.checkpoint.CheckpointStore.AppliedRestore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Recovery;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.StaleReview;
+import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.checkpoint.RestoreInterrupted;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -61,12 +62,33 @@ final class CheckpointReview {
   record Read(
       Review review, Optional<ReviewCompile> compile, DecisionInvalidations invalidations) {}
 
-  record Undo(Decision decision, Restoration plan, ProposalWork.Operation<Restored> apply) {}
+  record Undo(
+      Decision decision,
+      Restoration plan,
+      List<LeftAlone> leftAlone,
+      ProposalWork.Operation<Restored> apply) {}
 
+  /// @param leftAlone the kits the restore neither wrote nor deleted
   record Restored(
-      AppliedRestore applied, DemoSite.Listing files, long backup, Optional<String> interruption) {
+      AppliedRestore applied,
+      DemoSite.Listing files,
+      long backup,
+      Optional<String> interruption,
+      List<LeftAlone> leftAlone) {
     Restored(AppliedRestore applied, DemoSite.Listing files, long backup) {
-      this(applied, files, backup, Optional.empty());
+      this(applied, files, backup, List.of());
+    }
+
+    Restored(
+        AppliedRestore applied, DemoSite.Listing files, long backup, List<LeftAlone> leftAlone) {
+      this(applied, files, backup, Optional.empty(), leftAlone);
+    }
+
+    /// What to add to the account of this restore when it left files as they were.
+    String notRestored() {
+      return leftAlone.isEmpty()
+          ? ""
+          : " Some files were not restored: " + LeftAlone.list(leftAlone, 3, ", ") + ".";
     }
 
     Restoration restoration() {
@@ -171,15 +193,15 @@ final class CheckpointReview {
   ProposalWork.Operation<ProposalController.AgentTurn> prepareTurn(Proposal proposal)
       throws InterruptedException {
     if (proposal.isOpen()) {
-      var existing =
-          new ProposalController.AgentTurn(proposal.checkpoint().orElseThrow().id(), false);
-      return () -> existing;
+      return () ->
+          new ProposalController.AgentTurn(
+              proposal.checkpoint().orElseThrow().id(), false, proposal.leftAlone());
     }
     var found = cellsPath();
     return () -> {
       var made = proposal.startAgentTurn(found.path());
       keptCells(made.id(), found);
-      return new ProposalController.AgentTurn(made.id(), true);
+      return new ProposalController.AgentTurn(made.id(), true, proposal.leftAlone());
     };
   }
 
@@ -209,24 +231,29 @@ final class CheckpointReview {
           made.review(),
           liveChanges,
           site.discoverDesignFiles(),
-          "Proposal ready for review.",
+          "Proposal ready for review." + cannotRestore(made.review().compared().leftAlone()),
           today.compile());
     }
+    var left = cannotRestore(proposal.leftAlone());
     if (turn.created()) {
       proposal.discardUnchanged();
       return new FinishedTurn(
           null,
           List.of(),
           DemoSite.Listing.none(),
-          "No design file changes from this turn.",
+          "No design file changes from this turn." + left,
           Optional.empty());
     }
     return new FinishedTurn(
         null,
         List.of(),
         DemoSite.Listing.none(),
-        "No new design file changes. The existing proposal stays open.",
+        "No new design file changes. The existing proposal stays open." + left,
         Optional.empty());
+  }
+
+  private static String cannotRestore(List<LeftAlone> files) {
+    return files.isEmpty() ? "" : " Studio can’t restore " + LeftAlone.list(files, 3, ", ") + ".";
   }
 
   Read read(Proposal proposal) throws IOException, InterruptedException {
@@ -269,14 +296,18 @@ final class CheckpointReview {
 
   Undo prepareFileUndo(Proposal proposal, Decision decision) {
     return new Undo(
-        decision, Review.restorationFor(decision.files()), () -> rejectFiles(proposal, decision));
+        decision,
+        Review.restorationFor(decision.files()),
+        List.of(),
+        () -> rejectFiles(proposal, decision));
   }
 
   Undo prepareCheckpointUndo(Proposal proposal, Decision decision) throws IOException {
     // The store checks the approved plan and saved bytes again before writing. Review can refresh
     // its evidence while the dialog is open without replacing that approval.
     var confirmed = proposal.pendingReject();
-    return new Undo(decision, confirmed.plan(), () -> reject(proposal, confirmed));
+    return new Undo(
+        decision, confirmed.plan(), confirmed.leftAlone(), () -> reject(proposal, confirmed));
   }
 
   private Restored rejectFiles(Proposal proposal, Decision decision) throws IOException {
@@ -291,13 +322,13 @@ final class CheckpointReview {
   Restored reject(Proposal proposal, Recovery confirmed) throws IOException {
     var rejected = proposal.reject(confirmed);
     var applied = new AppliedRestore(confirmed.source(), rejected.restoration());
-    return new Restored(applied, listFilesAfterRestore(), rejected.backup());
+    return new Restored(applied, listFilesAfterRestore(), rejected.backup(), confirmed.leftAlone());
   }
 
   Restored recover(Proposal proposal, Recovery confirmed) throws IOException {
     var backup = proposal.recover(confirmed);
     var applied = new AppliedRestore(confirmed.source(), confirmed.plan());
-    return new Restored(applied, listFilesAfterRestore(), backup);
+    return new Restored(applied, listFilesAfterRestore(), backup, confirmed.leftAlone());
   }
 
   /// Publish confirmed steps on an interrupted restore without treating the decision as complete.
@@ -311,13 +342,15 @@ final class CheckpointReview {
           stopped.applied().orElseThrow(),
           listFilesAfterRestore(),
           stopped.backup().orElse(0),
-          Optional.of(RestoreSummary.stopped(stopped)));
+          Optional.of(RestoreSummary.stopped(stopped)),
+          List.of());
     } catch (RestoreInterrupted stopped) {
       return new Restored(
           stopped.applied(),
           listFilesAfterRestore(),
           stopped.backup().orElse(0),
-          Optional.of(RestoreSummary.stopped(stopped)));
+          Optional.of(RestoreSummary.stopped(stopped)),
+          List.of());
     }
   }
 
