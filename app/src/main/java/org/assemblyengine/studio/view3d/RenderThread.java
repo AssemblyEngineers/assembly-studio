@@ -542,12 +542,7 @@ final class RenderThread implements AutoCloseable {
     var camera = p.camera();
     var see =
         p.seesThrough()
-            ? new GlScene.SeeThrough(
-                (float) camera.x(),
-                (float) camera.y(),
-                (float) camera.z(),
-                p.seeThrough(),
-                p.element())
+            ? GlScene.SeeThrough.of(camera, p.seeThrough(), p.element())
             : GlScene.SeeThrough.OFF;
     long drawBegun = System.nanoTime();
     scene.draw(

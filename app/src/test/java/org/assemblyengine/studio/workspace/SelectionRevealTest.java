@@ -16,6 +16,7 @@ import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.event.ActionEvent;
 import java.awt.event.HierarchyEvent;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
@@ -426,6 +427,53 @@ class SelectionRevealTest {
       verifyElementSeeThrough(fixture, camera);
       verifyBuriedToggle(fixture, camera);
     }
+  }
+
+  // The pointer of the live preview, from the Engine's design cells and the saved ground over them.
+  // The ground's face covers the foundation's cell from one block up.
+  @Test
+  void thePointerReadsTheBuriedCellThatSeeThroughShows() throws Exception {
+    try (var fixture = open(FOUNDATION)) {
+      var view = fixture.view();
+      var pane = fixture.pane();
+      var ground = new Point(7, Terrain.SAVED_FACE - 1, 7);
+      var buried = new Point(7, -62, 7);
+      fixture.terrain().serveBuriedCell();
+      fixture.terrain().answerCells();
+      fixture.showGround();
+      awaitState(() -> !view.sceneLayers().meshes().isEmpty(), "the saved ground face");
+      SwingUtilities.invokeAndWait(() -> {
+        pane.moveTo(new Camera(7.5, -61.5, 7.5, 0, Math.toRadians(89), 20));
+        layout(view);
+        View3dPaneTest.startHeadless(pane);
+      });
+      View3dPaneTest.awaitCurrentSceneFrame(pane);
+      awaitState(() -> ground.equals(pointedAtCenter(pane)), "the ground over the cell");
+
+      SwingUtilities.invokeAndWait(() -> view.run("scene.see-through-selection"));
+      View3dPaneTest.awaitCurrentSceneFrame(pane);
+      awaitState(() -> buried.equals(pointedAtCenter(pane)), "the cell seen through the ground");
+
+      SwingUtilities.invokeAndWait(() -> view.run("scene.see-through-selection"));
+      View3dPaneTest.awaitCurrentSceneFrame(pane);
+      awaitState(() -> ground.equals(pointedAtCenter(pane)), "the ground once it is whole again");
+    }
+  }
+
+  // The cell under the middle of the view, found before returning. Call on the event thread.
+  private static Point pointedAtCenter(View3dPane pane) {
+    pane.dispatchEvent(
+        new MouseEvent(
+            pane,
+            MouseEvent.MOUSE_MOVED,
+            System.currentTimeMillis(),
+            0,
+            pane.getWidth() / 2,
+            pane.getHeight() / 2,
+            0,
+            false));
+    pane.restPointerForTest();
+    return pane.pointedCell().orElse(null);
   }
 
   private static void awaitBuried(View3dPane pane) throws Exception {
@@ -958,6 +1006,7 @@ class SelectionRevealTest {
     private volatile LanguageContext context;
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
     private volatile boolean cellsAnswered;
+    private volatile boolean buriedCell;
 
     Terrain(Path site) {
       this.site = site;
@@ -973,6 +1022,11 @@ class SelectionRevealTest {
       var runs = List.of(new LanguageServer.Run(-62, 7, 7, 1, "write", "minecraft:stone"));
       return Optional.of(
           new LanguageServer.ElementCells(name, Map.of(FILE, 1, "site.ae", 1), runs));
+    }
+
+    // Puts the foundation's one cell, two blocks under the ground's face, in the design's cells.
+    void serveBuriedCell() {
+      buriedCell = true;
     }
 
     // As a live Engine does when a read it was asked for comes back.
@@ -1058,9 +1112,11 @@ class SelectionRevealTest {
       return reply;
     }
 
-    // Selection reveal uses the outline and top faces, so the cell index is empty in any region.
+    // Selection reveal uses the outline and top faces, so the cell index is empty in any region
+    // unless a test asks for the buried cell.
     CompletableFuture<Object> designCells(Map<?, ?> params) {
-      var content = Json.encode(Map.of("region", params.get("region"), "runs", List.of()));
+      var runs = buriedCell ? List.of(buriedRun()) : List.of();
+      var content = Json.encode(Map.of("region", params.get("region"), "runs", runs));
       // Give concurrent requests separate files so a reader never sees a partially rewritten reply.
       var path = ".ae/scene/cells/%064x.json".formatted(cellReplies.incrementAndGet());
       try {
@@ -1083,6 +1139,30 @@ class SelectionRevealTest {
         return CompletableFuture.failedFuture(failure);
       }
     }
+  }
+
+  private static Map<String, Object> buriedRun() {
+    return Map.of(
+        "x",
+        7L,
+        "y",
+        -62L,
+        "z",
+        7L,
+        "length",
+        1L,
+        "role",
+        "write",
+        "owner",
+        FOUNDATION,
+        "block",
+        "minecraft:stone",
+        "held",
+        false,
+        "in_place",
+        false,
+        "properties",
+        Map.of());
   }
 
   private record Fixture(WorkspaceView view, Terrain terrain) implements AutoCloseable {

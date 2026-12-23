@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.DoublePredicate;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
@@ -677,7 +678,11 @@ public final class LocalScene implements AutoCloseable {
     // the scene holds is read here, on the event thread, and only the faces are read on the
     // worker.
     return pointerPick(
-        ray, pane.cutRegion(), current.streamer.meshes(), current.design.pickCell(ray));
+        ray,
+        pane.cutRegion(),
+        current.streamer.meshes(),
+        pane.dimmedAlong(ray),
+        current.design.pickCell(ray));
   }
 
   /// The search for the cell a ray reaches first among `meshes` and the design's cell on it. Every
@@ -686,13 +691,24 @@ public final class LocalScene implements AutoCloseable {
       Ray ray,
       CutRegion cut,
       List<org.assemblyengine.studio.view3d.TileMesh> meshes,
+      DoublePredicate dimmed,
       Optional<DesignLayer.Picked> design) {
-    return cancelled -> nearest(ray, WorldCellPick.pick(ray, cut, meshes, cancelled), design);
+    return cancelled -> {
+      var world = WorldCellPick.pick(ray, cut, meshes, cancelled);
+      // A cell that shows through dimmed ground is read as though no ground were in front of it.
+      boolean through =
+          design
+              .map(cell -> WorldCellPick.distance(ray, cell.x(), cell.y(), cell.z()))
+              .filter(far ->
+                  WorldCellPick.showsThrough(ray, cut, meshes, world, far, dimmed, cancelled))
+              .isPresent();
+      return nearest(ray, through ? null : world, design);
+    };
   }
 
   /// A cell of the design in front of the world's face is what the builder sees there, and one
-  /// behind it is hidden by the ground. The floor under a tile hides what is behind it as the
-  /// ground does, and is no cell itself.
+  /// behind it is hidden by the ground, unless see-through dims that ground. The floor under a tile
+  /// hides what is behind it as the ground does, and is no cell itself.
   static Optional<View3dPane.Pointed> nearest(
       Ray ray, WorldCellPick.Hit world, Optional<DesignLayer.Picked> design) {
     if (design.isPresent()) {

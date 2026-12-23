@@ -25,6 +25,7 @@ import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.DoublePredicate;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
 import java.util.function.Predicate;
@@ -69,6 +70,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.schematic.SchematicView;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
@@ -88,12 +90,14 @@ import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.view3d.CutRegion;
 import org.assemblyengine.studio.view3d.ElementDiscovery;
 import org.assemblyengine.studio.view3d.HandleLayer;
 import org.assemblyengine.studio.view3d.LayeredScene;
 import org.assemblyengine.studio.view3d.Ray;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.TestProfile;
+import org.assemblyengine.studio.view3d.TileMesh;
 import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
@@ -1474,18 +1478,38 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private View3dPane.PointerPick recordedPointer(Ray ray, DemoSlices cells) {
-    var world = layers.meshes();
-    var design = layers.designMeshes();
-    var cut = view3d.cutRegion();
+    return recordedPick(
+        ray,
+        view3d.cutRegion(),
+        layers.meshes(),
+        layers.designMeshes(),
+        view3d.dimmedAlong(ray),
+        cells::ownerAt);
+  }
+
+  /// The search for the cell a ray reaches first in a recorded scene, where the design is drawn
+  /// tiles like the world. A face of the design is read when it is in front of the world's, or when
+  /// it shows through ground that see-through dims.
+  static View3dPane.PointerPick recordedPick(
+      Ray ray,
+      CutRegion cut,
+      List<TileMesh> world,
+      List<TileMesh> design,
+      DoublePredicate dimmed,
+      Function<Point, Optional<String>> owner) {
     return cancelled -> {
       var ground = WorldCellPick.pick(ray, cut, world, cancelled);
       var building = WorldCellPick.pick(ray, cut, design, cancelled);
-      if (building != null && (ground == null || building.distance() < ground.distance()))
+      if (building != null
+          && (ground == null
+              || building.distance() < ground.distance()
+              || WorldCellPick.showsThrough(
+                  ray, cut, world, ground, building.distance(), dimmed, cancelled)))
         return building
             .named()
             .map(hit ->
                 new View3dPane.Pointed(
-                    hit.cell(), cells.ownerAt(hit.cell()).orElse(null), hit.exact()));
+                    hit.cell(), owner.apply(hit.cell()).orElse(null), hit.exact()));
       return Optional.ofNullable(ground)
           .flatMap(WorldCellPick.Hit::named)
           .map(hit -> new View3dPane.Pointed(hit.cell(), null, hit.exact()));

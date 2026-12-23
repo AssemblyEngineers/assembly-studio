@@ -16,6 +16,7 @@ import java.awt.image.BufferedImage;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -226,6 +227,80 @@ class GlSceneSeeThroughTest {
   }
 
   @Test
+  void theRulePickingUsesIsTheOneTheShaderDraws() {
+    var world = ground();
+    var design = cells(RUN);
+    upload(world, design);
+    var element = new GlScene.SeeThrough(0, 0, 0, 0, ELEMENT);
+    // A sphere on the ground that both cameras look through at the run: straight over it from
+    // above, and north of it from the side.
+    var nearby = new GlScene.SeeThrough(104, GROUND, 14, 24);
+    for (var see : List.of(element, nearby))
+      for (var camera : List.of(SIDE, ABOVE)) assertPickingAgrees(camera, see, world, design);
+  }
+
+  // What picking says a pixel of the frame shows.
+  private enum Seen {
+    NOTHING,
+    DESIGN,
+    DIMMED_GROUND,
+    WHOLE_GROUND
+  }
+
+  private void assertPickingAgrees(
+      Camera camera, GlScene.SeeThrough see, List<TileMesh> world, List<TileMesh> design) {
+    var image = draw(camera, see, null);
+    var found = EnumSet.noneOf(Seen.class);
+    int size = image.getWidth();
+    for (int y = 3; y < size - 3; y += 5)
+      for (int x = 3; x < size - 3; x += 5) {
+        var seen = seen(camera, size, x, y, see, world, design);
+        // A pixel on an edge is blended from both sides of it.
+        if (seen != seen(camera, size, x - 1, y - 1, see, world, design)
+            || seen != seen(camera, size, x + 1, y + 1, see, world, design)
+            || seen != seen(camera, size, x - 1, y + 1, see, world, design)
+            || seen != seen(camera, size, x + 1, y - 1, see, world, design)) continue;
+        found.add(seen);
+        int rgb = image.getRGB(x, y) & 0xFFFFFF;
+        int green = (rgb >> 8) & 0xFF;
+        String at = seen + " at " + x + ", " + y + " is " + Integer.toHexString(rgb);
+        switch (seen) {
+          case NOTHING -> assertTrue(near(CANVAS, rgb), at);
+          case DESIGN -> assertTrue(near(GREEN, rgb), at);
+          case WHOLE_GROUND -> assertTrue(near(RED, rgb), at);
+          // The sphere's dimming rises to opaque at its rim, so only the element's is one color.
+          case DIMMED_GROUND ->
+              assertTrue(see.element().isEmpty() ? green <= ROUNDING : near(DIMMED, rgb), at);
+        }
+      }
+    assertTrue(
+        found.containsAll(EnumSet.of(Seen.DESIGN, Seen.DIMMED_GROUND, Seen.WHOLE_GROUND)),
+        "the frame shows " + found + " with " + see + " from " + camera);
+  }
+
+  private static Seen seen(
+      Camera camera,
+      int size,
+      int x,
+      int y,
+      GlScene.SeeThrough see,
+      List<TileMesh> world,
+      List<TileMesh> design) {
+    var ray = SceneProjection.rayAt(camera, size, size, x, y);
+    var ground = WorldCellPick.pick(ray, null, world);
+    var cell = WorldCellPick.pick(ray, null, design);
+    var dimmed = see.dimmed(ray);
+    if (cell != null
+        && (ground == null
+            || cell.distance() < ground.distance()
+            || WorldCellPick.showsThrough(
+                ray, null, world, ground, cell.distance(), dimmed, () -> false)))
+      return Seen.DESIGN;
+    if (ground == null) return Seen.NOTHING;
+    return dimmed.test(ground.distance()) ? Seen.DIMMED_GROUND : Seen.WHOLE_GROUND;
+  }
+
+  @Test
   void theRenderThreadHandsTheElementsBoxesToTheScene() throws Exception {
     var frames = new LinkedBlockingQueue<RenderThread.Frame>();
     var sink =
@@ -300,11 +375,15 @@ class GlSceneSeeThroughTest {
   }
 
   private BufferedImage draw(Camera camera, List<Box> element, CutRegion cut) {
+    var see =
+        element.isEmpty() ? GlScene.SeeThrough.OFF : new GlScene.SeeThrough(0, 0, 0, 0, element);
+    return draw(camera, see, cut);
+  }
+
+  private BufferedImage draw(Camera camera, GlScene.SeeThrough see, CutRegion cut) {
     surface.bind();
     glClearColor(0, 0, 1, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    var see =
-        element.isEmpty() ? GlScene.SeeThrough.OFF : new GlScene.SeeThrough(0, 0, 0, 0, element);
     float pixel = softened * 2f / surfaceWidth();
     scene.draw(
         camera.viewProjection(1, false),
@@ -342,11 +421,16 @@ class GlSceneSeeThroughTest {
   private static void assertColor(
       int expected, BufferedImage image, Camera camera, double[] at, String what) {
     int actual = rgb(image, camera, at);
+    if (!near(expected, actual))
+      assertEquals(Integer.toHexString(expected), Integer.toHexString(actual), what);
+  }
+
+  private static boolean near(int expected, int actual) {
     for (int shift = 0; shift <= 16; shift += 8) {
       int difference = Math.abs(((expected >> shift) & 0xFF) - ((actual >> shift) & 0xFF));
-      if (difference > ROUNDING)
-        assertEquals(Integer.toHexString(expected), Integer.toHexString(actual), what);
+      if (difference > ROUNDING) return false;
     }
+    return true;
   }
 
   /// The ground's top over the run and far enough north of it to stand between it and the eye.
