@@ -65,6 +65,21 @@ class HeldKitsTest {
   }
 
   @Test
+  void undoingFileByFileCopesWithAFolderInAKitsPlace() throws Exception {
+    write(WALL, "wall\n");
+    var proposal = open();
+    proposal.startAgentTurn(Optional.empty());
+    Files.delete(site.resolve(WALL));
+    write(INNER, "inner\n");
+
+    var shown = proposal.review(Optional.empty(), "");
+    proposal.undoReviewedFiles(shown, shown.files(), true);
+
+    assertEquals("wall\n", read(WALL));
+    assertFalse(proposal.isOpen());
+  }
+
+  @Test
   void aFolderThatKeepsSomethingLeavesTheReviewOpen() throws Exception {
     write(WALL, "wall\n");
     var proposal = open();
