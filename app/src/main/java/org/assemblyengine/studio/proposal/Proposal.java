@@ -1035,7 +1035,8 @@ public final class Proposal {
   /// another name is not that file.
   static String savedDigest(Path root, String path) throws IOException {
     var file = root.resolve(path);
-    return Files.notExists(file) || !SiteFiles.spelled(root, path)
+    // A folder there, or a file in place of one of its folders, is no version of the file either.
+    return !Files.isRegularFile(file) || !SiteFiles.spelled(root, path)
         ? "deleted"
         : digest(Files.readAllBytes(file));
   }
