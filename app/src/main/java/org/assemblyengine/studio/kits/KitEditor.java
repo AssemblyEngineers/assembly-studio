@@ -22,6 +22,7 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -849,6 +850,11 @@ public final class KitEditor extends StudioPanel {
     // Unload can replace the callbacks before the conflict is delivered or during its prompt.
     if (pending.prompt() != conflict) {
       finishConflict(pending, "Reopen " + shownPath + " to read it from disk.");
+      return;
+    }
+    if (Files.notExists(file)) {
+      // Nothing to reload, so the painting is the one copy left of this kit.
+      finishConflict(pending, shownPath + " is gone. Nothing saved; your painting is still open.");
       return;
     }
     // The host can close this editor. Keep the write pending through the handoff so reentrant saves

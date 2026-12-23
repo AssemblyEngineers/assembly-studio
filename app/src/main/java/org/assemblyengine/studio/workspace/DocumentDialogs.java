@@ -272,6 +272,23 @@ final class DocumentDialogs {
     return answer[0] < 0 ? 2 : answer[0];
   }
 
+  /// Asks what to do with painting whose file is gone, which leaves nothing to reload.
+  ///
+  /// @return 0 to write the file again, or 2 to keep the painting open
+  int askGoneDecision(Path path) {
+    var answer = new int[] {2};
+    goneChoice(path, choice -> answer[0] = choice).showModal(parent, "Save file");
+    return answer[0];
+  }
+
+  static DialogScaffold goneChoice(Path path, IntConsumer choose) {
+    return Messages.choicePanel(
+        path + " is gone from disk. Your painting is still open.",
+        List.of("Write the file again"),
+        DialogScaffold.Risk.ORDINARY,
+        choose);
+  }
+
   static DialogScaffold saveConflictChoice(Path path, IntConsumer choose) {
     var dialog = conflictChoices(path, choose);
     var compare = Buttons.secondary("Compare");
