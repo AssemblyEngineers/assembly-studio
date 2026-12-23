@@ -689,7 +689,7 @@ class FileTabsTest {
       var problems = new WorkspaceProblems(panel, status, () -> false);
       actions =
           new DocumentActions(
-              root, panel, dialogs, problems, status, id -> {}, answers, Runnable::run);
+              root, panel, dialogs, problems, status, id -> {}, answers, Runnable::run, () -> null);
       panel.onCloseRequested(actions::closeTab);
       panel.onSelectedFileChanged(published::add);
       return null;

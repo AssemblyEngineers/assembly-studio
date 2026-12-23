@@ -5,7 +5,10 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
@@ -27,10 +30,12 @@ final class DocumentActions implements AutoCloseable {
   private final BiConsumer<EditorPanel.SaveOutcome, Boolean> saveFailureReporter;
   private final Consumer<EditorPanel.SaveOutcome> reloadFailureReporter;
   private final Consumer<Runnable> reloadSaveContinuation;
+  private final Supplier<KitPanes> kits;
   private boolean disposed;
 
   /// @param prompts a test's answers, where it gives them in place of a dialog
   /// @param reloadAfterSave continues a reload once the save it asked for has finished
+  /// @param kits the site's open kits, or null while none was opened
   DocumentActions(
       Path root,
       EditorPanel editor,
@@ -39,7 +44,8 @@ final class DocumentActions implements AutoCloseable {
       StatusBar status,
       Consumer<String> run,
       WorkspacePrompts prompts,
-      Consumer<Runnable> reloadAfterSave) {
+      Consumer<Runnable> reloadAfterSave,
+      Supplier<KitPanes> kits) {
     this.root = root;
     this.editor = editor;
     this.dialogs = dialogs;
@@ -56,6 +62,7 @@ final class DocumentActions implements AutoCloseable {
     reloadFailureReporter =
         Objects.requireNonNullElse(prompts.reloadFailure(), this::showReloadFailure);
     reloadSaveContinuation = reloadAfterSave;
+    this.kits = kits;
   }
 
   @Override
@@ -262,7 +269,24 @@ final class DocumentActions implements AutoCloseable {
         refused.accept("Studio couldn’t save " + outcome.path() + ". Your edits are still open.");
       } else if (outcome.result() == StudioDocument.SaveResult.CONFLICT) {
         refused.accept(outcome.path() + " changed outside Studio. Your edits are still open.");
-      } else ready.run();
+      } else saveKitsForAgent(ready, refused);
+    });
+  }
+
+  /// Painted kits are saved after the design files, so the turn works on what the builder sees.
+  private void saveKitsForAgent(Runnable ready, Consumer<String> refused) {
+    var panes = kits.get();
+    if (panes == null || !panes.unsaved()) {
+      ready.run();
+      return;
+    }
+    panes.saveAllForAgent(refusal -> {
+      if (disposed) return;
+      if (refusal.isPresent()) refused.accept(refusal.get());
+      // The kits are written in the background, and the design files take edits meanwhile.
+      else if (!editor.dirtyFiles().isEmpty())
+        refused.accept("Some design files changed while Studio was saving.");
+      else ready.run();
     });
   }
 
@@ -364,12 +388,28 @@ final class DocumentActions implements AutoCloseable {
       case RELOAD ->
           editor.discardAndReloadCurrent(
               outcome.conflict()::matches, retry -> finishConflictReload(retry, remaining));
-      case CANCEL -> request.cancel();
+      case CANCEL -> {
+        request.cancel();
+        if (request.batch()) reportUnsaved();
+      }
       case COMPARE -> {
         editor.compareSaveConflict(outcome.conflict(), draft);
         request.cancel();
       }
     }
+  }
+
+  /// A canceled question stops the run, so the files after it and the painted kits are unsaved too.
+  private void reportUnsaved() {
+    var panes = kits.get();
+    var unsaved =
+        Stream.concat(
+                editor.dirtyFiles().stream(),
+                panes == null ? Stream.<Path>empty() : panes.unsavedFiles().stream())
+            .distinct()
+            .map(Path::toString)
+            .collect(Collectors.joining(", "));
+    status.message("Studio didn’t save " + unsaved + ".");
   }
 
   private boolean conflictRevisionCurrent(EditorPanel.SaveOutcome outcome, SaveRequest request) {

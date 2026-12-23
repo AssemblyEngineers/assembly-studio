@@ -236,7 +236,6 @@ class KitGuardsTest {
     var changed = KitSite.TEXT.replace("|s.|", "|sw|");
     var directory = Files.createDirectories(temporary.resolve("kept-site"));
     FakeKitEngine.writeSite(directory, KitSite.TEXT);
-    // A checkpoint covers the data files that a design names.
     Files.writeString(
         directory.resolve("decks.ae"), "span deck {\n  kit = \"kits/wall.aekit\"\n}\n");
     try (var site = KitSite.on(temporary, directory)) {

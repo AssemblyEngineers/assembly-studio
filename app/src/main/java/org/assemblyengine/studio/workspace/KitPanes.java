@@ -32,6 +32,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
@@ -121,6 +122,8 @@ final class KitPanes implements AutoCloseable {
   private final Set<Path> retried = new HashSet<>();
   // The files whose pane has shown a grid. A reading that fails never closes one.
   private final Set<Path> gridded = new HashSet<>();
+  // The files a restore wrote over agreed painting, whose next reading replaces the grid.
+  private final Set<Path> restored = new HashSet<>();
   // The file of the kit in use, which Save kit means again when its grid, read again, is back.
   private Path inUse;
   // The saves under way, for Save all to wait for.
@@ -566,6 +569,10 @@ final class KitPanes implements AutoCloseable {
     }
     lost.remove(document);
     retried.remove(document);
+    if (restored.remove(document)) {
+      replaceGrid(kit, read);
+      return;
+    }
     if (holdsPainting(kit)) {
       var editor = kit.editor();
       boolean agrees = read.document().text().equals(editor.text());
@@ -594,6 +601,32 @@ final class KitPanes implements AutoCloseable {
       var again = new Timer(RETRY_MILLIS, event -> reread(document));
       again.setRepeats(false);
       again.start();
+    }
+  }
+
+  /// The kits whose painting a restore may drop once the builder has agreed, by path in the site,
+  /// each with the revision of the painting. One being saved is left out, since its bytes can still
+  /// reach the file.
+  Map<Path, Long> droppable() {
+    var painted = new HashMap<Path, Long>();
+    for (var kit : open.values())
+      if (kit.view() != null && holdsPainting(kit) && !kit.editor().saving())
+        painted.put(inSite(kit.file()), kit.editor().editRevision());
+    return painted;
+  }
+
+  /// Drops the agreed painting of the kits a restore has written or deleted. A deleted kit's grid
+  /// closes, as its tab would. A written one takes no more painting and is replaced by the next
+  /// reading, which [#reread()] asks for.
+  void drop(Set<Path> written, Set<Path> deleted) {
+    for (var kit : List.copyOf(open.values())) {
+      if (kit.view() == null || kit.editor() == null) continue;
+      var file = inSite(kit.file());
+      if (deleted.contains(file)) discard(kit);
+      else if (written.contains(file)) {
+        kit.editor().releaseFormat();
+        restored.add(kit.file());
+      }
     }
   }
 
@@ -952,10 +985,15 @@ final class KitPanes implements AutoCloseable {
 
   /// Saves `editor` and says how it went in the status bar.
   CompletableFuture<Optional<String>> save(KitEditor editor) {
+    return save(editor, KitEditor::save);
+  }
+
+  private CompletableFuture<Optional<String>> save(
+      KitEditor editor, Function<KitEditor, CompletableFuture<Optional<String>>> write) {
     var kit = opened(editor);
     if (kit == null || kit.offer() != null && kit.offer().format().isEmpty())
       return CompletableFuture.completedFuture(Optional.of("The kit is closed."));
-    return trackSave(editor, editor.save());
+    return trackSave(editor, write.apply(editor));
   }
 
   private CompletableFuture<Optional<String>> trackSave(
@@ -1009,15 +1047,50 @@ final class KitPanes implements AutoCloseable {
   /// not stop the others. The status bar then names those not saved, and `done` hears whether no
   /// painting is left unsaved.
   void saveAll(Consumer<Boolean> done) {
+    saveBatch(
+        KitEditor::save,
+        refused -> {
+          if (!refused.isEmpty()) places.commands().status(summary(refused));
+          done.accept(refused.isEmpty() && !unsaved());
+        });
+  }
+
+  /// Saves the painted kits before an agent's turn. As for the design files then, a kit that
+  /// changed on disk is not asked about, and `done` hears why the turn can't start, or empty once
+  /// no painting is left unsaved.
+  void saveAllForAgent(Consumer<Optional<String>> done) {
+    var changedOnDisk = new HashSet<String>();
+    saveBatch(
+        editor -> editor.saveWithoutAsking(() -> changedOnDisk.add(editor.shownPath())),
+        refused -> {
+          if (!refused.isEmpty()) {
+            var path = refused.getFirst().path();
+            done.accept(
+                Optional.of(
+                    changedOnDisk.contains(path)
+                        ? path + " changed outside Studio. Your edits are still open."
+                        : "Studio couldn’t save " + path + ". Your edits are still open."));
+          } else
+            done.accept(
+                unsaved()
+                    ? Optional.of("Some kits changed while Studio was saving.")
+                    : Optional.empty());
+        });
+  }
+
+  private void saveBatch(
+      Function<KitEditor, CompletableFuture<Optional<String>>> write,
+      Consumer<List<Refusal>> done) {
     var painted = editors().stream().filter(KitEditor::changed).toList();
     batches++;
     saveEach(
         new ArrayDeque<>(painted),
         new ArrayList<>(),
-        saved -> {
+        write,
+        refused -> {
           batches--;
           places.refreshAvailability().run();
-          done.accept(saved);
+          done.accept(refused);
         });
   }
 
@@ -1026,11 +1099,14 @@ final class KitPanes implements AutoCloseable {
     return batches > 0;
   }
 
-  private void saveEach(Deque<KitEditor> left, List<Refusal> refused, Consumer<Boolean> done) {
+  private void saveEach(
+      Deque<KitEditor> left,
+      List<Refusal> refused,
+      Function<KitEditor, CompletableFuture<Optional<String>>> write,
+      Consumer<List<Refusal>> done) {
     var next = left.poll();
     if (next == null) {
-      if (!refused.isEmpty()) places.commands().status(summary(refused));
-      done.accept(refused.isEmpty() && !unsaved());
+      done.accept(refused);
       return;
     }
     var underWay = writing.get(next);
@@ -1038,19 +1114,19 @@ final class KitPanes implements AutoCloseable {
       underWay.whenComplete((outcome, failure) -> {
         // A save that reloaded the file has closed this grid.
         if (opened(next) != null) left.addFirst(next);
-        saveEach(left, refused, done);
+        saveEach(left, refused, write, done);
       });
       return;
     }
     if (!next.changed()) {
-      saveEach(left, refused, done);
+      saveEach(left, refused, write, done);
       return;
     }
-    save(next)
+    save(next, write)
         .whenComplete((outcome, failure) -> {
           var reason = outcome == null ? Optional.of("Studio couldn’t save the kit.") : outcome;
           reason.ifPresent(why -> refused.add(new Refusal(next.shownPath(), why)));
-          saveEach(left, refused, done);
+          saveEach(left, refused, write, done);
         });
   }
 
@@ -1116,6 +1192,7 @@ final class KitPanes implements AutoCloseable {
     lost.remove(kit.file());
     retried.remove(kit.file());
     gridded.remove(kit.file());
+    restored.remove(kit.file());
     var view = kit.view();
     if (view != null) {
       view.close();

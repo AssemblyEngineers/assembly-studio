@@ -1515,12 +1515,35 @@ public final class EditorPanel extends ToolWindow
   /// Why the files of this restore can't be written over now because of work beside the tabs, or
   /// null when they can.
   public String restoreRefusal(RestoreApproval approval) {
-    var painting = beside.unsaved().stream().filter(approval::affects).toList();
+    var now = beside.droppable();
+    var painting =
+        beside.unsaved().stream()
+            .filter(approval::affects)
+            .filter(file -> !approval.drops(file, now))
+            .toList();
     return painting.isEmpty()
         ? null
         : "Save the painting in "
             + painting.stream().map(Path::toString).collect(Collectors.joining(", "))
             + " before restoring.";
+  }
+
+  /// The work beside the tabs that a restore may drop, for a confirmation that names it.
+  public Map<Path, Long> droppableWork() {
+    return beside.droppable();
+  }
+
+  /// Drops the work the builder agreed to lose on the files `done` says the restore did write or
+  /// delete. Work on any other file stays, as when the restore stopped before it got there.
+  public void dropRestoredWork(RestoreApproval approval, CheckpointStore.Restoration done) {
+    beside.drop(agreed(done.written(), approval), agreed(done.deleted(), approval));
+  }
+
+  private static Set<Path> agreed(List<String> files, RestoreApproval approval) {
+    return files.stream()
+        .map(Path::of)
+        .filter(approval.dropped()::contains)
+        .collect(Collectors.toUnmodifiableSet());
   }
 
   public void finishFileReconciliation() {
