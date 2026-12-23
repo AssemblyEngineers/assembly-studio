@@ -76,6 +76,19 @@ class StudioWrittenFilesTest {
   }
 
   @Test
+  void aKitStudioWroteIsRecordedAsADesignSource() throws Exception {
+    var site = directory.toRealPath();
+    var kits = Files.createDirectories(site.resolve("data").resolve("kits"));
+    var kit = Files.writeString(kits.resolve("wall.aekit"), "# after\n");
+    var writes = new SavedDocumentWrites();
+
+    watch(site, writes).written(List.of(Path.of("data", "kits", "wall.aekit")), 1);
+
+    assertTrue(reports.getFirst().sourceChanged(), "a kit is a source edit");
+    assertTrue(SiteWatchTestSupport.isOwnWrite(writes, site, kit), "the watcher drops it");
+  }
+
+  @Test
   void aWriteTheWatcherSawFirstIsStillReported() throws Exception {
     var site = directory.toRealPath();
     var notes = Files.writeString(site.resolve("notes.ae"), "# after\n");

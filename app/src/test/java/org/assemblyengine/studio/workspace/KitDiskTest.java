@@ -151,6 +151,28 @@ class KitDiskTest {
   }
 
   @Test
+  void aSaveThatOverwritesTheChangeTakesTheNoticeAway() throws Exception {
+    try (var site = quiet(TEXT)) {
+      var editor = site.openGrid();
+      KitSite.paint(editor);
+      write(site, OTHER);
+      follow(site);
+      awaitState(() -> CHANGED.equals(editor.outsideChange()), "the change to be said");
+      site.standIns.saveConflict.set(path -> KitEditor.OVERWRITE);
+
+      assertEquals(
+          Optional.empty(), edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS));
+
+      // No later reading is asked for: the save itself ends the difference.
+      edt(() -> {
+        assertNull(editor.outsideChange());
+        assertEquals("Saved", header(site));
+        return null;
+      });
+    }
+  }
+
+  @Test
   void paintingThatArrivesBeforeTheNewReadingCountsAsUnsaved() throws Exception {
     try (var site = quiet(TEXT)) {
       var editor = site.openGrid();
