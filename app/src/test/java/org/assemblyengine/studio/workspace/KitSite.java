@@ -58,6 +58,13 @@ final class KitSite implements AutoCloseable {
               .engine(WorkspaceEngine.none())
               .build();
         });
+    // A finding asked for while the first file is still opening is dropped as a change of place.
+    awaitState(
+        () ->
+            !site.view.loading()
+                && (site.view.editorPanel().currentFile() != null
+                    || !Files.exists(site.root.resolve("site.ae"))),
+        "the site to open");
     return site;
   }
 

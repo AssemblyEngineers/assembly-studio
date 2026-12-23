@@ -393,6 +393,11 @@ public final class KitEditor extends StudioPanel {
     return saveAfter(current);
   }
 
+  /// Whether the host has closed the editor.
+  public boolean closed() {
+    return released;
+  }
+
   /// Releases the extension or the Engine on the EDT once the host closes the editor. Accepted
   /// writes already own their serialized text and can finish independently.
   public void releaseFormat() {
