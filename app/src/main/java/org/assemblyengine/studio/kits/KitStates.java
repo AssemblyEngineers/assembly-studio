@@ -170,7 +170,15 @@ final class KitStates {
       return;
     }
     var key = wanted.key();
-    if (key.equals(asked) && !askedOf.outdated(source, answeredBy())) return;
+    if (key.equals(asked)) {
+      var answered = answeredBy();
+      if (!askedOf.outdated(source, answered)) {
+        // Studio has caught up with the compile that answered, so the next change is one from it.
+        // The compile named when asking can come back under the same name, and would pass for none.
+        if (answered != null && answered.equals(source.compile())) askedOf = source;
+        return;
+      }
+    }
     asked = key;
     askedOf = source;
     waiting = true;

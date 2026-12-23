@@ -99,6 +99,15 @@ public final class FakeKitEngine {
     listeners.forEach(Runnable::run);
   }
 
+  /// Finishes a check whose compile Studio hears of as `snapshot` and connects nothing from, as one
+  /// without a block list, and tells whoever listens.
+  public void compiledWithoutLists(String snapshot) {
+    checked = true;
+    compile = null;
+    heard = snapshot;
+    listeners.forEach(Runnable::run);
+  }
+
   /// Answers from the compile `snapshot` before Studio has heard of it.
   public void compiledUnheard(String snapshot) {
     compile = snapshot;
