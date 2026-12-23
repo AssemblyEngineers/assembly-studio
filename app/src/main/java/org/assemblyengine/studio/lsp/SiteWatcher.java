@@ -170,9 +170,7 @@ public final class SiteWatcher implements AutoCloseable {
     String name = SitePath.slashed(relative);
     if (SitePath.scratch(name) || unwatched(relative)) return false;
     return name.equals("ae.lock")
-        || name.endsWith(".ae")
-        || name.endsWith(".aekit")
-        || name.endsWith(".jar")
+        || watchedAnywhere(name)
         || name.equals("data")
         || name.startsWith("data/")
         || name.equals(".ae")
@@ -181,6 +179,11 @@ public final class SiteWatcher implements AutoCloseable {
         || name.startsWith("receipts/")
         || name.equals("index")
         || name.startsWith("index/");
+  }
+
+  /// A design file, a kit or a jar, which counts wherever in the site it is.
+  private static boolean watchedAnywhere(String name) {
+    return name.endsWith(".ae") || name.endsWith(".aekit") || name.endsWith(".jar");
   }
 
   private boolean workspaceFile(Path file) {
