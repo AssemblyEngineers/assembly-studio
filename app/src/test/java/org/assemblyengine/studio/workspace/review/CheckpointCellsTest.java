@@ -171,12 +171,13 @@ class CheckpointCellsTest {
     var kit =
         new Review.FileDiff(
             "data/kits/spare.aekit", FileChange.Kind.CHANGED, true, true, "old", "new");
-    var compared = new Review.ComparedFiles(List.of(design, kit), Map.of(), List.of(), Set.of());
+    var compared =
+        new Review.ComparedFiles(List.of(design, kit), Map.of(), List.of(), Set.of(), List.of());
     assertEquals(CheckpointCells.DATA_CHANGED, says(ask(review(compared), inputs(SNAPSHOT))));
 
     var unnamed =
         new Review.ComparedFiles(
-            List.of(design, kit), Map.of(), List.of(), Set.of("data/kits/spare.aekit"));
+            List.of(design, kit), Map.of(), List.of(), Set.of("data/kits/spare.aekit"), List.of());
     assertEquals(CheckpointCells.READING, says(ask(review(unnamed), inputs(SNAPSHOT))));
   }
 

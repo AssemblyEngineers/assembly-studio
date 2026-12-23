@@ -42,7 +42,9 @@ final class ReviewDecisions {
 
   enum Finish {
     UNCHANGED,
-    KEPT
+    KEPT,
+    /// Nothing is left to decide, and the checkpoint holds a kit that could not be put back.
+    UNRESTORED
   }
 
   record Presentation(Map<String, FileDecision> files, boolean reopened, String finishAdvice) {
@@ -196,9 +198,11 @@ final class ReviewDecisions {
   }
 
   /// Undo rows describe archived bytes. Kept rows still differ on disk.
-  static Finish finish(List<FileDiff> pending, Map<String, FileDecision> decisions) {
+  static Finish finish(
+      List<FileDiff> pending, Map<String, FileDecision> decisions, boolean unrestored) {
     if (!pending.isEmpty()) return null;
-    return decisions.containsValue(FileDecision.KEPT) ? Finish.KEPT : Finish.UNCHANGED;
+    if (decisions.containsValue(FileDecision.KEPT)) return Finish.KEPT;
+    return unrestored ? Finish.UNRESTORED : Finish.UNCHANGED;
   }
 
   Block closeUnchangedBlock() {
@@ -209,7 +213,10 @@ final class ReviewDecisions {
 
   Finish agentFinish() {
     return agentFiles && view.agentProposal() && !view.reopened()
-        ? finish(pending, view.decidedFiles())
+        ? finish(
+            pending,
+            view.decidedFiles(),
+            comparison != null && !comparison.compared().unrestored().isEmpty())
         : null;
   }
 
@@ -265,6 +272,9 @@ final class ReviewDecisions {
           ? new Decision(command, Target.KEPT_FILES, view, comparison, kept, pending)
           : Block.KEPT_CONFLICT;
     }
+    // With no file to decide, both decisions are about the checkpoint as a whole.
+    if (agentFinish() == Finish.UNRESTORED && !command.singleFile())
+      return whole(command, Target.CHECKPOINT);
     var files =
         command.singleFile()
             ? pending.stream().filter(file -> file.path().equals(selectedPath)).toList()

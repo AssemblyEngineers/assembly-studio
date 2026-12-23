@@ -69,26 +69,34 @@ final class CheckpointReview {
       ProposalWork.Operation<Restored> apply) {}
 
   /// @param leftAlone the kits the restore neither wrote nor deleted
+  /// @param heldOpen whether the review stayed open for a kit the checkpoint holds
   record Restored(
       AppliedRestore applied,
       DemoSite.Listing files,
       long backup,
       Optional<String> interruption,
-      List<LeftAlone> leftAlone) {
+      List<LeftAlone> leftAlone,
+      boolean heldOpen) {
     Restored(AppliedRestore applied, DemoSite.Listing files, long backup) {
-      this(applied, files, backup, List.of());
+      this(applied, files, backup, List.of(), false);
     }
 
     Restored(
-        AppliedRestore applied, DemoSite.Listing files, long backup, List<LeftAlone> leftAlone) {
-      this(applied, files, backup, Optional.empty(), leftAlone);
+        AppliedRestore applied,
+        DemoSite.Listing files,
+        long backup,
+        List<LeftAlone> leftAlone,
+        boolean heldOpen) {
+      this(applied, files, backup, Optional.empty(), leftAlone, heldOpen);
     }
 
     /// What to add to the account of this restore when it left files as they were.
     String notRestored() {
-      return leftAlone.isEmpty()
-          ? ""
-          : " Some files were not restored: " + LeftAlone.list(leftAlone, 3, ", ") + ".";
+      if (leftAlone.isEmpty()) return "";
+      var left = " Some files were not restored: " + LeftAlone.list(leftAlone, 3, ", ") + ".";
+      return heldOpen
+          ? left + " Review stays open so you can undo again once the way is clear."
+          : left;
     }
 
     Restoration restoration() {
@@ -331,19 +339,35 @@ final class CheckpointReview {
             decision.comparison(), decision.files(), !decision.command().singleFile());
     var applied =
         new AppliedRestore(decision.view().checkpoint().orElseThrow(), restored.restoration());
-    return new Restored(applied, listFilesAfterRestore(), restored.backup(), left);
+    return new Restored(
+        applied, listFilesAfterRestore(), restored.backup(), left, heldOpen(proposal));
   }
 
   Restored reject(Proposal proposal, Recovery confirmed) throws IOException {
     var rejected = proposal.reject(confirmed);
     var applied = new AppliedRestore(confirmed.source(), rejected.restoration());
-    return new Restored(applied, listFilesAfterRestore(), rejected.backup(), confirmed.leftAlone());
+    return new Restored(
+        applied,
+        listFilesAfterRestore(),
+        rejected.backup(),
+        confirmed.leftAlone(),
+        heldOpen(proposal));
+  }
+
+  /// Whether a review that is still open after a restore stays for a kit that did not come back.
+  private static boolean heldOpen(Proposal proposal) {
+    try {
+      return proposal.isOpen() && !proposal.unrestored().isEmpty();
+    } catch (IOException unreadable) {
+      // The restore is done. Only the sentence about why Review stays open is lost.
+      return false;
+    }
   }
 
   Restored recover(Proposal proposal, Recovery confirmed) throws IOException {
     var backup = proposal.recover(confirmed);
     var applied = new AppliedRestore(confirmed.source(), confirmed.plan());
-    return new Restored(applied, listFilesAfterRestore(), backup, confirmed.leftAlone());
+    return new Restored(applied, listFilesAfterRestore(), backup, confirmed.leftAlone(), false);
   }
 
   /// Publish confirmed steps on an interrupted restore without treating the decision as complete.
@@ -358,14 +382,16 @@ final class CheckpointReview {
           listFilesAfterRestore(),
           stopped.backup().orElse(0),
           Optional.of(RestoreSummary.stopped(stopped)),
-          List.of());
+          List.of(),
+          false);
     } catch (RestoreInterrupted stopped) {
       return new Restored(
           stopped.applied(),
           listFilesAfterRestore(),
           stopped.backup().orElse(0),
           Optional.of(RestoreSummary.stopped(stopped)),
-          List.of());
+          List.of(),
+          false);
     }
   }
 

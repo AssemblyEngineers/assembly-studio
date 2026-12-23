@@ -68,20 +68,23 @@ public record Review(
   ///
   /// @param leftAlone the kits Review cannot show and Undo leaves as they are
   /// @param unnamedKits the changed kits no design names, which change no cell
+  /// @param unrestored the kits among `leftAlone` whose bytes the checkpoint holds
   public record ComparedFiles(
       List<FileDiff> changes,
       Map<String, String> referencedData,
       List<LeftAlone> leftAlone,
-      Set<String> unnamedKits) {
+      Set<String> unnamedKits,
+      List<LeftAlone> unrestored) {
     public ComparedFiles {
       changes = List.copyOf(changes);
       referencedData = Map.copyOf(referencedData);
       leftAlone = List.copyOf(leftAlone);
       unnamedKits = Set.copyOf(unnamedKits);
+      unrestored = List.copyOf(unrestored);
     }
 
     public ComparedFiles(List<FileDiff> changes, Map<String, String> referencedData) {
-      this(changes, referencedData, List.of(), Set.of());
+      this(changes, referencedData, List.of(), Set.of(), List.of());
     }
   }
 

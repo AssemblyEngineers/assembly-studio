@@ -1,8 +1,12 @@
 package org.assemblyengine.studio.checkpoint;
 
 import java.io.IOException;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -74,6 +78,12 @@ final class RestoreScope {
       draft.delete.add(alias);
     }
     for (var path : stored) if (!current.contains(path)) draft.delete.add(path);
+    // What stands in the way of a held kit may all be files this restore removes.
+    for (var path : List.copyOf(draft.left.keySet()))
+      if (current.contains(path) && free(path, draft.delete)) {
+        draft.left.remove(path);
+        draft.write.add(path);
+      }
     var plan = directoryPlan(current, draft.write, List.copyOf(draft.delete), path -> true);
     var left =
         draft.left.entrySet().stream()
@@ -143,9 +153,50 @@ final class RestoreScope {
     }
   }
 
+  /// Whether a file can be written at `path` once `removed` are deleted: nothing stands there, or
+  /// what stands there, a folder at the path or a file where a folder belongs, goes with them.
+  boolean free(String path, Set<String> removed) throws IOException {
+    var at = site;
+    var names = path.split("/");
+    for (int i = 0; i < names.length; i++) {
+      at = at.resolve(names[i]);
+      BasicFileAttributes entry;
+      try {
+        entry = Files.readAttributes(at, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+      } catch (NoSuchFileException gone) {
+        return true;
+      } catch (AccessDeniedException denied) {
+        return false;
+      }
+      boolean last = i == names.length - 1;
+      if (last) return entry.isDirectory() && emptied(at, removed);
+      if (!entry.isDirectory())
+        return entry.isRegularFile()
+            && removed.contains(String.join("/", List.of(names).subList(0, i + 1)));
+    }
+    return false;
+  }
+
+  /// Whether deleting `removed` takes everything in `folder`, and so the folder itself.
+  private boolean emptied(Path folder, Set<String> removed) throws IOException {
+    boolean any = false;
+    try (var children = Files.newDirectoryStream(folder)) {
+      for (var child : children) {
+        any = true;
+        boolean goes =
+            Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)
+                ? emptied(child, removed)
+                : removed.contains(SiteFiles.relative(site, child));
+        if (!goes) return false;
+      }
+    }
+    return any;
+  }
+
   /// Why a file made since `current` was taken is not deleted, or null when it is.
   private static String whyKept(
       Checkpoint current, String path, boolean named, boolean kitsMissing) {
+    if (current.behindLink(path)) return LeftAlone.WAS_LINKED;
     if (!SiteFiles.kitPath(path)) return null;
     if (kitsMissing) return LeftAlone.MAY_BE_MOVED;
     // An earlier checkpoint knew a kit no design names by nothing but its name.
@@ -200,7 +251,9 @@ final class RestoreScope {
     var all = new ArrayList<FileChange>();
     for (var path : plan.written()) {
       var kind =
-          SiteFiles.regularFile(site, site.resolve(path)) && SiteFiles.spelled(site, path)
+          SiteFiles.blocked(site, path) == null
+                  && SiteFiles.regularFile(site, site.resolve(path))
+                  && SiteFiles.spelled(site, path)
               ? FileChange.Kind.CHANGED
               : FileChange.Kind.DELETED;
       all.add(new FileChange(path, kind, SiteFiles.dataLike(path)));
@@ -214,12 +267,18 @@ final class RestoreScope {
   /// Checks every path of `plan` before any is changed, so a bad one stops a restore, or the
   /// finishing of one, before it has written anything.
   void check(Checkpoint from, Restoration plan) throws IOException {
+    check(from, plan, null);
+  }
+
+  /// [#check] of a redo, which may also delete a file that `leaving`, the checkpoint it goes
+  /// forward from, holds.
+  void check(Checkpoint from, Restoration plan, Checkpoint leaving) throws IOException {
     var removed = new HashSet<>(plan.deleted());
     removed.addAll(plan.removeFolders());
     for (var dir : plan.createFolders()) checkFolderCreation(from, dir);
     for (var dir : plan.removeFolders()) checkFolderRemoval(from, dir, removed);
-    for (var path : plan.written()) checkWrite(from, path);
-    for (var path : plan.deleted()) checkDelete(from, path);
+    for (var path : plan.written()) checkWrite(from, path, removed);
+    for (var path : plan.deleted()) checkDelete(from, path, leaving);
   }
 
   private void checkFolderCreation(Checkpoint from, String dir) throws IOException {
@@ -244,23 +303,32 @@ final class RestoreScope {
     }
   }
 
-  private void checkWrite(Checkpoint from, String path) throws IOException {
+  private void checkWrite(Checkpoint from, String path, Set<String> removed) throws IOException {
     if (!from.contains(path))
       throw new IOException("The restore names a file the checkpoint lacks: " + path);
     SitePath.requireWritable(site, Path.of(path));
-    SiteFiles.regularFile(site, SiteFiles.inside(site, path));
+    var target = SiteFiles.inside(site, path);
+    if (!free(path, removed)) {
+      var why = SiteFiles.blocked(site, path);
+      // Only undoing what stands there too, with the same restore, makes room.
+      if (LeftAlone.FOLDER_IN_PLACE.equals(why) || LeftAlone.FILE_IN_PLACE.equals(why))
+        throw new IOException(
+            "Something is in the way of " + path + ". Undo all the changes together.");
+      SiteFiles.regularFile(site, target);
+    }
     var copy = from.stored(path);
     if (!SiteFiles.digest(folder, folder.relativize(copy)).equals(from.digests().get(path)))
       throw new IOException("The checkpoint copy has changed: " + path);
   }
 
-  private void checkDelete(Checkpoint from, String path) throws IOException {
+  private void checkDelete(Checkpoint from, String path, Checkpoint leaving) throws IOException {
     var target = SiteFiles.inside(site, path);
     // Replaying an interrupted restore may no longer see the design that named new data.
     boolean covered =
         SiteFiles.designPath(path)
             || (SiteFiles.namedDataPath(path) && !from.knownData().contains(path))
-            || SiteFiles.coveringStore(from.storePaths(), path) != null;
+            || SiteFiles.coveringStore(from.storePaths(), path) != null
+            || (leaving != null && leaving.contains(path));
     if (!covered || from.contains(path))
       throw new IOException("The restore cannot delete a file outside its changes: " + path);
     SitePath.requireWritable(site, Path.of(path));

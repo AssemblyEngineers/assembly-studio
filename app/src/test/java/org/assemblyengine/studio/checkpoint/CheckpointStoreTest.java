@@ -1369,7 +1369,7 @@ class CheckpointStoreTest {
     var refused =
         assertThrows(
             IOException.class,
-            () -> store.acceptReviewed(checkpoint.id(), reviewed, Optional.empty()));
+            () -> store.acceptReviewed(checkpoint.id(), reviewed, List.of(), Optional.empty()));
 
     assertTrue(refused.getMessage().contains("earlier restore is still pending"));
     assertEquals(storeBefore, tree(store.directory()));
@@ -2036,7 +2036,7 @@ class CheckpointStoreTest {
     write(site.resolve(second), "# undo second");
     var expected = new TreeMap<>(checkpoint.digests());
     expected.put(second, SiteFiles.digest(site, Path.of(second)));
-    var accepted = store.acceptReviewed(checkpoint.id(), expected, Optional.empty());
+    var accepted = store.acceptReviewed(checkpoint.id(), expected, List.of(), Optional.empty());
     var reopened = CheckpointStore.open(cache, site, failingAfter(0, 0));
 
     assertEquals(checkpoint.text(first), read(first));

@@ -270,13 +270,19 @@ public final class Proposal {
       resumeHeldReview(held.orElseThrow());
       return;
     }
-    if (store.staleRestore() && !store.staleHistory() && !store.reopenedWithSavedRecovery()) {
+    // Neither way of closing the review here may forget the only copy of a kit.
+    boolean closable = store.current().isEmpty() || !holdsUnrestored();
+    if (closable
+        && store.staleRestore()
+        && !store.staleHistory()
+        && !store.reopenedWithSavedRecovery()) {
       staleReview.set(true);
       if (store.isTentative()) store.discardTentative();
       if (Files.isRegularFile(state)) writeState(decisions);
       return;
     }
-    if (!store.reopenedWithSavedRecovery()
+    if (closable
+        && !store.reopenedWithSavedRecovery()
         && store.recovered().isPresent()
         && !store.recoveredHistory()) {
       store.keepTentative();
@@ -545,11 +551,31 @@ public final class Proposal {
     return reopenedAcceptance != null ? List.of() : store.compare().leftAlone();
   }
 
-  /// Whether tracked files differ on disk. Uses the same checkpoint comparison as review and
-  /// reject, without reading text diffs or requesting today's design cells.
+  /// Whether tracked files differ on disk, or the checkpoint holds a kit that cannot be put back.
+  /// Uses the same checkpoint comparison as review and reject, without reading text diffs or
+  /// requesting today's design cells.
   public synchronized boolean hasChanges() throws IOException {
     requireOpen();
-    return reopenedAcceptance != null || !store.changes().isEmpty();
+    if (reopenedAcceptance != null) return true;
+    var compared = store.compare();
+    return !compared.changes().isEmpty() || !compared.unrestored().isEmpty();
+  }
+
+  /// The kits the checkpoint holds that cannot be put back as the site is now. No restore closes a
+  /// review over one, so that the checkpoint with its bytes stays until the kit is back or the
+  /// builder accepts the files as they are.
+  public synchronized List<LeftAlone> unrestored() throws IOException {
+    requireOpen();
+    return reopenedAcceptance != null ? List.of() : store.compare().unrestored();
+  }
+
+  private boolean holdsUnrestored() {
+    try {
+      return !store.compare().unrestored().isEmpty();
+    } catch (IOException unreadable) {
+      // Keeping a checkpoint that is not needed costs only its space.
+      return true;
+    }
   }
 
   /// Closes an unused agent proposal and deletes only its checkpoint storage. It never restores
@@ -648,17 +674,20 @@ public final class Proposal {
     var files = new ArrayList<Review.FileDiff>();
     var after = new CellEvidence(now, Optional.empty());
     Map<String, String> inputs;
-    List<LeftAlone> left = List.of();
+    List<LeftAlone> left;
+    List<LeftAlone> unrestored = List.of();
     Set<String> unnamed = Set.of();
     if (reopenedAcceptance == null) {
       var compared = store.compare();
       inputs = compared.referencedData();
       left = compared.leftAlone();
+      unrestored = compared.unrestored();
       unnamed = compared.unnamedKits();
       for (var change : compared.changes()) files.add(diff(checkpoint, change));
     } else {
       var accepted = reopenedAcceptance.files();
       inputs = accepted.referencedData();
+      left = accepted.leftAlone();
       for (var change : accepted.changes())
         files.add(diff(checkpoint, change, accepted.after().directory().resolve("files")));
       after = savedCells(accepted.after(), "The cells file saved with these changes");
@@ -673,7 +702,7 @@ public final class Proposal {
         new Review(
                 checkpoint.id(),
                 checkpoint.created(),
-                new Review.ComparedFiles(files, inputs, left, unnamed),
+                new Review.ComparedFiles(files, inputs, left, unnamed, unrestored),
                 design,
                 note,
                 before.cells(),
@@ -795,7 +824,10 @@ public final class Proposal {
   public synchronized Restoration decide(List<Review.FileDiff> expected, boolean keep, boolean all)
       throws IOException {
     if (keep) {
-      keepReviewedFiles(currentId(), Map.of(), expected, all);
+      var shown =
+          new Review.ComparedFiles(
+              List.of(), Map.of(), store.compare().leftAlone(), Set.of(), List.of());
+      keepReviewedFiles(currentId(), shown, expected, all);
       return new Restoration(List.of(), List.of());
     }
     return undoFiles(requireOpen(), expected, all).restoration();
@@ -827,7 +859,7 @@ public final class Proposal {
   public synchronized void keepReviewedFiles(
       Review reviewed, List<Review.FileDiff> selected, boolean all) throws IOException {
     requireReviewedFiles(reviewed, selected);
-    keepReviewedFiles(reviewed.checkpoint(), reviewed.compared().referencedData(), selected, all);
+    keepReviewedFiles(reviewed.checkpoint(), reviewed.compared(), selected, all);
   }
 
   private static void requireReviewedFiles(Review reviewed, List<Review.FileDiff> selected)
@@ -943,7 +975,7 @@ public final class Proposal {
 
   private void keepReviewedFiles(
       long reviewedCheckpoint,
-      Map<String, String> inputs,
+      Review.ComparedFiles shown,
       List<Review.FileDiff> selected,
       boolean all)
       throws IOException {
@@ -957,13 +989,13 @@ public final class Proposal {
       return;
     }
     var expected = new LinkedHashMap<>(checkpoint.digests());
-    expected.putAll(inputs);
+    expected.putAll(shown.referencedData());
     priorDecisions.forEach((path, decision) -> {
       if (decision.kept()) applyReviewedDigest(expected, path, decision.kind(), decision.digest());
     });
     for (var file : selected)
       applyReviewedDigest(expected, file.path(), file.kind(), file.digest());
-    acceptReviewed(checkpoint, expected, Optional.empty());
+    acceptReviewed(checkpoint, expected, shown.leftAlone(), Optional.empty());
   }
 
   private boolean checkReviewSelection(List<Review.FileDiff> expected, boolean all)
@@ -1060,6 +1092,7 @@ public final class Proposal {
   }
 
   private void closeAfterFileDecisions(Checkpoint checkpoint) throws IOException {
+    if (holdsUnrestored()) return;
     manualCheckpoint = false;
     store.keepTentative();
     open = false;
@@ -1130,7 +1163,7 @@ public final class Proposal {
         applyReviewedDigest(expected, file.path(), file.kind(), file.digest());
     }
     var source = namedSource;
-    acceptReviewed(checkpoint, expected, designCells);
+    acceptReviewed(checkpoint, expected, reviewed.compared().leftAlone(), designCells);
     return new Acceptance(store.retainAcceptance(List.of()), List.of(), source, acceptedAgent);
   }
 
@@ -1178,10 +1211,13 @@ public final class Proposal {
   }
 
   private void acceptReviewed(
-      Checkpoint checkpoint, Map<String, String> expected, Optional<String> designCells)
+      Checkpoint checkpoint,
+      Map<String, String> expected,
+      List<LeftAlone> shownAsLeft,
+      Optional<String> designCells)
       throws IOException {
     boolean agent = isTentativeAgentReview();
-    store.acceptReviewed(checkpoint.id(), expected, designCells);
+    store.acceptReviewed(checkpoint.id(), expected, shownAsLeft, designCells);
     finishAcceptance(checkpoint, agent);
   }
 
@@ -1329,8 +1365,9 @@ public final class Proposal {
   }
 
   /// Rejects the changes: puts the checkpoint's files back, deletes covered files created since,
-  /// and closes the proposal. The restore writes its record first, so a crash partway is finished
-  /// when the site is opened again.
+  /// and closes the proposal, unless a kit the checkpoint holds could not be put back (see
+  /// [#unrestored]). The restore writes its record first, so a crash partway is finished when the
+  /// site is opened again.
   ///
   /// @throws IllegalStateException if no proposal is open
   /// @throws IOException if a file cannot be written or deleted
@@ -1353,6 +1390,10 @@ public final class Proposal {
     }
     try {
       var done = store.reject(confirmed);
+      if (holdsUnrestored()) {
+        writeState(decisions);
+        return done;
+      }
       store.keepTentative();
       open = false;
       manualCheckpoint = false;

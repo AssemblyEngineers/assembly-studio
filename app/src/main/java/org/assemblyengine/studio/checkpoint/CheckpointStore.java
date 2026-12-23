@@ -28,6 +28,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.SitePath;
@@ -98,9 +99,14 @@ public final class CheckpointStore {
   }
 
   /// The exact accepted versions, and only the paths changed by the acceptance.
-  public record Replay(Checkpoint before, Checkpoint after, List<FileChange> changes) {
+  ///
+  /// @param leftAlone the files among `changes` that one of the two checkpoints cannot account for.
+  ///   A replay removes and overwrites none of them, and writes one only where nothing stands
+  public record Replay(
+      Checkpoint before, Checkpoint after, List<FileChange> changes, List<LeftAlone> leftAlone) {
     public Replay {
       changes = List.copyOf(changes);
+      leftAlone = List.copyOf(leftAlone);
     }
 
     /// Inputs that were already on disk but first named by the accepted design.
@@ -370,35 +376,47 @@ public final class CheckpointStore {
   /// @throws StaleReview if the checkpoint or the copied file versions differ from the review
   /// @throws IOException as for [#create]
   public synchronized Checkpoint acceptReviewed(
-      long checkpoint, Map<String, String> expectedDigests, Optional<String> designCells)
+      long checkpoint,
+      Map<String, String> expectedDigests,
+      List<LeftAlone> shownAsLeft,
+      Optional<String> designCells)
       throws IOException {
     var current = state.current();
     if (current == null || current.id() != checkpoint)
       throw new StaleReview("The checkpoint for this comparison changed.");
     requireNoUnfinishedRestore();
+    // What the checkpoint or the review holds stays held, whether or not a design still names it.
+    var scoped = new TreeSet<>(current.dataFiles());
+    for (var path : expectedDigests.keySet()) if (path.startsWith("data/")) scoped.add(path);
     var taken =
         snapshots.take(
             state.next(),
             designCells,
             storePaths,
+            List.copyOf(scoped),
             current.dataFiles(),
-            current.dataFiles(),
-            Optional.of(withKitsLeftAlone(current, expectedDigests)));
+            Optional.of(withKitsLeftAlone(current, expectedDigests, shownAsLeft)));
     commit(taken, current);
     return taken;
   }
 
-  /// No review shows the kits a comparison leaves alone, so the next checkpoint takes each that it
-  /// can hold as it is now, and none of the others. A version the review did show still stands.
-  private Map<String, String> withKitsLeftAlone(Checkpoint from, Map<String, String> reviewed)
-      throws IOException {
+  /// The review showed no versions of the kits it said it left alone, so the next checkpoint takes
+  /// each of those that it can hold as it is now, and none of the others. A kit left alone only
+  /// since the review has to match what the review did show.
+  private Map<String, String> withKitsLeftAlone(
+      Checkpoint from, Map<String, String> reviewed, List<LeftAlone> shown) throws IOException {
     var all = new HashMap<>(reviewed);
-    var left = restoreScope.inspect(from).leftAlone();
+    var said = shown.stream().map(LeftAlone::path).collect(Collectors.toSet());
+    var left =
+        restoreScope.inspect(from).leftAlone().stream()
+            .filter(kit -> said.contains(kit.path()))
+            .toList();
     if (left.isEmpty()) return reviewed;
     var data = SiteFiles.data(site);
-    var named = Set.copyOf(SiteFiles.namedData(site, SiteFiles.designFiles(site), data.files()));
+    var kept = new HashSet<>(SiteFiles.namedData(site, SiteFiles.designFiles(site), data.files()));
+    kept.addAll(from.dataFiles());
     var held = new HashSet<>(data.files());
-    held.removeAll(SiteFiles.unheldKits(site, data, named).keySet());
+    held.removeAll(SiteFiles.unheldKits(site, data, kept).keySet());
     for (var kit : left)
       if (held.contains(kit.path())) all.putIfAbsent(kit.path(), siteRestore.present(kit.path()));
       else all.remove(kit.path());
@@ -546,7 +564,7 @@ public final class CheckpointStore {
 
   private Map<String, String> found(Restoration plan) throws IOException {
     var digests = new TreeMap<String, String>();
-    for (var path : plan.filePaths()) digests.put(path, siteRestore.present(path));
+    for (var path : plan.filePaths()) digests.put(path, siteRestore.standing(path));
     return digests;
   }
 
@@ -677,7 +695,10 @@ public final class CheckpointStore {
 
   /// The name the file at `path` stands under, when the disk finds it there under another.
   private Optional<String> otherName(String path) throws IOException {
-    return SiteFiles.spelled(site, path) ? Optional.empty() : SiteFiles.spelling(site, path);
+    // A folder at the path, or a file in place of one of its folders, is no other name for it.
+    return SiteFiles.blocked(site, path) != null || SiteFiles.spelled(site, path)
+        ? Optional.empty()
+        : SiteFiles.spelling(site, path);
   }
 
   private Restoration restoreReviewedFiles(
@@ -758,12 +779,18 @@ public final class CheckpointStore {
 
   private static Replay replayBetween(Checkpoint before, Checkpoint after, Iterable<String> paths) {
     var changes = new ArrayList<FileChange>();
+    var leftAlone = new ArrayList<LeftAlone>();
     var accepted = Accepted.between(before, after);
     for (var path : paths) {
       var kind = accepted.kind(path);
-      if (kind != null) changes.add(new FileChange(path, kind, SiteFiles.dataLike(path)));
+      if (kind == null) continue;
+      changes.add(new FileChange(path, kind, SiteFiles.dataLike(path)));
+      if (accepted.leaves(path))
+        leftAlone.add(
+            new LeftAlone(
+                path, before.behindLink(path) ? LeftAlone.WAS_LINKED : LeftAlone.NOT_COVERED));
     }
-    return new Replay(before, after, changes);
+    return new Replay(before, after, changes, leftAlone);
   }
 
   /// What an acceptance did to each file, which is what replaying it may change.
@@ -786,23 +813,26 @@ public final class CheckpointStore {
       return new Accepted(before, after, knownBefore, knownAfter, moved);
     }
 
+    /// What the acceptance did to `path`, or null when it did nothing. Every earlier Studio named
+    /// these same paths and no more, so a review one of them saved as held keeps its exact scope.
     FileChange.Kind kind(String path) {
       String prior = before.digests().get(path);
       String accepted = after.digests().get(path);
-      if (Objects.equals(prior, accepted)) return null;
+      // A file first named by the accepted design may predate the edit, and stays where it is.
+      if (Objects.equals(prior, accepted) || prior == null && knownBefore.contains(path))
+        return null;
+      if (prior == null) return FileChange.Kind.ADDED;
+      return accepted == null ? FileChange.Kind.DELETED : FileChange.Kind.CHANGED;
+    }
+
+    /// Whether the change at `path` says too little to remove or overwrite a file by.
+    boolean leaves(String path) {
       boolean kit = SiteFiles.kitPath(path);
       // Left out of the accepted checkpoint, which says nothing about what became of it.
-      if (accepted == null) {
-        if (kit && knownAfter.contains(path)) return null;
-        return FileChange.Kind.DELETED;
-      }
-      if (prior != null) return FileChange.Kind.CHANGED;
-      // A file first named by the accepted design may predate the edit. Undo can remove that
-      // reference while keeping the original file. A kit the earlier side could not account for
-      // is never removed either, though one renamed from a held kit is accounted for.
-      if (knownBefore.contains(path)) return null;
-      if (kit && (moved || !before.everyKit()) && !renamed(path)) return null;
-      return FileChange.Kind.ADDED;
+      if (!after.contains(path)) return kit && knownAfter.contains(path);
+      if (before.contains(path)) return false;
+      // A kit the earlier side could not account for, though one renamed from a held kit is.
+      return before.behindLink(path) || kit && (moved || !before.everyKit()) && !renamed(path);
     }
 
     /// Whether a kit held before is now under `path`, a name that differs in case or Unicode form.
@@ -1027,6 +1057,10 @@ public final class CheckpointStore {
     if (redo) checkReplayInputs(decision);
     var changed = new LinkedHashSet<String>();
     for (var change : decision.changes()) changed.add(change.path());
+    var left =
+        decision.leftAlone().stream()
+            .map(LeftAlone::path)
+            .collect(Collectors.toCollection(LinkedHashSet::new));
     if (discard != null) {
       checkDiscardScope(from, to, redo, discard, changed);
       changed.add(discard.file());
@@ -1036,18 +1070,47 @@ public final class CheckpointStore {
     var deleted = new ArrayList<String>();
     var approved = new LinkedHashMap<String, String>();
     for (String path : changed) {
+      if (left.contains(path)) continue;
       String digest = versionIn(from, path);
       if (discard != null && path.equals(discard.file())) digest = checkDiscardedText(discard);
       else checkDecisionFile(path, digest);
       approved.put(path, digest);
       (to.contains(path) ? written : deleted).add(path);
     }
+    addLeftAlone(left, from, to, redo, written, deleted, approved);
     var scope =
         restoreScope.directoryPlan(
             to, written, deleted, RestoreScope.solveParents(changed)::contains);
-    restoreScope.check(to, scope);
+    restoreScope.check(to, scope, redo ? from : null);
     requireNothingRenamedOver(to, written, deleted);
     return new RestoreJournal(to.id(), false, redo ? from.id() : 0L, 0, scope, approved);
+  }
+
+  /// What one side cannot account for is written only where nothing stands. It is removed only when
+  /// a redo finds there what the undo put back, to make the accepted files again.
+  private void addLeftAlone(
+      Set<String> left,
+      Checkpoint from,
+      Checkpoint to,
+      boolean redo,
+      List<String> written,
+      List<String> deleted,
+      Map<String, String> approved)
+      throws IOException {
+    for (var path : left)
+      if (redo
+          && !to.contains(path)
+          && SiteFiles.blocked(site, path) == null
+          && siteRestore.present(path).equals(versionIn(from, path))) {
+        deleted.add(path);
+        approved.put(path, versionIn(from, path));
+      }
+    var removed = Set.copyOf(deleted);
+    for (var path : left)
+      if (to.contains(path) && restoreScope.free(path, removed)) {
+        written.add(path);
+        approved.put(path, MISSING_FILE);
+      }
   }
 
   /// A file renamed since the decision, which the disk finds under the name to be written, is
@@ -1111,7 +1174,7 @@ public final class CheckpointStore {
   }
 
   private void checkDecisionFile(String path, String expected) throws IOException {
-    if (!siteRestore.present(path).equals(expected))
+    if (!siteRestore.standing(path).equals(expected))
       throw new IOException(path + " changed since this decision. No files changed.");
   }
 
@@ -1135,16 +1198,21 @@ public final class CheckpointStore {
   }
 
   /// Previously unnamed inputs are dependencies of Accept, never targets of Reject.
+  ///
+  /// @param unrestored the kits among `leftAlone` whose bytes the checkpoint holds, so that it has
+  ///   to stay until they are back
   public record Comparison(
       List<FileChange> changes,
       Map<String, String> referencedData,
       List<LeftAlone> leftAlone,
-      Set<String> unnamedKits) {
+      Set<String> unnamedKits,
+      List<LeftAlone> unrestored) {
     public Comparison {
       changes = List.copyOf(changes);
       referencedData = Map.copyOf(referencedData);
       leftAlone = List.copyOf(leftAlone);
       unnamedKits = Set.copyOf(unnamedKits);
+      unrestored = List.copyOf(unrestored);
     }
   }
 
@@ -1158,7 +1226,8 @@ public final class CheckpointStore {
         restoreScope.changes(scope.plan()),
         inputs,
         scope.leftAlone(),
-        restoreScope.unnamedKits(current, scope.plan()));
+        restoreScope.unnamedKits(current, scope.plan()),
+        scope.leftAlone().stream().filter(kit -> current.contains(kit.path())).toList());
   }
 
   private Restoration plan() throws IOException {
@@ -1313,8 +1382,10 @@ public final class CheckpointStore {
     if (output.change() != null)
       throw attempt.stop(
           attempt.recorded, from, output.change().path(), output.verified(), output.change());
-    // The record is a file a person could have edited, so it is checked like a new plan.
-    restoreScope.check(from, plan);
+    // The record is a file a person could have edited, so it is checked like a new plan. Only a
+    // redo records a checkpoint before the one it goes to.
+    var leaving = journal.previousAfter();
+    restoreScope.check(from, plan, leaving == null || leaving == 0 ? null : read(leaving));
     var observed = observePendingFiles(journal);
     var approved = journal.approved();
     if (approved == null || !approved.keySet().equals(observed.keySet())) {
@@ -1374,7 +1445,7 @@ public final class CheckpointStore {
   private Map<String, String> observePendingFiles(RestoreJournal journal) throws IOException {
     var observed = new TreeMap<>(journal.confirmedFiles());
     for (var path : journal.plan().filePaths())
-      if (!observed.containsKey(path)) observed.put(path, siteRestore.present(path));
+      if (!observed.containsKey(path)) observed.put(path, siteRestore.standing(path));
     return observed;
   }
 
@@ -1411,8 +1482,7 @@ public final class CheckpointStore {
     var previousAfter = journal.previousAfter();
     var before = previousAfter == null || previousAfter == 0 ? null : read(previousAfter);
     var held = readHeldReview(journal.held(), from);
-    if (held != null && !journal.plan().filePaths().containsAll(journal.held().paths()))
-      throw new IOException("The restore omits a file held for Review.");
+    if (held != null) requireHeld(journal.plan(), held);
     var completed = applyAttempt(from, attempt, observed, resumed);
     try {
       if (previousAfter != null) commit(from, before, held);
@@ -1423,6 +1493,15 @@ public final class CheckpointStore {
       throw interrupted(from, journal, completed, failure);
     }
     if (previousAfter != null) sweep();
+  }
+
+  /// An undo that leaves a file alone holds it for Review without restoring it.
+  private static void requireHeld(Restoration plan, Replay held) throws IOException {
+    var planned = new HashSet<>(plan.filePaths());
+    held.leftAlone().forEach(file -> planned.add(file.path()));
+    for (var change : held.changes())
+      if (!planned.contains(change.path()))
+        throw new IOException("The restore omits a file held for Review.");
   }
 
   private Restoration applyAttempt(
