@@ -1742,9 +1742,11 @@ class LocalSceneTest {
     var ground = square(5, 0);
     var floor = square(5, VertexLayout.FLAG_BACKSTOP);
 
-    var named = LocalScene.pointerPick(down, null, List.of(ground), Optional.empty());
+    var named =
+        LocalScene.pointerPick(down, null, List.of(ground), distance -> false, Optional.empty());
     assertEquals(new Point(4, 4, 4), named.find(() -> false).orElseThrow().cell());
-    var none = LocalScene.pointerPick(down, null, List.of(floor), Optional.empty());
+    var none =
+        LocalScene.pointerPick(down, null, List.of(floor), distance -> false, Optional.empty());
     assertEquals(Optional.empty(), none.find(() -> false));
   }
 

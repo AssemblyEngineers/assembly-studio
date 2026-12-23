@@ -39,6 +39,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.DoublePredicate;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
@@ -2785,6 +2786,20 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   // ---- see-through ----
 
+  // The radius of the sphere the frame dims, or zero when nearby terrain is not the see-through.
+  private float seeThroughRadius() {
+    return seeThrough.showing().shown().nearby() ? SEE_THROUGH_RADIUS : 0f;
+  }
+
+  /// Where along `ray` see-through dims the world now, by the distance in lengths of the ray's
+  /// direction. Ground dimmed there hides nothing, so whoever answers the pointer reads a design
+  /// cell that shows behind it. Call on the event thread. The answer holds what it needs, so a
+  /// worker can ask it.
+  public DoublePredicate dimmedAlong(Ray ray) {
+    return GlScene.SeeThrough.of(pose.camera(), seeThroughRadius(), seeThrough.showing().boxes())
+        .dimmed(ray);
+  }
+
   /// Whether see-through shows anything: the terrain near the camera's target, or an element.
   public boolean isSeeThrough() {
     return seeThrough.showing().shown().on();
@@ -4128,7 +4143,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         background.getRed() / 255f,
         background.getGreen() / 255f,
         background.getBlue() / 255f,
-        seeThrough.showing().shown().nearby() ? SEE_THROUGH_RADIUS : 0f,
+        seeThroughRadius(),
         MarkStyle.fromTheme(),
         openingPreview.placement(),
         rendering.revision(),

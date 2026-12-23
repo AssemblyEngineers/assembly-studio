@@ -4,6 +4,7 @@ import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
+import java.util.function.DoublePredicate;
 import org.assemblyengine.studio.serve.Point;
 
 /// Finds the cell of the world a ray reaches first, from the faces the scene already holds.
@@ -41,6 +42,26 @@ public final class WorldCellPick {
     return crossing == null ? Double.POSITIVE_INFINITY : crossing[0];
   }
 
+  /// Whether what lies `distance` along the ray shows through ground that see-through dims: the
+  /// ray's nearest face is dimmed, and every face short of `distance` is too. A dimmed face hides
+  /// nothing behind it, and any other face does.
+  ///
+  /// @param nearest what [#pick] found on this ray, or null for no face, which hides nothing and is
+  ///   not ground to see through
+  /// @param dimmed the distances along the ray at which see-through dims a face
+  public static boolean showsThrough(
+      Ray ray,
+      CutRegion cut,
+      List<TileMesh> meshes,
+      Hit nearest,
+      double distance,
+      DoublePredicate dimmed,
+      BooleanSupplier cancelled) {
+    if (nearest == null || !dimmed.test(nearest.distance())) return false;
+    var whole = scan(new RayPick(ray, cut, dimmed), meshes, cancelled);
+    return whole == null || distance <= whole.distance();
+  }
+
   /// The nearest cell whose face the ray crosses, or null when it crosses none.
   ///
   /// @param cut the cells the view leaves out, or null for no cutaway
@@ -52,7 +73,10 @@ public final class WorldCellPick {
   /// cancelled pick answers null. A ray that grazes the ground reads every face of every tile it
   /// passes over, which is too long for the thread that paints.
   public static Hit pick(Ray ray, CutRegion cut, List<TileMesh> meshes, BooleanSupplier cancelled) {
-    var pick = new RayPick(ray, cut);
+    return scan(new RayPick(ray, cut, distance -> false), meshes, cancelled);
+  }
+
+  private static Hit scan(RayPick pick, List<TileMesh> meshes, BooleanSupplier cancelled) {
     for (var mesh : meshes) {
       if (cancelled.getAsBoolean()) return null;
       pick.scan(mesh);
@@ -67,14 +91,17 @@ public final class WorldCellPick {
     private final double[] origin, direction;
     private final double ceiling;
     private final CutRegion cut;
+    // The distances at which the search looks past a face.
+    private final DoublePredicate passed;
     private final double[][] corners = new double[4][3];
     private double best = Double.POSITIVE_INFINITY;
     private double normalX, normalY, normalZ;
     private boolean exact, floor;
 
-    RayPick(Ray ray, CutRegion cut) {
+    RayPick(Ray ray, CutRegion cut, DoublePredicate passed) {
       this.ray = ray;
       this.cut = cut;
+      this.passed = passed;
       origin = ray.origin();
       direction = ray.direction();
       // GlScene discards the points inside the region and keeps those on its edge, so the underside
@@ -135,7 +162,7 @@ public final class WorldCellPick {
           (nx * (first[0] - origin[0]) + ny * (first[1] - origin[1]) + nz * (first[2] - origin[2]))
               / facing;
       // Equal crossings keep the first face in scene order.
-      if (t < 0 || t >= best) return;
+      if (t < 0 || t >= best || passed.test(t)) return;
       double px = origin[0] + t * direction[0];
       double py = origin[1] + t * direction[1];
       double pz = origin[2] + t * direction[2];

@@ -106,6 +106,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.DoublePredicate;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -1117,6 +1118,48 @@ final class GlScene {
 
     SeeThrough(float x, float y, float z, float radius) {
       this(x, y, z, radius, List.of());
+    }
+
+    /// The see-through of a frame `camera` draws, whose sphere is around the camera's target.
+    static SeeThrough of(Camera camera, float radius, List<LanguageServer.Box> element) {
+      return new SeeThrough(
+          (float) camera.x(), (float) camera.y(), (float) camera.z(), radius, element);
+    }
+
+    /// Where along `ray` a face of the world is dimmed, by its distance in lengths of the ray's
+    /// direction. A dimmed face is blended without writing depth, so what lies behind it is drawn,
+    /// and picking has to look past it too. This is the fragment shader's `uSeePass` test put as a
+    /// question about a ray. Keep the two in step.
+    DoublePredicate dimmed(Ray ray) {
+      var from = ray.origin();
+      var toward = ray.direction();
+      if (!element.isEmpty()) {
+        double far = farSide(ray);
+        return distance -> distance < far;
+      }
+      return distance -> {
+        double dx = from[0] + distance * toward[0] - x;
+        double dy = from[1] + distance * toward[1] - y;
+        double dz = from[2] + distance * toward[2] - z;
+        return dx * dx + dy * dy + dz * dz < (double) radius * radius;
+      };
+    }
+
+    // What SeeThroughDepth draws at a pixel, for the pixel's ray: the farthest the ray leaves any
+    // of the element's grown boxes, or zero when it crosses none.
+    private double farSide(Ray ray) {
+      double margin = SeeThroughDepth.MARGIN;
+      double far = 0;
+      for (var box : element) {
+        var crossing =
+            ray.crossing(
+                new double[] {box.minX() - margin, box.minY() - margin, box.minZ() - margin},
+                new double[] {
+                  box.maxX() + 1 + margin, box.maxY() + 1 + margin, box.maxZ() + 1 + margin
+                });
+        if (crossing != null) far = Math.max(far, crossing[1]);
+      }
+      return far;
     }
   }
 
