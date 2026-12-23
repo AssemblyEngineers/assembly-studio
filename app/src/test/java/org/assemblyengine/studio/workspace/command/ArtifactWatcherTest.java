@@ -230,5 +230,7 @@ class ArtifactWatcherTest {
     assertFalse(ArtifactWatcher.designFile(Path.of("plots/.hidden/east.ae")));
     assertFalse(ArtifactWatcher.designFile(Path.of(".ae/plans/p/x.ae")));
     assertFalse(ArtifactWatcher.designFile(Path.of("data/notes.json")));
+    assertTrue(ArtifactWatcher.designFile(Path.of("data/kits/wall.aekit")));
+    assertFalse(ArtifactWatcher.designFile(Path.of(".ae/libraries/a/data/kits/wall.aekit")));
   }
 }
