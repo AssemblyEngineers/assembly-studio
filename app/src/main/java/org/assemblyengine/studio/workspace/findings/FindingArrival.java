@@ -75,10 +75,9 @@ public final class FindingArrival {
       Findings.Finding finding,
       Presentation presentation) {
     switch (result) {
-      case INVALID -> status.message("This finding has no usable location in a design file.");
+      case INVALID -> status.message("This finding has no usable location.");
       case UNAVAILABLE ->
-          status.message(
-              "Studio couldn’t go to the finding because its design file is unavailable.");
+          status.message("Studio couldn’t go to the finding because its file is unavailable.");
       case OPENED -> opened(finding, presentation);
     }
   }

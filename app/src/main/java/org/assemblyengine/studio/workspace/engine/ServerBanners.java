@@ -170,7 +170,9 @@ public final class ServerBanners {
     return new Banner(
         Banner.Kind.WARN,
         recordedDemo ? "Recorded demo: design checks paused." : "Design checks paused.",
-        "A design file has a syntax finding.",
+        name.endsWith(".aekit")
+            ? "A kit file has a syntax finding."
+            : "A design file has a syntax finding.",
         recordedDemo
             ? "These findings are recorded sample data and do not update from edits."
             : "Fix the syntax finding to check the whole design again.",
