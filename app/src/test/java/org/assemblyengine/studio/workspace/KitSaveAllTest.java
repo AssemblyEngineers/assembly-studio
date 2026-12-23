@@ -149,6 +149,133 @@ class KitSaveAllTest {
     }
   }
 
+  @Test
+  void saveAllWaitsForTheRunBeforeIt() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editors = paintEveryKit(site);
+      site.engine.hold();
+
+      edt(() -> {
+        site.view.run("file.save-all");
+        assertEquals(
+            "Wait for the kits to finish saving.", site.view.unavailableReason("file.save-all"));
+        return null;
+      });
+      releaseSave(site);
+
+      awaitSaved(editors);
+      edt(() -> null);
+      edt(() -> {
+        assertEquals("The kit has no unsaved changes.", site.view.unavailableReason(KitPanes.SAVE));
+        assertFalse(site.view.kitPanes().savingAll());
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void aKitAlreadyBeingSavedIsWaitedForAndNotSavedTwice() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editors = paintEveryKit(site);
+      site.engine.hold();
+
+      edt(() -> {
+        site.view.kitPanes().save(editors.getFirst());
+        site.view.run("file.save-all");
+        return null;
+      });
+      releaseSave(site);
+
+      awaitSaved(editors);
+      edt(() -> null);
+      assertEquals("Saved data/kits/wall.aekit.", site.status());
+      assertEquals(KITS.size(), site.engine.paints().size());
+    }
+  }
+
+  @Test
+  void aKitPaintedSinceItsOwnSaveBeganIsSavedAgain() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      KitSite.paint(editor);
+      site.engine.hold();
+
+      edt(() -> {
+        site.view.kitPanes().save(editor);
+        editor.moveTo(0, 0);
+        editor.paintCell();
+        site.view.run("file.save-all");
+        return null;
+      });
+      releaseSave(site);
+
+      awaitSaved(List.of(editor));
+      assertEquals(ELSEWHERE, site.text());
+      assertEquals(2, site.engine.paints().size());
+    }
+  }
+
+  @Test
+  void saveAllWaitsForAFileOperationThoughAKitIsUnsaved() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      KitSite.paint(editor);
+
+      edt(() -> {
+        site.view.editorPanel().current().editor.area().setText("# edited\n");
+        site.view.run("file.save-all");
+        // The design file is being written, and the kit is still unsaved.
+        assertTrue(editor.changed());
+        assertEquals(
+            "Wait for the current file operation.", site.view.unavailableReason("file.save-all"));
+        return null;
+      });
+
+      awaitSaved(List.of(editor));
+    }
+  }
+
+  @Test
+  void theSummaryStandsWhenTheFilesAreReadAfterTheQuestions() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editors = paintEveryKit(site);
+      refuse(site, KITS.getFirst(), KITS.getLast());
+      Files.delete(site.root.resolve(KITS.get(1)));
+      edt(() -> {
+        site.view.run("file.save-all");
+        return null;
+      });
+      awaitState(() -> !site.view.kitPanes().savingAll(), "every save to end");
+      var summary = site.status();
+      assertTrue(summary.startsWith("Studio didn’t save data/kits/a.aekit, "), summary);
+      edt(() -> {
+        assertEquals(
+            "data/kits/a.aekit changed on disk. Your painting is still open.",
+            editors.getFirst().outsideChange());
+        assertEquals(
+            "data/kits/b.aekit was deleted. Your painting is still open.",
+            editors.get(1).outsideChange());
+        return null;
+      });
+
+      // The window has its focus back, and follows the disk.
+      var answers = KitDiskTest.hold(site);
+      KitDiskTest.follow(site);
+      awaitState(() -> answers.size() == KITS.size(), "a reading of each kit");
+      KitDiskTest.release(answers);
+
+      assertEquals(summary, site.status());
+    }
+  }
+
+  /// Lets a held save through: the painting, and then what the engine is asked after it.
+  private static void releaseSave(KitSite site) throws Exception {
+    awaitState(() -> site.engine.waiting() == 1, "the painting asked");
+    site.engine.release();
+    edt(() -> null);
+    site.engine.release();
+  }
+
   /// Opens a grid on each of the kits, in their order, and paints a cell of it.
   private static List<KitEditor> paintEveryKit(KitSite site) throws Exception {
     var editors = new ArrayList<KitEditor>();

@@ -96,6 +96,7 @@ record EditorCommands(
 
   private String saveAllReason(Supplier<KitPanes> kits) {
     var panes = kits.get();
+    if (panes != null && panes.savingAll()) return "Wait for the kits to finish saving.";
     // A painted kit can be saved with no design file open.
     if (editor.busyReason() == null && panes != null && panes.unsaved()) return null;
     return fileReason();

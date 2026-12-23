@@ -120,6 +120,10 @@ final class KitPanes implements AutoCloseable {
   private final Set<Path> gridded = new HashSet<>();
   // The file Save kit saves once its grid, read again, is back, or null.
   private Path lastRereading;
+  // The saves under way, for Save all to wait for.
+  private final Map<KitEditor, CompletableFuture<Optional<String>>> writing = new HashMap<>();
+  // How many runs of Save all have kits left to save.
+  private int batches;
   private Executor answers = SwingUtilities::invokeLater;
 
   KitPanes(KitPlaces places, Path root) {
@@ -616,6 +620,18 @@ final class KitPanes implements AutoCloseable {
     kit.view().reread(read.document());
   }
 
+  /// A save that keeps the painting has just been told what became of the file. The grid takes the
+  /// notice now, so the reading that follows the dialog has nothing new to put in the status bar.
+  private int answered(KitEditor editor, int choice) {
+    var kit = opened(editor);
+    boolean keeps = choice != KitEditor.OVERWRITE && choice != KitEditor.RELOAD;
+    if (!keeps || kit == null || kit.view() == null) return choice;
+    if (Files.notExists(editor.file())) lost.put(kit.file(), Lost.DELETED);
+    else lost.remove(kit.file());
+    editor.outsideChange(lost.containsKey(kit.file()) ? lostNotice(kit) : changedNotice(editor));
+    return choice;
+  }
+
   /// Holds back what later readings of kit files find until the test lets it through.
   void answerReadsForTest(Executor executor) {
     answers = executor;
@@ -855,7 +871,7 @@ final class KitPanes implements AutoCloseable {
       places.refreshAvailability().run();
     });
     editor.onConflict(
-        changed -> places.decideConflict().applyAsInt(relative),
+        changed -> answered(editor, places.decideConflict().applyAsInt(relative)),
         () -> {
           close(editor);
           reopen.run();
@@ -944,6 +960,7 @@ final class KitPanes implements AutoCloseable {
     var reported =
         saving.whenComplete((outcome, failure) -> {
           pendingSaves.remove(saving);
+          if (!editor.saving()) writing.remove(editor);
           if (outcome != null)
             places.commands().status(outcome.orElse("Saved " + editor.shownPath() + "."));
           // The save wrote the file, so it is there to read.
@@ -951,6 +968,7 @@ final class KitPanes implements AutoCloseable {
           if (!editor.saving() && readAfterSave.remove(file)) reread(file);
           places.refreshAvailability().run();
         });
+    if (!reported.isDone()) writing.put(editor, reported);
     places.refreshAvailability().run();
     return reported;
   }
@@ -981,12 +999,26 @@ final class KitPanes implements AutoCloseable {
     return !pendingSaves.isEmpty();
   }
 
-  /// Saves every kit with unsaved painting in turn, each as its own Save does. One that is refused
-  /// does not stop the others. The status bar then names those not saved, and `done` hears whether
-  /// no painting is left unsaved.
+  /// Saves every kit with unsaved painting in turn, each as its own Save does. A kit already being
+  /// saved is waited for, and saved again only if it still has painting. One that is refused does
+  /// not stop the others. The status bar then names those not saved, and `done` hears whether no
+  /// painting is left unsaved.
   void saveAll(Consumer<Boolean> done) {
     var painted = editors().stream().filter(KitEditor::changed).toList();
-    saveEach(new ArrayDeque<>(painted), new ArrayList<>(), done);
+    batches++;
+    saveEach(
+        new ArrayDeque<>(painted),
+        new ArrayList<>(),
+        saved -> {
+          batches--;
+          places.refreshAvailability().run();
+          done.accept(saved);
+        });
+  }
+
+  /// Whether a run of Save all has kits left to save.
+  boolean savingAll() {
+    return batches > 0;
   }
 
   private void saveEach(Deque<KitEditor> left, List<Refusal> refused, Consumer<Boolean> done) {
@@ -994,6 +1026,19 @@ final class KitPanes implements AutoCloseable {
     if (next == null) {
       if (!refused.isEmpty()) places.commands().status(summary(refused));
       done.accept(refused.isEmpty() && !unsaved());
+      return;
+    }
+    var underWay = writing.get(next);
+    if (underWay != null) {
+      underWay.whenComplete((outcome, failure) -> {
+        // A save that reloaded the file has closed this grid.
+        if (opened(next) != null) left.addFirst(next);
+        saveEach(left, refused, done);
+      });
+      return;
+    }
+    if (!next.changed()) {
+      saveEach(left, refused, done);
       return;
     }
     save(next)
