@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import java.lang.reflect.Proxy;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import org.assemblyengine.studio.actions.SiteActions;
@@ -22,6 +23,10 @@ public final class WorkspaceParts {
 
   public static void close(WorkspaceView view, String pane) {
     view.dockHost().closePane(pane);
+  }
+
+  public static void openText(WorkspaceView view, Path file) {
+    view.editorPanel().open(file, 1, 1);
   }
 
   /// An element that waits for a solve, as the engine's finding says it: `cause` is `stale`,

@@ -165,7 +165,7 @@ final class CaptureSites {
       }
 
       section gate {
-        bay = 1
+        bay = 200
         at = [0, 0]
         rows = [
           "b...b",
@@ -190,6 +190,8 @@ final class CaptureSites {
       }
       """;
 
+  private static final String LIBRARY = "{\"uses\": []}\n";
+
   private static final String LIBRARY_KIT =
       """
       kit deck {
@@ -212,20 +214,27 @@ final class CaptureSites {
     var own = Files.createDirectories(site.resolve("data/kits"));
     Files.writeString(own.resolve("wall.aekit"), WALL_KIT);
     Files.writeString(own.resolve("arch.aekit"), BROKEN_KIT);
-    var library = "{\"uses\": []}\n";
-    var files =
-        "[[\"data/kits/deck.aekit\",\"sha256:%s\"],[\"library.json\",\"sha256:%s\"]]"
-            .formatted(digest(LIBRARY_KIT), digest(library));
-    var fingerprint = digest(files);
+    var fingerprint = libraryFingerprint();
     var store = site.resolve(".ae/libraries").resolve(fingerprint);
     Files.createDirectories(store.resolve("data/kits"));
-    Files.writeString(store.resolve("library.json"), library);
-    Files.writeString(store.resolve("data/kits/deck.aekit"), LIBRARY_KIT);
+    Files.writeString(store.resolve("library.json"), LIBRARY);
+    Files.writeString(site.resolve(libraryKit()), LIBRARY_KIT);
     Files.writeString(
         site.resolve("ae.lock"),
         "{\"components\":{},\"libraries\":{\"fixture.halls\":\"sha256:%s\"}}\n"
             .formatted(fingerprint));
     return site;
+  }
+
+  /// The locked library's kit, as a path in the site [#kits] writes.
+  static Path libraryKit() {
+    return Path.of(".ae/libraries", libraryFingerprint(), "data/kits/deck.aekit");
+  }
+
+  private static String libraryFingerprint() {
+    return digest(
+        "[[\"data/kits/deck.aekit\",\"sha256:%s\"],[\"library.json\",\"sha256:%s\"]]"
+            .formatted(digest(LIBRARY_KIT), digest(LIBRARY)));
   }
 
   private static String digest(String text) {
