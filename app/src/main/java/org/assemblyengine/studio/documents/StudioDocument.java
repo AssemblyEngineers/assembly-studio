@@ -182,9 +182,7 @@ public final class StudioDocument {
     if (!current.startsWith(siteRoot)
         || !current.equals(path)
         || !path.getParent().toRealPath().equals(path.getParent())) {
-      throw new SiteFileFailure(
-          requestedPath.getFileName()
-              + " now points to a different file. Restore the original file location.");
+      throw movedFile();
     }
   }
 
@@ -233,6 +231,59 @@ public final class StudioDocument {
     if (!approved.belongsTo(this))
       throw new IllegalArgumentException("Conflict belongs to another document");
     return replace(approved.disk);
+  }
+
+  /// [#trySave] for a kit file, whose folder can be gone as well, as after a checkout of a branch
+  /// without it. The file is then gone: the save conflicts, and overwriting makes the folder again.
+  public Optional<SaveConflict> trySaveRemakingFolder() throws IOException {
+    return replaceRemakingFolder(diskBaseline);
+  }
+
+  /// [#tryOverwrite] that makes the file's folder again if it is gone.
+  public Optional<SaveConflict> tryOverwriteRemakingFolder(SaveConflict approved)
+      throws IOException {
+    if (!approved.belongsTo(this))
+      throw new IllegalArgumentException("Conflict belongs to another document");
+    return replaceRemakingFolder(approved.disk);
+  }
+
+  private Optional<SaveConflict> replaceRemakingFolder(DiskVersion expected) throws IOException {
+    if (siteRoot != null
+        && readOnlyReason() == null
+        && Files.notExists(path.getParent(), LinkOption.NOFOLLOW_LINKS)) {
+      walkToFolder(false);
+      if (!expected.equals(DiskVersion.MISSING))
+        return Optional.of(new SaveConflict(this, DiskVersion.MISSING));
+      walkToFolder(true);
+    }
+    return replace(expected);
+  }
+
+  /// Walks from the site to the file's folder one name at a time and follows no link, so that no
+  /// folder is ever made through one.
+  ///
+  /// @param make whether to make what is missing, or only to refuse what is in the way
+  private void walkToFolder(boolean make) throws IOException {
+    if (!siteRoot.toRealPath().equals(siteRoot))
+      throw new SiteFileFailure("The site folder moved.");
+    var relative = siteRoot.relativize(path);
+    SitePath.requireWritable(siteRoot, relative);
+    var folder = siteRoot;
+    for (var name : relative.getParent()) {
+      folder = folder.resolve(name);
+      if (Files.notExists(folder, LinkOption.NOFOLLOW_LINKS)) {
+        if (!make) return;
+        Files.createDirectory(folder);
+      } else if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) {
+        throw movedFile();
+      }
+    }
+  }
+
+  private SiteFileFailure movedFile() {
+    return new SiteFileFailure(
+        requestedPath.getFileName()
+            + " now points to a different file. Restore the original file location.");
   }
 
   private Optional<SaveConflict> replace(DiskVersion expected) throws IOException {
