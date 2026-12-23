@@ -1238,7 +1238,8 @@ public final class MutationPanel extends DialogScaffold {
       Optional<String> live) {
     var report = MutationRunText.reported(result, run.review());
     reportedReceipt = report.receipt();
-    offerCells(report.findings());
+    offerCells(
+        CompletionEvidence.of(run).inWorldOf(run.review().server().name(), report.findings()));
     displayedVerification = live;
     displayedState = runCheck.verification(run);
     say(
