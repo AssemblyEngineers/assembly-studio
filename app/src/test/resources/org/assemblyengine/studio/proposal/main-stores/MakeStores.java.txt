@@ -1,0 +1,118 @@
+package org.assemblyengine.studio.proposal;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.assemblyengine.studio.checkpoint.FileWrites;
+import org.assemblyengine.studio.contracts.SitePath;
+
+/// Writes the sites and checkpoint stores under `main-stores`. Compile and run it against the
+/// classes of the Studio version whose stores are wanted, not against this branch.
+public class MakeStores {
+  private static final String DEEP = "data/a/b/c/d/e/f/g/x.aekit";
+
+  public static void main(String[] args) throws Exception {
+    var out = Path.of(args[0]).toAbsolutePath();
+    openTurn(out.resolve("open-turn"));
+    accepted(out.resolve("accepted-new-kit"), "accepted");
+    accepted(out.resolve("held-new-kit"), "held");
+    accepted(out.resolve("stopped-undo"), "stopped");
+  }
+
+  private static void openTurn(Path to) throws Exception {
+    var work = Files.createTempDirectory("stores").toRealPath();
+    var site = Files.createDirectories(work.resolve("site"));
+    write(site, "site.ae", "site yard {\n}\n");
+    write(
+        site,
+        "d.ae",
+        "span deck {\n  source = \"kits/wall.aekit\"\n  far = \"a/b/c/d/e/f/g/x.aekit\"\n"
+            + "  line = \"roads/curve.txt\"\n}\n");
+    write(site, "data/kits/wall.aekit", "wall\n");
+    write(site, "data/kits/spare.aekit", "spare, which no design names\n");
+    write(site, DEEP, "deep\n");
+    write(site, "data/roads/curve.txt", "curve\n");
+    write(site, ".ae/earthworks/state.json", "{\"level\": 1}\n");
+    var proposal = Proposal.open(work.resolve("cache"), site);
+    proposal.setCheckpointStores(List.of(".ae/earthworks"));
+    proposal.startAgentTurn(Optional.empty());
+    keep(work, to);
+  }
+
+  private static void accepted(Path to, String then) throws Exception {
+    var work = Files.createTempDirectory("stores").toRealPath();
+    var site = Files.createDirectories(work.resolve("site"));
+    var cache = work.resolve("cache");
+    write(site, "site.ae", "site yard {\n}\n");
+    write(site, "data/kits/old.aekit", "old, which no design names\n");
+    var proposal = Proposal.open(cache, site);
+    proposal.start(Optional.empty());
+    write(site, "d.ae", "span deck {\n  source = \"kits/new.aekit\"\n}\n");
+    write(site, "data/kits/new.aekit", "new\n");
+    var accepted =
+        proposal.acceptForHistory(proposal.review(Optional.empty(), ""), Optional.empty());
+    if (then.equals("held")) proposal.replayAcceptance(accepted, false);
+    if (then.equals("stopped")) stopAfterTheLastDelete(cache, site, accepted);
+    keep(work, to);
+  }
+
+  /// A crash while undoing the acceptance, after its last change to the site and before the store
+  /// records that the change is made.
+  private static void stopAfterTheLastDelete(Path cache, Path site, Proposal.Acceptance accepted)
+      throws IOException {
+    var deletes = new AtomicInteger();
+    var writes =
+        new FileWrites() {
+          @Override
+          public void put(SitePath.Observation source, Path target) throws IOException {
+            ATOMIC.put(source, target);
+          }
+
+          @Override
+          public void delete(Path target) throws IOException {
+            ATOMIC.delete(target);
+            if (deletes.incrementAndGet() == 2) throw new Crash();
+          }
+        };
+    var proposal = Proposal.open(cache, site, writes);
+    var again = proposal.keepAcceptedProposal();
+    try {
+      proposal.replayAcceptance(again, false);
+      throw new AssertionError("The undo did not delete two files.");
+    } catch (Crash expected) {
+      // The journal stays for the next open.
+    }
+  }
+
+  private static final class Crash extends Error {}
+
+  private static void write(Path site, String path, String text) throws IOException {
+    var file = site.resolve(path);
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, text);
+  }
+
+  /// Copies the site and the one store folder, whose name a test gets again from its own copy.
+  private static void keep(Path work, Path to) throws IOException {
+    copy(work.resolve("site"), to.resolve("site"));
+    try (var stores = Files.list(work.resolve("cache"))) {
+      for (var store : stores.filter(Files::isDirectory).toList()) copy(store, to.resolve("store"));
+    }
+    // The absolute path of the temporary site, which nothing reads back.
+    Files.writeString(to.resolve("store").resolve("site.txt"), "site\n");
+  }
+
+  private static void copy(Path from, Path to) throws IOException {
+    try (var walk = Files.walk(from)) {
+      for (var path : walk.sorted(Comparator.naturalOrder()).toList()) {
+        var target = to.resolve(from.relativize(path).toString());
+        if (Files.isDirectory(path)) Files.createDirectories(target);
+        else Files.copy(path, target);
+      }
+    }
+  }
+}
