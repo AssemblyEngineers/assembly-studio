@@ -193,15 +193,14 @@ final class CheckpointReview {
   ProposalWork.Operation<ProposalController.AgentTurn> prepareTurn(Proposal proposal)
       throws InterruptedException {
     if (proposal.isOpen()) {
-      return () ->
-          new ProposalController.AgentTurn(
-              proposal.checkpoint().orElseThrow().id(), false, proposal.leftAlone());
+      long id = proposal.checkpoint().orElseThrow().id();
+      return () -> new ProposalController.AgentTurn(id, false, leftAlone(proposal));
     }
     var found = cellsPath();
     return () -> {
       var made = proposal.startAgentTurn(found.path());
       keptCells(made.id(), found);
-      return new ProposalController.AgentTurn(made.id(), true, proposal.leftAlone());
+      return new ProposalController.AgentTurn(made.id(), true, leftAlone(proposal));
     };
   }
 
@@ -252,6 +251,16 @@ final class CheckpointReview {
         Optional.empty());
   }
 
+  /// What the agent is warned about is advice. A comparison that fails must not stop the turn,
+  /// which may be the one that repairs the file it failed on.
+  private static List<LeftAlone> leftAlone(Proposal proposal) {
+    try {
+      return proposal.leftAlone();
+    } catch (IOException unreadable) {
+      return List.of();
+    }
+  }
+
   private static String cannotRestore(List<LeftAlone> files) {
     return files.isEmpty() ? "" : " Studio can’t restore " + LeftAlone.list(files, 3, ", ") + ".";
   }
@@ -295,11 +304,16 @@ final class CheckpointReview {
   }
 
   Undo prepareFileUndo(Proposal proposal, Decision decision) {
+    // Undoing one file says nothing about the others; undoing them all does.
+    var left =
+        decision.command().singleFile()
+            ? List.<LeftAlone>of()
+            : decision.comparison().compared().leftAlone();
     return new Undo(
         decision,
         Review.restorationFor(decision.files()),
-        List.of(),
-        () -> rejectFiles(proposal, decision));
+        left,
+        () -> rejectFiles(proposal, decision, left));
   }
 
   Undo prepareCheckpointUndo(Proposal proposal, Decision decision) throws IOException {
@@ -310,13 +324,14 @@ final class CheckpointReview {
         decision, confirmed.plan(), confirmed.leftAlone(), () -> reject(proposal, confirmed));
   }
 
-  private Restored rejectFiles(Proposal proposal, Decision decision) throws IOException {
+  private Restored rejectFiles(Proposal proposal, Decision decision, List<LeftAlone> left)
+      throws IOException {
     var restored =
         proposal.undoReviewedFiles(
             decision.comparison(), decision.files(), !decision.command().singleFile());
     var applied =
         new AppliedRestore(decision.view().checkpoint().orElseThrow(), restored.restoration());
-    return new Restored(applied, listFilesAfterRestore(), restored.backup());
+    return new Restored(applied, listFilesAfterRestore(), restored.backup(), left);
   }
 
   Restored reject(Proposal proposal, Recovery confirmed) throws IOException {

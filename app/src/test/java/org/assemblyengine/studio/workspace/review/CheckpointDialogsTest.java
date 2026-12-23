@@ -25,6 +25,7 @@ import org.assemblyengine.studio.checkpoint.CheckpointStore.Recovery;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Saved;
 import org.assemblyengine.studio.checkpoint.FileChange.Kind;
+import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.proposal.Proposal.NamedSource;
 import org.assemblyengine.studio.proposal.ProposalView;
@@ -159,6 +160,23 @@ class CheckpointDialogsTest {
       return null;
     });
     shoot("checkpoint-undo-prior", dialog);
+  }
+
+  @Test
+  void anUndoQuestionNamesTheFilesItLeavesAndWhy() throws Exception {
+    var state = view(true, Optional.empty(), Map.of());
+    var decision =
+        undoDecision(state, List.of(changed("gate.ae")), Command.UNDO_CHANGES, null)
+            .rejection(Review.restorationFor(List.of(changed("gate.ae"))))
+            .leaving(List.of(new LeftAlone("data/kits/link.aekit", "it is a link")));
+    onEdt(() -> {
+      var dialog = CheckpointDialogs.undo(decision, List.of(), () -> {});
+      assertEquals(
+          "Studio leaves these files as they are:\ndata/kits/link.aekit (it is a link)\n\n"
+              + "Nothing changes in the world.",
+          text(dialog, "rejectConsequences"));
+      return null;
+    });
   }
 
   @Test
