@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.kits.KitEditor;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -89,12 +90,36 @@ class KitSaveAllTest {
       assertEquals(ELSEWHERE, Files.readString(site.root.resolve(KITS.getFirst())));
       assertEquals(ELSEWHERE, Files.readString(site.root.resolve(KITS.getLast())));
       assertEquals(
-          "data/kits/a.aekit changed on disk. Nothing saved; your painting is still open. "
+          "Studio didn’t save data/kits/a.aekit, data/kits/wall.aekit. "
+              + "data/kits/a.aekit changed on disk. Nothing saved; your painting is still open. "
               + "data/kits/wall.aekit changed on disk. Nothing saved; your painting is still open.",
           site.status());
       edt(() -> {
         assertTrue(editors.getFirst().changed());
         assertTrue(editors.getLast().changed());
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void aReasonThatEveryRefusedKitSharesIsSaidOnceAfterTheirNames() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editors = paintEveryKit(site);
+      site.engine.state(LanguageServer.State.STOPPED);
+
+      edt(() -> {
+        site.view.run("file.save-all");
+        return null;
+      });
+
+      awaitState(() -> !site.view.kitPanes().saving(), "every save to end");
+      assertEquals(
+          "Studio didn’t save data/kits/a.aekit, data/kits/b.aekit, data/kits/wall.aekit. "
+              + "The engine stopped. Your painting is still open. Save when the engine is ready.",
+          site.status());
+      edt(() -> {
+        assertTrue(editors.stream().allMatch(KitEditor::changed));
         return null;
       });
     }
