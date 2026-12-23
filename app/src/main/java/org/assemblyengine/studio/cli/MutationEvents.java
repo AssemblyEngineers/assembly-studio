@@ -301,11 +301,7 @@ public final class MutationEvents {
     if (!(event.get("findings") instanceof List<?> findings) || findings.isEmpty())
       throw bad("invalid findings");
     var parsed = new ArrayList<EngineFinding>();
-    for (Object finding : findings) {
-      var value = object(finding);
-      keys(value, Set.of("code", "cause", "message"), Set.of("path", "line", "column", "name"));
-      parsed.add(EngineFinding.parse(value));
-    }
+    for (Object finding : findings) parsed.add(EngineFinding.parse(object(finding)));
     return new Terminal("refused", null, null, null, null, null, parsed, null, null, null);
   }
 

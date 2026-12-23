@@ -151,11 +151,7 @@ public final class CheckEvents {
   private static List<EngineFinding> findings(Map<String, Object> event, String key) {
     if (!(event.get(key) instanceof List<?> values)) throw bad("invalid findings");
     var result = new ArrayList<EngineFinding>();
-    for (Object value : values) {
-      var finding = object(value);
-      keys(finding, Set.of("code", "cause", "message"), Set.of("path", "name"));
-      result.add(EngineFinding.parse(finding));
-    }
+    for (Object value : values) result.add(EngineFinding.parse(object(value)));
     return result;
   }
 

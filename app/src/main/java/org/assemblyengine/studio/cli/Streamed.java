@@ -113,11 +113,7 @@ final class Streamed {
           throw bad("invalid refusal or exit");
         }
         var findings = new ArrayList<EngineFinding>();
-        for (Object item : list) {
-          var finding = object(item);
-          keys(finding, Set.of("code", "cause", "message"), Set.of("path", "name"));
-          findings.add(EngineFinding.parse(finding));
-        }
+        for (Object item : list) findings.add(EngineFinding.parse(object(item)));
         yield new EngineOutcome.Refused<>(findings);
       }
       case "failed" -> {
