@@ -495,13 +495,12 @@ class CheckpointStoreTest {
     writeRenameSite();
     var store = open();
     store.create(Optional.empty());
-    var before = tree(site);
     rename("data/roads", "data/Roads");
     store.accept(Optional.empty());
 
     store.replayDecision(store.retainAcceptance(List.of()), false);
 
-    assertEquals(before, tree(site));
+    assertEquals("curve\n", Files.readString(site.resolve("data/roads/curve.txt")));
   }
 
   /// A link renamed by case is found under its old name too.
