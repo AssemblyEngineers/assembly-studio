@@ -117,7 +117,11 @@ public final class KitView extends StudioPanel {
   }
 
   private void refresh() {
-    if (closed || editor != null) return;
+    if (closed) return;
+    if (editor != null) {
+      editor.engineChanged();
+      return;
+    }
     var state = engine.state();
     var unready = EngineKits.unready(state);
     if (unready != null) {
@@ -184,8 +188,8 @@ public final class KitView extends StudioPanel {
     }
     editor =
         readOnly == null
-            ? new KitEditor(document, shownPath, grids.kit(), kits)
-            : KitEditor.readOnly(document, shownPath, grids.kit(), readOnly);
+            ? new KitEditor(document, shownPath, grids, kits)
+            : KitEditor.readOnly(document, shownPath, grids, readOnly);
     // A locked library's text tab would take edits, so a kit of one is not offered as text.
     if (readOnly == null) editor.addHeaderAction(textButton(1, 1));
     replace(editor);

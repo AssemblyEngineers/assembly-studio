@@ -23,10 +23,13 @@ import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 /// left |s.| right
 /// ```
 ///
-/// The first line that is not a comment names the paints and their letters, a brace after `~`. Each
-/// section is a name in brackets and then its rows, the cells between bars, with `.` for none. A
-/// line that starts with `!` is a finding. Painting replaces only the letters between the bars, one
-/// edit for each row it changes, and counts lines as the engine does.
+/// The first line that is not a comment names the paints and their letters, a brace after `~`, and
+/// a paint without `=` has no letter. Each section is a name in brackets and then its rows, the
+/// cells between bars, with `.` for none. A line that starts with `!` is a finding. A role `name`
+/// has the block `fake:name`, and a brace has four blocks named for its slopes. Painting replaces
+/// only the letters between the bars, one edit for each row it changes, and counts lines as the
+/// engine does. A paint that needs a letter gets the first of the alphabet that is free, which is
+/// not the engine's rule: what the engine gives is tested against the engine.
 public final class FakeKitEngine {
   private static final Pattern LINE_END = Pattern.compile("\r\n|\n|\r");
 
@@ -105,6 +108,14 @@ public final class FakeKitEngine {
     waiting.forEach(Runnable::run);
   }
 
+  /// Releases the held replies with the one asked last first, so an older answer arrives late.
+  public synchronized void releaseNewestFirst() {
+    holding = false;
+    var waiting = List.copyOf(held).reversed();
+    held.clear();
+    waiting.forEach(Runnable::run);
+  }
+
   private synchronized CompletableFuture<Object> reply(Object value, Throwable failure) {
     var reply = new CompletableFuture<>();
     Runnable answer =
@@ -133,11 +144,12 @@ public final class FakeKitEngine {
   }
 
   private record Sheet(
-      List<Object> roles,
-      List<Object> braces,
+      List<String> roles,
+      List<String> braces,
       Map<String, String> letters,
       Map<String, List<Integer>> rows,
-      List<String> lines) {
+      List<String> lines,
+      List<Integer> naming) {
     String cells(int line) {
       var row = lines.get(line);
       return row.substring(row.indexOf('|') + 1, row.lastIndexOf('|'));
@@ -151,7 +163,8 @@ public final class FakeKitEngine {
             new ArrayList<>(),
             new LinkedHashMap<>(),
             new LinkedHashMap<>(),
-            List.of(LINE_END.split(text, -1)));
+            List.of(LINE_END.split(text, -1)),
+            new ArrayList<>());
     List<Integer> section = null;
     boolean named = false;
     for (int line = 0; line < sheet.lines().size(); line++) {
@@ -162,12 +175,15 @@ public final class FakeKitEngine {
         sheet.rows().put(content.substring(1, content.indexOf(']')), section);
       } else if (!named) {
         named = true;
+        sheet.naming().add(line);
         for (var word : content.split(" ")) {
           var parts = word.split("=");
           var brace = parts[0].startsWith("~");
           var name = brace ? parts[0].substring(1) : parts[0];
-          (brace ? sheet.braces() : sheet.roles()).add(Map.of("name", name));
-          sheet.letters().put(name, parts[1]);
+          // A letter written later names a paint that is already listed.
+          if (!sheet.roles().contains(name) && !sheet.braces().contains(name))
+            (brace ? sheet.braces() : sheet.roles()).add(name);
+          if (parts.length > 1) sheet.letters().put(name, parts[1]);
         }
       } else if (section != null) section.add(line);
     }
@@ -212,6 +228,8 @@ public final class FakeKitEngine {
               Map.of(
                   "name",
                   name,
+                  "at",
+                  List.of(0L, 0L),
                   "bay",
                   bay,
                   "width",
@@ -221,13 +239,40 @@ public final class FakeKitEngine {
                   "cells",
                   cells));
         });
-    return Map.of("roles", sheet.roles(), "braces", sheet.braces(), "sections", sections);
+    var legend = new ArrayList<>();
+    sheet
+        .letters()
+        .forEach((paint, letter) -> legend.add(Map.of("letter", letter, "paint", paint)));
+    return Map.of(
+        "roles",
+        sheet.roles().stream().map(name -> Map.of("name", name, "block", block(name))).toList(),
+        "braces",
+        sheet.braces().stream().map(FakeKitEngine::brace).toList(),
+        "legend",
+        legend,
+        "sections",
+        sections);
+  }
+
+  private static Map<String, Object> block(String id) {
+    return Map.of("id", "fake:" + id, "properties", Map.of());
+  }
+
+  private static Map<String, Object> brace(String name) {
+    return Map.of(
+        "name", name,
+        "flat", block(name + "_flat"),
+        "gentle", block(name + "_gentle"),
+        "diagonal", block(name + "_diagonal"),
+        "steep", block(name + "_steep"));
   }
 
   @SuppressWarnings("unchecked")
   private Map<String, Object> paint(String text, List<Map<String, Object>> sections) {
     var sheet = sheet(text);
     var edits = new ArrayList<Map<String, Object>>();
+    var given = paintsSomethingElse ? null : give(sheet, sections);
+    if (given != null) edits.add(given);
     for (var section : sections) {
       var lines = sheet.rows().get((String) section.get("name"));
       var rows = (List<List<String>>) section.get("cells");
@@ -248,6 +293,28 @@ public final class FakeKitEngine {
       }
     }
     return Map.of("edits", edits);
+  }
+
+  /// Gives a letter to each painted paint that has none, and the edit that writes them, or null
+  /// when no paint needs one.
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> give(Sheet sheet, List<Map<String, Object>> sections) {
+    var words = new StringBuilder();
+    for (var section : sections)
+      for (var row : (List<List<String>>) section.get("cells"))
+        for (var cell : row) {
+          if (cell == null || sheet.letters().containsKey(cell)) continue;
+          var letter = "a";
+          while (sheet.letters().containsValue(letter))
+            letter = String.valueOf((char) (letter.charAt(0) + 1));
+          sheet.letters().put(cell, letter);
+          words.append(' ').append(cell).append('=').append(letter);
+        }
+    if (words.isEmpty()) return null;
+    long line = sheet.naming().getFirst();
+    long end = sheet.lines().get((int) line).length();
+    var at = Map.of("line", line, "character", end);
+    return Map.of("range", Map.of("start", at, "end", at), "newText", words.toString());
   }
 
   @SuppressWarnings("unchecked")

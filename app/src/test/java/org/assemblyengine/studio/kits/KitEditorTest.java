@@ -659,9 +659,9 @@ class KitEditorTest {
     var engine = new FakeKitEngine();
     var writable = wall(engine);
     var document = StudioDocument.openInSite(temporary, Path.of("wall.aekit"));
+    var grids = grids(engine, document);
     onEdt(() -> {
-      var editor =
-          KitEditor.readOnly(document, "wall.aekit", writable.kit(), "It is in a library.");
+      var editor = KitEditor.readOnly(document, "wall.aekit", grids, "It is in a library.");
       editor.chooseFill("wood");
       editor.moveTo(1, 0);
       editor.paintCell();
@@ -769,14 +769,20 @@ class KitEditorTest {
     Files.writeString(temporary.resolve("wall.aekit"), WALL);
     var document = StudioDocument.openInSite(temporary, Path.of("wall.aekit"));
     var kits = new EngineKits(engine.server());
-    var reading = onEdt(() -> kits.read(document.text())).get(10, TimeUnit.SECONDS);
-    var kit = ((EngineKits.Grids) reading).kit();
+    var grids = grids(engine, document);
     return onEdt(() -> {
       StudioTheme.install(Theme.DARK);
-      var editor = new KitEditor(document, "wall.aekit", kit, kits);
+      var editor = new KitEditor(document, "wall.aekit", grids, kits);
       editor.reportSavesTo(engine.server());
       return editor;
     });
+  }
+
+  private static EngineKits.Grids grids(FakeKitEngine engine, StudioDocument document)
+      throws Exception {
+    var kits = new EngineKits(engine.server());
+    var reading = onEdt(() -> kits.read(document.text())).get(10, TimeUnit.SECONDS);
+    return (EngineKits.Grids) reading;
   }
 
   private static KitEditor editor(SpanTypesFixture fixture, Contributions.KitFormat format) {

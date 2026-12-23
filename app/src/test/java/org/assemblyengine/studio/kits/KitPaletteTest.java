@@ -1,0 +1,400 @@
+package org.assemblyengine.studio.kits;
+
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import javax.swing.Icon;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.documents.StudioDocument;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/// The palette and grid of a `.aekit` kit: what each paint says of itself, and which paints the
+/// legend has no letter for. The letters here are the stand-in's, which names them its own way.
+class KitPaletteTest {
+  // One role and one brace with a letter, and one of each without.
+  private static final String KIT = "stone=s lamp ~tie=t ~web\n[wall]\nleft |s.| right\n";
+
+  @TempDir Path temporary;
+  private final FakeKitEngine engine = new FakeKitEngine();
+
+  @Test
+  void eachPaintSaysWhatItIsItsBlockAndItsLetter() throws Exception {
+    var editor = open(KIT);
+    awaitRow(editor, 1, "lamp, role, new letter a if painted, key 2");
+    onEdt(() -> {
+      assertEquals("stone, role, letter s, key 1", spoken(editor, 0));
+      assertEquals("tie, brace, letter t, key 3", spoken(editor, 2));
+      assertEquals("Empty, key 0", spoken(editor, 4));
+      assertEquals("Block fake:stone", described(editor, 0));
+      assertEquals("fake:stone", cell(editor, 0).getToolTipText());
+      assertEquals(
+          "Changes with the slope. Flat: fake:tie_flat, Gentle: fake:tie_gentle,"
+              + " Diagonal: fake:tie_diagonal, Steep: fake:tie_steep",
+          described(editor, 2));
+      assertEquals(
+          "<html>Flat: fake:tie_flat<br>Gentle: fake:tie_gentle<br>Diagonal: fake:tie_diagonal"
+              + "<br>Steep: fake:tie_steep</html>",
+          cell(editor, 2).getToolTipText());
+      assertTrue(words(cell(editor, 2)).contains("Changes with the slope"));
+      assertTrue(words(cell(editor, 1)).contains("New letter a if painted"));
+      // A heading stands on the first row of each group, and nowhere else.
+      assertTrue(words(cell(editor, 0)).contains("Roles"));
+      assertTrue(words(cell(editor, 2)).contains("Braces"));
+      for (int row : new int[] {1, 3, 4}) {
+        assertFalse(words(cell(editor, row)).contains("Roles"), "row " + row);
+        assertFalse(words(cell(editor, row)).contains("Braces"), "row " + row);
+      }
+      return null;
+    });
+  }
+
+  @Test
+  void aPaintInUseSaysTheLetterASaveAddsInTheRowAndOfTheCell() throws Exception {
+    var editor = open(KIT);
+    onEdt(() -> {
+      paint(editor, "lamp", 1, 0);
+      return null;
+    });
+    awaitRow(editor, 1, "lamp, role, new letter a on save, key 2");
+    onEdt(() -> {
+      assertEquals(
+          "wall, column 2, row 1, lamp, new letter a on save",
+          editor.grid().getAccessibleContext().getAccessibleDescription());
+      editor.moveTo(0, 0);
+      assertEquals(
+          "wall, column 1, row 1, stone, letter s, on the path",
+          editor.grid().getAccessibleContext().getAccessibleDescription());
+      return null;
+    });
+    // The paint not in use is told of the next free letter.
+    awaitRow(editor, 3, "web, brace, new letter b if painted, key 4");
+  }
+
+  @Test
+  void eachCellShowsItsLetterAndTheCellOnThePathItsCorner() throws Exception {
+    var editor = open(KIT);
+    onEdt(() -> {
+      editor.moveTo(1, 0);
+      var grid = editor.grid();
+      var image = drawn(grid, grid.getPreferredSize());
+      int size = StudioTheme.px("row-height-compact");
+      int left = StudioTheme.px("stroke-focus");
+      assertTrue(marked(image, left, left, size), "the stone cell has its letter");
+      assertFalse(marked(image, left + size, left, size), "an empty cell has none");
+      // The first cell is on the path, so its bottom right corner is not its paint.
+      int fill = StudioTheme.color("kit-paint-1").getRGB();
+      assertEquals(fill, image.getRGB(left + 4, left + 4));
+      assertTrue(image.getRGB(left + size - 4, left + size - 4) != fill);
+      return null;
+    });
+  }
+
+  @Test
+  void aBraceHasAnotherSwatchThanARole() throws Exception {
+    var editor = open(KIT);
+    onEdt(() -> {
+      assertEquals(StudioTheme.color("kit-paint-1").getRGB(), corner(editor, 0), "a square");
+      assertTrue(corner(editor, 2) != StudioTheme.color("kit-paint-3").getRGB(), "a disc");
+      return null;
+    });
+  }
+
+  @Test
+  void whereTheSectionLiesStandsBesideIt() throws Exception {
+    engine.bay(4);
+    var editor = open(KIT);
+    onEdt(() -> {
+      assertEquals("Column 1, row 1", label(editor, "kitPathCell").getText());
+      assertEquals("4 blocks long", label(editor, "kitBay").getText());
+      return null;
+    });
+  }
+
+  @Test
+  void aPaintPastTheLastLetterIsNotPaintedAndSaysWhy() throws Exception {
+    // Twenty-five letters taken, so one of the two paints without can have the last.
+    var roles =
+        IntStream.range(0, 25)
+            .mapToObj(i -> "r" + i + "=" + (char) ('a' + i))
+            .collect(Collectors.joining(" "));
+    var editor = open(roles + " lamp post\n[wall]\nleft |...| right\n");
+    awaitRow(editor, 26, "post, role, new letter z if painted");
+    onEdt(() -> {
+      paint(editor, "lamp", 0, 0);
+      return null;
+    });
+    awaitRow(editor, 25, "lamp, role, new letter z on save");
+    awaitRow(editor, 26, "post, role, no letter left");
+    onEdt(() -> {
+      paint(editor, "post", 1, 0);
+      assertEquals("", editor.kit().sections().getFirst().cell(1, 0), "nothing painted");
+      assertEquals(
+          "Your new paints take the last of the 26 letters, so post can’t have one.",
+          label(editor, "kitStatus").getText());
+      assertEquals("No letter left", words(cell(editor, 26)).getLast());
+      // Painting over the only cell of the other paint frees the letter for this one.
+      paint(editor, "post", 0, 0);
+      assertEquals("post", editor.kit().sections().getFirst().cell(0, 0));
+      return null;
+    });
+  }
+
+  @Test
+  void aFullLegendSaysSoBeforeAnyPainting() throws Exception {
+    var roles =
+        IntStream.range(0, 26)
+            .mapToObj(i -> "r" + i + "=" + (char) ('a' + i))
+            .collect(Collectors.joining(" "));
+    var editor = open(roles + " lamp\n[wall]\nleft |.| right\n");
+    onEdt(() -> {
+      assertEquals("lamp, role, no letter left", spoken(editor, 26));
+      paint(editor, "lamp", 0, 0);
+      assertFalse(editor.changed());
+      assertEquals(
+          "The legend already uses all 26 letters, so lamp can’t have one.",
+          label(editor, "kitStatus").getText());
+      return null;
+    });
+    assertTrue(engine.paints().isEmpty(), "there is no letter to ask about");
+  }
+
+  @Test
+  void anAnswerToAnOlderPaintingIsDropped() throws Exception {
+    var editor = open(KIT);
+    awaitRow(editor, 3, "web, brace, new letter a if painted, key 4");
+    engine.hold();
+    onEdt(() -> {
+      // The first question has the lamp alone, and the second has the web ahead of it.
+      paint(editor, "lamp", 1, 0);
+      paint(editor, "web", 0, 0);
+      return null;
+    });
+    engine.releaseNewestFirst();
+    awaitRow(editor, 3, "web, brace, new letter a on save, key 4");
+    awaitRow(editor, 1, "lamp, role, new letter b on save, key 2");
+    // The older reply was queued before these two settled, so it has been handled by now.
+    onEdt(() -> {
+      assertEquals("lamp, role, new letter b on save, key 2", spoken(editor, 1));
+      return null;
+    });
+  }
+
+  @Test
+  void lettersTheEngineCouldNotGiveAreAskedForAgain() throws Exception {
+    var editor = open(KIT);
+    awaitRow(editor, 1, "lamp, role, new letter a if painted, key 2");
+    engine.state(LanguageServer.State.STOPPED);
+    onEdt(() -> {
+      paint(editor, "lamp", 1, 0);
+      assertEquals("lamp, role, new letter on save, key 2", spoken(editor, 1));
+      return null;
+    });
+    engine.state(LanguageServer.State.READY);
+    onEdt(() -> {
+      editor.engineChanged();
+      return null;
+    });
+    awaitRow(editor, 1, "lamp, role, new letter a on save, key 2");
+  }
+
+  @Test
+  void aClosedKitAsksForNoMoreLetters() throws Exception {
+    var editor = open(KIT);
+    awaitRow(editor, 3, "web, brace, new letter a if painted, key 4");
+    engine.hold();
+    onEdt(() -> {
+      paint(editor, "lamp", 1, 0);
+      editor.releaseFormat();
+      return null;
+    });
+    int asked = engine.paints().size();
+    engine.release();
+    // The reply passes to the event thread once, and anything it led to would be asked there.
+    onEdt(() -> null);
+    onEdt(() -> null);
+    assertEquals(asked, engine.paints().size());
+  }
+
+  @Test
+  void aReadOnlyKitShowsNoLetterToComeAndAsksForNone() throws Exception {
+    var grids = grids(write(KIT));
+    var editor =
+        onEdt(() -> {
+          StudioTheme.install(Theme.DARK);
+          return KitEditor.readOnly(write(KIT), "wall.aekit", grids, "It is in a library.");
+        });
+    onEdt(() -> {
+      assertEquals("lamp, role, no letter", spoken(editor, 1));
+      assertEquals("stone, role, letter s", spoken(editor, 0));
+      assertNull(cell(editor, 4).getToolTipText());
+      return null;
+    });
+    assertTrue(engine.paints().isEmpty());
+  }
+
+  @Test
+  void aPaintedTextMustKeepTheLegendAndGiveEachNewPaintOneLetter() {
+    var paints =
+        List.of(
+            new KitDetails.Paint("stone", false, List.of("minecraft:stone")),
+            new KitDetails.Paint("lamp", false, List.of("minecraft:lantern")));
+    var had = new KitDetails.Letter("s", "stone");
+    var spots = List.of(new KitDetails.Spot(0, 0));
+    var before = new KitDetails(paints, List.of(had), spots);
+    var painted =
+        new Contributions.Kit(
+            List.of(new Contributions.Fill("lamp", "lamp", "kit-paint-2")),
+            List.of(new Contributions.Section("wall", 1, 1, 1, List.of("lamp"))));
+    var added = new KitDetails.Letter("l", "lamp");
+    assertTrue(new KitDetails(paints, List.of(had, added), spots).follows(before, painted));
+    for (var wrong :
+        List.of(
+            List.of(had),
+            List.of(added),
+            List.of(new KitDetails.Letter("t", "stone"), added),
+            List.of(had, added, new KitDetails.Letter("m", "lamp")),
+            List.of(had, new KitDetails.Letter("l", "stone"))))
+      assertFalse(new KitDetails(paints, wrong, spots).follows(before, painted), wrong.toString());
+    assertFalse(
+        new KitDetails(paints.reversed(), List.of(had, added), spots).follows(before, painted));
+    assertFalse(
+        new KitDetails(paints, List.of(had, added), List.of(new KitDetails.Spot(1, 0)))
+            .follows(before, painted));
+  }
+
+  private StudioDocument write(String kit) {
+    try {
+      Files.writeString(temporary.resolve("wall.aekit"), kit);
+      return StudioDocument.openInSite(temporary, Path.of("wall.aekit"));
+    } catch (IOException failure) {
+      throw new UncheckedIOException(failure);
+    }
+  }
+
+  private EngineKits.Grids grids(StudioDocument document) throws Exception {
+    var kits = new EngineKits(engine.server());
+    var reading = onEdt(() -> kits.read(document.text())).get(10, TimeUnit.SECONDS);
+    return (EngineKits.Grids) reading;
+  }
+
+  private KitEditor open(String kit) throws Exception {
+    var document = write(kit);
+    var grids = grids(document);
+    return onEdt(() -> {
+      StudioTheme.install(Theme.DARK);
+      return new KitEditor(document, "wall.aekit", grids, new EngineKits(engine.server()));
+    });
+  }
+
+  private static BufferedImage drawn(Component component, Dimension size) {
+    component.setSize(size);
+    var image = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_ARGB);
+    var graphics = image.createGraphics();
+    component.paint(graphics);
+    graphics.dispose();
+    return image;
+  }
+
+  /// Whether anything is drawn over the fill in the middle of the cell at `x`, `y`.
+  private static boolean marked(BufferedImage image, int x, int y, int size) {
+    int fill = image.getRGB(x + 4, y + 4);
+    for (int dx = 7; dx < size - 7; dx++)
+      for (int dy = 5; dy < size - 5; dy++) if (image.getRGB(x + dx, y + dy) != fill) return true;
+    return false;
+  }
+
+  /// The pixel just inside the top left corner of a row's swatch.
+  private static int corner(KitEditor editor, int row) {
+    var icon = swatch(cell(editor, row));
+    var image =
+        new BufferedImage(icon.getIconWidth(), icon.getIconHeight(), BufferedImage.TYPE_INT_ARGB);
+    var graphics = image.createGraphics();
+    icon.paintIcon(null, graphics, 0, 0);
+    graphics.dispose();
+    return image.getRGB(2, 2);
+  }
+
+  private static Icon swatch(Component component) {
+    if (component instanceof JLabel label && label.getIcon() != null) return label.getIcon();
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = swatch(child);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  private static void paint(KitEditor editor, String fill, int column, int row) {
+    editor.chooseFill(fill);
+    editor.moveTo(column, row);
+    editor.paintCell();
+  }
+
+  /// Waits for a row to say `name`.
+  private static void awaitRow(KitEditor editor, int row, String name) throws Exception {
+    awaitState(() -> spoken(editor, row).equals(name), "row " + row + " to say " + name);
+  }
+
+  private static JComponent cell(KitEditor editor, int row) {
+    var list = editor.palette();
+    return (JComponent)
+        list.getCellRenderer()
+            .getListCellRendererComponent(
+                list, list.getModel().getElementAt(row), row, false, false);
+  }
+
+  private static String spoken(KitEditor editor, int row) {
+    return cell(editor, row).getAccessibleContext().getAccessibleName();
+  }
+
+  private static String described(KitEditor editor, int row) {
+    return cell(editor, row).getAccessibleContext().getAccessibleDescription();
+  }
+
+  /// The text of every label under `component`, from the top down.
+  private static List<String> words(Component component) {
+    if (component instanceof JLabel label)
+      return label.getText() == null ? List.of() : List.of(label.getText());
+    var words = new ArrayList<String>();
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) words.addAll(words(child));
+    return words;
+  }
+
+  private static JLabel label(Component component, String name) {
+    return (JLabel) named(component, name);
+  }
+
+  private static Component named(Component component, String name) {
+    if (name.equals(component.getName())) return component;
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = named(child, name);
+        if (found != null) return found;
+      }
+    return null;
+  }
+}

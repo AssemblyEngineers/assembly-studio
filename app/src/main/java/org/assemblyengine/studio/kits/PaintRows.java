@@ -1,0 +1,206 @@
+package org.assemblyengine.studio.kits;
+
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.util.List;
+import java.util.Locale;
+import javax.swing.BoxLayout;
+import javax.swing.Icon;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.ListCellRenderer;
+import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.ui.Ui;
+
+/// The palette of a `.aekit` kit: the roles and then the braces, each with its swatch, name, block
+/// and legend letter, and last the empty cell. The headings are drawn by the first row of their
+/// group, so the list keeps one row for each paint and the arrow keys pass over nothing.
+final class PaintRows implements ListCellRenderer<String> {
+  private static final List<String> SLOPES = List.of("Flat", "Gentle", "Diagonal", "Steep");
+  private static final String SLOPED = "Changes with the slope";
+
+  private final List<Contributions.Fill> fills;
+  private final List<KitDetails.Paint> paints;
+  private final KitLetters letters;
+  private final boolean keys;
+
+  /// @param keys whether the digit keys choose a paint, which they do not in a read-only kit
+  PaintRows(
+      List<Contributions.Fill> fills,
+      List<KitDetails.Paint> paints,
+      KitLetters letters,
+      boolean keys) {
+    this.fills = fills;
+    this.paints = paints;
+    this.letters = letters;
+    this.keys = keys;
+  }
+
+  @Override
+  public Component getListCellRendererComponent(
+      JList<? extends String> list, String value, int index, boolean selected, boolean focused) {
+    var paint = index < paints.size() ? paints.get(index) : null;
+    var row = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
+    row.setOpaque(selected);
+    if (selected) row.setBackground(list.getSelectionBackground());
+    int pad = StudioTheme.px("space-4");
+    row.setBorder(Ui.pad(StudioTheme.px("space-2"), pad, StudioTheme.px("space-2"), pad));
+    var swatch = new JLabel(swatch(paint, index));
+    swatch.setVerticalAlignment(JLabel.TOP);
+    row.add(swatch, BorderLayout.WEST);
+    var text = new StudioPanel();
+    text.setOpaque(false);
+    text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
+    // Empty is always 0; only the first nine paints have a digit.
+    var key = !keys ? "" : paint == null ? "0" : index < 9 ? String.valueOf(index + 1) : "";
+    text.add(nameLine(value, key, selected ? list.getSelectionForeground() : null));
+    if (paint != null) describe(text, paint);
+    row.add(text, BorderLayout.CENTER);
+    var cell = new StudioPanel(new BorderLayout());
+    cell.setOpaque(false);
+    cell.add(row, BorderLayout.CENTER);
+    heading(cell, index);
+    speak(cell, value, paint, key);
+    return cell;
+  }
+
+  private static Component nameLine(String name, String key, Color selected) {
+    var line = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
+    line.setOpaque(false);
+    var label = Ui.label(name, "text-primary");
+    if (selected != null) label.setForeground(selected);
+    line.add(label, BorderLayout.CENTER);
+    if (!key.isEmpty()) line.add(Ui.small(key, "text-muted"), BorderLayout.EAST);
+    line.setAlignmentX(Component.LEFT_ALIGNMENT);
+    return line;
+  }
+
+  private void describe(StudioPanel text, KitDetails.Paint paint) {
+    var block = paint.block();
+    var label = Ui.small(block.orElse(SLOPED), "text-secondary");
+    if (block.isPresent()) label.setFont(StudioTheme.font("code-small"));
+    text.add(label);
+    var status = status(paint.name());
+    if (status.isEmpty()) return;
+    boolean none = letters.standing(paint.name()) == KitLetters.Standing.NONE_LEFT;
+    text.add(Ui.small(status, none ? "warning-text" : "text-muted"));
+  }
+
+  /// What a row says of a paint with no letter of its own, or nothing for one with a letter.
+  private String status(String paint) {
+    var letter = letters.letter(paint).map(given -> " " + given).orElse("");
+    return switch (letters.standing(paint)) {
+      case LEGEND -> "";
+      case ON_SAVE -> "New letter" + letter + " on save";
+      case IF_PAINTED -> "New letter" + letter + " if painted";
+      case NONE_LEFT -> "No letter left";
+      case ABSENT -> "No letter";
+    };
+  }
+
+  private void heading(StudioPanel cell, int index) {
+    if (index == paints.size()) {
+      cell.setBorder(Ui.line(StudioTheme.px("stroke-hairline"), 0, 0, 0));
+      return;
+    }
+    boolean brace = paints.get(index).brace();
+    if (index > 0 && paints.get(index - 1).brace() == brace) return;
+    var heading = Ui.small(brace ? "Braces" : "Roles", "text-secondary");
+    int pad = StudioTheme.px("space-4");
+    heading.setBorder(
+        Ui.pad(index == 0 ? 0 : StudioTheme.px("space-8"), pad, StudioTheme.px("space-2"), pad));
+    cell.add(heading, BorderLayout.NORTH);
+  }
+
+  private void speak(StudioPanel cell, String value, KitDetails.Paint paint, String key) {
+    var name = new StringBuilder(value);
+    var description = "";
+    var tip = "";
+    if (paint != null) {
+      name.append(paint.brace() ? ", brace" : ", role").append(", ").append(spoken(paint.name()));
+      var block = paint.block();
+      description =
+          block.isPresent() ? "Block " + block.get() : SLOPED + ". " + slopes(paint, ", ");
+      tip = block.orElseGet(() -> "<html>" + slopes(paint, "<br>") + "</html>");
+    }
+    if (!key.isEmpty()) name.append(", key ").append(key);
+    cell.getAccessibleContext().setAccessibleName(name.toString());
+    cell.getAccessibleContext().setAccessibleDescription(description);
+    if (!tip.isEmpty()) cell.setToolTipText(tip);
+  }
+
+  /// The letter of a paint as assistive technology hears it.
+  private String spoken(String paint) {
+    var status = status(paint);
+    if (status.isEmpty()) return "letter " + letters.letter(paint).orElse("");
+    return status.substring(0, 1).toLowerCase(Locale.ROOT) + status.substring(1);
+  }
+
+  private static String slopes(KitDetails.Paint paint, String between) {
+    var each = new StringBuilder();
+    for (int i = 0; i < SLOPES.size(); i++) {
+      if (i > 0) each.append(between);
+      each.append(SLOPES.get(i)).append(": ").append(paint.blocks().get(i));
+    }
+    return each.toString();
+  }
+
+  /// A square for a role and a disc for a brace, the size of a cell and with the letter its cells
+  /// show.
+  private Icon swatch(KitDetails.Paint paint, int index) {
+    int size = StudioTheme.px("row-height-compact");
+    var color =
+        paint == null
+            ? StudioTheme.color("surface-base")
+            : StudioTheme.color(fills.get(index).colorToken());
+    var letter = paint == null ? "" : letters.letter(paint.name()).orElse("");
+    boolean disc = paint != null && paint.brace();
+    return new Icon() {
+      @Override
+      public void paintIcon(Component c, Graphics graphics, int x, int y) {
+        var g = (Graphics2D) graphics.create();
+        try {
+          g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+          g.setColor(color);
+          if (disc) g.fillOval(x, y, size, size);
+          else g.fillRect(x, y, size, size);
+          g.setColor(StudioTheme.color("border-control"));
+          if (disc) g.drawOval(x, y, size - 1, size - 1);
+          else g.drawRect(x, y, size - 1, size - 1);
+          if (!letter.isEmpty()) letter(g, letter, color, x, y, size);
+        } finally {
+          g.dispose();
+        }
+      }
+
+      @Override
+      public int getIconWidth() {
+        return size;
+      }
+
+      @Override
+      public int getIconHeight() {
+        return size;
+      }
+    };
+  }
+
+  /// Draws a legend letter centered on a square of `fill`, as cells and swatches show it.
+  static void letter(Graphics2D g, String letter, Color fill, int x, int y, int size) {
+    g.setRenderingHint(
+        RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+    g.setFont(StudioTheme.font("code-small"));
+    g.setColor(KitColors.ink(fill));
+    var metrics = g.getFontMetrics();
+    g.drawString(
+        letter,
+        x + (size - metrics.stringWidth(letter)) / 2,
+        y + (size - metrics.getHeight()) / 2 + metrics.getAscent());
+  }
+}

@@ -1,0 +1,34 @@
+kit plateau_stone {
+  version = 1
+  roles = {
+    deck = "minecraft:smooth_stone"
+    parapet = "minecraft:stone_brick_wall"
+    lamp_post = "minecraft:stone_brick_wall"
+    lamp_light = "minecraft:lantern[hanging=false]"
+  }
+  legend = { p = parapet d = deck }
+}
+
+brace web {
+  flat = "minecraft:stone_bricks"
+  gentle = "minecraft:stone_brick_slab"
+  diagonal = "minecraft:stone_brick_stairs[facing=east]"
+  steep = "minecraft:stone_brick_wall"
+}
+
+section footway {
+  bay = 1
+  at = [2, 1]
+  rows = [
+    "p...p",
+    "ddddd"
+  ]
+}
+
+part lamp_single {
+  cells = [
+    { at = [0, 0, 0] role = lamp_post },
+    { at = [0, 1, 0] role = lamp_post },
+    { at = [0, 2, 0] role = lamp_light }
+  ]
+}

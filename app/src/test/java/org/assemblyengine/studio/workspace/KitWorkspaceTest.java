@@ -404,6 +404,41 @@ class KitWorkspaceTest {
   }
 
   @Test
+  void theLetterOfANewPaintIsAskedForAgainWhenTheEngineComesBackAndIsSaved() throws Exception {
+    var kit = "stone=s lamp\n[wall]\nleft |s.| right\n";
+    try (var site = KitSite.open(temporary, kit)) {
+      var editor = site.openGrid();
+      awaitState(
+          () -> paintRow(editor).equals("lamp, role, new letter a if painted, key 2"),
+          "the letter the lamp would get");
+      site.engine.state(LanguageServer.State.STOPPED);
+      edt(() -> {
+        editor.chooseFill("lamp");
+        editor.moveTo(1, 0);
+        editor.paintCell();
+        assertEquals("lamp, role, new letter on save, key 2", paintRow(editor));
+        return null;
+      });
+      site.engine.state(LanguageServer.State.READY);
+      awaitState(
+          () -> paintRow(editor).equals("lamp, role, new letter a on save, key 2"),
+          "the letter the engine gives");
+      var saved = edt(() -> site.view.kitPanes().save(editor));
+      assertEquals(Optional.empty(), saved.get(10, TimeUnit.SECONDS));
+      assertEquals("stone=s lamp lamp=a\n[wall]\nleft |sa| right\n", site.text());
+    }
+  }
+
+  /// What the second row of the palette says of its paint.
+  private static String paintRow(KitEditor editor) {
+    var list = editor.palette();
+    return list.getCellRenderer()
+        .getListCellRendererComponent(list, list.getModel().getElementAt(1), 1, false, false)
+        .getAccessibleContext()
+        .getAccessibleName();
+  }
+
+  @Test
   void aLockedLibrarysKitIsListedAfterTheSitesOwnAndOpensReadOnly() throws Exception {
     var digest = "a".repeat(64);
     var directory = Files.createDirectories(temporary.resolve("locked-site"));
