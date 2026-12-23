@@ -1,23 +1,59 @@
 package org.assemblyengine.studio.workspace.editor;
 
 import java.awt.BorderLayout;
+import java.awt.Dimension;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Banner;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.ui.Ui;
 
 /// Only a new disk observation should take the focused answer away from the builder. A file
 /// conflict takes priority over the server status, which also appears in the status bar.
 final class TabBanners extends StudioPanel {
   private EditorBuffer.DiskConflict displayed;
+  private JComponent banner;
+  private Prose note;
 
   TabBanners() {
     super(new BorderLayout());
     setOpaque(false);
+  }
+
+  /// Says above any banner why the tab takes no edits.
+  void readOnly(String reason) {
+    note = Prose.small(reason, "text-secondary");
+    note.setName("editorReadOnly");
+    note.setFocusable(false);
+    note.setBorder(
+        BorderFactory.createCompoundBorder(
+            Ui.line(0, 0, 1, 0),
+            Ui.pad(
+                StudioTheme.px("space-8"),
+                StudioTheme.px("space-12"),
+                StudioTheme.px("space-8"),
+                StudioTheme.px("space-12"))));
+    add(note, BorderLayout.NORTH);
+  }
+
+  /// The height of the note and the banner when they wrap to `width`.
+  Dimension preferredSizeForWidth(int width) {
+    int height = 0;
+    if (note != null) {
+      note.setWidthHint(width);
+      height += note.getPreferredSize().height;
+    }
+    if (banner instanceof Banner responsive)
+      height += responsive.preferredSizeForWidth(width).height;
+    else if (banner != null) height += banner.getPreferredSize().height;
+    return new Dimension(width, height);
   }
 
   void refresh(
@@ -35,9 +71,9 @@ final class TabBanners extends StudioPanel {
                   // dismissed.
                   if (displayed == conflict && buffer.conflict() == conflict) dispatch.accept(id);
                 });
-    var mounted = getComponentCount() == 0 ? null : getComponent(0);
-    if (next == mounted) return;
-    removeAll();
+    if (next == banner) return;
+    if (banner != null) remove(banner);
+    banner = next;
     if (next != null) add(next, BorderLayout.CENTER);
     revalidate();
     repaint();

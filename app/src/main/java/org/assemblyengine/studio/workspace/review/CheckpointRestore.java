@@ -111,6 +111,7 @@ final class CheckpointRestore {
       Predicate<Throwable> moved) {
     if (review.closed()) return;
     var why = blocked.get();
+    if (why == null) why = editor.restoreRefusal(approval);
     if (why == null
         && (!approval.covers(review.proposal().checkpoint()) || !editor.beginRestore(approval)))
       why = CHANGED;

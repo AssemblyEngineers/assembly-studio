@@ -17,6 +17,7 @@ import java.util.Objects;
 import java.util.Optional;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.DurableFiles;
+import org.assemblyengine.studio.contracts.LibraryStore;
 import org.assemblyengine.studio.contracts.SitePath;
 
 /// A local document buffer and the disk version its next save expects. The owner must serialize
@@ -207,6 +208,11 @@ public final class StudioDocument {
     this.text = Objects.requireNonNull(text);
   }
 
+  /// Why this file takes no edits, or null when it can be saved.
+  public String readOnlyReason() {
+    return siteRoot == null ? null : LibraryStore.readOnlyReason(siteRoot, path);
+  }
+
   public boolean dirty() {
     return diskBaseline.equals(DiskVersion.MISSING) || !text.equals(savedText);
   }
@@ -231,6 +237,9 @@ public final class StudioDocument {
 
   private Optional<SaveConflict> replace(DiskVersion expected) throws IOException {
     checkSitePath();
+    // Refused here, at the write, so that no route to a save reaches the library store.
+    var locked = readOnlyReason();
+    if (locked != null) throw new SiteFileFailure(locked);
     byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
     Path temporary = DesignFiles.temporaryBeside(path, ".studio-");
     try {

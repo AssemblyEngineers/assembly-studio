@@ -16,10 +16,12 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.SequencedMap;
@@ -42,6 +44,7 @@ import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.kits.EngineKits;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.kits.KitView;
+import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.QuickPicker;
@@ -77,6 +80,11 @@ final class KitPanes implements AutoCloseable {
   private KitEditor last;
   private JDialog kitPicker;
   private boolean closed;
+  // Why the kit grids wait while something else writes the site's files, or null.
+  private String held;
+  // The files now being opened as text in place of their panes, and how many opens of each.
+  private final Map<Path, Integer> yielding = new HashMap<>();
+  private AwaitedFocus awaited;
 
   KitPanes(KitPlaces places, Path root) {
     this.places = places;
@@ -173,6 +181,8 @@ final class KitPanes implements AutoCloseable {
   CompletableFuture<Void> openKit(Path relative, boolean focus) {
     if (closed || !root.resolve(relative).normalize().startsWith(root))
       return CompletableFuture.completedFuture(null);
+    // The wait starts with the request: what the builder does during the read counts too.
+    if (focus) expectFocus();
     return CompletableFuture.supplyAsync(() -> readKit(relative), FILE_IO)
         .handleAsync(
             (read, failure) -> {
@@ -201,12 +211,14 @@ final class KitPanes implements AutoCloseable {
     var path = read.document().path();
     var existing = open.get(path);
     if (existing != null && hasGrid(existing)) {
-      reveal(existing, focus);
+      reveal(existing, focus && (awaited == null || awaited.owed()));
+      if (focus) cancelFocus();
       return;
     }
     // A pane with no grid holds nothing unsaved, so the file is read afresh.
     if (existing != null) discard(existing);
-    if (places.texts().show(path, focus)) {
+    // A library's grid and text tab are both read-only, so they may be open together.
+    if (read.entry().readOnly() == null && places.texts().show(path, focus)) {
       places
           .commands()
           .status(
@@ -223,7 +235,17 @@ final class KitPanes implements AutoCloseable {
       return;
     }
     places.dock().focusPane(kit.paneId());
-    if (kit.editor() != null) kit.editor().grid().requestFocusInWindow();
+    if (kit.editor() != null) FocusReturn.request(kit.editor().grid());
+  }
+
+  private void expectFocus() {
+    cancelFocus();
+    awaited = new AwaitedFocus();
+  }
+
+  private void cancelFocus() {
+    if (awaited != null) awaited.close();
+    awaited = null;
   }
 
   private void mountKit(Read read, boolean focus) {
@@ -239,11 +261,17 @@ final class KitPanes implements AutoCloseable {
             host(path, relative));
     var kit = new OpenKit(null, paneId(path), path, null, view);
     open.put(path, kit);
+    boolean owed = false;
+    if (focus) {
+      if (awaited == null) expectFocus();
+      awaited.awaitIn(view);
+      owed = awaited.owed();
+    }
     try {
       register(kit, relative, view);
       if (open.get(path) != kit) return;
+      reveal(kit, owed);
       view.start();
-      reveal(kit, focus);
     } catch (RuntimeException | LinkageError failure) {
       discard(kit);
       throw failure;
@@ -282,9 +310,14 @@ final class KitPanes implements AutoCloseable {
     open.put(document, ready);
     editor.reportSavesTo(places.language());
     wire(editor, relative, () -> openKit(relative, true));
+    if (held != null) editor.hold(held);
     last = editor;
     if (first) registerSave();
     places.refreshAvailability().run();
+    if (awaited != null && awaited.isFor(kit.view())) {
+      if (awaited.owed()) FocusReturn.request(editor.grid());
+      cancelFocus();
+    }
   }
 
   private void openAsText(Path document, Path relative, int line, int column) {
@@ -300,23 +333,53 @@ final class KitPanes implements AutoCloseable {
                   + " before opening it as text, so the painted cells aren’t lost.");
       return;
     }
-    // The pane closes first, so the text tab is not refused as a second way to edit the file.
-    discard(kit);
-    places.texts().open(relative, line, column);
+    giveWay(kit, true, settled -> places.texts().open(relative, line, column, settled));
+  }
+
+  /// Hands a file to the text editor. The grid takes no painting meanwhile, and its pane goes only
+  /// once a tab holds the file. Otherwise the pane stays.
+  ///
+  /// @param say whether a text that didn't open is reported here
+  /// @param openText opens the text, and runs what it is given once the tab is open or will not be
+  private void giveWay(OpenKit kit, boolean say, Consumer<Runnable> openText) {
+    var file = kit.file();
+    var view = kit.view();
+    yielding.merge(file, 1, Integer::sum);
+    if (kit.editor() != null) kit.editor().hold("Opening as text.");
+    openText.accept(() -> gaveWay(file, view, say));
+  }
+
+  private void gaveWay(Path file, KitView view, boolean say) {
+    yielding.computeIfPresent(file, (path, opens) -> opens == 1 ? null : opens - 1);
+    var kit = open.get(file);
+    if (kit == null || kit.view() != view) return;
+    if (places.texts().holds(file)) {
+      discard(kit);
+      return;
+    }
+    if (kit.editor() != null && !yielding.containsKey(file)) kit.editor().hold(held);
+    if (!say) return;
+    var busy = places.texts().busyReason();
+    var refused = "Studio didn’t open " + view.shownPath() + " as text.";
+    places.commands().status(busy == null ? refused : refused + " " + busy);
   }
 
   /// Whether the grid holds this document for painting, so it must not also open as text. A pane
-  /// with no grid gives the file up.
-  boolean claim(Path document) {
+  /// with no grid, or one giving way, gives the file up to the tab.
+  ///
+  /// @param asked whether the builder asked for the file, so that a refusal says why
+  boolean claim(Path document, boolean asked) {
     var kit = open.get(document);
     if (kit == null || kit.offer() != null) return false;
-    if (!hasGrid(kit)) {
-      // Removing the pane now would change the dock under the source being opened, which is then
-      // dropped as a change of place.
-      if (forget(kit)) SwingUtilities.invokeLater(() -> removePane(kit));
+    if (!hasGrid(kit) || yielding.containsKey(document) && !holdsPainting(kit)) {
+      // Once the tab is up. Removing the pane now would change the dock under the source being
+      // opened, which is then dropped as a change of place, and the tab may yet not open.
+      var view = kit.view();
+      SwingUtilities.invokeLater(() -> giveUpIfShown(document, view));
       return false;
     }
     if (kit.editor().readOnlyReason() != null) return false;
+    if (!asked) return true;
     reveal(kit, true);
     places
         .commands()
@@ -325,27 +388,34 @@ final class KitPanes implements AutoCloseable {
     return true;
   }
 
+  private void giveUpIfShown(Path document, KitView view) {
+    var kit = open.get(document);
+    if (kit != null && kit.view() == view && places.texts().holds(document)) discard(kit);
+  }
+
   /// Shows the place of a finding in a `.aekit` file: the grid when the engine reads the kit, and
   /// otherwise the text.
   ///
   /// @param current whether the builder still wants this finding
-  /// @param asText goes to the place in the text
+  /// @param asText goes to the place in the text, then runs what it is given
   /// @param done runs when the text is not opened
-  void openFinding(Path relative, BooleanSupplier current, Runnable asText, Runnable done) {
+  void openFinding(
+      Path relative, BooleanSupplier current, Consumer<Runnable> asText, Runnable done) {
     CompletableFuture.supplyAsync(() -> readKit(relative), FILE_IO)
         .whenComplete((read, failure) ->
             SwingUtilities.invokeLater(() -> {
               if (closed || !current.getAsBoolean()) done.run();
-              else if (failure != null) asText.run();
+              else if (failure != null) asText.accept(() -> {});
               else findingRead(read, current, asText, done);
             }));
   }
 
-  private void findingRead(Read read, BooleanSupplier current, Runnable asText, Runnable done) {
+  private void findingRead(
+      Read read, BooleanSupplier current, Consumer<Runnable> asText, Runnable done) {
     var path = read.document().path();
     var existing = open.get(path);
     if (existing == null && places.texts().show(path, false)) {
-      asText.run();
+      asText.accept(() -> {});
       return;
     }
     if (existing != null && holdsPainting(existing)) {
@@ -365,23 +435,82 @@ final class KitPanes implements AutoCloseable {
           else if (reading instanceof EngineKits.Grids grids && !grids.kit().sections().isEmpty()) {
             showCurrent(read);
             done.run();
-          } else {
-            var now = open.get(path);
-            if (now != null && now.offer() == null && !holdsPainting(now)) release(now);
-            asText.run();
-          }
+          } else textInstead(path, asText);
         });
+  }
+
+  /// A library's grid stays beside its text, which is read-only too.
+  private void textInstead(Path document, Consumer<Runnable> asText) {
+    var kit = open.get(document);
+    boolean stays =
+        kit == null || kit.offer() != null || hasGrid(kit) && kit.editor().readOnlyReason() != null;
+    if (stays) asText.accept(() -> {});
+    else giveWay(kit, false, asText);
+  }
+
+  /// The kits with painting not yet on disk, as paths in the site.
+  List<Path> unsavedFiles() {
+    return open.values().stream()
+        .filter(kit -> kit.view() != null && holdsPainting(kit))
+        .map(kit -> inSite(kit.file()))
+        .toList();
+  }
+
+  /// Makes painting and saving of every `.aekit` grid wait, one opened meanwhile included.
+  void hold(String reason) {
+    held = reason;
+    for (var kit : open.values())
+      if (kit.view() != null && kit.editor() != null) kit.editor().hold(reason);
+    places.refreshAvailability().run();
+  }
+
+  void release() {
+    hold(null);
+  }
+
+  /// Reads again each `.aekit` pane whose file the disk no longer agrees with. A grid with unsaved
+  /// painting stays, and its save then asks about the change.
+  void reread() {
+    for (var kit : List.copyOf(open.values())) if (kit.view() != null) reread(kit.file());
+  }
+
+  private void reread(Path document) {
+    var relative = inSite(document);
+    CompletableFuture.supplyAsync(() -> readKit(relative), FILE_IO)
+        .whenComplete((read, failure) -> SwingUtilities.invokeLater(() -> reread(document, read)));
+  }
+
+  /// @param read the file as it now is, or null when it can't be read
+  private void reread(Path document, Read read) {
+    var kit = open.get(document);
+    if (closed || kit == null || kit.view() == null || holdsPainting(kit)) return;
+    if (read == null) {
+      places.commands().status("Studio couldn’t read " + kit.view().shownPath() + ".");
+      discard(kit);
+      return;
+    }
+    if (read.document().text().equals(kit.view().text())) return;
+    var editor = kit.editor();
+    if (editor != null && focused() == editor) {
+      expectFocus();
+      awaited.awaitIn(kit.view());
+    }
+    open.put(document, new OpenKit(null, kit.paneId(), document, null, kit.view()));
+    if (editor != null) retire(editor);
+    kit.view().reread(read.document());
+  }
+
+  private Path inSite(Path document) {
+    try {
+      var real = root.toRealPath();
+      return document.startsWith(real) ? real.relativize(document) : document;
+    } catch (IOException missing) {
+      return document;
+    }
   }
 
   private static boolean hasGrid(OpenKit kit) {
     return kit.editor() != null && !kit.editor().closed();
-  }
-
-  /// Stops a `.aekit` pane from reading or painting ahead of the text that is about to replace it.
-  /// The pane itself goes when the text arrives and claims the file.
-  private static void release(OpenKit kit) {
-    kit.view().close();
-    if (kit.editor() != null) kit.editor().releaseFormat();
   }
 
   private static boolean holdsPainting(OpenKit kit) {
@@ -396,6 +525,7 @@ final class KitPanes implements AutoCloseable {
         && existing.editor() != null
         && !holdsPainting(existing)
         && !existing.editor().text().equals(read.document().text())) discard(existing);
+    expectFocus();
     show(read, true);
   }
 
@@ -648,6 +778,7 @@ final class KitPanes implements AutoCloseable {
   private String saveUnavailable() {
     if (last == null) return "Open a kit first.";
     if (last.readOnlyReason() != null) return last.readOnlyReason();
+    if (last.holdReason() != null) return last.holdReason();
     if (last.saving()) return "Wait for the kit to finish saving.";
     if (!last.changed()) return "The kit has no unsaved changes.";
     return null;
@@ -760,14 +891,20 @@ final class KitPanes implements AutoCloseable {
   /// Gives the file up, leaving the pane for [#removePane].
   private boolean forget(OpenKit kit) {
     if (!open.remove(kit.file(), kit)) return false;
-    var editor = kit.editor();
-    if (kit.view() != null) kit.view().close();
-    if (editor != null) {
-      if (last == editor) last = editors().isEmpty() ? null : editors().getLast();
-      editor.releaseFormat();
-      if (editors().isEmpty()) places.commands().siteActions().remove(SAVE);
+    var view = kit.view();
+    if (view != null) {
+      view.close();
+      if (awaited != null && awaited.isFor(view)) cancelFocus();
     }
+    if (kit.editor() != null) retire(kit.editor());
     return true;
+  }
+
+  /// Closes a grid already taken out of the open kits.
+  private void retire(KitEditor editor) {
+    if (last == editor) last = editors().isEmpty() ? null : editors().getLast();
+    editor.releaseFormat();
+    if (editors().isEmpty()) places.commands().siteActions().remove(SAVE);
   }
 
   private void removePane(OpenKit kit) {
@@ -799,6 +936,7 @@ final class KitPanes implements AutoCloseable {
   @Override
   public void close() {
     closed = true;
+    cancelFocus();
     if (kitPicker != null) kitPicker.dispose();
     for (var kit : List.copyOf(open.values())) discard(kit);
   }

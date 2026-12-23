@@ -90,6 +90,18 @@ class InlineSourceArea extends OffscreenTextArea {
   private int cardHeight;
   private Runnable layoutChanged = () -> {};
   private BiFunction<Integer, Point, JPopupMenu> contextMenu;
+  private boolean locked;
+
+  /// Keeps the text from ever being typed into, whatever later makes editors editable again.
+  void lockReadOnly() {
+    locked = true;
+    super.setEditable(false);
+  }
+
+  @Override
+  public void setEditable(boolean editable) {
+    super.setEditable(editable && !locked);
+  }
 
   FindingMark findingMarkAt(int line) {
     return findingMarks.get(line);

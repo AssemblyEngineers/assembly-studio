@@ -140,6 +140,7 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.ExtensionEditing;
 import org.assemblyengine.studio.workspace.editor.FileNavigator;
 import org.assemblyengine.studio.workspace.editor.FormatSession;
+import org.assemblyengine.studio.workspace.editor.OpenBeside;
 import org.assemblyengine.studio.workspace.editor.RetainedDeclaration;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.editor.WorkPlace;
@@ -668,7 +669,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         .openFinding(
             kit,
             () -> asked == findingsAsked && current.getAsBoolean(),
-            () -> editor.openFindingLocation(target, current, completed),
+            settled -> editor.openFindingLocation(target, current, completed, settled),
             () -> completed.accept(EditorPanel.DiagnosticNavigation.SUPERSEDED));
   }
 
@@ -1194,7 +1195,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void configureEditorActions() {
     editor.reportCaretPositionTo(status::right);
-    editor.claimFiles(document -> kitPanes != null && kitPanes.claim(document));
+    editor.shareFiles(new GridsBeside());
     if (preferences != null) {
       var loaded = preferences.loaded();
       if (loaded.isDone()) {
@@ -3645,8 +3646,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private String saveReason(EditorCommands text) {
     var kit = focusedKit();
-    if (kit == null) return text.fileReason();
+    if (kit == null) {
+      var reason = text.fileReason();
+      return reason != null ? reason : editor.currentReadOnlyReason();
+    }
     if (kit.readOnlyReason() != null) return kit.readOnlyReason();
+    if (kit.holdReason() != null) return kit.holdReason();
     if (kit.saving()) return "Wait for the kit to finish saving.";
     return kit.changed() ? null : "The kit has no unsaved changes.";
   }
@@ -4295,8 +4300,47 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public void open(Path file, int line, int column) {
-      editor.open(file, line, column);
+    public boolean holds(Path document) {
+      return editor.hasDocument(document);
+    }
+
+    @Override
+    public void open(Path file, int line, int column, Runnable settled) {
+      editor.openAsText(file, line, column, settled);
+    }
+
+    @Override
+    public String busyReason() {
+      return editor.busyReason();
+    }
+  }
+
+  /// The kit grids as the editor shares the site's files with them.
+  private final class GridsBeside implements OpenBeside {
+    @Override
+    public boolean claim(Path document, boolean asked) {
+      return kitPanes != null && kitPanes.claim(document, asked);
+    }
+
+    @Override
+    public List<Path> unsaved() {
+      return kitPanes == null ? List.of() : kitPanes.unsavedFiles();
+    }
+
+    @Override
+    public void hold(String reason) {
+      // Made here if no kit is open yet, so that one opened meanwhile is held too.
+      kitPanes().hold(reason);
+    }
+
+    @Override
+    public void release() {
+      if (kitPanes != null) kitPanes.release();
+    }
+
+    @Override
+    public void reread() {
+      if (kitPanes != null) kitPanes.reread();
     }
   }
 

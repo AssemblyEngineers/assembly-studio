@@ -30,6 +30,9 @@ public final class EngineKits implements KitPainting {
 
   public record Findings(List<Finding> findings) implements Reading {}
 
+  /// A kit the engine reads with a number past what Studio can hold.
+  public record TooLarge(String reason) implements Reading {}
+
   /// @param line the 1-based line where the finding starts
   /// @param column the 1-based column where it starts, in UTF-16 units
   public record Finding(String code, String message, int line, int column) {}
@@ -121,6 +124,8 @@ public final class EngineKits implements KitPainting {
       return new Findings(
           Json.array(result.get("findings")).stream().map(EngineKits::finding).toList());
     var kit = Json.object(result.get("kit"));
+    var tooLong = tooLong(Json.array(kit.get("sections")));
+    if (tooLong != null) return tooLong;
     var fills = new ArrayList<Contributions.Fill>();
     for (var group : List.of("roles", "braces"))
       for (var paint : Json.array(kit.get(group))) {
@@ -130,6 +135,22 @@ public final class EngineKits implements KitPainting {
     return new Grids(
         new Contributions.Kit(
             fills, Json.array(kit.get("sections")).stream().map(EngineKits::section).toList()));
+  }
+
+  /// The engine sets no limit on a bay.
+  private static TooLarge tooLong(List<Object> sections) {
+    for (var value : sections) {
+      var section = Json.object(value);
+      var bay = (Long) section.get("bay");
+      if (bay > Integer.MAX_VALUE)
+        return new TooLarge(
+            "The section "
+                + section.get("name")
+                + " has a bay of "
+                + bay
+                + " cells, which is more than Studio can show.");
+    }
+    return null;
   }
 
   private static Finding finding(Object value) {
