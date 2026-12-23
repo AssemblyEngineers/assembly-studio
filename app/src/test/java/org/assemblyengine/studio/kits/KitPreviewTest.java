@@ -106,6 +106,25 @@ class KitPreviewTest {
   }
 
   @Test
+  void anEngineThatCannotSayDoesNotKeepTheAnswerOfOneThatCould() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    var states = states(engine, new AtomicInteger());
+    follow(states, question(grids(engine), 0));
+    engine.refuseSections(new ServeRefusal(-32601, "Method not found", Map.of()));
+    onEdt(() -> {
+      engine.state(LanguageServer.State.STOPPED);
+      states.retry();
+      engine.state(LanguageServer.State.READY);
+      states.retry();
+      return null;
+    });
+    flush();
+    assertNull(block(states, "wall", 0, "stone"));
+    assertEquals("This engine can’t say how blocks connect, " + AS_WRITTEN, note(states));
+  }
+
+  @Test
   void aRefusalIsSaidAndTheBlocksStayAsWritten() throws Exception {
     var engine = new FakeKitEngine();
     engine.refuseSections(new ServeRefusal(-32803, "Unreadable kit", Map.of()));
