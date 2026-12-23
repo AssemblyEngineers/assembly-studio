@@ -58,7 +58,13 @@ class ReceiptRollbackEvidenceTest {
           left(LANTERN, "unit"),
           left(WATER, "changed"));
 
+  private static final Map<String, Object> STAIRS =
+      content("oak_stairs", Map.of("shape", "straight"));
+  private static final Map<String, Object> TURNED =
+      content("oak_stairs", Map.of("shape", "outer_left"));
+
   @TempDir Path temp;
+  private final Map<String, Object> masks = new HashMap<>();
 
   @Test
   void usesRecordedUnitOrderAndReversesCellsWithinUnits() throws IOException {
@@ -186,6 +192,66 @@ class ReceiptRollbackEvidenceTest {
     assertMalformed("Invalid rollback relationship");
   }
 
+  // Plants: holding a rollback to the apply's mask with one appended property calls each of the
+  // first two rollbacks malformed, though the pinned Engine writes them.
+  @Test
+  void takesARollbackThatPredictsAsTheApplyDidOrNamesThoseAsOwned() throws IOException {
+    var units = List.of(List.of(cell(SLAB, AIR, STAIRS)));
+    var undo = List.of(List.of(cell(SLAB, STAIRS, AIR)));
+    masked(APPLY, mask(List.of("waterlogged"), List.of("shape")));
+    save(APPLY, "apply", Map.of(), units);
+
+    // A server of protocol 0.2.0 takes no predicted properties.
+    masked(ROLLBACK, mask(List.of("waterlogged", "shape"), List.of()));
+    saveRollback(Map.of(), undo);
+    assertRecorded();
+    // The pack data may add a corner and a post to the predicted ones.
+    masked(ROLLBACK, mask(List.of("waterlogged"), List.of("shape", "up", "north")));
+    saveRollback(Map.of(), undo);
+    assertRecorded();
+
+    for (var wrong :
+        List.of(
+            mask(List.of("waterlogged"), List.of()),
+            mask(List.of("shape", "waterlogged"), List.of()),
+            mask(List.of("waterlogged"), List.of("up")),
+            mask(List.of(), List.of("shape")))) {
+      masked(ROLLBACK, wrong);
+      saveRollback(Map.of(), undo);
+      assertMalformed("Invalid rollback request");
+    }
+  }
+
+  // Plant: forgetting which blocks a write turns over itself asks for the predicted property back
+  // and calls this rollback malformed.
+  @Test
+  void leavesPredictedPropertiesOutForABlockTheApplyWroteOverItself() throws IOException {
+    var units = List.of(List.of(cell(SLAB, STAIRS, TURNED)));
+    masked(APPLY, mask(List.of("waterlogged"), List.of("shape")));
+    save(APPLY, "apply", Map.of(), units);
+
+    masked(ROLLBACK, mask(List.of("waterlogged"), List.of()));
+    saveRollback(Map.of(), List.of(List.of(cell(SLAB, TURNED, STAIRS))));
+    assertRecorded();
+    // One property more may be the post of the block, two may not be: the block was not reopened.
+    masked(ROLLBACK, mask(List.of("waterlogged", "up", "north"), List.of()));
+    saveRollback(Map.of(), List.of(List.of(cell(SLAB, TURNED, STAIRS))));
+    assertMalformed("Invalid rollback request");
+  }
+
+  private void masked(String receipt, Map<String, Object> mask) {
+    masks.put(receipt, Map.of("minecraft:oak_stairs", mask));
+  }
+
+  private static Map<String, Object> mask(List<String> properties, List<String> predicted) {
+    var mask = new HashMap<String, Object>();
+    mask.put("fields", List.of());
+    mask.put("properties", properties);
+    mask.put("transition", List.of());
+    if (!predicted.isEmpty()) mask.put("predicted", predicted);
+    return mask;
+  }
+
   private ReceiptStoreInspection.Result assertRecorded() throws IOException {
     var result = ReceiptStoreInspection.inspect(site());
     assertEquals(Status.RECORDED, result.status(), result.reason());
@@ -225,7 +291,7 @@ class ReceiptRollbackEvidenceTest {
       Files.deleteIfExists(directory.resolve("request.json"));
       receipt.put("dimension", DIMENSION);
     } else {
-      saveRequest(directory, receipt, id, units);
+      saveRequest(directory, receipt, id, units, masks.getOrDefault(id, Map.of()));
     }
     receipt.putAll(members);
     if ("prepared".equals(receipt.get("state"))) {
@@ -236,7 +302,11 @@ class ReceiptRollbackEvidenceTest {
   }
 
   private static void saveRequest(
-      Path directory, Map<String, Object> receipt, String id, List<List<Map<String, Object>>> units)
+      Path directory,
+      Map<String, Object> receipt,
+      String id,
+      List<List<Map<String, Object>>> units,
+      Object masks)
       throws IOException {
     String key = PLAN + ":" + id;
     String request =
@@ -244,7 +314,7 @@ class ReceiptRollbackEvidenceTest {
             Map.of(
                 "dimension", DIMENSION,
                 "key", key,
-                "masks", Map.of(),
+                "masks", masks,
                 "not_after_tick", 1000L,
                 "units", units));
     Files.writeString(directory.resolve("request.json"), request);

@@ -205,6 +205,25 @@ class ReceiptRequestSchemaTest {
     }
   }
 
+  // Plant: leaving `predicted` out of the allowed members refuses every receipt a protocol 0.3.0
+  // apply writes.
+  @Test
+  void acceptsPredictedPropertiesAndHoldsThemApartFromTheOwnedOnes() {
+    var request = request();
+    var predicting = mask();
+    predicting.put("predicted", List.of("shape"));
+    request.put("masks", Map.of("a:b", predicting));
+    assertDoesNotThrow(() -> ReceiptRequestSchema.validate(request));
+
+    for (var names :
+        List.of(List.of(), List.of("foo"), List.of("a", "a"), List.of("bad-name"), "shape")) {
+      var m = mask();
+      m.put("predicted", names);
+      request.put("masks", Map.of("a:b", m));
+      bad(request);
+    }
+  }
+
   @Test
   void validatesLargePayloadsWithoutRecursiveMatching() {
     var value = content();

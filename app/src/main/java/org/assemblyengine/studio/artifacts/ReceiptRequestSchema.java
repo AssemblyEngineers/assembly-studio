@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.artifacts;
 
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -84,9 +85,10 @@ final class ReceiptRequestSchema {
     object(
         mask,
         Set.of("fields", "properties", "transition"),
-        Set.of("fields", "properties", "transition"));
+        Set.of("fields", "predicted", "properties", "transition"));
     List<?> properties = unique(mask.get("properties"));
     for (Object property : properties) name(property);
+    if (mask.containsKey("predicted")) predicted(mask.get("predicted"), properties);
     List<?> transitions = unique(mask.get("transition"));
     for (Object transition : transitions) resource(transition);
     List<?> fields = unique(mask.get("fields"));
@@ -96,6 +98,13 @@ final class ReceiptRequestSchema {
       for (Object part : path) require(!string(part).isEmpty());
       require(!Set.of("id", "x", "y", "z").contains(path.get(0)));
     }
+  }
+
+  /// Left out when there is none, and naming none of the owned properties.
+  private static void predicted(Object value, List<?> properties) {
+    List<?> predicted = unique(value);
+    require(!predicted.isEmpty() && Collections.disjoint(predicted, properties));
+    for (Object property : predicted) name(property);
   }
 
   private static List<?> unique(Object value) {

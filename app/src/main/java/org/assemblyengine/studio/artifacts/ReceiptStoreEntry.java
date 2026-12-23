@@ -3,8 +3,10 @@ package org.assemblyengine.studio.artifacts;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -162,7 +164,7 @@ record ReceiptStoreEntry(
     }
 
     boolean reverses(Request original, BitSet unitsLeft) {
-      if (!reversesMasks(original.masks())
+      if (!reversesMasks(original)
           || units.size() != original.units().size() - unitsLeft.cardinality()) return false;
       int next = 0;
       for (int i = 0; i < original.units().size(); i++) {
@@ -181,23 +183,68 @@ record ReceiptStoreEntry(
       return rollbackOrder.isEmpty() ? units.size() - 1 - position : rollbackOrder.get(position);
     }
 
-    private boolean reversesMasks(Map<?, ?> original) {
-      if (!original.keySet().equals(masks.keySet())) return false;
-      for (Object key : original.keySet()) {
-        if (!reversesMask((Map<?, ?>) original.get(key), (Map<?, ?>) masks.get(key))) return false;
+    private boolean reversesMasks(Request original) {
+      var masks = original.masks();
+      if (!masks.keySet().equals(masks().keySet())) return false;
+      var appliedOver = original.overThemselves();
+      var sentOver = overThemselves();
+      for (Object block : masks.keySet()) {
+        boolean over = appliedOver.contains(block);
+        if (!reversesMask(
+            (Map<?, ?>) masks.get(block),
+            (Map<?, ?>) masks().get(block),
+            over,
+            over && !sentOver.contains(block))) return false;
       }
       return true;
     }
 
-    private static boolean reversesMask(Map<?, ?> original, Map<?, ?> rollback) {
-      if (!original.get("fields").equals(rollback.get("fields"))
-          || !original.get("transition").equals(rollback.get("transition"))) return false;
-      List<?> properties = (List<?>) original.get("properties");
-      List<?> reversed = (List<?>) rollback.get("properties");
-      // Rollback may append one property to the apply mask.
-      return reversed.equals(properties)
-          || (reversed.size() == properties.size() + 1
-              && reversed.subList(0, properties.size()).equals(properties));
+    /// The blocks that a cell writes over the same block.
+    private Set<Object> overThemselves() {
+      var blocks = new HashSet<>();
+      for (Object unit : units) {
+        for (Object entry : (List<?>) unit) {
+          var cell = (Map<?, ?>) entry;
+          Object written = ((Map<?, ?>) cell.get("write")).get("block");
+          if (written.equals(((Map<?, ?>) cell.get("expect")).get("block"))) blocks.add(written);
+        }
+      }
+      return blocks;
+    }
+
+    /// A rollback's mask may add the post and corner properties of the site's block pack data to
+    /// the apply's. A receipt keeps no pack data, so this holds only how many there may be, and
+    /// where, to the Engine's rule.
+    ///
+    /// @param over whether the apply writes this block over itself
+    /// @param reopened whether it does and the rollback does not
+    private static boolean reversesMask(
+        Map<?, ?> apply, Map<?, ?> rollback, boolean over, boolean reopened) {
+      if (!apply.get("fields").equals(rollback.get("fields"))
+          || !apply.get("transition").equals(rollback.get("transition"))) return false;
+      List<?> owned = (List<?>) apply.get("properties");
+      List<?> sent = (List<?>) rollback.get("properties");
+      List<?> predicted = predicted(apply);
+      List<?> sentPredicted = predicted(rollback);
+      // A server that takes no predicted properties has them back among the owned ones, unless a
+      // write of the block over itself already gives them.
+      if (sentPredicted.isEmpty()) {
+        var first = new ArrayList<Object>(owned);
+        if (!over) first.addAll(predicted);
+        return appended(sent, first, reopened ? 2 : 1);
+      }
+      return appended(sentPredicted, predicted, 2)
+          && sent.equals(owned.stream().filter(name -> !sentPredicted.contains(name)).toList());
+    }
+
+    private static List<?> predicted(Map<?, ?> mask) {
+      return mask.get("predicted") instanceof List<?> names ? names : List.of();
+    }
+
+    /// Whether `sent` is `first` with at most `most` names after it.
+    private static boolean appended(List<?> sent, List<?> first, int most) {
+      int added = sent.size() - first.size();
+      return added >= 0 && added <= most && sent.subList(0, first.size()).equals(first);
     }
 
     private static boolean reversesUnit(List<?> original, List<?> rollback) {
