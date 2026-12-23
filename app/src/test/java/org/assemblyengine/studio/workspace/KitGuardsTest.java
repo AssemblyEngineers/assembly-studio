@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -30,11 +31,13 @@ import javax.swing.text.JTextComponent;
 import javax.swing.tree.DefaultMutableTreeNode;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.documents.StudioDocument;
+import org.assemblyengine.studio.kits.FakeKitEngine;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.EditorSearch;
 import org.assemblyengine.studio.workspace.editor.FormatSession;
 import org.assemblyengine.studio.workspace.editor.RestoreApproval;
 import org.junit.jupiter.api.Test;
@@ -223,6 +226,72 @@ class KitGuardsTest {
         var fresh = site.view.kitPanes().editors().getFirst();
         assertEquals(KitSite.TEXT, fresh.text());
         assertNull(fresh.holdReason());
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void anUndoOfKeptChangesWaitsForPaintingInAKit() throws Exception {
+    var changed = KitSite.TEXT.replace("|s.|", "|sw|");
+    var directory = Files.createDirectories(temporary.resolve("kept-site"));
+    FakeKitEngine.writeSite(directory, KitSite.TEXT);
+    // A checkpoint covers the data files that a design names.
+    Files.writeString(
+        directory.resolve("decks.ae"), "span deck {\n  kit = \"kits/wall.aekit\"\n}\n");
+    try (var site = KitSite.on(temporary, directory)) {
+      var review = proposals(site.view.proposals());
+      awaitState(() -> review.agentTurnUnavailableReason() == null, "agent checkpoint controls");
+      var turn = edt(review.controller()::prepareAgentTurn).get(10, TimeUnit.SECONDS);
+      Files.writeString(site.root.resolve(KitSite.KIT), changed);
+      // Review opens for a turn that changed a design.
+      Files.writeString(
+          site.root.resolve("decks.ae"),
+          "# wider\n" + Files.readString(site.root.resolve("decks.ae")));
+      edt(() -> review.controller().finishAgentTurn(turn, () -> true)).get(10, TimeUnit.SECONDS);
+      awaitState(() -> site.view.unavailableReason("proposal.accept") == null, "Keep changes");
+      edt(() -> {
+        site.view.run("proposal.accept");
+        return null;
+      });
+      awaitState(() -> !review.isOpen() && !review.busy(), "the kept changes");
+      var editor = site.openGrid();
+      edt(() -> {
+        editor.chooseFill("wood");
+        editor.moveTo(0, 0);
+        editor.paintCell();
+        return null;
+      });
+
+      var refusal = edt(site.view::undoDesignEdit).get(10, TimeUnit.SECONDS);
+
+      assertEquals(
+          Optional.of(
+              "Studio can’t undo Keep agent changes because data/kits/wall.aekit has changed."
+                  + " Your changes are kept."),
+          refusal);
+      assertEquals(changed, site.text());
+      assertTrue(edt(editor::changed));
+      edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS);
+    }
+  }
+
+  @Test
+  void theSearchBarReplacesNothingInALibraryText() throws Exception {
+    try (var site = locked(KitSite.TEXT)) {
+      edt(() -> {
+        site.view.editorPanel().open(LOCKED, 1, 1);
+        return null;
+      });
+      awaitState(() -> LOCKED.equals(current(site)), "the library kit's text");
+      edt(() -> {
+        site.view.run("edit.find");
+        var search = (EditorSearch) ExtensionUiFixture.named(site.view, "editorSearch");
+        search.setQuery("stone");
+        search.setReplacement("glass");
+        assertFalse(search.replaceCurrent());
+        assertEquals(0, search.replaceAll());
+        assertEquals(KitSite.TEXT, site.view.editorPanel().currentText());
         return null;
       });
     }
