@@ -154,6 +154,9 @@ class KitPaletteTest {
       editor.chooseFill("stone");
       editor.paintCell();
       assertEquals("Column 2, row 1: stone", said.getText());
+      assertEquals(
+          "wall, column 2, row 1, stone, letter s",
+          editor.grid().getAccessibleContext().getAccessibleDescription());
       return null;
     });
   }
