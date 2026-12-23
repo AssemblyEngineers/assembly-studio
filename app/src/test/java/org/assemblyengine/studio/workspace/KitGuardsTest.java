@@ -703,7 +703,7 @@ class KitGuardsTest {
   }
 
   /// Grants focus itself, as a window would, and keeps what was asked for.
-  private static final class Focus extends DefaultKeyboardFocusManager
+  static final class Focus extends DefaultKeyboardFocusManager
       implements FocusReturn.Grants, AutoCloseable {
     final List<Component> granted = new CopyOnWriteArrayList<>();
     private final KeyboardFocusManager prior =

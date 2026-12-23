@@ -297,6 +297,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private volatile boolean disposed;
   private final AtomicBoolean serverUpdateQueued = new AtomicBoolean();
   private final WorkspaceExtensions extensions;
+  private Consumer<List<Path>> siteFilesHeard = paths -> {};
   private KitPanes kitPanes;
   // Counts the findings asked for, so a kit finding still being read gives way to a later one.
   private long findingsAsked;
@@ -1988,6 +1989,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     files.stopWatching();
   }
 
+  /// Hears each batch the site watcher reports, its paths or null when they are not known.
+  void onSiteFilesForTest(Consumer<List<Path>> listener) {
+    siteFilesHeard = listener;
+  }
+
   private void artifactWatchFailed(Exception failure) {
     if (disposed) return;
     // The debounce cannot deliver the replacement read after the watcher stops.
@@ -2904,6 +2910,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// @param paths what changed, or null when that is not known
   private void siteFilesChanged(List<Path> paths) {
     if (disposed) return;
+    siteFilesHeard.accept(paths);
     forms.slots().artifactsChanged(paths);
     var form = forms.review().panel();
     if (form != null) form.siteFilesMayHaveChanged(paths);
