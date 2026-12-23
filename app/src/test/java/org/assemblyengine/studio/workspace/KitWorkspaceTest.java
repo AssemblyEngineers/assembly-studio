@@ -924,6 +924,34 @@ class KitWorkspaceTest {
   }
 
   @Test
+  void saveAllWritesAKitOfAnExtensionsFormat() throws Exception {
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
+    var view = opened.view();
+    var kit = copyKit(opened);
+    var before = Files.readString(kit);
+    var extra = ExtensionUiFixture.edt(() -> ExtensionUiFixture.extra(opened, "fixture.kits"));
+    try {
+      openAndPaint(view, extra);
+      var editor =
+          ExtensionUiFixture.edt(() -> {
+            var painted = view.kitPanes().editors().getFirst();
+            view.run("file.save-all");
+            return painted;
+          });
+      awaitState(() -> !editor.changed() && !editor.saving(), "the kit to save");
+      assertEquals(
+          before.replace("\nbarrier . . . . . barrier\n", "\nleg . . . . . barrier\n"),
+          Files.readString(kit));
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        extra.close();
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  @Test
   void saveInAKitPaneSavesTheKit() throws Exception {
     var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
     var view = opened.view();

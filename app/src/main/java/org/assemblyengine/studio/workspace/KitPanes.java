@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -923,22 +924,32 @@ final class KitPanes implements AutoCloseable {
     return !pendingSaves.isEmpty();
   }
 
-  /// Saves every kit with unsaved painting in turn, then tells `done` whether all of them saved.
+  /// Saves every kit with unsaved painting in turn, each as its own Save does. One that is refused
+  /// does not stop the others. The status bar then names those not saved, and `done` hears whether
+  /// no painting is left unsaved.
   void saveAll(Consumer<Boolean> done) {
-    saveEach(new ArrayDeque<>(editors().stream().filter(KitEditor::changed).toList()), done);
+    var painted = editors().stream().filter(KitEditor::changed).toList();
+    saveEach(new ArrayDeque<>(painted), new ArrayList<>(), done);
   }
 
-  private void saveEach(Deque<KitEditor> left, Consumer<Boolean> done) {
+  private void saveEach(Deque<KitEditor> left, List<String> refused, Consumer<Boolean> done) {
     var next = left.poll();
     if (next == null) {
-      done.accept(!unsaved());
+      if (!refused.isEmpty()) places.commands().status(String.join(" ", refused));
+      done.accept(refused.isEmpty() && !unsaved());
       return;
     }
     save(next)
         .whenComplete((outcome, failure) -> {
-          if (outcome == null || outcome.isPresent()) done.accept(false);
-          else saveEach(left, done);
+          if (outcome == null) refused.add("Studio couldn’t save " + next.shownPath() + ".");
+          else outcome.ifPresent(reason -> refused.add(named(next.shownPath(), reason)));
+          saveEach(left, refused, done);
         });
+  }
+
+  /// A refusal among several has to say which kit it is about, and not every reason does.
+  private static String named(String path, String reason) {
+    return reason.contains(path) ? reason : path + " wasn’t saved. " + reason;
   }
 
   void unsavedDecisionForTest(ToIntFunction<String> decision) {
