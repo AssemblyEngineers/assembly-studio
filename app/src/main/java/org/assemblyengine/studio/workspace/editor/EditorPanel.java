@@ -1806,7 +1806,9 @@ public final class EditorPanel extends ToolWindow
     fileOperations.adoptProposed(site.root(), files, done);
   }
 
+  /// Has the open tabs, and what holds files beside them, follow the disk.
   public void followDisk() {
+    beside.reread();
     fileOperations.followDisk(operations);
   }
 
