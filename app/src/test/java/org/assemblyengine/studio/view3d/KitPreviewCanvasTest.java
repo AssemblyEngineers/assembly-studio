@@ -6,25 +6,34 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Color;
+import java.awt.GraphicsConfiguration;
+import java.awt.GraphicsDevice;
+import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.event.HierarchyEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
+import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
+import java.awt.image.ColorModel;
 import java.nio.file.Path;
+import java.util.AbstractMap;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import javax.swing.JComponent;
+import javax.swing.JPanel;
 import javax.swing.RepaintManager;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
@@ -217,16 +226,48 @@ class KitPreviewCanvasTest {
   }
 
   @Test
-  void theFrameAskedForHasTheScreensPixels() throws Exception {
+  void theFrameAskedForHasThePixelsOfTheScreenThePreviewIsOn() throws Exception {
     var canvas = canvas(new KitPreviewFixtures.Scene(null), Runnable::run, Runnable::run);
+    var doubled = new DoubledScreen();
     onEdt(() -> {
+      // What a container says its screen is becomes the screen of what is added to it.
+      var on =
+          new JPanel() {
+            @Override
+            public GraphicsConfiguration getGraphicsConfiguration() {
+              return doubled;
+            }
+          };
+      on.add(canvas);
       canvas.setSize(100, 80);
-      canvas.deviceScale(() -> 2);
       var params = canvas.params();
       assertEquals(200, params.width());
       assertEquals(160, params.height());
       assertEquals(2f, params.scale());
       canvas.close();
+    });
+  }
+
+  @Test
+  void anErrorInABuildEndsThePreviewWithItsMessage() throws Exception {
+    var scene = new KitPreviewFixtures.Scene(null);
+    var cause = new AtomicReference<Throwable>();
+    // Not an OutOfMemoryError, which JUnit passes on rather than report against a test.
+    var spent = new StackOverflowError("no stack left");
+    var properties =
+        new AbstractMap<String, String>() {
+          @Override
+          public Set<Map.Entry<String, String>> entrySet() {
+            throw spent;
+          }
+        };
+    onEdt(() -> {
+      var canvas = new KitPreviewCanvas(scene, Runnable::run, Runnable::run, () -> {}, cause::set);
+      var cell = new KitPreviewCanvas.Cell(0, 0, "minecraft:stone", properties, PAINT);
+      canvas.show(new KitPreviewCanvas.Bay(1, 1, 1, List.of(cell), null));
+      assertSame(spent, cause.get());
+      assertEquals("no stack left", cause.get().getMessage());
+      assertEquals(0, scene.listening());
     });
   }
 
@@ -445,6 +486,62 @@ class KitPreviewCanvasTest {
     while (!until.getAsBoolean()) {
       assertTrue(System.nanoTime() < deadline, "not in 30 seconds");
       Thread.sleep(5);
+    }
+  }
+
+  /// A screen with two device pixels to each of the window's, which a test has no other way to get.
+  private static final class DoubledScreen extends GraphicsConfiguration {
+    private final GraphicsDevice device =
+        new GraphicsDevice() {
+          @Override
+          public int getType() {
+            return TYPE_RASTER_SCREEN;
+          }
+
+          @Override
+          public String getIDstring() {
+            return "doubled";
+          }
+
+          @Override
+          public GraphicsConfiguration[] getConfigurations() {
+            return new GraphicsConfiguration[] {DoubledScreen.this};
+          }
+
+          @Override
+          public GraphicsConfiguration getDefaultConfiguration() {
+            return DoubledScreen.this;
+          }
+        };
+
+    @Override
+    public GraphicsDevice getDevice() {
+      return device;
+    }
+
+    @Override
+    public ColorModel getColorModel() {
+      return ColorModel.getRGBdefault();
+    }
+
+    @Override
+    public ColorModel getColorModel(int transparency) {
+      return ColorModel.getRGBdefault();
+    }
+
+    @Override
+    public AffineTransform getDefaultTransform() {
+      return AffineTransform.getScaleInstance(2, 2);
+    }
+
+    @Override
+    public AffineTransform getNormalizingTransform() {
+      return new AffineTransform();
+    }
+
+    @Override
+    public Rectangle getBounds() {
+      return new Rectangle(0, 0, 800, 600);
     }
   }
 }

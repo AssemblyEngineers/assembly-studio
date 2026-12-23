@@ -375,6 +375,8 @@ class KitPreviewTest {
       assertFalse(editor.orbits());
       assertNotNull(named(editor, "kitPreview"));
       assertNull(named(editor, "kitPreviewCanvas"));
+      assertEquals(
+          "no OpenGL 4.1 here", ((Prose) named(editor, "kitPreviewNote")).getToolTipText());
       editor.chooseFill("wood");
       editor.paintCell();
       return null;

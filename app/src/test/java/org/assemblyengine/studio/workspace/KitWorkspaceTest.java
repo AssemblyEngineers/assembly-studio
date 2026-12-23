@@ -373,6 +373,13 @@ class KitWorkspaceTest {
         for (var listener : first.preview().getFocusListeners())
           listener.focusGained(new FocusEvent(first.preview(), FocusEvent.FOCUS_GAINED));
         assertEquals("The kit has no unsaved changes.", site.view.unavailableReason(KitPanes.SAVE));
+        // It is now the one last used, and still behind the other's tab, which turns instead.
+        var behind = KitPreviewFixtures.view(first.preview());
+        var front = KitPreviewFixtures.view(second.preview());
+        assertNull(site.view.unavailableReason("kit.orbit-left"));
+        site.view.run("kit.orbit-left");
+        assertEquals(behind, KitPreviewFixtures.view(first.preview()));
+        assertNotEquals(front, KitPreviewFixtures.view(second.preview()));
         return null;
       });
     }

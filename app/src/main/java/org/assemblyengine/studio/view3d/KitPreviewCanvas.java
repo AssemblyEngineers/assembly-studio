@@ -14,7 +14,6 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
-import java.util.function.DoubleSupplier;
 import javax.swing.AbstractAction;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
@@ -80,7 +79,6 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
   private final Runnable worldListener = () -> SwingUtilities.invokeLater(this::texturesChanged);
   // A mailbox serves one renderer, so each renderer has its own.
   private FrameMailbox frames = new FrameMailbox(this::present, this::fail);
-  private DoubleSupplier deviceScale = this::screenScale;
   private volatile Built drawn = NOTHING;
   private long asked;
   private long shown;
@@ -351,7 +349,7 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
 
   /// What the renderer is to draw: a frame of device pixels, as the 3D view asks for.
   RenderThread.Params params() {
-    double scale = deviceScale.getAsDouble();
+    double scale = screenScale();
     var background = getBackground();
     return new RenderThread.Params(
         view(),
@@ -370,11 +368,6 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
   private double screenScale() {
     var configuration = getGraphicsConfiguration();
     return configuration == null ? 1 : configuration.getDefaultTransform().getScaleX();
-  }
-
-  /// Stands in for the screen's scale in a test.
-  void deviceScale(DoubleSupplier scale) {
-    deviceScale = scale;
   }
 
   @Override
