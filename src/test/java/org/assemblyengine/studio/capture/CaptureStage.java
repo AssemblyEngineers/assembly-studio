@@ -15,6 +15,7 @@ import java.awt.image.BufferedImage;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
 import java.util.function.Consumer;
+import javax.swing.JComponent;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JTree;
@@ -22,6 +23,7 @@ import javax.swing.RootPaneContainer;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.view3d.KitPreviewFixtures;
 import org.assemblyengine.studio.view3d.PreviewReadiness;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.WorkspaceParts;
@@ -207,6 +209,9 @@ final class CaptureStage {
     await("the 3D view to draw this state", () -> preview() == null || ready(preview()));
     settle();
     await("the 3D view to stay drawn", () -> preview() == null || ready(preview()));
+    // A kit's preview has a renderer of its own.
+    await("the kit's preview to draw this state", this::kitPreviewDrawn);
+    settle();
     return ask(() -> {
       var preview = preview();
       if (preview != null && !ready(preview))
@@ -220,6 +225,11 @@ final class CaptureStage {
         checkScene(image, preview, content, scale);
       return image;
     });
+  }
+
+  private boolean kitPreviewDrawn() {
+    var kit = named(JComponent.class, "kitPreviewCanvas");
+    return kit == null || !kit.isShowing() || KitPreviewFixtures.settled(kit);
   }
 
   /// Paints the window as it is now, without waiting for the 3D view. A walkthrough step that
