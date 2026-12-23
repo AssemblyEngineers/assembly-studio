@@ -1498,16 +1498,22 @@ public final class MenuBars {
     var reason = actionReasonAtFocus(context, id, focusOwner, focusedEdit);
     updateActionTitle(item, context, action, focusOwner);
     item.setEnabled(reason == null);
-    item.setToolTipText(
-        reason == null && KeyBindings.renderShortcut(id)
-            ? "Key " + action.keyText() + " while the render image has focus."
-            : reason);
+    item.setToolTipText(reason == null ? focusedKeyHint(action) : reason);
     describe(item, action, reason);
     if (item instanceof JCheckBoxMenuItem || item instanceof JRadioButtonMenuItem) {
       item.setSelected(selected(id, context));
     }
     updateFullScreenTitle(item, context, action);
     updateAccelerator(item, context, surface, id, reason, focusedEdit);
+  }
+
+  /// What to say of a key that works only while one component has focus, or null for any other.
+  private static String focusedKeyHint(StudioAction action) {
+    if (KeyBindings.renderShortcut(action.id()))
+      return "Key " + action.keyText() + " while the render image has focus.";
+    if (KeyBindings.kitShortcut(action.id()))
+      return "Key " + action.keyText() + " while the kit preview has focus.";
+    return null;
   }
 
   /// A screen reader names a disabled item without its tooltip, so the reason joins the shortcut in
@@ -1570,10 +1576,10 @@ public final class MenuBars {
       String reason,
       boolean focusedEdit) {
     var accelerator = (KeyStroke) item.getClientProperty(KeyStroke.class);
-    // A plain key that moves a render camera acts only on the focused render image. A menu
+    // A key that moves a render camera or a kit preview acts only on the focused one. A menu
     // accelerator would offer the key to the window whatever has focus, so typing in the editor
     // would move the camera. The key shows as a tooltip hint instead.
-    if (KeyBindings.renderShortcut(id)) accelerator = null;
+    if (KeyBindings.renderShortcut(id) || KeyBindings.kitShortcut(id)) accelerator = null;
     if (surface.windowBar()) {
       if (id.equals(CLOSE_WINDOW)) {
         boolean tabOpen = context.hasOpenTab();

@@ -4,6 +4,7 @@ import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -38,6 +39,7 @@ import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.KitPreviewCanvas;
 import org.assemblyengine.studio.workspace.dock.PaneRegistry;
 import org.assemblyengine.studio.workspace.dock.PaneSpec;
 import org.junit.jupiter.api.Test;
@@ -310,6 +312,27 @@ class KitWorkspaceTest {
       writing.run();
       return FORMAT.write(original, kit);
     }
+  }
+
+  @Test
+  void theOrbitActionsTurnThePreviewOfAnOpenKitAndCloseWithIt() throws Exception {
+    KitEditor editor;
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      assertEquals(KitPanes.NO_PREVIEW, edt(() -> site.view.unavailableReason("kit.orbit-left")));
+      editor = site.openGrid();
+      var opened = editor;
+      edt(() -> {
+        assertInstanceOf(KitPreviewCanvas.class, opened.preview());
+        for (var id : KitPreviewCanvas.ORBIT_ACTIONS) {
+          assertNull(site.view.unavailableReason(id), id);
+          site.view.run(id);
+        }
+        return null;
+      });
+    }
+    var closed = editor;
+    assertTrue(edt(closed::closed));
+    assertTrue(edt(() -> ((KitPreviewCanvas) closed.preview()).designMeshes().isEmpty()));
   }
 
   @Test

@@ -14,7 +14,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 
-/// A stand-in for the engine's two kit requests, over a format small enough to read in a test:
+/// A stand-in for the engine's kit requests, over a format small enough to read in a test:
 ///
 /// ```
 /// # a comment
@@ -30,6 +30,9 @@ import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 /// only the letters between the bars, one edit for each row it changes, and counts lines as the
 /// engine does. A paint that needs a letter gets the first of the alphabet that is free, which is
 /// not the engine's rule: what the engine gives is tested against the engine.
+///
+/// Like the engine Studio is pinned to, it does not know how the blocks of a section connect until
+/// [#connects] teaches it.
 public final class FakeKitEngine {
   private static final Pattern LINE_END = Pattern.compile("\r\n|\n|\r");
 
@@ -46,6 +49,9 @@ public final class FakeKitEngine {
   private volatile boolean paintsSomethingElse;
   private volatile boolean reletters;
   private volatile long bay = 1;
+  private final List<Map<String, Object>> sections = new CopyOnWriteArrayList<>();
+  private volatile ServeRefusal sectionRefusal =
+      new ServeRefusal(-32601, "Method not found", Map.of());
 
   public LanguageServer server() {
     return server;
@@ -54,6 +60,22 @@ public final class FakeKitEngine {
   /// The parameters of each paint asked.
   public List<Map<String, Object>> paints() {
     return paints;
+  }
+
+  /// The parameters of each section asked about.
+  public List<Map<String, Object>> sections() {
+    return sections;
+  }
+
+  /// Answers for how a section connects from now on: every block is the one the kit names, with the
+  /// property `joined`.
+  public void connects() {
+    sectionRefusal = null;
+  }
+
+  /// Refuses every question about a section with `error`.
+  public void refuseSections(ServeRefusal error) {
+    sectionRefusal = error;
   }
 
   /// The texts whose save was reported.
@@ -145,8 +167,35 @@ public final class FakeKitEngine {
             ? reply(null, refusal)
             : reply(paint(text, (List<Map<String, Object>>) params.get("sections")), null);
       }
+      case "ae/workspace/section" -> {
+        sections.add(params);
+        yield sectionRefusal != null
+            ? reply(null, sectionRefusal)
+            : reply(joined((String) params.get("text"), (String) params.get("section")), null);
+      }
       default -> CompletableFuture.failedFuture(new UnsupportedOperationException(method));
     };
+  }
+
+  private Map<String, Object> joined(String text, String section) {
+    var sheet = sheet(text);
+    var names = new LinkedHashMap<Character, String>();
+    sheet.letters().forEach((name, letter) -> names.put(letter.charAt(0), name));
+    var rows = new ArrayList<>();
+    for (var line : sheet.rows().get(section)) {
+      var row = new ArrayList<>();
+      for (var letter : sheet.cells(line).toCharArray())
+        row.add(
+            names.containsKey(letter)
+                ? Map.of(
+                    "block", "fake:" + names.get(letter), "properties", Map.of("joined", "true"))
+                : null);
+      rows.add(row);
+    }
+    var result = new LinkedHashMap<String, Object>();
+    result.put("snapshot", null);
+    result.put("rows", rows);
+    return result;
   }
 
   private record Sheet(

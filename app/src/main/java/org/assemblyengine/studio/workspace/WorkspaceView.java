@@ -93,6 +93,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.view3d.CutRegion;
 import org.assemblyengine.studio.view3d.ElementDiscovery;
 import org.assemblyengine.studio.view3d.HandleLayer;
+import org.assemblyengine.studio.view3d.KitPreviewCanvas;
 import org.assemblyengine.studio.view3d.LayeredScene;
 import org.assemblyengine.studio.view3d.PlanChangesView;
 import org.assemblyengine.studio.view3d.Ray;
@@ -3708,6 +3709,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "file.open-kit",
         () -> kitPanes().chooseKit(),
         () -> site.isDemo() ? "Open a site of your own to paint kits." : null);
+    commands.delegate(
+        id -> kitPanes().orbit(id),
+        id -> kitPanes == null ? KitPanes.NO_PREVIEW : kitPanes.orbitUnavailable(),
+        KitPreviewCanvas.ORBIT_ACTIONS.toArray(String[]::new));
     commands.bind("go.element", this::showElementNavigator, this::elementNavigationReason);
     var lines = new GoToLineDialog(editor::currentFile, editor::goToLine, editor::focusText, this);
     commands.bind("go.line", lines::show, () -> editor.canGoToLine() ? null : "Open a file first.");
@@ -4314,7 +4319,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         documents::decideConflict,
         dialogs::askUnsavedKit,
         lsp,
-        new KitTextTabs(editor));
+        new KitTextTabs(editor),
+        worldScene,
+        () -> inputs == null ? null : inputs.blockListFile());
   }
 
   private record KitTextTabs(EditorPanel editor) implements KitPlaces.TextViews {

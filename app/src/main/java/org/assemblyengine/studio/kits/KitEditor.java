@@ -29,6 +29,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 import javax.swing.AbstractAction;
 import javax.swing.Box;
@@ -52,23 +54,27 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.view3d.SceneSource;
 
-/// Paints which fill takes each cell of a kit's sections, with one bay of the section drawn in 3D.
-/// The kit file is read and painted either through the Engine ([KitPainting]) or, for a format of
-/// an extension, through that extension alone. A kit read through the Engine also shows the blocks
-/// and legend letters of its paints, and where each section stands on its path. Saving writes the
-/// kit file as a local document, through the same [StudioDocument] check as a design file, so a
-/// file changed on disk since it was opened is never overwritten unasked. Nothing here reaches a
-/// world or a server.
+/// Paints which fill takes each cell of a kit's sections, with one bay of the section drawn in 3D:
+/// with its blocks once it has a scene to take textures from, and until then as a flat drawing in
+/// the fill colors. The kit file is read and painted either through the Engine ([KitPainting]) or,
+/// for a format of an extension, through that extension alone. A kit read through the Engine also
+/// shows the blocks and legend letters of its paints, and where each section stands on its path.
+/// Saving writes the kit file as a local document, through the same [StudioDocument] check as a
+/// design file, so a file changed on disk since it was opened is never overwritten unasked. Nothing
+/// here reaches a world or a server.
 public final class KitEditor extends StudioPanel {
   /// The palette entry for an empty cell, which every kit has.
   static final String EMPTY_LABEL = "Empty";
 
-  // The engine sets no limit on a bay, and the preview is drawn on the event thread. Past 16
-  // repeats the blocks are too small to make out in a short pane, and 16,000 blocks draw in about
+  // The engine sets no limit on a bay. Past 16 repeats the blocks are too small to make out in a
+  // short pane, and the flat drawing, which the event thread paints, draws 16,000 blocks in about
   // 40 ms.
   private static final int PREVIEW_REPEATS = 16;
   private static final int PREVIEW_BLOCKS = 16_000;
+  private static final Executor BUILDS =
+      work -> Thread.ofVirtual().name("studio-kit-preview").start(work);
 
   private final StudioDocument document;
   private final Path file;
@@ -99,6 +105,7 @@ public final class KitEditor extends StudioPanel {
   private final JList<String> palette = new JList<>(paletteNames);
   private final Grid grid;
   private final Preview preview;
+  private final KitBlocks blocks;
   private final Prose bayNote = Prose.small("", "text-muted");
   private final JLabel status = StudioTheme.fg(new JLabel(), "text-secondary");
   private final JLabel cursorText = StudioTheme.fg(new JLabel(), "text-muted");
@@ -183,6 +190,12 @@ public final class KitEditor extends StudioPanel {
     for (var each : sections) cells.add(each.cells().toArray(String[]::new));
     grid = new Grid();
     preview = new Preview();
+    blocks =
+        new KitBlocks(
+            preview,
+            details == null
+                ? "This kit’s format gives no blocks, so this is a flat drawing in its fill colors."
+                : null);
     setName("kitEditor");
     StudioTheme.bg(this, "surface-panel");
     int pad = StudioTheme.px("space-12");
@@ -207,9 +220,48 @@ public final class KitEditor extends StudioPanel {
     grid.repaint();
   }
 
-  /// The engine's state changed, so letters it could not give before may be had now.
+  /// The engine's state changed, so what it could not give before may be had now.
   void engineChanged() {
     if (letters != null) letters.retry();
+    blocks.retry();
+  }
+
+  /// Draws the preview as the kit's blocks, with the textures of `world`, connected as `engine`
+  /// says they connect. A kit of an extension's format has no blocks and keeps its flat drawing.
+  ///
+  /// @param blockList the site's block list, whose defaults complete the blocks a kit writes, or
+  ///   null while it has none
+  public void previewWith(SceneSource world, Supplier<Path> blockList, LanguageServer engine) {
+    previewWith(world, blockList, engine, BUILDS);
+  }
+
+  void previewWith(
+      SceneSource world, Supplier<Path> blockList, LanguageServer engine, Executor builds) {
+    if (details == null || released) return;
+    blocks.draw3d(world, blockList, engine, painting, builds);
+  }
+
+  /// What shows the preview, which takes the keyboard when it can orbit.
+  public JComponent preview() {
+    return blocks.drawing();
+  }
+
+  /// Whether the preview is drawn in 3D, and so can orbit.
+  public boolean orbits() {
+    return blocks.orbits();
+  }
+
+  /// Turns the preview as one of [org.assemblyengine.studio.view3d.KitPreviewCanvas#ORBIT_ACTIONS]
+  /// does, and does nothing for a flat drawing.
+  public void orbit(String action) {
+    blocks.orbit(action);
+  }
+
+  private void followPreview() {
+    if (details != null)
+      blocks.show(
+          new KitStates.Question(original, changed, new EngineKits.Grids(kit(), details), section));
+    else preview.repaint();
   }
 
   private JComponent header(int pad) {
@@ -337,7 +389,7 @@ public final class KitEditor extends StudioPanel {
     bayNote.setFocusable(false);
     var previewColumn = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-4")));
     previewColumn.setOpaque(false);
-    previewColumn.add(preview, BorderLayout.CENTER);
+    previewColumn.add(blocks, BorderLayout.CENTER);
     previewColumn.add(bayNote, BorderLayout.SOUTH);
     // Asking for no width has the preview give way first, so the columns, one more of them for an
     // engine kit, keep the grid whole in a narrow window.
@@ -618,6 +670,7 @@ public final class KitEditor extends StudioPanel {
     format = null;
     painting = null;
     if (letters != null) letters.stop();
+    blocks.close();
     save.setEnabled(false);
   }
 
@@ -731,7 +784,10 @@ public final class KitEditor extends StudioPanel {
     updateStatus();
     if (pending.details() != null) {
       details = pending.details();
-      if (!released) followLetters();
+      if (!released) {
+        followLetters();
+        followPreview();
+      }
     }
     onChange.run();
     pending.done().complete(Optional.empty());
@@ -847,7 +903,7 @@ public final class KitEditor extends StudioPanel {
     followLetters();
     sayCursor();
     grid.repaint();
-    preview.repaint();
+    followPreview();
     onChange.run();
   }
 
@@ -886,7 +942,7 @@ public final class KitEditor extends StudioPanel {
     }
     grid.revalidate();
     grid.repaint();
-    preview.repaint();
+    followPreview();
   }
 
   private void showCursor() {

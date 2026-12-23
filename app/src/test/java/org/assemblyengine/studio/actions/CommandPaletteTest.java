@@ -588,7 +588,9 @@ public final class CommandPaletteTest {
           assertEquals(Actions.visible(action.id(), demo), ids.contains(action.id()), action.id());
           if (action.keyStroke() != null) {
             boolean local =
-                KeyBindings.previewShortcut(action.id()) || KeyBindings.renderShortcut(action.id());
+                KeyBindings.previewShortcut(action.id())
+                    || KeyBindings.renderShortcut(action.id())
+                    || KeyBindings.kitShortcut(action.id());
             assertEquals(
                 Actions.visible(action.id(), demo) && !local,
                 target.getActionMap().get(action.id()) != null,
