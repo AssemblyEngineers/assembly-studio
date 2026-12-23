@@ -1812,7 +1812,9 @@ public final class EditorPanel extends ToolWindow
     fileOperations.followDisk(operations);
   }
 
+  /// Follows the disk as [#followDisk] does, and then has the engine check again.
   public void refreshOpenFilesFromDisk() {
+    beside.reread();
     fileOperations.refreshOpenFilesFromDisk(operations);
   }
 
