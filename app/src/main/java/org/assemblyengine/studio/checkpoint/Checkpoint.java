@@ -27,7 +27,7 @@ import org.assemblyengine.studio.serve.DesignCellsFile;
 ///   `data/`, sorted. A checkpoint from before Studio kept every kit holds only the named ones
 /// @param knownData every file under `data/` then, named or not, sorted: a file that is not in this
 ///   list was created later, which is what a restore deletes. It lists the links under `data/`
-///   whose names say they are kits too
+///   whose names say they are kits too, and the links to folders there, each ending in `/`
 /// @param storePaths the declared component store directories, sorted
 /// @param storeFiles every regular file under those directories at the time, sorted
 /// @param digests the SHA-256 of each stored file as lowercase hex, by path
@@ -70,6 +70,12 @@ public record Checkpoint(
   /// Whether this checkpoint holds a copy of the file at `path`.
   public boolean contains(String path) {
     return digests.containsKey(path);
+  }
+
+  /// Whether `path` was behind a link when this checkpoint was taken, so that it did not look
+  /// there.
+  boolean behindLink(String path) {
+    return knownData.stream().anyMatch(known -> known.endsWith("/") && path.startsWith(known));
   }
 
   /// The copy of the file at `path`, for a reader that wants the bytes as they were.

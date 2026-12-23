@@ -16,6 +16,7 @@ public record LeftAlone(String path, String reason) {
   static final String UNREADABLE = "Studio can’t read it";
   static final String FOLDER_IN_PLACE = "a folder is in its place";
   static final String FILE_IN_PLACE = "a file is in place of its folder";
+  static final String WAS_LINKED = "its folder was a link that Studio doesn’t restore";
   static final String NOT_COVERED = "this checkpoint does not cover it";
   static final String GONE = "it is gone and this checkpoint does not cover it";
   static final String MAY_BE_MOVED = "it may be a kit this checkpoint does not cover, moved";

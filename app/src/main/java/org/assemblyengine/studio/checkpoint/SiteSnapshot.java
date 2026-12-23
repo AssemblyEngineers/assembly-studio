@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -57,7 +58,7 @@ final class SiteSnapshot {
       Optional<Map<String, String>> reviewed)
       throws IOException {
     var present = SiteFiles.data(site);
-    var data = snapshotData(present, scopedPaths);
+    var data = snapshotData(present, scopedPaths, replaced);
     SiteFiles.requireKitRoom(data.stream().filter(SiteFiles::kitPath).count());
     var known = known(present);
     for (var path : replaced) if (SiteFiles.blocked(site, path) != null) known.add(path);
@@ -67,6 +68,7 @@ final class SiteSnapshot {
   private static SortedSet<String> known(SiteFiles.Data present) {
     var known = new TreeSet<>(present.files());
     known.addAll(present.kitLinks());
+    known.addAll(present.folderLinks());
     return known;
   }
 
@@ -80,7 +82,7 @@ final class SiteSnapshot {
         Optional.empty(),
         storeDirectories,
         known(present),
-        snapshotData(present, scopedPaths),
+        snapshotData(present, scopedPaths, List.of()),
         Optional.empty());
   }
 
@@ -147,7 +149,10 @@ final class SiteSnapshot {
     }
   }
 
-  private List<String> snapshotData(SiteFiles.Data present, List<String> scope) throws IOException {
+  /// The data files to copy. A kit in `scope` or held before stays held however deep it lies,
+  /// whether or not a design still names it.
+  private List<String> snapshotData(SiteFiles.Data present, List<String> scope, List<String> before)
+      throws IOException {
     var named = Set.copyOf(SiteFiles.namedData(site, SiteFiles.designFiles(site), present.files()));
     var data = new TreeSet<>(named);
     for (var path : present.files()) if (SiteFiles.kitPath(path)) data.add(path);
@@ -155,7 +160,10 @@ final class SiteSnapshot {
     var existing = Set.copyOf(present.files());
     for (var path : scope)
       if (SiteFiles.namedDataPath(path) && existing.contains(path)) data.add(path);
-    data.removeAll(SiteFiles.unheldKits(site, present, named).keySet());
+    var kept = new HashSet<>(named);
+    kept.addAll(scope);
+    kept.addAll(before);
+    data.removeAll(SiteFiles.unheldKits(site, present, kept).keySet());
     return List.copyOf(data);
   }
 
