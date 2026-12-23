@@ -9,7 +9,10 @@ import java.awt.Point;
 import java.awt.event.ActionEvent;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import javax.swing.AbstractButton;
 import javax.swing.JComponent;
@@ -24,8 +27,11 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.capture.CaptureScenario.SiteKind;
 import org.assemblyengine.studio.capture.CaptureScenario.Steps;
 import org.assemblyengine.studio.kits.KitEditor;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.view3d.KitPreviewFixtures;
 import org.assemblyengine.studio.view3d.PreviewPoints;
 import org.assemblyengine.studio.view3d.PreviewReadiness;
 import org.assemblyengine.studio.workspace.WorkspaceParts;
@@ -675,6 +681,7 @@ final class CaptureScenarios {
           awaitKit(stage, "editorReadOnly");
         });
     kitPaints();
+    kitPreview();
     kitDisk();
     add(
         "kit-engine-off",
@@ -687,6 +694,62 @@ final class CaptureScenarios {
           openKit(stage, "wall");
           awaitKit(stage, "kitState");
         });
+  }
+
+  private void kitPreview() {
+    add(
+        "kit-preview",
+        "A bay with block textures, its parapets joined as the engine says they connect",
+        SiteKind.KIT_PAINTS,
+        List.of(SMALL, LAPTOP, DESKTOP),
+        stage -> preview(stage, true));
+    add(
+        "kit-preview-written",
+        "The same bay from an engine that can't say how blocks connect, as the kit writes them",
+        SiteKind.KIT_PAINTS,
+        List.of(SMALL, LAPTOP),
+        stage -> preview(stage, false));
+  }
+
+  /// Opens the lamps kit and gives its preview the textures of a small archive, with an engine that
+  /// answers how its footway connects or one that doesn't know the question.
+  private static void preview(CaptureStage stage, boolean connected) throws Exception {
+    openKit(stage, "lamps");
+    awaitKit(stage, "kitGrid");
+    var folder = Files.createTempDirectory("studio-kit-preview");
+    var scene = new KitPreviewFixtures.Scene(KitPreviewFixtures.archive(folder));
+    var blockList = KitPreviewFixtures.blockList(folder);
+    var editor = shownKit(stage);
+    stage.edt(() ->
+        editor.previewWith(scene, () -> blockList, connected ? footwayAnswer() : unknownMethod()));
+    stage.await(
+        "the blocks",
+        () -> KitPreviewFixtures.settled(stage.named(JComponent.class, "kitPreviewCanvas")));
+  }
+
+  /// What the engine answers for the footway of the lamps kit, which runs east: two courses of
+  /// parapet wall joined along the bay, on a deck.
+  private static LanguageServer footwayAnswer() {
+    var deck = block("minecraft:smooth_stone", Map.of());
+    var rows = new ArrayList<List<Map<String, Object>>>();
+    for (var height : List.of("low", "tall")) {
+      var wall =
+          block(
+              "minecraft:stone_brick_wall",
+              Map.of(
+                  "up", "false", "north", "none", "south", "none", "east", height, "west", height));
+      rows.add(Arrays.asList(wall, null, null, null, wall));
+    }
+    rows.add(Collections.nCopies(5, deck));
+    return KitPreviewFixtures.answering(rows);
+  }
+
+  private static Map<String, Object> block(String id, Map<String, String> properties) {
+    return Map.of("block", id, "properties", properties);
+  }
+
+  private static LanguageServer unknownMethod() {
+    return KitPreviewFixtures.refusing(new ServeRefusal(-32601, "Method not found", Map.of()));
   }
 
   private void kitDisk() {
