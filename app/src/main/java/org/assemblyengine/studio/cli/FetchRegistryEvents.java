@@ -55,11 +55,7 @@ public final class FetchRegistryEvents {
           if (exit != 1 || !(terminal.get("findings") instanceof List<?> list) || list.isEmpty())
             throw bad("invalid refusal or exit");
           var findings = new ArrayList<EngineFinding>();
-          for (Object item : list) {
-            var finding = object(item);
-            keys(finding, Set.of("code", "cause", "message"), Set.of("path", "name"));
-            findings.add(EngineFinding.parse(finding));
-          }
+          for (Object item : list) findings.add(EngineFinding.parse(object(item)));
           yield new Refused(findings);
         }
         case "failed" -> {

@@ -40,7 +40,9 @@ public record EngineFinding(
     }
   }
 
-  /** Reads the shared finding shape, preserving unknown fields as unsupported. */
+  /// Reads the shared finding shape. This is the one list of the members a finding may have, so
+  /// every reader of an event's findings leaves the check to it, and an unknown member is refused
+  /// as unsupported.
   public static EngineFinding parse(Map<String, Object> value) {
     Set<String> allowed =
         Set.of(
