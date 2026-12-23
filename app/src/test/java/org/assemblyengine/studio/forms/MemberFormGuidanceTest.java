@@ -81,6 +81,27 @@ final class MemberFormGuidanceTest {
     });
   }
 
+  @Test
+  void aChoiceDefaultReadsByItsLabelAndNotItsWord() {
+    var finish =
+        new MemberPresentation(
+            "Finish",
+            Optional.empty(),
+            Optional.empty(),
+            Optional.empty(),
+            Optional.of(new MemberValue.TextValue("rough")),
+            Optional.empty(),
+            Optional.empty(),
+            Optional.empty(),
+            List.of(new MemberPresentation.Choice("rough", "Sawn oak", Optional.empty())),
+            Map.of(),
+            Optional.empty(),
+            Optional.empty(),
+            Optional.empty());
+
+    assertEquals("Default Sawn oak.", FormGuidance.rowHelp(finish, MemberType.CHOICE));
+  }
+
   private static MemberForm form() {
     var count = new MemberValue.IntegerValue(3);
     var row =

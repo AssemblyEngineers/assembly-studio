@@ -174,6 +174,7 @@ class FormatCheckTest {
         FormatCheck.report(
             new ProcessRunner.Nonzero(4, ioStream, "io stderr", ProcessLifecycleFixtures.exited()));
     assertTrue(io.summary().contains("File error at site.ae: denied"));
+    assertEquals("The formatting check could not read a design or kit file.", io.headline());
     assertTrue(io.summary().contains("exit 4"));
     assertEquals("io stderr", io.stderr());
   }
