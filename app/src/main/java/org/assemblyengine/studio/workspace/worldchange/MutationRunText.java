@@ -59,17 +59,21 @@ final class MutationRunText {
 
   /// What a running command is doing, for the summary above its details.
   static String runningSummary(MutationReview review) {
-    boolean applying = review.mode() == MutationReview.Mode.APPLY;
-    return (applying
-            ? "Applying plan " + CommandDefaults.shortId(review.artifact()) + " to "
-            : "Rolling back cells on ")
-        + review.server().name()
+    return "Sending cells to the server"
         + review
             .planMetadata()
             .filter(p -> p.staged())
-            .map(p -> "\nStages: " + p.stageUnits().size())
+            .map(p -> " in " + p.stageUnits().size() + " stages")
             .orElse("")
-        + "\nSending cells to the server\nStopping does not undo cells the server has already changed.";
+        + ".\nStopping does not undo cells the server has already changed.";
+  }
+
+  /// What a running command is doing, for the heading.
+  static String runningHeading(MutationReview review) {
+    return (review.mode() == MutationReview.Mode.APPLY
+            ? "Applying plan " + CommandDefaults.shortId(review.artifact()) + " to "
+            : "Rolling back cells on ")
+        + review.server().name();
   }
 
   /// How the engine's report of a finished run reads.

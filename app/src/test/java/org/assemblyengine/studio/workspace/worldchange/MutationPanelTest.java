@@ -1654,7 +1654,11 @@ class MutationPanelTest {
       assertTrue(details.contains("(3, -1, 1), (3, 1, 1)"));
       assertTrue(summary.getText().contains("Inspect the records before trying again."));
       assertTrue(showsText(p, "Studio can’t tell if this finished"));
-      assertEquals("Roll back change r-1 on sandbox", p.headingText());
+      assertEquals("Studio can’t tell if this finished", p.headingText());
+      assertTrue(
+          ((JTextArea) named(p, "mutationRunCaption"))
+              .getText()
+              .startsWith("Roll back change r-1 on sandbox."));
       assertEquals("Close", p.closeButton().getText());
       assertFalse(named(p, "mutationReview").isVisible());
     });

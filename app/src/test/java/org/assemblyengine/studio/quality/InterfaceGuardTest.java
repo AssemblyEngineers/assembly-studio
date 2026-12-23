@@ -82,7 +82,13 @@ class InterfaceGuardTest {
   @Test
   void dialogsAndFilePickersAreCreatedOnlyByTheirPrimitives() throws Exception {
     assertEquals(
-        List.of(), violations(DIALOG, UI + "DialogScaffold.java", UI + "FilePickers.java"));
+        List.of(),
+        // DialogScaffold's own window class is the third: only the scaffold can create it.
+        violations(
+            DIALOG,
+            UI + "DialogScaffold.java",
+            UI + "SeeThroughDialog.java",
+            UI + "FilePickers.java"));
   }
 
   @Test

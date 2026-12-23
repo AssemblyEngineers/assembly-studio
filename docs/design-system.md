@@ -323,13 +323,20 @@ from the window's edges. High contrast keeps its `shadow-popup` outline in place
 styling of its own. A sheet such as Trust site is a `radius-pane` card with a `border-card` edge
 and the `shadow-dialog` shadow (the outline in high contrast). On Dark both are stronger than on
 Light, since `border-subtle` nearly matches the card's fill there and a dark window hides a faint
-shadow. Settings is the same card, centred
+shadow. A sheet opens centred over its window. Dragging its heading, or the bare card around its
+sections, moves it, and it then stays where it was put. Settings is the same card, centred
 over its window, but a window of its own that blocks nothing (`DialogScaffold.showCard`). It has no
-title bar, so its heading says Settings, with a quiet line under it, and dragging the heading moves
-it. Where the screen cannot show a see-through window it opens as an ordinary titled window instead.
+title bar, so its heading says Settings, with a quiet line under it, and it moves as a sheet does. Where the
+screen cannot show a see-through window it opens as an ordinary titled window instead.
 Inside, it sits on `surface-base`: the page
 list is a `PaneCard` in the sidebar's style, and the page is a `PaneCard` of `InspectorGroup` cards
 (`SettingsGroup`), each with its help as quiet text under its controls.
+
+The result of a command that changes a world is read from the top: the heading says how it ended,
+with a severity icon, a quiet line says which command it was and when Studio saw the result, then
+what that means, then the engine's own words as a paragraph of their own. The one next step is the
+primary button at the end of the button row, never a button inside the body. While the command
+runs, the heading says what it is doing and the progress rail sits right under it.
 
 ## Interaction
 

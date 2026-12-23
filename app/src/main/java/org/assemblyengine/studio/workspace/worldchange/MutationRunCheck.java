@@ -1,24 +1,21 @@
 package org.assemblyengine.studio.workspace.worldchange;
 
-import java.awt.BorderLayout;
 import java.util.function.Predicate;
+import javax.swing.JButton;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.cli.MutationRuns.Run;
 import org.assemblyengine.studio.ui.Buttons;
-import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.workspace.worldchange.OperationVerificationCommand.Offer;
 
 /// Holds the action offered by one displayed verification revision.
-final class MutationRunCheck extends StudioPanel {
+final class MutationRunCheck {
   private final Predicate<Run> displaying;
   private OperationVerificationCommand command;
   private Offer offered;
+  private JButton button;
 
   MutationRunCheck(Predicate<Run> displaying) {
-    super(new BorderLayout());
     this.displaying = displaying;
-    setOpaque(false);
-    setVisible(false);
   }
 
   void use(OperationVerificationCommand command) {
@@ -35,6 +32,11 @@ final class MutationRunCheck extends StudioPanel {
     return command == null || run == null ? null : command.state(run);
   }
 
+  /// The button for the check on offer, or null when none is.
+  JButton button() {
+    return button;
+  }
+
   boolean present(Run run) {
     var offer = command == null || run == null ? null : command.offer(run);
     return offer == null ? clear() : showOffer(command, offer);
@@ -43,8 +45,7 @@ final class MutationRunCheck extends StudioPanel {
   private boolean clear() {
     if (offered == null) return false;
     offered = null;
-    removeAll();
-    setVisible(false);
+    button = null;
     return true;
   }
 
@@ -52,17 +53,15 @@ final class MutationRunCheck extends StudioPanel {
     if (offered != null && offer.run() == offered.run() && offer.state() == offered.state())
       return false;
     offered = offer;
-    removeAll();
     // Each button carries its own offer. Delayed activation and approval must both belong to the
     // same display, even if a builder leaves this result and then selects it again.
-    var button = Buttons.secondary(Actions.get(OperationVerificationCommand.ID).name());
-    button.setName("mutationVerify");
-    button.setDefaultCapable(false);
-    button.putClientProperty("studio.actionId", OperationVerificationCommand.ID);
-    button.addActionListener(
-        event -> command.run(offer, this, () -> offered == offer && displaying.test(offer.run())));
-    add(button, BorderLayout.CENTER);
-    setVisible(true);
+    var verify = Buttons.primary(Actions.get(OperationVerificationCommand.ID).name());
+    verify.setName("mutationVerify");
+    verify.setDefaultCapable(false);
+    verify.putClientProperty("studio.actionId", OperationVerificationCommand.ID);
+    verify.addActionListener(event ->
+        command.run(offer, verify, () -> offered == offer && displaying.test(offer.run())));
+    button = verify;
     return true;
   }
 }

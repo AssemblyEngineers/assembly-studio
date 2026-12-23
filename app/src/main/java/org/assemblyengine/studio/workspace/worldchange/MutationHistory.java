@@ -181,8 +181,10 @@ final class MutationHistory {
     return caption;
   }
 
-  void updateControls(boolean showingRun) {
-    caption.setVisible(showingRun && !caption.getText().isEmpty());
+  /// @param showing the run on show, or null
+  void updateControls(Run showing) {
+    if (showing != null) describe(showing);
+    caption.setVisible(showing != null && !caption.getText().isEmpty());
     refresh.setVisible(disclosure.isVisible() && picker.isVisible());
   }
 
@@ -231,17 +233,18 @@ final class MutationHistory {
   }
 
   /// Names a run on show, by its number only beside the list it was chosen from.
-  String title(Run run) {
-    var entry = entry(run);
+  private String title(Entry entry) {
     return disclosure.toggle().isSelected() ? entry.label() : entry.command();
   }
 
-  void describe(Run run) {
-    var text = entry(run).fullTime();
-    if (evicted) {
-      var notice = evictionNotice();
-      text = text.isEmpty() ? notice : notice + "\n" + text;
-    }
+  /// The heading above says how the run ended, so this line says which command it was and when its
+  /// result was seen. The heading of a run still going names the command itself, so the line is
+  /// there only to number the run beside the list.
+  private void describe(Run run) {
+    var entry = entry(run);
+    boolean named = run.running() && !disclosure.toggle().isSelected();
+    var text = named ? "" : (title(entry) + ". " + entry.fullTime()).strip();
+    if (evicted) text = (evictionNotice() + "\n" + text).strip();
     caption.setText(text);
     caption.getAccessibleContext().setAccessibleName(text);
   }

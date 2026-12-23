@@ -2,28 +2,38 @@ package org.assemblyengine.studio.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dialog;
+import java.awt.Dimension;
+import java.awt.Graphics;
 import java.awt.GraphicsEnvironment;
 import java.awt.Point;
 import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.function.BooleanSupplier;
 import javax.swing.JDialog;
 import javax.swing.JFrame;
+import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
+import javax.swing.border.EmptyBorder;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /// A window opened with `showCard` is the rounded card a sheet is, without being a sheet: it does
-/// not block its window, keeps its title for the window list and moves when its heading is dragged.
+/// not block its window and keeps its title for the window list. Both move when their heading is
+/// dragged, and neither shows what is behind it while it repaints.
 class DialogScaffoldCardWindowTest {
   private JFrame owner;
   private JDialog window;
@@ -114,13 +124,106 @@ class DialogScaffoldCardWindowTest {
 
       var moved = window.getLocation();
       drag(scaffold[0].introText(), 40, 40);
-      assertEquals(moved, window.getLocation(), "only the title row moves the card");
+      assertEquals(moved, window.getLocation(), "text in the body does not move the card");
     });
+  }
+
+  /// A sheet the person dragged stays put when its content changes and when its window moves, even
+  /// where it hangs outside that window.
+  @Test
+  void aDraggedSheetStaysWhereItWasPut() throws Exception {
+    assumeFalse(GraphicsEnvironment.isHeadless(), "needs a display");
+    var scaffold = new DialogScaffold[1];
+    var body = new JPanel();
+    SwingUtilities.invokeAndWait(() -> {
+      openOwner();
+      body.setPreferredSize(new Dimension(300, 80));
+      scaffold[0] = named("Apply the plan?");
+      scaffold[0].body(body);
+      window = scaffold[0].show(owner, "Apply");
+    });
+    awaitTrue(() -> window.isShowing(), "The sheet never showed.");
+    var put = new Point[1];
+    SwingUtilities.invokeAndWait(() -> {
+      if (!scaffold[0].drawsCard()) return;
+      var start = window.getLocation();
+      drag(find(scaffold[0], "dialogHeading"), 30, 20);
+      assertEquals(new Point(start.x + 30, start.y + 20), window.getLocation());
+      // The card's own margin, below the heading, moves it too.
+      drag(scaffold[0], new Point(4, scaffold[0].getHeight() / 2), owner.getX() - start.x, 0);
+      put[0] = window.getLocation();
+      assertTrue(put[0].x < owner.getX() + 60, "the sheet is at its window's edge");
+    });
+    if (put[0] == null) return;
+    SwingUtilities.invokeAndWait(() -> {
+      body.setPreferredSize(new Dimension(300, 140));
+      body.revalidate();
+      scaffold[0].fit();
+      assertEquals(put[0], window.getLocation(), "a refit keeps it");
+      owner.setLocation(owner.getX() + 90, owner.getY() + 10);
+    });
+    awaitTrue(() -> owner.getX() == 250, "The window never moved.");
+    SwingUtilities.invokeAndWait(
+        () -> assertEquals(put[0], window.getLocation(), "a move of its window keeps it"));
+  }
+
+  /// Swing's own see-through window first fills the area with clear pixels on the screen, so each
+  /// step of a progress rail showed what was behind the window. Content must go straight from the
+  /// old pixels to the new ones.
+  @Test
+  void repaintingACardNeverClearsTheScreenFirst() throws Exception {
+    assumeFalse(GraphicsEnvironment.isHeadless(), "needs a display");
+    var shown = new DialogScaffold[1];
+    SwingUtilities.invokeAndWait(() -> {
+      openOwner();
+      shown[0] = named("Applying");
+      window = shown[0].show(owner, "Apply");
+    });
+    // A window paints its content only once it is on the screen.
+    awaitTrue(() -> window.isShowing(), "The sheet never showed.");
+    SwingUtilities.invokeAndWait(() -> {
+      if (!shown[0].drawsCard()) return;
+      var screen = new BufferedImage(1200, 900, BufferedImage.TYPE_INT_ARGB);
+      var under = new ArrayList<Integer>();
+      // The root pane paints its border before anything inside it, so the border sees what the
+      // window itself did to the screen.
+      window
+          .getRootPane()
+          .setBorder(
+              new EmptyBorder(window.getRootPane().getInsets()) {
+                @Override
+                public void paintBorder(
+                    Component root, Graphics graphics, int x, int y, int width, int height) {
+                  under.add(screen.getRGB(window.getWidth() / 2, window.getHeight() / 2));
+                }
+              });
+      var graphics = screen.createGraphics();
+      graphics.setColor(Color.RED);
+      graphics.fillRect(0, 0, screen.getWidth(), screen.getHeight());
+      under.clear();
+      window.paint(graphics);
+      graphics.dispose();
+      assertFalse(under.isEmpty(), "the card was painted");
+      for (int pixel : under) assertEquals(Color.RED.getRGB(), pixel, "the old pixels are kept");
+      assertNotEquals(
+          Color.RED.getRGB(), screen.getRGB(window.getWidth() / 2, window.getHeight() / 2));
+    });
+  }
+
+  private static void awaitTrue(BooleanSupplier state, String problem) throws Exception {
+    long deadline = System.nanoTime() + 5_000_000_000L;
+    while (!state.getAsBoolean()) {
+      if (System.nanoTime() > deadline) throw new AssertionError(problem);
+      Thread.sleep(10);
+    }
   }
 
   /// Presses `component`, drags it by `dx`, `dy` on the screen and lets go, as the pointer would.
   private static void drag(Component component, int dx, int dy) {
-    var at = new Point(4, 4);
+    drag(component, new Point(4, 4), dx, dy);
+  }
+
+  private static void drag(Component component, Point at, int dx, int dy) {
     var screen = new Point(at);
     SwingUtilities.convertPointToScreen(screen, component);
     send(component, MouseEvent.MOUSE_PRESSED, at, screen, InputEvent.BUTTON1_DOWN_MASK);

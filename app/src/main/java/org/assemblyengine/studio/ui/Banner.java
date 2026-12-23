@@ -140,7 +140,7 @@ public final class Banner extends StudioPanel {
     if (changedWidth && width > 0 && getParent() != null) getParent().revalidate();
   }
 
-  private static JLabel severityIcon(Kind kind) {
+  static JLabel severityIcon(Kind kind) {
     var icon = new JLabel(Icons.get(kind.icon, StudioTheme.px("icon-md"), kind.foreground));
     icon.setVerticalAlignment(SwingConstants.TOP);
     // Lowers the icon so it sits on the first line of text, not above it.

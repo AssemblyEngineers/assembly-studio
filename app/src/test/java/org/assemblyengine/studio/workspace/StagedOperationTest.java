@@ -127,7 +127,9 @@ class StagedOperationTest {
       awaitDeferredApply(panel, runs, FIRST, 1);
       var summary = onEdt(() -> text(panel, "mutationSummary"));
       var firstCheck = onEdt(() -> checkButton(panel));
-      assertTrue(onEdt(panel::headingText).contains(CommandDefaults.shortId(first.id())));
+      assertTrue(
+          onEdt(() -> text(panel, "mutationRunCaption").getText())
+              .contains(CommandDefaults.shortId(first.id())));
       SwingUtilities.invokeAndWait(() -> button(panel, "mutationEdit").doClick(0));
       deferApply(panel, second.id(), 0);
       awaitDeferredApply(panel, runs, SECOND, 2);
@@ -149,7 +151,7 @@ class StagedOperationTest {
       SwingUtilities.invokeAndWait(() -> {
         picker(panel, "mutationHistory").setSelectedIndex(1);
         assertTrue(text(panel, "mutationArguments").getText().contains(SECOND));
-        assertTrue(panel.headingText().contains(second.id()));
+        assertTrue(text(panel, "mutationRunCaption").getText().contains(second.id()));
         assertTrue(checkButton(panel).isVisible());
       });
       ReviewScreenshotTest.shootEveryTheme(

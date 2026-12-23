@@ -39,6 +39,7 @@ import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
+import javax.swing.JLabel;
 import javax.swing.JScrollPane;
 import javax.swing.KeyStroke;
 import javax.swing.LayoutFocusTraversalPolicy;
@@ -55,8 +56,9 @@ import org.assemblyengine.studio.theme.Tokens;
 /// `space-16`, sections are `space-12` apart and the button row is `space-16` below the last
 /// section. The width is one of two tokens, [Width#COMPACT] (480) or [Width#WIDE] (640); the height
 /// fits the content, and a body taller than the screen allows, or for a sheet than its window
-/// allows, scrolls inside the dialog rather than growing it. A sheet sits centred over its window
-/// and stays inside it each time its content changes height.
+/// allows, scrolls inside the dialog rather than growing it. A sheet opens centred over its window
+/// and stays inside it each time its content changes height. Dragging its heading, or the bare card
+/// around its sections, moves it, and from then on it stays where it was put.
 ///
 /// The note below the row says why a button is blocked, or what pressing one will do. It sits below
 /// the row, not above it, so the buttons stay where they are when it appears, wraps or goes: the
@@ -136,8 +138,11 @@ public class DialogScaffold extends StudioPanel {
   // Whether this scaffold paints its own rounded card in a see-through window: a sheet, or a window
   // of its own opened with [#showCard].
   private boolean card;
-  // Moves a card window that has no title bar, from its heading. Null for any other window.
+  // Moves a card, which has no title bar, from its heading or its bare surface. Null for a window
+  // with a title bar.
   private CardDrag drag;
+  // Severity icon before the heading, or null.
+  private JLabel headingMark;
   private final RoundRectangle2D.Float cardClip = new RoundRectangle2D.Float();
 
   // The constructor calls Swing methods on the new panel only; a subclass sees a finished layout.
@@ -180,6 +185,26 @@ public class DialogScaffold extends StudioPanel {
     if (drag != null) drag.handle(heading);
     add(heading);
     return this;
+  }
+
+  /// Shows how serious the news in the heading is with an icon before it, or no icon for null.
+  public DialogScaffold headingKind(Banner.Kind kind) {
+    if (headingMark != null) remove(headingMark);
+    headingMark = kind == null ? null : Banner.severityIcon(kind);
+    if (headingMark != null) {
+      headingMark.setName("dialogHeadingMark");
+      add(headingMark);
+    }
+    revalidate();
+    repaint();
+    return this;
+  }
+
+  /// The room the severity icon takes from the heading's line.
+  private int headingIndent() {
+    return headingMark == null
+        ? 0
+        : headingMark.getPreferredSize().width + StudioTheme.px("space-8");
   }
 
   public String headingText() {
@@ -512,7 +537,7 @@ public class DialogScaffold extends StudioPanel {
                 ? Dialog.ModalityType.APPLICATION_MODAL
                 : Dialog.ModalityType.DOCUMENT_MODAL;
     StudioTheme.refreshTree(this);
-    var window = new JDialog(owner, title, modality);
+    var window = new SeeThroughDialog(owner, title, modality);
     frameCard(window, kind == Kind.CARD_WINDOW || sheet && owner != null, sheet && owner != null);
     restoreSheetTitle(window, title, sheet, owner);
     dialog = window;
@@ -522,17 +547,18 @@ public class DialogScaffold extends StudioPanel {
     window.getRootPane().setDefaultButton(defaultButton());
     applyDialogOutline(window);
     var stopTrackingTheme = StudioTheme.onSwitch(() -> reframe(window));
-    // A sheet follows its window when the window moves or resizes, so it never hangs outside it.
+    // A sheet follows its window when the window moves or resizes, so it never hangs outside it,
+    // unless the person has put it somewhere themselves.
     var followOwner =
         new ComponentAdapter() {
           @Override
           public void componentMoved(ComponentEvent event) {
-            if (window.isShowing()) place(window, true);
+            if (window.isShowing()) place(window, !moved());
           }
 
           @Override
           public void componentResized(ComponentEvent event) {
-            if (window.isShowing()) place(window, true);
+            if (window.isShowing()) place(window, !moved());
           }
         };
     if (sheet && owner != null) owner.addComponentListener(followOwner);
@@ -599,7 +625,7 @@ public class DialogScaffold extends StudioPanel {
   private void frameCard(JDialog window, boolean wanted, boolean sheet) {
     card = wanted && translucencySupported(window);
     setOpaque(!card);
-    drag = card && !sheet ? new CardDrag(this::draggable) : null;
+    drag = card ? new CardDrag(this::draggable) : null;
     if (drag != null) {
       drag.handle(this);
       if (heading != null) drag.handle(heading);
@@ -617,11 +643,9 @@ public class DialogScaffold extends StudioPanel {
     }
   }
 
-  /// Whether a press at `point` in this scaffold's own space, outside any section, may drag its
-  /// card window: the strip from the card's top edge to the bottom of the heading.
+  /// Whether a press may drag the card: on its heading, or on the card itself where no section is.
   private boolean draggable(Component source, Point point) {
-    if (source == heading) return true;
-    return source == this && heading != null && point.y < heading.getY() + heading.getHeight();
+    return source == heading || source == this;
   }
 
   /// Applies the edge or shadow of the new theme. A card window is packed again, since the room its
@@ -798,7 +822,7 @@ public class DialogScaffold extends StudioPanel {
     return window;
   }
 
-  private static final class PopupWindow extends JDialog {
+  private static final class PopupWindow extends SeeThroughDialog {
     private PopupWindow(Window owner, String title, GraphicsConfiguration configuration) {
       super(owner, title, Dialog.ModalityType.MODELESS, configuration);
     }
@@ -871,6 +895,11 @@ public class DialogScaffold extends StudioPanel {
     return control != null && control.isFocusable() && control.isEnabled() && control.isShowing();
   }
 
+  /// Whether the person has dragged this card since it opened.
+  private boolean moved() {
+    return drag != null && drag.moved();
+  }
+
   /// Whether a window is a sheet: document modal over the window that owns it. On this JDK the
   /// `apple.awt.documentModalSheet` property only sets the sheet style of the native window; it is
   /// not attached to its owner as a native sheet, so Studio places it.
@@ -884,7 +913,7 @@ public class DialogScaffold extends StudioPanel {
   /// @param centre whether a sheet is centred over its owner, as when it opens or its owner moves
   ///   or resizes, rather than kept where it is, as when only its content changed height: then a
   ///   sheet the builder moved stays where they put it, moving only as far as it must to fit
-  private static void place(JDialog window, boolean centre) {
+  private void place(JDialog window, boolean centre) {
     if (!isSheet(window)) {
       capToScreen(window);
       return;
@@ -893,7 +922,8 @@ public class DialogScaffold extends StudioPanel {
       return;
     }
     var owner = window.getOwner();
-    var screen = owner.getGraphicsConfiguration();
+    // A sheet the person dragged may be on another display than its window.
+    var screen = (moved() ? window : owner).getGraphicsConfiguration();
     if (screen == null) {
       capToScreen(window);
       return;
@@ -909,7 +939,7 @@ public class DialogScaffold extends StudioPanel {
             frame.height - border.top - border.bottom);
     var bounds =
         sheetBounds(
-            content,
+            moved() ? usableBounds(screen) : content,
             usableBounds(screen),
             window.getPreferredSize(),
             window.getMinimumSize().height,
@@ -1062,7 +1092,8 @@ public class DialogScaffold extends StudioPanel {
     for (int index = 0; index < sections.size(); index++) {
       var section = sections.get(index);
       if (section instanceof WidthAware aware) {
-        aware.setWidthHint(width.pixels() - 2 * inset());
+        int indent = section == heading ? headingIndent() : 0;
+        aware.setWidthHint(width.pixels() - 2 * inset() - indent);
       }
       height += visibleHeight(section) + (index > 0 ? gapBefore(section) : 0);
     }
@@ -1102,8 +1133,9 @@ public class DialogScaffold extends StudioPanel {
         if (index > 0) {
           y += gapBefore(section);
         }
+        int indent = section == heading ? headingIndent() : 0;
         if (section instanceof Prose prose) {
-          prose.setWidthHint(column);
+          prose.setWidthHint(column - indent);
         }
         if (section instanceof CommandBlock block) {
           block.setWidthHint(column);
@@ -1112,7 +1144,13 @@ public class DialogScaffold extends StudioPanel {
         if (section == middle() && extra != 0) {
           visible = Math.max(visible + extra, StudioTheme.px("row-height") * 2);
         }
-        section.setBounds(inset - bleed, y - bleed, column + 2 * bleed, visible + 2 * bleed);
+        section.setBounds(
+            inset + indent - bleed, y - bleed, column - indent + 2 * bleed, visible + 2 * bleed);
+        if (section == heading && headingMark != null) {
+          var mark = headingMark.getPreferredSize();
+          int line = heading.getFontMetrics(heading.getFont()).getHeight();
+          headingMark.setBounds(inset, y + (line - mark.height) / 2, mark.width, mark.height);
+        }
         y += visible;
       }
     }

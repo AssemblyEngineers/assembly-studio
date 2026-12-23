@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -30,6 +31,7 @@ import javax.swing.JLabel;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationEvidence;
@@ -174,7 +176,7 @@ class MutationOutcomeCharacterizationTest {
     return shown.get();
   }
 
-  /// The text of the inline outcome banner, which has no name of its own.
+  /// Everything the panel says outside its details, starting with the heading.
   private static String banner(Component root) {
     var text = new ArrayList<String>();
     collect(root, text);
@@ -238,6 +240,89 @@ class MutationOutcomeCharacterizationTest {
     assertTrue(shown.summary().contains("Some cells may already have changed"), shown.summary());
     assertTrue(shown.summary().contains("Engine output: The server refused."), shown.summary());
     assertTrue(shown.details().contains("The engine reported a refusal."), shown.details());
+  }
+
+  /// The result is read from the top: how it ended, which command it was, what it means and the
+  /// engine's own words. The next step is the button row's main button, not one inside the body.
+  @Test
+  void aStoppedApplyLeadsWithItsOutcomeAndEndsWithItsNextStep(@TempDir Path temporary)
+      throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    var plan = fixture.savePlan(7, 7);
+    var result =
+        new ProcessRunner.Nonzero(1, refused(plan.id()), "", ProcessLifecycleFixtures.exited());
+    var runs = MutationTestRuns.create(() -> command(result), Duration.ofMinutes(1), CONSISTENT);
+    var engine = fixture.engines.current().orElseThrow();
+    var run =
+        runs.submit(
+            MutationReview.capture(
+                MutationReview.Mode.APPLY,
+                engine,
+                fixture.site,
+                fixture.config,
+                "sandbox",
+                plan.id()));
+    run.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    var requests = new ArrayList<String>();
+    var panel = new AtomicReference<MutationPanel>();
+    SwingUtilities.invokeAndWait(() -> {
+      panel.set(
+          new MutationPanel(
+              fixture.site,
+              runs,
+              MutationReview.Mode.APPLY,
+              fixture.engines,
+              MutationReview::capture));
+      panel.get().attachActions(recording(requests), null);
+    });
+    try {
+      awaitRuns(panel.get(), 1);
+      read(panel.get(), run);
+      SwingUtilities.invokeAndWait(() -> {
+        var shown = panel.get();
+        assertEquals("Apply stopped before it finished", shown.headingText());
+        assertTrue(ExtensionUiFixture.named(shown, "dialogHeadingMark").isVisible());
+        var caption = (JTextComponent) ExtensionUiFixture.named(shown, "mutationRunCaption");
+        assertTrue(caption.getText().startsWith("Apply plan "), caption.getText());
+        assertTrue(caption.getText().contains("Result seen by Studio on"), caption.getText());
+        var summary = (JTextComponent) ExtensionUiFixture.named(shown, "mutationSummary");
+        assertTrue(
+            summary.getText().endsWith("\n\nEngine output: The server refused."),
+            summary.getText());
+        assertEquals("Fetch world…", shown.primaryButton().getText());
+        // Return must not start it: the dialog is about a change to a world.
+        assertNull(shown.defaultButton());
+      });
+      var size = SwingTestSignals.onEdt(panel.get()::getPreferredSize);
+      ReviewScreenshotTest.shootEveryTheme("mutation-result-stopped", panel.get(), size);
+      SwingUtilities.invokeAndWait(() -> {
+        // Beside the list of runs, the line numbers the one on show.
+        ((AbstractButton) ExtensionUiFixture.named(panel.get(), "mutationEarlierRuns")).doClick(0);
+        var caption = (JTextComponent) ExtensionUiFixture.named(panel.get(), "mutationRunCaption");
+        assertTrue(caption.getText().startsWith("Run 1 · "), caption.getText());
+      });
+      SwingUtilities.invokeAndWait(() -> panel.get().primaryButton().doClick(0));
+      assertEquals(List.of("server.fetch-world"), requests);
+    } finally {
+      SwingUtilities.invokeAndWait(panel.get()::close);
+    }
+  }
+
+  private static ActionContext recording(List<String> requests) {
+    return new ActionContext() {
+      @Override
+      public void run(String id) {
+        requests.add(id);
+      }
+
+      @Override
+      public String commandLine(String id) {
+        return null;
+      }
+
+      @Override
+      public void status(String text) {}
+    };
   }
 
   @Test
