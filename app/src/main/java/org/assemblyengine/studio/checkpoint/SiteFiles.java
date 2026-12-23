@@ -3,20 +3,27 @@ package org.assemblyengine.studio.checkpoint;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.SortedMap;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -29,7 +36,11 @@ import org.assemblyengine.studio.contracts.SitePath;
 /// and never copied. A component may separately declare a store directory under `.ae/` to be copied
 /// as data. All files under `data/solved/` and `data/stores/` are covered independently of
 /// declarations or design text, and so is every kit file under `data/`: `ae fmt` rewrites those
-/// whether or not a design names them.
+/// whether or not a design names them. A kit that cannot be held is named instead (see
+/// [LeftAlone]).
+///
+/// A Mac finds a file whatever case or Unicode form it is asked for in, so a covered file is there
+/// only when the file system spells it the way it is asked for (see [#spelled]).
 ///
 /// Which data files a design file names depends on the members its kinds declare as data files, and
 /// the kinds come from extensions that Studio does not load. So the data files are found by what
@@ -217,36 +228,102 @@ public final class SiteFiles {
     return path.startsWith(DATA + "/") && path.endsWith(KIT);
   }
 
-  /// The kit files among `present`, which is [#dataFiles] and so holds no link and nothing outside
-  /// the site.
+  /// The regular files under `data/`, and the links there whose names say they are kits. Both are
+  /// sorted and neither is followed.
+  record Data(List<String> files, List<String> kitLinks) {
+    boolean has(String path) {
+      return Collections.binarySearch(files, path) >= 0
+          || Collections.binarySearch(kitLinks, path) >= 0;
+    }
+  }
+
+  /// Why each kit among `data` cannot be held, by path. Every other kit in it can be.
   ///
-  /// @throws IOException if a kit lies deeper, or there are more of them, than a checkpoint takes
-  ///   in. A checkpoint that took some and not others would leave a rewrite that Review neither
-  ///   shows nor restores.
-  static List<String> kitFiles(List<String> present) throws IOException {
-    var kits = present.stream().filter(SiteFiles::kitPath).toList();
-    for (var kit : kits)
-      if (kit.split("/").length > MAX_KIT_NAMES)
-        throw new IOException(
-            kit
-                + " is too many folders deep for a checkpoint to take in. Move it to a shallower"
-                + " folder, then try again.");
-    if (kits.size() > MAX_KITS)
+  /// @param named the data files a design names, which are held however deep they lie
+  static SortedMap<String, String> unheldKits(Path site, Data data, Set<String> named) {
+    var unheld = new TreeMap<String, String>();
+    for (var path : data.files()) {
+      if (!kitPath(path)) continue;
+      var why = whyUnheld(site, path, named.contains(path));
+      if (why != null) unheld.put(path, why);
+    }
+    for (var path : data.kitLinks()) unheld.put(path, LeftAlone.LINK);
+    return unheld;
+  }
+
+  private static String whyUnheld(Path site, String path, boolean named) {
+    if (path.indexOf('\\') >= 0) return LeftAlone.BACKSLASH;
+    if (!named && path.split("/").length > MAX_KIT_NAMES) return LeftAlone.TOO_DEEP;
+    // A name this Java cannot turn into text is not found again under the text.
+    return Files.isReadable(site.resolve(path)) ? null : LeftAlone.UNREADABLE;
+  }
+
+  /// Why the kit a checkpoint holds at `path` cannot be read or written there now, or null when it
+  /// can, a missing file included.
+  static String blocked(Path site, String path) throws IOException {
+    var names = path.split("/");
+    var at = site;
+    for (int i = 0; i < names.length; i++) {
+      at = at.resolve(names[i]);
+      boolean last = i == names.length - 1;
+      BasicFileAttributes entry;
+      try {
+        entry = Files.readAttributes(at, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+      } catch (NoSuchFileException gone) {
+        return null;
+      } catch (AccessDeniedException denied) {
+        return LeftAlone.UNREADABLE;
+      }
+      if (entry.isSymbolicLink()) return last ? LeftAlone.LINK : LeftAlone.BEHIND_LINK;
+      if (last && !entry.isRegularFile()) return LeftAlone.FOLDER_IN_PLACE;
+      if (!last && !entry.isDirectory()) return LeftAlone.FILE_IN_PLACE;
+    }
+    return Files.isReadable(at) ? null : LeftAlone.UNREADABLE;
+  }
+
+  /// @throws IOException if there are more kits than a checkpoint takes in
+  static void requireKitRoom(long kits) throws IOException {
+    if (kits > MAX_KITS)
       throw new IOException(
           String.format(
               Locale.ROOT,
-              "data holds more than %,d kit files, too many for a checkpoint to take in.",
+              "data holds more than %,d kit files, too many for a checkpoint to take in. Move some"
+                  + " out of data, then try again.",
               MAX_KITS));
-    return kits;
+  }
+
+  /// The path of the entry at `path` as the file system spells it, or empty when there is none.
+  /// Links are followed, so ask only about a path that holds none.
+  static Optional<String> spelling(Path root, String path) throws IOException {
+    try {
+      var base = root.toRealPath();
+      return Optional.of(relative(base, inside(base, path).toRealPath()));
+    } catch (NoSuchFileException gone) {
+      return Optional.empty();
+    }
+  }
+
+  /// Whether the site has an entry at `path` spelled that way. Below a component store, only the
+  /// names under the store's own folder count.
+  public static boolean spelled(Path root, String path) throws IOException {
+    var found = spelling(root, path);
+    return found.isPresent() && below(found.get()).equals(below(path));
+  }
+
+  private static String below(String path) {
+    if (!path.startsWith(STORES)) return path;
+    int folder = path.indexOf('/', STORES.length());
+    return folder < 0 ? path : path.substring(folder);
   }
 
   /// Whether a checkpoint may list `path` with its data files. A kit may have any name, since no
-  /// design has to name it.
+  /// design has to name it. A name that differs only in case from one a design could name is listed
+  /// too: a disk that ignores case holds it as that file, so it is copied before it is replaced.
   static boolean namedDataPath(String path) {
-    return solveData(path)
-        || kitPath(path)
-        || path.startsWith(DATA + "/")
-            && DATA_PATH.matcher(path.substring(DATA.length() + 1)).matches();
+    if (solveData(path) || kitPath(path)) return true;
+    var plain = path.toLowerCase(Locale.ROOT);
+    return path.startsWith(DATA + "/")
+        && (plain.endsWith(KIT) || DATA_PATH.matcher(plain.substring(DATA.length() + 1)).matches());
   }
 
   static boolean dataLike(String path) {
@@ -349,12 +426,18 @@ public final class SiteFiles {
 
   /// Every regular file under `site/data`, as `data/...`, sorted.
   static List<String> dataFiles(Path site) throws IOException {
-    var found = new TreeSet<String>();
-    collectData(site, Path.of(DATA), found);
-    return List.copyOf(found);
+    return data(site).files();
   }
 
-  private static void collectData(Path site, Path relative, TreeSet<String> found)
+  static Data data(Path site) throws IOException {
+    var files = new TreeSet<String>();
+    var links = new TreeSet<String>();
+    collectData(site, Path.of(DATA), files, links);
+    return new Data(List.copyOf(files), List.copyOf(links));
+  }
+
+  private static void collectData(
+      Path site, Path relative, TreeSet<String> found, TreeSet<String> kitLinks)
       throws IOException {
     var directory = SitePath.observe(site, relative);
     if (directory == null) return;
@@ -367,8 +450,9 @@ public final class SiteFiles {
             Files.readAttributes(child, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (attrs.isSymbolicLink() && (solveData(path) || solveDirectory(path)))
           throw new IOException("Symbolic link in checkpoint path: " + path);
-        if (attrs.isDirectory()) collectData(site, below, found);
+        if (attrs.isDirectory()) collectData(site, below, found, kitLinks);
         else if (attrs.isRegularFile()) found.add(path);
+        else if (attrs.isSymbolicLink() && kitPath(path)) kitLinks.add(path);
       }
     }
     directory.verify();

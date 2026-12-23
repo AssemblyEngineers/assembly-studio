@@ -8,13 +8,18 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -31,6 +36,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class CheckpointStoreTest {
@@ -281,22 +288,348 @@ class CheckpointStoreTest {
   }
 
   @Test
-  void aKitDeeperThanACheckpointLooksStopsItAndSaysSo() throws Exception {
+  void aKitDeeperThanACheckpointLooksIsLeftAloneAndNamed() throws Exception {
     var deepest = "data/a/b/c/d/e/f/seven.aekit";
-    write(site.resolve(deepest), "kit\n");
-    var store = open();
-    assertTrue(store.create(Optional.empty()).contains(deepest));
     var tooDeep = "data/a/b/c/d/e/f/g/eight.aekit";
-    write(site.resolve(tooDeep), "kit\n");
+    write(site.resolve(deepest), "kit\n");
+    write(site.resolve(tooDeep), "deep\n");
+    var store = open();
 
-    var refused = assertThrows(IOException.class, () -> store.create(Optional.empty()));
+    var checkpoint = store.create(Optional.empty());
+
+    assertTrue(checkpoint.contains(deepest));
+    assertFalse(checkpoint.contains(tooDeep));
+    write(site.resolve(deepest), "changed\n");
+    var added = "data/a/b/c/d/e/f/g/nine.aekit";
+    write(site.resolve(added), "new and deep\n");
+    var compared = store.compare();
+    assertEquals(
+        List.of(new FileChange(deepest, FileChange.Kind.CHANGED, true)), compared.changes());
+    assertEquals(
+        List.of(
+            new LeftAlone(tooDeep, "it is too many folders deep"),
+            new LeftAlone(added, "it is too many folders deep")),
+        compared.leftAlone().stream().sorted(Comparator.comparing(LeftAlone::path)).toList());
+    store.restore();
+    assertEquals("kit\n", read(deepest));
+    assertEquals("new and deep\n", read(added));
+    assertEquals("deep\n", read(tooDeep));
+  }
+
+  /// A kit the checkpoint did not hold may have been moved to where it could be held.
+  @Test
+  void aKitMovedOutOfAPlaceTheCheckpointCouldNotHoldItIsNotDeleted() throws Exception {
+    var tooDeep = "data/a/b/c/d/e/f/g/eight.aekit";
+    write(site.resolve(tooDeep), "deep\n");
+    var store = open();
+    store.create(Optional.empty());
+    Files.move(site.resolve(tooDeep), site.resolve("data/eight.aekit"));
+    write(site.resolve("data/later.aekit"), "later\n");
+
+    store.restore();
+
+    assertEquals("deep\n", read("data/eight.aekit"));
+    assertEquals("later\n", read("data/later.aekit"), "either may be the moved kit");
+    assertEquals(
+        List.of("data/a/b/c/d/e/f/g/eight.aekit", "data/eight.aekit", "data/later.aekit"),
+        store.compare().leftAlone().stream().map(LeftAlone::path).toList());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"link", "folder", "behind a link", "unreadable"})
+  void aHeldKitThatCanNoLongerBeWrittenIsNamedAndTheRestAreRestored(String now) throws Exception {
+    var kit = "data/kits/wall.aekit";
+    write(site.resolve(kit), "wall\n");
+    write(site.resolve("data/other.aekit"), "other\n");
+    var store = open();
+    store.create(Optional.empty());
+    write(site.resolve("data/other.aekit"), "changed\n");
+    var outside = temp.resolve("outside");
+    write(outside.resolve("wall.aekit"), "outside\n");
+    var reason =
+        switch (now) {
+          case "link" -> {
+            Files.delete(site.resolve(kit));
+            Files.createSymbolicLink(site.resolve(kit), outside.resolve("wall.aekit"));
+            yield "it is a link";
+          }
+          case "folder" -> {
+            Files.delete(site.resolve(kit));
+            Files.createDirectories(site.resolve(kit));
+            yield "a folder is in its place";
+          }
+          case "behind a link" -> {
+            Files.delete(site.resolve(kit));
+            Files.delete(site.resolve("data/kits"));
+            Files.createSymbolicLink(site.resolve("data/kits"), outside);
+            yield "it is behind a link";
+          }
+          default -> {
+            assumeTrue(site.resolve(kit).toFile().setReadable(false));
+            assumeFalse(Files.isReadable(site.resolve(kit)));
+            yield "Studio can’t read it";
+          }
+        };
+
+    try {
+      var pending = store.pendingRestore();
+      assertEquals(List.of(new LeftAlone(kit, reason)), pending.leftAlone());
+      store.reject(pending);
+
+      assertEquals("other\n", read("data/other.aekit"));
+      assertEquals("outside\n", Files.readString(outside.resolve("wall.aekit")));
+    } finally {
+      if (now.equals("unreadable")) site.resolve(kit).toFile().setReadable(true);
+    }
+  }
+
+  @Test
+  void aKitWhoseNameHoldsABackslashIsLeftAlone() throws Exception {
+    var odd = "data/back\\slash.aekit";
+    write(site.resolve(odd), "odd\n");
+    var store = open();
+    var checkpoint = store.create(Optional.empty());
+    assertFalse(checkpoint.contains(odd));
+    write(site.resolve("data/other.aekit"), "new\n");
+
+    store.restore();
+
+    assertEquals("odd\n", read(odd));
+    assertFalse(Files.exists(site.resolve("data/other.aekit")));
+    assertEquals(
+        List.of(new LeftAlone(odd, "its name holds a backslash")), store.compare().leftAlone());
+  }
+
+  /// The names a Mac holds as one file and other disks hold as two.
+  static Stream<Arguments> renames() {
+    return Stream.of(
+        arguments("data/kits/wall.aekit", "data/kits/Wall.aekit"),
+        arguments("data/kits", "data/Kits"),
+        arguments("data/kits/w\u00e9.aekit", "data/kits/we\u0301.aekit"),
+        arguments("plots/east.ae", "plots/East.ae"),
+        arguments("plots", "Plots"),
+        arguments("data/roads/curve.txt", "data/roads/Curve.txt"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("renames")
+  void aFileRenamedByCaseOrFormComesBackUnderItsFirstName(String from, String to) throws Exception {
+    writeRenameSite();
+    var store = open();
+    store.create(Optional.empty());
+    var before = tree(site);
+    rename(from, to);
+
+    var changes = store.changes();
+    assertTrue(changes.stream().anyMatch(change -> change.kind() == FileChange.Kind.DELETED));
+    store.reject(store.pendingRestore());
+
+    assertEquals(before, covered(to));
+    assertEquals(List.of(), store.changes());
+  }
+
+  @ParameterizedTest
+  @MethodSource("renames")
+  void anAcceptedRenameIsUndoneAndRedone(String from, String to) throws Exception {
+    writeRenameSite();
+    var store = open();
+    store.create(Optional.empty());
+    var before = tree(site);
+    rename(from, to);
+    var after = tree(site);
+    store.accept(Optional.empty());
+    var replay = store.retainAcceptance(List.of());
+
+    store.replayDecision(replay, false);
+    assertEquals(before, covered(to));
+    store.replayDecision(replay, true);
+
+    // A data file no design can name in its new form is held only under the first one.
+    if (!to.endsWith("Curve.txt")) assertEquals(after, tree(site));
+  }
+
+  /// Every change to the site is stopped in turn, as a full disk would and as a crash would.
+  @ParameterizedTest
+  @MethodSource("renames")
+  void aRenameIsUndoneWhereverItStops(String from, String to) throws Exception {
+    writeRenameSite();
+    var before = tree(site);
+    for (var crash : List.of(false, true)) {
+      for (int stop = 0; ; stop++) {
+        var store = open();
+        store.create(Optional.empty());
+        rename(from, to);
+        var renamed = tree(site).values().stream().sorted().toList();
+        var writes = new Stopping(stop, crash);
+        var stopping = CheckpointStore.open(cache, site, writes);
+        try {
+          stopping.reject(stopping.pendingRestore());
+        } catch (IOException | Stopped expected) {
+          assertTrue(writes.stopped);
+        }
+        var saved = contents(cache);
+        saved.addAll(tree(site).values());
+        assertTrue(saved.containsAll(renamed), "stopped at " + stop);
+
+        // Opening finishes what it can. The builder rejects again for the rest.
+        var reopened = open();
+        reopened.reject(reopened.pendingRestore());
+
+        assertEquals(before, covered(to), "stopped at " + stop + (crash ? " by a crash" : ""));
+        if (!writes.stopped) break;
+      }
+    }
+  }
+
+  private void rename(String from, String to) throws IOException {
+    var before = tree(site);
+    Files.move(site.resolve(from), site.resolve(to), StandardCopyOption.ATOMIC_MOVE);
+    assumeFalse(before.equals(tree(site)), "this disk keeps the old name");
+  }
+
+  /// The site's files, without the loose data file that a rename to a form no design can name
+  /// leaves behind where both names can exist.
+  private TreeMap<String, String> covered(String renamed) throws IOException {
+    var all = tree(site);
+    if (renamed.endsWith("Curve.txt")) all.remove(renamed);
+    return all;
+  }
+
+  private void writeRenameSite() throws IOException {
+    write(site.resolve("data/roads/curve.txt"), "curve\n");
+    write(site.resolve("data/kits/wall.aekit"), "wall\n");
+    write(site.resolve("data/kits/w\u00e9.aekit"), "accent\n");
+  }
+
+  private static List<String> contents(Path root) throws IOException {
+    return new ArrayList<>(tree(root).values());
+  }
+
+  private static final class Stopped extends Error {}
+
+  /// Fails, or dies, at the change numbered `stop`.
+  private static final class Stopping implements FileWrites {
+    private int left;
+    private final boolean crash;
+    private boolean stopped;
+
+    Stopping(int stop, boolean crash) {
+      this.left = stop;
+      this.crash = crash;
+    }
+
+    private void step() throws IOException {
+      if (left-- != 0) return;
+      stopped = true;
+      if (crash) throw new Stopped();
+      throw new IOException("stopped");
+    }
+
+    @Override
+    public void put(SitePath.Observation source, Path target) throws IOException {
+      step();
+      ATOMIC.put(source, target);
+    }
+
+    @Override
+    public void delete(Path target) throws IOException {
+      step();
+      ATOMIC.delete(target);
+    }
+
+    @Override
+    public void rename(Path from, Path to) throws IOException {
+      step();
+      ATOMIC.rename(from, to);
+    }
+  }
+
+  /// One file cannot be put back under its name while another of the same file waits.
+  @Test
+  void aSingleFileOfARenameIsNotRestoredOverTheOther() throws Exception {
+    writeRenameSite();
+    assumeTrue(Files.exists(site.resolve("data/kits/WALL.aekit")), "a disk that ignores case");
+    var store = open();
+    store.create(Optional.empty());
+    Files.move(
+        site.resolve("data/kits/wall.aekit"),
+        site.resolve("data/kits/Wall.aekit"),
+        StandardCopyOption.ATOMIC_MOVE);
+
+    var refused =
+        assertThrows(
+            IOException.class,
+            () ->
+                store.restoreReviewed(
+                    new CheckpointStore.Restoration(List.of("data/kits/wall.aekit"), List.of()),
+                    false));
 
     assertEquals(
-        tooDeep
-            + " is too many folders deep for a checkpoint to take in. Move it to a shallower"
-            + " folder, then try again.",
+        "data/kits/Wall.aekit and data/kits/wall.aekit are one file on this computer. Undo both"
+            + " together.",
         refused.getMessage());
-    assertThrows(IOException.class, store::changes);
+    assertEquals("wall\n", read("data/kits/Wall.aekit"));
+  }
+
+  @Test
+  void aCheckpointFromBeforeKitsWereKeptDeletesNoKitItCannotAccountFor() throws Exception {
+    write(site.resolve("data/kits/wall.aekit"), "wall\n");
+    var store = open();
+    var taken = store.create(Optional.empty());
+    asFormatTwo(taken.directory(), taken, "data/kits/wall.aekit");
+    var old = open();
+    Files.move(site.resolve("data/kits/wall.aekit"), site.resolve("data/kits/stone.aekit"));
+    write(site.resolve("data/kits/since.aekit"), "since\n");
+    write(site.resolve("site.ae"), "changed\n");
+
+    var pending = old.pendingRestore();
+
+    assertEquals(List.of(), pending.plan().deleted());
+    assertEquals(
+        List.of(
+            new LeftAlone(
+                "data/kits/since.aekit",
+                "it may be a kit this checkpoint does not" + " cover, moved"),
+            new LeftAlone(
+                "data/kits/stone.aekit", "it may be a kit this checkpoint does not cover, moved"),
+            new LeftAlone(
+                "data/kits/wall.aekit", "it is gone and this checkpoint does not cover it")),
+        pending.leftAlone());
+    old.reject(pending);
+    assertEquals("wall\n", read("data/kits/stone.aekit"));
+    assertEquals("since\n", read("data/kits/since.aekit"));
+  }
+
+  @Test
+  void recoveringAnEarlierSavedCopyDeletesNoKitMadeSince() throws Exception {
+    var store = open();
+    store.create(Optional.empty());
+    write(site.resolve("site.ae"), "proposed\n");
+    var backup = store.reject(store.pendingRestore()).backup();
+    var saved = store.savedVersions(backup).getParent();
+    var manifest = saved.resolve("manifest.json");
+    Files.writeString(manifest, Files.readString(manifest).replace("\"format\":3", "\"format\":2"));
+    write(site.resolve("data/kits/since.aekit"), "since\n");
+
+    var recovery = store.pendingRecovery(backup);
+
+    assertEquals(List.of(), recovery.plan().deleted());
+    assertEquals(
+        List.of(new LeftAlone("data/kits/since.aekit", "this checkpoint does not cover it")),
+        recovery.leftAlone());
+    store.recover(recovery);
+    assertEquals("since\n", read("data/kits/since.aekit"));
+  }
+
+  private static void asFormatTwo(Path directory, Checkpoint taken, String... unnamed)
+      throws IOException {
+    var manifest = directory.resolve("manifest.json");
+    var written = Files.readString(manifest);
+    for (var kit : unnamed) {
+      var entry = "{\"path\":\"" + kit + "\",\"sha256\":\"" + taken.digests().get(kit) + "\"}";
+      written = written.replace(entry + ",", "").replace("," + entry, "").replace(entry, "");
+    }
+    Files.writeString(manifest, written.replace("\"format\":3", "\"format\":2"));
   }
 
   @Test

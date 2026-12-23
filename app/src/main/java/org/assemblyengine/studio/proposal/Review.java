@@ -8,8 +8,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.FileChange;
+import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.serve.DesignCellsFile;
 
@@ -63,10 +65,23 @@ public record Review(
 
   /// A design can begin using an existing input without editing it. Accept checks the fingerprint
   /// shown for that input. It does not become an edit that Undo can remove.
-  public record ComparedFiles(List<FileDiff> changes, Map<String, String> referencedData) {
+  ///
+  /// @param leftAlone the kits Review cannot show and Undo leaves as they are
+  /// @param unnamedKits the changed kits no design names, which change no cell
+  public record ComparedFiles(
+      List<FileDiff> changes,
+      Map<String, String> referencedData,
+      List<LeftAlone> leftAlone,
+      Set<String> unnamedKits) {
     public ComparedFiles {
       changes = List.copyOf(changes);
       referencedData = Map.copyOf(referencedData);
+      leftAlone = List.copyOf(leftAlone);
+      unnamedKits = Set.copyOf(unnamedKits);
+    }
+
+    public ComparedFiles(List<FileDiff> changes, Map<String, String> referencedData) {
+      this(changes, referencedData, List.of(), Set.of());
     }
   }
 
@@ -238,7 +253,7 @@ public record Review(
 
     /// Whether the site still holds the bytes this row showed. A removed file must still be absent.
     public boolean savedIn(Path site) throws IOException {
-      return Proposal.savedDigest(site.resolve(path)).equals(digest);
+      return Proposal.savedDigest(site, path).equals(digest);
     }
   }
 

@@ -60,7 +60,8 @@ class CheckpointDialogsTest {
           Optional.empty(),
           Map.of(),
           false,
-          Path.of("checkpoint"));
+          Path.of("checkpoint"),
+          true);
 
   @BeforeEach
   void installTheme() throws Exception {
@@ -206,7 +207,7 @@ class CheckpointDialogsTest {
     var plan =
         new Restoration(
             List.of("gate.ae"), List.of("new.ae"), List.of("data/old"), List.of("data/new"));
-    var recovery = new Recovery(CHECKPOINT, plan, Map.of());
+    var recovery = new Recovery(CHECKPOINT, plan, Map.of(), List.of());
     var dialog = onEdt(() -> CheckpointDialogs.recovery(recovery, 12, () -> {}));
     onEdt(() -> {
       assertEquals("Recover checkpoint 9?", dialog.headingText());
@@ -228,7 +229,7 @@ class CheckpointDialogsTest {
   @Test
   void cancelEscapeAndReturnNeverConfirmAnUndoOrRecovery() throws Exception {
     var plan = new Restoration(List.of("gate.ae"), List.of());
-    var recovery = new Recovery(CHECKPOINT, plan, Map.of());
+    var recovery = new Recovery(CHECKPOINT, plan, Map.of(), List.of());
     var state = view(false, Optional.empty(), Map.of());
     var rejection = undoDecision(state, List.of(), Command.UNDO_CHANGES, null).rejection(plan);
     onEdt(() -> {

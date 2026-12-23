@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
@@ -33,7 +34,9 @@ final class SiteRestore {
   }
 
   /// Applies `plan` from checkpoint `from`: creates folders, writes, deletes, then removes folders,
-  /// in that order, and forces the written folders before returning.
+  /// in that order, and forces the written folders before returning. On a disk that ignores case,
+  /// what stands under another spelling of a written path is removed first and the folders above it
+  /// are renamed, so the file comes back under its own name.
   ///
   /// On retry, a matching target permits a no-op. Only a mutation that returns successfully
   /// supplies new confirmation evidence for the journal.
@@ -57,14 +60,20 @@ final class SiteRestore {
       for (var path : plan.createFolders()) {
         checkFolderTarget(path);
         Files.createDirectories(site.resolve(path));
+        respellFolders(path + "/", folders);
         created.add(path);
       }
+      var inTheWay = inTheWay(plan);
+      for (var path : inTheWay) {
+        if (delete(from, path, approved.get(path), resumed)) deleted.add(path);
+      }
       for (var path : plan.written()) {
-        if (put(from, path, approved.get(path), resumed)) written.add(path);
+        if (put(from, path, approved.get(path), resumed, folders)) written.add(path);
         folders.add(site.resolve(path).getParent());
       }
       for (var path : plan.deleted()) {
-        if (delete(from, path, approved.get(path), resumed)) deleted.add(path);
+        if (!inTheWay.contains(path) && delete(from, path, approved.get(path), resumed))
+          deleted.add(path);
       }
       for (var path : plan.removeFolders()) {
         if (checkFolderTarget(path)) removeFolder(path);
@@ -84,6 +93,49 @@ final class SiteRestore {
     return new Restoration(written, deleted, created, removed);
   }
 
+  /// The deletions that must come before the writes: what stands at, or under, another spelling of
+  /// a written path.
+  private Set<String> inTheWay(Restoration plan) throws IOException {
+    var others = new LinkedHashSet<String>();
+    for (var path : plan.written()) otherSpelling(path).ifPresent(others::add);
+    var found = new LinkedHashSet<String>();
+    for (var path : plan.deleted())
+      if (others.stream().anyMatch(other -> path.equals(other) || path.startsWith(other + "/")))
+        found.add(path);
+    return found;
+  }
+
+  /// The first part of `path` that is there under another spelling, as it is spelled now.
+  private Optional<String> otherSpelling(String path) throws IOException {
+    if (path.startsWith(".ae/")) return Optional.empty();
+    var names = path.split("/");
+    var at = new StringBuilder();
+    for (var name : names) {
+      at.append(at.isEmpty() ? "" : "/").append(name);
+      try {
+        SitePath.requireWritable(site, Path.of(at.toString()));
+        var found = SiteFiles.spelling(site, at.toString());
+        if (found.isEmpty()) return found;
+        if (!found.get().equals(at.toString())) return found;
+      } catch (IOException unwritable) {
+        // Writing the file is refused for the same reason, and says it.
+        return Optional.empty();
+      }
+    }
+    return Optional.empty();
+  }
+
+  private void respellFolders(String path, Set<Path> folders) throws IOException {
+    for (int slash = path.indexOf('/'); slash >= 0; slash = path.indexOf('/', slash + 1)) {
+      var wanted = path.substring(0, slash);
+      var found = otherSpelling(wanted);
+      if (found.isEmpty()) continue;
+      var target = site.resolve(wanted);
+      writes.rename(site.resolve(found.get()), target);
+      folders.add(target.getParent());
+    }
+  }
+
   /// Checks that the file at `path` is still the `approved` version and can be written.
   ///
   /// @throws TargetChanged if it is not
@@ -97,15 +149,17 @@ final class SiteRestore {
     throw new TargetChanged(path, null);
   }
 
-  /// The version of the site file at `path` now: its digest, or [CheckpointStore#MISSING_FILE].
+  /// The version of the site file at `path` now: its digest, or [CheckpointStore#MISSING_FILE]. A
+  /// file under another spelling is another file.
   String present(String path) throws IOException {
     var file = SiteFiles.inside(site, path);
-    return SiteFiles.regularFile(site, file)
+    return SiteFiles.regularFile(site, file) && SiteFiles.spelled(site, path)
         ? SiteFiles.digest(site, Path.of(path))
         : CheckpointStore.MISSING_FILE;
   }
 
-  private boolean put(Checkpoint from, String path, String approved, boolean resumed)
+  private boolean put(
+      Checkpoint from, String path, String approved, boolean resumed, Set<Path> folders)
       throws IOException {
     if (resumed
         && from.digests().getOrDefault(path, CheckpointStore.MISSING_FILE).equals(approved)) {
@@ -120,6 +174,15 @@ final class SiteRestore {
       throw new TargetChanged(path, changed);
     }
     var copy = from.stored(path);
+    respellFolders(path, folders);
+    var other = otherSpelling(path);
+    if (other.isPresent()) {
+      // It appeared after the approval. It is replaced only when nothing in it would be lost.
+      if (!SiteFiles.digest(site, Path.of(other.get())).equals(from.digests().get(path)))
+        throw new TargetChanged(other.get(), null);
+      writes.rename(site.resolve(other.get()), site.resolve(path));
+      return true;
+    }
     writes.put(
         SiteFiles.required(folder, folder.relativize(copy)),
         site.resolve(path),
@@ -131,8 +194,9 @@ final class SiteRestore {
       throws IOException {
     var target = site.resolve(path);
     boolean mutate = !resumed || !CheckpointStore.MISSING_FILE.equals(approved);
-    if (mutate) writes.delete(target, () -> requireApproved(path, approved));
-    else requireApproved(path, approved);
+    // With nothing approved there is nothing to remove, and the name may now find another file.
+    if (CheckpointStore.MISSING_FILE.equals(approved)) requireApproved(path, approved);
+    else writes.delete(target, () -> requireApproved(path, approved));
     var store = SiteFiles.coveringStore(from.storePaths(), path);
     if (!SiteFiles.solveDirectory(SiteFiles.relative(site, target.getParent())))
       prune(target.getParent(), site.resolve(store == null ? "data" : store));

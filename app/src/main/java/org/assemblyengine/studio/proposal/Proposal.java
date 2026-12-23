@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.assemblyengine.studio.checkpoint.Checkpoint;
@@ -34,7 +35,9 @@ import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.StaleReview;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.checkpoint.FileWrites;
+import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.checkpoint.RestoreConflict;
+import org.assemblyengine.studio.checkpoint.SiteFiles;
 import org.assemblyengine.studio.proposal.ProposalState.Decision;
 import org.assemblyengine.studio.proposal.ProposalState.Prior;
 import org.assemblyengine.studio.proposal.Review.FileDiff;
@@ -639,9 +642,13 @@ public final class Proposal {
     var files = new ArrayList<Review.FileDiff>();
     var after = new CellEvidence(now, Optional.empty());
     Map<String, String> inputs;
+    List<LeftAlone> left = List.of();
+    Set<String> unnamed = Set.of();
     if (reopenedAcceptance == null) {
       var compared = store.compare();
       inputs = compared.referencedData();
+      left = compared.leftAlone();
+      unnamed = compared.unnamedKits();
       for (var change : compared.changes()) files.add(diff(checkpoint, change));
     } else {
       var accepted = reopenedAcceptance.files();
@@ -660,7 +667,7 @@ public final class Proposal {
         new Review(
                 checkpoint.id(),
                 checkpoint.created(),
-                new Review.ComparedFiles(files, inputs),
+                new Review.ComparedFiles(files, inputs, left, unnamed),
                 design,
                 note,
                 before.cells(),
@@ -918,7 +925,7 @@ public final class Proposal {
       throw new StaleReview("Review the extension store with the whole checkpoint.");
     if (live.stream()
             .noneMatch(change -> change.path().equals(file.path()) && change.kind() == file.kind())
-        || !savedDigest(site.resolve(file.path())).equals(file.digest())) throw keepChanged(file);
+        || !savedDigest(site, file.path()).equals(file.digest())) throw keepChanged(file);
     // Invalidation is a separate refresh write. Both directions commit exactly one ledger entry.
     return live;
   }
@@ -978,16 +985,21 @@ public final class Proposal {
     // An external editor can change either the bytes we copied or the bytes still on disk.
     // Both must agree with what the reviewer saw before the restore can run.
     for (var file : expected) {
-      String actual = savedDigest(site.resolve(file.path()));
-      String archived = savedDigest(savedFiles.resolve(file.path()));
+      String actual = savedDigest(site, file.path());
+      String archived = savedDigest(savedFiles, file.path());
       if (!actual.equals(file.digest()) || !archived.equals(file.digest()))
         throw new IOException("The file changed before restore: " + file.path());
     }
     return saved;
   }
 
-  static String savedDigest(Path path) throws IOException {
-    return Files.notExists(path) ? "deleted" : digest(Files.readAllBytes(path));
+  /// The digest of the file at `path` under `root`, or "deleted". A file the disk finds under
+  /// another name is not that file.
+  static String savedDigest(Path root, String path) throws IOException {
+    var file = root.resolve(path);
+    return Files.notExists(file) || !SiteFiles.spelled(root, path)
+        ? "deleted"
+        : digest(Files.readAllBytes(file));
   }
 
   private void rememberFileDecisions(List<Review.FileDiff> expected, boolean keep, long saved)
@@ -1306,7 +1318,7 @@ public final class Proposal {
     var checkpoint = requireOpen();
     if (reopenedAcceptance != null)
       return new CheckpointStore.Recovery(
-          checkpoint, new Restoration(List.of(), List.of()), Map.of());
+          checkpoint, new Restoration(List.of(), List.of()), Map.of(), List.of());
     return store.pendingRestore();
   }
 
