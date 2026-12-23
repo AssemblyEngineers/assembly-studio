@@ -1006,6 +1006,15 @@ final class CaptureScenarios {
           refusedApply(stage, "apply-reconciled-not-put-back-json", "[[98,64,-38],[99,64,-38]]");
         });
     add(
+        "apply-warned-refused",
+        "A sandbox Apply that warned as it started and then failed",
+        SiteKind.EMPTY,
+        List.of(LAPTOP),
+        stage -> {
+          stage.dismissDialog();
+          refusedApply(stage, "apply-warned-then-refused-made-up", "[[98,64,-38],[99,64,-38]]");
+        });
+    add(
         "check-cells-left",
         "A check that could not judge an applied change because cells were left",
         SiteKind.EMPTY,
