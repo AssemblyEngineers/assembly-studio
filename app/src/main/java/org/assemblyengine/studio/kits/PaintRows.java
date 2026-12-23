@@ -20,6 +20,7 @@ import javax.swing.JList;
 import javax.swing.ListCellRenderer;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
@@ -55,10 +56,9 @@ final class PaintRows implements ListCellRenderer<String> {
   public Component getListCellRendererComponent(
       JList<? extends String> list, String value, int index, boolean selected, boolean focused) {
     var paint = index < paints.size() ? paints.get(index) : null;
-    var row = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
-    row.setOpaque(selected);
-    if (selected) row.setBackground(list.getSelectionBackground());
-    int pad = StudioTheme.px("space-4");
+    var row = new Row(selected, list.hasFocus());
+    // Clear of the selection's rounded edge, which is inset from the list's own.
+    int pad = StudioTheme.px("space-8");
     // Only enough below to keep neighboring swatches apart: more and the dock shows four paints.
     row.setBorder(Ui.pad(0, pad, StudioTheme.px("stroke-hairline"), pad));
     var swatch = new JLabel(swatch(paint, index));
@@ -69,7 +69,7 @@ final class PaintRows implements ListCellRenderer<String> {
     text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
     // Empty is always 0; only the first nine paints have a digit.
     var key = !keys ? "" : paint == null ? "0" : index < 9 ? String.valueOf(index + 1) : "";
-    text.add(line(value, paint, key, selected ? list.getSelectionForeground() : null));
+    text.add(line(value, paint, key));
     if (paint != null) say(text, paint.name());
     row.add(text, BorderLayout.CENTER);
     var cell = new StudioPanel(new BorderLayout());
@@ -81,15 +81,13 @@ final class PaintRows implements ListCellRenderer<String> {
   }
 
   /// The name, then the block in what room is left, then the digit at the right, on one baseline.
-  private static Component line(String name, KitDetails.Paint paint, String key, Color selected) {
+  private static Component line(String name, KitDetails.Paint paint, String key) {
     var line = new StudioPanel(new GridBagLayout());
     line.setOpaque(false);
     line.setAlignmentX(Component.LEFT_ALIGNMENT);
     var at = new GridBagConstraints();
     at.anchor = GridBagConstraints.BASELINE_LEADING;
-    var label = Ui.label(name, "text-primary");
-    if (selected != null) label.setForeground(selected);
-    line.add(label, at);
+    line.add(Ui.label(name, "text-primary"), at);
     at.weightx = 1;
     at.fill = GridBagConstraints.HORIZONTAL;
     at.insets = new Insets(0, StudioTheme.px("space-8"), 0, 0);
@@ -139,7 +137,7 @@ final class PaintRows implements ListCellRenderer<String> {
     boolean brace = paints.get(index).brace();
     if (index > 0 && paints.get(index - 1).brace() == brace) return;
     var heading = Ui.small(brace ? "Braces" : "Roles", "text-secondary");
-    int pad = StudioTheme.px("space-4");
+    int pad = StudioTheme.px("space-8");
     heading.setBorder(
         Ui.pad(index == 0 ? 0 : StudioTheme.px("space-8"), pad, StudioTheme.px("space-2"), pad));
     cell.add(heading, BorderLayout.NORTH);
@@ -216,6 +214,26 @@ final class PaintRows implements ListCellRenderer<String> {
         return size;
       }
     };
+  }
+
+  /// A row that paints its own selection, in the colors the lists use with the keys and without. A
+  /// background set on it would not last: the theme refreshes whatever joins a displayed list and
+  /// puts its own back.
+  private static final class Row extends StudioPanel {
+    private final boolean selected;
+    private final boolean focused;
+
+    Row(boolean selected, boolean focused) {
+      super(new BorderLayout(StudioTheme.px("space-8"), 0));
+      this.selected = selected;
+      this.focused = focused;
+      setOpaque(false);
+    }
+
+    @Override
+    protected void paintComponent(Graphics g) {
+      if (selected) ListRows.paintSelection(g, getWidth(), getHeight(), focused);
+    }
   }
 
   /// Draws a legend letter centered on a square of `fill`, as cells and swatches show it.

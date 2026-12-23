@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import javax.swing.JComponent;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.documents.StudioDocument;
@@ -73,6 +75,63 @@ class KitLettersEngineTest {
       """;
 
   @TempDir Path temporary;
+
+  @Test
+  void aSaveThatTakesTheLastLetterWhileOtherPaintGoesInLeavesAKitThatCanStillBeSaved()
+      throws Exception {
+    // Twenty-five letters taken, and two roles without one.
+    var roles =
+        IntStream.range(0, 25)
+            .mapToObj(i -> "    r" + i + " = \"minecraft:stone\"\n")
+            .collect(Collectors.joining());
+    var legend =
+        IntStream.range(0, 25)
+            .mapToObj(i -> " " + (char) ('a' + i) + " = r" + i)
+            .collect(Collectors.joining());
+    var text =
+        "kit k {\n  version = 1\n  roles = {\n"
+            + roles
+            + "    lamp = \"minecraft:lantern\"\n    post = \"minecraft:stone\"\n  }\n  legend = {"
+            + legend
+            + " }\n}\n\nsection s {\n  bay = 1\n  at = [0, 0]\n  rows = [\".....\"]\n}\n";
+    try (var kit = open(text)) {
+      var editor = kit.editor();
+      onEdt(() -> {
+        paint(editor, "lamp", 0, 0);
+        return null;
+      });
+      awaitRow(editor, 25, "lamp, role, new letter z on save");
+      // In one turn of the event thread, so the save cannot have ended.
+      var saving =
+          onEdt(() -> {
+            var save = editor.save();
+            paint(editor, "post", 0, 0);
+            paint(editor, "post", 1, 0);
+            return save;
+          });
+      assertEquals(Optional.empty(), saving.get(30, TimeUnit.SECONDS));
+      awaitRow(editor, 26, "post, role, no letter left");
+      onEdt(() -> {
+        paint(editor, "r0", 2, 0);
+        assertEquals("r0", editor.kit().sections().getFirst().cell(2, 0), "r0 has a letter");
+        return null;
+      });
+      assertEquals(
+          Optional.of(
+              "The legend already uses all 26 letters, so post can’t have one. Paint over or empty"
+                  + " the cells of post, then save. Nothing saved."),
+          onEdt(editor::save).get(30, TimeUnit.SECONDS));
+      onEdt(() -> {
+        paint(editor, "r0", 0, 0);
+        paint(editor, "", 1, 0);
+        return null;
+      });
+      save(editor);
+      assertEquals(
+          text.replace("y = r24 }", "y = r24 z = lamp }").replace("\".....\"", "\"a.a..\""),
+          Files.readString(temporary.resolve("data/kits/wall.aekit")));
+    }
+  }
 
   @Test
   void theSampleKitSavesLampPostWithALegendEntryAndNoOtherChangeOutsideTheGrid() throws Exception {

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
@@ -24,6 +25,7 @@ import javax.swing.Icon;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JPanel;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -31,6 +33,8 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /// The palette and grid of a `.aekit` kit: what each paint says of itself, and which paints the
 /// legend has no letter for. The letters here are the stand-in's, which names them its own way.
@@ -150,6 +154,108 @@ class KitPaletteTest {
       editor.chooseFill("stone");
       editor.paintCell();
       assertEquals("Column 2, row 1: stone", said.getText());
+      return null;
+    });
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void theChosenRowOfAPaintedListShowsItAndStaysReadable(Theme theme) throws Exception {
+    // Twenty-five letters taken and one of the two paints without in use, so the palette has a
+    // row for the letter a save adds and one with none left.
+    var roles =
+        IntStream.range(0, 25)
+            .mapToObj(i -> "r" + i + "=" + (char) ('a' + i))
+            .collect(Collectors.joining(" "));
+    var editor = open(roles + " lamp post\n[wall]\nleft |...| right\n");
+    awaitRow(editor, 26, "post, role, new letter z if painted");
+    onEdt(() -> {
+      paint(editor, "lamp", 0, 0);
+      return null;
+    });
+    awaitRow(editor, 26, "post, role, no letter left");
+    onEdt(() -> {
+      StudioTheme.install(theme);
+      for (int index : new int[] {25, 26})
+        for (boolean focused : new boolean[] {true, false}) {
+          var list = paletteWithKeys(editor, focused);
+          list.setSelectedIndex(index);
+          var shown = selectionPixel(list, index);
+          var fill = focused ? "surface-selected-focus" : "surface-selected";
+          assertEquals(StudioTheme.color(fill).getRGB(), shown, theme + " " + focused);
+          assertEquals(
+              StudioTheme.color("surface-panel").getRGB(), selectionPixel(list, index - 1));
+          assertReadable(list, index, new Color(shown));
+        }
+      return null;
+    });
+  }
+
+  /// A list painted by the palette's renderer, displayable as on screen, which is what has the
+  /// theme refresh each row that joins it.
+  private static JList<String> paletteWithKeys(KitEditor editor, boolean focused) {
+    var list =
+        new JList<>(editor.palette().getModel()) {
+          @Override
+          public boolean hasFocus() {
+            return focused;
+          }
+        };
+    list.setCellRenderer(editor.palette().getCellRenderer());
+    StudioTheme.bg(list, "surface-panel");
+    list.addNotify();
+    list.setSize(StudioTheme.px("dock-navigation-width"), list.getPreferredSize().height);
+    return list;
+  }
+
+  /// The pixel of a row left of its swatch, where only the selection is drawn.
+  private static int selectionPixel(JList<String> list, int index) {
+    var image = drawn(list, list.getSize());
+    var row = list.getCellBounds(index, index);
+    return image.getRGB(StudioTheme.px("space-4") + 2, row.y + row.height - 8);
+  }
+
+  private static void assertReadable(JList<String> list, int index, Color behind) {
+    var cell =
+        list.getCellRenderer()
+            .getListCellRendererComponent(
+                list, list.getModel().getElementAt(index), index, true, list.hasFocus());
+    var holder = new JPanel();
+    holder.addNotify();
+    holder.add(cell);
+    var labels = labels((Container) cell);
+    assertTrue(labels.size() >= 3, "a name, a block and a message");
+    for (var label : labels)
+      assertTrue(
+          KitColors.contrast(label.getForeground(), behind) >= 4.5,
+          label.getText() + " on " + behind);
+  }
+
+  private static List<JLabel> labels(Container container) {
+    var labels = new ArrayList<JLabel>();
+    for (var child : container.getComponents()) {
+      // The swatch is a label with a picture and no words.
+      if (child instanceof JLabel label && label.getText() != null && !label.getText().isEmpty())
+        labels.add(label);
+      if (child instanceof Container inner) labels.addAll(labels(inner));
+    }
+    return labels;
+  }
+
+  @Test
+  void aDigitKeyBringsItsPaintIntoView() throws Exception {
+    var editor = open("a=a b=b c=c d=d e=e f=f g=g h=h i=i j=j\n[wall]\nleft |a.| right\n");
+    onEdt(() -> {
+      editor.setSize(1124, 189);
+      layOut(editor);
+      var list = editor.palette();
+      var digit = editor.grid().getActionMap();
+      digit.get("fill9").actionPerformed(null);
+      assertTrue(list.getVisibleRect().contains(list.getCellBounds(8, 8)), "the ninth paint");
+      // Scrolled away from the chosen paint, the same key brings it back.
+      list.scrollRectToVisible(list.getCellBounds(0, 0));
+      digit.get("fill9").actionPerformed(null);
+      assertTrue(list.getVisibleRect().contains(list.getCellBounds(8, 8)), "the ninth again");
       return null;
     });
   }

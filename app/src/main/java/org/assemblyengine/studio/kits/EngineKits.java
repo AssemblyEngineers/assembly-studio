@@ -109,10 +109,14 @@ public final class EngineKits implements KitPainting {
     while (cause instanceof CompletionException && cause.getCause() != null)
       cause = cause.getCause();
     if (cause instanceof ServeRefusal refusal) {
-      if ("No letter left".equals(refusal.getMessage()))
+      if ("No letter left".equals(refusal.getMessage())) {
+        var paint = refusal.data().get("paint");
         return "The legend already uses all 26 letters, so "
-            + refusal.data().get("paint")
-            + " can’t have one.";
+            + paint
+            + " can’t have one. Paint over or empty the cells of "
+            + paint
+            + ", then save.";
+      }
       return refusal.describe();
     }
     if (cause instanceof LanguageServer.EngineRestartedException) return "The engine restarted.";

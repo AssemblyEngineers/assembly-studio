@@ -553,7 +553,8 @@ class KitEditorTest {
     engine.refusePaints(new ServeRefusal(-32803, "No letter left", Map.of("paint", "tie")));
     assertEquals(
         Optional.of(
-            "The legend already uses all 26 letters, so tie can’t have one. Nothing saved."),
+            "The legend already uses all 26 letters, so tie can’t have one. Paint over or empty"
+                + " the cells of tie, then save. Nothing saved."),
         refusedSave(engine));
   }
 
