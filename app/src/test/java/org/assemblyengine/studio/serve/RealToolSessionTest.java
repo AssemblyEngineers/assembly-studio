@@ -234,7 +234,8 @@ class RealToolSessionTest {
       throws Exception {
     var listed = get(tools.list());
     assertEquals(
-        List.of("reshape", "resize"), listed.stream().map(ToolClient.ToolInfo::name).toList());
+        List.of("reshape", "resize", "span"),
+        listed.stream().map(ToolClient.ToolInfo::name).toList());
     var tool = listed.getFirst();
     assertEquals(COMPONENT, tool.component());
     assertEquals("reshape", tool.name());

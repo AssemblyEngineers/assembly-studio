@@ -22,6 +22,7 @@ import org.assemblyengine.authoring.api.Pick;
 import org.assemblyengine.authoring.api.Point;
 import org.assemblyengine.authoring.api.Problem;
 import org.assemblyengine.authoring.api.Proposal;
+import org.assemblyengine.authoring.api.RangeLine;
 import org.assemblyengine.authoring.api.Session;
 import org.assemblyengine.authoring.api.Solution;
 import org.assemblyengine.authoring.api.Solver;
@@ -36,6 +37,7 @@ import org.assemblyengine.extension.api.Element;
 import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.Rational;
 import org.assemblyengine.extension.api.space.Box;
+import org.assemblyengine.extension.api.space.Path;
 import org.assemblyengine.extension.api.space.Position;
 
 public final class Tools implements Authoring {
@@ -43,6 +45,8 @@ public final class Tools implements Authoring {
   private static final Name BOX = new Name("box");
   private static final Name ANCHORS = new Name("anchors");
   private static final Name HEIGHT = new Name("height");
+  private static final Name ROAD = new Name("road");
+  private static final Name DECK = new Name("deck");
   private static final List<Name> KINDS = List.of(new Name("test_piece"));
 
   @Override
@@ -61,6 +65,15 @@ public final class Tools implements Authoring {
     registry.tool(
         ToolDeclaration.handles(
             new Name("resize"), KINDS, List.of(new Handle(BOX, List.of(Axis.X, Axis.Z), 1000))));
+    // A pick and a range of stations along what was picked, and nothing to drag.
+    registry.tool(
+        new ToolDeclaration(
+            new Name("span"),
+            List.of(new Name("test_span")),
+            List.of(),
+            new Spanning(),
+            List.of(new Pick(ROAD, KINDS, 1, 1)),
+            List.of(new ToolRange(DECK))));
     registry.solver(new SolverDeclaration(new Name("trace"), KINDS, new Trace()));
     registry.solver(
         new SolverDeclaration(new Name("link"), List.of(new Name("test_link")), new Link()));
@@ -185,6 +198,8 @@ public final class Tools implements Authoring {
 
   private record Height(Rational from, Rational to) {}
 
+  private record Stations(Rational from, Rational to) {}
+
   private static List<Point> thousandths(List<Position> positions) {
     var points = new ArrayList<Point>();
     for (var point : positions)
@@ -212,6 +227,91 @@ public final class Tools implements Authoring {
   private static long cell(long coordinate) {
     long whole = Math.floorDiv(coordinate, 1000);
     return Math.floorMod(coordinate, 1000) >= 500 ? whole + 1 : whole;
+  }
+
+  public static final class Spanning implements Tool {
+    @Override
+    public Session begin(Element element) {
+      return new Span();
+    }
+
+    @Override
+    public Session scratch(Name kind, Name element) {
+      return new Span();
+    }
+  }
+
+  /// A session is told only the name of what is picked, so every road has the same line here: a
+  /// rounded corner over the sample piece, numbered from 100 so that a station is not an index.
+  private static final class Span implements Session {
+    private static final long START = 100;
+    private static final List<Position> ROAD_CELLS =
+        new Path(
+                List.of(new Position(2, 4, 6), new Position(14, 4, 6), new Position(14, 4, 14)),
+                List.of(0L, 5L, 0L),
+                Path.Laying.WALKED)
+            .cells(0).stream().map(Path.Cell::at).toList();
+
+    private Optional<Name> road = Optional.empty();
+    private Optional<Stations> stations = Optional.empty();
+
+    @Override
+    public State state() {
+      var lines =
+          road.isPresent() ? List.of(new RangeLine(DECK, START, ROAD_CELLS)) : List.<RangeLine>of();
+      return new State(List.of(), commit(), List.of(), lines);
+    }
+
+    @Override
+    public State pick(Name pick, List<Name> elements) {
+      if (!ROAD.equals(pick)) throw new ToolInputRefused();
+      road = elements.stream().findFirst();
+      stations = Optional.empty();
+      return state();
+    }
+
+    @Override
+    public State range(Name range, Rational from, Rational to) {
+      if (!DECK.equals(range) || road.isEmpty() || !station(from) || !station(to))
+        throw new ToolInputRefused();
+      stations = Optional.of(new Stations(from, to));
+      return state();
+    }
+
+    private static boolean station(Rational value) {
+      return value.denominator() == 1
+          && value.numerator() >= START
+          && value.numerator() < START + ROAD_CELLS.size();
+    }
+
+    @Override
+    public Proposal commit() {
+      var edits = new ArrayList<Edit>();
+      road.ifPresent(name -> edits.add(Edit.word(new Name("carries"), name)));
+      stations.ifPresent(span -> {
+        edits.add(new Edit(new Name("from"), Long.toString(span.from().numerator())));
+        edits.add(new Edit(new Name("to"), Long.toString(span.to().numerator())));
+      });
+      return new Proposal(edits);
+    }
+
+    @Override
+    public State move(Name handle, int index, Point to) {
+      throw new IllegalArgumentException("no handles");
+    }
+
+    @Override
+    public State insert(Name handle, int index, Point point) {
+      throw new IllegalArgumentException("no handles");
+    }
+
+    @Override
+    public State remove(Name handle, int index) {
+      throw new IllegalArgumentException("no handles");
+    }
+
+    @Override
+    public void cancel() {}
   }
 
   /// Writes what the `test_link` lowerer checks: the link's own digest, then the digest of the link
