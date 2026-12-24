@@ -482,10 +482,12 @@ final class KitPanes implements AutoCloseable {
     return kit == null ? null : kit.file();
   }
 
+  /// The `.aekit` kit whose pane holds `component`. The pane itself counts, which is where the dock
+  /// leaves the keys when it maximizes or restores it.
   private OpenKit gridSideOf(Component component) {
-    if (component == null) return null;
-    for (var kit : open.values())
-      if (kit.view() != null && SwingUtilities.isDescendingFrom(component, kit.view())) return kit;
+    var pane = component == null ? null : places.dock().paneContaining(component);
+    if (pane == null) return null;
+    for (var kit : open.values()) if (kit.view() != null && kit.paneId().equals(pane)) return kit;
     return null;
   }
 

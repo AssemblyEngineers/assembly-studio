@@ -30,7 +30,7 @@ class KitWindowTest {
       var frame = show(site);
       try {
         var grid = openGrid(site);
-        maximize(site, grid);
+        maximize(site);
         edt(() -> {
           ((AbstractButton) site.inPane("kitOpenAsText")).doClick();
           return null;
@@ -42,7 +42,8 @@ class KitWindowTest {
           return null;
         });
         until("the keys back on the grid", () -> focusOwner() == grid.grid());
-        maximize(site, grid);
+        maximize(site);
+        // The dock leaves the keys on the pane it moved, not on the grid.
         edt(() -> {
           site.view.run("kit.switch-view");
           return null;
@@ -92,15 +93,20 @@ class KitWindowTest {
     return grid;
   }
 
-  private static void maximize(KitSite site, KitEditor grid) throws Exception {
+  private static void maximize(KitSite site) throws Exception {
     edt(() -> {
       site.view.run("pane.maximize");
       return null;
     });
     until(
-        "the grid's pane over the editor",
-        () -> site.view.dockHost().maximizedPane() != null && !textArea(site).isShowing());
-    until("the keys on the grid", () -> focusOwner() == grid.grid());
+        "the grid's pane over the editor, with the keys in it",
+        () ->
+            site.view.dockHost().maximizedPane() != null
+                && !textArea(site).isShowing()
+                && site.view
+                    .dockHost()
+                    .maximizedPane()
+                    .equals(site.view.dockHost().paneContaining(focusOwner())));
   }
 
   private static void awaitTheText(KitSite site) throws Exception {
