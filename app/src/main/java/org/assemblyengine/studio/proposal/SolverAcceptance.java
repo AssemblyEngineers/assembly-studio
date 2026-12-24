@@ -1077,7 +1077,8 @@ public final class SolverAcceptance {
       }
       restore(e, i);
     }
-    for (var dir : j.dirs().reversed()) if (foreign.isEmpty() || empty(dir)) disk.delete(dir, true);
+    // A folder the transaction made stays while it holds something else, and recovery still ends.
+    for (var dir : j.dirs().reversed()) if (empty(dir)) disk.delete(dir, true);
     if (!foreign.isEmpty())
       throw new Told(
           "Studio stopped partway through saving, and these files changed since: "
