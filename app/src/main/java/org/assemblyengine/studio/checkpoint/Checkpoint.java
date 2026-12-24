@@ -2,6 +2,7 @@ package org.assemblyengine.studio.checkpoint;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -84,6 +85,15 @@ public record Checkpoint(
   public Path stored(String path) {
     if (!contains(path)) throw new IllegalArgumentException("Not in the checkpoint: " + path);
     return directory.resolve("files").resolve(path);
+  }
+
+  /// Whether the stored copy of the file at `path` still has the bytes the manifest lists.
+  boolean readable(String path) {
+    try (var in = Files.newInputStream(stored(path))) {
+      return SiteFiles.digest(in).equals(digests.get(path));
+    } catch (IOException gone) {
+      return false;
+    }
   }
 
   /// The text of the file at `path` as it was, in UTF-8.

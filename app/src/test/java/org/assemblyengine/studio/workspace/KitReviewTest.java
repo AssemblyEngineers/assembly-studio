@@ -268,12 +268,22 @@ class KitReviewTest {
       awaitState(() -> !review.isOpen() && !review.busy(), "the review to close");
 
       assertEquals(
-          "Review closed. A copy of data/kits/wall.aekit is in saved-kits/checkpoint-1.",
+          "Review closed. A copy of data/kits/wall.aekit is in saved-kits/checkpoint-1. Your files"
+              + " are kept. Undo Keep agent changes brings the review back.",
           site.status());
       assertEquals(
           KitSite.TEXT,
           Files.readString(site.root.resolve("saved-kits/checkpoint-1/data/kits/wall.aekit")));
       assertTrue(Files.isSymbolicLink(kit));
+
+      awaitState(
+          () -> site.view.unavailableReason("proposal.undo-accept") == null, "the undo of Keep");
+      run(site, "proposal.undo-accept");
+      awaitState(
+          () -> review.isOpen() && !review.busy() && !held(site, "agentHeldKits").isEmpty(),
+          "the review to come back");
+      var again = edt(() -> held(site, "agentHeldKits"));
+      assertTrue(again.contains("To bring it back, choose Undo Keep agent changes."), again);
     }
   }
 
@@ -309,6 +319,8 @@ class KitReviewTest {
       run(site, "review.save-copies");
       awaitState(() -> !review.isOpen() && !review.busy(), "the review to close");
       assertTrue(site.status().startsWith("Review closed. A copy of "), site.status());
+      assertTrue(
+          site.status().endsWith("Undo Keep changes brings the review back."), site.status());
     }
   }
 
@@ -377,6 +389,26 @@ class KitReviewTest {
 
       assertTrue(
           site.status().contains("Data must be spelled data. Rename it, then try again."),
+          site.status());
+    }
+  }
+
+  @Test
+  void aReviewThatClosesOnAnotherSpellingNamesTheFileAndTheSpelling() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var kit = site.root.resolve(KitSite.KIT);
+      assumeTrue(Files.exists(kit.resolveSibling("WALL.aekit")), "needs a disk that ignores case");
+      var review = keptOverALink(site, kit);
+      undoTheKeep(site, review);
+      Files.delete(kit);
+      Files.writeString(kit.resolveSibling("Wall.aekit"), KitSite.TEXT);
+
+      run(site, "proposal.reject");
+      awaitState(() -> !review.isOpen() && !review.busy(), "the held review to close");
+
+      assertEquals(
+          "Review closed. Your current files are kept. On the disk, data/kits/wall.aekit is spelled"
+              + " data/kits/Wall.aekit. A design finds a kit only under its exact name.",
           site.status());
     }
   }

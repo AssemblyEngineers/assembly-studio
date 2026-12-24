@@ -89,9 +89,16 @@ record StoreState(
     return checkpoint != null && name.equals(Long.toString(checkpoint.id()));
   }
 
-  /// Whether `journal` has already been published into this state, so only its retirement is left.
+  /// Whether `journal` has already been published into this state, or closed over by it, so only
+  /// its retirement is left.
   boolean publishes(RestoreJournal journal) {
-    return journal.publishes(current, previous == null ? 0 : previous.id(), held);
+    return closedOver(journal)
+        || journal.publishes(current, previous == null ? 0 : previous.id(), held);
+  }
+
+  /// Whether this state accepted the site as it was while `journal` was still pending.
+  boolean closedOver(RestoreJournal journal) {
+    return current != null && current.id() == journal.closedBy();
   }
 
   /// The exact text of `state.json`, which earlier Studio versions also read.

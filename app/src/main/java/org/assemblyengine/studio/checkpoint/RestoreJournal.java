@@ -23,7 +23,8 @@ record RestoreJournal(
     Map<String, String> confirmed,
     boolean applying,
     HeldReview held,
-    RestoreConflict conflict) {
+    RestoreConflict conflict,
+    long closedBy) {
   /// The exact subset of an acceptance kept available in Review after Undo.
   record HeldReview(long accepted, List<String> paths) {
     HeldReview {
@@ -54,7 +55,18 @@ record RestoreJournal(
       long backup,
       Restoration plan,
       Map<String, String> approved) {
-    this(checkpoint, fromSaved, previousAfter, backup, plan, approved, Map.of(), false, null, null);
+    this(
+        checkpoint,
+        fromSaved,
+        previousAfter,
+        backup,
+        plan,
+        approved,
+        Map.of(),
+        false,
+        null,
+        null,
+        0);
   }
 
   RestoreJournal {
@@ -83,7 +95,26 @@ record RestoreJournal(
         confirmed,
         applying,
         HeldReview.from(acceptance),
-        null);
+        null,
+        closedBy);
+  }
+
+  /// This restore, to be dropped once the checkpoint numbered `id` is current. The mark and the
+  /// state that names that checkpoint are two files, so the restore still stands if only the mark
+  /// was written.
+  RestoreJournal closedBy(long id) {
+    return new RestoreJournal(
+        checkpoint,
+        fromSaved,
+        previousAfter,
+        backup,
+        plan,
+        approved,
+        confirmed,
+        applying,
+        held,
+        conflict,
+        id);
   }
 
   /// A restored digest or [CheckpointStore#MISSING_FILE] for each confirmed mutation. Legacy
@@ -115,7 +146,8 @@ record RestoreJournal(
         versions,
         inFlight,
         held,
-        failure);
+        failure,
+        closedBy);
   }
 
   boolean publishes(Checkpoint target, long previous, Replay review) {
@@ -137,7 +169,8 @@ record RestoreJournal(
             confirmed,
             applying,
             held,
-            conflict)
+            conflict,
+            closedBy)
         .equals(other);
   }
 
@@ -166,7 +199,8 @@ record RestoreJournal(
           readVersions(json.get("confirmed")),
           (Boolean) json.getOrDefault("applying", false),
           HeldReview.read(json.get("held_review")),
-          readConflict(json.get("conflict"), backup));
+          readConflict(json.get("conflict"), backup),
+          (Long) json.getOrDefault("closed_by", 0L));
     } catch (RuntimeException unreadable) {
       throw new IOException("The restore record is unreadable: " + record, unreadable);
     }
@@ -216,6 +250,7 @@ record RestoreJournal(
     if (approved != null) json.put("was", describeVersions(approved));
     if (confirmed != null) json.put("confirmed", describeVersions(confirmed));
     if (applying) json.put("applying", true);
+    if (closedBy != 0) json.put("closed_by", closedBy);
     if (conflict != null)
       json.put(
           "conflict", Map.of("path", conflict.path(), "completed", describe(conflict.completed())));

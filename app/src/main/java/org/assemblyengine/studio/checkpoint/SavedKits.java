@@ -1,12 +1,15 @@
 package org.assemblyengine.studio.checkpoint;
 
 import java.io.IOException;
+import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import org.assemblyengine.studio.contracts.DurableFiles;
 
@@ -19,7 +22,9 @@ import org.assemblyengine.studio.contracts.DurableFiles;
 /// @param folder where the copies are, relative to the site and joined with `/`; empty when there
 ///   was nothing to copy
 /// @param kits the paths of the kits copied, each once
-public record SavedKits(String folder, List<String> kits) {
+/// @param unread the paths of the kits of which the checkpoint's own copy is damaged or gone, so
+///   that no copy of it was made
+public record SavedKits(String folder, List<String> kits, List<String> unread) {
   static final String FOLDER = "saved-kits";
 
   /// The folder, inside one set of copies, of the versions an undone Keep had kept.
@@ -30,83 +35,150 @@ public record SavedKits(String folder, List<String> kits) {
 
   public SavedKits {
     kits = List.copyOf(kits);
+    unread = List.copyOf(unread);
   }
 
-  /// Writes each copy into a new folder named `name`, or `name` with a number when that is taken.
-  /// Nothing is written over or removed. Copies made before a failure stay.
+  /// Writes each copy that can be read into a new folder named `name`, or `name` with a number when
+  /// that is taken. Nothing is written over. A copy that cannot be read is left out, since no later
+  /// try could read it.
   ///
-  /// @throws IOException if a copy cannot be written, naming it and why
-  static SavedKits write(Path site, String name, List<Copy> copies) throws IOException {
-    if (copies.isEmpty()) return new SavedKits("", List.of());
-    var first = copies.getFirst().path();
-    Path folder;
-    try {
-      folder = newFolder(site, name);
-    } catch (IOException failure) {
-      throw unsaved(first, FOLDER, failure);
-    }
-    var said = SiteFiles.relative(site, folder);
-    var kits = new ArrayList<String>();
-    for (var copy : copies) {
+  /// @throws IOException if a copy cannot be written, naming it and why; what was made is removed
+  static Press write(Path site, String name, List<Copy> copies) throws IOException {
+    var readable = new ArrayList<Copy>();
+    var unread = new LinkedHashSet<String>();
+    for (var copy : copies)
+      if (copy.from().readable(copy.path())) readable.add(copy);
+      else unread.add(copy.path());
+    var press = new Press(site);
+    var kits = new LinkedHashSet<String>();
+    String said = "";
+    if (!readable.isEmpty()) {
+      var path = readable.getFirst().path();
+      var target = site.resolve(FOLDER);
+      said = FOLDER;
       try {
-        copy(site, copy, folder.resolve(copy.under()).resolve(copy.path()));
+        var folder = press.newFolder(name);
+        said = SiteFiles.relative(site, folder);
+        for (var copy : readable) {
+          path = copy.path();
+          target = folder.resolve(copy.under()).resolve(path);
+          press.copy(copy, target);
+          kits.add(path);
+        }
       } catch (IOException failure) {
-        throw unsaved(copy.path(), said, failure);
+        press.discard(failure);
+        throw unsaved(path, said, target, failure);
       }
-      if (!kits.contains(copy.path())) kits.add(copy.path());
     }
-    return new SavedKits(said, kits);
+    press.saved = new SavedKits(said, List.copyOf(kits), List.copyOf(unread));
+    return press;
   }
 
-  private static IOException unsaved(String path, String folder, IOException failure) {
+  private static IOException unsaved(String path, String folder, Path target, IOException failure) {
+    var tooLong =
+        failure instanceof FileSystemException file
+            && String.valueOf(file.getReason()).contains("name too long");
     return new IOException(
-        "Studio couldn’t save a copy of "
-            + path
-            + " in "
-            + folder
-            + ": "
-            + LeftAlone.writeFailure(failure)
-            + ".",
+        tooLong
+            ? "Studio couldn’t save a copy of "
+                + path
+                + ", because the path of the copy is too long for this disk: "
+                + target
+                + "."
+            : "Studio couldn’t save a copy of "
+                + path
+                + " in "
+                + folder
+                + ": "
+                + LeftAlone.writeFailure(failure)
+                + ".",
         failure);
   }
 
-  /// A folder nothing was in before, so that no copy can land on another file or follow a link.
-  private static Path newFolder(Path site, String name) throws IOException {
-    var top = site.resolve(FOLDER);
-    for (int i = 2; taken(top); i++) top = site.resolve(FOLDER + "-" + i);
-    Files.createDirectories(top);
-    var folder = top.resolve(name);
-    for (int i = 2; ; i++) {
+  /// One run of the copies, with what it made, so that a run that fails takes back that and no
+  /// more.
+  static final class Press {
+    private final Path site;
+    // In the order they were made, so that removing them from the end empties each folder first.
+    private final List<Path> made = new ArrayList<>();
+    private SavedKits saved;
+
+    private Press(Path site) {
+      this.site = site;
+    }
+
+    SavedKits saved() {
+      return saved;
+    }
+
+    /// Removes the files and folders this run made. A folder something else has written into since
+    /// stays with it.
+    void discard(Throwable failure) {
+      for (var path : made.reversed()) {
+        try {
+          Files.deleteIfExists(path);
+        } catch (DirectoryNotEmptyException used) {
+          // Not this run's to empty.
+        } catch (IOException leftover) {
+          failure.addSuppressed(leftover);
+        }
+      }
+      made.clear();
+    }
+
+    /// A folder nothing was in before, so that no copy can land on another file or follow a link.
+    private Path newFolder(String name) throws IOException {
+      var top = site.resolve(FOLDER);
+      for (int i = 2; taken(top); i++) top = site.resolve(FOLDER + "-" + i);
+      folders(top);
+      var folder = top.resolve(name);
+      for (int i = 2; ; i++) {
+        try {
+          made.add(Files.createDirectory(folder));
+          return folder;
+        } catch (FileAlreadyExistsException used) {
+          folder = top.resolve(name + "-" + i);
+        }
+      }
+    }
+
+    /// Whether something stands at `path` that cannot hold a new folder.
+    private static boolean taken(Path path) {
+      if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return false;
+      return !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)
+          || !Files.isWritable(path)
+          || !Files.isExecutable(path);
+    }
+
+    /// Creates `folder` and each folder above it that is missing.
+    private void folders(Path folder) throws IOException {
+      if (Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) return;
+      folders(folder.getParent());
+      made.add(Files.createDirectory(folder));
+    }
+
+    private void copy(Copy copy, Path target) throws IOException {
+      folders(target.getParent());
+      var temporary = Files.createTempFile(target.getParent(), FileWrites.TEMPORARY_PREFIX, ".tmp");
       try {
-        return Files.createDirectory(folder);
-      } catch (FileAlreadyExistsException used) {
-        folder = top.resolve(name + "-" + i);
+        Files.copy(copy.from().stored(copy.path()), temporary, StandardCopyOption.REPLACE_EXISTING);
+        try (var in = Files.newInputStream(temporary)) {
+          if (!SiteFiles.digest(in).equals(copy.from().digests().get(copy.path())))
+            throw new IOException("The checkpoint copy has changed.");
+        }
+        DurableFiles.force(temporary);
+        try {
+          DurableFiles.create(temporary, target);
+        } finally {
+          // The rename happened if the temporary is gone, even when something after it failed.
+          if (Files.notExists(temporary)) made.add(target);
+        }
+      } finally {
+        Files.deleteIfExists(temporary);
       }
+      // The folders were just made, so their own names have to reach the disk too.
+      for (var above = target.getParent(); !above.equals(site); above = above.getParent())
+        DurableFiles.forceFolder(above.getParent());
     }
-  }
-
-  /// Whether something other than a folder stands at `path`.
-  private static boolean taken(Path path) {
-    return Files.exists(path, LinkOption.NOFOLLOW_LINKS)
-        && !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS);
-  }
-
-  private static void copy(Path site, Copy copy, Path target) throws IOException {
-    Files.createDirectories(target.getParent());
-    var temporary = Files.createTempFile(target.getParent(), FileWrites.TEMPORARY_PREFIX, ".tmp");
-    try {
-      Files.copy(copy.from().stored(copy.path()), temporary, StandardCopyOption.REPLACE_EXISTING);
-      try (var in = Files.newInputStream(temporary)) {
-        if (!SiteFiles.digest(in).equals(copy.from().digests().get(copy.path())))
-          throw new IOException("The checkpoint copy has changed.");
-      }
-      DurableFiles.force(temporary);
-      DurableFiles.create(temporary, target);
-    } finally {
-      Files.deleteIfExists(temporary);
-    }
-    // The folders were just made, so their own names have to reach the disk too.
-    for (var above = target.getParent(); !above.equals(site); above = above.getParent())
-      DurableFiles.forceFolder(above.getParent());
   }
 }

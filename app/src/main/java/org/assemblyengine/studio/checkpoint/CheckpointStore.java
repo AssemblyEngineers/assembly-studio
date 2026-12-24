@@ -62,9 +62,9 @@ import org.assemblyengine.studio.contracts.SitePath;
 /// the journal as a report and stops that decision.
 ///
 /// This class writes only inside the store folder, in a restore the checkpoint's covered site
-/// files, and the copies of [#saveKits] in a new folder of the site. It never runs an `ae` command
-/// and never touches a world. Calls block on disk: make them off the event dispatch thread. One
-/// store per site is assumed: two windows on the same site do not coordinate.
+/// files, and the copies of [#closeWithCopies] in a new folder of the site. It never runs an `ae`
+/// command and never touches a world. Calls block on disk: make them off the event dispatch thread.
+/// One store per site is assumed: two windows on the same site do not coordinate.
 public final class CheckpointStore {
   /// What a restore did, in the order it did it: design, named data, then extension store files.
   ///
@@ -296,14 +296,48 @@ public final class CheckpointStore {
     commit(state.current(), null);
   }
 
-  /// Copies into a new folder of the site each kit that only this store would hold once the review
-  /// is closed: every kit of the current checkpoint that the site does not have, and every kit of a
-  /// held review's accepted side that differs from it and is not on the site either. No file the
-  /// site has is written or removed.
+  /// Records what closing over the checkpoint numbered `next` means, before anything names it.
+  @FunctionalInterface
+  public interface Closing {
+    void record(long next) throws IOException;
+  }
+
+  /// Ends whatever holds a review open by accepting the site as it is. It first copies into a new
+  /// folder of the site each kit that only this store would hold: every kit of the current
+  /// checkpoint that the site does not have, and every kit of a held review's accepted side that
+  /// differs from it and is not on the site either. Then, as [#accept] does, it takes a checkpoint
+  /// of the site and makes it current, keeping the one that was current for [#undoAccept], and in
+  /// that one step lets go of a held review and drops a restore still pending. No file the site has
+  /// is written or removed.
   ///
   /// @param removed the kits whose removal the builder kept
-  /// @throws IOException if a copy cannot be written
-  public synchronized SavedKits saveKits(Set<String> removed) throws IOException {
+  /// @param closing runs once the new checkpoint is complete and before it is published
+  /// @throws IOException if a copy cannot be written, or the checkpoint cannot be taken and
+  ///   published; then nothing is closed and the copies made are removed
+  public synchronized SavedKits closeWithCopies(
+      Set<String> removed, Optional<String> designCells, Closing closing) throws IOException {
+    var current = state.current();
+    var press = SavedKits.write(site, "checkpoint-" + current.id(), unsavedKits(removed));
+    try {
+      var pending = pendingJournal();
+      var taken =
+          snapshots.take(
+              state.next(),
+              designCells,
+              storePaths,
+              heldData(),
+              current.dataFiles(),
+              Optional.empty());
+      closing.record(taken.id());
+      closeOver(pending, taken);
+    } catch (IOException | RuntimeException failure) {
+      press.discard(failure);
+      throw failure;
+    }
+    return press.saved();
+  }
+
+  private List<SavedKits.Copy> unsavedKits(Set<String> removed) throws IOException {
     var current = state.current();
     var copies = new ArrayList<SavedKits.Copy>();
     for (var path : new TreeSet<>(current.digests().keySet()))
@@ -320,21 +354,76 @@ public final class CheckpointStore {
             && notAsHeld(accepted, path, true) != null)
           copies.add(new SavedKits.Copy(accepted, path, SavedKits.KEPT_CHANGES));
     }
-    return SavedKits.write(site, "checkpoint-" + current.id(), copies);
+    return copies;
   }
 
-  /// Ends what holds a review open once [#saveKits] has copied its kits out: a restore still
-  /// pending, which is not finished, and the held review. The site's files stay as they are.
-  public synchronized void releaseReview() throws IOException {
-    restoreRecord.delete();
-    interruptedRestore = null;
+  /// The data files the current checkpoint holds. The next one holds them where they still are,
+  /// named by a design or not, or undoing the accept would take them for changed since.
+  private List<String> heldData() {
+    return state.current().digests().keySet().stream()
+        .filter(path -> path.startsWith("data/"))
+        .toList();
+  }
+
+  private RestoreJournal pendingJournal() throws IOException {
+    var journal = readJournal();
+    return journal == null || journal.conflict() != null ? null : journal;
+  }
+
+  /// Publishes `taken` over the current checkpoint and any held review, and drops `pending` with
+  /// it. The restore is marked first, so the new state is what drops it, and a stop before that
+  /// state is written leaves the restore to be finished as before.
+  private void closeOver(RestoreJournal pending, Checkpoint taken) throws IOException {
+    var marked = pending == null ? null : pending.closedBy(taken.id());
+    if (marked != null) restoreRecord.replace(pending, marked);
+    try {
+      commit(taken, state.current(), null);
+    } catch (IOException unpublished) {
+      try {
+        if (marked != null) restoreRecord.replace(marked, pending);
+      } catch (IOException left) {
+        // The mark names a checkpoint that was never published, so it drops nothing.
+        unpublished.addSuppressed(left);
+      }
+      throw unpublished;
+    }
     pendingHistoryReplay = null;
-    if (state.held() != null) commit(state.current(), null);
-    else keepTentative();
+    dropClosedOver();
+  }
+
+  /// Removes the record of a restore that a close has dropped, which a stop or a failed delete can
+  /// leave behind.
+  private void dropClosedOver() {
+    try {
+      var journal = readJournal();
+      if (journal != null && state.closedOver(journal)) restoreRecord.delete();
+    } catch (IOException later) {
+      // The record still says that it is dropped, so the next command or open removes it.
+    }
+  }
+
+  /// The kits of the current checkpoint that count as on the site under another spelling of their
+  /// name, each with the spelling on the disk. A design looks a kit up by its exact name.
+  ///
+  /// @param removed the kits whose removal the builder kept
+  public synchronized Map<String, String> respelled(Set<String> removed) throws IOException {
+    var current = state.current();
+    var found = new TreeMap<String, String>();
+    if (current == null) return found;
+    for (var path : current.digests().keySet()) {
+      if (!SiteFiles.kitPath(path) || removed.contains(path)) continue;
+      if (SiteFiles.blocked(site, path) != null) continue;
+      var spelling = SiteFiles.spelling(site, path);
+      if (spelling.isPresent()
+          && !spelling.get().equals(path)
+          && notAsHeld(current, path, true) == null) found.put(path, spelling.get());
+    }
+    return found;
   }
 
   /// Whether a restore was recorded and is neither finished nor stopped at a conflict.
   public synchronized boolean restorePending() {
+    dropClosedOver();
     if (restoreRecord.absent()) return false;
     try {
       var journal = readJournal();
@@ -937,6 +1026,7 @@ public final class CheckpointStore {
 
   private Restoration replayDecision(
       Replay decision, boolean redo, Discard discard, ReplayKind kind) throws IOException {
+    dropClosedOver();
     try {
       var pending = readJournal();
       if (pending != null && pending.conflict() == null) {
@@ -1135,6 +1225,7 @@ public final class CheckpointStore {
     if (redo) requireReachableKits(changed, left, from, to);
     addAccounted(changed, left, from, to, discard, written, deleted, approved);
     addLeftAlone(left, to, redo, written, deleted, approved);
+    if (!redo) leaveUnreadableKits(to, written, approved);
     var scope =
         restoreScope.directoryPlan(
             to, written, deleted, RestoreScope.solveParents(changed)::contains);
@@ -1145,6 +1236,21 @@ public final class CheckpointStore {
     restoreScope.check(to, scope, redo ? from : null);
     requireNothingRenamedOver(to, written, deleted);
     return new RestoreJournal(to.id(), false, redo ? from.id() : 0L, 0, scope, approved);
+  }
+
+  /// Going back leaves out a kit whose stored copy is damaged or gone, so the other files still
+  /// come back. The review it reopens is held for that kit.
+  private static void leaveUnreadableKits(
+      Checkpoint to, List<String> written, Map<String, String> approved) {
+    for (var path : List.copyOf(written))
+      if (unreadableKit(to, path)) {
+        written.remove(path);
+        approved.remove(path);
+      }
+  }
+
+  private static boolean unreadableKit(Checkpoint held, String path) {
+    return SiteFiles.kitPath(path) && held.contains(path) && !held.readable(path);
   }
 
   /// Refuses a redo while something stands where a kit it changes belongs, which the redo does not
@@ -1555,6 +1661,7 @@ public final class CheckpointStore {
   }
 
   private void requireNoUnfinishedRestore() throws IOException {
+    dropClosedOver();
     restoreRecord.requireNone();
   }
 
@@ -1719,12 +1826,13 @@ public final class CheckpointStore {
     if (previousAfter != null) sweep();
   }
 
-  /// An undo that leaves a file alone holds it for Review without restoring it.
+  /// An undo that leaves a file alone, or a kit it cannot read a copy of, holds it for Review
+  /// without restoring it.
   private static void requireHeld(Restoration plan, Replay held) throws IOException {
     var planned = new HashSet<>(plan.filePaths());
     held.leftAlone().forEach(file -> planned.add(file.path()));
     for (var change : held.changes())
-      if (!planned.contains(change.path()))
+      if (!planned.contains(change.path()) && !unreadableKit(held.before(), change.path()))
         throw new IOException("The restore omits a file held for Review.");
   }
 

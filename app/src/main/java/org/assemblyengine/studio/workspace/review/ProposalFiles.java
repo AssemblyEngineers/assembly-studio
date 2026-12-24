@@ -37,6 +37,7 @@ import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.diff.TextDiff;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.review.AddressList;
@@ -52,6 +53,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
+import org.assemblyengine.studio.workspace.editor.DesignHistory;
 import org.assemblyengine.studio.workspace.findings.SeverityStyle;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.assemblyengine.studio.workspace.review.ProposedFileCheck.Standing;
@@ -580,7 +582,10 @@ final class ProposalFiles extends StudioPanel {
 
   private void showDecisionScope(String finishAdvice) {
     var held = review.compared().unrestored();
-    heldKits.show(held, "Undo changes");
+    heldKits.show(
+        held,
+        "Undo changes",
+        "Undo " + DesignHistory.acceptanceTitle(Proposal.AcceptanceKind.AGENT));
     var pending = pending();
     int undecided = pending.size();
     var finish = reopened ? null : ReviewDecisions.finish(pending, decisions, !held.isEmpty());

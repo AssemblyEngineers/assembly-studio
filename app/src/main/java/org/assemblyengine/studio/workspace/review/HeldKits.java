@@ -28,19 +28,20 @@ final class HeldKits extends StudioPanel {
 
   /// @param held the kits that hold the review, or none
   /// @param undo the name of the command that puts files back in this review
-  void show(List<LeftAlone> held, String undo) {
+  /// @param reopen the name of the command that brings the review back after copies closed it
+  void show(List<LeftAlone> held, String undo, String reopen) {
     setVisible(!held.isEmpty());
-    var next = List.<Object>of(held, undo);
+    var next = List.<Object>of(held, undo, reopen);
     // Rebuilding would take the focus from the button, so only a change does.
     if (next.equals(shown)) return;
     shown = next;
     removeAll();
-    if (!held.isEmpty()) add(banner(held, undo));
+    if (!held.isEmpty()) add(banner(held, undo, reopen));
     revalidate();
     repaint();
   }
 
-  private Banner banner(List<LeftAlone> held, String undo) {
+  private Banner banner(List<LeftAlone> held, String undo, String reopen) {
     // One column, with no stack inside it: a paragraph a level down is measured before it has its
     // width, and loses the lines it wraps to.
     var rows = Ui.stack(StudioTheme.px("space-2"));
@@ -56,8 +57,10 @@ final class HeldKits extends StudioPanel {
             "Save copies and close saves "
                 + (held.size() == 1 ? "a copy of " : "copies of ")
                 + them
-                + " in saved-kits/ in the site folder, leaves your files as they are and closes this"
-                + " review.",
+                + " in saved-kits/ in the site folder, then keeps your files as they are and closes"
+                + " this review. To bring it back, choose "
+                + reopen
+                + ".",
             "text-secondary");
     after.setBorder(Ui.pad(StudioTheme.px("space-8"), 0, 0, 0));
     rows.add(after);

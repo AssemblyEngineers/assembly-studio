@@ -79,6 +79,7 @@ import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
+import org.assemblyengine.studio.workspace.editor.DesignHistory;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.findings.SeverityStyle;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
@@ -1209,7 +1210,7 @@ final class ReviewPane extends ToolWindow {
     StudioTheme.fg(designNote, unsaved ? "warning-text" : "text-secondary");
     designNote.setVisible(!note.isEmpty());
     var undo = buttons.get(REJECT).getText().replace("…", "");
-    heldKits.show(next.compared().unrestored(), undo);
+    heldKits.show(next.compared().unrestored(), undo, reopenCommand());
     tabs.setToolTipTextAt(0, checkpoint && !compared && !cellNote.isBlank() ? cellNote : null);
     changes.setVisible(!checkpoint || compared);
     if (checkpoint && !compared) changes.showMessage("", "");
@@ -1218,6 +1219,14 @@ final class ReviewPane extends ToolWindow {
     reviewFiles.setVisible(!checkpoint && !compared);
     engineSettings.setVisible(next.after().isEmpty());
     comparisonActions.setVisible(reviewFiles.isVisible() || engineSettings.isVisible());
+  }
+
+  /// The command that undoes the accept a close by copies records, as the menu names it.
+  private String reopenCommand() {
+    var kind = Proposal.AcceptanceKind.EXTENSION;
+    if (reviewSource.equals(Source.CHECKPOINT)) kind = Proposal.AcceptanceKind.CHECKPOINT;
+    else if (reviewSource.equals(Source.AGENT)) kind = Proposal.AcceptanceKind.AGENT;
+    return "Undo " + DesignHistory.acceptanceTitle(kind);
   }
 
   private void showCheckpointIdentity(Review next) {

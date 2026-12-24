@@ -105,6 +105,7 @@ public final class Proposal {
   private List<String> acceptedSolve = List.of();
   private NamedSource namedSource;
   private Acceptance reopenedAcceptance;
+  private volatile Map<String, String> respelled = Map.of();
 
   /// The exact local checkpoint decision retained by the editor's shared history.
   ///
@@ -298,6 +299,8 @@ public final class Proposal {
     // With no review recorded as open there is none to keep.
     if (store.current().isEmpty() || !recorded.map(it -> it.reviews(currentId())).orElse(false))
       return true;
+    // A close that stopped before it was published leaves the review for the builder.
+    if (recorded.orElseThrow().closing() != null) return false;
     var answered = recorded.orElseThrow().decisions();
     return accounted(
         answered, path -> finished && !(answered.containsKey(path) && answered.get(path).kept()));
@@ -1162,6 +1165,7 @@ public final class Proposal {
 
   private void closeAfterFileDecisions(Checkpoint checkpoint) throws IOException {
     if (!accounted(decisions, path -> false)) return;
+    respelled = spellings(keptRemovals(decisions));
     manualCheckpoint = false;
     store.keepTentative();
     open = false;
@@ -1364,6 +1368,7 @@ public final class Proposal {
       throw new IOException("This acceptance is no longer open for review.");
     try {
       var restored = replayFiles(decision, redo, retry, files);
+      if (redo && !decision.solve()) respelled = spellings(Set.of());
       open = !decision.solve() && !redo;
       reopenedAcceptance = open ? decision : null;
       namedSource = decision.source();
@@ -1456,6 +1461,7 @@ public final class Proposal {
         return done;
       }
       store.keepTentative();
+      respelled = spellings(Set.of());
       closeUndone(checkpoint);
       return done;
     } finally {
@@ -1474,24 +1480,63 @@ public final class Proposal {
     Annotations.removeProposal(site, checkpoint.id());
   }
 
-  /// Ends a review that is held for a kit, whatever holds it: saves a copy of each kit that closing
-  /// would otherwise leave only in Studio's store, then closes. No file the site has is written
-  /// over or removed, and the files stay as they are.
+  /// What closing a held review by way of copies did.
   ///
+  /// @param copies the kits copied into the site, and those no copy could be made of
+  /// @param accepted the accept that closed the review, which undoing brings back
+  public record ClosedByCopies(SavedKits copies, Acceptance accepted) {}
+
+  /// Ends a review that is held for a kit, whatever holds it. Saves a copy of each kit that only
+  /// Studio's store would hold, then accepts the files as they are, as Keep does, so that undoing
+  /// that accept brings the review back with every file of its checkpoint. No file the site has is
+  /// written over or removed.
+  ///
+  /// @param designCells as for [#start]
   /// @throws StaleReview if no kit holds the review any more
-  /// @throws IOException if a copy cannot be written, which leaves the review open
-  public synchronized SavedKits saveCopiesAndClose() throws IOException {
+  /// @throws IOException if a copy cannot be written or the files cannot be accepted, which leaves
+  ///   the review open and no copy behind
+  public synchronized ClosedByCopies saveCopiesAndClose(Optional<String> designCells)
+      throws IOException {
     var checkpoint = requireOpen();
     if (unrestored().isEmpty())
       throw new StaleReview("No kit holds this review open now. Review the files again.");
-    var saved = store.saveKits(keptRemovals(decisions));
+    var held = reopenedAcceptance;
+    boolean agent = held == null ? isTentativeAgentReview() : held.agent();
+    var removed = keptRemovals(decisions);
+    var spelled = spellings(removed);
+    var record = held == null ? recordOf(decisions) : ProposalState.forReplay(held);
+    SavedKits copies;
     try {
-      store.releaseReview();
-      if (reopenedAcceptance == null) closeUndone(checkpoint);
-      else closeHeld();
-      return saved;
-    } finally {
-      publishView();
+      copies =
+          store.closeWithCopies(
+              removed, designCells, next -> record.closingAt(next, agent).write(state));
+    } catch (IOException | RuntimeException failed) {
+      try {
+        record.write(state);
+      } catch (IOException unwritten) {
+        // The mark names a checkpoint that was never published, so it closes nothing.
+        failed.addSuppressed(unwritten);
+      }
+      throw failed;
+    }
+    reopenedAcceptance = null;
+    respelled = spelled;
+    finishAcceptance(checkpoint, agent);
+    return new ClosedByCopies(copies, keepAcceptedProposal());
+  }
+
+  /// The kits the site has only under another spelling of their name, each with that spelling, as
+  /// of the step that last closed a review.
+  public Map<String, String> closedRespelled() {
+    return respelled;
+  }
+
+  private Map<String, String> spellings(Set<String> removed) {
+    try {
+      return store.respelled(removed);
+    } catch (IOException unreadable) {
+      // Only the closing message goes without it.
+      return Map.of();
     }
   }
 
@@ -1508,6 +1553,7 @@ public final class Proposal {
     try {
       var done = store.putBackMissingKits();
       if (accounted(Map.of(), leftByUndo(reopenedAcceptance.files()))) {
+        respelled = spellings(Set.of());
         store.dropHeldReview();
         closeHeld();
       }
@@ -1602,17 +1648,21 @@ public final class Proposal {
   }
 
   private void writeState(Map<String, Decision> toSave) throws IOException {
-    new ProposalState(
-            currentId(),
-            open,
-            undoable,
-            manualCheckpoint,
-            acceptedAgent,
-            namedSource,
-            acceptedSolve,
-            store.isTentative() ? prior : Prior.NONE,
-            toSave,
-            0)
-        .write(state);
+    recordOf(toSave).write(state);
+  }
+
+  private ProposalState recordOf(Map<String, Decision> toSave) {
+    return new ProposalState(
+        currentId(),
+        open,
+        undoable,
+        manualCheckpoint,
+        acceptedAgent,
+        namedSource,
+        acceptedSolve,
+        store.isTentative() ? prior : Prior.NONE,
+        toSave,
+        0,
+        null);
   }
 }
