@@ -1236,7 +1236,7 @@ class TileStreamerTest {
       engine.answer(1);
       assertTrue(settled.await(5, TimeUnit.SECONDS));
       var published = reopened.atlas();
-      assertEquals(TestTiles.CONFORMANCE_ASSETS, published.lineage());
+      assertEquals(TestTiles.CONFORMANCE_ASSETS, reopened.textures().fingerprint());
       assertEquals(1, reopened.meshes().size());
 
       release.countDown();
@@ -1279,7 +1279,7 @@ class TileStreamerTest {
       assertSame(cancelled, failures.poll(5, TimeUnit.SECONDS));
       await(() -> streamer.meshes().size() == 2);
       assertEquals(2, attempts.get());
-      assertEquals(TestTiles.CONFORMANCE_ASSETS, streamer.atlas().lineage());
+      assertEquals(TestTiles.CONFORMANCE_ASSETS, streamer.textures().fingerprint());
     } finally {
       cancel.countDown();
     }

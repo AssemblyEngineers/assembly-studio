@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -75,7 +76,12 @@ final class AtlasBuilder {
   /// Where a texture is in the atlas and the rows and columns of the grid.
   record Cell(int column, int row) {}
 
+  private static final AtomicLong BUILT = new AtomicLong();
+
   private final String fingerprint;
+  // Names this builder's pixels. Two builders of one archive place its textures in the order each
+  // is asked, so what a renderer holds of one is no part of the other's, however many each has.
+  private final String lineage;
   private final Optional<Path> archive;
   private final Optional<Integer> flat;
   private final int cell;
@@ -115,6 +121,7 @@ final class AtlasBuilder {
   private AtlasBuilder(String fingerprint, Optional<Path> archive, Optional<Integer> flat)
       throws IOException {
     this.fingerprint = fingerprint;
+    this.lineage = fingerprint + "@" + BUILT.incrementAndGet();
     this.archive = archive;
     this.flat = flat;
     int count = 0;
@@ -145,7 +152,8 @@ final class AtlasBuilder {
     publish();
   }
 
-  /// The archive's fingerprint, which names this atlas for as long as it lives.
+  /// The archive's fingerprint, which tiles and replies name and every builder of the archive
+  /// shares. The published [TextureAtlas] is named apart for each builder.
   String fingerprint() {
     return fingerprint;
   }
@@ -238,11 +246,11 @@ final class AtlasBuilder {
     int filled = Math.min(side(), (used + grid - 1) / grid * cell);
     published =
         new TextureAtlas(
-            fingerprint + "#" + next,
+            lineage + "#" + next,
             side(),
             side(),
             pixels.duplicate().order(ByteOrder.LITTLE_ENDIAN),
-            fingerprint,
+            lineage,
             settled,
             filled);
   }

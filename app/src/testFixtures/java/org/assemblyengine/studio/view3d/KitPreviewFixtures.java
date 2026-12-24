@@ -80,6 +80,15 @@ public final class KitPreviewFixtures {
     }
   }
 
+  /// Another reader of an archive's textures. Every reader of one archive names it the same.
+  static AtlasBuilder reader(Path archive) {
+    try {
+      return new AtlasBuilder("kit-fixture-" + archive, Optional.of(archive));
+    } catch (IOException failure) {
+      throw new UncheckedIOException(failure);
+    }
+  }
+
   /// A scene that draws nothing and has the textures of an archive.
   public static final class Scene implements SceneSource {
     private final List<Runnable> listeners = new ArrayList<>();
@@ -92,14 +101,12 @@ public final class KitPreviewFixtures {
 
     /// Takes the textures of another archive and tells whoever listens.
     public void textures(Path archive) {
-      try {
-        blocks =
-            archive == null
-                ? null
-                : new AtlasBuilder("kit-fixture-" + archive, Optional.of(archive)).blocks();
-      } catch (IOException failure) {
-        throw new UncheckedIOException(failure);
-      }
+      textures(archive == null ? null : reader(archive));
+    }
+
+    /// Takes the textures of `reader`, as a world loaded again does, and tells whoever listens.
+    void textures(AtlasBuilder reader) {
+      blocks = reader == null ? null : reader.blocks();
       List.copyOf(listeners).forEach(Runnable::run);
     }
 

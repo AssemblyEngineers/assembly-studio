@@ -182,7 +182,7 @@ class SceneArchiveIntegrationTest {
 
   private static void assertStoneInAtlas(TileStreamer streamer) {
     var atlas = streamer.atlas();
-    assertEquals(ASSETS, atlas.lineage());
+    assertTrue(atlas.lineage().startsWith(ASSETS + "@"), atlas.lineage());
     var pixels = atlas.rgba().duplicate().order(ByteOrder.BIG_ENDIAN);
     assertTrue(
         IntStream.range(0, atlas.filled() * atlas.width())

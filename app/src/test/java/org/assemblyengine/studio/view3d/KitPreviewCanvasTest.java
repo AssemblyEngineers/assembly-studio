@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -365,6 +366,53 @@ class KitPreviewCanvasTest {
     onEdt(canvas::close);
   }
 
+  // A world loaded again, or an engine started again, reads the same archive anew while the
+  // renderer of a hidden preview still holds the textures it read before.
+  @Test
+  void aWorldLoadedAgainWhileHiddenIsDrawnWithItsOwnTextures() throws Exception {
+    var archive = KitPreviewFixtures.archive(temporary);
+    var scene = new KitPreviewFixtures.Scene(archive);
+    var cells =
+        List.of(
+            new KitPreviewCanvas.Cell(0, 0, "minecraft:smooth_stone", Map.of(), PAINT),
+            new KitPreviewCanvas.Cell(1, 0, "minecraft:stone_bricks", Map.of(), PAINT));
+    var both = new KitPreviewCanvas.Bay(2, 1, 2, cells, null);
+    var canvas = canvas(scene, Runnable::run, Runnable::run);
+    onEdt(() -> {
+      canvas.setSize(200, 200);
+      canvas.show(both);
+      paintOnce(canvas);
+    });
+    var renderer = canvas.rendererForTest();
+    awaitFrame(canvas);
+    var before = canvas.atlas();
+    // Another reader, for which something else asked for the textures in the other order.
+    var again = KitPreviewFixtures.reader(archive);
+    again.slots(List.of("minecraft:block/stone_bricks", "minecraft:block/smooth_stone"));
+    onEdt(() -> {
+      hide(canvas);
+      scene.textures(again);
+    });
+    // The preview builds again on a later turn of the event thread.
+    onEdt(() -> {});
+    var after = canvas.atlas();
+    assertEquals(before.width(), after.width());
+    assertNotEquals(before.rgba(), after.rgba(), "the textures are in other places");
+    int[] shown = picture(canvas);
+    onEdt(() -> assertSame(renderer, canvas.rendererForTest()));
+
+    var fresh = canvas(scene, Runnable::run, Runnable::run);
+    onEdt(() -> {
+      fresh.setSize(200, 200);
+      fresh.show(both);
+    });
+    assertArrayEquals(picture(fresh), shown, "as a new preview of the same world draws it");
+    onEdt(() -> {
+      canvas.close();
+      fresh.close();
+    });
+  }
+
   @Test
   void closingAHiddenPreviewEndsItsRenderer() throws Exception {
     var canvas = canvas(new KitPreviewFixtures.Scene(null), Runnable::run, Runnable::run);
@@ -535,6 +583,31 @@ class KitPreviewCanvasTest {
       return seen.get() != background;
     });
     return seen.get();
+  }
+
+  /// Every pixel of the preview once it has drawn all it was told of.
+  private static int[] picture(KitPreviewCanvas canvas) throws Exception {
+    var settled = new AtomicBoolean();
+    await(() -> {
+      try {
+        onEdt(() -> settled.set(KitPreviewFixtures.settled(canvas)));
+      } catch (Exception failure) {
+        throw new IllegalStateException(failure);
+      }
+      return settled.get();
+    });
+    var pixels = new AtomicReference<int[]>();
+    // A turn after the frame arrived, so the preview has taken it.
+    onEdt(() -> {
+      var image =
+          new BufferedImage(canvas.getWidth(), canvas.getHeight(), BufferedImage.TYPE_INT_RGB);
+      var g = image.createGraphics();
+      canvas.paint(g);
+      g.dispose();
+      pixels.set(
+          image.getRGB(0, 0, image.getWidth(), image.getHeight(), null, 0, image.getWidth()));
+    });
+    return pixels.get();
   }
 
   /// The middle pixel of the preview as it paints now.
