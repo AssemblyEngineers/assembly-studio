@@ -121,7 +121,7 @@ class ReaderErrorTest {
   @Test
   void anErrorOverTheElementsReplyEndsTheConnection() throws Exception {
     ready();
-    var elements = serve.next("ae/elements");
+    var elements = EngineWaits.elementsRequests(server, serve).getLast();
     var asked = server.request("ae/test", Map.of());
     throwOnceWhen(() -> server.elementsSnapshot().isPresent());
     armed.set(true);
