@@ -4,6 +4,7 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -690,6 +691,25 @@ public final class FakeStudioContext implements StudioContext {
       // A source that an earlier one's callback closed hears nothing.
       if (profiles.has(id) && profiles.get(id) == feeds.get(id)) feeds.get(id).pick(pick);
     }
+  }
+
+  // What the painters need besides what a test can read.
+  Collection<ProfileSnapshot> shownProfiles() {
+    requireUi();
+    profiles.read(selected);
+    return profiles.shown().values();
+  }
+
+  boolean profileAwaitsSelection() {
+    requireUi();
+    profiles.read(selected);
+    return profiles.shown().isEmpty()
+        && profiles.ids().stream().anyMatch(id -> profiles.get(id).snapshot().draws());
+  }
+
+  String theme() {
+    requireOpen();
+    return themeTokens.theme;
   }
 
   /// {@return the cells of the markers picked, in pick order} Studio frames them in 3D.
