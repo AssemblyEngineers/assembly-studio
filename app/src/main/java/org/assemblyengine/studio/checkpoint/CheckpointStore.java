@@ -326,7 +326,7 @@ public final class CheckpointStore {
               state.next(),
               designCells,
               storePaths,
-              heldData(),
+              closingData(),
               current.dataFiles(),
               Optional.empty());
       closing.record(taken.id());
@@ -369,10 +369,13 @@ public final class CheckpointStore {
     return copies;
   }
 
-  /// The data files the current checkpoint holds. The next one holds them where they still are,
-  /// named by a design or not, or undoing the accept would take them for changed since.
-  private List<String> heldData() {
-    return state.current().digests().keySet().stream()
+  /// The data files a close takes in, where they are still on the site, whether or not a design
+  /// names them. One the current checkpoint holds would otherwise look changed to the undo of the
+  /// accept. One a review shows would otherwise be left out: a disk that ignores case finds a file
+  /// renamed by case alone under both names, and the old one would be recorded as deleted.
+  private List<String> closingData() throws IOException {
+    var shown = compare().changes().stream().map(FileChange::path);
+    return Stream.concat(state.current().digests().keySet().stream(), shown)
         .filter(path -> path.startsWith("data/"))
         .toList();
   }
