@@ -16,12 +16,14 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.ManualEngineTimer;
+import org.assemblyengine.studio.json.Json;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -121,14 +123,25 @@ class MessageLimitTest {
   @Test
   void aMessageAsLargeAsTheEngineTakesIsSent() throws Exception {
     ready();
-    var text = "a".repeat(ENGINE_LIMIT - 1024);
+    // Nothing else asks for an id once the watch's requests are taken, so the next one is known.
+    EngineWaits.elementsRequests(server, serve);
+    server.request("ae/test", Map.of("text", ""));
+    var probe = serve.next("ae/test");
+    var next = new LinkedHashMap<>(probe);
+    next.put("id", ((Number) probe.get("id")).longValue() + 1);
+    var text = "a".repeat(ENGINE_LIMIT - encodedLength(next));
 
     var asked = server.request("ae/test", Map.of("text", text));
     var request = serve.next("ae/test");
     serve.reply(request, "taken");
 
+    assertEquals(ENGINE_LIMIT, encodedLength(request), "the body is at the limit");
     assertEquals(Map.of("text", text), request.get("params"));
     assertEquals("taken", asked.get(WAIT.toNanos(), TimeUnit.NANOSECONDS));
+  }
+
+  private static int encodedLength(Map<String, Object> message) {
+    return Json.encode(message).getBytes(StandardCharsets.UTF_8).length;
   }
 
   private void ready() throws Exception {

@@ -139,6 +139,9 @@ public final class LiveLanguageServer implements LanguageServer {
   /// The key of the one unsent `ae/elements` request worth keeping.
   private static final Object REFRESH = new Object();
 
+  /// How a reply with cells is read. A test has it throw, since no reply can make it.
+  volatile ElementSnapshot.CellDecoding cellDecoding = ElementSnapshot.CellResponse::decode;
+
   // Under this server's lock.
   private final CrashBudget crashes;
   private final EngineTimer timer;
@@ -1220,7 +1223,7 @@ public final class LiveLanguageServer implements LanguageServer {
   private ElementCells receiveElementCells(CellRead read, Object value) {
     if (!currentCellRead(read)) throw new CompletionException(ServeRefusal.superseded());
     try {
-      var response = ElementSnapshot.CellResponse.decode(read.key(), value);
+      var response = cellDecoding.decode(read.key(), value);
       synchronized (this) {
         // Restart and publication can both supersede the read while its runs are decoded.
         if (!currentCellRead(read)) throw ServeRefusal.superseded();
@@ -1291,7 +1294,7 @@ public final class LiveLanguageServer implements LanguageServer {
 
     private Optional<ElementCells> decode(ElementKey key, Object value) {
       try {
-        var cells = view.cells(ElementSnapshot.CellResponse.decode(key, value));
+        var cells = view.cells(cellDecoding.decode(key, value));
         if (!current()) throw ServeRefusal.superseded();
         return Optional.of(cells);
       } catch (IOException failure) {
