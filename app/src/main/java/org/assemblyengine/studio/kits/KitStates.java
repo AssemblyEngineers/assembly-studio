@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.IntStream;
 import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.lsp.SolveStanding;
@@ -189,9 +190,28 @@ final class KitStates {
     waiting = true;
     settle(null, failed);
     var question = wanted;
-    text(question)
+    CompletableFuture<String> written;
+    try {
+      written = text(question);
+    } catch (RuntimeException | Error failure) {
+      notAsked(failure);
+      return;
+    }
+    written
         .thenCompose(text -> kits.section(text, question.shown().name()))
         .whenComplete((shown, failure) -> answered(question, shown, failure));
+  }
+
+  /// Ends a question that could not be put at all. Left waiting, the preview would never ask again.
+  private void notAsked(Throwable failure) {
+    waiting = false;
+    StudioDiagnostics.record("kit question not asked error=" + failure.getClass().getSimpleName());
+    settle(
+        null,
+        (failure instanceof OutOfMemoryError
+                ? "Studio ran out of memory asking the engine"
+                : "Studio couldn’t ask the engine")
+            + " how these blocks connect");
   }
 
   /// What an earlier engine answered is not what this one, which can't say, would.
