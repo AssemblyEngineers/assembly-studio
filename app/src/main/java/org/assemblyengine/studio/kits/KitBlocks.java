@@ -13,6 +13,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.ui.kit.PopupText;
 import org.assemblyengine.studio.view3d.KitPreviewCanvas;
 import org.assemblyengine.studio.view3d.SceneSource;
 
@@ -26,6 +27,8 @@ final class KitBlocks extends StudioPanel {
   private final Prose note = Prose.small("", "text-muted");
   // Why the drawing is flat, or null while there is nothing to say of it.
   private String whyFlat;
+  // What the renderer said when it couldn't draw, under the pointer with the note.
+  private String flatCause;
   private KitPreviewCanvas canvas;
   private Supplier<Path> blockList;
   private KitStates states;
@@ -43,6 +46,18 @@ final class KitBlocks extends StudioPanel {
     add(flat, BorderLayout.CENTER);
     add(note, BorderLayout.SOUTH);
     say();
+  }
+
+  /// The preview keeps at least half of the height. A longer note is cut there, at a whole line.
+  @Override
+  public void doLayout() {
+    super.doLayout();
+    int gap = StudioTheme.px("space-4");
+    int line = note.getFontMetrics(note.getFont()).getHeight();
+    int most = Math.max(0, (getHeight() / 2 - gap) / line * line);
+    if (!note.isVisible() || note.getHeight() <= most) return;
+    note.setBounds(0, getHeight() - most, getWidth(), most);
+    drawing().setBounds(0, 0, getWidth(), getHeight() - most - gap);
   }
 
   /// Takes over from the flat drawing, or from the 3D preview of an earlier scene and engine.
@@ -115,7 +130,7 @@ final class KitBlocks extends StudioPanel {
     swap(canvas, flat);
     canvas = null;
     whyFlat = "Studio can’t draw 3D here, so this is a flat drawing in paint colors.";
-    note.setToolTipText(cause.getMessage());
+    flatCause = cause.getMessage();
     say();
   }
 
@@ -191,7 +206,20 @@ final class KitBlocks extends StudioPanel {
       note.setText(text);
       note.getAccessibleContext().setAccessibleName(text);
     }
+    var cause = canvas == null ? flatCause : null;
+    // All of a cut note stays under the pointer. A screen reader has it as the name already, so
+    // the description is only what the name doesn't say.
+    note.setToolTipText(
+        text.isEmpty() ? null : tooltip(cause == null ? text : text + "\n" + cause));
+    note.getAccessibleContext().setAccessibleDescription(cause == null ? "" : cause);
     note.setVisible(!lines.isEmpty());
+  }
+
+  private String tooltip(String text) {
+    var metrics = getFontMetrics(StudioTheme.font("ui-body"));
+    return "<html>"
+        + PopupText.wrap(text, metrics, StudioTheme.px("dialog-width-compact"))
+        + "</html>";
   }
 
   private static List<String> blockNotes(List<String> plain, List<String> unlisted) {
