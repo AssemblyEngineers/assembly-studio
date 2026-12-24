@@ -32,7 +32,7 @@ final class LiveToolSession {
   private List<OverlayMark> overlay;
   private List<PickState> picks;
   private List<RangeState> ranges;
-  private List<String> lines;
+  private List<ToolClient.RangeLine> lines;
 
   LiveToolSession(
       ToolClient client,
@@ -72,8 +72,14 @@ final class LiveToolSession {
   }
 
   /// The ranges that have a line in the world.
-  List<String> lines() {
+  List<ToolClient.RangeLine> lines() {
     return lines;
+  }
+
+  /// Drops the lines once an answer too large to send has left them unknown, until the session
+  /// sends them again.
+  void forgetLines() {
+    lines = List.of();
   }
 
   /// Takes the lines of a preview, and says whether they changed. A line is sent only when it
