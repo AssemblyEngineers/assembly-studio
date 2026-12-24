@@ -757,6 +757,126 @@ public class DockAreaTest {
       });
   }
 
+  /// A step on a divider outside can put a stepped one back on the pixel it started from.
+  @Test
+  void aStepThatEndsOnTheSamePixelIsStillKept() throws Exception {
+    inEveryRegion((area, context) -> {
+      var column = divider(area, PaneLayout.Size.RIGHT);
+      var site = divider(area, PaneLayout.Size.LEFT);
+      int width = area.sizes().right();
+      int from = column.getDividerLocation();
+      var mode = PaneResize.start(area, text -> {}, () -> {});
+      press(area, mode, column, KeyEvent.VK_RIGHT, 1);
+      press(area, mode, site, KeyEvent.VK_RIGHT, 2);
+      press(area, mode, column, KeyEvent.VK_RIGHT, 1);
+      assertEquals(from, column.getDividerLocation(), "back on its pixel");
+      key(area, mode, KeyEvent.VK_ENTER);
+      assertEquals(width - 2 * StudioTheme.px("divider-key-step"), area.sizes().right());
+      assertEquals(Set.of(PaneLayout.Size.LEFT, PaneLayout.Size.RIGHT), area.chosenSizes());
+    });
+  }
+
+  @Test
+  void aStepAfterADragIsKeptThoughItUndoesAnEarlierOne() throws Exception {
+    inEveryRegion((area, context) -> {
+      var column = divider(area, PaneLayout.Size.RIGHT);
+      var mode = PaneResize.start(area, text -> {}, () -> {});
+      press(area, mode, column, KeyEvent.VK_RIGHT, 1);
+      dragDivider(column, -60, true);
+      layoutTree(area);
+      int dragged = area.sizes().right();
+      press(area, mode, column, KeyEvent.VK_LEFT, 1);
+      key(area, mode, KeyEvent.VK_ENTER);
+      assertEquals(dragged + StudioTheme.px("divider-key-step"), area.sizes().right());
+    });
+  }
+
+  @Test
+  void aDragBroughtBackChoosesNothing() throws Exception {
+    for (var size : PaneLayout.Size.values())
+      inEveryRegion((area, context) -> {
+        var before = area.sizes();
+        var split = divider(area, size);
+        boolean across = split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT;
+        var grip = ((BasicSplitPaneUI) split.getUI()).getDivider();
+        int from = across ? grip.getX() : grip.getY();
+        pointer(split, MouseEvent.MOUSE_PRESSED, 0);
+        pointer(split, MouseEvent.MOUSE_DRAGGED, toward(size));
+        layoutTree(area);
+        int moved = (across ? grip.getX() : grip.getY()) - from;
+        assertNotEquals(0, moved, size.toString());
+        pointer(split, MouseEvent.MOUSE_DRAGGED, -moved);
+        layoutTree(area);
+        pointer(split, MouseEvent.MOUSE_RELEASED, 0);
+        assertEquals(before, area.sizes(), size.toString());
+        assertEquals(Set.of(), area.chosenSizes(), "after the " + size + " divider");
+      });
+  }
+
+  /// The drawer's full height hides the editor and preview, so restoring it has to place them.
+  @Test
+  void expandingAndRestoringTheDrawerLeavesThePairInPlace() throws Exception {
+    for (var meanwhile : List.of("nothing", "wider", "lower", "right column"))
+      inEveryRegion((area, context) -> {
+        var pair = divider(area, PaneLayout.Size.EDITOR);
+        var fresh = area.sizes();
+        area.sizes(new PaneLayout.Sizes(fresh.left(), 420, .25, fresh.bottom()));
+        area.setSize(1000, 900);
+        layoutTree(area);
+        paint(area);
+        layoutTree(area);
+        int before = pair.getDividerLocation();
+        area.toggleBottom();
+        layoutTree(area);
+        paint(area);
+        if (meanwhile.equals("wider")) area.setSize(1100, 900);
+        if (meanwhile.equals("lower")) area.setSize(1000, 700);
+        if (meanwhile.equals("right column")) {
+          var sizes = area.sizes();
+          area.sizes(new PaneLayout.Sizes(sizes.left(), 320, sizes.editor(), sizes.bottom()));
+        }
+        layoutTree(area);
+        area.toggleBottom();
+        layoutTree(area);
+        if (meanwhile.equals("nothing")) assertEquals(before, pair.getDividerLocation());
+        assertPlaced(area, pair, meanwhile);
+      });
+  }
+
+  /// A narrower right column gives the pair room to stand side by side.
+  @Test
+  void aDragThatChangesHowThePairStandsPlacesItAgain() throws Exception {
+    inEveryRegion((area, context) -> {
+      var pair = divider(area, PaneLayout.Size.EDITOR);
+      var column = divider(area, PaneLayout.Size.RIGHT);
+      var fresh = area.sizes();
+      area.sizes(new PaneLayout.Sizes(fresh.left(), 420, .25, fresh.bottom()));
+      area.setSize(1050, 900);
+      layoutTree(area);
+      paint(area);
+      layoutTree(area);
+      int orientation = pair.getOrientation();
+      dragDivider(column, 60, true);
+      layoutTree(area);
+      assertNotEquals(orientation, pair.getOrientation(), "stacked or unstacked");
+      assertPlaced(area, pair, "after the drag");
+    });
+  }
+
+  /// Fails unless the pair stands where placing every divider afresh puts it.
+  private static void assertPlaced(DockArea area, JSplitPane pair, String what) {
+    int at = pair.getDividerLocation();
+    area.sizes(area.sizes());
+    layoutTree(area);
+    assertEquals(pair.getDividerLocation(), at, what);
+  }
+
+  private static void press(DockArea area, PaneResize mode, JSplitPane split, int code, int times) {
+    for (int i = 0; i < 8 && mode.current() != split; i++) key(area, mode, KeyEvent.VK_TAB);
+    assertSame(split, mode.current());
+    for (int i = 0; i < times; i++) key(area, mode, code);
+  }
+
   /// Stepped far from where it started, so that sharing new room out by its old weight would show.
   @Test
   void aSteppedPairKeepsItsShareWhileTheRoomBesideItChanges() throws Exception {

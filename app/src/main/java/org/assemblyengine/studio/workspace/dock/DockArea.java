@@ -131,7 +131,21 @@ public final class DockArea extends StudioPanel implements DockHost {
                 record.run();
               };
             });
-    grip.watch(split, DividerGrip.Drag.NONE);
+    // The listener above records a drag as it goes, so only one brought back needs anything.
+    grip.watch(split, new DividerGrip.Drag(this::snapshot, () -> {}, () -> {}));
+  }
+
+  @Override
+  public Runnable snapshot() {
+    var marked = Set.copyOf(chosen);
+    var sizes = sizes();
+    return () -> {
+      chosen.retainAll(marked);
+      navigationWidth = sizes.left();
+      rightWidth = sizes.right();
+      editorShare = sizes.editor();
+      bottomShare = sizes.bottom();
+    };
   }
 
   @Override
@@ -394,14 +408,16 @@ public final class DockArea extends StudioPanel implements DockHost {
     }
   }
 
-  /// What decides where the dividers go besides the window's size: the columns that show, and how
-  /// wide the pane in front needs the task slot.
+  /// What decides where the dividers go besides the window's size: the columns that show, whether
+  /// the pair is stacked, which the right column's width decides, and how wide the pane in front
+  /// needs the task slot.
   private int columns() {
     int shown =
         (navigation.isVisible() ? 1 : 0)
             | (tools.isVisible() ? 2 : 0)
-            | (preview.isVisible() ? 4 : 0);
-    return navigationMinimum() * 8 + shown;
+            | (preview.isVisible() ? 4 : 0)
+            | (stacked ? 8 : 0);
+    return navigationMinimum() * 16 + shown;
   }
 
   private void sizeNavigationOnFirstLayout() {
@@ -613,9 +629,11 @@ public final class DockArea extends StudioPanel implements DockHost {
     center.getTopComponent().setVisible(!expanded);
     tools.setVisible(!expanded && !layout.right().isEmpty());
     if (!expanded) {
+      // The drawer's divider first. The pair's room depends on it, and a pair placed before it is
+      // moved again by Swing's own rule.
+      openBottom();
       lastWidth = 0;
       doLayout();
-      openBottom();
     }
     revalidate();
     return expanded;

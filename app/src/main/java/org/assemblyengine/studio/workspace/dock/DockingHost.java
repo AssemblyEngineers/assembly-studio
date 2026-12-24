@@ -1059,8 +1059,8 @@ public final class DockingHost extends StudioPanel implements DockHost {
     layoutTree(panel);
   }
 
-  /// Returns what puts the sizes and the choices back as they are now.
-  private Runnable snapshot() {
+  @Override
+  public Runnable snapshot() {
     var marked = Set.copyOf(chosen);
     var sizes = sizes();
     return () -> {
