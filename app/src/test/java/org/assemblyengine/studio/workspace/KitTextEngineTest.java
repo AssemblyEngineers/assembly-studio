@@ -7,13 +7,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Point;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
 import org.assemblyengine.studio.TestEngine;
@@ -62,9 +69,6 @@ class KitTextEngineTest {
         ]
       }
       """;
-  // A library Studio's lock can name without a component. The digest is of these two files.
-  private static final String LIBRARY =
-      "cd90cea9139a266e626f7cf3dae78e1f545ae0da27b060b862b8e541530e4050";
   private static final String LIBRARY_KIT =
       """
       kit deck {
@@ -172,16 +176,11 @@ class KitTextEngineTest {
   @Test
   void aLockedLibrarysKitGetsFindingsAsItIsHeld() throws Exception {
     var root = site(TEXT);
-    var folder = root.resolve(".ae/libraries/" + LIBRARY);
-    var file = root.relativize(folder.resolve("data/kits/deck.aekit"));
-    Files.createDirectories(root.resolve(file).getParent());
-    Files.writeString(folder.resolve("library.json"), "{\"uses\":[]}\n");
-    // The broken word is what the engine is to report. The lock no longer matches the folder once
-    // it is there, which the engine reports too.
-    Files.writeString(root.resolve(file), LIBRARY_KIT.replace("t = top", "t = edge"));
-    Files.writeString(
-        root.resolve("ae.lock"),
-        "{\"components\":{},\"libraries\":{\"fixture.halls\":\"sha256:" + LIBRARY + "\"}}\n");
+    // The broken word is what the engine is to report.
+    var library =
+        library(root, Map.of("data/kits/deck.aekit", LIBRARY_KIT.replace("t = top", "t = edge")));
+    var file = root.relativize(library.folder().resolve("data/kits/deck.aekit"));
+    Files.writeString(root.resolve("ae.lock"), library.lock());
     try (var kit = open(root, file)) {
       EngineWaits.await(
           kit.server(),
@@ -190,6 +189,7 @@ class KitTextEngineTest {
                   .anyMatch(finding ->
                       finding.code().equals("AE2602") && finding.file().equals(file.toString())),
           "the library kit's finding");
+      assertFalse(found(kit.server(), "AE8007"), "the library loads");
     }
   }
 
@@ -227,19 +227,19 @@ class KitTextEngineTest {
   @ValueSource(strings = {"data/kits/deck.aekit", "deck.ae"})
   void aLibrarysFileLeavesTheServerWithItsLibraryAndComesBack(String inside) throws Exception {
     var root = design();
-    var folder = root.resolve(".ae/libraries/" + LIBRARY);
-    write(folder.resolve("library.json"), "{\"uses\":[]}\n");
-    write(folder.resolve("data/kits/deck.aekit"), LIBRARY_KIT);
-    var file = root.relativize(folder.resolve(inside));
-    if (inside.endsWith(".ae")) write(root.resolve(file), "# deck\n");
+    var files = new HashMap<>(Map.of("data/kits/deck.aekit", LIBRARY_KIT));
+    files.put("deck.ae", "# deck\n");
+    var library = library(root, files);
+    var file = root.relativize(library.folder().resolve(inside));
     var lock = root.resolve("ae.lock");
-    var locked =
-        "{\"components\":{},\"libraries\":{\"fixture.halls\":\"sha256:" + LIBRARY + "\"}}\n";
+    var locked = library.lock();
     Files.writeString(lock, locked);
     try (var kit = open(root, file)) {
       var server = kit.server();
       var panel = kit.editor().panel();
-      EngineWaits.await(server, () -> server.fileVersions().size() == 1, "the open document");
+      EngineWaits.await(
+          server, () -> server.fileVersions().size() == 1 && server.designCurrent(), "the check");
+      assertEquals(List.of(), server.diagnostics(), "the library loads");
 
       relock(server, panel, lock, "{\"components\":{},\"libraries\":{}}\n");
       long connection = server.connectionGeneration();
@@ -254,6 +254,68 @@ class KitTextEngineTest {
           () -> server.fileVersions().containsKey(file.toString().replace('\\', '/')),
           "the document again");
       assertTrue(onEdt(panel::currentIsDesignFile));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        // A component's id the engine refuses, and a lock without its components.
+        "{\"components\":{\"Bad-Id\":\"sha256:%1$s\"},\"libraries\":{\"fixture.halls\":\"sha256:%1$s\"}}",
+        "{\"libraries\":{\"fixture.halls\":\"sha256:%1$s\"}}"
+      })
+  void aLibraryTabOpenedUnderARefusedLockIsTakenOnceTheLockIsMended(String refused)
+      throws Exception {
+    var root = design();
+    var library = library(root, Map.of("data/kits/deck.aekit", LIBRARY_KIT));
+    var file = root.relativize(library.folder().resolve("data/kits/deck.aekit"));
+    var lock = root.resolve("ae.lock");
+    Files.writeString(lock, refused.formatted(library.digest()));
+    try (var kit = open(root, file)) {
+      var server = kit.server();
+      EngineWaits.await(
+          server,
+          () -> !server.diagnostics().isEmpty() && !server.checkingDesign(),
+          "the refused lock");
+      assertFalse(server.designCurrent());
+
+      relock(server, kit.editor().panel(), lock, library.lock());
+
+      EngineWaits.await(
+          server,
+          () -> server.designCurrent() && server.diagnostics().isEmpty(),
+          "a check of the site with the library's kit");
+      assertTrue(server.fileVersions().containsKey(file.toString().replace('\\', '/')));
+    }
+  }
+
+  /// A library in the site's store, in the folder named for what it holds.
+  private record Library(Path folder, String digest) {
+    String lock() {
+      return "{\"components\":{},\"libraries\":{\"fixture.halls\":\"sha256:" + digest + "\"}}\n";
+    }
+  }
+
+  private static Library library(Path site, Map<String, String> files) throws Exception {
+    var held = new TreeMap<>(files);
+    held.put("library.json", "{\"uses\":[]}\n");
+    // The engine's digest of a library: of the canonical list of its paths and their digests.
+    var manifest =
+        held.entrySet().stream()
+            .map(file -> "[\"%s\",\"sha256:%s\"]".formatted(file.getKey(), sha256(file.getValue())))
+            .collect(Collectors.joining(",", "[", "]"));
+    var digest = sha256(manifest);
+    var folder = site.resolve(".ae/libraries/" + digest);
+    for (var file : held.entrySet()) write(folder.resolve(file.getKey()), file.getValue());
+    return new Library(folder, digest);
+  }
+
+  private static String sha256(String text) {
+    try {
+      var digest = MessageDigest.getInstance("SHA-256");
+      return HexFormat.of().formatHex(digest.digest(text.getBytes(StandardCharsets.UTF_8)));
+    } catch (NoSuchAlgorithmException missing) {
+      throw new AssertionError(missing);
     }
   }
 

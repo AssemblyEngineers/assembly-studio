@@ -33,6 +33,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
 import java.util.function.Supplier;
+import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
@@ -1327,10 +1328,30 @@ public final class LiveLanguageServer implements LanguageServer {
       if (sourceChanged) designSourceRevision.incrementAndGet();
       markStale();
       notifyMessage("workspace/didChangeWatchedFiles", Map.of("changes", changes));
+      if (changes.stream().anyMatch(this::libraryChange)) reopenLibraryDocuments();
     }
     refreshElements(epoch, true);
     if (sourceChanged && epoch == generation) sourceListeners.forEach(Runnable::run);
     return true;
+  }
+
+  private boolean libraryChange(Map<String, Object> change) {
+    var file = site.relativize(Path.of(URI.create((String) change.get("uri"))));
+    return file.equals(Path.of("ae.lock")) || DesignFiles.inLibraryStore(file);
+  }
+
+  /// The server takes a library's document only while the lock and the library's files allow it,
+  /// and says nothing when it does not. So each is sent again after a change to either, behind the
+  /// report of that change. Studio does not have to judge which the server holds: closing one it
+  /// never took does nothing.
+  private void reopenLibraryDocuments() {
+    if (!initialized) return;
+    for (var file : documents.openBuffers().keySet()) {
+      if (!DesignFiles.inLibraryStore(file)) continue;
+      var sent = documents.reissue(file);
+      sendClose(file);
+      sendOpen(file, sent);
+    }
   }
 
   @Override
@@ -1372,15 +1393,18 @@ public final class LiveLanguageServer implements LanguageServer {
     Path p = path(file);
     markStale();
     var before = documents.findingView();
-    if (documents.close(p) && initialized)
-      queueDocument(
-          p,
-          false,
-          () ->
-              ServeTransport.notificationBody(
-                  "textDocument/didClose", Map.of("textDocument", Map.of("uri", uri(p)))));
+    if (documents.close(p) && initialized) sendClose(p);
     refreshForDesignCheck();
     if (documents.findingView() != before) changed();
+  }
+
+  private void sendClose(Path p) {
+    queueDocument(
+        p,
+        false,
+        () ->
+            ServeTransport.notificationBody(
+                "textDocument/didClose", Map.of("textDocument", Map.of("uri", uri(p)))));
   }
 
   private void sendOpen(Path p, Buffer d) {
