@@ -103,6 +103,8 @@ final class CaptureSites {
     for (var name : List.of("yard", "broken", "gone"))
       Files.writeString(kits.resolve(name + ".aekit"), DECK_KIT.formatted(name));
     Files.writeString(
+        Files.createDirectories(site.resolve("data/tables")).resolve("rows.csv"), "a\n");
+    Files.writeString(
         site.resolve("deck.ae"),
         """
         test_deck plain_deck {}
