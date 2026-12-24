@@ -468,6 +468,30 @@ class ToolDiscoveryTest {
   }
 
   @Test
+  void aKitsFindingLeavesTheDesignWaitingForItsCheck() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original");
+      fixture.assertReady("original");
+      fixture.change(() -> {
+        fixture.language.diagnostics = List.of(finding("data/kits/wall.aekit"));
+        fixture.language.files = Map.of("piece.ae", 2);
+      });
+      assertEquals(
+          "Drawing tools will load after the design check finishes.", fixture.observe().scratch());
+
+      fixture.change(() -> fixture.language.diagnostics = List.of(finding("piece.ae")));
+
+      assertEquals(
+          "Open Findings to see what is preventing the design from loading.",
+          fixture.observe().scratch());
+    }
+  }
+
+  private static LanguageServer.Diagnostic finding(String file) {
+    return new LanguageServer.Diagnostic(file, 0, 0, 1, 1, "AE0001", "", "", "A finding.");
+  }
+
+  @Test
   void documentVersionsWaitForEveryBoundFileAndNonStaleElementsBeforeRequerying() throws Exception {
     try (var fixture = new Fixture()) {
       fixture.channel.nextCatalog().succeed("original");
@@ -981,6 +1005,7 @@ class ToolDiscoveryTest {
     Map<String, Integer> bound = files;
     Optional<String> snapshot = Optional.of("initial-snapshot");
     boolean stale;
+    List<LanguageServer.Diagnostic> diagnostics = List.of();
     int changes;
     final List<Runnable> listeners = new ArrayList<>();
     final LanguageServer server =
@@ -999,7 +1024,8 @@ class ToolDiscoveryTest {
                       case "elementsSnapshot" -> snapshot;
                       case "elementsStale" -> stale;
                       case "checkingDesign" -> state == LanguageServer.State.READY && stale;
-                      case "diagnostics", "elements" -> List.of();
+                      case "diagnostics" -> diagnostics;
+                      case "elements" -> List.of();
                       case "onChange" -> {
                         var listener = (Runnable) args[0];
                         listeners.add(listener);

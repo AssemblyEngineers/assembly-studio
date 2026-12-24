@@ -94,6 +94,26 @@ class SiteTreeStatesTest {
   }
 
   @Test
+  void aKitsErrorsAreCountedOnItsRow(@TempDir Path directory) throws Exception {
+    var engine = new Engine();
+    engine.findings =
+        List.of(
+            new LanguageServer.Diagnostic(
+                "data/kits/wall.aekit", 0, 0, 1, 1, "AE0001", "", "", "A finding."));
+    SwingUtilities.invokeAndWait(() -> {
+      try {
+        StudioTheme.install(Theme.DARK);
+        var view = tree(directory, engine, List.of("site.ae", "data/kits/wall.aekit"));
+        var row = path(SiteTreeTest.tree(view), "file:data/kits/wall.aekit");
+
+        assertEquals("1", SiteTreeTest.item(row).note());
+      } catch (Exception e) {
+        throw new AssertionError(e);
+      }
+    });
+  }
+
+  @Test
   void expansionAndSelectionSurviveAnEngineRestartThatListsNoElementsForAWhile(
       @TempDir Path directory) throws Exception {
     var engine = new Engine();
