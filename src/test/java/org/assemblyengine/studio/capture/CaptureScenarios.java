@@ -429,6 +429,16 @@ final class CaptureScenarios {
           Files.delete(stage.folder().resolve("sites/test-extension/data/kits/gone.aekit"));
           awaitSaid(stage, "gone_deck", "No file");
         });
+    typedKit(
+        "kit-setting-typed-kind",
+        "A kit setting with a typed file that is no kit, which is not written",
+        "tables/rows.csv",
+        "takes only a .aekit file");
+    typedKit(
+        "kit-setting-typed-missing",
+        "A kit setting with a typed path where there is no file, which is not written",
+        "kits/nowhere.aekit",
+        "No file at this path");
     add(
         "kit-setting-list",
         "The list of kits a kit setting can name, the site's and a locked library's",
@@ -461,6 +471,24 @@ final class CaptureScenarios {
         && IntStream.range(0, model.getSize())
             .mapToObj(index -> model.getElementAt(index).toString())
             .noneMatch(row -> row.contains("kit=Optional.empty"));
+  }
+
+  private void typedKit(String name, String shows, String path, String words) {
+    add(
+        name,
+        shows,
+        SiteKind.KIT_SETTINGS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          selectDeck(stage, "yard_deck");
+          awaitSaid(stage, "yard_deck", "Kit yard");
+          stage.edt(() -> {
+            var field = stage.named(JTextField.class, "field-kit");
+            field.setText(path);
+            field.postActionEvent();
+          });
+          awaitSaid(stage, "yard_deck", words);
+        });
   }
 
   private void kitSetting(String name, String shows, String deck, String words) {
