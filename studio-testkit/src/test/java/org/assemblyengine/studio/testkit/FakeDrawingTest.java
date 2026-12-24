@@ -724,4 +724,15 @@ class FakeDrawingTest {
       assertEquals("Overlay legend label is null.", error.getMessage());
     });
   }
+
+  @Test
+  void aSelectionListenerReadsTheSelectionItHearsOf() {
+    onEdt(context -> {
+      var heard = new java.util.ArrayList<Object>();
+      context.selection().listen(value -> heard.add(context.selection().current()));
+      var next = selected("bridge");
+      context.select(next);
+      assertEquals(List.of(next), heard);
+    });
+  }
 }
