@@ -10,7 +10,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
@@ -95,7 +97,8 @@ class SiteDataFilesTest {
         List.of(
             finding("data/kits/wall.aekit"),
             finding("data/kits/wall.aekit"),
-            finding("data/kits/other.aekit")));
+            finding("data/kits/other.aekit"),
+            finding("library/data/kits/wall.aekit")));
     var latest = new AtomicReference<DataFiles.State>();
 
     SwingUtilities.invokeAndWait(
@@ -144,6 +147,191 @@ class SiteDataFilesTest {
         files,
         "kits/gone.aekit",
         new DataFiles.State(Optional.empty(), Optional.of("No file at this path."), false));
+  }
+
+  // Plant: a typed path the rules would pass, or a lock read again on the event thread.
+  @Test
+  void refusesInBrowsesWordsFromTheLockAsLastRead() throws Exception {
+    var site = site();
+    Files.writeString(
+        Files.createDirectories(site.resolve("data/tables")).resolve("rows.csv"), "a\n");
+    var files = files(site, new FakeKitEngine().server());
+    assertState(files, PLAIN, state(null, null, true));
+
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(
+          Optional.of("A kit setting takes only a .aekit file."),
+          files.refusal("tables/rows.csv", true));
+      assertEquals(Optional.empty(), files.refusal("tables/rows.csv", false));
+      assertEquals(Optional.of("No file at this path."), files.refusal("kits/gone.aekit", true));
+      assertEquals(Optional.empty(), files.refusal("kits/yard.aekit", true));
+    });
+
+    Files.delete(site.resolve("ae.lock"));
+    SwingUtilities.invokeAndWait(
+        () -> assertEquals(Optional.empty(), files.refusal(PLAIN, true), "no read here"));
+    // The next look reads it.
+    assertState(
+        files,
+        PLAIN,
+        new DataFiles.State(
+            Optional.empty(), Optional.of("The site locks no library named fixture.test."), false));
+  }
+
+  // Plant: a locked library's kit that has been edited and reads as fine.
+  @Test
+  void saysWhenALibraryKitsFilesDifferFromTheLock() throws Exception {
+    var site = site();
+    try (var server = serve(site)) {
+      var latest = new AtomicReference<DataFiles.State>();
+      var watch = new AtomicReference<DataFiles.Watch>();
+      SwingUtilities.invokeAndWait(
+          () -> watch.set(files(site, server).watch(PLAIN, true, latest::set)));
+      await(latest, found -> found.equals(state("plain", null, true)));
+
+      var kit = libraryKit(site);
+      Files.writeString(kit, Files.readString(kit).replace("kit plain", "kit edited"));
+
+      var changed = "The library fixture.test has changed since the site locked it.";
+      await(latest, found -> found.problem().equals(Optional.of(changed)));
+      SwingUtilities.invokeAndWait(() -> watch.get().close());
+    }
+  }
+
+  // Plant: a note or a list that reads the disk while the kit is open with other text.
+  @Test
+  void readsAnOpenKitAsItIsBeingEdited() throws Exception {
+    var site = site();
+    try (var server = serve(site)) {
+      server.openDocument(
+          Path.of("data/kits/yard.aekit"), GOOD.formatted("edited", "minecraft:stone"));
+      var files = files(site, server);
+      assertState(files, "kits/yard.aekit", state("edited", null, true));
+
+      var latest = new AtomicReference<List<DataFiles.Listed>>();
+      SwingUtilities.invokeAndWait(() -> files.list(true, latest::set));
+      await(latest, found -> found.contains(listed("kits/yard.aekit", "edited")));
+    }
+  }
+
+  // Plant: an older answer about a kit that is shown over a newer one.
+  @Test
+  void anOlderAnswerThatArrivesLateIsDropped() throws Exception {
+    var site = fake("! one\n");
+    var engine = new FakeKitEngine();
+    var latest = new AtomicReference<DataFiles.State>();
+    var watch = new AtomicReference<DataFiles.Watch>();
+    engine.hold();
+    SwingUtilities.invokeAndWait(
+        () -> watch.set(files(site, engine.server()).watch("kits/wall.aekit", true, latest::set)));
+    waitFor(() -> engine.waiting() == 1);
+    Files.writeString(site.resolve("data/kits/wall.aekit"), "! one\n! two\n");
+    SwingUtilities.invokeAndWait(() -> watch.get().refresh());
+    waitFor(() -> engine.waiting() == 2);
+
+    engine.releaseNewestFirst();
+    SwingUtilities.invokeAndWait(() -> {});
+
+    var two = "2 findings in this kit. Open it to see them.";
+    assertEquals(Optional.of(two), latest.get().problem());
+  }
+
+  // Plant: an older look at the disk that is shown over a newer one.
+  @Test
+  void anOlderLookAtTheDiskThatEndsLateIsDropped() throws Exception {
+    var site = fake("x\n");
+    var engine = new FakeKitEngine();
+    engine.state(LanguageServer.State.UNAVAILABLE);
+    var queued = new ArrayList<Runnable>();
+    var latest = new AtomicReference<DataFiles.State>();
+    var kit = site.resolve("data/kits/wall.aekit");
+    SwingUtilities.invokeAndWait(() -> {
+      var files =
+          new SiteDataFiles(
+              site, DESIGN, engine.server(), opened::add, queued::add, (parent, kits) -> null);
+      var watch = files.watch("kits/wall.aekit", true, latest::set);
+      watch.refresh();
+    });
+    // The read of the lock, then the two looks.
+    assertEquals(3, queued.size());
+    queued.get(0).run();
+    queued.get(2).run();
+    SwingUtilities.invokeAndWait(() -> {});
+    Files.delete(kit);
+    queued.get(1).run();
+    SwingUtilities.invokeAndWait(() -> {});
+
+    assertEquals(state(null, null, true), latest.get());
+  }
+
+  // Plant: a kit read on one connection and taken as read on the next.
+  @Test
+  void aNewConnectionReadsTheKitAgain() throws Exception {
+    var site = fake("x\n! one\n");
+    Files.writeString(site.resolve("data/kits/wall.aekit"), "! one\n");
+    var engine = new FakeKitEngine();
+    var latest = new AtomicReference<DataFiles.State>();
+    SwingUtilities.invokeAndWait(
+        () -> files(site, engine.server()).watch("kits/wall.aekit", true, latest::set));
+    await(latest, found -> found.problem().isPresent());
+
+    // The same text, which the engine on the new connection reads another way.
+    engine.findsFault("two");
+    engine.restart();
+
+    var two = "2 findings in this kit. Open it to see them.";
+    await(latest, found -> found.problem().equals(Optional.of(two)));
+  }
+
+  // Plant: a closed watch that still answers.
+  @Test
+  void aClosedWatchSaysNothingMore() throws Exception {
+    var site = fake("! one\n");
+    var engine = new FakeKitEngine();
+    var told = new AtomicInteger();
+    var watch = new AtomicReference<DataFiles.Watch>();
+    engine.hold();
+    SwingUtilities.invokeAndWait(() ->
+        watch.set(
+            files(site, engine.server())
+                .watch("kits/wall.aekit", true, state -> told.incrementAndGet())));
+    waitFor(() -> engine.waiting() == 1);
+
+    SwingUtilities.invokeAndWait(() -> watch.get().close());
+    engine.release();
+    SwingUtilities.invokeAndWait(() -> {});
+
+    assertEquals(0, told.get());
+  }
+
+  // Plant: a kit of any size read into the engine's request.
+  @Test
+  void aKitOverAMebibyteIsNotRead() throws Exception {
+    var site = fake("! one\n" + "#\n".repeat(600_000));
+    var files = files(site, new FakeKitEngine().server());
+
+    assertState(files, "kits/wall.aekit", state(null, null, true));
+  }
+
+  private Path fake(String kit) throws Exception {
+    var site = Files.createDirectories(temporary.resolve("fake"));
+    Files.writeString(
+        Files.createDirectories(site.resolve("data/kits")).resolve("wall.aekit"), kit);
+    return site;
+  }
+
+  private static Path libraryKit(Path site) throws Exception {
+    try (var all = Files.walk(site.resolve(".ae/libraries"))) {
+      return all.filter(file -> file.endsWith("data/kits/plain.aekit")).findFirst().orElseThrow();
+    }
+  }
+
+  private static void waitFor(BooleanSupplier condition) throws Exception {
+    long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+    while (!condition.getAsBoolean()) {
+      assertTrue(System.nanoTime() < deadline, "timed out");
+      Thread.sleep(20);
+    }
   }
 
   private static LanguageServer.Diagnostic finding(String file) {

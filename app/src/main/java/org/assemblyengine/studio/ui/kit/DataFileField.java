@@ -70,6 +70,9 @@ public final class DataFileField extends StudioPanel {
             Buttons.Height.COMPACT);
     // The list is a part of this form, so Tab reaches it as it reaches the value.
     button.setFocusable(true);
+    // A click must not take the focus from the value: that commits what is typed, and the button is
+    // unavailable while that is written.
+    button.setRequestFocusEnabled(false);
     button.addActionListener(event -> choosing.run());
     return button;
   }
@@ -118,6 +121,11 @@ public final class DataFileField extends StudioPanel {
     super.setName("file-" + name);
     open.setName("open-" + name);
     if (choose != null) choose.setName("choose-" + name);
+  }
+
+  /// Holds the list back while the form writes, since a choice made then would be dropped.
+  public void writing(boolean writing) {
+    if (choose != null) choose.setEnabled(!writing);
   }
 
   /// Shows what is known about the file the value names.

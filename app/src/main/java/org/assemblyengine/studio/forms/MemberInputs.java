@@ -111,6 +111,9 @@ final class MemberInputs {
   interface Observer {
     void edited(Member member, Component component);
 
+    /// Whether the form has a write in flight.
+    boolean writing();
+
     void refused(ShapeId address, String message);
 
     void stageValidity(String name, boolean valid);
@@ -141,7 +144,7 @@ final class MemberInputs {
     this.numbers = numbers;
     this.shapes = shapes;
     this.references = new MemberReferenceInputs(references);
-    files = new MemberFileInputs(references.files());
+    files = new MemberFileInputs(references.files(), observer::writing);
   }
 
   boolean isOpen() {
@@ -177,7 +180,11 @@ final class MemberInputs {
                       ? ValueControl.Mode.EDIT
                       : copyable ? ValueControl.Mode.COPY : ValueControl.Mode.DISPLAY,
                   staged,
-                  (text, next) -> binding.submit(text, null, next),
+                  (text, next) -> {
+                    if (field.type() == MemberType.DATA_FILE
+                        && !files.takes(field.member().name(), next, written.get())) return;
+                    binding.submit(text, null, next);
+                  },
                   binding::refuse);
         };
     if (field.type() == MemberType.DATA_FILE) control = files.around(binding, control);

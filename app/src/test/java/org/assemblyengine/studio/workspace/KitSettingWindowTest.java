@@ -2,14 +2,20 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.awt.Container;
 import java.awt.GraphicsEnvironment;
 import java.awt.Window;
 import java.awt.event.ActionEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 import javax.swing.AbstractButton;
@@ -21,6 +27,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.LinkSite;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.kit.DataFileField;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -76,27 +83,7 @@ class KitSettingWindowTest {
             if (!field.isFocusOwner()) field.requestFocusInWindow();
             return field.isFocusOwner();
           });
-      // Alt and Down, on the field.
-      SwingUtilities.invokeLater(() -> {
-        var field = (JTextField) named(view, "field-kit");
-        field
-            .getActionMap()
-            .get("chooseDataFile")
-            .actionPerformed(new ActionEvent(field, ActionEvent.ACTION_PERFORMED, ""));
-      });
-      until("the kits and their names", () -> rows() == 3 && listed("yard"));
-      // The row in hand is the file the setting names, here the default, and not Browse.
-      until("the default's row", () -> selected().contains("fixture.test:kits/plain.aekit"));
-      edt(() -> {
-        var search = (JTextField) named(list(), "dataFileSearch");
-        search.setText("yard");
-        search
-            .getActionMap()
-            .get("choose")
-            .actionPerformed(new ActionEvent(search, ActionEvent.ACTION_PERFORMED, ""));
-        return null;
-      });
-
+      chooseYardFromTheList(view);
       var written = "test_deck yard_deck {\n  kit = \"kits/yard.aekit\"\n}\n";
       // An Inspector edit is in the design's open text, as a typed one is, until it is saved.
       until("the design to take the path", () -> written.equals(text(open)));
@@ -106,11 +93,9 @@ class KitSettingWindowTest {
         ((AbstractButton) named(view, "open-field-kit")).doClick(0);
         return null;
       });
-      until(
-          "the kit editor on the file",
-          () ->
-              view.extensionPanes().panes().stream()
-                  .anyMatch(pane -> pane.title().equals("Kit yard.aekit")));
+      until("the kit editor on the file", () -> paneOpen(view, "Kit yard.aekit"));
+      changeTheSavedPathAndUndo(open, written);
+      typeWhatBrowseWouldRefuse(open, written);
 
       // One undo takes the choice back, as it does a typed value.
       edt(() -> {
@@ -120,6 +105,76 @@ class KitSettingWindowTest {
       until("the choice to be undone", () -> !text(open).contains("kit ="));
     } finally {
       SwingUtilities.invokeAndWait(frame::dispose);
+    }
+  }
+
+  private static void chooseYardFromTheList(WorkspaceView view) throws Exception {
+    // The keys themselves, so another binding of Alt and Down would be noticed.
+    SwingUtilities.invokeLater(() -> {
+      var field = (JTextField) named(view, "field-kit");
+      field.dispatchEvent(
+          new KeyEvent(
+              field,
+              KeyEvent.KEY_PRESSED,
+              System.currentTimeMillis(),
+              InputEvent.ALT_DOWN_MASK,
+              KeyEvent.VK_DOWN,
+              KeyEvent.CHAR_UNDEFINED));
+    });
+    until("the kits and their names", () -> rows() == 3 && listed("yard"));
+    // The row in hand is the file the setting names, here the default, and not Browse.
+    until("the default's row", () -> selected().contains("fixture.test:kits/plain.aekit"));
+    edt(() -> {
+      var search = (JTextField) named(list(), "dataFileSearch");
+      search.setText("yard");
+      search
+          .getActionMap()
+          .get("choose")
+          .actionPerformed(new ActionEvent(search, ActionEvent.ACTION_PERFORMED, ""));
+      return null;
+    });
+  }
+
+  /// The line and Open are the new file's, and after an undo the old one's again.
+  private static void changeTheSavedPathAndUndo(ExtensionUiFixture.Open open, String written)
+      throws Exception {
+    var view = open.view();
+    type(view, "kits/other.aekit");
+    until("the design to take the typed path", () -> text(open).contains("kits/other.aekit"));
+    until("the new kit's name", () -> note(view).equals("Kit other"));
+    edt(() -> {
+      ((AbstractButton) named(view, "open-field-kit")).doClick(0);
+      return null;
+    });
+    until("the kit editor on the new file", () -> paneOpen(view, "Kit other.aekit"));
+    edt(() -> {
+      view.run("edit.undo");
+      return null;
+    });
+    until("the old path back", () -> written.equals(text(open)));
+    until("the old kit's name", () -> note(view).equals("Kit yard"));
+  }
+
+  /// The design is left alone, and the form stays editable.
+  private static void typeWhatBrowseWouldRefuse(ExtensionUiFixture.Open open, String written)
+      throws Exception {
+    var view = open.view();
+    var refused =
+        Map.of(
+            "tables/rows.csv",
+            "A kit setting takes only a .aekit file.",
+            "kits/gone.aekit",
+            "No file at this path.");
+    for (var entry : refused.entrySet()) {
+      type(view, entry.getKey());
+      until(entry.getValue(), () -> note(view).equals(entry.getValue()));
+      edt(() -> {
+        var field = (JTextField) named(view, "field-kit");
+        assertEquals(entry.getKey(), field.getText());
+        assertTrue(field.isEditable());
+        assertEquals(written, text(open));
+        return null;
+      });
     }
   }
 
@@ -134,6 +189,8 @@ class KitSettingWindowTest {
     Files.writeString(
         Files.createDirectories(site.resolve("data/kits")).resolve("other.aekit"),
         YARD.replace("kit yard", "kit other"));
+    Files.writeString(
+        Files.createDirectories(site.resolve("data/tables")).resolve("rows.csv"), "a\n");
     Files.writeString(site.resolve(DESIGN), "test_deck yard_deck {\n}\n");
     var state = temporary.resolve("state");
     var preferences = new StudioPreferences(state.resolve("preferences.properties"));
@@ -156,12 +213,31 @@ class KitSettingWindowTest {
   /// What the setting says of its kit, or an empty string.
   private static String note(WorkspaceView view) {
     var control = (DataFileField) named(view, "file-field-kit");
-    var described = control == null ? null : control.input().getAccessibleContext();
-    if (described == null || described.getAccessibleDescription() == null) return "";
-    var text = described.getAccessibleDescription();
-    for (var note : new String[] {"Default kit plain", "Kit yard"})
-      if (text.endsWith(note)) return note;
-    return text;
+    return control == null ? "" : line(control);
+  }
+
+  private static String line(Container root) {
+    for (var child : root.getComponents()) {
+      if (child instanceof Prose prose) return prose.getParent().isVisible() ? prose.getText() : "";
+      if (child instanceof Container nested) {
+        var found = line(nested);
+        if (!found.isEmpty()) return found;
+      }
+    }
+    return "";
+  }
+
+  private static void type(WorkspaceView view, String path) throws Exception {
+    edt(() -> {
+      var field = (JTextField) named(view, "field-kit");
+      field.setText(path);
+      field.postActionEvent();
+      return null;
+    });
+  }
+
+  private static boolean paneOpen(WorkspaceView view, String title) {
+    return view.extensionPanes().panes().stream().anyMatch(pane -> pane.title().equals(title));
   }
 
   private static JDialog list() {

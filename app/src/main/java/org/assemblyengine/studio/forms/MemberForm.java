@@ -612,6 +612,7 @@ public final class MemberForm extends StudioPanel {
 
   private boolean canAddSetting(Member m) {
     return value(m) == null
+        && !values.namesKitByDefault(m)
         && m.type() != MemberType.UNSUPPORTED
         && !values.isDraft(m)
         && values.applies(m)
@@ -717,6 +718,11 @@ public final class MemberForm extends StudioPanel {
           @Override
           public void edited(Member member, Component component) {
             inputChanged(member, component);
+          }
+
+          @Override
+          public boolean writing() {
+            return write.pending();
           }
 
           @Override
@@ -2000,6 +2006,11 @@ public final class MemberForm extends StudioPanel {
             && !rendering
             && canEditValues()
             && editAvailability.unavailable(member.name(), next == null) == null;
+      }
+
+      @Override
+      public void writingChanged() {
+        inputs.files.writingChanged();
       }
 
       @Override

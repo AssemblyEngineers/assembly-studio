@@ -28,6 +28,9 @@ final class EditSubmissions {
     /// Whether the form takes edits to this setting now, apart from a write in flight.
     boolean accepting(Member member, MemberValue next);
 
+    /// A write has started or ended, so what the controls offer meanwhile changes.
+    void writingChanged();
+
     /// Whether edits are staged for the site's required setup instead of sent.
     boolean staging();
 
@@ -180,6 +183,7 @@ final class EditSubmissions {
   private void send(Member m, MemberInputs.Edit edit, boolean structural) {
     // The host may answer inside change, so everything the answer reads is set first.
     write.begin();
+    outcome.writingChanged();
     changeAddress = edit.address();
     var input =
         edit.text() == null
@@ -208,6 +212,7 @@ final class EditSubmissions {
       boolean current,
       MemberForm.Submission result) {
     write.end();
+    outcome.writingChanged();
     var number = input == null ? null : numberOf(input.field);
     present(number, edit.kit(), false);
     if (edit.unchecked() && result.applied()) uncheckedLevel.run();

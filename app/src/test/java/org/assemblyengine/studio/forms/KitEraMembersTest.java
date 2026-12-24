@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.forms;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -16,7 +17,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.swing.AbstractButton;
-import javax.swing.JComponent;
 import javax.swing.JList;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -45,8 +45,10 @@ final class KitEraMembersTest {
       var form = form("written");
       try {
         assertTrue(form.helpTexts().contains("Default plain_widget."), "" + form.helpTexts());
-        var row = offered(form, "kit");
-        assertTrue(row.endsWith(": Default " + KIT + "."), row);
+        // An unset kit has its own row, so the default reads there and Add setting leaves it out.
+        var kit = (JTextField) find(form, "field-kit");
+        assertEquals(KIT, kit.getClientProperty("JTextField.placeholderText"));
+        assertFalse(offers(form, "kit"));
       } finally {
         form.dispose();
       }
@@ -90,20 +92,14 @@ final class KitEraMembersTest {
     return form.get();
   }
 
-  /// What the setting picker says of the unset member `name`.
-  private static String offered(MemberForm form, String name) {
+  /// Whether the setting picker lists the member `name`.
+  private static boolean offers(MemberForm form, String name) {
     ((AbstractButton) find(form, "addSetting")).doClick();
     @SuppressWarnings("unchecked")
     var list = (JList<Member>) find(form, "unsetSettings");
-    for (int i = 0; i < list.getModel().getSize(); i++) {
-      var member = list.getModel().getElementAt(i);
-      if (!member.name().equals(name)) continue;
-      var row =
-          (JComponent)
-              list.getCellRenderer().getListCellRendererComponent(list, member, i, false, false);
-      return row.getAccessibleContext().getAccessibleName();
-    }
-    throw new AssertionError("The picker does not list " + name);
+    for (int i = 0; i < list.getModel().getSize(); i++)
+      if (list.getModel().getElementAt(i).name().equals(name)) return true;
+    return false;
   }
 
   private static Component find(Container root, String name) {
