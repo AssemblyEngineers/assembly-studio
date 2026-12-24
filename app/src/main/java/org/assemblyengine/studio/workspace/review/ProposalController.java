@@ -1334,6 +1334,7 @@ public final class ProposalController
     noteDesignChangedAfterSolve();
     if (open.closed() || solves.single() != review) return;
     reviewReturn.showReview(true);
+    solveView.showProposed(review.designs());
     reviewNavigation.reveal(() -> solveView.reveal(review));
     open.changed();
   }

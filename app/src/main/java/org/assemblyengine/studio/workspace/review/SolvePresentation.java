@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace.review;
 
+import java.util.List;
 import java.util.function.Consumer;
 import javax.swing.JButton;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -8,6 +9,7 @@ import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.extensions.ExtensionCalls;
+import org.assemblyengine.studio.proposal.SolverAcceptance.DesignText;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.StatusBar;
@@ -28,6 +30,8 @@ final class SolvePresentation {
     Registration showProposalOverlay(Viewport.Overlay overlay, Consumer<Runnable> guard);
 
     void revealProposalOverlay(ProposalSlices slices);
+
+    Registration showProposedBoxes(Viewport.Overlay overlay);
   }
 
   private static final class Comparison {
@@ -59,6 +63,8 @@ final class SolvePresentation {
   private final Surface surface;
   private Comparison comparison;
   private Notice notice;
+  private Viewport.Overlay boxes;
+  private Registration boxesShown;
 
   SolvePresentation(SolveReviews reviews, ReviewPane pane, StatusBar status, Surface surface) {
     this.reviews = reviews;
@@ -118,6 +124,8 @@ final class SolvePresentation {
         surface.showProposalOverlay(
             overlay, picked -> ExtensionCalls.run(component, "action overlay pick", picked));
     target.side = side;
+    // Before is the site as it is, without what the edits add.
+    showBoxes(side == Jobs.PreviewSide.PROPOSED);
     pane.previewSide(side);
     ExtensionCalls.run(component, "show solve preview", () -> target.preview.shown().accept(side));
   }
@@ -135,6 +143,21 @@ final class SolvePresentation {
     old.onEnd.close();
     pane.clearSolvePreview();
     if (old.overlay != null) old.overlay.close();
+  }
+
+  /// Outlines what the review's design edits add, until the review ends.
+  void showProposed(List<DesignText> designs) {
+    showBoxes(false);
+    boxes = ProposedBoxes.overlay(ProposedBoxes.added(designs)).orElse(null);
+    showBoxes(true);
+  }
+
+  private void showBoxes(boolean on) {
+    if (on && boxes != null && boxesShown == null) boxesShown = surface.showProposedBoxes(boxes);
+    if (!on && boxesShown != null) {
+      boxesShown.close();
+      boxesShown = null;
+    }
   }
 
   void waiting(SolveReviews.Deferred waiting) {
@@ -214,6 +237,7 @@ final class SolvePresentation {
 
   void clear() {
     clearPreview();
+    showProposed(List.of());
     if (notice instanceof Progress progress) endProgress(progress.owner());
     else clearAccepted();
   }
