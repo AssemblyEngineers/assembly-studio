@@ -171,6 +171,7 @@ import org.assemblyengine.studio.workspace.findings.FindingNavigation;
 import org.assemblyengine.studio.workspace.findings.InlineFindings;
 import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
+import org.assemblyengine.studio.workspace.inspector.ElementKits;
 import org.assemblyengine.studio.workspace.inspector.SiteDataFiles;
 import org.assemblyengine.studio.workspace.plan.ArtifactBrowser;
 import org.assemblyengine.studio.workspace.plan.CommandTargetCapture;
@@ -301,6 +302,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final WorkspaceExtensions extensions;
   private Consumer<List<Path>> siteFilesHeard = paths -> {};
   private KitPanes kitPanes;
+  private ElementKits elementKits;
   // Counts the findings asked for, so a kit finding still being read gives way to a later one.
   private long findingsAsked;
   private final ExtensionHost extensionHost = new HostedExtensions();
@@ -1198,6 +1200,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       stopServerUpdates.run();
       stopEngineUpdates.run();
     };
+  }
+
+  private ElementKits elementKits() {
+    if (elementKits == null) elementKits = new ElementKits(lsp, site.root());
+    return elementKits;
   }
 
   private void bindCommands() {
@@ -2430,6 +2437,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     syncNeedsSolve();
     messages.refresh();
     fillStatus();
+    if (kitPanes != null) kitPanes.elementsChanged();
     // A fetch's status line says whether the site uses the snapshot it saved.
     forms.local().refreshFetchSummary();
     proposals.languageChanged();
@@ -4499,7 +4507,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         new KitTabs(editor, documents, dock),
         worldScene,
         () -> inputs == null ? null : inputs.blockListFile(),
-        kitCommands);
+        kitCommands,
+        elementKits());
   }
 
   private record KitTabs(EditorPanel editor, DocumentActions documents, DockHost dock)

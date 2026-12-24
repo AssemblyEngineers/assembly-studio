@@ -13,6 +13,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.view3d.SceneSource;
 import org.assemblyengine.studio.workspace.dock.DockHost;
 import org.assemblyengine.studio.workspace.dock.PaneRegistry;
+import org.assemblyengine.studio.workspace.inspector.ElementKits;
 
 /// Where a window opens kit files, and what it asks the builder about them.
 ///
@@ -30,6 +31,7 @@ import org.assemblyengine.studio.workspace.dock.PaneRegistry;
 /// @param world the scene of the 3D view, whose textures the previews of kits draw blocks with
 /// @param blockList the site's block list, or null while it has none
 /// @param kits what the buttons of a kit's pane ask to change that kit
+/// @param users which elements use each kit, for a pane's title
 record KitPlaces(
     PaneRegistry panes,
     DockHost dock,
@@ -42,7 +44,8 @@ record KitPlaces(
     Tabs tabs,
     SceneSource world,
     Supplier<Path> blockList,
-    KitCommands kits) {
+    KitCommands kits,
+    ElementKits users) {
   /// The editor tabs, as a kit's grid needs them. A `.aekit` file's tab holds its document, and the
   /// grid is another view of it.
   interface Tabs {
