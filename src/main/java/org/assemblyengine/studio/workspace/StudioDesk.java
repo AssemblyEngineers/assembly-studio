@@ -173,6 +173,21 @@ public final class StudioDesk extends StudioPanel
         merged.put("pinned", fields.get("pinned"));
       return new Inspected(merged, chosen);
     }
+
+    /// The same, for shared pane sizes that were read in the meantime.
+    Inspected sized(PaneLayout.Sizes shared) {
+      var read = new LinkedHashMap<>(fields);
+      putSizes(read, shared);
+      return new Inspected(DeskChoices.over(read, fields, chosen), chosen);
+    }
+  }
+
+  private static void putSizes(Map<String, Object> fields, PaneLayout.Sizes sizes) {
+    fields.put("left", sizes.left());
+    fields.put("right", sizes.right());
+    if (Double.isNaN(sizes.editor())) fields.remove("editor");
+    else fields.put("editor", sizes.editor());
+    fields.put("drawer", sizes.bottom());
   }
 
   StudioDesk(PaneRegistry registry, WorkspaceView owner) {
@@ -1396,6 +1411,7 @@ public final class StudioDesk extends StudioPanel
   /// Takes the shared pane sizes for each size the person has not given.
   void takeShared(PaneLayout.Sizes shared) {
     var chosen = choices.sizes();
+    if (beforeInspect != null) beforeInspect = beforeInspect.sized(shared);
     quietly(() -> sizes(shared.with(chosen, saved)));
   }
 
@@ -1423,10 +1439,7 @@ public final class StudioDesk extends StudioPanel
     fields.put("source", document);
     fields.put("preview", previewOpen);
     fields.put("last", lastSurface);
-    fields.put("left", saved.left());
-    fields.put("right", saved.right());
-    if (!Double.isNaN(saved.editor())) fields.put("editor", saved.editor());
-    fields.put("drawer", saved.bottom());
+    putSizes(fields, saved);
     var locations = new TreeMap<String, String>();
     moved.forEach((id, target) -> locations.put(id, target.name()));
     fields.put("locations", locations);

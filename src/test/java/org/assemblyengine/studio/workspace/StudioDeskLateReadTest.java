@@ -13,18 +13,24 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JPanel;
 import javax.swing.JSplitPane;
 import javax.swing.SwingUtilities;
 import javax.swing.plaf.basic.BasicSplitPaneUI;
@@ -32,10 +38,14 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.workspace.dock.DockHost;
 import org.assemblyengine.studio.workspace.dock.LayoutStore;
 import org.assemblyengine.studio.workspace.dock.PaneLayout;
+import org.assemblyengine.studio.workspace.dock.PaneRegion;
 import org.assemblyengine.studio.workspace.dock.PaneResize;
+import org.assemblyengine.studio.workspace.dock.PaneSpec;
+import org.assemblyengine.studio.workspace.dock.WorkspacePanes;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -72,6 +82,39 @@ class StudioDeskLateReadTest {
       assertDesk(current, changed("active", null));
     }
     assertSaved(changed("active", null));
+  }
+
+  @Test
+  void hidingThePreviewKeepsItHidden() throws Exception {
+    remember(changed("preview", true));
+    try (var current = open()) {
+      edt(() -> {
+        current.desk().closePane("view3d");
+        return null;
+      });
+      current.deliver();
+      assertDesk(current, changed("preview", false));
+    }
+  }
+
+  @Test
+  void aMovedPaneStaysMoved() throws Exception {
+    remember();
+    try (var current = open()) {
+      edt(() -> {
+        current.desk().movePane("agent", PaneRegion.RIGHT);
+        current.desk().closePane("agent");
+        return null;
+      });
+      current.deliver();
+      var moved = Map.of("annotations", "RIGHT", "agent", "RIGHT");
+      var expected = changed("locations", moved);
+      // Moving it put it in front on the right, and closing it left that side empty. The task
+      // remembered in front is the pane that moved, so the Site takes its place.
+      expected.put("pinned", null);
+      expected.put("active", "site");
+      assertDesk(current, expected);
+    }
   }
 
   @Test
@@ -283,6 +326,31 @@ class StudioDeskLateReadTest {
   }
 
   @Test
+  void aChosenDrawerStaysWhenARememberedProfilePanelArrivesLater() throws Exception {
+    remember(changed("output", WorkspacePanes.PROFILE));
+    try (var current = open()) {
+      current.run("view.findings");
+      current.deliver();
+      edt(() -> {
+        var panel =
+            new PaneSpec(
+                WorkspacePanes.PROFILE,
+                "Profile",
+                "run",
+                PaneRegion.BOTTOM,
+                9,
+                true,
+                true,
+                null,
+                new JPanel());
+        current.view().extensionPanes().register(panel);
+        return null;
+      });
+      assertDesk(current, remembered());
+    }
+  }
+
+  @Test
   void readingTheRememberedArrangementDropsNoOtherRead() throws Exception {
     remember();
     try (var current = open()) {
@@ -392,6 +460,57 @@ class StudioDeskLateReadTest {
       current.deliver();
       assertEquals(new PaneLayout.Sizes(left, 380, .47, .34), edt(current.desk()::sizes));
       assertEquals(null, edt(() -> current.desk().snapshot(false).get("active")));
+    }
+  }
+
+  /// The dialog's own reads go on as they did: the remembered arrangement arriving drops neither.
+  @Test
+  @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
+  void aNamedLayoutOpensThoughTheReadEndsMeanwhile() throws Exception {
+    remember();
+    var named = changed("output", "run");
+    saveNamed("Detail", named);
+    try (var current = shown()) {
+      SwingUtilities.invokeLater(() -> current.view().run("studio.open-arrangement"));
+      await("the names are asked for", () -> !current.window().reads().isEmpty());
+      current.deliver();
+      assertDesk(current.window(), remembered());
+      current.window().nextRead();
+      current.accept("Open named layout");
+      current.window().nextRead();
+      assertDesk(current.window(), named);
+    }
+  }
+
+  @Test
+  @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
+  void aNamedLayoutOpenedFromItsDialogBeforeTheReadEndsIsNotAddedTo() throws Exception {
+    remember();
+    var named = changed("output", "run");
+    saveNamed("Detail", named);
+    try (var current = shown()) {
+      SwingUtilities.invokeLater(() -> current.view().run("studio.open-arrangement"));
+      await("the names are asked for", () -> !current.window().reads().isEmpty());
+      current.window().nextRead();
+      current.accept("Open named layout");
+      current.window().nextRead();
+      current.deliver();
+      assertDesk(current.window(), named);
+    }
+  }
+
+  @Test
+  @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
+  void escapeTakesBackADragMadeDuringAKeyboardResize() throws Exception {
+    remember();
+    try (var current = shown()) {
+      current.window().run("window.resize-panes");
+      current.drag(MouseEvent.MOUSE_PRESSED, 3);
+      current.drag(MouseEvent.MOUSE_DRAGGED, 63);
+      current.drag(MouseEvent.MOUSE_RELEASED, 3);
+      current.window().key(KeyEvent.VK_ESCAPE);
+      current.deliver();
+      assertDesk(current.window(), remembered());
     }
   }
 
@@ -508,6 +627,24 @@ class StudioDeskLateReadTest {
       window.deliver();
     }
 
+    /// Takes the primary action of the dialog with this title, once it is up.
+    void accept(String title) throws Exception {
+      var found = new AtomicReference<DialogScaffold>();
+      await(
+          title,
+          () -> {
+            for (var child : frame.getOwnedWindows())
+              if (child instanceof JDialog dialog
+                  && dialog.isShowing()
+                  && title.equals(dialog.getTitle())) found.set(DialogScaffold.contentOf(dialog));
+            return found.get() != null;
+          });
+      edt(() -> {
+        found.get().primaryButton().doClick(0);
+        return null;
+      });
+    }
+
     int dividerX() {
       return ((BasicSplitPaneUI) PaneResize.dividers(desk()).getFirst().getUI())
           .getDivider()
@@ -552,6 +689,18 @@ class StudioDeskLateReadTest {
     }
   }
 
+  @Test
+  void returningFromInspectingKeepsTheSharedSizes() throws Exception {
+    var shared = new PaneLayout.Sizes(318, 380, .47, .34);
+    new LayoutStore(sharedFile()).saveSizes(shared).get(5, TimeUnit.SECONDS);
+    try (var current = open()) {
+      current.run("studio.inspect");
+      current.deliver();
+      current.run("studio.restore-work");
+      assertEquals(shared, edt(current.desk()::sizes));
+    }
+  }
+
   private void assertKept(byte[] before) throws Exception {
     LayoutStore.flushWrites().get(5, TimeUnit.SECONDS);
     assertArrayEquals(before, Files.readAllBytes(lastFile()));
@@ -589,6 +738,14 @@ class StudioDeskLateReadTest {
     LayoutStore.flushWrites().get(5, TimeUnit.SECONDS);
     Files.createDirectories(lastFile().getParent());
     Files.write(lastFile(), DeskLayouts.encode(fields).input().readAllBytes());
+  }
+
+  private void saveNamed(String name, Map<String, Object> fields) throws Exception {
+    var key = HexFormat.of().formatHex(name.getBytes(StandardCharsets.UTF_8));
+    var shared = sharedFile();
+    Files.write(
+        shared.resolveSibling(shared.getFileName() + ".desk-named-" + key + ".xml"),
+        DeskLayouts.encode(fields).input().readAllBytes());
   }
 
   private Path sharedFile() {
@@ -642,7 +799,7 @@ class StudioDeskLateReadTest {
                 .build();
         view.setSize(1440, 900);
         layout(view);
-        return new Window(view, (StudioDesk) view.dockHost(), reads.removeFirst());
+        return new Window(view, (StudioDesk) view.dockHost(), reads.removeFirst(), reads);
       } finally {
         WorkspaceView.hostFactory = previous;
       }
@@ -655,8 +812,15 @@ class StudioDeskLateReadTest {
       if (child.isVisible() && child instanceof Container container) layout(container);
   }
 
-  private record Window(WorkspaceView view, StudioDesk desk, Runnable read)
+  /// @param read the read of the remembered arrangement
+  /// @param reads what the desk asked to read after it
+  private record Window(WorkspaceView view, StudioDesk desk, Runnable read, Queue<Runnable> reads)
       implements AutoCloseable {
+    void nextRead() throws Exception {
+      edt(reads::remove).run();
+      edt(() -> null);
+    }
+
     void deliver() throws Exception {
       read.run();
       edt(() -> null);
