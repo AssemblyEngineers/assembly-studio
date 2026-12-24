@@ -816,6 +816,32 @@ class JobResultWorkspaceTest {
     assertEquals(JobSite.BEFORE, ui(() -> view.editorPanel().currentText()));
   }
 
+  // Plant: a step that holds neither the files the offer edits nor what the checkpoint saw change
+  // knows nothing of the typing, and Undo takes it without asking.
+  @Test
+  void textTypedIntoADesignASurveyEditedIsAskedAboutAndUndoneWithIt() throws Exception {
+    openVersionedDesign();
+    channel.offerSurvey(site, Map.of("data/notes/read.txt", NOTE), GUARD);
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().surveyStarted(JobSite.DONE, "org.example.solver", "copy_style"));
+    preview(JobSite.DONE);
+    acceptSolve();
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().selectedEditor().area().append("# mine\n"));
+    var sheets = observeHistoryConfirmations();
+
+    runWhenAvailable(ReviewTestHooks.UNDO_ACCEPT);
+
+    var confirmation = nextConfirmation(sheets);
+    assertEquals(
+        "Undoing Accept survey also undoes your later typing in decks.ae.",
+        ui(confirmation::headingText));
+    SwingUtilities.invokeAndWait(() -> confirmation.primaryButton().doClick(0));
+    until(() -> !Files.exists(site.resolve("data/notes/read.txt")) && settled());
+    assertEquals(JobSite.BEFORE, read("decks.ae"));
+    assertEquals(JobSite.BEFORE, ui(() -> view.editorPanel().currentText()));
+  }
+
   /// Opens the design of the offer in a tab, with an engine that has checked the open text.
   private void openVersionedDesign() throws Exception {
     connectSolveStateEngine(site.resolve(JobSite.DATA).toUri().toString());
