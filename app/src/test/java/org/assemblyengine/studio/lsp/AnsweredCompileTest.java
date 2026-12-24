@@ -61,9 +61,12 @@ class AnsweredCompileTest {
       await(server, () -> server.answeredCompile().equals(OptionalLong.of(1)), "compile 1");
 
       server.openDocument(Path.of("site.ae"), "site demo {}\n");
+      // A compile that began before the text was opened reports once that is done.
+      report(server, 2, Map.of());
+      await(server, () -> !server.checkingDesign(), "the check to settle");
       assertEquals(OptionalLong.empty(), server.answeredCompile(), "older than the open text");
-      report(server, 2, Map.of("site.ae", 1));
-      await(server, () -> server.answeredCompile().equals(OptionalLong.of(2)), "compile 2");
+      report(server, 3, Map.of("site.ae", 1));
+      await(server, () -> server.answeredCompile().equals(OptionalLong.of(3)), "compile 3");
 
       server.request("test/hold", Map.of()).get(5, TimeUnit.SECONDS);
       server.watchedFilesChanged();
