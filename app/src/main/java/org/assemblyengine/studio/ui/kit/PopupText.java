@@ -7,7 +7,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Html;
 
 /// Sizes popups to their anchor and wraps text when the column cannot contain a whole line.
-final class PopupText {
+public final class PopupText {
   private PopupText() {}
 
   static int width(JComponent anchor, List<String> lines) {
@@ -19,7 +19,8 @@ final class PopupText {
         anchor.getWidth(), Math.min(StudioTheme.px("dialog-width-compact"), widest + inset));
   }
 
-  static String wrap(String text, FontMetrics metrics, int width) {
+  /// `text` as HTML lines no wider than `width`, broken between words where it can be.
+  public static String wrap(String text, FontMetrics metrics, int width) {
     var output = new StringBuilder();
     var line = new StringBuilder();
     int lineWidth = 0;

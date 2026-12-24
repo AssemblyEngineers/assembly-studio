@@ -383,8 +383,13 @@ class KitPreviewTest {
       assertFalse(editor.orbits());
       assertNotNull(named(editor, "kitPreview"));
       assertNull(named(editor, "kitPreviewCanvas"));
+      // The whole note is under the pointer, and after it what the renderer said.
+      var note = (Prose) named(editor, "kitPreviewNote");
       assertEquals(
-          "no OpenGL 4.1 here", ((Prose) named(editor, "kitPreviewNote")).getToolTipText());
+          "<html>Studio can’t draw 3D here, so this is a flat drawing in paint colors.<br>no OpenGL"
+              + " 4.1 here</html>",
+          note.getToolTipText());
+      assertEquals("no OpenGL 4.1 here", note.getAccessibleContext().getAccessibleDescription());
       editor.chooseFill("wood");
       editor.paintCell();
       return null;
@@ -894,6 +899,45 @@ class KitPreviewTest {
     synchronized void run() {
       while (!tasks.isEmpty()) tasks.remove().run();
     }
+  }
+
+  /// About what the kit pane gives the preview in a small window, where long block names make a
+  /// long note.
+  @Test
+  void aLongNoteTakesAtMostHalfOfASmallPreview() throws Exception {
+    var kit =
+        "polished_blackstone_brick_wall=a waxed_weathered_cut_copper_stairs=b"
+            + " light_weighted_pressure_plate=c chiseled_quartz_block=d\n"
+            + "[wall]\nleft |abcd| right\n";
+    var editor = opened(new FakeKitEngine(), kit, new AtomicReference<>(blockList()));
+
+    onEdt(() -> {
+      var canvas = named(editor, "kitPreviewCanvas");
+      var pane = canvas.getParent();
+      pane.setSize(330, 105);
+      // The note wraps to the width the first pass gives it.
+      pane.doLayout();
+      pane.doLayout();
+      var note = (Prose) named(editor, "kitPreviewNote");
+      int line = note.getFontMetrics(note.getFont()).getHeight();
+
+      assertTrue(note.getPreferredSize().height > 105 / 2, "the note is long enough to be cut");
+      assertTrue(canvas.getHeight() >= 53, "preview " + canvas.getHeight());
+      assertTrue(note.getHeight() > 0 && note.getHeight() % line == 0, "note " + note.getHeight());
+      assertTrue(canvas.getHeight() < note.getY() + 1, "the note lies under the preview");
+      assertEquals(105, note.getY() + note.getHeight());
+      // All of it is still there to read.
+      assertTrue(
+          note.getText().contains("chiseled_quartz_block") || note.getText().contains("2 more"));
+      assertEquals(note.getText(), note.getAccessibleContext().getAccessibleName());
+      assertEquals(unspaced(note.getText()), unspaced(note.getToolTipText()));
+      assertEquals("", note.getAccessibleContext().getAccessibleDescription());
+      return null;
+    });
+  }
+
+  private static String unspaced(String text) {
+    return text.replaceAll("</?html>|<br>|\\s", "");
   }
 
   private static KitPreviewCanvas.Bay bay(KitEditor editor) throws Exception {
