@@ -37,11 +37,17 @@ import org.assemblyengine.studio.api.Workspace;
 /// [#outstandingRegistrations()] to inspect ownership before context cleanup. Listener
 /// notifications are synchronous. A notification skips registrations closed before their turn,
 /// including during a reentrant callback.
+///
+/// Overlays and profile sources are read with [#readOverlay] and [#readProfile], which refuse what
+/// Studio refuses when it draws them. Studio reports a failing module and goes on. The fake throws
+/// the failure to the test. It times no supplier, and it does not switch overlay layers off.
 public final class FakeStudioContext implements StudioContext {
   private final Map<Handle, String> live = new LinkedHashMap<>();
   private final Map<String, Contributions.Pane> panes = new LinkedHashMap<>();
   private final Map<String, Contributions.ShapeTool> shapeTools = new LinkedHashMap<>();
   private final Set<String> checkpointStores = new LinkedHashSet<>();
+  private final Map<String, Supplier<Viewport.Overlay>> overlays = new LinkedHashMap<>();
+  private final ProfileFeeds profiles = new ProfileFeeds(this::requireColorToken);
   private final Set<BackgroundTask<?>> pending = new LinkedHashSet<>();
   private final Listeners<Workspace.Selected> selections = new Listeners<>();
   private final Map<String, Listeners<Viewport.Finished>> finished = new LinkedHashMap<>();
@@ -181,6 +187,13 @@ public final class FakeStudioContext implements StudioContext {
     requireOpen();
     selected = value;
     selections.publish(value);
+    followSelection();
+  }
+
+  // Module code is only ever read on the EDT, so off it the chart follows what was last read.
+  private void followSelection() {
+    if (javax.swing.SwingUtilities.isEventDispatchThread()) profiles.read(selected);
+    else profiles.follow(selected);
   }
 
   /// Adds or replaces a fixture for byte reads, such as an entry in the module's store. The fixture
@@ -467,29 +480,118 @@ public final class FakeStudioContext implements StudioContext {
     selected = event.after();
     event.design().ifPresent(design -> buffers.put(design.file(), design.text()));
     listeners.publish(event);
+    followSelection();
   }
 
-  /// Tracks overlay ownership without requesting or painting a snapshot.
+  /// Keeps the supplier for [#readOverlay]. Nothing is read until then.
   ///
-  /// @param id module-local ID shown in the ownership records
-  /// @param overlay snapshot supplier supplied to Studio. The fake does not invoke it
-  /// @return the handle for releasing the overlay record
+  /// @param id module-local ID, distinct among this context's overlays and profile sources
+  /// @param overlay snapshot supplier supplied to Studio
+  /// @return the handle that removes the overlay
+  /// @throws IllegalArgumentException if the ID is already registered
   @Override
   public Registration overlay(String id, Supplier<Viewport.Overlay> overlay) {
-    return register("overlay " + id, () -> {});
+    requireOpen();
+    Objects.requireNonNull(overlay);
+    requireNewDrawingId(id);
+    overlays.put(id, overlay);
+    return register("overlay " + id, () -> overlays.remove(id));
   }
 
-  /// Subscribes to the source so tests can check listener cleanup. The fake leaves the profile data
-  /// unread.
+  /// Subscribes to the source and, when called on the EDT, reads it. The source is read again only
+  /// after it signals a change, so a module that changes what it draws without signalling keeps the
+  /// old drawing here as it does in Studio. A read that fails is thrown by [#readProfile] and the
+  /// other calls that need the source, never by this one.
   ///
-  /// @param id module-local ID shown in the ownership records
-  /// @param source provider that creates the subscription
+  /// @param id module-local ID, distinct among this context's overlays and profile sources
+  /// @param source provider of the profile and its subscription
   /// @return the handle that closes the source subscription
+  /// @throws IllegalArgumentException if the ID is already registered
   @Override
   public Registration profile(String id, ProfileSource source) {
     requireOpen();
-    var subscription = source.listen(() -> {});
-    return register("profile " + id, subscription::close);
+    Objects.requireNonNull(source);
+    requireNewDrawingId(id);
+    var feed = profiles.feed(source);
+    var subscription = Objects.requireNonNull(source.listen(feed::signal), "profile listener");
+    var handle =
+        register(
+            "profile " + id,
+            () -> {
+              profiles.remove(id);
+              subscription.close();
+            });
+    profiles.add(id, feed);
+    followSelection();
+    return handle;
+  }
+
+  private void requireColorToken(String token) {
+    DrawingRules.color(token, themeTokens);
+  }
+
+  // Studio keeps one set of contribution ids for a module.
+  private void requireNewDrawingId(String id) {
+    Objects.requireNonNull(id);
+    if (overlays.containsKey(id) || profiles.has(id))
+      throw new IllegalArgumentException("Duplicate module contribution ID: " + id);
+  }
+
+  /// {@return the ids of the registered overlays, in registration order}
+  public List<String> overlayIds() {
+    requireOpen();
+    return List.copyOf(overlays.keySet());
+  }
+
+  /// Calls an overlay's supplier, as Studio does when it refreshes, and checks what it returns as
+  /// Studio does when it draws it: finite geometry, planar shapes, ordered boxes and known token
+  /// names. Call on the EDT, after setting the selection and other state the supplier answers from.
+  ///
+  /// @param id module-local overlay ID
+  /// @return the snapshot the supplier returned
+  /// @throws IllegalArgumentException if no overlay has that ID, or a primitive has geometry or a
+  ///   color token Studio refuses
+  /// @throws NullPointerException if the snapshot or a point is null, or a size or type token is
+  ///   unknown
+  public Viewport.Overlay readOverlay(String id) {
+    requireUi();
+    var supplier = overlays.get(id);
+    if (supplier == null) throw new IllegalArgumentException("No contributed overlay: " + id);
+    var overlay = Objects.requireNonNull(supplier.get(), "Overlay snapshot is null.");
+    DrawingRules.overlay(overlay, themeTokens);
+    return overlay;
+  }
+
+  /// {@return the ids of the registered profile sources, in registration order}
+  public List<String> profileIds() {
+    requireOpen();
+    return profiles.ids();
+  }
+
+  /// Returns what Studio holds of one source, whether or not the chart shows it: what the source
+  /// supplied at registration or after its latest change signal. Call on the EDT.
+  ///
+  /// @param id module-local profile ID
+  /// @return the runs, bands, markers, element, marked distance and scale request
+  /// @throws IllegalArgumentException if no source has that ID, or it names an unknown color token,
+  ///   repeats a marker id or marks a distance that is negative or not finite
+  public ProfileSnapshot readProfile(String id) {
+    requireUi();
+    profiles.read(selected);
+    return profiles.get(id).snapshot();
+  }
+
+  /// The sources the profile chart shows for the selection: those of the last selected element that
+  /// a source names, and those that name none. Selecting nothing, or an element no source names,
+  /// leaves the chart as it was. Of several selected elements the last in the list counts first. A
+  /// source with no runs, bands or markers is not on the chart. Call on the EDT.
+  ///
+  /// @return the ids in registration order
+  /// @throws IllegalArgumentException if any source fails as [#readProfile] describes
+  public List<String> shownProfileIds() {
+    requireUi();
+    profiles.read(selected);
+    return List.copyOf(profiles.shown().keySet());
   }
 
   private final ProviderSlot<Contributions.ElementPictures> pictures = new ProviderSlot<>();

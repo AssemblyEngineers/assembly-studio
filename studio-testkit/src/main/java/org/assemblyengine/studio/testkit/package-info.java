@@ -1,6 +1,7 @@
 /// Headless tests for Studio extensions. Use [FakeStudioContext] to drive a module with recorded
-/// inputs, [StudioModuleChecks] to check what it releases, [PaneScreenshots] to paint its pane, and
-/// [TokenLint] to check its source for common token mistakes.
+/// inputs and read back its overlays and profiles, [StudioModuleChecks] to check what it releases,
+/// [PaneScreenshots] to paint its pane, and [TokenLint] to check its source for common token
+/// mistakes.
 ///
 /// This selection pane reads the initial selection, updates from workspace notifications and owns
 /// both registrations. Test shutdown before painting a fresh instance in all three themes.
