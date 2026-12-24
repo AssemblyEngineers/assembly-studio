@@ -313,7 +313,17 @@ public final class SolverAcceptance {
 
   /// A correctly named staged file can disappear. Review may show the missing size, but must not
   /// report a staged-file refusal ahead of earlier guards when the builder accepts.
-  public record FileSummary(Path path, String change, Long previousSize, Long size) {}
+  public record FileSummary(Path path, String change, Long previousSize, Long size) {
+    /// What accepting does to a design file. Its size says nothing a builder can use, so it has
+    /// none.
+    public static final String EDITS_DESIGN = "Edits design";
+
+    public static final String NEW_DESIGN = "New design file";
+
+    public boolean design() {
+      return change.equals(EDITS_DESIGN) || change.equals(NEW_DESIGN);
+    }
+  }
 
   public List<FileSummary> preview(SolverOffer offer) throws IOException {
     var summaries = new ArrayList<FileSummary>();
@@ -323,7 +333,10 @@ public final class SolverAcceptance {
     for (var edit : offer.edits())
       summaries.add(
           new FileSummary(
-              edit.file(), edit.creates() ? "New" : "Changed", disk.size(edit.file()), null));
+              edit.file(),
+              edit.creates() ? FileSummary.NEW_DESIGN : FileSummary.EDITS_DESIGN,
+              null,
+              null));
     return List.copyOf(summaries);
   }
 

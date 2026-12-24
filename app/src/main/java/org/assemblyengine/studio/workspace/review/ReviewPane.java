@@ -926,17 +926,12 @@ final class ReviewPane extends ToolWindow {
       name.setToolTipText(file.path().toString());
       name.getAccessibleContext().setAccessibleName(file.path().toString());
       grid.add(name, c);
-      var change =
-          file.size() == null
-              ? "Missing"
-              : file.previousSize() == null
-                  ? "New"
-                  : file.change().equals("Unchanged") ? "Unchanged" : "Replaces existing file";
-      var status = Ui.small(change, "text-secondary");
+      var status = Ui.small(fileStatus(file), "text-secondary");
       status.setName("solveFileStatus");
       status.setHorizontalAlignment(JLabel.TRAILING);
       status.setBorder(Ui.pad(0, gap, 0, 0));
-      if (file.size() == null) status.setToolTipText("The proposed file is missing. Solve again.");
+      if (file.size() == null && !file.design())
+        status.setToolTipText("The proposed file is missing. Solve again.");
       c.gridx++;
       c.weightx = 0;
       grid.add(status, c);
@@ -957,6 +952,13 @@ final class ReviewPane extends ToolWindow {
       }
     }
     return grid;
+  }
+
+  private static String fileStatus(FileSummary file) {
+    if (file.design()) return file.change();
+    if (file.size() == null) return "Missing";
+    if (file.previousSize() == null) return "New";
+    return file.change().equals("Unchanged") ? "Unchanged" : "Replaces existing file";
   }
 
   private static String fileSize(long bytes) {

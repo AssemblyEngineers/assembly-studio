@@ -699,6 +699,7 @@ class JobResultWorkspaceTest {
     channel.offerDesignEdit(site);
     preview(JobSite.DONE);
     assertEquals(JobSite.BEFORE, read("decks.ae"), "a review writes nothing");
+    assertEquals("New\nEdits design", paneText("solveFileStatus"));
 
     acceptSolve();
 
