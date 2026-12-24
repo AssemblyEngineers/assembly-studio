@@ -11,6 +11,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
 import org.assemblyengine.studio.api.Jobs;
+import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.json.Json;
 
 /// The `ae/job/` namespace of `ae serve`: the solvers a site offers and the long work they do in
@@ -24,6 +25,7 @@ import org.assemblyengine.studio.json.Json;
 public final class JobClient {
   private static final ContractSchema JOBS = ContractSchema.named("serve-jobs");
   private static final ContractSchema JOB = ContractSchema.named("serve-job");
+  private static final ContractSchema PENDING = ContractSchema.named("serve-pending-solves");
 
   private final ServeChannel channel;
 
@@ -74,6 +76,55 @@ public final class JobClient {
                   .toList()
               : List.<Survey>of();
       return new Offered(solvers, surveys);
+    }
+  }
+
+  /// One element that `ae solve --stale` would solve.
+  ///
+  /// @param element the element's name
+  /// @param kind the element's kind
+  /// @param component the component of its solver, empty as [#solver] is
+  /// @param solver the one solver that works on the kind, empty when none or several do
+  /// @param finding the finding that makes the element wait for a solve
+  public record PendingSolve(
+      String element,
+      String kind,
+      Optional<String> component,
+      Optional<String> solver,
+      EngineFinding finding) {
+    private static PendingSolve of(Object json) {
+      return new PendingSolve(
+          Wire.string(json, "element"),
+          Wire.string(json, "kind"),
+          Wire.optionalString(json, "component"),
+          Wire.optionalString(json, "solver"),
+          EngineFinding.parse(Wire.object(json, "finding")));
+    }
+  }
+
+  /// The result of `ae/job/pending`.
+  ///
+  /// @param snapshot the retained snapshot the answer is of
+  /// @param solves the elements in the order a run solves them, empty when the engine does not know
+  ///   what is pending. A known list may still hold nothing.
+  /// @param refused what a run would refuse with before its first job
+  public record Pending(
+      String snapshot, Optional<List<PendingSolve>> solves, List<EngineFinding> refused) {
+    public Pending {
+      solves = solves.map(List::copyOf);
+      refused = List.copyOf(refused);
+    }
+
+    private static Pending of(Object json) {
+      var solves =
+          Json.object(json).get("pending") == null
+              ? Optional.<List<PendingSolve>>empty()
+              : Optional.of(Wire.array(json, "pending").stream().map(PendingSolve::of).toList());
+      var refused =
+          Wire.array(json, "refused").stream()
+              .map(finding -> EngineFinding.parse(Json.object(finding)))
+              .toList();
+      return new Pending(Wire.string(json, "snapshot"), solves, refused);
     }
   }
 
@@ -209,6 +260,13 @@ public final class JobClient {
   /// and name.
   public CompletableFuture<Offered> offered() {
     return Calls.request(channel, "ae/job/list", null, JOBS, null, Offered::of);
+  }
+
+  /// What `ae solve --stale` would solve of the design the engine last checked, and in what order.
+  /// It registers no job and writes nothing, and the engine answers it while a job runs. An engine
+  /// without it refuses with `-32601` or `-32602`.
+  public CompletableFuture<Pending> pending() {
+    return Calls.request(channel, "ae/job/pending", null, PENDING, null, Pending::of);
   }
 
   /// Starts a job. Starting one whose id names a job that runs returns that job and starts no
