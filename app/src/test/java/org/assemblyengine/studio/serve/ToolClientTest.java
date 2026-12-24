@@ -100,10 +100,25 @@ class ToolClientTest {
             List.of(line));
 
     assertEquals(
-        List.of("height"),
+        List.of(new ToolClient.RangeLine("height", 0, List.of(new Point(1, 2, 3)))),
         get(new ToolClient(StubChannel.answering(begun)).begin("fixture.gate", "drag", target))
             .lines());
     assertEquals(List.of(), get(client.begin("fixture.gate", "drag", target)).lines());
+    var past = new LinkedHashMap<String, Object>(begun);
+    past.put(
+        "lines",
+        List.of(
+            Map.of(
+                "range",
+                "height",
+                "start",
+                Long.MAX_VALUE,
+                "cells",
+                List.of(List.of(1L, 2L, 3L), List.of(2L, 2L, 3L)))));
+    assertInstanceOf(
+        MalformedReply.class,
+        failure(new ToolClient(StubChannel.answering(past)).begin("fixture.gate", "drag", target)),
+        "a station past the last number");
     var twice = new LinkedHashMap<String, Object>(begun);
     twice.put("lines", List.of(line, line));
     assertInstanceOf(

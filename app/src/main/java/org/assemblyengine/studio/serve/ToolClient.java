@@ -160,6 +160,35 @@ public final class ToolClient {
 
   public record RangeState(String name, Optional<RangeValue> value) {}
 
+  /// The line in the world that a range's stations lie on, as the tool's walk has it.
+  ///
+  /// @param start the station of the first cell
+  /// @param cells one cell for each station from `start` on. A line may cross itself, so a cell can
+  ///   hold more than one station.
+  public record RangeLine(String range, long start, List<Point> cells) {
+    public RangeLine {
+      cells = List.copyOf(cells);
+      if (cells.isEmpty()) throw new IllegalArgumentException("A range line needs a cell");
+      // Every station of the line has to be a number.
+      Math.addExact(start, cells.size() - 1L);
+    }
+
+    /// The station of the last cell.
+    public long end() {
+      return start + cells.size() - 1;
+    }
+
+    /// Whether the line has a cell for `station`.
+    public boolean holds(long station) {
+      return station >= start && station <= end();
+    }
+
+    /// The cell of a station that the line [#holds].
+    public Point cell(long station) {
+      return cells.get(Math.toIntExact(station - start));
+    }
+  }
+
   public enum OverlayStyle {
     GUIDE,
     PROPOSED,
@@ -198,9 +227,10 @@ public final class ToolClient {
         .map(mark -> {
           var style = OverlayStyle.valueOf(Wire.string(mark, "style").toUpperCase(Locale.ROOT));
           return switch (Wire.string(mark, "type")) {
-            case "line" -> (OverlayMark) new OverlayLine(points(mark), style);
+            case "line" -> (OverlayMark) new OverlayLine(points(mark, "points"), style);
             case "outline" ->
-                new OverlayOutline(points(mark), (Boolean) Json.object(mark).get("closed"), style);
+                new OverlayOutline(
+                    points(mark, "points"), (Boolean) Json.object(mark).get("closed"), style);
             case "column" ->
                 new OverlayColumn(
                     Wire.integer(mark, "x"),
@@ -214,8 +244,8 @@ public final class ToolClient {
         .toList();
   }
 
-  private static List<Point> points(Object mark) {
-    return Wire.array(mark, "points").stream().map(Point::of).toList();
+  private static List<Point> points(Object mark, String member) {
+    return Wire.array(mark, member).stream().map(Point::of).toList();
   }
 
   private static List<PickState> picks(Object json) {
@@ -250,13 +280,17 @@ public final class ToolClient {
     return result;
   }
 
-  private static Optional<List<String>> changedLines(Object json) {
+  private static Optional<List<RangeLine>> changedLines(Object json) {
     if (!Json.object(json).containsKey("lines")) return Optional.empty();
-    var ranges =
-        Wire.array(json, "lines").stream().map(line -> Wire.string(line, "range")).toList();
+    var lines =
+        Wire.array(json, "lines").stream()
+            .map(line ->
+                new RangeLine(
+                    Wire.string(line, "range"), Wire.integer(line, "start"), points(line, "cells")))
+            .toList();
     // A range has at most one line.
-    uniqueNames(ranges);
-    return Optional.of(ranges);
+    uniqueNames(lines.stream().map(RangeLine::range).toList());
+    return Optional.of(lines);
   }
 
   private static void uniqueNames(List<String> names) {
@@ -297,15 +331,15 @@ public final class ToolClient {
   ///
   /// @param session the id of the session, the decimal text of a count that starts at 1
   /// @param handles every point of every handle, in the tool's order and then by index
-  /// @param lines the ranges that have a line in the world. Studio cannot show a line or take a
-  ///   station from a place on it yet, so only the names are read, to say so.
+  /// @param lines the line of each range that has one. Stations are pointed at on a line, so a
+  ///   range without one can only be typed.
   public record Session(
       String session,
       List<HandlePoint> handles,
       List<OverlayMark> overlay,
       List<PickState> picks,
       List<RangeState> ranges,
-      List<String> lines) {
+      List<RangeLine> lines) {
     public Session {
       handles = List.copyOf(handles);
       overlay = List.copyOf(overlay);
@@ -322,7 +356,7 @@ public final class ToolClient {
       List<OverlayMark> overlay,
       Optional<List<PickState>> picks,
       Optional<List<RangeState>> ranges,
-      Optional<List<String>> lines) {
+      Optional<List<RangeLine>> lines) {
     public State {
       handles = List.copyOf(handles);
       overlay = List.copyOf(overlay);
@@ -348,7 +382,7 @@ public final class ToolClient {
       List<HandlePoint> handles,
       List<OverlayMark> overlay,
       WorkspaceEdit edit,
-      Optional<List<String>> lines) {
+      Optional<List<RangeLine>> lines) {
     public Preview {
       handles = List.copyOf(handles);
       overlay = List.copyOf(overlay);

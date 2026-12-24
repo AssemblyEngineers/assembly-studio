@@ -701,7 +701,7 @@ public final class ToolSession implements AutoCloseable {
       rebase(true);
     } else {
       phase = Phase.ACTIVE;
-      fail("The drawing wasn’t saved. Check the draft before finishing again.", failure, null);
+      refused(live(), "The drawing wasn’t saved. Check the draft before finishing again.", failure);
     }
   }
 
@@ -887,10 +887,20 @@ public final class ToolSession implements AutoCloseable {
     return live() == null ? List.of() : live().ranges();
   }
 
-  /// The ranges whose line in the world the tool gives and Studio cannot show.
+  /// The ranges that have a line in the world, so their stations can be pointed at.
   public List<String> rangeLines() {
     requireEdt();
-    return live() == null ? List.of() : live().lines();
+    return live() == null
+        ? List.of()
+        : live().lines().stream().map(ToolClient.RangeLine::range).toList();
+  }
+
+  /// The line of `range`, or empty while the session gives none.
+  Optional<ToolClient.RangeLine> rangeLine(String range) {
+    requireEdt();
+    return live() == null
+        ? Optional.empty()
+        : live().lines().stream().filter(line -> line.range().equals(range)).findFirst();
   }
 
   public String message() {
@@ -1181,6 +1191,7 @@ public final class ToolSession implements AutoCloseable {
         worker,
         worker.insert(handle, index, position),
         "The point wasn’t added. Check the coordinates and enter them again.",
+        null,
         null);
   }
 
@@ -1193,6 +1204,7 @@ public final class ToolSession implements AutoCloseable {
         worker,
         worker.remove(handle, index),
         "The point wasn’t removed. Select a point that is still in the preview.",
+        null,
         null);
   }
 
@@ -1239,19 +1251,28 @@ public final class ToolSession implements AutoCloseable {
         worker,
         worker.pick(name, elements),
         "The selection didn’t change. Check the selected elements and preview again.",
-        accepted);
+        accepted,
+        null);
   }
 
   public void range(String name, String from, String to) {
-    if (!available("range")) return;
+    range(name, from, to, null);
+  }
+
+  /// As [#range(String,String,String)], telling `answered` whether the tool took the range. It runs
+  /// on the event thread, unless the request was not sent or the session ended first.
+  ///
+  /// @return whether the request was sent
+  boolean range(String name, String from, String to, Consumer<Boolean> answered) {
+    if (!available("range")) return false;
     var worker = live();
     if (name == null || !name.matches("[a-z][a-z0-9_]*") || from == null || to == null) {
       problem("The tool couldn’t use that range. Enter both endpoints.", "Invalid params", null);
-      return;
+      return false;
     }
     if (ranges().stream().noneMatch(range -> range.name().equals(name))) {
       problem("The tool no longer offers " + name + ". Choose another range.", null, null);
-      return;
+      return false;
     }
     ExactNumber first;
     ExactNumber last;
@@ -1259,32 +1280,35 @@ public final class ToolSession implements AutoCloseable {
       first = ExactNumber.parse(from);
     } catch (IllegalArgumentException invalid) {
       problem("Enter a number for From in " + name + ".", null, null);
-      return;
+      return false;
     }
     try {
       last = ExactNumber.parse(to);
     } catch (IllegalArgumentException invalid) {
       problem("Enter a number for To in " + name + ".", null, null);
-      return;
+      return false;
     }
     if (first.compareTo(last) > 0) {
       problem("In " + name + ", enter a To value at or above From.", null, null);
-      return;
+      return false;
     }
-    if (!flushMoves(worker)) return;
+    if (!flushMoves(worker)) return false;
     phase = Phase.CHANGING;
     handled(
         worker,
         worker.range(name, from, to),
         "The range didn’t change. Check both endpoints and preview again.",
-        null);
+        answered == null ? null : () -> answered.accept(true),
+        answered == null ? null : () -> answered.accept(false));
+    return true;
   }
 
   private void handled(
       LiveToolSession worker,
       CompletableFuture<ToolClient.State> request,
       String refusal,
-      Runnable accepted) {
+      Runnable accepted,
+      Runnable refused) {
     // A request refused because its connection was replaced has already ended the tool and said
     // why, which clearing the message here would hide.
     if (!ownsWorker(worker)) return;
@@ -1296,7 +1320,8 @@ public final class ToolSession implements AutoCloseable {
           if (!ownsWorker(worker)) return;
           phase = Phase.ACTIVE;
           if (failure != null) {
-            fail(refusal, failure, null);
+            refused(worker, refusal, failure);
+            if (refused != null && ownsWorker(worker)) refused.run();
             return;
           }
           worker.accept(state);
@@ -1304,6 +1329,21 @@ public final class ToolSession implements AutoCloseable {
           if (accepted != null && ownsWorker(worker)) accepted.run();
         },
         ToolSession::onEdt);
+  }
+
+  /// Says why a request changed nothing that Studio can see. After an answer too large to send, the
+  /// input may have been taken and the range lines are unknown, so the stations are typed.
+  private void refused(LiveToolSession worker, String refusal, Throwable failure) {
+    if (unwrap(failure) instanceof ServeError.ResponseTooLarge && !ranges().isEmpty()) {
+      worker.forgetLines();
+      fail(
+          "The answer was too large to send, so the range lines are unknown. Enter the stations"
+              + " as numbers.",
+          failure,
+          "tools.range");
+    } else {
+      fail(refusal, failure, null);
+    }
   }
 
   private void preview(ToolClient.Preview preview, long arrived) {
