@@ -7,12 +7,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.awt.Container;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
+import java.util.function.UnaryOperator;
+import javax.swing.JTabbedPane;
 import org.assemblyengine.studio.KitSolveSite;
 import org.assemblyengine.studio.LinkSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -34,6 +38,8 @@ import org.junit.jupiter.api.io.TempDir;
 /// them. No window opens.
 class RealKitSaveSolveTest {
   private static final Path KIT = Path.of(KitSolveSite.KIT);
+  // A second kit of the site, which no element here names.
+  private static final Path SPARE = Path.of("data/kits/spare.aekit");
 
   @TempDir Path temporary;
   private WorkspaceView view;
@@ -62,8 +68,9 @@ class RealKitSaveSolveTest {
     var north = site.resolve("data/solved/north.solution");
     var south = site.resolve("data/solved/south.solution");
     var fitted = List.of(Files.readAllBytes(north), Files.readAllBytes(south));
-    var grid = openGrid(site);
+    var grid = openGrid(KIT);
     until("say who uses the kit", () -> titles().contains("Kit plateau_stone.aekit · 2 elements"));
+    until("title the tab", () -> tabTitled(view, "Kit plateau_stone.aekit · 2 elements"));
     assertEquals("", edt(this::notice), "opening the kit changed nothing");
 
     edt(() -> {
@@ -97,11 +104,11 @@ class RealKitSaveSolveTest {
 
   @Test
   void savingAKitsTextNamesItToo() throws Exception {
-    var site = open("test_panel north {\n  kit = \"kits/plateau_stone.aekit\"\n}\n");
+    open("test_panel north {\n  kit = \"kits/plateau_stone.aekit\"\n}\n");
     until("know the site's element", () -> engine.elements().size() == 1);
     solve();
     until("solved", () -> pending() == 0);
-    openGrid(site);
+    openGrid(KIT);
     // The count to compare with is the one answered for the opened kit, before it is typed in.
     until("say who uses the kit", () -> titles().contains("Kit plateau_stone.aekit · 1 element"));
     var panel = view.editorPanel();
@@ -122,6 +129,55 @@ class RealKitSaveSolveTest {
   }
 
   @Test
+  void anotherKitsUnsavedPaintingDoesNotHoldBackTheNotice() throws Exception {
+    var site = open("test_panel north {\n  kit = \"kits/plateau_stone.aekit\"\n}\n");
+    until("know the site's element", () -> engine.elements().size() == 1);
+    solve();
+    until("solved", () -> pending() == 0);
+    var spare = openGrid(SPARE);
+    paint(spare);
+    var grid = openGrid(KIT);
+    until("say who uses the kit", () -> titles().contains("Kit plateau_stone.aekit · 1 element"));
+    paint(grid);
+    until("count the painted kit", () -> pending() == 1);
+
+    edt(() -> view.kitPanes().save(grid)).get(30, TimeUnit.SECONDS);
+
+    until("name the kit", () -> notice().equals("Saved plateau_stone.aekit · 1 element to solve"));
+  }
+
+  // The engine reports nothing to solve while the kit has an error, so mending it is no news.
+  @Test
+  void aKitSavedBrokenAndMendedIsNotAnnouncedAgain() throws Exception {
+    var site = open("test_panel north {\n  kit = \"kits/plateau_stone.aekit\"\n}\n");
+    until("know the site's element", () -> engine.elements().size() == 1);
+    solve();
+    until("solved", () -> pending() == 0);
+    openGrid(KIT);
+    until("say who uses the kit", () -> titles().contains("Kit plateau_stone.aekit · 1 element"));
+    type(text -> text.replace("\"efffe\"", "\"eefee\""));
+    until("count the typed kit", () -> pending() == 1);
+    save();
+    until("name the kit", () -> notice().equals("Saved plateau_stone.aekit · 1 element to solve"));
+    var sound = Files.readString(site.resolve(KitSolveSite.KIT));
+    edt(() -> {
+      status().message(null);
+      return null;
+    });
+
+    type(text -> text.replace("version = 1", "version = "));
+    until("find the error", () -> pending() == 0);
+    save();
+    type(text -> sound);
+    until("count the mended kit", () -> pending() == 1);
+    save();
+
+    // A notice follows the member replies, so give a wrong one the time to show.
+    Thread.sleep(3000);
+    assertEquals("", edt(this::notice));
+  }
+
+  @Test
   void aGridOpenedOverTheKitsTextSaysWhoUsesTheKit() throws Exception {
     var site = open("test_panel north {\n  kit = \"kits/plateau_stone.aekit\"\n}\n");
     until("know the site's element", () -> engine.elements().size() == 1);
@@ -134,7 +190,7 @@ class RealKitSaveSolveTest {
         "check the opened kit",
         () -> engine.buffer(KIT).isPresent() && engine.answeredCompile().isPresent());
 
-    openGrid(site);
+    openGrid(KIT);
 
     until("say who uses the kit", () -> titles().contains("Kit plateau_stone.aekit · 1 element"));
   }
@@ -150,6 +206,42 @@ class RealKitSaveSolveTest {
     until("count the default", () -> titles().contains("Kit plain.aekit · 1 element"));
   }
 
+  private static void paint(KitEditor grid) throws Exception {
+    edt(() -> {
+      grid.chooseFill("edge");
+      grid.moveTo(1, 0);
+      grid.paintCell();
+      return null;
+    });
+  }
+
+  private void type(UnaryOperator<String> change) throws Exception {
+    var panel = view.editorPanel();
+    edt(() -> {
+      panel.selectPath(KIT);
+      var editor = ExtensionUiFixture.currentEditor(panel);
+      editor.setText(change.apply(editor.getText()));
+      return null;
+    });
+  }
+
+  /// Saves the file in front, and waits for the engine to answer for the save.
+  private void save() throws Exception {
+    until("be checked", () -> engine.answeredCompile().isPresent());
+    long before = engine.answeredCompile().orElseThrow();
+    edt(() -> {
+      view.run("file.save");
+      return null;
+    });
+    until("check the save", () -> engine.answeredCompile().orElse(before) > before);
+  }
+
+  private static boolean tabTitled(Container root, String title) {
+    if (root instanceof JTabbedPane tabs && tabs.indexOfTab(title) >= 0) return true;
+    return Arrays.stream(root.getComponents())
+        .anyMatch(child -> child instanceof Container nested && tabTitled(nested, title));
+  }
+
   private static Path library(Path site) throws Exception {
     try (var walk = Files.walk(site.resolve(".ae/libraries"))) {
       return walk.filter(file -> file.endsWith("data/kits/plain.aekit")).findFirst().orElseThrow();
@@ -162,6 +254,9 @@ class RealKitSaveSolveTest {
     var site =
         KitSolveSite.create(
             temporary.resolve("site"), Files.createDirectories(temporary.resolve("build")), panels);
+    Files.writeString(
+        site.resolve(SPARE),
+        Files.readString(site.resolve(KitSolveSite.KIT)).replace("plateau_stone", "spare"));
     var model = DemoSite.openLocal(site);
     engine = model.lsp();
     var preferences = new StudioPreferences(temporary.resolve("state/preferences.properties"));
@@ -186,10 +281,16 @@ class RealKitSaveSolveTest {
     return site;
   }
 
-  private KitEditor openGrid(Path site) throws Exception {
-    edt(() -> view.kitPanes().openKit(KIT, true)).get(30, TimeUnit.SECONDS);
-    until("the kit's grid", () -> !view.kitPanes().editors().isEmpty());
-    return edt(() -> view.kitPanes().editors().getFirst());
+  private KitEditor openGrid(Path kit) throws Exception {
+    edt(() -> view.kitPanes().openKit(kit, true)).get(30, TimeUnit.SECONDS);
+    var name = kit.getFileName().toString();
+    Callable<Optional<KitEditor>> grid =
+        () ->
+            view.kitPanes().editors().stream()
+                .filter(editor -> editor.shownPath().endsWith(name))
+                .findFirst();
+    until("the kit's grid", () -> grid.call().isPresent());
+    return edt(grid).orElseThrow();
   }
 
   private void solve() throws Exception {
