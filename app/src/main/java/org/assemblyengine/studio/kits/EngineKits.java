@@ -123,14 +123,22 @@ public final class EngineKits implements KitPainting {
       return CompletableFuture.completedFuture(
           Painted.refused(
               unready + " Your painting is still open. Save when the engine is ready."));
+    return asked(original, painted)
+        .thenApply(done ->
+            done.refusal() == null
+                ? done
+                : Painted.failed(done.refusal() + " Nothing saved.", done.failure()));
+  }
+
+  /// As [#paint] does, with a refusal that says only why, for a caller to say what it left undone.
+  CompletableFuture<Painted> asked(String original, Grids painted) {
     long generation = engine.connectionGeneration();
     var params = Map.of("text", original, "sections", sections(painted.kit()));
     return ask(PAINT, params, generation, reply -> edited(original, reply))
         .thenCompose(text ->
             read(text, generation)
                 .thenApply(UnreadReply.reading(PAINT, back -> checked(back, painted, text))))
-        .exceptionally(
-            failure -> Painted.failed(reason(failure) + " Nothing saved.", cause(failure)));
+        .exceptionally(failure -> Painted.failed(reason(failure), cause(failure)));
   }
 
   private static Painted checked(Reading back, Grids painted, String text) {
@@ -138,8 +146,7 @@ public final class EngineKits implements KitPainting {
             && grids.kit().equals(painted.kit())
             && grids.details().follows(painted.details(), painted.kit())
         ? Painted.of(text, grids.details())
-        : Painted.refused(
-            "The engine reads the painted kit differently from your painting. Nothing saved.");
+        : Painted.refused("The engine reads the painted kit differently from your painting.");
   }
 
   private <T> CompletableFuture<T> ask(

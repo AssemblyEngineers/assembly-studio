@@ -1,0 +1,440 @@
+package org.assemblyengine.studio.kits;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
+import javax.swing.SwingUtilities;
+import javax.swing.Timer;
+import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.lsp.LanguageServer;
+
+/// The grid's side of a `.aekit` file that has an editor tab. The tab's text is the one document of
+/// the kit. This keeps no copy of it: it has the engine read the text each time it changes, and
+/// writes each stroke back into it as one step of its history.
+///
+/// A stroke shows at once and reaches the text when the engine answers `ae/workspace/paint`.
+/// Strokes are asked about one at a time, in the order painted. What is asked for meanwhile and
+/// needs them in the text, such as a save or an undo, waits its turn behind them. An answer for a
+/// text that has changed since is dropped and the stroke is asked about again on the new text. When
+/// the new text no longer holds the cells the stroke was painted on, when the engine refuses it or
+/// when no answer comes, the stroke is given up with everything waiting behind it, and the grid
+/// shows the text.
+///
+/// Used on the event thread.
+public final class KitDocument implements AutoCloseable {
+  /// The editor tab, as the grid needs it. Calls are made on the event thread.
+  public interface Text {
+    String text();
+
+    /// Why the text takes no edit now, or null when it does.
+    String locked();
+
+    /// Replaces the text with `next`, as one step of its history.
+    void paint(String next);
+  }
+
+  /// What one press or drag painted, on one section of the size it had then.
+  ///
+  /// @param cells by their index, row by row from the top left
+  public record Stroke(String section, int width, int height, Map<Integer, Change> cells) {
+    public Stroke {
+      cells = Map.copyOf(cells);
+    }
+
+    /// `kit` with this stroke on it, or null when it no longer has what the stroke was painted on.
+    Contributions.Kit over(Contributions.Kit kit) {
+      var sections = new ArrayList<>(kit.sections());
+      for (int at = 0; at < sections.size(); at++) {
+        var each = sections.get(at);
+        if (!each.name().equals(section)) continue;
+        if (each.width() != width || each.height() != height) return null;
+        var painted = new ArrayList<>(each.cells());
+        for (var cell : cells.entrySet()) {
+          var change = cell.getValue();
+          if (!painted.get(cell.getKey()).equals(change.from())) return null;
+          if (!change.to().isEmpty()
+              && kit.fills().stream().noneMatch(fill -> fill.id().equals(change.to()))) return null;
+          painted.set(cell.getKey(), change.to());
+        }
+        sections.set(at, new Contributions.Section(section, width, height, each.bay(), painted));
+        return new Contributions.Kit(kit.fills(), sections);
+      }
+      return null;
+    }
+  }
+
+  /// A cell's paint before and after, each the empty string for none.
+  public record Change(String from, String to) {}
+
+  private sealed interface Waiting {}
+
+  private record Paint(Stroke stroke) implements Waiting {}
+
+  private enum Kind {
+    UNDO,
+    REDO,
+    OTHER
+  }
+
+  private record Step(Kind kind, Runnable run, Consumer<String> refused) implements Waiting {}
+
+  /// How long a stroke may take to reach the text before it is given up. The engine answers these
+  /// requests without compiling, so this only ends a wait on one that has hung.
+  private static final int PATIENCE_MILLIS = 30_000;
+
+  static final String NOTHING = " Nothing was painted.";
+  static final String DISCARDED = "The painted cells were discarded.";
+
+  private final Text text;
+  private final LanguageServer engine;
+  private final EngineKits kits;
+  private final Consumer<String> report;
+  private final Timer patience;
+  private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
+  private final ArrayDeque<Waiting> queue = new ArrayDeque<>();
+  private final Runnable unsubscribe;
+  // The last answer about a text, and that text, or both null before the first.
+  private EngineKits.Reading reading;
+  private String readText;
+  // Why reading `readText` failed, or null when it did not.
+  private String failure;
+  // Why the last stroke was given up, until the next one or the next edit.
+  private String refusal;
+  private long connection;
+  // Numbers the requests, so only the answer to the one now awaited is taken. 0 for none.
+  private long requests;
+  private long asked;
+  private long asking;
+  // Set while a stroke is written into the text, whose changes meanwhile are not edits to read.
+  private boolean writing;
+  // Set while a waiting step runs, which may open a dialog and let events through.
+  private boolean running;
+  private boolean closed;
+
+  /// @param report told why a stroke was given up, in words for the status line
+  public KitDocument(Text text, LanguageServer engine, Consumer<String> report) {
+    this(text, engine, report, PATIENCE_MILLIS);
+  }
+
+  KitDocument(Text text, LanguageServer engine, Consumer<String> report, int patienceMillis) {
+    this.text = Objects.requireNonNull(text);
+    this.engine = Objects.requireNonNull(engine);
+    this.kits = new EngineKits(engine);
+    this.report = Objects.requireNonNull(report);
+    patience = new Timer(patienceMillis, event -> gaveNoAnswer());
+    patience.setRepeats(false);
+    connection = engine.connectionGeneration();
+    unsubscribe =
+        engine.onChange(() -> {
+          if (SwingUtilities.isEventDispatchThread()) engineChanged();
+          else SwingUtilities.invokeLater(this::engineChanged);
+        });
+  }
+
+  /// Runs `listener` after each change to what this shows. The text is read while anyone listens.
+  ///
+  /// @return removes the listener
+  public Runnable onChange(Runnable listener) {
+    listeners.add(Objects.requireNonNull(listener));
+    read();
+    return () -> listeners.remove(listener);
+  }
+
+  /// What the text last read as, with the strokes still on their way painted on it, or null before
+  /// the engine has answered.
+  public EngineKits.Reading reading() {
+    if (!(reading instanceof EngineKits.Grids grids)) return reading;
+    var strokes = new ArrayList<Stroke>();
+    var undone = new ArrayDeque<Stroke>();
+    for (var each : queue) {
+      if (each instanceof Paint paint) {
+        strokes.add(paint.stroke());
+        undone.clear();
+      } else if (each instanceof Step step) {
+        if (step.kind() == Kind.UNDO && !strokes.isEmpty()) undone.push(strokes.removeLast());
+        else if (step.kind() == Kind.REDO && !undone.isEmpty()) strokes.add(undone.pop());
+      }
+    }
+    var kit = grids.kit();
+    for (var stroke : strokes) {
+      var painted = stroke.over(kit);
+      if (painted != null) kit = painted;
+    }
+    return new EngineKits.Grids(kit, grids.details());
+  }
+
+  /// The text that [#reading] was read from, or null before the engine has answered.
+  String readText() {
+    return readText;
+  }
+
+  /// Whether [#reading] is of the text as it is now.
+  public boolean current() {
+    return readText != null && failure == null && readText.equals(text.text());
+  }
+
+  /// Why the engine could not read the text as it is now, or null when it did or has yet to.
+  public String failure() {
+    return failure != null && readText.equals(text.text()) ? failure : null;
+  }
+
+  /// Why the engine can't be asked now, or null when it can.
+  public String unready() {
+    return EngineKits.unready(engine.state());
+  }
+
+  /// Why the last stroke was given up, or null once another is painted or the text is edited.
+  public String refusal() {
+    return refusal;
+  }
+
+  /// Why no stroke can be painted now, or null when one can.
+  public String paintLocked() {
+    var unready = unready();
+    return unready != null ? unready + " Painting waits for it." : text.locked();
+  }
+
+  /// Whether a stroke has yet to reach the text.
+  public boolean pending() {
+    return queue.stream().anyMatch(each -> each instanceof Paint);
+  }
+
+  /// Paints a stroke. A cell it leaves as it was is not part of it.
+  public void paint(Stroke stroke) {
+    if (closed) return;
+    refusal = null;
+    var locked = paintLocked();
+    if (locked != null) {
+      giveUp(locked);
+      return;
+    }
+    queue.add(new Paint(Objects.requireNonNull(stroke)));
+    if (!patience.isRunning()) patience.start();
+    changed();
+    pump();
+  }
+
+  /// Puts an undo or redo of the text behind the strokes on their way, so that it takes back the
+  /// last of them. The grid shows the result at once.
+  ///
+  /// @return false when no stroke is on its way, and the caller takes the step itself
+  public boolean history(boolean redo, Runnable step) {
+    if (!pending()) return false;
+    queue.add(new Step(redo ? Kind.REDO : Kind.UNDO, step, why -> {}));
+    changed();
+    return true;
+  }
+
+  /// Runs `step` once the strokes painted so far are in the text, or `refused` with why one was
+  /// not.
+  ///
+  /// @return false when no stroke is on its way, and the caller takes the step itself
+  public boolean after(Runnable step, Consumer<String> refused) {
+    if (!pending()) return false;
+    queue.add(new Step(Kind.OTHER, step, refused));
+    return true;
+  }
+
+  /// Gives up every stroke not yet in the text, for a builder who is dropping their edits.
+  public void drop() {
+    if (queue.isEmpty()) return;
+    var steps = empty();
+    changed();
+    steps.forEach(step -> step.refused().accept(DISCARDED));
+  }
+
+  /// The tab's text changed other than by a stroke.
+  public void textChanged() {
+    if (writing || closed) return;
+    refusal = null;
+    if (!listeners.isEmpty() || pending()) read();
+  }
+
+  /// The tab's state that the grid shows, such as being saved, changed.
+  public void tabChanged() {
+    if (!writing) changed();
+  }
+
+  @Override
+  public void close() {
+    if (closed) return;
+    closed = true;
+    drop();
+    patience.stop();
+    unsubscribe.run();
+    listeners.clear();
+  }
+
+  private void engineChanged() {
+    if (closed) return;
+    var unready = unready();
+    if (unready != null) {
+      asked = 0;
+      if (pending()) giveUp(unready + NOTHING);
+      else changed();
+      return;
+    }
+    if (engine.connectionGeneration() != connection) {
+      connection = engine.connectionGeneration();
+      asked = 0;
+      // What a text reads as stays, but a text this connection has not been asked about is due.
+      if (failure != null) {
+        failure = null;
+        readText = null;
+      }
+    }
+    if (!listeners.isEmpty() || pending()) read();
+    changed();
+  }
+
+  private void read() {
+    if (closed || asked != 0 || unready() != null) return;
+    var now = text.text();
+    if (now.equals(readText)) return;
+    long ask = ++requests;
+    asked = ask;
+    kits.read(now).whenComplete((answer, failed) -> answered(ask, now, answer, failed));
+  }
+
+  private void answered(long ask, String sent, EngineKits.Reading answer, Throwable failed) {
+    if (closed || asked != ask) return;
+    asked = 0;
+    readText = sent;
+    if (failed == null) {
+      reading = answer;
+      failure = null;
+    } else {
+      failure = EngineKits.reason(failed);
+    }
+    if (!text.text().equals(sent)) read();
+    changed();
+    pump();
+  }
+
+  /// Takes the waiting strokes and steps as far as it can without an answer.
+  private void pump() {
+    while (!closed && !running && asking == 0 && !queue.isEmpty()) {
+      if (queue.getFirst() instanceof Step step) {
+        queue.removeFirst();
+        run(step);
+      } else if (!send(((Paint) queue.getFirst()).stroke())) {
+        return;
+      }
+    }
+    if (queue.isEmpty()) patience.stop();
+  }
+
+  private void run(Step step) {
+    running = true;
+    try {
+      step.run().run();
+    } finally {
+      running = false;
+    }
+    changed();
+  }
+
+  /// Asks the engine to paint the first stroke, or deals with it without asking.
+  ///
+  /// @return whether it was dealt with, so the next can be taken
+  private boolean send(Stroke stroke) {
+    var now = text.text();
+    if (!now.equals(readText)) {
+      if (unready() == null) {
+        read();
+        return false;
+      }
+      giveUp(unready() + NOTHING);
+      return true;
+    }
+    if (failure != null) {
+      giveUp(failure + NOTHING);
+      return true;
+    }
+    if (!(reading instanceof EngineKits.Grids grids)) {
+      giveUp("The text no longer reads as a kit." + NOTHING);
+      return true;
+    }
+    var painted = stroke.over(grids.kit());
+    if (painted == null) {
+      giveUp("The text changed under the painted cells." + NOTHING);
+      return true;
+    }
+    if (painted.equals(grids.kit())) {
+      queue.removeFirst();
+      changed();
+      return true;
+    }
+    var locked = paintLocked();
+    if (locked != null) {
+      giveUp(locked);
+      return true;
+    }
+    long ask = ++requests;
+    asking = ask;
+    kits.asked(now, new EngineKits.Grids(painted, grids.details()))
+        .thenAccept(done -> landed(ask, now, painted, done));
+    return false;
+  }
+
+  private void landed(long ask, String sent, Contributions.Kit kit, KitPainting.Painted painted) {
+    if (closed || asking != ask) return;
+    asking = 0;
+    if (!text.text().equals(sent)) {
+      // Painted on a text that is gone: the answer is thrown away and the stroke asked again.
+      pump();
+    } else if (painted.refusal() != null) {
+      giveUp(painted.refusal() + NOTHING);
+    } else if (text.locked() != null) {
+      giveUp(text.locked());
+    } else {
+      queue.removeFirst();
+      reading = new EngineKits.Grids(kit, painted.details());
+      readText = painted.text();
+      failure = null;
+      writing = true;
+      try {
+        text.paint(painted.text());
+      } finally {
+        writing = false;
+      }
+      patience.restart();
+      read();
+      changed();
+      pump();
+    }
+  }
+
+  private void gaveNoAnswer() {
+    if (closed || !pending()) return;
+    asked = 0;
+    giveUp("The engine didn’t answer." + NOTHING);
+  }
+
+  /// Ends every stroke and step waiting, says why, and leaves the grid showing the text.
+  private void giveUp(String why) {
+    refusal = why;
+    var steps = empty();
+    report.accept(why);
+    changed();
+    steps.forEach(step -> step.refused().accept(why));
+  }
+
+  /// Empties the queue and answers with the steps that were in it, whose callers still wait.
+  private List<Step> empty() {
+    var steps =
+        queue.stream().filter(each -> each instanceof Step).map(each -> (Step) each).toList();
+    queue.clear();
+    asking = 0;
+    patience.stop();
+    return steps;
+  }
+
+  private void changed() {
+    listeners.forEach(Runnable::run);
+  }
+}

@@ -34,6 +34,8 @@ final class LinkedUndo extends RUndoManager {
   private final Set<Boundary> draftBoundaries = Collections.newSetFromMap(new WeakHashMap<>());
   private WeakReference<Admission> pendingAdmission = new WeakReference<>(null);
   Runnable typed = () -> {};
+  // The name of the group being recorded, or null for typing.
+  private String naming;
 
   private static final class Step extends AbstractUndoableEdit {
     private final Link link;
@@ -54,6 +56,11 @@ final class LinkedUndo extends RUndoManager {
   // we can check their offsets in replay order before changing either the cursor or the text.
   private static final class Group extends CompoundEdit {
     private boolean changesCommittedSource;
+    private final String name;
+
+    Group(String name) {
+      this.name = name;
+    }
 
     void record(UndoableEdit edit, boolean changesSource) {
       addEdit(edit);
@@ -222,7 +229,7 @@ final class LinkedUndo extends RUndoManager {
     if (newline || Math.abs(caret - lastCaret) > 1) sealTyping();
     lastCaret = caret;
     boolean newGroup = typing == null;
-    if (newGroup) typing = new Group();
+    if (newGroup) typing = new Group(naming);
     boolean wasCommitted = typing.changesCommittedSource;
     typing.record(edit, changesSource);
     if (atomicDepth == 0 && (newGroup || !wasCommitted && typing.changesCommittedSource)) {
@@ -453,7 +460,18 @@ final class LinkedUndo extends RUndoManager {
   String name(boolean redo) {
     if (provisionalTarget(redo) != null) return "Typing";
     var edit = redo ? editToBeRedone() : editToBeUndone();
+    if (edit instanceof Group group && group.name != null) return group.name;
     return edit == null ? null : edit instanceof Step step ? step.name : "Typing";
+  }
+
+  /// Names the group that `edit` records, in place of Typing.
+  void named(String name, Runnable edit) {
+    naming = name;
+    try {
+      edit.run();
+    } finally {
+      naming = null;
+    }
   }
 
   Object linkedEdit(boolean redo) {

@@ -19,6 +19,7 @@ import java.awt.geom.Rectangle2D;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
+import java.util.function.BiPredicate;
 import javax.accessibility.Accessible;
 import javax.accessibility.AccessibleContext;
 import javax.swing.AbstractAction;
@@ -91,6 +92,7 @@ class InlineSourceArea extends OffscreenTextArea {
   private Runnable layoutChanged = () -> {};
   private BiFunction<Integer, Point, JPopupMenu> contextMenu;
   private boolean locked;
+  private BiPredicate<Boolean, Runnable> deferredHistory = (redo, step) -> false;
 
   /// Keeps the text from ever being typed into, whatever later makes editors editable again.
   void lockReadOnly() {
@@ -291,6 +293,22 @@ class InlineSourceArea extends OffscreenTextArea {
       document.setUpdatingComposition(wasUpdating);
       linkedUndo().compositionChanged();
     }
+  }
+
+  /// Sets who may take an undo or redo off the area's hands to run later: `deferred` is told
+  /// whether it is a redo and given the step, and answers true when it has taken it.
+  void deferHistory(BiPredicate<Boolean, Runnable> deferred) {
+    deferredHistory = deferred;
+  }
+
+  @Override
+  public void undoLastAction() {
+    if (!deferredHistory.test(false, super::undoLastAction)) super.undoLastAction();
+  }
+
+  @Override
+  public void redoLastAction() {
+    if (!deferredHistory.test(true, super::redoLastAction)) super.redoLastAction();
   }
 
   @Override
