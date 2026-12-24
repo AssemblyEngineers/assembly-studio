@@ -14,12 +14,14 @@ import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.function.IntPredicate;
 import javax.imageio.ImageIO;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.Viewport;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 /// What each painter draws, checked in the dark image's pixels. The images stay under
@@ -131,6 +133,39 @@ class DrawingDetailTest {
       if (states[i] == ProfileSource.MarkerState.SKIPPED) assertTrue(gaps > 10, "" + gaps);
       else assertEquals(0, gaps, token);
     }
+    // The heads share one height, which the square's rows give away.
+    int[] stems = new int[states.length];
+    for (int i = 0; i < states.length; i++)
+      stems[i] = busiest(image, colors.get(i), false, deck + 8);
+    int middle = 5 + firstSolidRow(image, stems[0] - 5, 10, rgb(colors.get(0)));
+    // What is inked above and beside each center, and above and on it, and below and beside it.
+    var shapes = new java.util.ArrayList<String>();
+    for (int stem : stems) {
+      shapes.add(
+          "%b %b %b"
+              .formatted(
+                  !bare(image, stem + 4, middle - 4),
+                  !bare(image, stem, middle - 4),
+                  !bare(image, stem + 4, middle + 3)));
+    }
+    assertEquals(
+        List.of("true true true", "false true false", "true false true", "false true true"),
+        shapes);
+    // Each head has its label over it.
+    for (int i = 0; i < states.length; i++) {
+      var over = new Rectangle(stems[i] - 12, middle - 24, 24, 14);
+      int color = rgb(colors.get(i));
+      assertTrue(!extent(image, over, pixel -> pixel == color).isEmpty(), colors.get(i));
+    }
+  }
+
+  private static int firstSolidRow(BufferedImage image, int from, int across, int color) {
+    for (int row = 0; row < image.getHeight(); row++) {
+      int column = from;
+      while (column < from + across && image.getRGB(column, row) == color) column++;
+      if (column == from + across) return row;
+    }
+    throw new AssertionError("No solid row");
   }
 
   @Test
@@ -331,5 +366,135 @@ class DrawingDetailTest {
             () -> DrawingScreenshots.paintTop(context, "../bad", 0, dir));
     assertEquals("Unsafe name: ../bad", outside.getMessage());
     DrawnContributions.close(context);
+  }
+
+  @Test
+  void aMarkerLabelAtTheEdgeStaysInTheImage() throws Exception {
+    var named = "A support with a long name at the very start";
+    var atStart = chart("label-start", marked(0, named));
+    var inside = chart("label-inside", marked(7, named));
+    int color = rgb("cad-dimension");
+    var rows = new Rectangle(0, 20, atStart.getWidth(), 60);
+    var cut = extent(atStart, rows, pixel -> pixel == color);
+    var whole = extent(inside, rows, pixel -> pixel == color);
+    assertEquals(whole.width, cut.width, 2);
+  }
+
+  private static DrawnContributions.Source marked(double along, String label) {
+    var source = new DrawnContributions.Source();
+    source.lines = List.of(level("Deck", 9, "accent-text"));
+    source.markers =
+        List.of(
+            new ProfileSource.Marker("p", along, 0, 9, label, ProfileSource.MarkerState.NORMAL));
+    return source;
+  }
+
+  @Test
+  void aMarkedDistanceIsDrawnAsFarAsTheLongestSourceReaches() throws Exception {
+    var context = new FakeStudioContext();
+    var ground = new DrawnContributions.Source();
+    ground.lines = List.of(level("Ground", 2, "accent-text"));
+    var supports = marked(3, "P");
+    supports.lines = List.of();
+    supports.selectedAt = OptionalDouble.of(12);
+    Edt.call(() -> {
+      context.profile("ground", ground);
+      return context.profile("supports", supports);
+    });
+    var within = dark(DrawingScreenshots.paintProfile(context, SHOTS.resolve("within")));
+    assertTrue(count(within, "cad-selection") > 100);
+    Edt.call(() -> {
+      supports.selectedAt = OptionalDouble.of(15);
+      supports.signal();
+      return null;
+    });
+    var past = dark(DrawingScreenshots.paintProfile(context, SHOTS.resolve("past")));
+    assertEquals(0, count(past, "cad-selection"));
+    DrawnContributions.close(context);
+  }
+
+  @Test
+  void aLongCaptionAndALongSwatchNameLeaveTheDrawingItsRoom() throws Exception {
+    var caption =
+        "The clearance envelope under the deck, measured from the finished road surface up to the"
+            + " underside of the lowest member, and not from the design grade.\nSecond paragraph.";
+    var named = "A swatch name that goes on far past the edge of any key the image has room for";
+    var overlay =
+        new Viewport.Overlay(
+            List.of(flat(0, 0, 8, "cad-selection")),
+            List.of(new Viewport.LegendEntry(named, "cad-selection")),
+            caption);
+    var image = top("wrapped", overlay, 0);
+    var square =
+        extent(image, new Rectangle(0, 100, 360, 300), pixel -> pixel == rgb("cad-selection"));
+    assertTrue(square.width > 200, square.toString());
+    var text = extent(image, "text-secondary");
+    assertTrue(text.height > 80, text.toString());
+    // Nothing runs to the edge of the image.
+    var edge = new Rectangle(image.getWidth() - 12, 0, 12, image.getHeight());
+    IntPredicate ink = pixel -> pixel == rgb("text-primary") || pixel == rgb("text-secondary");
+    assertTrue(extent(image, edge, ink).isEmpty());
+    assertTrue(text.x >= image.getWidth() * 3 / 5, text.toString());
+  }
+
+  @Test
+  void aLabelStaysClearOfTheKey() throws Exception {
+    for (var text : List.of("Clearance under the deck 5.5 blocks", "Very long ".repeat(30))) {
+      var overlay =
+          new Viewport.Overlay(
+              List.of(
+                  flat(0, 0, 10, "cad-protection"),
+                  new Viewport.Label(at(10, 0, 5), text, "cad-dimension", "ui-caption")),
+              List.of(new Viewport.LegendEntry("Envelope", "cad-protection")),
+              "");
+      var image = top("clear", overlay, 0);
+      // The key is the raised surface at the top, and only a label has a border.
+      var key =
+          extent(
+              image,
+              new Rectangle(0, 9, image.getWidth(), 4),
+              pixel -> pixel == rgb("surface-raised"));
+      var pill = extent(image, "border-subtle");
+      assertTrue(!pill.isEmpty() && pill.getMaxX() <= key.x, pill + " " + key);
+      var words = extent(image, pill, pixel -> pixel == rgb("text-primary"));
+      assertTrue(words.width > 100, words.toString());
+    }
+  }
+
+  @Test
+  void aSideSectionPlacesLabelsAndColumnsByDepth() throws Exception {
+    var context = new FakeStudioContext();
+    var overlay =
+        overlay(
+            new Viewport.ShadedColumn(at(0, 0, 0), at(10, 1, 3), "cad-selection"),
+            new Viewport.Label(at(5, 5, 2), "Clear", "cad-dimension", "ui-caption"));
+    Edt.call(() -> context.overlay("guide", () -> overlay));
+    var paths = DrawingScreenshots.paintSide(context, "guide", 2, SHOTS);
+    assertEquals(
+        List.of("guide-side-2-dark.png", "guide-side-2-light.png", "guide-side-2-hc.png"),
+        paths.stream().map(path -> path.getFileName().toString()).toList());
+    var shown = dark(paths);
+    assertTrue(count(shown, "cad-dimension") > 0);
+    var beyond = dark(DrawingScreenshots.paintSide(context, "guide", 4, SHOTS));
+    assertEquals(0, count(beyond, "cad-dimension"));
+    // The column is see-through, so what tells is that something is drawn low in the middle.
+    var low = new Rectangle(100, 250, 200, 150);
+    IntPredicate drawn = pixel -> pixel != rgb("surface-canvas") && pixel != rgb("cad-grid-minor");
+    assertTrue(!extent(shown, low, drawn).isEmpty());
+    assertTrue(extent(beyond, low, drawn).isEmpty());
+    DrawnContributions.close(context);
+  }
+
+  @Test
+  @Timeout(30)
+  void aSliceVeryFarFromTheOriginIsStillDrawn() throws Exception {
+    double far = 1e17;
+    var overlay =
+        overlay(
+            new Viewport.Line(at(far, 0, 0), at(far, 0, 4), "warning-text", "stroke-selection"),
+            new Viewport.Line(
+                at(0, far, far), at(0, far, far), "cad-selection", "stroke-selection"));
+    var image = top("far", overlay, 0);
+    assertEquals(640, image.getWidth());
   }
 }

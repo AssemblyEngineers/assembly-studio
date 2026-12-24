@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.testkit;
 
+import static java.util.stream.Collectors.toSet;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -43,6 +45,15 @@ final class DrawingRules {
 
   static void overlay(Viewport.Overlay overlay, ThemeTokens tokens) {
     for (var part : parts(overlay)) primitive(part.primitive(), tokens);
+    for (var entry : swatches(overlay))
+      Objects.requireNonNull(entry.label(), "Overlay legend label is null.");
+  }
+
+  /// The legend entries whose color the overlay draws, in whichever view. Studio's key shows no
+  /// others.
+  static List<Viewport.LegendEntry> swatches(Viewport.Overlay overlay) {
+    var colors = parts(overlay).stream().map(part -> colorToken(part.primitive())).collect(toSet());
+    return overlay.legend().stream().filter(entry -> colors.contains(entry.colorToken())).toList();
   }
 
   private static void primitive(Viewport.Primitive primitive, ThemeTokens tokens) {

@@ -28,6 +28,9 @@ import org.assemblyengine.studio.api.Tokens;
 /// - Every label is drawn. Studio leaves off a profile label that would cover another.
 /// - An overlay shows one Top layer or Side section, fitted to all of the overlay, with its key
 ///   beside it. There is no 3D view, no design outline, no block and no other overlay.
+/// - The key takes up to two fifths of the image. A caption wraps into it in full, and Studio
+///   shortens some long ones and leaves a key out when it does not fit. A label or a swatch's name
+///   that has no room is cut with an ellipsis.
 /// - Nothing under a pointer is drawn: no readout, ring or tooltip.
 /// - Fonts are the JDK's logical fonts and no size is scaled.
 ///
