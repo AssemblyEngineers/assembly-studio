@@ -31,9 +31,11 @@ final class ProposedBoxes {
     }
   }
 
-  // A comment, a string, a number, a word or a mark.
+  // A comment, a string, a number, a word or a mark. The string's characters are taken
+  // possessively:
+  // a group the engine may go back into is matched by recursion, which a long string overflows.
   private static final Pattern TOKEN =
-      Pattern.compile("#[^\\n]*|\"(?:\\\\.|[^\"\\\\\\n])*\"|-?\\d+|[A-Za-z_][\\w.:-]*|\\S");
+      Pattern.compile("#[^\\n]*|\"(?:\\\\.|[^\"\\\\\\n])*+\"|-?\\d+|[A-Za-z_][\\w.:-]*|\\S");
   private static final Pattern WORD = Pattern.compile("[A-Za-z_][\\w.:-]*");
 
   private ProposedBoxes() {}

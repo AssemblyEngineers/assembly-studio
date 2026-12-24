@@ -1362,7 +1362,12 @@ public final class ProposalController
     var fetched = prepared.fetched();
     var review = fetched.store();
     solveView.clearAccepted();
-    solves.show(review);
+    solves.show(review, () -> putOnScreen(prepared, data), this::takeDownUnshown);
+  }
+
+  private void putOnScreen(SolveResults.PreviewResult prepared, JobPreviews.Data data) {
+    var fetched = prepared.fetched();
+    var review = fetched.store();
     scene.clear();
     steps.retireRefresh();
     var preview = solveView.attachPreview(review, data, prepared.preview());
@@ -1379,6 +1384,12 @@ public final class ProposalController
     reviewReturn.showReview(true);
     solveView.showProposed(review.designs());
     reviewNavigation.reveal(() -> solveView.reveal(review));
+    open.changed();
+  }
+
+  private void takeDownUnshown() {
+    open.end();
+    status.message(SolveReviews.UNSHOWN);
     open.changed();
   }
 

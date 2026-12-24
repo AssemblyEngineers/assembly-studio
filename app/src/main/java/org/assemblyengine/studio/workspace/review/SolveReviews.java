@@ -15,6 +15,9 @@ import org.assemblyengine.studio.workspace.run.JobReport;
 /// so no member can be submitted separately. The editor and transaction still check file versions,
 /// fingerprints and destinations before writing.
 final class SolveReviews {
+  static final String UNSHOWN =
+      "Studio couldn’t show this result, so it can’t be accepted. No files changed.";
+
   sealed interface Offer permits Single, Batch {
     List<SolverOffer.Request> requests();
   }
@@ -113,6 +116,23 @@ final class SolveReviews {
 
   void show(Offer offer) {
     active = new Active(offer, false);
+  }
+
+  /// Opens `offer` and runs `show`, which puts it on screen. Accept writes all that the offer
+  /// holds, so when `show` fails part way the offer is dropped and `takeDown` runs, before the
+  /// failure goes on.
+  void show(Offer offer, Runnable show, Runnable takeDown) {
+    show(offer);
+    boolean shown = false;
+    try {
+      show.run();
+      shown = true;
+    } finally {
+      if (!shown && active != null && active.offer() == offer) {
+        clear();
+        takeDown.run();
+      }
+    }
   }
 
   void clear() {
