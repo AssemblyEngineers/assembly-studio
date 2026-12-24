@@ -34,6 +34,9 @@ final class FormCommands {
     /// The reference list that commands act on now, or null.
     ReferenceList activeReference();
 
+    /// The command `id` of the data file control of `member`, or null when it has none now.
+    Runnable fileCommand(Member member, String id);
+
     /// The person chose what commands act on.
     void targeted();
   }
@@ -190,6 +193,8 @@ final class FormCommands {
           "inspector.pickReference",
           "inspector.cancelPick" ->
           referenceChoice(id, target);
+      case "inspector.chooseFile", "inspector.openFile", "inspector.browseFile" ->
+          fileChoice(id, target);
       case "inspector.cancelSettingDraft" -> cancelDraftChoice(target);
       case "inspector.removeSetting" -> removeSettingChoice(target, false);
       case "inspector.removeSiteSetting" -> removeSettingChoice(target, true);
@@ -208,6 +213,11 @@ final class FormCommands {
       var reference = edits.activeReference();
       return reference != null && reference.canRunAction(id) ? () -> reference.runAction(id) : null;
     });
+  }
+
+  private FormAction fileChoice(String id, ActionTarget target) {
+    if (target == null) return null;
+    return FormAction.deferred(() -> edits.fileCommand(target.member(), id));
   }
 
   private FormAction cancelDraftChoice(ActionTarget target) {

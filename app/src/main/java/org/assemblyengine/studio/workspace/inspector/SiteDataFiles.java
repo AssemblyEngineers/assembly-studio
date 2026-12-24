@@ -1,0 +1,289 @@
+package org.assemblyengine.studio.workspace.inspector;
+
+import java.awt.Component;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.function.BiFunction;
+import java.util.function.Consumer;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.forms.DataFiles;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.kits.EngineKits;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.UnreadReply;
+import org.assemblyengine.studio.ui.FilePickers;
+
+/// The data files of a local site, for the settings of one design file. Files are read off the
+/// event thread. A kit's name comes from the engine, since Studio reads no kit, and its findings
+/// are the ones the engine gives its text or the language server holds for it.
+public final class SiteDataFiles implements DataFiles {
+  private static final String READ = "ae/workspace/kit";
+  private static final long MAX_BYTES = 1 << 20;
+
+  /// What the engine reads in a kit's text: its name, or how many findings stop it reading.
+  private record Read(Optional<String> name, int findings) {}
+
+  private final Path root;
+  private final Path design;
+  private final LanguageServer lsp;
+  private final Consumer<Path> opening;
+  private final Executor files;
+  private final BiFunction<Component, Boolean, Optional<Path>> chooser;
+
+  /// @param root the site's folder
+  /// @param design the design file whose settings are shown, relative to the site
+  /// @param opening opens a file given relative to the site
+  public SiteDataFiles(Path root, Path design, LanguageServer lsp, Consumer<Path> opening) {
+    this(
+        root,
+        design,
+        lsp,
+        opening,
+        work -> Thread.ofVirtual().start(work),
+        (parent, kit) ->
+            FilePickers.file(
+                parent,
+                kit ? "Choose a kit" : "Choose a data file",
+                "Choose",
+                root.resolve("data"),
+                kit ? new String[] {"aekit"} : new String[0]));
+  }
+
+  SiteDataFiles(
+      Path root,
+      Path design,
+      LanguageServer lsp,
+      Consumer<Path> opening,
+      Executor files,
+      BiFunction<Component, Boolean, Optional<Path>> chooser) {
+    this.root = root;
+    this.design = design;
+    this.lsp = lsp;
+    this.opening = opening;
+    this.files = files;
+    this.chooser = chooser;
+  }
+
+  @Override
+  public void list(boolean kits, Consumer<List<Listed>> shown) {
+    files.execute(() -> {
+      var values = new DataValues(root, design);
+      List<String> found;
+      try {
+        found = values.list(kits);
+      } catch (IOException unreadable) {
+        found = List.of();
+      }
+      var listed = new LinkedHashMap<String, Optional<String>>();
+      var paths = new LinkedHashMap<String, Path>();
+      for (var value : found) {
+        listed.put(value, Optional.empty());
+        values.resolve(value, kits).file().ifPresent(file -> paths.put(value, file));
+      }
+      SwingUtilities.invokeLater(() -> {
+        show(listed, shown);
+        name(new ArrayList<>(paths.entrySet()), 0, listed, shown);
+      });
+    });
+  }
+
+  private static void show(Map<String, Optional<String>> listed, Consumer<List<Listed>> shown) {
+    shown.accept(
+        listed.entrySet().stream()
+            .map(entry -> new Listed(entry.getKey(), entry.getValue()))
+            .toList());
+  }
+
+  /// Asks for the kits' names one at a time, so a site with many kits holds one request.
+  private void name(
+      List<Map.Entry<String, Path>> paths,
+      int next,
+      Map<String, Optional<String>> listed,
+      Consumer<List<Listed>> shown) {
+    if (next == paths.size() || EngineKits.unready(lsp.state()) != null) return;
+    var entry = paths.get(next);
+    if (!entry.getValue().toString().endsWith(".aekit")) {
+      name(paths, next + 1, listed, shown);
+      return;
+    }
+    var buffer = lsp.buffer(entry.getValue());
+    files.execute(() -> {
+      var text = buffer.or(() -> text(entry.getValue())).orElse(null);
+      SwingUtilities.invokeLater(() -> {
+        var asked = text == null ? CompletableFuture.<Read>completedFuture(null) : read(text);
+        asked.whenComplete((read, failure) ->
+            SwingUtilities.invokeLater(() -> {
+              if (read != null && read.name().isPresent()) {
+                listed.put(entry.getKey(), read.name());
+                show(listed, shown);
+              }
+              name(paths, next + 1, listed, shown);
+            }));
+      });
+    });
+  }
+
+  private Optional<String> text(Path relative) {
+    try {
+      var file = root.resolve(relative);
+      return Files.size(file) > MAX_BYTES ? Optional.empty() : Optional.of(Files.readString(file));
+    } catch (IOException unreadable) {
+      return Optional.empty();
+    }
+  }
+
+  private CompletableFuture<Read> read(String text) {
+    return lsp.request(READ, Map.of("text", text), lsp.connectionGeneration())
+        .thenApply(UnreadReply.reading(READ, SiteDataFiles::reading));
+  }
+
+  private static Read reading(Object reply) {
+    var result = Json.object(reply);
+    if (result.get("kit") == null)
+      return new Read(Optional.empty(), Json.array(result.get("findings")).size());
+    return new Read(Optional.of((String) Json.object(result.get("kit")).get("name")), 0);
+  }
+
+  @Override
+  public Watch watch(String value, boolean kit, Consumer<State> shown) {
+    var watch = new Followed(value, kit, shown);
+    watch.stop = lsp.onChange(watch::changed);
+    watch.refresh();
+    return watch;
+  }
+
+  @Override
+  public void open(String value) {
+    new DataValues(root, design).resolve(value, false).file().ifPresent(opening);
+  }
+
+  @Override
+  public Optional<Browsed> browse(Component parent, boolean kit) {
+    return chooser
+        .apply(parent, kit)
+        .map(chosen -> {
+          var named = new DataValues(root, design).name(chosen, kit);
+          return named
+              .value()
+              .<Browsed>map(Browsed.Value::new)
+              .orElseGet(() -> new Browsed.Refused(named.refusal().orElseThrow()));
+        });
+  }
+
+  /// One value being followed. Everything but [#changed] runs on the event thread.
+  private final class Followed implements Watch {
+    private final String value;
+    private final boolean kit;
+    private final Consumer<State> shown;
+    private Runnable stop;
+    private boolean closed;
+    private boolean queued;
+    private int looks;
+    private String text;
+    private long connection;
+    private Read read;
+
+    private Followed(String value, boolean kit, Consumer<State> shown) {
+      this.value = value;
+      this.kit = kit;
+      this.shown = shown;
+    }
+
+    /// The server changes often while it compiles, so changes that arrive together are one look.
+    private synchronized void changed() {
+      if (queued) return;
+      queued = true;
+      SwingUtilities.invokeLater(() -> {
+        synchronized (this) {
+          queued = false;
+        }
+        refresh();
+      });
+    }
+
+    @Override
+    public void refresh() {
+      if (closed) return;
+      int look = ++looks;
+      var state = lsp.state();
+      var values = new DataValues(root, design);
+      files.execute(() -> {
+        var target = values.resolve(value, kit);
+        SwingUtilities.invokeLater(() -> found(look, target, state));
+      });
+    }
+
+    private void found(int look, DataValues.Target target, LanguageServer.State state) {
+      if (closed || look != looks) return;
+      var file = target.file().orElse(null);
+      if (file == null || target.problem().isPresent()) {
+        shown.accept(new State(Optional.empty(), target.problem(), file != null));
+        return;
+      }
+      if (!file.toString().endsWith(".aekit") || EngineKits.unready(state) != null) {
+        tell(file, null);
+        return;
+      }
+      var buffer = lsp.buffer(file);
+      files.execute(() -> {
+        var now = buffer.or(() -> text(file)).orElse(null);
+        SwingUtilities.invokeLater(() -> ask(look, file, now));
+      });
+    }
+
+    /// Asks the engine to read the kit, unless it has read this very text on this connection.
+    private void ask(int look, Path file, String now) {
+      if (closed || look != looks) return;
+      long generation = lsp.connectionGeneration();
+      if (now == null || now.equals(text) && generation == connection) {
+        tell(file, now == null ? null : read);
+        return;
+      }
+      SiteDataFiles.this
+          .read(now)
+          .whenComplete((answer, failure) ->
+              SwingUtilities.invokeLater(() -> {
+                if (closed || look != looks) return;
+                if (answer != null) {
+                  text = now;
+                  connection = generation;
+                  read = answer;
+                }
+                tell(file, answer);
+              }));
+    }
+
+    private void tell(Path file, Read answer) {
+      var path = file.toString().replace('\\', '/');
+      int findings =
+          (int) lsp.diagnostics().stream().filter(finding -> finding.file().equals(path)).count();
+      if (answer != null) findings = Math.max(findings, answer.findings());
+      shown.accept(
+          new State(
+              answer == null ? Optional.empty() : answer.name(),
+              findings == 0 ? Optional.empty() : Optional.of(counted(findings)),
+              true));
+    }
+
+    @Override
+    public void close() {
+      if (closed) return;
+      closed = true;
+      stop.run();
+    }
+  }
+
+  private static String counted(int findings) {
+    return findings == 1
+        ? "1 finding in this kit. Open it to see it."
+        : findings + " findings in this kit. Open it to see them.";
+  }
+}

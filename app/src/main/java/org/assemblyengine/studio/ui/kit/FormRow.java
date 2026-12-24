@@ -41,7 +41,10 @@ public final class FormRow extends StudioPanel {
     super(new GridBagLayout());
     setOpaque(false);
     this.field = field;
-    stackedChoice = field instanceof SegmentedChoice<?> || field instanceof DescribedMenu<?>;
+    stackedChoice =
+        field instanceof SegmentedChoice<?>
+            || field instanceof DescribedMenu<?>
+            || field instanceof DataFileField;
     label = StudioTheme.fg(new JLabel(title), "text-secondary");
     var number = field instanceof NumberField editor ? editor : null;
     rangeHint = number == null ? null : StudioTheme.fg(new JLabel(""), "text-muted");

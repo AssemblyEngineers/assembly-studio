@@ -67,6 +67,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.kit.BoxField;
 import org.assemblyengine.studio.ui.kit.CoordinateField;
+import org.assemblyengine.studio.ui.kit.DataFileField;
 import org.assemblyengine.studio.ui.kit.FormRow;
 import org.assemblyengine.studio.ui.kit.NumberField;
 import org.assemblyengine.studio.ui.kit.PicturePicker;
@@ -108,7 +109,8 @@ public final class MemberForm extends StudioPanel {
       List<String> elements,
       Map<String, ReferenceList.Reference> details,
       SettingPictures pictures,
-      BiFunction<Consumer<String>, Runnable, Registration> picker) {
+      BiFunction<Consumer<String>, Runnable, Registration> picker,
+      DataFiles files) {
     public References {
       elements = List.copyOf(elements);
       details = Map.copyOf(details);
@@ -116,7 +118,16 @@ public final class MemberForm extends StudioPanel {
     }
 
     public References(List<String> elements) {
-      this(elements, Map.of(), SettingPictures.NONE, null);
+      this(elements, Map.of(), SettingPictures.NONE, null, null);
+    }
+
+    /// For a form whose settings name no data file.
+    public References(
+        List<String> elements,
+        Map<String, ReferenceList.Reference> details,
+        SettingPictures pictures,
+        BiFunction<Consumer<String>, Runnable, Registration> picker) {
+      this(elements, details, pictures, picker, null);
     }
   }
 
@@ -427,7 +438,12 @@ public final class MemberForm extends StudioPanel {
 
   public void onPickReference(BiFunction<Consumer<String>, Runnable, Registration> picker) {
     references =
-        new References(references.elements(), references.details(), references.pictures(), picker);
+        new References(
+            references.elements(),
+            references.details(),
+            references.pictures(),
+            picker,
+            references.files());
     render();
   }
 
@@ -444,7 +460,12 @@ public final class MemberForm extends StudioPanel {
   /// pictures is picked from tiles instead of a list; every other setting keeps its list.
   public void pictures(SettingPictures source) {
     references =
-        new References(references.elements(), references.details(), source, references.picker());
+        new References(
+            references.elements(),
+            references.details(),
+            source,
+            references.picker(),
+            references.files());
     render();
   }
 
@@ -1352,6 +1373,7 @@ public final class MemberForm extends StudioPanel {
       MemberValue fallback,
       boolean inherited) {
     String text = p.display(type, fallback);
+    if (editor instanceof DataFileField file) editor = file.input();
     if (editor instanceof JTextField field) {
       field.putClientProperty("JTextField.placeholderText", text);
       if (inherited) field.getAccessibleContext().setAccessibleDescription("Site value " + text);
@@ -2353,6 +2375,11 @@ public final class MemberForm extends StudioPanel {
       @Override
       public ReferenceList activeReference() {
         return inputs.references.active();
+      }
+
+      @Override
+      public Runnable fileCommand(Member member, String id) {
+        return inputs.files.command(member.name(), id);
       }
 
       @Override
