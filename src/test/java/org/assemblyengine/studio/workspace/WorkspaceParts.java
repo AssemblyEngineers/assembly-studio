@@ -1,10 +1,12 @@
 package org.assemblyengine.studio.workspace;
 
+import java.awt.Container;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import javax.swing.JTextArea;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -31,6 +33,31 @@ public final class WorkspaceParts {
 
   public static void openText(WorkspaceView view, Path file) {
     view.editorPanel().open(file, 1, 1);
+  }
+
+  /// Whether the selected tab is the text of `file`.
+  public static boolean showsText(WorkspaceView view, Path file) {
+    return file.equals(view.editorPanel().currentFile());
+  }
+
+  /// Types `next` over the first `old` of the text on screen that holds it, leaving the caret after
+  /// it.
+  public static void typeOver(WorkspaceView view, String old, String next) {
+    // These tests are compiled without the editor's library, so they take its area as Swing's.
+    var area = textArea(view, old);
+    int at = area.getText().indexOf(old);
+    area.replaceRange(next, at, at + old.length());
+    area.setCaretPosition(at + next.length());
+  }
+
+  private static JTextArea textArea(Container root, String holding) {
+    for (var child : root.getComponents()) {
+      if (child instanceof JTextArea area && area.isShowing() && area.getText().contains(holding))
+        return area;
+      var match = child instanceof Container nested ? textArea(nested, holding) : null;
+      if (match != null) return match;
+    }
+    return null;
   }
 
   /// An element that waits for a solve, as the engine's finding says it: `cause` is `stale`,
