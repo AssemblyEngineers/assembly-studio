@@ -28,20 +28,29 @@ import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/// A file saved in a text tab, such as a kit or the lock, has no open document to send `didSave`
-/// for, and the save's write record makes the site watcher drop it. So the save itself has to tell
-/// the engine, once. A design file's save is told by `didSave` alone.
+/// A file saved in a plain text tab, such as the lock, has no open document to send `didSave` for,
+/// and the save's write record makes the site watcher drop it. So the save itself has to tell the
+/// engine, once. The save of a design file or a kit, which are open documents, is told by `didSave`
+/// alone.
 class SavedTextTabReachesEngineTest {
   private static final String WATCHED = "workspace/didChangeWatchedFiles ";
 
   @TempDir Path temporary;
 
   @Test
-  void aSavedKitIsReportedToTheEngineOnce() throws Exception {
+  void aSavedKitOutsideTheDataFolderIsReportedToTheEngineOnce() throws Exception {
+    var told = save(Path.of("kits/bad.aekit"), "kit bad {\n", "kit bad {}\n");
+
+    assertEquals(1, told.watched(), "the engine hears of the saved file once");
+    assertEquals(0, told.saved(), "the engine reads no kit there, so it has no open document");
+  }
+
+  @Test
+  void aKitSavedFromItsTextTabIsNotAlsoReportedAsAChangedFile() throws Exception {
     var told = save(Path.of("data/kits/bad.aekit"), "kit bad {\n", "kit bad {}\n");
 
-    assertEquals(1, told.watched(), "the engine hears of the saved kit once");
-    assertEquals(0, told.saved(), "a kit has no open document");
+    assertEquals(0, told.watched(), "a second report would start a second check");
+    assertEquals(1, told.saved());
   }
 
   @Test

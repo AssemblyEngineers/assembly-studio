@@ -10,8 +10,9 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// A change the site watcher sees to a design file is a new source edit only when the file now
 /// differs from what Studio has open for it.
@@ -52,9 +53,11 @@ class WatchedSourceChangeTest {
     return List.of("python3", script.toString());
   }
 
-  @Test
-  void diskTextEqualToTheOpenBufferIsNotASourceChange() throws Exception {
-    var design = directory.resolve("site.ae");
+  @ParameterizedTest
+  @ValueSource(strings = {"site.ae", "data/kits/wall.aekit"})
+  void diskTextEqualToTheOpenBufferIsNotASourceChange(String path) throws Exception {
+    var design = directory.resolve(path);
+    Files.createDirectories(design.getParent());
     Files.writeString(design, "site before\n");
     var heard = new AtomicInteger();
     try (var server = new LiveLanguageServer(command(directory), directory)) {

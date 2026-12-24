@@ -24,6 +24,15 @@ public final class DesignFiles {
         && !normalized.startsWith(Path.of(".ae", "libraries"));
   }
 
+  /// Whether the engine reads the file at `file`, a path inside `site`, as a kit (R-LSP-178): an
+  /// `.aekit` in the data folder of the site or of a locked library. Such a file is opened with the
+  /// language server as a design file is. Any other file would be read as a design file.
+  public static boolean isKit(Path site, Path file) {
+    var path = file.normalize();
+    if (path.isAbsolute() || !path.toString().endsWith(".aekit")) return false;
+    return path.startsWith("data") || LibraryStore.libraryOf(site, site.resolve(path)) != null;
+  }
+
   /// Creates an empty temporary file beside `target` with the mode any new file gets.
   ///
   /// @param prefix the start of the temporary file's name, so a crash that leaves one is

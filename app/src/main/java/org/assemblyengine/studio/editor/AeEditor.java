@@ -87,8 +87,7 @@ public final class AeEditor {
     this.diskText = diskText;
 
     area = new InlineSourceArea(diskText);
-    area.getAccessibleContext()
-        .setAccessibleName((designFile ? "Design file " : "Text file ") + file);
+    area.getAccessibleContext().setAccessibleName(kind(file, designFile) + file);
     configureArea(designFile);
     scroll = new EditorScrollPane(area);
     // Keep the gutter lane in place so a new finding cannot shift the source sideways.
@@ -108,8 +107,14 @@ public final class AeEditor {
     removeThemeListener = StudioTheme.onSwitch(this::restyle);
   }
 
+  /// Whether the language server holds this buffer: a design file's, or a kit's.
   public boolean isDesignFile() {
     return documentation != null;
+  }
+
+  private static String kind(Path file, boolean designFile) {
+    if (!designFile) return "Text file ";
+    return file.toString().endsWith(".aekit") ? "Kit file " : "Design file ";
   }
 
   private void installDesignTools() {
