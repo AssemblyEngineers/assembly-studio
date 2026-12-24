@@ -25,10 +25,10 @@ public final class DockArea extends StudioPanel implements DockHost {
   private final JPanel tools = slot();
   private final JPanel bottom = slot();
   private final JPanel preview = slot();
-  private final JSplitPane previewSplit = split(JSplitPane.HORIZONTAL_SPLIT, editor, preview, 0.5);
-  private final JSplitPane center = split(JSplitPane.VERTICAL_SPLIT, previewSplit, bottom, 1);
-  private final JSplitPane inner = split(JSplitPane.HORIZONTAL_SPLIT, center, tools, 1);
-  private final JSplitPane outer = split(JSplitPane.HORIZONTAL_SPLIT, navigation, inner, 0);
+  private final Splitter previewSplit = split(JSplitPane.HORIZONTAL_SPLIT, editor, preview, 0.5);
+  private final Splitter center = split(JSplitPane.VERTICAL_SPLIT, previewSplit, bottom, 1);
+  private final Splitter inner = split(JSplitPane.HORIZONTAL_SPLIT, center, tools, 1);
+  private final Splitter outer = split(JSplitPane.HORIZONTAL_SPLIT, navigation, inner, 0);
   private final DockOverlay overlay;
   private DockStripe stripe;
   private PaneLayout layout;
@@ -93,13 +93,15 @@ public final class DockArea extends StudioPanel implements DockHost {
     preview.setMinimumSize(new Dimension(0, 0));
   }
 
-  private void watchDivider(JSplitPane split, Runnable remember) {
+  private void watchDivider(Splitter split, Runnable remember) {
     // Mouse and keyboard moves both change the location. Ignore the writes made during layout, and
     // those of a keyboard resize, which records its moves when the builder keeps them.
     split.addPropertyChangeListener(
         JSplitPane.DIVIDER_LOCATION_PROPERTY,
         ignored -> {
-          if (!resizing && split.getClientProperty(PaneResize.PENDING) == null) remember.run();
+          if (resizing || split.layingOut()) return;
+          if (split.getClientProperty(PaneResize.PENDING) == null) remember.run();
+          placeInside(split);
         });
     split.putClientProperty(
         PaneResize.SAVE,
@@ -117,6 +119,21 @@ public final class DockArea extends StudioPanel implements DockHost {
                   sizeRevision++;
                 }
               });
+    }
+  }
+
+  /// A divider changes the room of the splits inside it, such as the editor and preview beside the
+  /// Site pane. They are placed again from their chosen sizes.
+  private void placeInside(Splitter moved) {
+    if (moved == previewSplit) return;
+    resizing = true;
+    try {
+      moved.doLayout();
+      if (moved == outer) placeRightColumn();
+      center.doLayout();
+      layoutPreviewDivider();
+    } finally {
+      resizing = false;
     }
   }
 
@@ -151,8 +168,7 @@ public final class DockArea extends StudioPanel implements DockHost {
     return new StudioPanel(new BorderLayout());
   }
 
-  private static JSplitPane split(
-      int direction, JComponent first, JComponent second, double weight) {
+  private static Splitter split(int direction, JComponent first, JComponent second, double weight) {
     return new Splitter(direction, first, second, weight);
   }
 
@@ -247,7 +263,6 @@ public final class DockArea extends StudioPanel implements DockHost {
     boolean nextStacked = PaneLayout.stacked(getWidth(), right, shapeSelected);
     if (nextCompact != compact) {
       overlay.dismiss();
-      rememberNavigationWidth();
       compact = nextCompact;
       navigation.setVisible(!compact && navigationOpen);
       stripe.setSelected(DockStripe.SHOW_SITE, navigation.isVisible());
@@ -295,8 +310,6 @@ public final class DockArea extends StudioPanel implements DockHost {
     boolean sizeChanged = lastWidth != getWidth() || lastHeight != getHeight();
     resizing = true;
     try {
-      // The right width is read from the old child geometry, before the parent lays it out.
-      if (sizeChanged && lastWidth > 0) rememberRightWidth();
       sizeNavigationOnFirstLayout();
       updateShape();
       super.doLayout();
@@ -325,13 +338,17 @@ public final class DockArea extends StudioPanel implements DockHost {
     outer.doLayout();
     if (navigation.isVisible()) outer.setDividerLocation(navigationWidth);
     outer.doLayout();
+    placeRightColumn();
+    center.doLayout();
+    if (lastHeight < 0 && bottom.isVisible() && !expanded) openBottom();
+    layoutPreviewDivider();
+  }
+
+  private void placeRightColumn() {
     inner.doLayout();
     if (tools.isVisible())
       inner.setDividerLocation(Math.max(0, inner.getWidth() - inner.getDividerSize() - rightWidth));
     inner.doLayout();
-    center.doLayout();
-    if (lastHeight < 0 && bottom.isVisible() && !expanded) openBottom();
-    layoutPreviewDivider();
   }
 
   private void layoutPreviewDivider() {
@@ -401,9 +418,16 @@ public final class DockArea extends StudioPanel implements DockHost {
 
   private void openBottom() {
     bottom.setVisible(true);
-    center.doLayout();
-    center.setDividerLocation(1 - bottomShare);
-    center.doLayout();
+    // Rounding the share to a pixel and back is not a choice of another share.
+    boolean within = resizing;
+    resizing = true;
+    try {
+      center.doLayout();
+      center.setDividerLocation(1 - bottomShare);
+      center.doLayout();
+    } finally {
+      resizing = within;
+    }
     revalidate();
   }
 
@@ -457,7 +481,6 @@ public final class DockArea extends StudioPanel implements DockHost {
       previewOpen = false;
       preview.setVisible(false);
     } else if (layout.right().contains(spec)) {
-      rightWidth = tools.getWidth();
       tools.setVisible(false);
     }
     lastWidth = -1;
@@ -556,7 +579,6 @@ public final class DockArea extends StudioPanel implements DockHost {
       else focusPane(layout.left().getFirst().id());
       return;
     }
-    if (navigationOpen) navigationWidth = outer.getDividerLocation();
     navigationOpen = !navigationOpen;
     navigation.setVisible(navigationOpen);
     if (navigationOpen) outer.setDividerLocation(navigationWidth);

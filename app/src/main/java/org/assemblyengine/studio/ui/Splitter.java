@@ -27,6 +27,7 @@ public final class Splitter extends JSplitPane {
   private boolean card;
   private DividerGlide glide;
   private Runnable glideEnd = () -> {};
+  private boolean layingOut;
   public static final String DEFAULT_LOCATION = "studio.resetSplit";
   private static final Dimension MINIMUM = new Dimension(160, 90);
 
@@ -181,12 +182,24 @@ public final class Splitter extends JSplitPane {
     return false;
   }
 
+  /// Whether the split is placing its own panes. A divider location it writes then is where a limit
+  /// holds the divider, and not a move.
+  public boolean layingOut() {
+    return layingOut;
+  }
+
   @Override
   public void doLayout() {
-    // The superclass constructor can lay out before the glide exists.
-    if (glide != null && glide.gliding()) glide.layout();
-    else super.doLayout();
-    if (getUI() instanceof LineUI ui) ui.widen();
+    boolean nested = layingOut;
+    layingOut = true;
+    try {
+      // The superclass constructor can lay out before the glide exists.
+      if (glide != null && glide.gliding()) glide.layout();
+      else super.doLayout();
+      if (getUI() instanceof LineUI ui) ui.widen();
+    } finally {
+      layingOut = nested;
+    }
   }
 
   private static final class LineUI extends BasicSplitPaneUI {

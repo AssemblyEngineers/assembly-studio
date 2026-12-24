@@ -563,6 +563,145 @@ public class DockAreaTest {
     });
   }
 
+  /// Swing lays a split out on its own, being its own validate root, and squeezes the right column
+  /// where there is no room. That is not the width the builder chose for it.
+  @Test
+  void aSqueezedRightColumnIsNotRecorded() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var context = new FakeContext();
+      var area = area(context, new ToolWindow("site", "Site", "folder"));
+      try {
+        var defaults = area.sizes();
+        var chosen =
+            new PaneLayout.Sizes(defaults.left(), 600, defaults.editor(), defaults.bottom());
+        area.sizes(chosen);
+        area.setSize(1900, 700);
+        layoutTree(area);
+        paint(area);
+        var column = find(area, "Inspector");
+        var split = ancestorSplit(column, JSplitPane.HORIZONTAL_SPLIT);
+        squeeze(split, split.getRightComponent(), chosen.right());
+        area.setSize(1800, 700);
+        layoutTree(area);
+        assertEquals(chosen.right(), area.sizes().right(), "after a resize");
+        paint(area);
+        squeeze(split, split.getRightComponent(), chosen.right());
+        focused(column, () -> area.togglePane("inspector"));
+        assertFalse(split.getRightComponent().isVisible(), "closed");
+        assertEquals(chosen.right(), area.sizes().right(), "after closing the column");
+      } finally {
+        area.dispose();
+        context.siteActions().close();
+      }
+    });
+  }
+
+  @Test
+  void aSqueezedSiteColumnIsNotRecorded() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var context = new FakeContext();
+      var area = area(context, new ToolWindow("site", "Site", "folder"));
+      try {
+        var defaults = area.sizes();
+        var chosen =
+            new PaneLayout.Sizes(500, defaults.right(), defaults.editor(), defaults.bottom());
+        area.sizes(chosen);
+        area.setSize(1900, 700);
+        layoutTree(area);
+        paint(area);
+        var split = ancestorSplit(find(area, "Site"), JSplitPane.HORIZONTAL_SPLIT);
+        squeeze(split, split.getLeftComponent(), chosen.left());
+        area.toggleLeft();
+        assertEquals(chosen.left(), area.sizes().left(), "after closing the column");
+        area.toggleLeft();
+        layoutTree(area);
+        paint(area);
+        squeeze(split, split.getLeftComponent(), chosen.left());
+        area.setSize(900, 700);
+        layoutTree(area);
+        assertEquals(chosen.left(), area.sizes().left(), "after the window narrows");
+      } finally {
+        area.dispose();
+        context.siteActions().close();
+      }
+    });
+  }
+
+  private static void squeeze(JSplitPane split, Component column, int width) {
+    split.setSize(width + 100, split.getHeight());
+    layoutTree(split);
+    assertTrue(column.getWidth() < width, "squeezed to " + column.getWidth());
+  }
+
+  /// A headless window gives no focus, and a pane's toggle closes it only when it has it.
+  private static void focused(Component owner, Runnable action) {
+    KeyboardFocusManager.setCurrentKeyboardFocusManager(
+        new DefaultKeyboardFocusManager() {
+          @Override
+          public Component getFocusOwner() {
+            return owner;
+          }
+        });
+    try {
+      action.run();
+    } finally {
+      KeyboardFocusManager.setCurrentKeyboardFocusManager(null);
+    }
+  }
+
+  /// Moving a divider lays out the splits inside it, and those writes choose nothing. They only
+  /// happen once a split has been painted.
+  @Test
+  void movingOneDividerRecordsNoOther() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var context = new FakeContext();
+      var area = area(context, new ToolWindow("site", "Site", "folder"));
+      try {
+        var defaults = area.sizes();
+        var chosen = new PaneLayout.Sizes(defaults.left(), 340, .7, defaults.bottom());
+        area.sizes(chosen);
+        area.setSize(1300, 700);
+        layoutTree(area);
+        paint(area);
+        var pair = ancestorSplit(find(area, "Editor"), JSplitPane.HORIZONTAL_SPLIT);
+        var site = PaneResize.dividers(area).getFirst();
+        int pairAt = pair.getDividerLocation();
+        int columnWidth = find(area, "Inspector").getWidth();
+        for (int finish : List.of(KeyEvent.VK_ESCAPE, KeyEvent.VK_ENTER)) {
+          var mode = PaneResize.start(area, ignored -> {}, () -> {});
+          for (int i = 0; i < 8 && mode.current() != site; i++)
+            pressResizeKey(mode, area, KeyEvent.VK_TAB);
+          assertSame(site, mode.current());
+          for (int i = 0; i < 60; i++) pressResizeKey(mode, area, KeyEvent.VK_RIGHT);
+          paint(area);
+          pressResizeKey(mode, area, finish);
+          paint(area);
+          assertEquals(chosen.editor(), area.sizes().editor(), "editor share");
+          assertEquals(chosen.right(), area.sizes().right(), "right column");
+          assertEquals(chosen.bottom(), area.sizes().bottom(), "drawer share");
+          if (finish == KeyEvent.VK_ESCAPE) {
+            assertEquals(pairAt, pair.getDividerLocation(), 1, "the pair is put back");
+            assertEquals(columnWidth, find(area, "Inspector").getWidth(), 1, "and the column");
+          }
+        }
+      } finally {
+        area.dispose();
+        context.siteActions().close();
+      }
+    });
+  }
+
+  private static void paint(DockArea area) {
+    var image = new BufferedImage(area.getWidth(), area.getHeight(), BufferedImage.TYPE_INT_ARGB);
+    var graphics = image.createGraphics();
+    try {
+      area.paint(graphics);
+    } finally {
+      graphics.dispose();
+    }
+    layoutTree(area);
+  }
+
   private static void resizePreviewByKeyboard(DockArea area, JSplitPane split, int finishKey) {
     var mode = PaneResize.start(area, ignored -> {}, () -> {});
     assertNotNull(mode);
