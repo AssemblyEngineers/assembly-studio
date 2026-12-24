@@ -31,6 +31,8 @@ import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SOURCES = ROOT / "tools/macos-app"
+# How Finder shows the disk image, see window.py there.
+WINDOW = SOURCES / "image"
 OUTPUT = ROOT / "build/mac-app"
 ICONS = ROOT / "app/src/main/resources/org/assemblyengine/studio/brand"
 NAME = "Assembly Studio"
@@ -233,6 +235,13 @@ def build_image(bundle, number, signer):
     with tempfile.TemporaryDirectory(prefix="studio-image-") as temp:
         run("/usr/bin/ditto", bundle, pathlib.Path(temp) / bundle.name)
         (pathlib.Path(temp) / "Applications").symlink_to("/Applications")
+        pictures = pathlib.Path(temp) / ".background"
+        pictures.mkdir()
+        # One file with both sizes, so Finder picks the one that suits the display.
+        run("/usr/bin/tiffutil", "-cathidpicheck", WINDOW / "background.png",
+            WINDOW / "background@2x.png", "-out", pictures / "background.tiff",
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        shutil.copy(WINDOW / "DS_Store", pathlib.Path(temp) / ".DS_Store")
         run("/usr/bin/hdiutil", "create", "-quiet", "-fs", "HFS+", "-format", "ULFO",
             "-volname", NAME, "-srcfolder", temp, image)
     signer.sign(image)
