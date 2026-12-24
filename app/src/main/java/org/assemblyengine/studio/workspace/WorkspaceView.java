@@ -331,6 +331,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final TasksPopover tasks;
   private final EditorPanel editor;
   private final DesignFileWorkflow designFileWorkflow;
+  private final KitCommands kitCommands = new KitCommands(new KitWindow());
   private final Editing editing;
   private final ServerBanners banners;
   private final SiteTree tree;
@@ -1054,6 +1055,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return planPane.inspectedReason(form, id, result, reason);
   }
 
+  private void closeFileCreation() {
+    designFileWorkflow.close();
+    kitCommands.close();
+  }
+
   /// Built after the review and the agent, whose work a new file must not join.
   private DesignFileWorkflow createDesignFiles(WorkspacePrompts prompts) {
     var workflow =
@@ -1075,7 +1081,87 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return workflow;
   }
 
-  /// What the window answers and follows for the design file workflow.
+  /// What the window answers and follows for the design file workflow. The window as the commands
+  /// that make and change kits see it.
+  private final class KitWindow implements KitCommands.Window {
+    @Override
+    public Path root() {
+      return site.root();
+    }
+
+    @Override
+    public boolean demo() {
+      return site.isDemo();
+    }
+
+    @Override
+    public LanguageServer language() {
+      return lsp;
+    }
+
+    @Override
+    public KitPanes kits() {
+      return kitPanes;
+    }
+
+    @Override
+    public String creationUnavailableReason() {
+      return designFileWorkflow.creationUnavailableReason("kit");
+    }
+
+    @Override
+    public List<Path> designFiles() {
+      return site.designFiles();
+    }
+
+    @Override
+    public Optional<String> openText(Path file) {
+      return editor.openDesignText(file);
+    }
+
+    @Override
+    public <T> void read(Supplier<T> work, Consumer<T> done) {
+      Thread.ofVirtual()
+          .start(() -> {
+            var result = work.get();
+            SwingUtilities.invokeLater(() -> done.accept(result));
+          });
+    }
+
+    @Override
+    public <T> void write(Supplier<T> work, Consumer<T> done) {
+      editor.siteIo(work, done);
+    }
+
+    @Override
+    public Path blockList() {
+      return inputs == null ? null : inputs.blockListFile();
+    }
+
+    @Override
+    public void show(String title, DialogScaffold dialog) {
+      dialogs.showFileDialog(title, dialog);
+    }
+
+    @Override
+    public void say(String message) {
+      status.message(message);
+    }
+
+    @Override
+    public void created(Path file) {
+      reviewedSiteChanged(new SiteDiskChange.Written(List.of(file)));
+      // The engine's own watcher may not be running.
+      lsp.watchedFileChanged(file, LanguageServer.FileEvent.CREATED);
+      refreshSiteFiles();
+    }
+
+    @Override
+    public void open(Path file) {
+      kitPanes().openKit(file, true);
+    }
+  }
+
   private final class DesignFileCoordination implements DesignFileWorkflow.Coordination {
     @Override
     public boolean agentWriting() {
@@ -1119,6 +1205,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     bindFiles(text);
     bindEditing();
     bindNavigation();
+    kitCommands.bind(commands);
     bindShell();
     bindPanes();
     bindEngine();
@@ -3717,12 +3804,20 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void saveFocusedFile() {
     var kit = focusedKit();
+    var empty = kit == null ? focusedEmptyKit() : null;
     if (kit != null) kitPanes.save(kit);
+    else if (empty != null) kitPanes.saveDocument(empty.document());
     else documents.saveCurrent();
   }
 
   private String saveReason(EditorCommands text) {
     var kit = focusedKit();
+    var empty = kit == null ? focusedEmptyKit() : null;
+    if (empty != null) {
+      if (empty.readOnly() != null) return empty.readOnly();
+      if (empty.text().saving()) return "Wait for the kit to finish saving.";
+      return empty.text().unsaved() ? null : "The kit has no unsaved changes.";
+    }
     if (kit == null) {
       var reason = text.fileReason();
       return reason != null ? reason : editor.currentReadOnlyReason();
@@ -4154,7 +4249,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             built(solves, () -> solves.close()),
             built(editing, () -> editing.replay().close()),
             built(editing, () -> editing.rename().close()),
-            built(designFileWorkflow, () -> designFileWorkflow.close()),
+            built(designFileWorkflow, () -> closeFileCreation()),
             built(closing, () -> closing.close()),
             built(documents, () -> documents.close()),
             built(workFocus, () -> workFocus.close()),
@@ -4361,6 +4456,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private KitEditor focusedKit() {
     return kitPanes == null ? null : kitPanes.focused();
+  }
+
+  private KitPanes.Target focusedEmptyKit() {
+    return kitPanes == null ? null : kitPanes.keysOnEmptyKit();
   }
 
   /// The open kit panes, made on first use so a site whose extensions offer no kit has none.

@@ -1140,6 +1140,9 @@ class KitPreviewTest {
       public void opened(KitEditor grid) {
         opened.accept(grid);
       }
+
+      @Override
+      public void save() {}
     };
   }
 

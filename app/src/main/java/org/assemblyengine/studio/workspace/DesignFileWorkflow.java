@@ -102,17 +102,24 @@ final class DesignFileWorkflow {
   }
 
   String creationUnavailableReason() {
-    if (closed) return "This site is closed.";
-    if (site.isDemo()) return "Creating a design file requires a local site.";
-    var busy = editor.busyReason();
-    return busy != null ? busy : creationContextUnavailableReason();
+    return creationUnavailableReason("design file");
   }
 
-  private String creationContextUnavailableReason() {
+  /// Why no file can be created now, or null when one can.
+  ///
+  /// @param what what the builder is creating, such as a design file
+  String creationUnavailableReason(String what) {
+    if (closed) return "This site is closed.";
+    if (site.isDemo()) return "Creating a " + what + " requires a local site.";
+    var busy = editor.busyReason();
+    return busy != null ? busy : creationContextUnavailableReason(what);
+  }
+
+  private String creationContextUnavailableReason(String what) {
     // A file that appears during a turn or an open review would be counted as the agent's change.
     if (coordination.agentWriting())
-      return "Wait for the agent to finish before creating a design file.";
-    if (reviewOpen.getAsBoolean()) return "Finish the open review before creating a design file.";
+      return "Wait for the agent to finish before creating a " + what + ".";
+    if (reviewOpen.getAsBoolean()) return "Finish the open review before creating a " + what + ".";
     return null;
   }
 
@@ -199,7 +206,7 @@ final class DesignFileWorkflow {
         () -> {
           if (closed) return "This site is closed.";
           if (!active.getAsBoolean()) return "The move was cancelled.";
-          return offer.existing() == null ? creationContextUnavailableReason() : null;
+          return offer.existing() == null ? creationContextUnavailableReason("design file") : null;
         },
         outcome -> {
           if (closed) return;

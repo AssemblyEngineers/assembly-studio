@@ -4,8 +4,11 @@ import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 import java.awt.KeyboardFocusManager;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.stream.Stream;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -48,6 +51,9 @@ public final class KitView extends StudioPanel {
 
     /// The grid is ready, for the host to wire its saving and focus.
     void opened(KitEditor editor);
+
+    /// Saves the kit's text, for a kit with no section and so no grid to save from.
+    void save();
   }
 
   private final KitDocument text;
@@ -64,6 +70,8 @@ public final class KitView extends StudioPanel {
   private boolean closed;
   // Where to put the grid's cursor once there is a grid.
   private EngineKits.Cell wanted;
+  // The buttons of the grid's headings, each with its command.
+  private final List<JButton> gridActions = new ArrayList<>();
 
   /// @param readOnly why this kit takes no painting, or null when it does
   public KitView(
@@ -104,6 +112,23 @@ public final class KitView extends StudioPanel {
 
   public String shownPath() {
     return shownPath;
+  }
+
+  /// The name of the section on the grid, or empty while there is none.
+  public Optional<String> selectedSection() {
+    var grid = editor();
+    return grid == null ? Optional.empty() : Optional.of(grid.selectedSection());
+  }
+
+  /// Chooses a role or a brace to paint with, while there is a grid.
+  public void choosePaint(String name) {
+    var grid = editor();
+    if (grid != null) grid.chooseFill(name);
+  }
+
+  /// Whether the pane shows a kit with no section, which has no grid to take Save from.
+  public boolean showsNoSections() {
+    return text.reading() instanceof EngineKits.Grids grids && grids.kit().sections().isEmpty();
   }
 
   /// Asks for the text where the grid's cursor is, or at the first finding while there is no grid.
@@ -203,11 +228,7 @@ public final class KitView extends StudioPanel {
 
   private void showGrid(EngineKits.Grids grids) {
     if (grids.kit().sections().isEmpty()) {
-      showState(
-          "empty",
-          "No sections to paint",
-          "This kit reads, but it has no section to show as a grid.",
-          null);
+      showEmpty(grids);
       return;
     }
     boolean first = editor == null;
@@ -221,6 +242,8 @@ public final class KitView extends StudioPanel {
               readOnly,
               readOnly == null ? new EngineKits(engine) : null);
       editor.addHeaderAction(textButton(this::showText));
+      editor.addSectionsAction(gridAction("kit.new-section", "New section…"));
+      editor.addPaintsAction(gridAction("kit.add-role", "Add role…"));
     } else {
       editor.show(grids);
     }
@@ -234,16 +257,76 @@ public final class KitView extends StudioPanel {
       if (first) host.opened(editor);
     }
     goToWanted();
+    followActions();
+  }
+
+  private void followActions() {
+    for (var button : gridActions)
+      Buttons.block(
+          button, host.unavailableReason((String) button.getClientProperty("studio.actionId")));
+  }
+
+  private JButton gridAction(String id, String name) {
+    var button = Buttons.quiet(Icons.get("plus"), name, Buttons.Height.COMPACT);
+    button.setName(id);
+    button.putClientProperty("studio.actionId", id);
+    button.addActionListener(event -> host.run(id));
+    gridActions.add(button);
+    return button;
+  }
+
+  /// A kit with no section, and the way to give it one.
+  private void showEmpty(EngineKits.Grids grids) {
+    int paints = grids.kit().fills().size();
+    var held =
+        switch (paints) {
+          case 0 -> "It has no role yet either.";
+          case 1 -> "It has 1 role or brace.";
+          default -> "It has " + paints + " roles and braces.";
+        };
+    var sectionReason = host.unavailableReason("kit.new-section");
+    var roleReason = host.unavailableReason("kit.add-role");
+    boolean savable = readOnly == null && text.unsaved();
+    var state = Arrays.asList("empty", held, savable, sectionReason, roleReason);
+    if (state.equals(shown)) return;
+    var add = emptyAction("kit.new-section", Buttons.secondary("New section…"), sectionReason);
+    var actions = new ArrayList<JButton>();
+    actions.add(emptyAction("kit.add-role", Buttons.secondary("Add role…"), roleReason));
+    if (savable) {
+      var save = Buttons.secondary("Save kit");
+      save.setName("kitSave");
+      save.addActionListener(event -> host.save());
+      actions.add(save);
+    }
+    showState(
+        state,
+        "No sections yet",
+        "A section is a grid of cells across the path. " + held,
+        add,
+        actions);
+  }
+
+  private JButton emptyAction(String id, JButton button, String reason) {
+    button.setName(id);
+    button.putClientProperty("studio.actionId", id);
+    button.addActionListener(event -> host.run(id));
+    Buttons.block(button, reason);
+    return button;
   }
 
   private void showState(Object state, String title, String message, JButton action) {
+    showState(state, title, message, action, List.of());
+  }
+
+  private void showState(
+      Object state, String title, String message, JButton action, List<JButton> header) {
     if (state.equals(shown)) return;
     var explanation = message == null ? null : Ui.small(message, "text-secondary");
     var empty = new EmptyState("inspect", Ui.heading(title), explanation, action);
     empty.setName("kitState");
     // The dock's bottom region is short, and the usual margin would cut the action off.
     empty.setBorder(null);
-    show(state, empty, 1, 1);
+    show(state, empty, 1, 1, header);
   }
 
   private void showFindings(List<EngineKits.Finding> findings) {
@@ -270,17 +353,19 @@ public final class KitView extends StudioPanel {
     scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
     scroll.getVerticalScrollBar().setUnitIncrement(StudioTheme.px("row-height-compact"));
     var first = findings.getFirst();
-    show(findings, scroll, first.line(), first.column());
+    show(findings, scroll, first.line(), first.column(), List.of());
   }
 
   /// A state under the same header the grid has: the file, and its text one step away.
-  private void show(Object state, JComponent content, int line, int column) {
+  private void show(Object state, JComponent content, int line, int column, List<JButton> actions) {
     int pad = StudioTheme.px("space-12");
     var header = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
     header.setOpaque(false);
     header.add(Ui.title(shownPath), BorderLayout.WEST);
-    var commands = new StudioPanel(new FlowLayout(FlowLayout.TRAILING, 0, 0));
+    var commands =
+        new StudioPanel(new FlowLayout(FlowLayout.TRAILING, StudioTheme.px("space-8"), 0));
     commands.setOpaque(false);
+    actions.forEach(commands::add);
     commands.add(textButton(() -> host.openAsText(line, column)));
     header.add(commands, BorderLayout.EAST);
     var page = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-8")));

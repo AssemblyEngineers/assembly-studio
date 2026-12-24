@@ -753,6 +753,9 @@ final class MenuBarsTest {
           IntStream.range(0, demo.getMenuCount())
               .anyMatch(i -> demo.getMenu(i).getText().equals("Agent")));
       assertTrue(structure(topMenu(demo, "File")).contains("checkpoint.recover"));
+      // A demo has no kit of its own to make or change, so neither menu offers to.
+      assertFalse(structure(topMenu(demo, "File")).contains("kit.new"));
+      assertFalse(structure(topMenu(demo, "Edit")).contains("› Kit"));
       assertEquals(
           List.of(
               "plan.repeat",

@@ -439,6 +439,7 @@ public final class MenuBars {
             surface,
             "file.new-design",
             "file.add-example-design",
+            "kit.new",
             SEPARATOR,
             "file.open-site",
             "file.open-kit",
@@ -467,35 +468,59 @@ public final class MenuBars {
     return file;
   }
 
-  private static JMenu editMenu(ActionContext context, Surface surface) {
-    var edit =
+  private static void editItems(JMenu menu, ActionContext context, Surface surface) {
+    addItems(
+        menu,
+        context,
+        surface,
+        "edit.undo",
+        "edit.redo",
+        SEPARATOR,
+        "edit.cut",
+        "edit.copy",
+        "edit.paste",
+        "edit.delete",
+        "edit.select-all",
+        SEPARATOR,
+        "edit.find",
+        "edit.replace",
+        "edit.rename-element");
+    addItems(
+        menu,
+        context,
+        surface,
+        SEPARATOR,
+        "annotations.add-by-click",
+        "annotations.add-box",
+        "annotations.add-at");
+    var kit =
         menu(
-            "Edit",
-            'E',
+            "Kit",
+            'K',
             context,
             surface,
-            "edit.undo",
-            "edit.redo",
+            "kit.new-section",
+            "kit.duplicate-section",
+            "kit.rename-section",
+            "kit.delete-section",
             SEPARATOR,
-            "edit.cut",
-            "edit.copy",
-            "edit.paste",
-            "edit.delete",
-            "edit.select-all",
-            SEPARATOR,
-            "edit.find",
-            "edit.replace",
-            "edit.rename-element",
-            SEPARATOR,
-            "annotations.add-by-click",
-            "annotations.add-box",
-            "annotations.add-at",
-            SEPARATOR,
-            "edit.complete",
-            "edit.format-document",
-            "edit.format",
-            "edit.check-format",
-            "edit.toggle-comment");
+            "kit.add-role");
+    if (kit.getMenuComponentCount() > 0) separate(menu);
+    addSubmenu(menu, kit);
+    addItems(
+        menu,
+        context,
+        surface,
+        SEPARATOR,
+        "edit.complete",
+        "edit.format-document",
+        "edit.format",
+        "edit.check-format",
+        "edit.toggle-comment");
+  }
+
+  private static JMenu editMenu(ActionContext context, Surface surface) {
+    var edit = menu("Edit", 'E', context, surface, menu -> editItems(menu, context, surface));
     if (surface.pathsOnly()) return edit;
     edit.addMenuListener(
         new MenuListener() {

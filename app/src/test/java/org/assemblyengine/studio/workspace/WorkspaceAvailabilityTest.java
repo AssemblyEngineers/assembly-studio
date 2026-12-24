@@ -192,6 +192,7 @@ class WorkspaceAvailabilityTest {
   private static final Set<String> LOCAL_DISABLED =
       ids(
           """
+          kit.new kit.new-section kit.duplicate-section kit.rename-section kit.delete-section kit.add-role
           file.next-tab file.previous-tab file.move-tab-left file.move-tab-right file.start-from-server file.locate-recent-site file.compare-with-disk file.reload-from-disk file.keep-my-version
           file.open-recent-site file.retry-recent-site file.remove-missing-sites
           file.toggle-missing-sites file.remove-missing-site view.overlay-layers view.pick-profile-marker view.pick-overlay-item
@@ -300,6 +301,7 @@ class WorkspaceAvailabilityTest {
   private static final Set<String> DEMO_DISABLED =
       ids(
           """
+          kit.new kit.new-section kit.duplicate-section kit.rename-section kit.delete-section kit.add-role
           edit.undo edit.redo edit.complete edit.format edit.check-format file.start-from-server
           edit.rename-element file.new-design file.add-example-design file.move-tab-right file.open-kit
           file.open-recent-site file.retry-recent-site file.remove-missing-sites file.compare-with-disk file.reload-from-disk file.keep-my-version
