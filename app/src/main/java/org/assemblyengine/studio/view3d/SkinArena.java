@@ -1,5 +1,13 @@
 package org.assemblyengine.studio.view3d;
 
+import static org.assemblyengine.studio.view3d.NativeResources.alloc;
+import static org.assemblyengine.studio.view3d.NativeResources.allocInts;
+import static org.assemblyengine.studio.view3d.NativeResources.calloc;
+import static org.assemblyengine.studio.view3d.NativeResources.deleteBuffer;
+import static org.assemblyengine.studio.view3d.NativeResources.deleteVertexArray;
+import static org.assemblyengine.studio.view3d.NativeResources.free;
+import static org.assemblyengine.studio.view3d.NativeResources.newBuffer;
+import static org.assemblyengine.studio.view3d.NativeResources.newVertexArray;
 import static org.lwjgl.opengl.GL11C.GL_FLOAT;
 import static org.lwjgl.opengl.GL11C.GL_TRIANGLES;
 import static org.lwjgl.opengl.GL11C.GL_UNSIGNED_BYTE;
@@ -12,14 +20,10 @@ import static org.lwjgl.opengl.GL15C.GL_STATIC_DRAW;
 import static org.lwjgl.opengl.GL15C.glBindBuffer;
 import static org.lwjgl.opengl.GL15C.glBufferData;
 import static org.lwjgl.opengl.GL15C.glBufferSubData;
-import static org.lwjgl.opengl.GL15C.glDeleteBuffers;
-import static org.lwjgl.opengl.GL15C.glGenBuffers;
 import static org.lwjgl.opengl.GL20C.glEnableVertexAttribArray;
 import static org.lwjgl.opengl.GL20C.glUniform3f;
 import static org.lwjgl.opengl.GL20C.glVertexAttribPointer;
 import static org.lwjgl.opengl.GL30C.glBindVertexArray;
-import static org.lwjgl.opengl.GL30C.glDeleteVertexArrays;
-import static org.lwjgl.opengl.GL30C.glGenVertexArrays;
 import static org.lwjgl.opengl.GL30C.glVertexAttribIPointer;
 import static org.lwjgl.opengl.GL31C.GL_COPY_WRITE_BUFFER;
 
@@ -31,7 +35,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
-import org.lwjgl.system.MemoryUtil;
 
 /// The skins of far tiles, kept in a few shared buffers so that a view of the whole region is a few
 /// dozen draw calls and not a thousand.
@@ -137,14 +140,13 @@ final class SkinArena {
     /// skin that is gone is zeros, as it was. So is the room of a skin whose mesh the source has
     /// dropped and the collector taken, which the scene is about to take out or to draw anew.
     private void resize(int vertices) {
-      int fresh = glGenBuffers();
+      int fresh = newBuffer();
       glBindVertexArray(array);
       glBindBuffer(GL_ARRAY_BUFFER, fresh);
       glBufferData(GL_ARRAY_BUFFER, (long) vertices * VERTEX_BYTES, GL_STATIC_DRAW);
       if (buffer != 0) {
         if (next > 0) {
-          ByteBuffer held =
-              MemoryUtil.memCalloc(next * VERTEX_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+          ByteBuffer held = calloc(next * VERTEX_BYTES).order(ByteOrder.LITTLE_ENDIAN);
           try {
             for (var piece : pieces.entrySet()) {
               var mesh = piece.getValue().mesh().get();
@@ -156,10 +158,10 @@ final class SkinArena {
             glBufferSubData(GL_ARRAY_BUFFER, 0, held);
             sentBytes += held.remaining();
           } finally {
-            MemoryUtil.memFree(held);
+            free(held);
           }
         }
-        glDeleteBuffers(buffer);
+        deleteBuffer(buffer);
       }
       glVertexAttribPointer(0, 3, GL_FLOAT, false, VERTEX_BYTES, 0);
       glVertexAttribPointer(1, 2, GL_UNSIGNED_SHORT, true, VERTEX_BYTES, 16);
@@ -330,12 +332,12 @@ final class SkinArena {
     for (var block : blocks.values()) {
       for (var page : new Page[] {block.opaque, block.water}) {
         if (page == null) continue;
-        glDeleteVertexArrays(page.array);
-        if (page.buffer != 0) glDeleteBuffers(page.buffer);
+        deleteVertexArray(page.array);
+        if (page.buffer != 0) deleteBuffer(page.buffer);
       }
     }
     blocks.clear();
-    if (indices != 0) glDeleteBuffers(indices);
+    if (indices != 0) deleteBuffer(indices);
     indices = 0;
     indexedQuads = 0;
     counted = false;
@@ -347,7 +349,7 @@ final class SkinArena {
 
   private Page page(int vertices) {
     ensureIndices(vertices / 4);
-    int array = glGenVertexArrays();
+    int array = newVertexArray();
     glBindVertexArray(array);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices);
     return new Page(array, vertices);
@@ -366,7 +368,7 @@ final class SkinArena {
   /// (0,2,3). It is made once, for the largest page.
   private void ensureIndices(int quads) {
     if (quads <= indexedQuads) return;
-    var data = MemoryUtil.memAllocInt(quads * 6);
+    var data = allocInts(quads * 6);
     try {
       for (int quad = 0; quad < quads; quad++) {
         int vertex = quad * 4;
@@ -374,18 +376,18 @@ final class SkinArena {
         data.put(vertex).put(vertex + 2).put(vertex + 3);
       }
       data.flip();
-      if (indices == 0) indices = glGenBuffers();
+      if (indices == 0) indices = newBuffer();
       glBindBuffer(GL_COPY_WRITE_BUFFER, indices);
       glBufferData(GL_COPY_WRITE_BUFFER, data, GL_STATIC_DRAW);
     } finally {
-      MemoryUtil.memFree(data);
+      free(data);
     }
     indexedQuads = quads;
   }
 
   private void write(Page page, int at, TileMesh mesh, int firstQuad, int quads) {
     if (quads == 0) return;
-    ByteBuffer out = MemoryUtil.memAlloc(quads * 4 * VERTEX_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+    ByteBuffer out = alloc(quads * 4 * VERTEX_BYTES).order(ByteOrder.LITTLE_ENDIAN);
     try {
       fill(out, mesh, firstQuad, quads);
       out.flip();
@@ -393,7 +395,7 @@ final class SkinArena {
       glBufferSubData(GL_ARRAY_BUFFER, (long) at * VERTEX_BYTES, out);
       sentBytes += out.remaining();
     } finally {
-      MemoryUtil.memFree(out);
+      free(out);
     }
     page.pieces.put(at, new Piece(holding.apply(mesh), firstQuad, quads));
   }
@@ -419,12 +421,12 @@ final class SkinArena {
   }
 
   private static void zero(Page page, int at, int vertices) {
-    var zeros = MemoryUtil.memCalloc(vertices * VERTEX_BYTES);
+    var zeros = calloc(vertices * VERTEX_BYTES);
     try {
       glBindBuffer(GL_ARRAY_BUFFER, page.buffer);
       glBufferSubData(GL_ARRAY_BUFFER, (long) at * VERTEX_BYTES, zeros);
     } finally {
-      MemoryUtil.memFree(zeros);
+      free(zeros);
     }
   }
 }

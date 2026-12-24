@@ -1,16 +1,16 @@
 package org.assemblyengine.studio.view3d;
 
+import static org.assemblyengine.studio.view3d.NativeResources.deleteBuffer;
+import static org.assemblyengine.studio.view3d.NativeResources.deleteTexture;
+import static org.assemblyengine.studio.view3d.NativeResources.newBuffer;
+import static org.assemblyengine.studio.view3d.NativeResources.newTexture;
 import static org.lwjgl.opengl.GL11C.glBindTexture;
-import static org.lwjgl.opengl.GL11C.glDeleteTextures;
-import static org.lwjgl.opengl.GL11C.glGenTextures;
 import static org.lwjgl.opengl.GL11C.glGetInteger;
 import static org.lwjgl.opengl.GL13C.GL_TEXTURE0;
 import static org.lwjgl.opengl.GL13C.glActiveTexture;
 import static org.lwjgl.opengl.GL15C.GL_STATIC_DRAW;
 import static org.lwjgl.opengl.GL15C.glBindBuffer;
 import static org.lwjgl.opengl.GL15C.glBufferData;
-import static org.lwjgl.opengl.GL15C.glDeleteBuffers;
-import static org.lwjgl.opengl.GL15C.glGenBuffers;
 import static org.lwjgl.opengl.GL20C.glGetUniformLocation;
 import static org.lwjgl.opengl.GL20C.glUniform1f;
 import static org.lwjgl.opengl.GL20C.glUniform1i;
@@ -35,10 +35,10 @@ final class HiddenCellTable {
   private final int lowUniform;
   private final int highUniform;
   private final int fromUniform;
-  private final int tableBuffer = glGenBuffers();
-  private final int bitsBuffer = glGenBuffers();
-  private final int tableTexture = glGenTextures();
-  private final int bitsTexture = glGenTextures();
+  private final int tableBuffer = newBuffer();
+  private final int bitsBuffer = newBuffer();
+  private final int tableTexture = newTexture();
+  private final int bitsTexture = newTexture();
   private final int mostTexels = glGetInteger(GL_MAX_TEXTURE_BUFFER_SIZE);
   private HiddenCells sent;
 
@@ -107,9 +107,9 @@ final class HiddenCellTable {
   }
 
   void release() {
-    glDeleteTextures(tableTexture);
-    glDeleteTextures(bitsTexture);
-    glDeleteBuffers(tableBuffer);
-    glDeleteBuffers(bitsBuffer);
+    deleteTexture(tableTexture);
+    deleteTexture(bitsTexture);
+    deleteBuffer(tableBuffer);
+    deleteBuffer(bitsBuffer);
   }
 }

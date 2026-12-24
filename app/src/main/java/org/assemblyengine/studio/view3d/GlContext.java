@@ -1,11 +1,15 @@
 package org.assemblyengine.studio.view3d;
 
+import static org.assemblyengine.studio.view3d.NativeResources.freed;
+import static org.assemblyengine.studio.view3d.NativeResources.made;
+import static org.assemblyengine.studio.view3d.NativeResources.making;
 import static org.lwjgl.opengl.GL11C.GL_RENDERER;
 import static org.lwjgl.opengl.GL11C.GL_VERSION;
 import static org.lwjgl.opengl.GL11C.glFinish;
 import static org.lwjgl.opengl.GL11C.glGetString;
 
 import java.nio.IntBuffer;
+import org.assemblyengine.studio.view3d.NativeResources.Kind;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.opengl.CGL;
 import org.lwjgl.opengl.GL;
@@ -57,12 +61,10 @@ final class GlContext implements AutoCloseable {
               0);
       PointerBuffer format = stack.mallocPointer(1);
       IntBuffer formats = stack.mallocInt(1);
+      making(Kind.PIXEL_FORMAT);
       check(CGL.CGLChoosePixelFormat(attributes, format, formats), "CGLChoosePixelFormat");
-      PointerBuffer created = stack.mallocPointer(1);
-      int error = CGL.CGLCreateContext(format.get(0), 0, created);
-      CGL.CGLDestroyPixelFormat(format.get(0));
-      check(error, "CGLCreateContext");
-      handle = created.get(0);
+      made(Kind.PIXEL_FORMAT, format.get(0));
+      handle = createContext(stack, format.get(0));
     }
     try {
       check(CGL.CGLSetCurrentContext(handle), "CGLSetCurrentContext");
@@ -73,9 +75,29 @@ final class GlContext implements AutoCloseable {
           handle, glGetString(GL_RENDERER) + ", OpenGL " + glGetString(GL_VERSION));
     } catch (RuntimeException | Error e) {
       CGL.CGLSetCurrentContext(0);
-      CGL.CGLDestroyContext(handle);
+      destroy(handle);
       throw e;
     }
+  }
+
+  // The context keeps what it needs of the pixel format, so the format goes whether or not the
+  // context could be made.
+  private static long createContext(MemoryStack stack, long format) {
+    try {
+      PointerBuffer created = stack.mallocPointer(1);
+      making(Kind.CONTEXT);
+      check(CGL.CGLCreateContext(format, 0, created), "CGLCreateContext");
+      made(Kind.CONTEXT, created.get(0));
+      return created.get(0);
+    } finally {
+      CGL.CGLDestroyPixelFormat(format);
+      freed(Kind.PIXEL_FORMAT, format);
+    }
+  }
+
+  private static void destroy(long context) {
+    CGL.CGLDestroyContext(context);
+    freed(Kind.CONTEXT, context);
   }
 
   /// The graphics device and driver version the context runs on.
@@ -96,7 +118,7 @@ final class GlContext implements AutoCloseable {
     // this render thread, after releasing the framebuffers and before dropping the binding.
     glFinish();
     CGL.CGLSetCurrentContext(0);
-    CGL.CGLDestroyContext(context);
+    destroy(context);
     GL.setCapabilities(null);
   }
 }
