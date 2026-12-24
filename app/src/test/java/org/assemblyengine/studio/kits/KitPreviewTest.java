@@ -497,6 +497,25 @@ class KitPreviewTest {
   }
 
   @Test
+  void aKitsFindingIsNotSaidToBeTheDesigns() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    engine.compiled(null);
+    var list = new AtomicReference<Path>(temporary.resolve("blocks.json"));
+    engine.chooses("1".repeat(64));
+    engine.diagnostics(
+        List.of(
+            new LanguageServer.Diagnostic(
+                "data/kits/other.aekit", 0, 0, 1, 1, "AE0001", "", "", "A finding.")));
+
+    var editor = opened(engine, list);
+
+    assertEquals(
+        "The engine has no checked design to connect with, so blocks are drawn as written.",
+        unconnected(editor));
+  }
+
+  @Test
   void theNoteAndTheBlockListFollowWhatTheEngineHas() throws Exception {
     var engine = new FakeKitEngine();
     engine.connects();
