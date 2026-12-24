@@ -52,6 +52,8 @@ public final class Actions {
     addLocal("file.refresh-site", "Refresh site files");
     addLocal("file.open-design", "Open file");
     addLocal("file.open-kit", "Open kit…", "aekit paint grid");
+    // Writes a new kit file under data, which is a local document, and runs no command.
+    addLocal("kit.new", "New kit…", "aekit create add");
     addLocal("file.copy-relative-path", "Copy relative path");
     // A context menu reaches these for its own row, after the click has selected it, and the
     // palette reaches them for the row already selected.
@@ -345,6 +347,13 @@ public final class Actions {
         "shift meta G",
         "shift ctrl G",
         "kit aekit paint");
+    // Each edits the text of the open kit and runs no command. The palette and the section list's
+    // menu reach them from the keyboard.
+    addLocal("kit.new-section", "New section…", "kit aekit add grid");
+    addLocal("kit.duplicate-section", "Duplicate section…", "kit aekit copy wider");
+    addLocal("kit.rename-section", "Rename section…", "kit aekit");
+    addLocal("kit.delete-section", "Delete section…", "kit aekit remove");
+    addLocal("kit.add-role", "Add role…", "kit aekit block paint");
     addKeyedLocal("kit.orbit-left", "Orbit kit preview left", "shift J", "shift J", "kit camera");
     addKeyedLocal("kit.orbit-right", "Orbit kit preview right", "shift L", "shift L", "kit camera");
     addKeyedLocal("kit.orbit-up", "Orbit kit preview up", "shift I", "shift I", "kit camera");
@@ -826,11 +835,12 @@ public final class Actions {
     if (id.startsWith("agent.")
         || id.startsWith("proposal.")
         || id.startsWith("review.")
+        // A demo has no kit file of its own to make or change.
+        || id.startsWith("kit.")
         || id.equals("job.preview-result")) return false;
     return switch (id) {
       case "file.open-plan",
           "file.open-kit",
-          "kit.switch-view",
           "file.new-design",
           "finding.move-block",
           "file.dismiss-move-notice",

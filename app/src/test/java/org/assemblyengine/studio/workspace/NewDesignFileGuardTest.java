@@ -114,6 +114,10 @@ class NewDesignFileGuardTest {
     assertTrue(ui(() -> view.proposals().agentOwnsDisk()));
     assertFalse(ui(() -> find(view, AgentPanel.class).turnRunning()));
     assertEquals(AGENT, ui(() -> view.unavailableReason(ID)));
+    // A new kit is a file of the site too, and is named for what it is.
+    assertEquals(
+        "Wait for the agent to finish before creating a kit.",
+        ui(() -> view.unavailableReason("kit.new")));
     run(ID);
     assertEquals(1, dialogs.size(), "no second dialog opens");
     assertEquals(AGENT, ui(() -> view.statusBar().message()));

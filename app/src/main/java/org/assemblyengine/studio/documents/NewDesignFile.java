@@ -142,7 +142,15 @@ public final class NewDesignFile {
   public static Answer check(Path root, String typed) {
     var answer = spelled(typed);
     if (!(answer instanceof Accepted accepted)) return answer;
-    var file = accepted.file();
+    var taken = taken(root, accepted.file());
+    return taken == null ? accepted : new Refused(taken);
+  }
+
+  /// Why the site can't hold a new file at `file`, or null when it can: something is there already,
+  /// a name on the way differs only by case, or a folder on the way is a link or a file.
+  ///
+  /// @param root the site folder
+  static String taken(Path root, Path file) {
     var folder = root;
     for (int i = 0; i < file.getNameCount(); i++) {
       var wanted = file.getName(i).toString();
@@ -151,42 +159,38 @@ public final class NewDesignFile {
       try {
         existing = sameName(folder, wanted);
       } catch (IOException | DirectoryIteratorException unreadable) {
-        return new Refused(
-            "Studio couldn’t read "
-                + (folder.equals(root) ? "the site folder" : shown(root, folder))
-                + " to check the name.");
+        return "Studio couldn’t read "
+            + (folder.equals(root) ? "the site folder" : shown(root, folder))
+            + " to check the name.";
       }
       // Nothing is here yet, so nothing below it can be in the way either.
-      if (existing == null) return accepted;
+      if (existing == null) return null;
       var stored = existing.getFileName().toString();
       var found = composed(stored);
       var shown = shown(root, folder.resolve(found));
-      if (last) return new Refused(shown + " already exists. Choose another name.");
+      if (last) return shown + " already exists. Choose another name.";
       if (!found.equals(wanted))
-        return new Refused(
-            "A folder named "
-                + found
-                + " already exists, and the engine stops a site with two names that differ only"
-                + " by case. Use "
-                + found
-                + " instead.");
+        return "A folder named "
+            + found
+            + " already exists, and the engine stops a site with two names that differ only"
+            + " by case. Use "
+            + found
+            + " instead.";
       // Checked before the folder is used: on a volume that tells the two forms apart, the
       // composed path names nothing, and on one that does not, the engine still stops the site.
       if (!stored.equals(found))
-        return new Refused(
-            "The folder "
-                + shown
-                + " stores its accented letters as separate characters, and the engine stops a"
-                + " site with such a name. Rename the folder, then try again.");
+        return "The folder "
+            + shown
+            + " stores its accented letters as separate characters, and the engine stops a"
+            + " site with such a name. Rename the folder, then try again.";
       if (Files.isSymbolicLink(existing))
-        return new Refused(
-            shown
-                + " is a link, and the engine stops a site that holds one. Choose another folder.");
+        return shown
+            + " is a link, and the engine stops a site that holds one. Choose another folder.";
       if (!Files.isDirectory(existing, LinkOption.NOFOLLOW_LINKS))
-        return new Refused(shown + " is a file, not a folder. Choose another folder.");
+        return shown + " is a file, not a folder. Choose another folder.";
       folder = existing;
     }
-    return accepted;
+    return null;
   }
 
   private static String composed(String name) {
@@ -272,6 +276,12 @@ public final class NewDesignFile {
     var spelling = spelled(file.toString().replace(file.getFileSystem().getSeparator(), "/"));
     if (!(spelling instanceof Accepted accepted) || !accepted.file().equals(file))
       throw new IOException("Expected a checked site-relative design file.");
+    return write(root, file, text);
+  }
+
+  /// Writes a new file with `text`, and the folders on the way that the site lacks, without opening
+  /// any file that took the name.
+  static Created write(Path root, Path file, String text) throws IOException {
     byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
     var made = new ArrayList<Path>();
     try {

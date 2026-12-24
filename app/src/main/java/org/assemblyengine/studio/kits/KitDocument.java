@@ -267,6 +267,12 @@ public final class KitDocument implements AutoCloseable {
     return EngineKits.unready(engine.state());
   }
 
+  /// Why the kit takes no change now, painting or other, or null when it does.
+  public String locked() {
+    var unready = unready();
+    return unready != null ? unready : text.locked();
+  }
+
   /// Why the last stroke was given up, or null once another is painted or the text is edited.
   public String refusal() {
     return refusal;

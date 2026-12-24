@@ -4,8 +4,11 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.KeyboardFocusManager;
 import java.awt.Window;
+import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.IOException;
@@ -37,9 +40,13 @@ import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import javax.swing.AbstractAction;
 import javax.swing.JDialog;
+import javax.swing.JList;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.CommandPalette;
+import org.assemblyengine.studio.actions.ContextMenus;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.api.Contributions;
@@ -82,7 +89,24 @@ final class KitPanes implements AutoCloseable {
   /// @param offer the extension's offer that opened it, or null for a `.aekit` file
   /// @param editor the grid, or null while a `.aekit` file has none
   /// @param view what a `.aekit` file's pane shows, or null for an extension's kit
-  private record OpenKit(Offer offer, String paneId, Path file, KitEditor editor, KitView view) {}
+  /// @param target what the section and role commands act on for a `.aekit` file, or null for an
+  ///   extension's kit
+  private record OpenKit(
+      Offer offer, String paneId, Path file, KitEditor editor, KitView view, Target target) {}
+
+  /// A `.aekit` kit with a pane, as the commands that change it need it.
+  ///
+  /// @param document the canonical path of the file
+  /// @param file the file, relative to the site
+  /// @param shownPath how Studio names it
+  /// @param readOnly why it takes no change, or null when it does
+  record Target(
+      Path document,
+      Path file,
+      String shownPath,
+      String readOnly,
+      KitDocument text,
+      KitView view) {}
 
   private record Read(StudioDocument document, KitFiles.Entry entry) {}
 
@@ -318,7 +342,15 @@ final class KitPanes implements AutoCloseable {
             read.entry().readOnly(),
             places.language(),
             host(path, relative, text));
-    var kit = new OpenKit(null, paneId(path), path, null, view);
+    var target =
+        new Target(
+            path,
+            read.entry().file(),
+            read.entry().shownPath(),
+            read.entry().readOnly(),
+            text,
+            view);
+    var kit = new OpenKit(null, paneId(path), path, null, view, target);
     open.put(path, kit);
     text.onClose(() -> closed(path, view));
     boolean owed = false;
@@ -378,6 +410,11 @@ final class KitPanes implements AutoCloseable {
       public void opened(KitEditor editor) {
         gridReady(document, relative, editor);
       }
+
+      @Override
+      public void save() {
+        saveDocument(document);
+      }
     };
   }
 
@@ -385,7 +422,8 @@ final class KitPanes implements AutoCloseable {
     var kit = open.get(document);
     if (kit == null || kit.view() == null) return;
     boolean first = editors().isEmpty();
-    var ready = new OpenKit(null, kit.paneId(), document, editor, kit.view());
+    var ready = new OpenKit(null, kit.paneId(), document, editor, kit.view(), kit.target());
+    sectionMenu(editor);
     open.put(document, ready);
     editor.previewWith(places.world(), places.blockList(), places.language());
     editor.onSave(() -> save(editor));
@@ -401,6 +439,94 @@ final class KitPanes implements AutoCloseable {
       if (awaited.owed()) FocusReturn.request(editor.grid());
       cancelFocus();
     }
+  }
+
+  /// Saves the text of a `.aekit` kit, and says how it went in the status bar.
+  CompletableFuture<Optional<String>> saveDocument(Path document) {
+    return places
+        .tabs()
+        .save(document)
+        .whenComplete((outcome, failure) -> {
+          var kit = open.get(document);
+          if (kit != null && outcome != null && outcome.isEmpty())
+            places.commands().status("Saved " + kit.target().shownPath() + ".");
+          places.refreshAvailability().run();
+        });
+  }
+
+  /// The `.aekit` kit the section and role commands act on: the one whose pane holds the keys, or
+  /// else the one on screen.
+  Optional<Target> target() {
+    var kit = gridSideOf(keys());
+    if (kit != null) return Optional.of(kit.target());
+    var view = shownView();
+    return open.values().stream()
+        .filter(each -> each.view() != null && each.view() == view)
+        .map(OpenKit::target)
+        .findFirst();
+  }
+
+  /// The `.aekit` kit with no section whose pane holds the keys, which has no grid for Save to
+  /// find, or null.
+  Target keysOnEmptyKit() {
+    var kit = gridSideOf(keys());
+    return kit != null && kit.view().showsNoSections() ? kit.target() : null;
+  }
+
+  /// The section list's menu, which the keys reach too.
+  private void sectionMenu(KitEditor editor) {
+    var list = editor.sections();
+    ContextMenus.MenuOpener show =
+        (x, y) -> {
+          var menu =
+              ContextMenus.build(
+                  "Actions for " + list.getSelectedValue(),
+                  places.commands(),
+                  list,
+                  List.of(
+                      List.of(KitCommands.NEW_SECTION),
+                      List.of(KitCommands.DUPLICATE, KitCommands.RENAME, KitCommands.DELETE)));
+          if (menu != null) menu.show(list, x, y);
+        };
+    ContextMenus.installKeys(
+        list, () -> list.getCellBounds(list.getSelectedIndex(), list.getSelectedIndex()), show);
+    list.addMouseListener(
+        new MouseAdapter() {
+          @Override
+          public void mousePressed(MouseEvent event) {
+            open(event);
+          }
+
+          @Override
+          public void mouseReleased(MouseEvent event) {
+            open(event);
+          }
+
+          private void open(MouseEvent event) {
+            if (!event.isPopupTrigger()) return;
+            int row = list.locationToIndex(event.getPoint());
+            if (row >= 0 && list.getCellBounds(row, row).contains(event.getPoint()))
+              list.setSelectedIndex(row);
+            list.requestFocusInWindow();
+            show.open(event.getX(), event.getY());
+          }
+        });
+    bind(list, "F2", KitCommands.RENAME);
+    bind(list, "DELETE", KitCommands.DELETE);
+    bind(list, "BACK_SPACE", KitCommands.DELETE);
+  }
+
+  private void bind(JList<String> list, String key, String action) {
+    list.getInputMap().put(KeyStroke.getKeyStroke(key), action);
+    list.getActionMap()
+        .put(
+            action,
+            new AbstractAction() {
+              @Override
+              public void actionPerformed(ActionEvent event) {
+                MenuBars.dispatch(places.commands(), action);
+              }
+            });
   }
 
   /// Shows the grid of the kit whose text is at `relative`, with its cursor on the row the caret is
@@ -654,7 +780,7 @@ final class KitPanes implements AutoCloseable {
       if (editor == null || format().isEmpty()) return null;
       existing = open.get(path);
       if (existing != null) return revisit(existing, relative);
-      mountEditor(new OpenKit(this, paneId(path), editor.file(), editor, null), relative);
+      mountEditor(new OpenKit(this, paneId(path), editor.file(), editor, null, null), relative);
       return editor;
     }
 

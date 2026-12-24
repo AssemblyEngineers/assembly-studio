@@ -1,0 +1,552 @@
+package org.assemblyengine.studio.workspace;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.documents.NewDesignFile;
+import org.assemblyengine.studio.documents.NewKitFile;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.kits.EngineKits;
+import org.assemblyengine.studio.kits.KitChanges;
+import org.assemblyengine.studio.kits.KitDocument;
+import org.assemblyengine.studio.kits.KitUses;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
+
+/// The commands that make a kit and change its sections and roles: New kit, New section, Duplicate,
+/// Rename and Delete section, and Add role. Each asks in a dialog. A change to a kit is one step of
+/// its text's history, saved and undone as painting is, and a new kit is a new file.
+///
+/// The section and role commands act on the kit whose pane holds the keys, or else the one on
+/// screen. Used on the event thread.
+final class KitCommands {
+  static final String NEW = "kit.new";
+  static final String NEW_SECTION = "kit.new-section";
+  static final String DUPLICATE = "kit.duplicate-section";
+  static final String RENAME = "kit.rename-section";
+  static final String DELETE = "kit.delete-section";
+  static final String ADD_ROLE = "kit.add-role";
+
+  private static final String NO_KIT = "Open a kit first.";
+  private static final String NO_SECTION = "Open a kit’s grid first.";
+  private static final String DEMO = "Open a site of your own to paint kits.";
+  private static final String READING = "The engine is still reading the kit.";
+  private static final String CALLED_OFF = "Nothing was created.";
+  // As much as a kit the grid opens may hold.
+  private static final int MAX_BYTES = 1 << 20;
+
+  /// What the commands need of the window.
+  interface Window {
+    /// The site's folder.
+    Path root();
+
+    boolean demo();
+
+    LanguageServer language();
+
+    /// The open kit panes, or null while the window has opened none.
+    KitPanes kits();
+
+    /// Why no file can be created now, or null when one can.
+    String creationUnavailableReason();
+
+    /// The site's design files, as paths relative to its folder.
+    List<Path> designFiles();
+
+    /// The text of the open tab of a file, or empty when none has it.
+    Optional<String> openText(Path file);
+
+    /// Runs `work` off the event thread, then gives its result to `done` on the event thread.
+    <T> void read(Supplier<T> work, Consumer<T> done);
+
+    /// Runs `work`, which writes, off the event thread with the site's other file operations, then
+    /// gives its result to `done` on the event thread. Closing and quitting wait for it.
+    <T> void write(Supplier<T> work, Consumer<T> done);
+
+    /// The site's block list, or null while it has none.
+    Path blockList();
+
+    /// Shows a dialog under `title` and returns when it closes.
+    void show(String title, DialogScaffold dialog);
+
+    /// A line for the status bar.
+    void say(String message);
+
+    /// Tells every reader of the site's files that Studio wrote `file`, and lists it.
+    void created(Path file);
+
+    /// Opens the kit at `file` in its pane, with the keys on it.
+    void open(Path file);
+  }
+
+  private final Window window;
+  private DialogScaffold open;
+  private boolean closed;
+
+  KitCommands(Window window) {
+    this.window = window;
+  }
+
+  void bind(CommandBindings commands) {
+    commands.bind(NEW, this::newKit, this::newKitReason);
+    commands.bind(NEW_SECTION, this::newSection, () -> kitReason(false));
+    commands.bind(DUPLICATE, this::duplicate, () -> kitReason(true));
+    commands.bind(RENAME, this::rename, () -> kitReason(true));
+    commands.bind(DELETE, this::delete, () -> kitReason(true));
+    commands.bind(ADD_ROLE, this::addRole, () -> kitReason(false));
+  }
+
+  void close() {
+    closed = true;
+    if (open != null) open.dismiss();
+    open = null;
+  }
+
+  String newKitReason() {
+    if (closed) return "This site is closed.";
+    if (window.demo()) return DEMO;
+    var busy = window.creationUnavailableReason();
+    // The engine reads a new kit before Studio writes it.
+    return busy != null ? busy : EngineKits.unready(window.language().state());
+  }
+
+  /// Why the kit's sections or roles can't be changed now, or null when they can.
+  ///
+  /// @param section whether the change needs a section to act on
+  private String kitReason(boolean section) {
+    if (closed) return "This site is closed.";
+    if (window.demo()) return DEMO;
+    var target = target().orElse(null);
+    if (target == null) return NO_KIT;
+    if (target.readOnly() != null) return target.readOnly();
+    var locked = target.text().locked();
+    if (locked != null) return locked;
+    var reading = target.text().reading();
+    return switch (reading) {
+      case EngineKits.Grids grids -> {
+        if (!section) yield null;
+        if (grids.kit().sections().isEmpty()) yield "This kit has no sections yet.";
+        yield target.view().selectedSection().isPresent() ? null : NO_SECTION;
+      }
+      case EngineKits.Findings findings -> "Fix the kit’s findings first.";
+      case EngineKits.TooLarge large -> large.reason();
+      case null -> READING;
+    };
+  }
+
+  private Optional<KitPanes.Target> target() {
+    var kits = window.kits();
+    return kits == null ? Optional.empty() : kits.target();
+  }
+
+  /// The kit a command acts on and what it reads as, or null with the reason said.
+  private Asked asked(boolean section) {
+    if (raiseOpenDialog()) return null;
+    var reason = kitReason(section);
+    if (reason != null) {
+      window.say(reason);
+      return null;
+    }
+    var target = target().orElseThrow();
+    var grids = (EngineKits.Grids) target.text().reading();
+    var name = section ? target.view().selectedSection().orElseThrow() : null;
+    return new Asked(target, grids, name);
+  }
+
+  private record Asked(KitPanes.Target target, EngineKits.Grids grids, String section) {
+    Set<String> sections() {
+      return grids.kit().sections().stream()
+          .map(Contributions.Section::name)
+          .collect(Collectors.toSet());
+    }
+
+    Set<String> paints() {
+      return grids.kit().fills().stream().map(Contributions.Fill::id).collect(Collectors.toSet());
+    }
+
+    String file() {
+      return String.valueOf(target.file().getFileName());
+    }
+
+    KitForm.Change change(String step, Function<KitDocument.InText, KitDocument.Rewrite> plan) {
+      return wanted -> target.text().change(step, wanted, plan);
+    }
+  }
+
+  private void newSection() {
+    var asked = asked(false);
+    if (asked == null) return;
+    var names = asked.sections();
+    var added = new String[1];
+    var form =
+        KitDialogs.newSection(
+            asked.file(),
+            names,
+            section -> {
+              added[0] = section.name();
+              return asked.change(
+                  "New section",
+                  KitChanges.newSection(
+                      section.name(),
+                      section.width(),
+                      section.height(),
+                      section.at(),
+                      section.bay()));
+            },
+            () -> {
+              window.say("Added section " + added[0] + ".");
+              select(asked, added[0]);
+            });
+    show("New section", form);
+  }
+
+  private void duplicate() {
+    var asked = asked(true);
+    if (asked == null) return;
+    var copy = new String[1];
+    var form =
+        KitDialogs.duplicate(
+            asked.section(),
+            asked.sections(),
+            name -> {
+              copy[0] = name;
+              return asked.change(
+                  "Duplicate section", KitChanges.duplicateSection(asked.section(), name));
+            },
+            () -> {
+              window.say("Copied " + asked.section() + " as " + copy[0] + ".");
+              select(asked, copy[0]);
+            });
+    show("Duplicate section", form);
+  }
+
+  private void rename() {
+    var asked = asked(true);
+    if (asked == null) return;
+    var section = asked.section();
+    var uses =
+        new KitUsesPanel(
+            section,
+            "Renaming changes the kit only. Design files that name "
+                + section
+                + " keep the old name.");
+    var renamed = new String[1];
+    var form =
+        KitDialogs.rename(
+            section,
+            asked.sections(),
+            uses,
+            name -> {
+              renamed[0] = name;
+              return asked.change("Rename section", KitChanges.renameSection(section, name));
+            },
+            () -> {
+              window.say("Renamed " + section + " to " + renamed[0] + ".");
+              select(asked, renamed[0]);
+            });
+    findUses(asked, uses);
+    show("Rename section", form);
+  }
+
+  private void delete() {
+    var asked = asked(true);
+    if (asked == null) return;
+    var section = asked.section();
+    var uses =
+        new KitUsesPanel(
+            section,
+            "Deleting changes the kit only. An element that names "
+                + section
+                + " will no longer find it. Undo brings the section back.");
+    var form =
+        KitDialogs.delete(
+            section,
+            uses,
+            asked.change("Delete section", KitChanges.deleteSection(section)),
+            () -> {
+              window.say("Deleted section " + section + ".");
+              asked.target().view().takeKeys();
+            });
+    findUses(asked, uses);
+    show("Delete section", form);
+  }
+
+  private static void select(Asked asked, String section) {
+    var view = asked.target().view();
+    view.goTo(new EngineKits.Cell(section, 0, 0));
+    view.takeKeys();
+  }
+
+  /// Looks through the design files for elements that name the section, and shows what it finds.
+  private void findUses(Asked asked, KitUsesPanel uses) {
+    var file = asked.target().file();
+    // A design names a kit by its path under data, so no design names a kit outside it.
+    if (file.getNameCount() < 2 || !file.getName(0).toString().equals("data")) {
+      uses.show(new KitUses.Found(List.of(), List.of()));
+      return;
+    }
+    var named = file.subpath(1, file.getNameCount()).toString().replace('\\', '/');
+    var designs = window.designFiles();
+    var opened = new java.util.HashMap<Path, String>();
+    for (var design : designs) window.openText(design).ifPresent(text -> opened.put(design, text));
+    var root = window.root();
+    var section = asked.section();
+    window.read(() -> KitUses.of(sources(root, designs, opened), named, section), uses::show);
+  }
+
+  private static List<KitUses.Source> sources(
+      Path root, List<Path> designs, Map<Path, String> opened) {
+    var sources = new ArrayList<KitUses.Source>();
+    for (var design : designs) {
+      var text = Optional.ofNullable(opened.get(design));
+      if (text.isEmpty())
+        try {
+          text = Optional.of(Files.readString(root.resolve(design)));
+        } catch (IOException unreadable) {
+          // Said in the dialog, which lists the files it could not read.
+        }
+      sources.add(new KitUses.Source(design, text));
+    }
+    return sources;
+  }
+
+  private void addRole() {
+    var asked = asked(false);
+    if (asked == null) return;
+    var list = window.blockList();
+    window.read(() -> blocks(list), blocks -> addRole(asked, blocks));
+  }
+
+  private void addRole(Asked asked, List<String> blocks) {
+    if (closed || raiseOpenDialog()) return;
+    var added = new String[1];
+    var form =
+        KitDialogs.addRole(
+            asked.file(),
+            asked.paints(),
+            blocks,
+            (name, block) -> {
+              added[0] = name;
+              return asked.change("Add role", KitChanges.addRole(name, block));
+            },
+            () -> {
+              window.say("Added role " + added[0] + ".");
+              asked.target().view().choosePaint(added[0]);
+              asked.target().view().takeKeys();
+            });
+    show("Add role", form);
+  }
+
+  /// The ids of the block list, sorted, or none when there is no list or it can't be read.
+  static List<String> blocks(Path list) {
+    if (list == null) return List.of();
+    try {
+      return Json.object(Json.object(Json.read(list)).get("blocks")).keySet().stream()
+          .sorted()
+          .toList();
+    } catch (RuntimeException unreadable) {
+      return List.of();
+    }
+  }
+
+  private record Listing(List<KitFiles.Entry> kits, Set<String> taken, boolean failed) {}
+
+  private void newKit() {
+    if (raiseOpenDialog()) return;
+    var reason = newKitReason();
+    if (reason != null) {
+      window.say(reason);
+      return;
+    }
+    var root = window.root();
+    window.read(() -> listing(root), this::askNewKit);
+  }
+
+  private static Listing listing(Path root) {
+    var taken = new HashSet<String>();
+    try {
+      var kits = KitFiles.list(root);
+      for (var kit : kits)
+        if (kit.file().startsWith("data/kits"))
+          taken.add(kit.file().getFileName().toString().replaceFirst("\\.aekit$", ""));
+      return new Listing(kits, taken, false);
+    } catch (IOException | RuntimeException failure) {
+      return new Listing(List.of(), taken, true);
+    }
+  }
+
+  private void askNewKit(Listing listing) {
+    if (closed || raiseOpenDialog()) return;
+    if (listing.failed()) window.say("Studio couldn’t list this site’s kit files.");
+    var made = new Path[1];
+    var form =
+        KitDialogs.newKit(
+            listing.kits().stream().map(KitFiles.Entry::shownPath).toList(),
+            listing.taken(),
+            asked ->
+                wanted ->
+                    create(
+                        asked,
+                        asked.from() < 0 ? null : listing.kits().get(asked.from()),
+                        wanted,
+                        file -> made[0] = file),
+            () -> {
+              window.say("Created " + made[0].toString().replace('\\', '/') + ".");
+              window.open(made[0]);
+            });
+    show("New kit", form);
+  }
+
+  /// The text of the kit to write and where, or why there is none.
+  private record Prepared(Path file, String text, String refused) {
+    static Prepared refused(String reason) {
+      return new Prepared(null, null, reason);
+    }
+  }
+
+  private CompletableFuture<Optional<String>> create(
+      KitDialogs.NewKit asked,
+      KitFiles.Entry from,
+      BooleanSupplier wanted,
+      Consumer<Path> written) {
+    var done = new CompletableFuture<Optional<String>>();
+    var root = window.root();
+    window.read(
+        () -> prepare(root, asked, from),
+        prepared -> {
+          if (prepared.refused() != null) done.complete(Optional.of(prepared.refused()));
+          else read(prepared, from, wanted, written, done);
+        });
+    return done;
+  }
+
+  private static Prepared prepare(Path root, KitDialogs.NewKit asked, KitFiles.Entry from) {
+    var checked = NewKitFile.check(root, asked.folder(), asked.name());
+    if (checked instanceof NewKitFile.Refused refused) return Prepared.refused(refused.reason());
+    var file = ((NewKitFile.Accepted) checked).file();
+    var name = asked.name().strip();
+    if (from == null) return new Prepared(file, KitChanges.emptyKit(name), null);
+    try {
+      var source = root.resolve(from.file());
+      if (Files.size(source) > MAX_BYTES)
+        return Prepared.refused(from.shownPath() + " is too large to copy.");
+      return KitChanges.copiedKit(Files.readString(source, StandardCharsets.UTF_8), name)
+          .map(text -> new Prepared(file, text, null))
+          .orElseGet(() ->
+              Prepared.refused(from.shownPath() + " has no kit entry, so it can’t be copied."));
+    } catch (IOException | RuntimeException unreadable) {
+      return Prepared.refused("Studio couldn’t read " + from.shownPath() + ".");
+    }
+  }
+
+  /// Has the engine read the new kit, and writes it only when it reads with no finding.
+  private void read(
+      Prepared prepared,
+      KitFiles.Entry from,
+      BooleanSupplier wanted,
+      Consumer<Path> written,
+      CompletableFuture<Optional<String>> done) {
+    new EngineKits(window.language())
+        .read(prepared.text())
+        .whenComplete((reading, failure) -> {
+          if (failure != null) done.complete(Optional.of(EngineKits.reason(failure)));
+          else if (reading instanceof EngineKits.Findings findings)
+            done.complete(
+                Optional.of(
+                    (from == null ? "The new kit" : from.shownPath())
+                        + " doesn’t read as a kit: "
+                        + findings.findings().getFirst().message()));
+          else if (reading instanceof EngineKits.TooLarge large)
+            done.complete(Optional.of(large.reason()));
+          else write(prepared, wanted, written, done);
+        });
+  }
+
+  private sealed interface Attempt {
+    record Made() implements Attempt {}
+
+    record Refused(String reason, boolean left) implements Attempt {}
+  }
+
+  private void write(
+      Prepared prepared,
+      BooleanSupplier wanted,
+      Consumer<Path> written,
+      CompletableFuture<Optional<String>> done) {
+    var reason = newKitReason();
+    if (reason == null && !wanted.getAsBoolean()) reason = CALLED_OFF;
+    if (reason != null) {
+      done.complete(Optional.of(reason));
+      return;
+    }
+    var root = window.root();
+    window.write(
+        () -> write(root, prepared),
+        attempt -> {
+          if (closed) return;
+          switch (attempt) {
+            case Attempt.Made made -> {
+              window.created(prepared.file());
+              written.accept(prepared.file());
+              done.complete(Optional.empty());
+            }
+            case Attempt.Refused refused -> {
+              if (refused.left()) window.created(prepared.file());
+              done.complete(Optional.of(refused.reason()));
+            }
+          }
+        });
+  }
+
+  private static Attempt write(Path root, Prepared prepared) {
+    var shown = prepared.file().toString().replace('\\', '/');
+    try {
+      NewKitFile.create(root, prepared.file(), prepared.text());
+      return new Attempt.Made();
+    } catch (NewDesignFile.Incomplete incomplete) {
+      return new Attempt.Refused(
+          "Studio couldn’t finish writing " + shown + ". Check the file in the site tree.", true);
+    } catch (FileAlreadyExistsException taken) {
+      return new Attempt.Refused(shown + " already exists. Choose another name.", false);
+    } catch (IOException | RuntimeException failure) {
+      return new Attempt.Refused(
+          "Studio couldn’t create " + shown + ". Nothing was added to the site.", false);
+    }
+  }
+
+  private void show(String title, KitForm form) {
+    var dialog = form.dialog();
+    // A modal window still hears commands from outside its owner, so it is noted before it shows.
+    open = dialog;
+    try {
+      window.show(title, dialog);
+    } finally {
+      if (open == dialog && dialog.dismissed()) open = null;
+    }
+  }
+
+  private boolean raiseOpenDialog() {
+    if (open == null || open.dismissed()) return false;
+    var shown = open.dialog();
+    if (shown == null) return true;
+    if (!shown.isDisplayable()) return false;
+    shown.toFront();
+    return true;
+  }
+}

@@ -116,6 +116,9 @@ public final class KitEditor extends StudioPanel {
   private final Prose bayNote = Prose.small("", "text-muted");
   private final JLabel status = StudioTheme.fg(new JLabel(), "text-secondary");
   private final JLabel cursorText = StudioTheme.fg(new JLabel(), "text-muted");
+  // Each heading of a list, which a host's button can stand beside.
+  private final StudioPanel sectionsHeading = new HeadingRow();
+  private final StudioPanel paintsHeading = new HeadingRow();
   private final JButton save = Buttons.primary("Save kit");
   private final StudioPanel commands =
       new StudioPanel(new FlowLayout(FlowLayout.TRAILING, StudioTheme.px("space-8"), 0));
@@ -425,10 +428,11 @@ public final class KitEditor extends StudioPanel {
   }
 
   private JComponent paintingWorkspace(int pad) {
-    var sectionColumn = column(new StudioPanel(), "Sections", sectionList);
+    var sectionColumn = column(new StudioPanel(), sectionsHeading, "Sections", sectionList);
     var paletteColumn =
         column(
             details == null ? new StudioPanel() : new NavigationWidth(),
+            paintsHeading,
             readOnly == null ? "Paint with" : "Paints",
             palette);
     palette.setEnabled(readOnly == null);
@@ -579,16 +583,40 @@ public final class KitEditor extends StudioPanel {
     return scroll;
   }
 
-  private static StudioPanel column(StudioPanel column, String heading, JComponent list) {
+  /// A list's heading and the space under it. It is no taller with a button beside it, which in a
+  /// short dock would cost the list its rows.
+  private static final class HeadingRow extends StudioPanel {
+    HeadingRow() {
+      super(new BorderLayout(StudioTheme.px("space-4"), 0));
+      setOpaque(false);
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      var size = super.getPreferredSize();
+      var label = ((BorderLayout) getLayout()).getLayoutComponent(BorderLayout.WEST);
+      if (label != null) size.height = label.getPreferredSize().height + StudioTheme.px("space-4");
+      return size;
+    }
+
+    @Override
+    public Dimension getMaximumSize() {
+      return new Dimension(Short.MAX_VALUE, getPreferredSize().height);
+    }
+  }
+
+  private static StudioPanel column(
+      StudioPanel column, StudioPanel headingRow, String heading, JComponent list) {
     column.setOpaque(false);
     column.setLayout(new BoxLayout(column, BoxLayout.Y_AXIS));
     var label = Ui.small(heading, "text-secondary");
-    label.setAlignmentX(LEFT_ALIGNMENT);
     label.setLabelFor(list);
+    label.setVerticalAlignment(JLabel.TOP);
+    headingRow.add(label, BorderLayout.WEST);
+    headingRow.setAlignmentX(LEFT_ALIGNMENT);
     list.setAlignmentX(LEFT_ALIGNMENT);
     StudioTheme.bg(list, "surface-panel");
-    column.add(label);
-    column.add(Box.createVerticalStrut(StudioTheme.px("space-4")));
+    column.add(headingRow);
     column.add(list);
     return column;
   }
@@ -667,6 +695,21 @@ public final class KitEditor extends StudioPanel {
 
   public JList<String> sections() {
     return sectionList;
+  }
+
+  /// The name of the section on the grid.
+  public String selectedSection() {
+    return sections.get(section).name();
+  }
+
+  /// Places a button of the host's beside the heading of the section list.
+  public void addSectionsAction(JButton button) {
+    sectionsHeading.add(button, BorderLayout.EAST);
+  }
+
+  /// Places a button of the host's beside the heading of the paint list.
+  public void addPaintsAction(JButton button) {
+    paintsHeading.add(button, BorderLayout.EAST);
   }
 
   public JList<String> palette() {
