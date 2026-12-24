@@ -146,6 +146,8 @@ class HeldReviewTest {
         "Studio isn’t allowed to write to its folder. Allow writing to that folder, then choose"
             + " Undo changes.",
         held.advice("Undo changes"));
+    // Studio knows it without having tried, as after a restart.
+    assertEquals(List.of(held), open().unrestored());
     unlock();
     proposal.reject();
     assertFalse(proposal.isOpen());
@@ -180,13 +182,15 @@ class HeldReviewTest {
     proposal.reject();
   }
 
-  /// On a disk that ignores case the file is still found, and on one that tells the names apart it
-  /// is not. Studio reads `data` under no other name, so both say the same.
-  @Test
-  void aRenamedDataFolderIsNamedAsTheReasonAndCopiesStillEndTheReview() throws Exception {
+  /// A disk that ignores case still finds the kit, and one that tells the names apart does not, as
+  /// when the kit is gone. Studio reads `data` under no other name, so each says the same.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aRenamedDataFolderIsNamedAsTheReasonAndCopiesStillEndTheReview(boolean thereToo)
+      throws Exception {
     var proposal = heldForALink();
     Files.delete(path(WALL));
-    write(WALL, "wall\n");
+    if (thereToo) write(WALL, "wall\n");
     rename("data", "Data");
 
     proposal.reject();
@@ -196,6 +200,7 @@ class HeldReviewTest {
     assertEquals(
         "Data must be spelled data. Rename that folder, then choose Undo changes.",
         held.advice("Undo changes"));
+    assertEquals(List.of(held), open().unrestored());
     var saved = savesAndCloses(proposal, "wall\n");
     assertEquals(List.of(WALL), saved.kits());
   }
