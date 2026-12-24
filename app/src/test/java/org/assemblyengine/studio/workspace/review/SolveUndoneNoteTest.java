@@ -20,13 +20,20 @@ class SolveUndoneNoteTest {
   void anUndoThatCouldNotPutAFileBackNamesIt() throws IOException {
     var site = Files.createDirectory(temp.resolve("site"));
     Files.writeString(site.resolve("design.ae"), "road trunk {\n}\n");
+    var answer = site.resolve("data/solved/trunk.answer");
+    Files.createDirectories(answer.getParent());
+    Files.writeString(answer, "old answer");
     var store = CheckpointStore.open(temp.resolve("checkpoints"), site);
     store.create(Optional.empty());
     Files.writeString(site.resolve("design.ae"), "road trunk {\n}\nroad spur {\n}\n");
+    Files.writeString(answer, "new answer");
     store.accept(Optional.empty());
 
-    var whole = acceptance(store, List.of("design.ae"));
-    var partial = acceptance(store, List.of("design.ae", "data/solved/trunk.shape"));
+    // A solve's files begin with the solved one.
+    var whole = acceptance(store, List.of("data/solved/trunk.answer", "design.ae"));
+    var partial =
+        acceptance(
+            store, List.of("data/solved/trunk.answer", "design.ae", "data/solved/trunk.shape"));
 
     assertEquals(
         "Solve undone. The earlier files are back in place.", ProposalHistory.undone(whole));
