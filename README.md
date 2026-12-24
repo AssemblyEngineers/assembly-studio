@@ -30,6 +30,28 @@ opens the distribution in that checkout. Ordinary builds refresh the distributio
 app bundle alone. Rerun the installer after moving the checkout or changing the native launcher,
 bundle metadata or Java toolchain. To point the app at a different checkout, run the installer there.
 
+### The Mac app people download
+
+`tools/macos-app/package.py` builds an app that needs no checkout and no Java, for Macs with Apple
+silicon on macOS 12 or later. It takes the packaged `ae` for `macos-arm64` from an
+[Assembly Engine release](https://github.com/AssemblyEngineers/assembly-engine/releases), and Studio
+runs on the Java runtime in that package. `studioVersion` in `gradle.properties` is its version.
+
+```sh
+tools/macos-app/package.py --engine ae-0.5.0-macos-arm64.tar.gz
+```
+
+This writes an app for trying the packaging to `build/mac-app`. For a disk image that opens on any
+Mac, sign with a Developer ID Application certificate and have Apple notarize it. Save the
+credentials for that in your keychain once with `xcrun notarytool store-credentials assembly-studio`.
+
+```sh
+tools/macos-app/package.py --engine ae-0.5.0-macos-arm64.tar.gz \
+  --sign "Developer ID Application" --notarize assembly-studio
+```
+
+The downloaded app uses the `ae` it comes with unless you choose another in **Settings > Engine**.
+
 ## Work in a site
 
 - Open **Explore** or the command palette to find actions and extension tools. Edit design files beside the preview and use **Findings** to return to the affected source.

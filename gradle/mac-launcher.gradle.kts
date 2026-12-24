@@ -7,6 +7,11 @@ abstract class InstallMacLauncher : DefaultTask() {
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val source: RegularFileProperty
 
+    // What the source includes, so a change there compiles the launcher again.
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val header: ConfigurableFileCollection
+
     // install.sh can update the bundle metadata without changing the launcher source.
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
@@ -78,6 +83,7 @@ providers.gradleProperty("macAppBundle").filter { it.isNotBlank() }.orNull?.let 
                 .map { layout.projectDirectory.file(it) }
                 .orElse(rootProject.layout.projectDirectory.file("tools/macos-app/launcher.c")),
         )
+        header.from(rootProject.layout.projectDirectory.file("tools/macos-app/launch-log.h"))
         infoPlist.set(File(macBundle, "Contents/Info.plist"))
         repository.set(rootProject.projectDir.absolutePath)
         javaHome.set(

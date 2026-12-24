@@ -25,9 +25,10 @@ final class EngineFingerprint {
 
   static byte[] capture(Path executable, byte[] launcher) throws IOException {
     var root = executable.getParent();
+    boolean released = released(launcher);
     // The installer and candidate builder use this launcher layout. An external launcher may
     // have an unrelated candidate.json or lib directory beside it.
-    if (!managed(executable, launcher)) {
+    if (!released && !managed(executable, launcher)) {
       return sha256().digest(launcher);
     }
 
@@ -36,6 +37,9 @@ final class EngineFingerprint {
     inventory.digest.update(sha256().digest(launcher));
     if (exists(root.resolve(INSTALLED))) inventory.file(root.resolve(INSTALLED));
     if (exists(root.resolve(CANDIDATE))) inventory.file(root.resolve(CANDIDATE));
+
+    // The launcher of a released engine hands over to this one, which holds the Java command.
+    if (released) inventory.file(root.resolve("libexec/ae-java"));
 
     var jdk = root.resolve("jdk");
     requireDirectory(jdk);
@@ -52,6 +56,12 @@ final class EngineFingerprint {
     inventory.tree(javaLib);
     if (exists(jdk.resolve("conf"))) inventory.tree(jdk.resolve("conf"));
     return inventory.digest.digest();
+  }
+
+  /// Whether this is the launcher of an engine downloaded from a release, or inside the Mac app.
+  private static boolean released(byte[] launcher) {
+    return new String(launcher, StandardCharsets.UTF_8)
+        .contains("exec \"$root/libexec/ae-java\" \"$root/jdk/bin/java\" \"$root/lib\" \"$@\"");
   }
 
   private static boolean managed(Path executable, byte[] launcher) throws IOException {
