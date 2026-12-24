@@ -687,11 +687,13 @@ class KitGuardsTest {
     public void grant(Component target) {
       granted.add(target);
       setGlobalFocusOwner(target);
+      setGlobalPermanentFocusOwner(target);
     }
 
     @Override
     public void close() {
       setGlobalFocusOwner(null);
+      setGlobalPermanentFocusOwner(null);
       KeyboardFocusManager.setCurrentKeyboardFocusManager(prior);
     }
   }

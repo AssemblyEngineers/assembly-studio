@@ -21,6 +21,7 @@ import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
@@ -534,6 +535,61 @@ class KitDiskTest {
       edt(() -> {
         assertSame(cells, editor.grid(), "the component with the keyboard is the same one");
         assertSame(editor, site.inPane("kitEditor"));
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void aGridThatHadTheKeyboardTakesItBackWhenABrokenKitIsRepaired() throws Exception {
+    try (var focus = new KitGuardsTest.Focus();
+        var site = quiet(TEXT)) {
+      var editor = site.openGrid();
+      var cells = edt(editor::grid);
+      edt(() -> {
+        focus.grant(cells);
+        return null;
+      });
+
+      write(site, TEXT + "!broken\n");
+      follow(site);
+      awaitState(() -> site.inPane("kitFindings") != null, "the findings in the grid's place");
+      edt(() -> {
+        assertSame(site.inPane("kitPage"), focus.getPermanentFocusOwner(), "the keys stay here");
+        return null;
+      });
+
+      write(site, OTHER);
+      follow(site);
+      awaitState(() -> OTHER.equals(editor.text()), "the grid again");
+      edt(() -> {
+        assertSame(cells, focus.getPermanentFocusOwner());
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void aKitRepairedWhileTheKeyboardIsElsewhereLeavesItThere() throws Exception {
+    try (var focus = new KitGuardsTest.Focus();
+        var site = quiet(TEXT)) {
+      var editor = site.openGrid();
+      var elsewhere = new JButton("Elsewhere");
+      edt(() -> {
+        focus.grant(elsewhere);
+        focus.granted.clear();
+        return null;
+      });
+
+      write(site, TEXT + "!broken\n");
+      follow(site);
+      awaitState(() -> site.inPane("kitFindings") != null, "the findings in the grid's place");
+      write(site, OTHER);
+      follow(site);
+      awaitState(() -> OTHER.equals(editor.text()), "the grid again");
+
+      edt(() -> {
+        assertEquals(List.of(), focus.granted);
         return null;
       });
     }

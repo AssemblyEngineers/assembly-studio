@@ -2,6 +2,7 @@ package org.assemblyengine.studio.kits;
 
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
+import java.awt.KeyboardFocusManager;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
@@ -9,11 +10,13 @@ import java.util.stream.Stream;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JScrollPane;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.EmptyState;
+import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
@@ -275,6 +278,10 @@ public final class KitView extends StudioPanel {
     commands.add(textButton(() -> host.openAsText(line, column)));
     header.add(commands, BorderLayout.EAST);
     var page = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-8")));
+    page.setName("kitPage");
+    // It takes the keys of the grid it replaces, and does nothing with them.
+    page.setFocusable(true);
+    page.getAccessibleContext().setAccessibleName("Kit " + shownPath + " without a grid");
     page.setOpaque(false);
     page.setBorder(Ui.pad(pad, pad, pad, pad));
     page.add(header, BorderLayout.NORTH);
@@ -291,9 +298,17 @@ public final class KitView extends StudioPanel {
   }
 
   private void replace(JComponent content) {
+    // Keys on what is leaving stay in this pane, so that the grid has them again when it returns.
+    boolean keys = holdsKeys();
     removeAll();
     add(content, BorderLayout.CENTER);
     revalidate();
     repaint();
+    if (keys) FocusReturn.request(content == editor ? editor.grid() : content);
+  }
+
+  private boolean holdsKeys() {
+    var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
+    return owner != null && SwingUtilities.isDescendingFrom(owner, this);
   }
 }
