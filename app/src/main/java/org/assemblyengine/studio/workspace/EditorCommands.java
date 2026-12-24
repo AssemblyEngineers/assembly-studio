@@ -58,7 +58,7 @@ record EditorCommands(
     commands.bind(
         "edit.toggle-comment",
         text::toggleComment,
-        () -> text.canToggleComment() ? null : "Open an editable design file first.");
+        () -> text.canToggleComment() ? null : editableReason());
     commands.bind("edit.find", editor::showFind, this::searchReason);
     commands.bind("edit.replace", editor::showReplace, this::replaceReason);
     commands.bind(
@@ -160,8 +160,14 @@ record EditorCommands(
     if (lsp.state() == LanguageServer.State.UNAVAILABLE) return "The engine is starting.";
     var busy = editor.busyReason();
     if (busy != null) return busy;
-    if (id.equals("edit.format-document") && !editor.canFormatDocument())
-      return "Open an editable design file first.";
+    if (id.equals("edit.format-document") && !editor.canFormatDocument()) return editableReason();
     return null;
+  }
+
+  private String editableReason() {
+    var file = editor.currentFile();
+    return file != null && KitFiles.isKit(file)
+        ? "Open an editable kit first."
+        : "Open an editable design file first.";
   }
 }
