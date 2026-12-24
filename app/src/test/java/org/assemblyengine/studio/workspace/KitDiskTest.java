@@ -4,6 +4,7 @@ import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -14,6 +15,7 @@ import java.awt.Rectangle;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
@@ -21,11 +23,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.extensions.TestKitFormat;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -155,6 +159,107 @@ class KitDiskTest {
       follow(site);
 
       awaitHeader(site, "Not saved");
+    }
+  }
+
+  @Test
+  void reloadingFromDiskDropsAStrokeStillOnItsWay() throws Exception {
+    try (var site = quiet(TEXT)) {
+      var editor = site.openGrid();
+      edt(() -> {
+        site.view.editorPanel().open(KitSite.KIT);
+        return null;
+      });
+      awaitState(() -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text");
+      site.engine.hold();
+      KitSite.paint(editor);
+      write(site, OTHER);
+      follow(site);
+      awaitState(
+          () -> site.view.unavailableReason(EditorPanel.RELOAD_FROM_DISK) == null, "the banner");
+      edt(() -> {
+        site.view.run(EditorPanel.RELOAD_FROM_DISK);
+        return null;
+      });
+      awaitState(() -> OTHER.equals(tabText(site)), "the file's text");
+      edt(() -> {
+        site.engine.release();
+        return null;
+      });
+      site.painted();
+
+      edt(() -> {
+        assertEquals(OTHER, tabText(site), "the stroke was not painted on the file's text");
+        assertFalse(site.view.editorPanel().dirty());
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void aStrokeOnItsWayHoldsBackTheUndoOfAReload() throws Exception {
+    try (var site = quiet(TEXT)) {
+      var editor = site.openGrid();
+      edt(() -> {
+        site.view.editorPanel().open(KitSite.KIT);
+        return null;
+      });
+      awaitState(() -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text");
+      KitSite.paint(editor);
+      site.painted();
+      write(site, OTHER);
+      follow(site);
+      awaitState(
+          () -> site.view.unavailableReason(EditorPanel.RELOAD_FROM_DISK) == null, "the banner");
+      edt(() -> {
+        site.view.run(EditorPanel.RELOAD_FROM_DISK);
+        return null;
+      });
+      awaitState(() -> editor.kit().sections().getFirst().cell(1, 0).isEmpty(), "the file's kit");
+
+      site.engine.hold();
+      KitSite.paint(editor);
+      edt(() -> {
+        assertEquals(
+            "Wait for the painted cells to reach the text.",
+            site.view.unavailableReason("edit.undo-workspace-edit"));
+        site.engine.release();
+        return null;
+      });
+      site.painted();
+    }
+  }
+
+  @Test
+  void reloadingTheFileAsksOnceTheStrokeOnItsWayIsInTheText() throws Exception {
+    try (var site = quiet(TEXT)) {
+      var editor = site.openGrid();
+      edt(() -> {
+        site.view.editorPanel().open(KitSite.KIT);
+        return null;
+      });
+      awaitState(() -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text");
+      var asked = new ArrayList<String>();
+      site.standIns.reloadUnsaved.set(path -> {
+        asked.add(tabText(site));
+        return JOptionPane.CLOSED_OPTION;
+      });
+      site.engine.hold();
+      KitSite.paint(editor);
+      edt(() -> {
+        site.view.run("file.reload");
+        assertEquals(List.of(), asked, "the question waits for the painted cell");
+        site.engine.release();
+        return null;
+      });
+      site.painted();
+
+      awaitState(() -> !asked.isEmpty(), "the question");
+      edt(() -> {
+        assertEquals(List.of(tabText(site)), asked);
+        assertNotEquals(TEXT, tabText(site));
+        return null;
+      });
     }
   }
 

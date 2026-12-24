@@ -61,6 +61,23 @@ class KitSaveAllTest {
   }
 
   @Test
+  void saveAllWritesACellStillOnItsWay() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      site.engine.hold();
+      KitSite.paint(editor);
+      edt(() -> {
+        site.view.run("file.save-all");
+        site.engine.release();
+        return null;
+      });
+
+      awaitState(() -> !editor.changed() && !editor.saving(), "the kit to save");
+      assertEquals(PAINTED, site.text());
+    }
+  }
+
+  @Test
   void saveAllWritesTheDesignFileAndThenEveryPaintedKit() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
       var editors = paintEveryKit(site);
