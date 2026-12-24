@@ -160,6 +160,26 @@ class SolveSetWorkspaceTest {
     assertEquals(before, files());
   }
 
+  // Plants: a refresh that reads a set as a checkpoint proposal says Studio couldn’t refresh Review
+  // over it, and a set kept off the refresh must still refuse a file changed under it.
+  @Test
+  void aRefreshUnderASetSaysNothingAndAChangedFileStillRefusesAccept() throws Exception {
+    solve(StaleSolveEvents.parse(set.stdout(), 0));
+    SwingUtilities.invokeAndWait(() -> view.proposals().languageChanged());
+    // Longer than Review waits before it reads again.
+    Thread.sleep(1_000);
+    until("settle", this::settled);
+    assertFalse(statusText().contains("couldn’t refresh Review"), statusText());
+    assertEquals(List.of("1. trunk", "2. bridge", "3. cut"), paneLabels("reviewSetElement"));
+
+    Files.writeString(site.resolve(StaleSetSite.GROUND), "ground changed by hand");
+    var before = files();
+    runWhenAvailable("proposal.accept");
+    until("refuse the set", () -> statusText().contains("No files changed."));
+    until("settle", this::settled);
+    assertEquals(before, files());
+  }
+
   // Plants: accepting without having the tabs follow the disk leaves the old text on screen, and
   // taking Studio's own reload or write for a later change drops the confirmation and its Undo.
   @Test
