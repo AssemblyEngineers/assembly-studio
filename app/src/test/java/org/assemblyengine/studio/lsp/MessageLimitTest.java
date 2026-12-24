@@ -28,6 +28,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 /// The largest message Studio reads from and sends to `ae serve`, and what one past it costs.
 class MessageLimitTest {
+  // The Engine's bound on a message (`R-LSP-190`), written out so that a lower one in Studio fails.
+  private static final int ENGINE_LIMIT = 64 * 1024 * 1024;
   private static final Duration WAIT = Duration.ofSeconds(60);
   // Well under the limit, and well over what reading a header and a few bytes takes.
   private static final long LITTLE = 4 * 1024 * 1024;
@@ -49,8 +51,8 @@ class MessageLimitTest {
 
   @Test
   void aBodyAtTheEnginesLimitIsRead() throws Exception {
-    int text = LspFrames.MAX_BODY - BEFORE.length() - AFTER.length();
-    var body = new byte[LspFrames.MAX_BODY];
+    int text = ENGINE_LIMIT - BEFORE.length() - AFTER.length();
+    var body = new byte[ENGINE_LIMIT];
     Arrays.fill(body, (byte) 'a');
     var start = BEFORE.getBytes(StandardCharsets.US_ASCII);
     var end = AFTER.getBytes(StandardCharsets.US_ASCII);
@@ -65,7 +67,7 @@ class MessageLimitTest {
   @Test
   void aLongerBodyIsRefusedBeforeAnyOfItIsRead() throws Exception {
     var body = new Counted(endless());
-    var in = frame(LspFrames.MAX_BODY + 1, body);
+    var in = frame(ENGINE_LIMIT + 1, body);
     warm();
 
     long before = allocated();
@@ -78,7 +80,7 @@ class MessageLimitTest {
 
   @Test
   void aLengthThatIsClaimedAndNeverSentIsNotAllocated() throws Exception {
-    var in = frame(LspFrames.MAX_BODY, new ByteArrayInputStream(new byte[10]));
+    var in = frame(ENGINE_LIMIT, new ByteArrayInputStream(new byte[10]));
     warm();
 
     long before = allocated();
@@ -95,7 +97,7 @@ class MessageLimitTest {
     // The reply's body is the whole envelope, so the text takes what the envelope leaves.
     int envelope =
         ("{\"jsonrpc\":\"2.0\",\"id\":" + request.get("id") + ",\"result\":\"\"}").length();
-    var text = "a".repeat(LspFrames.MAX_BODY - envelope);
+    var text = "a".repeat(ENGINE_LIMIT - envelope);
 
     serve.reply(request, text);
 
@@ -108,7 +110,7 @@ class MessageLimitTest {
     var asked = server.request("ae/test", Map.of());
     serve.next("ae/test");
 
-    serve.write("Content-Length: " + (LspFrames.MAX_BODY + 1) + "\r\n\r\n");
+    serve.write("Content-Length: " + (ENGINE_LIMIT + 1) + "\r\n\r\n");
 
     assertThrows(ExecutionException.class, () -> asked.get(WAIT.toNanos(), TimeUnit.NANOSECONDS));
     assertTrue(serve.awaitKilled());
@@ -119,7 +121,7 @@ class MessageLimitTest {
   @Test
   void aMessageAsLargeAsTheEngineTakesIsSent() throws Exception {
     ready();
-    var text = "a".repeat(LspFrames.MAX_BODY - 1024);
+    var text = "a".repeat(ENGINE_LIMIT - 1024);
 
     var asked = server.request("ae/test", Map.of("text", text));
     var request = serve.next("ae/test");
