@@ -4363,12 +4363,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         documents::decideConflict,
         dialogs::askUnsavedKit,
         lsp,
-        new KitTabs(editor, documents),
+        new KitTabs(editor, documents, dock),
         worldScene,
         () -> inputs == null ? null : inputs.blockListFile());
   }
 
-  private record KitTabs(EditorPanel editor, DocumentActions documents) implements KitPlaces.Tabs {
+  private record KitTabs(EditorPanel editor, DocumentActions documents, DockHost dock)
+      implements KitPlaces.Tabs {
     @Override
     public void open(Path file, Path document, Consumer<KitDocument> opened, Runnable refused) {
       editor.openBehind(file, document, tab -> opened.accept(editor.kitDocument(tab)), refused);
@@ -4376,6 +4377,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
     @Override
     public void show(Path file, int line, int column) {
+      // The grid's pane can be the one maximized, with no editor on screen to show the text in.
+      dock.revealEditor();
       // The grid's tab is open, so it can come to the front while a save or a format runs. Only
       // the move to the place waits for them.
       editor.selectPath(file);
