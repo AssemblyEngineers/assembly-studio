@@ -664,7 +664,7 @@ public final class FakeStudioContext implements StudioContext {
   }
 
   private void requireColorToken(String token) {
-    DrawingRules.color(token, themeTokens);
+    themeTokens.color(token);
   }
 
   // Studio keeps one set of contribution ids for a module.
@@ -1118,7 +1118,8 @@ public final class FakeStudioContext implements StudioContext {
   }
 
   /// Resolves current values from the bundled Studio tokens. Fonts use JDK logical families and
-  /// sizes are unscaled. Missing token names fail with [NullPointerException].
+  /// sizes are unscaled. A name with no token fails as [Tokens] says: a color with
+  /// [IllegalArgumentException], a type or size with [NullPointerException].
   ///
   /// @return a token service that follows [#useTheme(String)] changes
   @Override
