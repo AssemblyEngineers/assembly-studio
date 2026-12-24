@@ -230,6 +230,8 @@ class FakeDrawingTest {
     var context = new FakeStudioContext();
     var source = line("Deck");
     Edt.call(() -> context.profile("section", source));
+    // A signaled source is due a read, which has to wait for the event thread.
+    source.signal();
     var before = List.copyOf(source.reads);
     context.select(selected("bridge"));
     assertEquals(before, source.reads);
