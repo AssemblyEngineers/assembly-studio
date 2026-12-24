@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.serve;
 
+import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.regex.Pattern;
 
@@ -78,6 +79,16 @@ public final class ExactNumber implements Comparable<ExactNumber> {
 
   public String canonical() {
     return canonical;
+  }
+
+  /// This number moved by `steps` whole numbers, spelled as this one is: a fraction stays a
+  /// fraction and a decimal a decimal. Throws IllegalArgumentException when the sum is out of
+  /// bounds.
+  public ExactNumber plus(long steps) {
+    if (canonical.indexOf('.') >= 0)
+      return parse(new BigDecimal(canonical).add(BigDecimal.valueOf(steps)).toPlainString());
+    var sum = numerator.add(denominator.multiply(BigInteger.valueOf(steps)));
+    return parse(canonical.indexOf('/') >= 0 ? sum + "/" + denominator : sum.toString());
   }
 
   @Override

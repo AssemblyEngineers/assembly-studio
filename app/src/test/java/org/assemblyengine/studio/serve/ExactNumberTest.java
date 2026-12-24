@@ -70,4 +70,16 @@ class ExactNumberTest {
     assertEquals("0/1", ExactNumber.parse("0/5").canonical());
     assertEquals("2", ExactNumber.parse("2").canonical());
   }
+
+  @Test
+  void movingByWholeStepsKeepsTheSpelling() {
+    assertEquals("4", ExactNumber.parse("3").plus(1).canonical());
+    assertEquals("-1", ExactNumber.parse("0").plus(-1).canonical());
+    assertEquals("13/2", ExactNumber.parse("11/2").plus(1).canonical());
+    assertEquals("-1/2", ExactNumber.parse("1/2").plus(-1).canonical());
+    assertEquals("0.5", ExactNumber.parse("-0.5").plus(1).canonical());
+    assertEquals("0.0", ExactNumber.parse("1.0").plus(-1).canonical());
+    var last = ExactNumber.parse(Long.toString(Long.MAX_VALUE));
+    assertThrows(IllegalArgumentException.class, () -> last.plus(1));
+  }
 }

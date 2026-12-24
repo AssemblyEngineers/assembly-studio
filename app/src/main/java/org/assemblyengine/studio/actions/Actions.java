@@ -473,6 +473,10 @@ public final class Actions {
     addLocal("tools.pick-selected", "Add selected element");
     addLocal("tools.pick-remove", "Remove selected elements");
     addKeyedLocal("tools.range", "Edit range…", "alt shift R", "alt shift R");
+    addLocal("tools.stations", "Pick stations in view");
+    addLocal("tools.station-next", "Next station");
+    addLocal("tools.station-previous", "Previous station");
+    addLocal("tools.station-set", "Set station");
     addKeyedLocal("tools.commit", "Finish drawing", "ENTER", "ENTER");
     addLocal("tools.cancel", "Cancel drawing");
     addLocal("tools.cancel-job", "Cancel tool job");

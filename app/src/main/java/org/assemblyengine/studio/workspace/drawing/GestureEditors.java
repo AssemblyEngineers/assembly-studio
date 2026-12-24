@@ -3,7 +3,6 @@ package org.assemblyengine.studio.workspace.drawing;
 import java.awt.Component;
 import java.util.List;
 import javax.swing.JComboBox;
-import javax.swing.JDialog;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -18,7 +17,8 @@ import org.assemblyengine.studio.view3d.ToolLayer;
 import org.assemblyengine.studio.workspace.inspector.ExactCoordinates;
 
 /// The dialogs and the in-view pick for the active tool's gestures: elements to pick, ranges, exact
-/// points and exact corners.
+/// points and exact corners. The station pointing in the views is the layer's; its commands pass
+/// through here.
 ///
 /// An editor lives until the worker session ends or the panel closes. [#sessionChanged] applies
 /// that rule: with no session every editor closes, and with one the open pick and range editors
@@ -51,7 +51,6 @@ final class GestureEditors {
   private final Updates updates;
   private PointEntry pointEntry;
   private ToolPickEditor pickEditor;
-  private JDialog rangeDialog;
   private ToolRangeEditor rangeEditor;
 
   /// @param view the preview, which the range dialog sits over
@@ -94,6 +93,11 @@ final class GestureEditors {
     return pickEditor != null;
   }
 
+  /// Whether a station is being pointed at, which makes Back a step of that gesture.
+  boolean pointing() {
+    return !picking() && layer.stations().pointing();
+  }
+
   /// The gesture names that replace an action's usual label while an editor is open, or null.
   String actionName(String id) {
     if (id.equals("tools.pick") && pickEditor != null) return "Preview selection";
@@ -119,6 +123,11 @@ final class GestureEditors {
           session.ranges().isEmpty()
               ? "This tool has no ranges."
               : session.unavailableReason("range");
+      case "tools.stations" ->
+          picking() ? "Finish picking elements first." : layer.stations().startRefusal();
+      case "tools.station-next", "tools.station-previous" -> nudgeReason();
+      case "tools.station-set" ->
+          picking() ? "Finish picking elements first." : layer.stations().setRefusal();
       case "tools.insert" -> session.unavailableReason("insert");
       case "tools.remove", "tools.coordinates" ->
           layer.selected() == null
@@ -145,6 +154,13 @@ final class GestureEditors {
         updatePick();
       }
       case "tools.range" -> range();
+      case "tools.stations" -> {
+        layer.stations().start();
+        updates.focusCanvas();
+      }
+      case "tools.station-next" -> nudge(1);
+      case "tools.station-previous" -> nudge(-1);
+      case "tools.station-set" -> layer.stations().set();
       case "tools.insert" -> coordinates(true);
       case "tools.coordinates" -> coordinates(false);
       case "tools.remove" -> {
@@ -154,6 +170,22 @@ final class GestureEditors {
       case "tools.box" -> box();
       default -> throw new IllegalArgumentException(id);
     }
+  }
+
+  // The arrows mean the station in the range dialog's field when pressed there.
+  private String nudgeReason() {
+    if (rangeEditor != null && rangeEditor.nudging()) return null;
+    return pointing() ? null : "Nothing is waiting for a station.";
+  }
+
+  private void nudge(int by) {
+    if (rangeEditor != null && rangeEditor.nudging()) rangeEditor.nudge(by);
+    else layer.stations().nudge(by);
+  }
+
+  /// Walks the station pointing back one step, which from the first station is the tool's pick.
+  void stationBack() {
+    if (layer.stations().back() && session.unavailableReason("pick") == null) pick();
   }
 
   /// Why Back cannot remove the last picked element, while the pick is open.
@@ -193,6 +225,7 @@ final class GestureEditors {
           open.elements(),
           () -> {
             if (pickEditor == open) closePick();
+            layer.stations().picked();
           });
       return;
     }
@@ -229,16 +262,15 @@ final class GestureEditors {
             finishGuidance(),
             context,
             () -> {
-              rangeDialog = null;
               rangeEditor = null;
               updates.changed();
             });
-    rangeDialog = rangeEditor.show(view, "Edit tool range");
+    presenter.show(rangeEditor, "Edit tool range", false);
   }
 
   private void closeEditors() {
     closePick();
-    if (rangeDialog != null) rangeDialog.dispose();
+    if (rangeEditor != null) rangeEditor.dismiss();
   }
 
   private void coordinates(boolean insert) {
