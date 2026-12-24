@@ -35,6 +35,7 @@ class SolveOrderTest {
   private String snapshot = "one";
   private boolean checking;
   private boolean chosenInputs = true;
+  private boolean bound = true;
   private final SolveOrder order = new SolveOrder(language(), answered::incrementAndGet);
 
   @Test
@@ -114,6 +115,33 @@ class SolveOrderTest {
     chosenInputs = true;
     assertInstanceOf(SolveOrder.Answer.Asking.class, current());
     assertEquals(2, asked.size());
+  }
+
+  // Plant: after a check that did not bind, the order of the older design is asked for and shown.
+  @Test
+  void aDesignTheEngineCouldNotBindIsNotAskedAboutUntilItBinds() throws Exception {
+    current();
+    reply(0, listing("old"));
+    bound = false;
+    assertInstanceOf(SolveOrder.Answer.NotCurrent.class, current());
+    assertEquals(1, asked.size());
+    bound = true;
+    assertInstanceOf(SolveOrder.Answer.Asking.class, current());
+    assertEquals(2, asked.size());
+  }
+
+  @Test
+  void anOlderEnginesDesignThatDidNotBindIsNotCurrentEither() throws Exception {
+    current();
+    refuse(0, new ServeRefusal(-32602, "Invalid params", Map.of()));
+    checking = true;
+    bound = false;
+    assertInstanceOf(SolveOrder.Answer.Unsupported.class, current());
+    checking = false;
+    assertInstanceOf(SolveOrder.Answer.NotCurrent.class, current());
+    bound = true;
+    assertInstanceOf(SolveOrder.Answer.Unsupported.class, current());
+    assertEquals(1, asked.size());
   }
 
   @Test
@@ -222,6 +250,7 @@ class SolveOrderTest {
               case "elementsSnapshot" -> Optional.of(snapshot);
               case "checkingDesign" -> checking;
               case "checkedWithChosenInputs" -> chosenInputs;
+              case "designCurrent" -> bound;
               case "request" -> {
                 assertEquals("ae/job/pending", args[0]);
                 assertEquals(null, args[1], "the request has no parameters");

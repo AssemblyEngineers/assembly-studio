@@ -9,6 +9,7 @@ import java.util.stream.Collectors;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.serve.JobClient.Pending;
 import org.assemblyengine.studio.serve.JobClient.PendingSolve;
@@ -46,6 +47,8 @@ record SolveContent(
       "Nothing in the site changes until you accept the results in Review.";
   private static final String NONE_PENDING = "The engine names no element that needs a solve.";
   private static final String REFUSED = "The engine would refuse this solve.";
+  private static final String ERRORS = "The design has errors to fix.";
+  private static final String UNCHECKED = "The design could not be checked.";
 
   SolveContent {
     rows = List.copyOf(rows);
@@ -54,7 +57,8 @@ record SolveContent(
 
   /// The solve of everything out of date. The elements are the ones the engine says a run would
   /// solve, in its order. An engine too old to say so leaves the order of its findings. Without a
-  /// connected engine there is nothing to ask, and the solve waits.
+  /// connected engine there is nothing to ask, and the solve waits. It waits too for a design the
+  /// engine could not bind, which shows the errors instead of any elements.
   ///
   /// @param order the engine's answer, read only while it is connected
   static SolveContent outOfDate(
@@ -69,10 +73,41 @@ record SolveContent(
           unlisted("Waiting for the engine to check the design…", command, unavailable);
       case SolveOrder.Answer.Asking() ->
           unlisted("Asking the engine for the solve order…", command, unavailable);
+      case SolveOrder.Answer.NotCurrent() -> notCurrent(lsp, command, unavailable);
       case SolveOrder.Answer.Failed(var why) -> unlisted(why, command, unavailable);
       case SolveOrder.Answer.Unsupported() -> fromFindings(lsp, command, unavailable);
-      case SolveOrder.Answer.Listed(var pending) -> listed(pending, command, unavailable);
+      case SolveOrder.Answer.Listed(var pending) ->
+          listed(pending, command, unavailable);
     };
+  }
+
+  /// The errors that keep the design from being bound, shown where the elements would be.
+  private static SolveContent notCurrent(LanguageServer lsp, String command, String unavailable) {
+    var errors =
+        lsp.diagnostics().stream()
+            .filter(SolveStanding::designError)
+            .map(SolveContent::finding)
+            .toList();
+    var why = errors.isEmpty() ? UNCHECKED : ERRORS;
+    return new SolveContent(
+        EVERYTHING,
+        REVIEW,
+        List.of(),
+        errors,
+        "Studio can’t list the elements until the design is checked.",
+        command,
+        unavailable == null ? why : unavailable);
+  }
+
+  private static EngineFinding finding(Diagnostic diagnostic) {
+    return new EngineFinding(
+        diagnostic.code(),
+        diagnostic.cause() == null ? "" : diagnostic.cause(),
+        diagnostic.message(),
+        diagnostic.file(),
+        diagnostic.positioned() ? diagnostic.line() + 1L : null,
+        diagnostic.positioned() ? diagnostic.start() + 1L : null,
+        diagnostic.namedPart());
   }
 
   private static SolveContent unlisted(String why, String command, String unavailable) {
@@ -82,6 +117,7 @@ record SolveContent(
   /// A run refuses before its first job, so anything refused blocks Solve. A missing solver is
   /// about one element, so the list stays to show which; any other refusal is about the whole run,
   /// and its findings stand where the list would.
+  ///
   private static SolveContent listed(Pending pending, String command, String unavailable) {
     var refused = pending.refused();
     var solves = pending.solves().orElse(List.of());

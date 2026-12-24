@@ -10,7 +10,8 @@ import org.assemblyengine.studio.serve.ServeError;
 
 /// Asks the engine what a solve of everything out of date would run, for the state of the design
 /// the preview stands over. An answer is given only while that state holds, so that an old order is
-/// never shown as the current one. Used on the event dispatch thread.
+/// never shown as the current one, and is asked for only of a design the engine has bound. Used on
+/// the event dispatch thread.
 final class SolveOrder {
   /// What the engine has said about the design as it is now.
   sealed interface Answer {
@@ -19,6 +20,10 @@ final class SolveOrder {
 
     /// The question is on its way.
     record Asking() implements Answer {}
+
+    /// The check ended and the engine's answers still do not describe the design: it did not bind,
+    /// or it has never bound.
+    record NotCurrent() implements Answer {}
 
     record Listed(JobClient.Pending pending) implements Answer {}
 
@@ -54,12 +59,18 @@ final class SolveOrder {
   /// The answer for the design as it is now, asking for it when there is none. Never waits.
   Answer current() {
     long connection = language.connectionGeneration();
-    if (connection == unsupported) return new Answer.Unsupported();
+    boolean older = connection == unsupported;
     // Until the check ends the engine would answer about the design as it was before.
     if (language.checkingDesign() || !language.checkedWithChosenInputs()) {
       forget();
-      return new Answer.Checking();
+      return older ? new Answer.Unsupported() : new Answer.Checking();
     }
+    // After a check that did not bind, it answers from the last design that did.
+    if (!language.designCurrent()) {
+      forget();
+      return new Answer.NotCurrent();
+    }
+    if (older) return new Answer.Unsupported();
     var design =
         new Design(
             connection,
