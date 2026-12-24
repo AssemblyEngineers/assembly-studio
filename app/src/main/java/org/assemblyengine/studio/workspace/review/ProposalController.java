@@ -1909,7 +1909,16 @@ public final class ProposalController
     } else {
       history.dropReopened();
       closeReview();
-      says = "Review closed. Your current files are kept." + putBack + closingSpellings();
+      var without = proposal().closedWithout();
+      var lost =
+          without.isEmpty()
+              ? ""
+              : " Studio couldn’t read its own stored copy of "
+                  + String.join(", ", without)
+                  + ", so "
+                  + (without.size() == 1 ? "that kit was" : "those kits were")
+                  + " not put back.";
+      says = "Review closed. Your current files are kept." + putBack + lost + closingSpellings();
     }
     decided(agent, CheckpointRestore.withReloadWarning(says, reloadFailures));
   }

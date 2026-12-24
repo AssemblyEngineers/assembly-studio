@@ -3,6 +3,7 @@ package org.assemblyengine.studio.checkpoint;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -92,6 +93,18 @@ public record Checkpoint(
     try (var in = Files.newInputStream(stored(path))) {
       return SiteFiles.digest(in).equals(digests.get(path));
     } catch (IOException gone) {
+      return false;
+    }
+  }
+
+  /// Whether nothing is left to put the file at `path` back from: its stored copy is gone or holds
+  /// other bytes. A copy that only cannot be read now is not lost.
+  boolean lost(String path) {
+    try (var in = Files.newInputStream(stored(path))) {
+      return !SiteFiles.digest(in).equals(digests.get(path));
+    } catch (NoSuchFileException gone) {
+      return true;
+    } catch (IOException later) {
       return false;
     }
   }

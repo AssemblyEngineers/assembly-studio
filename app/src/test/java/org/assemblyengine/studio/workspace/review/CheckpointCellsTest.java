@@ -260,7 +260,7 @@ class CheckpointCellsTest {
     var data =
         review(
             new Review.FileDiff(
-                "terrain.bin", FileChange.Kind.CHANGED, true, false, null, null, "x"));
+                "terrain.bin", FileChange.Kind.CHANGED, true, false, null, null, "x", false));
     var now = ask(data, inputs(SNAPSHOT));
     assertEquals(CheckpointCells.DATA_CHANGED, says(now));
     assertFalse(now.says().orElseThrow().retry());

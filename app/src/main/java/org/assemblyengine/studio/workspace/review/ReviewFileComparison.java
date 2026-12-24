@@ -40,12 +40,12 @@ final class ReviewFileComparison {
           case DELETED -> " was deleted.";
           case CHANGED -> " changed.";
         };
+    var why =
+        file.lost()
+            ? " Studio couldn’t read its own stored copy, so it can’t show"
+            : " This file isn’t text, so Studio can’t show";
     var note =
-        Prose.of(
-            file.path()
-                + change
-                + " This file isn’t text, so Studio can’t show a line-by-line comparison.",
-            "text-secondary");
+        Prose.of(file.path() + change + why + " a line-by-line comparison.", "text-secondary");
     note.setName("reviewNoDiff");
     return PaneContent.top(note);
   }

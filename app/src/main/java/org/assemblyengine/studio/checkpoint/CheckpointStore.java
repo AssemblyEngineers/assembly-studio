@@ -1292,6 +1292,10 @@ public final class CheckpointStore {
       throws IOException {
     for (String path : changed) {
       if (left.contains(path)) continue;
+      // A kit with no readable copy on the side being left may be as the other side has it
+      // already, as after an undo that had to leave it out.
+      if (unreadableKit(from, path) && siteRestore.standing(path).equals(versionIn(to, path)))
+        continue;
       String digest = versionIn(from, path);
       if (discard != null && path.equals(discard.file())) digest = checkDiscardedText(discard);
       else checkDecisionFile(path, digest);
@@ -1482,7 +1486,7 @@ public final class CheckpointStore {
     for (var path : new TreeSet<>(current.digests().keySet())) {
       if (!SiteFiles.kitPath(path) || removed.contains(path)) continue;
       var why = notAsHeld(current, path, asHeld.test(path));
-      if (why != null) found.add(new LeftAlone(path, why));
+      if (why != null) found.add(new LeftAlone(path, current.lost(path) ? LeftAlone.LOST : why));
     }
     return found;
   }

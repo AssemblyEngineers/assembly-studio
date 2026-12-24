@@ -229,6 +229,7 @@ public record Review(
   /// @param text whether the texts could be read as UTF-8; a data file that is not text has none
   /// @param before the text at the checkpoint, or null when the file was added or has no text
   /// @param after the text now, or null when the file was deleted or has no text
+  /// @param lost whether the checkpoint's copy of the file is gone, which leaves no text to compare
   public record FileDiff(
       String path,
       FileChange.Kind kind,
@@ -236,7 +237,8 @@ public record Review(
       boolean text,
       String before,
       String after,
-      String digest) {
+      String digest,
+      boolean lost) {
     public FileDiff(
         String path,
         FileChange.Kind kind,
@@ -251,7 +253,8 @@ public record Review(
           text,
           before,
           after,
-          after == null ? "deleted" : Proposal.digest(after.getBytes(StandardCharsets.UTF_8)));
+          after == null ? "deleted" : Proposal.digest(after.getBytes(StandardCharsets.UTF_8)),
+          false);
     }
 
     /// Whether the site still holds the bytes this row showed. A removed file must still be absent.
