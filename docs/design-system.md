@@ -64,12 +64,13 @@ to one side, with the grid's cursor outlined on it.
 
 The note under the preview, in `ui-small` and `text-muted`, says only what differs from the blocks as
 the engine would place them: no textures, a block with no model, a block the block list doesn't have,
-why the engine hasn't connected them, or how much of a long bay is drawn. A block the list doesn't
-have is drawn as written. That is no error of the kit, since the list may be older than it. A line that
-names blocks names at most three, or two and how many more. When every block the list doesn't have
-also has no model, one line names it and says it shows its paint color. The engine may be unable to say, not
-ready, still checking, or without a world snapshot, block list or checked design. The note says whether
-the blocks on screen are as written or as last connected.
+why the engine hasn't connected them, or how much of a long bay is drawn. The engine may be unable to
+say, not ready, still checking, or without a world snapshot, block list or checked design. The note
+says whether the blocks on screen are as written or as last connected.
+
+A block the block list doesn't have is drawn as written. That is no error of the kit, since the list
+may be older than it. When every one of those blocks also has no model, one line names them and says
+they show their paint colors. A line that names blocks names at most three, or two and how many more.
 
 A palette row there is one line: the name, then the block in `code-small` and `text-muted`, cut off
 with an ellipsis, then the digit. The row leaves out the `minecraft:` namespace, and its tooltip and
