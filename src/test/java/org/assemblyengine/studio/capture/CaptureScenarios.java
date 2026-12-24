@@ -7,6 +7,7 @@ import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.EventQueue;
 import java.awt.Point;
+import java.awt.Window;
 import java.awt.event.ActionEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,9 +17,11 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.stream.IntStream;
 import javax.swing.AbstractButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
@@ -76,6 +79,7 @@ final class CaptureScenarios {
     overlays();
     extensionOverlays();
     stations();
+    kitSettings();
     seeThrough();
     profilePanel();
     kits();
@@ -388,6 +392,108 @@ final class CaptureScenarios {
           // The picker lists what the view has painted.
           stage.paintNow();
           stage.open("view.pick-overlay-item");
+        });
+  }
+
+  /// A setting that names a kit, in each of its states. The list is opened by its button, as the
+  /// Inspector opens it.
+  private void kitSettings() {
+    if (System.getenv("AE_TEST_RUNTIME") == null) return;
+    kitSetting(
+        "kit-setting-default",
+        "An unset kit setting, with the default it will take",
+        "plain_deck",
+        "Default kit plain");
+    kitSetting(
+        "kit-setting", "A kit setting that names a kit of the site", "yard_deck", "Kit yard");
+    add(
+        "kit-setting-finding",
+        "A kit setting whose kit another program has left with a finding",
+        SiteKind.KIT_SETTINGS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          selectDeck(stage, "broken_deck");
+          // Another program writes a legend that names a role the kit lacks.
+          var kit = stage.folder().resolve("sites/test-extension/data/kits/broken.aekit");
+          Files.writeString(kit, Files.readString(kit).replace("e = edge }", "e = edge q = rim }"));
+          awaitSaid(stage, "broken_deck", "finding");
+        });
+    add(
+        "kit-setting-missing",
+        "A kit setting whose file another program has deleted",
+        SiteKind.KIT_SETTINGS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          selectDeck(stage, "gone_deck");
+          // Another program deletes it.
+          Files.delete(stage.folder().resolve("sites/test-extension/data/kits/gone.aekit"));
+          awaitSaid(stage, "gone_deck", "No file");
+        });
+    add(
+        "kit-setting-list",
+        "The list of kits a kit setting can name, the site's and a locked library's",
+        SiteKind.KIT_SETTINGS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          selectDeck(stage, "yard_deck");
+          stage.await("the list button", () -> stage.named(AbstractButton.class, BUTTON) != null);
+          stage.open(
+              "the list of kits", () -> stage.named(AbstractButton.class, BUTTON).doClick(0));
+          // The names come from the engine after the files are listed, and until each has come
+          // its row is titled with the file's name.
+          stage.await(
+              "the kits' names",
+              () ->
+                  Arrays.stream(Window.getWindows())
+                      .filter(Window::isShowing)
+                      .map(window -> CaptureStage.named(window, JList.class, "dataFileList"))
+                      .filter(Objects::nonNull)
+                      .anyMatch(CaptureScenarios::named));
+        });
+  }
+
+  private static final String BUTTON = "choose-field-kit";
+
+  /// Whether the list holds rows, and the engine has named the kit of every file among them.
+  private static boolean named(JList<?> list) {
+    var model = list.getModel();
+    return model.getSize() > 1
+        && IntStream.range(0, model.getSize())
+            .mapToObj(index -> model.getElementAt(index).toString())
+            .noneMatch(row -> row.contains("kit=Optional.empty"));
+  }
+
+  private void kitSetting(String name, String shows, String deck, String words) {
+    add(
+        name,
+        shows,
+        SiteKind.KIT_SETTINGS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          selectDeck(stage, deck);
+          awaitSaid(stage, deck, words);
+        });
+  }
+
+  /// What the setting says about its kit comes back from the engine. A build from before the
+  /// setting had a control has nothing to wait for.
+  private static void awaitSaid(CaptureStage stage, String deck, String words) throws Exception {
+    stage.await(
+        "what the setting says of " + deck,
+        () ->
+            stage.named(AbstractButton.class, "open-field-kit") == null
+                || CaptureStage.mentions(stage.frame().getRootPane(), words));
+  }
+
+  private static void selectDeck(CaptureStage stage, String deck) throws Exception {
+    // The elements come with the first design check, so the deck is selected until it is shown.
+    stage.run("view.inspector");
+    stage.await(
+        "the settings of " + deck,
+        () -> {
+          stage.workspace().reveal(deck);
+          return stage.named(JComponent.class, "field-kit") != null
+              || stage.named(AbstractButton.class, "addSetting") != null;
         });
   }
 

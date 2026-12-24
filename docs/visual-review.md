@@ -171,6 +171,11 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `kit-section-delete` | Delete section, warning of the element that names it |
 | `kit-section-menu` | The section list's menu |
 | `kit-role-add` | Add role, with its block picked from a block list |
+| `kit-setting-default` | An unset kit setting, with the default it will take |
+| `kit-setting` | A kit setting that names a kit of the site |
+| `kit-setting-finding` | A kit setting whose kit another program has left with a finding |
+| `kit-setting-missing` | A kit setting whose file has been deleted |
+| `kit-setting-list` | The list of kits a kit setting can name, the site's and a locked library's |
 | `palette` | The command palette |
 | `settings` | Settings |
 | `site-menu` | The context menu of a design file |
@@ -193,7 +198,7 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `trust` | The question a new site asks before its engine runs |
 | `welcome` | The window shown with no site open |
 
-The `overlay-`, `profile-` and `station-` scenarios open a copy of the test extension's site on the pinned
+The `overlay-`, `profile-`, `station-` and `kit-setting` scenarios open a copy of the test extension's site on the pinned
 Engine runtime, so they are listed only when `AE_TEST_RUNTIME` names that runtime's directory, as `AGENTS.md`
 describes. Without it a run leaves them out and still exits with 0, so set it when a change touches
 what extensions draw.
