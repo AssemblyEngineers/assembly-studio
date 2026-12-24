@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Queue;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
@@ -595,6 +596,38 @@ class KitPreviewTest {
     assertTrue(said.contains("Studio couldn’t read this kit"), said.toString());
     assertTrue(
         said.contains("Studio ran out of memory reading the engine’s reply."), said.toString());
+  }
+
+  /// The paint request is encoded on the event thread, where a large kit can run out of memory.
+  @Test
+  void aSaveWhosePaintRequestCannotBeMadeSaysWhyAndCanBeTriedAgain() throws Exception {
+    var document = document();
+    var grids = grids(new FakeKitEngine());
+    var asked = new AtomicInteger();
+    var editor =
+        onEdt(() -> {
+          var opened =
+              new KitEditor(
+                  document,
+                  "kit.aekit",
+                  grids,
+                  (original, painted) -> {
+                    asked.incrementAndGet();
+                    throw new OutOfMemoryError("Java heap space");
+                  });
+          opened.chooseFill("wood");
+          opened.paintCell();
+          return opened;
+        });
+    var sentence = "Studio ran out of memory asking the engine to paint. Nothing saved.";
+
+    var first = onEdt(editor::save).get(5, TimeUnit.SECONDS);
+    var second = onEdt(editor::save).get(5, TimeUnit.SECONDS);
+
+    assertEquals(Optional.of(sentence), first);
+    assertEquals(Optional.of(sentence), second);
+    assertEquals(2, asked.get());
+    assertFalse(onEdt(editor::saving));
   }
 
   @Test
