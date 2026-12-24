@@ -20,6 +20,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -317,17 +319,102 @@ class SolvePreviewTest {
     });
   }
 
-  // Plant: the order is blamed on the design when the chosen world snapshot is what was rejected.
-  @Test
-  void anOrderTheEngineDoesNotKnowNamesARejectedSnapshot() {
-    rejected =
-        new ServeRefusal(
-            -32803, "Context rejected", Map.of("problems", List.of(Map.of("input", "snapshot"))));
+  // Plants: a run that cannot load the chosen snapshot or block list is offered; the card says why
+  // twice, or says nothing of it while Studio has its own reason.
+  @ParameterizedTest
+  @CsvSource({"snapshot, world snapshot", "registry, block list"})
+  void anInputTheEngineNamedAsUnusableBlocksSolve(String input, String name) throws Exception {
+    rejected = rejection(input);
+    var why = "The engine couldn’t use the selected " + name + ".";
     var unknown = new SolveOrder.Answer.Listed(new Pending("", Optional.empty(), List.of()));
+    for (var given :
+        List.of(
+            unknown,
+            listed(List.of(), List.of()),
+            listed(List.of(solve("trunk", "road", "lay", "AE3005", "stale")), List.of()),
+            listed(List.of(), List.of(refusal("cycle", "a, b"))),
+            new SolveOrder.Answer.NotCurrent(),
+            new SolveOrder.Answer.Unsupported(),
+            new SolveOrder.Answer.Stopped("Design checks stopped."),
+            new SolveOrder.Answer.Failed("Studio couldn’t list the elements.")))
+      assertEquals(why, content(given, null).unavailable(), given.toString());
     assertEquals(
-        "The engine couldn’t use the selected world snapshot.", content(unknown, null).empty());
-    var none = listed(List.of(), List.of());
-    assertEquals("The engine names no element that needs a solve.", content(none, null).empty());
+        "The engine can’t list the elements for this design.", content(unknown, null).empty());
+    assertEquals("Save first.", content(unknown, "Save first.").unavailable());
+    assertEquals(why, content(unknown, "Save first.").empty());
+    SwingUtilities.invokeAndWait(() -> {
+      answer = unknown;
+      preview.ask(this::current, () -> answers.add("start"), () -> answers.add("cancel"));
+      var card = card();
+      assertEquals(why, text(card, "solvePreviewReason"));
+      press(card, KeyEvent.VK_ENTER);
+      assertTrue(preview.waiting(), "Solve is blocked");
+
+      rejected = null;
+      preview.refresh();
+      assertFalse(find(card, "solvePreviewReason").isVisible());
+    });
+    assertEquals(List.of(), answers);
+  }
+
+  // Plant: a timeout while choosing the files again blocks a solve that may well run.
+  @Test
+  void aFailureThatNamesNoInputLeavesSolveOn() {
+    var unknown = new SolveOrder.Answer.Listed(new Pending("", Optional.empty(), List.of()));
+    for (var failure : List.of(new TimeoutException(), rejection("something_else"))) {
+      rejected = failure;
+      assertEquals(
+          "Studio couldn’t select the previous world snapshot or block list.",
+          content(unknown, null).empty());
+      assertNull(content(unknown, null).unavailable());
+    }
+  }
+
+  // Plant: a stopped check shows the errors of the check before it, or blocks Solve.
+  @Test
+  void aStoppedCheckIsSaidInPlaceOfTheElementsAndTheSolveCanStart() throws Exception {
+    findings.add(error("links.ae", 2, "AE2005", "Another block is also named b."));
+    answer = new SolveOrder.Answer.Stopped("Design checks stopped because they took too long.");
+    SwingUtilities.invokeAndWait(() -> {
+      preview.ask(this::current, () -> answers.add("start"), () -> answers.add("cancel"));
+      var card = card();
+      assertEquals(List.of(), labels(card, "solvePreviewElement"));
+      assertNull(find(card, "solvePreviewFinding"));
+      assertEquals(
+          "Design checks stopped because they took too long. Studio can’t list the elements until"
+              + " then.",
+          text(card, "solvePreviewEmpty"));
+      assertFalse(find(card, "solvePreviewReason").isVisible());
+      press(card, KeyEvent.VK_ENTER);
+    });
+    assertEquals(List.of("start"), answers);
+  }
+
+  // Plant: an error that has no place is given a line.
+  @Test
+  void anErrorWithoutAPlaceShowsNoLineNumber() throws Exception {
+    findings.add(
+        new LanguageServer.Diagnostic(
+            "links.ae",
+            0,
+            0,
+            0,
+            1,
+            "AE2002",
+            "",
+            "cause",
+            "Somewhere.",
+            null,
+            "",
+            "",
+            null,
+            false,
+            null));
+    answer = new SolveOrder.Answer.NotCurrent();
+    SwingUtilities.invokeAndWait(() -> {
+      preview.ask(this::current, () -> {}, () -> {});
+      assertEquals(List.of("AE2002 · links.ae"), labels(card(), "solvePreviewFindingCode"));
+    });
   }
 
   // Plants: a design that did not bind lists the elements of the one before; an error of a kit that
@@ -396,13 +483,17 @@ class SolvePreviewTest {
     });
   }
 
-  // Plant: a refusal of the run hides why Studio itself can't start it, which comes first.
+  // Plant: a refusal of the run, or an error of the design, hides why Studio itself can't start it,
+  // which comes first.
   @Test
-  void studiosOwnReasonOutranksTheEnginesRefusal() {
+  void studiosOwnReasonOutranksWhatTheEngineRefuses() {
+    findings.add(error("links.ae", 2, "AE2005", "Another block is also named b."));
+    var own = "Save the design files first.";
     var refused = listed(List.of(), List.of(refusal("cycle", "a, b")));
-    assertEquals(
-        "Accept or reject the open solves first.",
-        content(refused, "Accept or reject the open solves first.").unavailable());
+    assertEquals(own, content(refused, own).unavailable());
+    var unbound = content(new SolveOrder.Answer.NotCurrent(), own);
+    assertEquals(own, unbound.unavailable());
+    assertEquals(1, unbound.findings().size(), "the errors stay listed");
   }
 
   // Plant: a slow or failed answer holds the preview back, blocks Solve or keeps an old list.
@@ -499,6 +590,16 @@ class SolvePreviewTest {
       assertEquals(
           "Studio can’t list the elements until the engine is connected.",
           text(card, "solvePreviewEmpty"));
+      var asked = new AtomicInteger();
+      SolveContent.outOfDate(
+          language(),
+          () -> {
+            asked.incrementAndGet();
+            return new SolveOrder.Answer.Asking();
+          },
+          SHOWN,
+          null);
+      assertEquals(0, asked.get(), "nothing is asked of an engine that isn't connected");
       press(card, KeyEvent.VK_ENTER);
       assertTrue(preview.waiting(), "Solve is not available");
 
@@ -575,6 +676,11 @@ class SolvePreviewTest {
         Optional.ofNullable(solver).map(name -> "test.chain"),
         Optional.ofNullable(solver),
         new EngineFinding(code, cause, "Waits.", null, null, null, element));
+  }
+
+  private static ServeRefusal rejection(String input) {
+    return new ServeRefusal(
+        -32803, "Context rejected", Map.of("problems", List.of(Map.of("input", input))));
   }
 
   private static EngineFinding refusal(String cause, String name) {
