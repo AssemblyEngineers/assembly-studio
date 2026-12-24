@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.worldchange;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -71,6 +72,7 @@ public final class StagedOperationFixture {
             fi
             [ "$PWD" = "$root/site" ] && [ "$1" = --json ] || exit 2
             printf '%s\\n' "$@" >> "$root/arguments"
+            while [ -e "$root/hold" ]; do /bin/sleep 0.02; done
             case "$2:$3:$4" in
               apply:p-*:--dry-run) ;;
               apply:p-*:--servers)
@@ -380,6 +382,19 @@ public final class StagedOperationFixture {
             cell.get(reversing ? "to" : "from"),
             "write",
             cell.get(reversing ? "from" : "to")));
+  }
+
+  /// Keeps commands running until the returned action runs. A command otherwise answers at once,
+  /// sometimes before the form that started it has looked whether it still runs.
+  public Runnable holdCommands() throws IOException {
+    var hold = Files.createFile(root.resolve("hold"));
+    return () -> {
+      try {
+        Files.delete(hold);
+      } catch (IOException failure) {
+        throw new UncheckedIOException(failure);
+      }
+    };
   }
 
   public void reply(String events) throws IOException {
