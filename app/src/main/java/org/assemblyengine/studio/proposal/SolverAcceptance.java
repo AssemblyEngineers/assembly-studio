@@ -345,6 +345,16 @@ public final class SolverAcceptance {
     return texts;
   }
 
+  /// The text of a proposed data file, from where the job staged it. Refused once the staged file
+  /// no longer holds what the offer named, so Review shows only what Accept would write.
+  public String proposedText(SolverOffer.Artifact file) throws IOException {
+    var bytes = disk.read(file.from(), MAX_FILE);
+    var name = SitePath.slashed(file.to());
+    if (!StoreDisk.hash(bytes).equals(file.fingerprint()))
+      throw new IOException("The proposed " + name + " changed since the job made it.");
+    return ProposedSite.decoded(name, bytes);
+  }
+
   public List<FileSummary> preview(SolverOffer offer) throws IOException {
     var summaries = new ArrayList<FileSummary>();
     for (var file : offer.solved()) summaries.add(summary(file.file(), true));

@@ -96,6 +96,9 @@ import org.assemblyengine.studio.workspace.site.ElementSelection;
 final class ReviewPane extends ToolWindow {
   /// What the owner of the pane does with what the reviewer picks.
   interface Host {
+    /// Open was pressed on a kit the review proposes, which accepting would write at `file`.
+    void openProposedKit(Path file);
+
     /// A row of the change list was selected, by click or key.
     void changeSelected(ChangeTree.Target target);
 
@@ -897,7 +900,7 @@ final class ReviewPane extends ToolWindow {
         Ui.column(StudioTheme.px("space-6"), solveDecisionNotice, acceptBlocked, buttons));
   }
 
-  private static JPanel solveFiles(Source source, Path store, List<FileSummary> files) {
+  private JPanel solveFiles(Source source, Path store, List<FileSummary> files) {
     var grid = new StudioPanel(new GridBagLayout());
     grid.setOpaque(false);
     var c = new GridBagConstraints();
@@ -961,8 +964,26 @@ final class ReviewPane extends ToolWindow {
         grid.add(sizes, c);
         c.gridy++;
       }
+      if (file.path().toString().endsWith(".aekit") && file.change().equals("New")) {
+        c.gridx = 0;
+        c.gridwidth = GridBagConstraints.REMAINDER;
+        c.weightx = 1;
+        c.fill = GridBagConstraints.NONE;
+        grid.add(openKitButton(file.path()), c);
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.gridy++;
+      }
     }
     return grid;
+  }
+
+  private JButton openKitButton(Path file) {
+    var open = Buttons.link("Open kit", Buttons.Height.COMPACT);
+    open.setName("reviewOpenKit");
+    open.getAccessibleContext().setAccessibleName("Open proposed kit " + SitePath.slashed(file));
+    open.putClientProperty("studio.actionId", ProposalController.OPEN_KIT);
+    open.addActionListener(event -> host.openProposedKit(file));
+    return open;
   }
 
   /// What accepting would do to each design file's text, one comparison a file.
