@@ -5,6 +5,7 @@ import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.AbstractMap;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -55,6 +56,7 @@ public final class FakeKitEngine {
   private volatile String fault = "";
   private final Map<String, Error> unreadable = new ConcurrentHashMap<>();
   private final Map<String, Error> unaskable = new ConcurrentHashMap<>();
+  private final List<String> unasked = new CopyOnWriteArrayList<>();
   private final Set<String> unknown = ConcurrentHashMap.newKeySet();
   private final Map<String, Map<String, String>> written = new ConcurrentHashMap<>();
   private volatile boolean holding;
@@ -171,6 +173,11 @@ public final class FakeKitEngine {
     unaskable.put(method, error);
   }
 
+  /// How often Studio tried to ask what [#cannotAsk] would not take.
+  public int couldNotAsk(String method) {
+    return Collections.frequency(unasked, method);
+  }
+
   /// Takes requests of `method` again.
   public void canAsk(String method) {
     unaskable.remove(method);
@@ -280,7 +287,10 @@ public final class FakeKitEngine {
   @SuppressWarnings("unchecked")
   private CompletableFuture<Object> answer(String method, Map<String, Object> params) {
     var refused = unaskable.get(method);
-    if (refused != null) throw refused;
+    if (refused != null) {
+      unasked.add(method);
+      throw refused;
+    }
     var error = unreadable.get(method);
     if (error != null) return reply(unreadable(error), null);
     return switch (method) {
