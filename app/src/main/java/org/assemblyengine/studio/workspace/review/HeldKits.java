@@ -32,13 +32,15 @@ final class HeldKits extends StudioPanel {
   void show(List<LeftAlone> held, String undo, String reopen) {
     setVisible(!held.isEmpty());
     var next = List.<Object>of(held, undo, reopen);
-    // Rebuilding would take the focus from the button, so only a change does.
     if (next.equals(shown)) return;
     shown = next;
+    // Taking the button out moves the focus on, so a focused button asks for it back.
+    boolean focused = save.isFocusOwner();
     removeAll();
     if (!held.isEmpty()) add(banner(held, undo, reopen));
     revalidate();
     repaint();
+    if (focused && !held.isEmpty()) save.requestFocusInWindow();
   }
 
   private Banner banner(List<LeftAlone> held, String undo, String reopen) {
