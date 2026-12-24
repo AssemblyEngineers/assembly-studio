@@ -1,0 +1,180 @@
+package org.assemblyengine.studio.kits;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Function;
+import java.util.regex.Pattern;
+import org.assemblyengine.studio.api.Contributions;
+
+/// The changes a builder makes to a kit other than painting, each for [KitDocument#change], and the
+/// text of a new kit. Each says what the engine must then read, so that an edit placed wrongly is
+/// refused and the text stays as it was.
+public final class KitChanges {
+  /// The name of a kit, a section or a role, as the language spells one.
+  private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9_]*+");
+
+  /// A block as a kit writes one, such as `minecraft:lantern[hanging=false]`.
+  private static final Pattern BLOCK =
+      Pattern.compile(
+          "[a-z0-9_.-]++:[a-z0-9_./-]++"
+              + "(?:\\[[a-z0-9_]++=[a-z0-9_]++(?:,[a-z0-9_]++=[a-z0-9_]++)*+])?+");
+
+  private KitChanges() {}
+
+  public static boolean isName(String text) {
+    return NAME.matcher(text).matches();
+  }
+
+  public static boolean isBlock(String text) {
+    return BLOCK.matcher(text).matches();
+  }
+
+  /// The text of a kit with nothing in it.
+  public static String emptyKit(String name) {
+    return KitSource.empty(name);
+  }
+
+  /// A kit's text with its kit entry renamed, or empty when it has none.
+  public static Optional<String> copiedKit(String text, String name) {
+    return KitSource.named(text, name);
+  }
+
+  /// A section of empty cells, after the others.
+  ///
+  /// @param at the cell on the path, counted from 0 at the top left
+  public static Function<KitDocument.InText, KitDocument.Rewrite> newSection(
+      String name, int width, int height, KitDetails.Spot at, int bay) {
+    return before -> {
+      if (index(before, name) >= 0) return taken(name);
+      var empty = Collections.nCopies(width * height, "");
+      var added = new Contributions.Section(name, width, height, bay, empty);
+      return rewrite(
+          before,
+          KitSource.newSection(before.text(), name, width, height, at.column(), at.row(), bay),
+          (sections, spots) -> {
+            sections.add(added);
+            spots.add(at);
+          });
+    };
+  }
+
+  public static Function<KitDocument.InText, KitDocument.Rewrite> duplicateSection(
+      String source, String name) {
+    return before -> {
+      int from = index(before, source);
+      if (from < 0) return missing(source);
+      if (index(before, name) >= 0) return taken(name);
+      return rewrite(
+          before,
+          KitSource.duplicate(before.text(), source, name),
+          (sections, spots) -> {
+            sections.add(from + 1, renamed(sections.get(from), name));
+            spots.add(from + 1, spots.get(from));
+          });
+    };
+  }
+
+  public static Function<KitDocument.InText, KitDocument.Rewrite> renameSection(
+      String section, String name) {
+    return before -> {
+      int at = index(before, section);
+      if (at < 0) return missing(section);
+      if (index(before, name) >= 0) return taken(name);
+      return rewrite(
+          before,
+          KitSource.rename(before.text(), section, name),
+          (sections, spots) -> sections.set(at, renamed(sections.get(at), name)));
+    };
+  }
+
+  public static Function<KitDocument.InText, KitDocument.Rewrite> deleteSection(String section) {
+    return before -> {
+      int at = index(before, section);
+      if (at < 0) return missing(section);
+      return rewrite(
+          before,
+          KitSource.delete(before.text(), section),
+          (sections, spots) -> {
+            sections.remove(at);
+            spots.remove(at);
+          });
+    };
+  }
+
+  /// A role after the others, with `block` as a kit writes it.
+  public static Function<KitDocument.InText, KitDocument.Rewrite> addRole(
+      String name, String block) {
+    return before -> {
+      var details = before.grids().details();
+      if (details.paints().stream().anyMatch(paint -> paint.name().equals(name)))
+        return KitDocument.Rewrite.refused(
+            "The kit already has a role or a brace called " + name + ".");
+      var edits = KitSource.addRole(before.text(), name, block);
+      if (edits.isEmpty()) return unplaced();
+      int roles = (int) details.paints().stream().filter(paint -> !paint.brace()).count();
+      var sections = before.grids().kit().sections();
+      return KitDocument.Rewrite.of(
+          edits.get(),
+          after -> {
+            var paints = new ArrayList<>(after.details().paints());
+            if (paints.size() != details.paints().size() + 1) return false;
+            var added = paints.remove(roles);
+            return paints.equals(details.paints())
+                && added.name().equals(name)
+                && !added.brace()
+                && EngineKits.Block.written(added.blocks().getFirst())
+                    .equals(EngineKits.Block.written(block))
+                && after.kit().sections().equals(sections)
+                && after.details().legend().equals(details.legend())
+                && after.details().spots().equals(details.spots());
+          });
+    };
+  }
+
+  private interface Sections {
+    void change(List<Contributions.Section> sections, List<KitDetails.Spot> spots);
+  }
+
+  /// A change to the sections alone, whose paints and legend stay.
+  private static KitDocument.Rewrite rewrite(
+      KitDocument.InText before, Optional<List<KitPainting.Edit>> edits, Sections change) {
+    if (edits.isEmpty()) return unplaced();
+    var details = before.grids().details();
+    var sections = new ArrayList<>(before.grids().kit().sections());
+    var spots = new ArrayList<>(details.spots());
+    change.change(sections, spots);
+    return KitDocument.Rewrite.of(
+        edits.get(),
+        after ->
+            after.kit().sections().equals(sections)
+                && after.details().spots().equals(spots)
+                && after.details().paints().equals(details.paints())
+                && after.details().legend().equals(details.legend()));
+  }
+
+  private static int index(KitDocument.InText before, String section) {
+    var sections = before.grids().kit().sections();
+    for (int at = 0; at < sections.size(); at++)
+      if (sections.get(at).name().equals(section)) return at;
+    return -1;
+  }
+
+  private static Contributions.Section renamed(Contributions.Section section, String name) {
+    return new Contributions.Section(
+        name, section.width(), section.height(), section.bay(), section.cells());
+  }
+
+  private static KitDocument.Rewrite taken(String name) {
+    return KitDocument.Rewrite.refused("The kit already has a section called " + name + ".");
+  }
+
+  private static KitDocument.Rewrite missing(String name) {
+    return KitDocument.Rewrite.refused("The kit no longer has a section called " + name + ".");
+  }
+
+  private static KitDocument.Rewrite unplaced() {
+    return KitDocument.Rewrite.refused("Studio couldn’t place this in the kit’s text.");
+  }
+}
