@@ -134,8 +134,48 @@ public final class WorkspaceParts {
             Proxy.newProxyInstance(
                 LanguageServer.class.getClassLoader(),
                 new Class<?>[] {LanguageServer.class},
-                (proxy, method, args) -> LanguageServer.State.READY);
+                (proxy, method, args) ->
+                    method.getName().equals("state")
+                        ? LanguageServer.State.READY
+                        : Optional.empty());
     show(view, SolveContent.outOfDate(ready, () -> answer, command, null));
+  }
+
+  /// One error of a design, where the engine places it.
+  ///
+  /// @param line the line as an editor numbers it
+  public record Broken(String file, int line, String code, String message) {}
+
+  /// Shows the solve preview as it is for a design the engine could not bind.
+  public static void solveErrors(WorkspaceView view, List<Broken> errors, String command) {
+    var findings =
+        errors.stream()
+            .map(error ->
+                new LanguageServer.Diagnostic(
+                    error.file(),
+                    error.line() - 1,
+                    0,
+                    1,
+                    1,
+                    error.code(),
+                    "",
+                    "cause",
+                    error.message(),
+                    null,
+                    "",
+                    "",
+                    null,
+                    true,
+                    null))
+            .toList();
+    var engine =
+        (LanguageServer)
+            Proxy.newProxyInstance(
+                LanguageServer.class.getClassLoader(),
+                new Class<?>[] {LanguageServer.class},
+                (proxy, method, args) ->
+                    method.getName().equals("state") ? LanguageServer.State.READY : findings);
+    show(view, SolveContent.outOfDate(engine, SolveOrder.Answer.NotCurrent::new, command, null));
   }
 
   private static void show(WorkspaceView view, SolveContent content) {

@@ -1214,6 +1214,53 @@ final class CaptureScenarios {
                   List.of(new WorkspaceParts.Waiting("grade", "stale")),
                   "ae solve grade --component earthworks --solver earthwork" + digests));
         });
+    brokenAndLongSolves(digests);
+  }
+
+  /// The preview of a design with errors, and of a name too long for its line.
+  private void brokenAndLongSolves(String digests) {
+    add(
+        "solve-preview-errors",
+        "A solve of everything out of date that errors in the design stop",
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          stage.edt(() ->
+              WorkspaceParts.solveErrors(
+                  stage.workspace(),
+                  List.of(
+                      new WorkspaceParts.Broken(
+                          "site.ae",
+                          12,
+                          "AE2005",
+                          "More than one block is named `grade`. Element names are shared by all"
+                              + " design files, so a reference to `grade` would be ambiguous."),
+                      new WorkspaceParts.Broken(
+                          "districts/north_harbour/waterfront/retaining_walls/upper_terrace/"
+                              + "segments/second/the_long_retaining_wall.ae",
+                          204,
+                          "AE1001",
+                          "The file ends too soon.")),
+                  "ae --json solve --stale" + digests));
+        });
+    add(
+        "solve-preview-long-name",
+        "A solve preview row whose element name is longer than the card",
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          stage.edt(() ->
+              WorkspaceParts.solveOrder(
+                  stage.workspace(),
+                  List.of(
+                      new WorkspaceParts.Listed("grade", "stale", true),
+                      new WorkspaceParts.Listed(
+                          "north_harbour_retaining_wall_upper_terrace_segment_two_of_the_basin",
+                          "dependency",
+                          false)),
+                  List.of(
+                      "no_solver",
+                      "north_harbour_retaining_wall_upper_terrace_segment_two_of_the_basin"),
+                  "ae --json solve --stale" + digests));
+        });
   }
 
   private void refusedApplies() {
