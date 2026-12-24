@@ -24,6 +24,7 @@ public final class Entry implements Component {
   public void register(Registry registry) {
     registry.elementKind(piece());
     registry.elementKind(link());
+    registry.elementKind(span());
     registry.settings(
         new SettingsDeclaration(
             new Name("test_settings"),
@@ -127,6 +128,26 @@ public final class Entry implements Component {
         List.of(),
         List.of(new Read.OfDigest(new Name("from"))),
         new FollowLink());
+  }
+
+  /// What the `span` tool writes: the piece that carries it and the two stations it runs between.
+  private static ElementKind span() {
+    return new ElementKind(
+        new Name("test_span"),
+        List.of(
+            Member.optional(new Name("carries"), Member.Type.ELEMENT),
+            Member.optional(new Name("from"), Member.Type.INTEGER),
+            Member.optional(new Name("to"), Member.Type.INTEGER)),
+        List.of(),
+        List.of(),
+        new NoForms());
+  }
+
+  public static final class NoForms implements Lowerer {
+    @Override
+    public List<Form> lower(Element element) {
+      return List.of();
+    }
   }
 
   /// Refuses until the link's solved file records its own digest and the digest of the link it

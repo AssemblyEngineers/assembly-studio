@@ -193,7 +193,15 @@ class TestExtensionContractTest {
                     new ToolClient.HandleSpec(
                         "box", List.of(ToolClient.Axis.X, ToolClient.Axis.Z), 1000)),
                 List.of(),
-                List.of())),
+                List.of()),
+            // Nothing to drag: a road and two stations along it.
+            new ToolClient.ToolInfo(
+                COMPONENT,
+                "span",
+                List.of("test_span"),
+                List.of(),
+                List.of(new ToolClient.PickSpec("road", List.of("test_piece"), 1, 1)),
+                List.of(new ToolClient.RangeSpec("deck")))),
         tools);
   }
 
