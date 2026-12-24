@@ -274,6 +274,24 @@ class KitDocumentTest {
     assertEquals(List.of("The painted cells were discarded."), seen);
   }
 
+  @Test
+  void aClosedDocumentGivesAStrokeUpAndTellsWhoeverStillDrawsIt() throws Exception {
+    open(KIT);
+    var told = new ArrayList<List<String>>();
+    onEdt(() -> {
+      kit.onChange(
+          () -> told.add(((EngineKits.Grids) kit.reading()).kit().sections().getFirst().cells()));
+      kit.close();
+      told.clear();
+      return paint(0, "stone", "wood");
+    });
+    release();
+    assertEquals(List.of("The kit’s tab was closed. Nothing was painted."), reports);
+    assertEquals(List.of(List.of("stone", "", "stone", "stone")), told);
+    assertEquals(KIT, text());
+    assertFalse(pending());
+  }
+
   private void open(String content) throws Exception {
     open(content, 60_000);
   }

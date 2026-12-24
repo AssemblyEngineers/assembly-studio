@@ -107,6 +107,7 @@ public final class KitDocument implements AutoCloseable {
 
   static final String NOTHING = " Nothing was painted.";
   static final String DISCARDED = "The painted cells were discarded.";
+  private static final String CLOSED = "The kit’s tab was closed.";
 
   private final Text text;
   private final LanguageServer engine;
@@ -280,9 +281,9 @@ public final class KitDocument implements AutoCloseable {
 
   /// Paints a stroke. A cell it leaves as it was is not part of it.
   public void paint(Stroke stroke) {
-    if (closed) return;
     refusal = null;
-    var locked = paintLocked();
+    // A stroke is never dropped in silence: a grid that still draws it has to hear.
+    var locked = closed ? CLOSED + NOTHING : paintLocked();
     if (locked != null) {
       giveUp(locked);
       return;
@@ -348,7 +349,6 @@ public final class KitDocument implements AutoCloseable {
     drop();
     patience.stop();
     unsubscribe.run();
-    listeners.clear();
     closing.forEach(Runnable::run);
     closing.clear();
   }
