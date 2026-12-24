@@ -75,6 +75,7 @@ class KitDocumentTest {
     onEdt(() -> paint(1, "", "wood"));
     onEdt(() -> paint(0, "wood", ""));
     assertEquals(List.of("", "wood", "stone", "stone"), shown());
+    assertEquals(1, engine.paints().size(), "one stroke is asked at a time");
     release();
     assertEquals(KIT.replace("|s.|", "|.w|"), text());
     undo();

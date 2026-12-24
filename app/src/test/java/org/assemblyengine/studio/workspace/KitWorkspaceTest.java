@@ -20,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -28,6 +29,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
@@ -39,6 +41,7 @@ import org.assemblyengine.studio.extensions.TestKitFormat;
 import org.assemblyengine.studio.kits.FakeKitEngine;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.KitPreviewCanvas;
@@ -555,6 +558,112 @@ class KitWorkspaceTest {
       var saved = edt(() -> site.view.kitPanes().save(editor));
       assertEquals(Optional.empty(), saved.get(10, TimeUnit.SECONDS));
       assertNotEquals(KitSite.KIT, edt(() -> site.view.editorPanel().currentFile()));
+    }
+  }
+
+  @Test
+  void aStrokeThatAlsoWritesALetterIsOneStepAndLeavesTheCaretOnItsCell() throws Exception {
+    var kit = "stone=s lamp\n[wall]\nleft |s.| right\n";
+    try (var site = KitSite.open(temporary, kit)) {
+      var editor = site.openGrid();
+      var painted = "stone=s lamp lamp=a\n[wall]\nleft |sa| right\n";
+      edt(() -> {
+        site.view.editorPanel().open(KitSite.KIT);
+        return null;
+      });
+      awaitState(() -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text");
+      edt(() -> {
+        site.tab().editor.area().setCaretPosition(kit.indexOf("|s.") + 2);
+        editor.chooseFill("lamp");
+        editor.moveTo(1, 0);
+        editor.paintCell();
+        return null;
+      });
+      site.painted();
+      edt(() -> {
+        var area = site.tab().editor.area();
+        assertEquals(painted, area.getText());
+        // The letter written above the row moves the cell the caret was on.
+        assertEquals(painted.indexOf("|sa") + 2, area.getCaretPosition());
+        area.undoLastAction();
+        assertEquals(kit, area.getText());
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void theFirstStrokeIsUndoneBeforeItsAnswerThroughTheTextsUndo() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      edt(() -> {
+        site.view.editorPanel().open(KitSite.KIT);
+        return null;
+      });
+      awaitState(() -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text");
+      site.engine.hold();
+      KitSite.paint(editor);
+      edt(() -> {
+        assertTrue(site.view.editorPanel().textCommands().undo(), "no step is in the text yet");
+        site.engine.release();
+        return null;
+      });
+      site.painted();
+      edt(() -> {
+        assertEquals(KitSite.TEXT, site.tab().editor.area().getText());
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void closingAKitsTabWaitsForAStrokeAndStaysWhenItIsRefused() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      edt(() -> {
+        site.view.editorPanel().open(KitSite.KIT);
+        return null;
+      });
+      awaitState(() -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text");
+      site.engine.refusePaints(new ServeRefusal(-32803, "Unreadable kit", Map.of()));
+      site.engine.hold();
+      KitSite.paint(editor);
+      edt(() -> {
+        // Asking now would open a dialog, which fails here.
+        site.view.run("file.close-tab");
+        assertNotNull(site.tab());
+        site.engine.release();
+        return null;
+      });
+      site.painted();
+      edt(() -> {
+        assertNotNull(site.tab(), "the tab stays");
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void closingTheSiteAsksOnceTheStrokeOnItsWayIsInTheText() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      var asked = new AtomicInteger();
+      site.standIns.closeSite.set(() -> {
+        asked.incrementAndGet();
+        return JOptionPane.CLOSED_OPTION;
+      });
+      var closed = new CompletableFuture<Boolean>();
+      site.engine.hold();
+      KitSite.paint(editor);
+      edt(() -> {
+        site.view.requestClose(() -> closed.complete(true), () -> closed.complete(false));
+        assertEquals(0, asked.get(), "the question waits for the painted cell");
+        site.engine.release();
+        return null;
+      });
+
+      assertFalse(closed.get(10, TimeUnit.SECONDS), "the site stays open");
+      assertEquals(1, asked.get());
     }
   }
 

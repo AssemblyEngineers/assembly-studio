@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -198,6 +199,22 @@ class KitDocumentIdentityTest {
         return null;
       });
       assertEquals(List.of(), site.panes());
+    }
+  }
+
+  @Test
+  void closingTheSiteLetsGoOfAStrokeStillOnItsWay() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      var document = edt(() -> site.view.editorPanel().kitDocument(site.tab()));
+      site.engine.hold();
+      KitSite.paint(editor);
+      edt(() -> {
+        assertTrue(document.pending());
+        site.view.dispose();
+        assertFalse(document.pending());
+        return null;
+      });
     }
   }
 
