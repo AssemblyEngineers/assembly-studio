@@ -257,6 +257,192 @@ class KitSaveNoticeTest {
     assertEquals("Saved wall.aekit · 2 elements to solve", message());
   }
 
+  @Test
+  void anotherKitsUnsavedTextDoesNotHoldBackTheAnswerToASave() throws Exception {
+    unsaved = true;
+    answer(2, "yard");
+
+    save("wall");
+    answer(3, "yard", "north");
+
+    assertEquals("Saved wall.aekit · 2 elements to solve", message());
+  }
+
+  @Test
+  void aLaterAnswerDoesNotSpeakForASaveSettledWhileAKitWasUnsaved() throws Exception {
+    unsaved = true;
+    save("wall");
+    answer(2);
+
+    answer(3, "north");
+
+    assertEquals("", message());
+  }
+
+  // The floor kit stays painted and unsaved, so the answer to compare with stays the first one.
+  @Test
+  void aSecondSaveThatAddsNothingIsNotSaidAgainWhileAKitIsUnsaved() throws Exception {
+    unsaved = true;
+    answer(2, "yard");
+    save("wall");
+    answer(3, "yard", "north");
+    clearBar();
+
+    save("wall");
+    answer(4, "yard", "north");
+
+    assertEquals("", message());
+  }
+
+  @Test
+  void theOtherKitsOwnSaveIsStillSaid() throws Exception {
+    unsaved = true;
+    answer(2, "yard");
+    save("wall");
+    answer(3, "yard", "north");
+    clearBar();
+
+    unsaved = false;
+    save("floor");
+    answer(4, "yard", "north");
+
+    assertEquals("Saved floor.aekit · 2 elements to solve", message());
+  }
+
+  @Test
+  void aSaveAfterARestartWithAKitUnsavedSaysNothing() throws Exception {
+    unsaved = true;
+    engine.connection = 2;
+    answer(1, "yard");
+
+    save("wall");
+    answer(2, "yard", "north");
+
+    assertEquals("", message());
+  }
+
+  @Test
+  void anAnswerWithAnErrorIsNotTheOneToCompareWith() throws Exception {
+    answer(2, "north", "south");
+    broken(3, "panels.ae");
+
+    save("wall");
+    answer(4, "north", "south");
+
+    assertEquals("", message());
+  }
+
+  @Test
+  void aSaveThatOnlyAnAnswerWithAnErrorCoversIsDropped() throws Exception {
+    save("wall");
+    broken(2, "panels.ae");
+
+    answer(3, "north");
+
+    assertEquals("", message());
+  }
+
+  // A kit that no element names refuses nothing, and the engine counts as it does without it.
+  @Test
+  void anErrorInAKitNoElementNamesDoesNotSilenceTheNotice() throws Exception {
+    broken(2, "data/kits/spare.aekit");
+
+    save("wall");
+    answer(3, "north");
+
+    assertEquals("Saved wall.aekit · 1 element to solve", message());
+  }
+
+  @Test
+  void anElementNeverSolvedIsNotSaidToBeMadeSoByTheKit() throws Exception {
+    engine.neverSolved.add("north");
+
+    paintAndSave("wall", "north");
+
+    assertEquals("", message());
+  }
+
+  @Test
+  void theNumberCountsTheNeverSolvedOnesToo() throws Exception {
+    engine.neverSolved.add("north");
+
+    paintAndSave("wall", "north", "south");
+
+    assertEquals("Saved wall.aekit · 2 elements to solve", message());
+  }
+
+  @Test
+  void theNumberIsTheOneThatHoldsWhenTheMessageAppears() throws Exception {
+    edt(() -> {
+      engine.hold();
+      return null;
+    });
+    paintAndSave("wall", "north", "south");
+    answer(4, "north", "south", "yard");
+
+    release();
+
+    assertEquals("Saved wall.aekit · 3 elements to solve", message());
+  }
+
+  @Test
+  void anElementThatWaitedBeforeTheSaveDoesNotNameItsKit() throws Exception {
+    answer(2, "north");
+
+    save("wall");
+    answer(3, "north", "yard");
+
+    assertEquals("", message());
+  }
+
+  @Test
+  void theMessageGoesWhenTheCountFallsThoughAKitIsUnsaved() throws Exception {
+    paintAndSave("wall", "north", "south");
+
+    unsaved = true;
+    answer(4);
+
+    assertEquals("", message());
+  }
+
+  @Test
+  void aSaveDuringACheckIsSettledByTheNextAnswer() throws Exception {
+    edt(() -> {
+      engine.answered = OptionalLong.empty();
+      notice.saved(engine.kit("wall"));
+      return null;
+    });
+    answer(2);
+
+    answer(3, "north");
+
+    assertEquals("", message());
+  }
+
+  private void broken(long compile, String file) throws Exception {
+    edt(() -> {
+      engine.broken(compile, file);
+      notice.languageChanged();
+      return null;
+    });
+    FakeDesignEngine.settle();
+  }
+
+  private void release() throws Exception {
+    edt(() -> {
+      engine.release();
+      return null;
+    });
+    FakeDesignEngine.settle();
+  }
+
+  private void clearBar() throws Exception {
+    edt(() -> {
+      status.message(null);
+      return null;
+    });
+  }
+
   private void paintAndSave(String kit, String... solves) throws Exception {
     unsaved = true;
     answer(2, solves);

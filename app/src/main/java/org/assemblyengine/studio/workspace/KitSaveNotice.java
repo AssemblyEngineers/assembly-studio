@@ -2,44 +2,40 @@ package org.assemblyengine.studio.workspace;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.inspector.ElementKits;
-import org.assemblyengine.studio.workspace.site.PendingSolves;
 
 /// Says once in the status bar that a kit save left more elements to solve, and names the kit.
 ///
-/// The engine counts the elements. It compiles painting before it is saved, so what a kit makes
-/// stale is already pending when the save happens. The count to compare with is therefore the last
-/// one answered while no kit held unsaved changes.
+/// [KitSaveComparison] says which elements a save left stale, and the member replies whether any of
+/// them uses the kit. The number is the engine's count when the message appears.
 ///
 /// The event thread calls every method.
 final class KitSaveNotice {
   static final String SOLVE = "solve.out-of-date";
-
-  /// What one complete answer of the engine said.
-  ///
-  /// @param solves the elements whose findings say they need a solve
-  private record Answer(long connection, long compile, int count, Set<String> solves) {}
 
   private final LanguageServer lsp;
   private final ElementKits kits;
   private final StatusBar status;
   private final BooleanSupplier unsavedKit;
   private final Runnable solveAll;
+  private final KitSaveComparison saves = new KitSaveComparison();
 
-  private Answer before;
-  // The kit saved and not yet answered for, and the compile answered for when it was saved.
-  private Path saved;
-  private long savedAt;
-  // The kit of the latest save, which alone may be named.
-  private Path latest;
+  // The message shown, the count in it and the connection that counted it.
   private String shown;
   private int shownCount;
+  private long shownOn;
 
   /// @param unsavedKit whether any open kit holds changes its file does not
   /// @param solveAll what the message's action runs
@@ -57,72 +53,72 @@ final class KitSaveNotice {
   }
 
   /// A kit's text reached its file. Call before the engine hears of the save, so that no answer
-  /// arriving with that report counts as the one to compare with.
+  /// arriving with that report counts as one from before it.
   void saved(Path kit) {
-    latest = kit;
-    saved = null;
     var state = lsp.state();
     boolean running = state == LanguageServer.State.READY || state == LanguageServer.State.PAUSED;
-    if (!running || before == null || before.connection() != lsp.connectionGeneration()) return;
-    saved = kit;
-    savedAt = lsp.answeredCompile().orElse(before.compile());
+    saves.saved(kit, running, lsp.answeredCompile());
   }
 
   void languageChanged() {
     long connection = lsp.connectionGeneration();
-    if (before != null && before.connection() != connection) {
-      // Another connection numbers its compiles afresh and may count from other inputs.
-      before = null;
-      saved = null;
-      latest = null;
-      withdraw();
-    }
+    if (connection != shownOn) withdraw();
     var compile = lsp.answeredCompile();
     if (compile.isEmpty()) return;
-    int count = count();
-    if (shown != null && count < shownCount) withdraw();
-    if (unsavedKit.getAsBoolean()) return;
-    var now =
-        new Answer(
+    if (shown != null && count() < shownCount) withdraw();
+    var answer =
+        new KitSaveComparison.Answer(
             connection,
             compile.getAsLong(),
-            count,
-            Set.copyOf(new PendingSolves(lsp).blockingPlan()));
-    if (saved != null) {
-      if (now.count() > before.count()) name(saved, before, now);
-      // Still the answer from before the save, which may not have counted the saved text yet.
-      else if (now.compile() <= savedAt) return;
-      saved = null;
-    }
-    before = now;
+            lsp.diagnostics().stream().anyMatch(SolveStanding::designError),
+            unsavedKit.getAsBoolean(),
+            stale());
+    saves.answered(answer).ifPresent(this::ask);
   }
 
   private int count() {
     return DesignState.site(lsp, false).needSolve();
   }
 
-  /// Names the kit only when an element that uses it is among the newly pending ones.
-  private void name(Path kit, Answer was, Answer now) {
-    var added =
-        lsp.elements().stream()
-            .filter(element -> now.solves().contains(element.name()))
-            .filter(element -> !was.solves().contains(element.name()))
-            .toList();
+  private Set<String> stale() {
+    return lsp.diagnostics().stream()
+        .filter(finding -> SolveStanding.of(finding) == SolveStanding.STALE)
+        .map(LanguageServer.Diagnostic::namedPart)
+        .filter(Objects::nonNull)
+        .collect(Collectors.toUnmodifiableSet());
+  }
+
+  /// Asks which of the newly stale elements use the saved kit.
+  private void ask(KitSaveComparison.Settled settled) {
     Path file;
     try {
-      file = kit.toRealPath();
+      file = settled.kit().toRealPath();
     } catch (IOException gone) {
       return;
     }
-    kits.of(added)
-        .thenAccept(used ->
-            SwingUtilities.invokeLater(() -> {
-              if (!kit.equals(latest) || count() < now.count()) return;
-              if (used.stream().noneMatch(files -> files.contains(file))) return;
-              shown = "Saved " + kit.getFileName() + " · " + DesignState.solveWords(now.count());
-              shownCount = now.count();
-              status.message(shown, SOLVE, "Solve all", solveAll);
-            }));
+    var made =
+        lsp.elements().stream().filter(element -> settled.made().contains(element.name())).toList();
+    kits.of(made)
+        .thenAccept(
+            used -> SwingUtilities.invokeLater(() -> say(settled, users(made, used, file))));
+  }
+
+  private static Set<String> users(
+      List<LanguageServer.Element> elements, List<Set<Path>> used, Path file) {
+    var users = new HashSet<String>();
+    for (int i = 0; i < elements.size(); i++)
+      if (used.get(i).contains(file)) users.add(elements.get(i).name());
+    return users;
+  }
+
+  private void say(KitSaveComparison.Settled settled, Set<String> users) {
+    // A later save speaks for itself, and an element solved since waits no more.
+    if (!saves.latest(settled) || Collections.disjoint(users, stale())) return;
+    saves.told(users);
+    shownCount = count();
+    shownOn = lsp.connectionGeneration();
+    shown = "Saved " + settled.kit().getFileName() + " · " + DesignState.solveWords(shownCount);
+    status.message(shown, SOLVE, "Solve all", solveAll);
   }
 
   private void withdraw() {

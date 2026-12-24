@@ -6,12 +6,14 @@ import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -30,7 +32,7 @@ final class FakeDesignEngine {
 
   final List<LanguageServer.Element> elements = new ArrayList<>();
   private final Map<Integer, Map<String, Object>> members = new LinkedHashMap<>();
-  private final List<LanguageServer.Diagnostic> pending = new ArrayList<>();
+  private final List<LanguageServer.Diagnostic> diagnostics = new ArrayList<>();
 
   /// What the client has sent of a file, which stands for an edit to it.
   final Map<Path, String> sent = new LinkedHashMap<>();
@@ -38,7 +40,14 @@ final class FakeDesignEngine {
   /// How many member requests it has had.
   int asked;
 
+  /// Elements no solve was ever accepted for, whose findings call them absent rather than stale.
+  final Set<String> neverSolved = new HashSet<>();
+
   boolean refusing;
+
+  /// How many member replies are still given at once while the rest are held.
+  private int passing;
+
   private boolean holding;
   private final List<Runnable> held = new ArrayList<>();
   private final LanguageServer server = proxy();
@@ -140,9 +149,11 @@ final class FakeDesignEngine {
   /// The next complete answer: compile `compile`, with these elements to solve.
   void answer(long compile, String... solves) {
     answered = OptionalLong.of(compile);
-    pending.clear();
-    for (var name : solves)
-      pending.add(
+    diagnostics.clear();
+    for (var name : solves) {
+      var cause = neverSolved.contains(name) ? "absent" : "stale";
+      var message = "The solved data for " + name + " is " + cause + ".";
+      diagnostics.add(
           new LanguageServer.Diagnostic(
               "panels.ae",
               0,
@@ -151,8 +162,8 @@ final class FakeDesignEngine {
               3,
               "AE3005",
               null,
-              "stale",
-              "The solved data for " + name + " is stale.",
+              cause,
+              message,
               null,
               "",
               "",
@@ -161,10 +172,43 @@ final class FakeDesignEngine {
               "pending",
               null,
               null));
+    }
+  }
+
+  /// A complete answer for a design with an error in `file`, under which the engine calls nothing
+  /// to solve.
+  void broken(long compile, String file) {
+    answered = OptionalLong.of(compile);
+    diagnostics.clear();
+    diagnostics.add(
+        new LanguageServer.Diagnostic(
+            file,
+            0,
+            0,
+            1,
+            1,
+            "AE1001",
+            null,
+            null,
+            "Unexpected character.",
+            null,
+            "",
+            "",
+            null,
+            true,
+            null,
+            null,
+            null));
   }
 
   /// Holds each member reply from now on until [#release].
   void hold() {
+    holdAfter(0);
+  }
+
+  /// As [#hold], but the next `replies` are still given at once.
+  void holdAfter(int replies) {
+    passing = replies;
     holding = true;
   }
 
@@ -186,9 +230,13 @@ final class FakeDesignEngine {
     var line = (Number) ((Map<?, ?>) params.get("start")).get("line");
     var reply = new CompletableFuture<Object>();
     Runnable give = () -> reply.complete(members.get(line.intValue()));
-    if (holding) held.add(give);
-    else give.run();
+    if (!holding || passing-- > 0) give.run();
+    else held.add(give);
     return reply;
+  }
+
+  private int toSolve() {
+    return (int) diagnostics.stream().filter(finding -> "AE3005".equals(finding.code())).count();
   }
 
   private LanguageServer proxy() {
@@ -203,8 +251,8 @@ final class FakeDesignEngine {
                   case "connectionGeneration" -> connection;
                   case "answeredCompile" -> answered;
                   case "elements" -> List.copyOf(elements);
-                  case "diagnostics" -> List.copyOf(pending);
-                  case "pendingSolveCount" -> OptionalInt.of(pending.size());
+                  case "diagnostics" -> List.copyOf(diagnostics);
+                  case "pendingSolveCount" -> OptionalInt.of(toSolve());
                   case "buffer" -> Optional.ofNullable(sent.get((Path) args[0]));
                   case "backgroundRequest" -> reply((Map<?, ?>) args[1]);
                   default ->
