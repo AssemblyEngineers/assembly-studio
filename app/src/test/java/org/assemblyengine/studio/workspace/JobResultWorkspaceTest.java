@@ -397,6 +397,24 @@ class JobResultWorkspaceTest {
     review.rejectFromElevation();
   }
 
+  // Plant: the boxes of what Accept would add stay drawn on the side that shows the last accepted
+  // solve, where nothing has been added.
+  @Test
+  void proposedBoxesAreNotDrawnOnTheBeforeSide() throws Exception {
+    channel.offerDesignEdit(site, GUARD);
+    var result = new JobClient(channel).result(JobSite.DONE).get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(
+        () -> prepareComparison(result, comparisonAt(4, side -> {}), new ArrayList<>()));
+    awaitSolveReview();
+    assertNotNull(ui(() -> view.view3dPane().proposedBoxesForTest()));
+
+    SwingUtilities.invokeAndWait(() -> previewButton("solvePreviewBefore").doClick());
+    assertNull(ui(() -> view.view3dPane().proposedBoxesForTest()));
+
+    SwingUtilities.invokeAndWait(() -> previewButton("solvePreviewProposed").doClick());
+    assertNotNull(ui(() -> view.view3dPane().proposedBoxesForTest()));
+  }
+
   private final class SolveComparison {
     private static final String SUMMARY = "Cut 12 cells (+12) · Fill 20 cells (no change)";
     private static final String NEAREST_CHANGE = "view.nearest-changed-layer";
