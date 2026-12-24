@@ -381,6 +381,46 @@ class KitReviewTest {
     }
   }
 
+  /// The disk says only which path it refused, for each command that reads the site.
+  @Test
+  void aFolderThatCannotBeReadIsNamedByEveryCommandThatStopsOnIt() throws Exception {
+    var inTheWay = temporary.resolve("site").resolve(KitSite.KIT);
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var kit = site.root.resolve(KitSite.KIT);
+      inTheWay = kit;
+      var review =
+          turn(
+              site,
+              () -> {
+                Files.delete(kit);
+                Files.createDirectory(kit);
+                Files.writeString(kit.resolve("notes.txt"), "notes\n");
+              });
+      answer(review, true);
+      awaitState(() -> held(site, "agentHeldKits").contains("wall.aekit"), "the held kit");
+      awaitState(
+          () -> site.view.unavailableReason("review.save-copies") == null, "Save copies and close");
+      Files.setPosixFilePermissions(kit, PosixFilePermissions.fromString("---------"));
+      assumeTrue(!Files.isReadable(kit), "permissions are not enforced");
+      var said = "Studio can’t read data/kits/wall.aekit. Make it readable, then try again.";
+
+      for (var command :
+          List.of("review.save-copies", "proposal.reject", "proposal.accept", "proposal.refresh")) {
+        awaitState(() -> site.view.unavailableReason(command) == null, command);
+        edt(() -> {
+          ((JLabel) ExtensionUiFixture.named(site.view, "statusMessage")).setText("");
+          return null;
+        });
+        run(site, command);
+        awaitState(() -> !review.busy() && shownStatus(site).contains(said), command);
+        assertTrue(edt(review::isOpen), command);
+      }
+    } finally {
+      if (Files.isDirectory(inTheWay))
+        Files.setPosixFilePermissions(inTheWay, PosixFilePermissions.fromString("rwx------"));
+    }
+  }
+
   /// The words of the held kits the review named `name` shows, or empty while it shows none.
   private static String held(KitSite site, String name) {
     var panel = ExtensionUiFixture.named(site.view, name);

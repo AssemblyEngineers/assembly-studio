@@ -275,7 +275,8 @@ public final class ProposalController
             editor::queueReviewWrite,
             open::closed,
             this::reviewStepStarted,
-            this::reviewStepSettled);
+            this::reviewStepSettled,
+            () -> this.site.root());
     this.solveView = new SolvePresentation(solves, pane, status, links);
     this.comparison =
         new ReviewComparison(
