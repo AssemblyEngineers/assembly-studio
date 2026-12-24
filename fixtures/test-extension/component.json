@@ -1,6 +1,6 @@
 {
   "id": "fixture.test",
-  "api": "0.5.17",
+  "api": "0.5.24",
   "requires": [],
   "exports": [],
   "entry": "fixture.test.Entry",

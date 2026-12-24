@@ -25,6 +25,7 @@ public final class Entry implements Component {
     registry.elementKind(piece());
     registry.elementKind(link());
     registry.elementKind(span());
+    registry.elementKind(deck());
     registry.settings(
         new SettingsDeclaration(
             new Name("test_settings"),
@@ -141,6 +142,27 @@ public final class Entry implements Component {
         List.of(),
         List.of(),
         new NoForms());
+  }
+
+  /// A kind with a kit member, declared as a structure declares its own: optional, with the plain
+  /// kit of the component's library when the design names none.
+  private static ElementKind deck() {
+    var kit =
+        new Declaration(
+            Member.optional(Member.kitFile(new Name("kit"))),
+            MemberPresentation.builder()
+                .label("Kit")
+                .description("The kit that gives the deck its blocks.")
+                .defaultDataFile("fixture.test:kits/plain.aekit")
+                .build(),
+            List.of());
+    return new ElementKind(
+        new Name("test_deck"),
+        List.of(kit.member()),
+        List.of(),
+        List.of(),
+        new NoForms(),
+        new MemberPresentation.Kind(List.of(kit), List.of()));
   }
 
   public static final class NoForms implements Lowerer {
