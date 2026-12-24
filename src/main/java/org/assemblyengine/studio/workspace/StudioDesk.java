@@ -402,21 +402,28 @@ public final class StudioDesk extends StudioPanel
     split.addPropertyChangeListener(
         JSplitPane.DIVIDER_LOCATION_PROPERTY,
         event -> {
-          if (userMovedDivider(split)) remember(split);
+          int by = dividerEvent(split);
+          if (by == MouseEvent.MOUSE_DRAGGED) remember(split);
+          // Swing puts a released divider back at the pixel the pointer left it, which after a
+          // window resize is another share, so the divider is placed again.
+          else if (by == MouseEvent.MOUSE_RELEASED) revalidate();
         });
     split.putClientProperty(Splitter.DEFAULT_LOCATION, (Runnable) () -> resetDivider(split));
     split.putClientProperty(PaneResize.SAVE, (Runnable) () -> remember(split));
   }
 
-  private boolean userMovedDivider(Splitter split) {
-    // Swing also moves dividers during layout and UI installation. Those moves must not
-    // replace the proportions chosen by the builder.
+  /// The id of the pointer event on the split's divider that is moving it, or 0. Swing also moves
+  /// dividers during layout and UI installation, and those moves must not replace the proportions
+  /// chosen by the builder.
+  private int dividerEvent(Splitter split) {
     return !placing
-        && split.isShowing()
-        && split.getDividerSize() > 0
-        && EventQueue.getCurrentEvent() instanceof MouseEvent mouse
-        && mouse.getSource() instanceof BasicSplitPaneDivider divider
-        && divider.getParent() == split;
+            && split.isShowing()
+            && split.getDividerSize() > 0
+            && EventQueue.getCurrentEvent() instanceof MouseEvent mouse
+            && mouse.getSource() instanceof BasicSplitPaneDivider divider
+            && divider.getParent() == split
+        ? mouse.getID()
+        : 0;
   }
 
   private void resetDivider(Splitter split) {
