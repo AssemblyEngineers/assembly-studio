@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.junit.jupiter.api.Test;
@@ -51,6 +52,21 @@ class EditorBufferTest {
     assertFalse(buffer.stillClean(clean.revision(), clean.text(), clean.savedText()));
     assertFalse(buffer.document().holds(staged));
     assertTrue(buffer.captureSave().write(null).isPresent());
+  }
+
+  /// A kit's painted cells are work before the text holds them, so nothing may treat the tab they
+  /// are headed for as the clean one it saw earlier.
+  @Test
+  void aBufferWithEditsOnTheirWayIsNotStillClean() throws IOException {
+    var buffer = fixture().buffer();
+    var clean = buffer.snapshot();
+    var coming = new AtomicBoolean();
+    buffer.countComing(coming::get);
+    assertTrue(buffer.stillClean(clean.revision(), clean.text(), clean.savedText()));
+
+    coming.set(true);
+
+    assertFalse(buffer.stillClean(clean.revision(), clean.text(), clean.savedText()));
   }
 
   @Test
