@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Container;
@@ -511,6 +512,27 @@ class StudioDeskLateReadTest {
       current.window().key(KeyEvent.VK_ESCAPE);
       current.deliver();
       assertDesk(current.window(), remembered());
+    }
+  }
+
+  @Test
+  @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
+  void aMovedPaneThatFloatsStaysInItsWindow() throws Exception {
+    remember();
+    try (var current = shown()) {
+      var agent = edt(() -> current.view().extensionPanes().find("agent").component());
+      edt(() -> {
+        current.desk().movePane("agent", PaneRegion.RIGHT);
+        current.desk().floatPane("agent");
+        return null;
+      });
+      current.deliver();
+      edt(() -> {
+        assertTrue(current.desk().isFloating("agent"));
+        assertNotSame(current.frame(), SwingUtilities.getWindowAncestor(agent));
+        assertEquals("findings", current.desk().selectedDrawerPane());
+        return null;
+      });
     }
   }
 
