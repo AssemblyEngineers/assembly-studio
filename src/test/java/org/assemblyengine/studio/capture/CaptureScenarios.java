@@ -35,12 +35,14 @@ import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
+import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.KitPreviewFixtures;
 import org.assemblyengine.studio.view3d.PreviewPoints;
 import org.assemblyengine.studio.view3d.PreviewReadiness;
+import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.WorkspaceParts;
 import org.assemblyengine.studio.workspace.editor.FileTabs;
 import org.assemblyengine.studio.workspace.plan.CaptureCheckForm;
@@ -68,6 +70,7 @@ final class CaptureScenarios {
     preview();
     overlays();
     extensionOverlays();
+    stations();
     seeThrough();
     profilePanel();
     kits();
@@ -381,6 +384,131 @@ final class CaptureScenarios {
           stage.paintNow();
           stage.open("view.pick-overlay-item");
         });
+  }
+
+  /// The test extension's `span` tool: a road picked in the view, then two stations along its walk.
+  private void stations() {
+    // The extension needs the pinned Engine, which not every checkout has.
+    if (System.getenv("AE_TEST_RUNTIME") == null) return;
+    add(
+        "station-pick",
+        "A tool that asks for a road and two stations, just started",
+        SiteKind.SPAN,
+        List.of(LAPTOP),
+        CaptureScenarios::startSpan);
+    add(
+        "station-span",
+        "From set and the span to the pointer marked on a curved walk, in 3D",
+        SiteKind.SPAN,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          startSpan(stage);
+          var pane = WorkspaceParts.preview(stage.workspace());
+          // The road is picked by clicking the cells the sample clears.
+          stage.click(pane, scenePoint(stage, pane, 4.5, 3, 5.5));
+          awaitStations(stage, "From station");
+          stage.click(pane, scenePoint(stage, pane, 5.5, 4.5, 6.5));
+          awaitStations(stage, "To station");
+          stage.hover(pane, scenePoint(stage, pane, 13.5, 4.5, 9.5));
+        });
+    add(
+        "station-span-top",
+        "The same span in Top",
+        SiteKind.SPAN,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          startSpan(stage);
+          stage.run("scene.mode-plan");
+          var pane = WorkspaceParts.preview(stage.workspace());
+          stage.edt(() -> {
+            pane.sliceView().setLayerY(3);
+            pane.sliceView().fit();
+          });
+          var top = CaptureStage.ask(pane::sliceView);
+          var road = planPoint(top, 4, 5);
+          stage.await("the road in Top", () -> "sample".equals(top.elementAt(road.x, road.y)));
+          stage.click(top, road);
+          awaitStations(stage, "From station");
+          stage.click(top, planPoint(top, 5, 6));
+          awaitStations(stage, "To station");
+          stage.hover(top, planPoint(top, 13, 9));
+        });
+    add(
+        "station-range-dialog",
+        "The range dialog of the same tool, the path that types the numbers",
+        SiteKind.SPAN,
+        List.of(LAPTOP),
+        stage -> {
+          startSpan(stage);
+          stage.edt(() -> stage.workspace().reveal("sample"));
+          stage.await("the pick command", () -> canRun(stage, "tools.pick"));
+          stage.run("tools.pick");
+          stage.await("the selected road", () -> canRun(stage, "tools.pick-selected"));
+          stage.run("tools.pick-selected");
+          // With the pick editor open, the pick command previews the selection.
+          stage.run("tools.pick");
+          awaitStations(stage, "From station");
+          stage.await("the range command", () -> canRun(stage, "tools.range"));
+          stage.open("tools.range");
+        });
+  }
+
+  private static boolean canRun(CaptureStage stage, String action) {
+    return stage.workspace().unavailableReason(action) == null;
+  }
+
+  private static void startSpan(CaptureStage stage) throws Exception {
+    var pane = WorkspaceParts.preview(stage.workspace());
+    stage.await("the design's outlines", () -> pane.outlinesExtent() != null);
+    stage.edt(() -> {
+      WorkspaceParts.maximize(stage.workspace(), "view3d");
+      pane.moveTo(new Camera(8, 4, 9, Math.toRadians(195), Math.toRadians(55), 24));
+    });
+    stage.edt(() -> stage.workspace().reveal("crossing"));
+    var actions = stage.workspace().siteActions();
+    stage.await(
+        "the span tool",
+        () ->
+            actions.actions().stream()
+                .anyMatch(action -> action.name().equals("Span") && canRun(stage, action.id())));
+    var span =
+        CaptureStage.ask(() ->
+            actions.actions().stream()
+                .filter(action -> action.name().equals("Span"))
+                .findFirst()
+                .orElseThrow()
+                .id());
+    stage.run(span);
+    stage.await("the tool's session", () -> canRun(stage, "tools.cancel"));
+  }
+
+  private static void awaitStations(CaptureStage stage, String heading) throws Exception {
+    stage.await(heading, () -> CaptureStage.mentions(stage.frame().getRootPane(), heading));
+  }
+
+  /// Where the 3D view draws a point of the world.
+  private static Point scenePoint(CaptureStage stage, View3dPane pane, double x, double y, double z)
+      throws Exception {
+    // The pixel is read from the projection of the frame on screen.
+    stage.capture(1);
+    return CaptureStage.ask(() -> {
+      var m = pane.viewProjection();
+      double w = m[3] * x + m[7] * y + m[11] * z + m[15];
+      double across = (m[0] * x + m[4] * y + m[8] * z + m[12]) / w;
+      double up = (m[1] * x + m[5] * y + m[9] * z + m[13]) / w;
+      return new Point(
+          (int) Math.round((across + 1) * pane.getWidth() / 2),
+          (int) Math.round((1 - up) * pane.getHeight() / 2));
+    });
+  }
+
+  /// The middle of a cell as Top draws it.
+  private static Point planPoint(SchematicView top, long x, long z) throws Exception {
+    return CaptureStage.ask(() -> {
+      var corner = top.placementPixel(x, 3, z);
+      var next = top.placementPixel(x + 1, 3, z + 1);
+      return new Point((int) ((corner[0] + next[0]) / 2), (int) ((corner[1] + next[1]) / 2));
+    });
   }
 
   /// See-through to a run of cells 200 blocks long buried 25 blocks under flat ground.

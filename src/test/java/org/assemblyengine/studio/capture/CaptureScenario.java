@@ -30,6 +30,8 @@ record CaptureScenario(
     /// A local copy of the test extension's site, allowed and trusted, open on the pinned Engine
     /// runtime that `AE_TEST_RUNTIME` names.
     EXTENSION,
+    /// The extension site with a `test_span` element, for the tool that points at two stations.
+    SPAN,
     /// A local site on flat ground with a run of cells 200 blocks long buried under it, open on the
     /// pinned Engine runtime that `AE_TEST_RUNTIME` names.
     TUNNEL,

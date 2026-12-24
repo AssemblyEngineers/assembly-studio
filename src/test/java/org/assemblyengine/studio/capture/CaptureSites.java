@@ -70,6 +70,14 @@ final class CaptureSites {
     return site;
   }
 
+  /// The test extension's site with an element for its `span` tool to write. It is a copy of its
+  /// own, so that the other captures of the extension keep their site tree.
+  static Path span(Path root, Path state) throws IOException {
+    var site = extension(root, state);
+    Files.writeString(site.resolve("span.ae"), "test_span crossing {}\n");
+    return site;
+  }
+
   /// A run of cells 200 blocks long whose top is 25 blocks under flat ground. No recorded site
   /// buries anything so long, and a new one would change every capture of a site that did.
   static Path tunnel(Path root, Path folder) throws IOException {
