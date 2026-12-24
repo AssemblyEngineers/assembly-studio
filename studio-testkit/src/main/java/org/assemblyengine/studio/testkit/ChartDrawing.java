@@ -302,9 +302,10 @@ final class ChartDrawing {
   private void selection(Plot plot, Collection<ProfileSnapshot> shown) {
     g.setColor(tokens.color("cad-selection"));
     g.setStroke(new BasicStroke(tokens.size("stroke-selection")));
+    double length = shown.stream().mapToDouble(ProfileSnapshot::length).max().orElse(0);
     for (var data : shown) {
       var at = data.selectedAt();
-      if (at.isEmpty() || at.getAsDouble() > data.length()) continue;
+      if (at.isEmpty() || at.getAsDouble() > length) continue;
       int x = (int) Math.round(plot.x(at.getAsDouble()));
       g.drawLine(x, plot.top(), x, plot.top() + plot.height());
     }

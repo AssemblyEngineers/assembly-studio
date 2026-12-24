@@ -5,10 +5,13 @@ import java.awt.BasicStroke;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
+import java.awt.font.LineBreakMeasurer;
+import java.awt.font.TextAttribute;
 import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
+import java.text.AttributedString;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -41,7 +44,8 @@ final class SliceDrawing {
     g.fillRect(0, 0, width, height);
     var parts = DrawingRules.parts(overlay);
     var title = title(id);
-    int key = keyWidth(overlay, title);
+    var swatches = DrawingRules.swatches(overlay);
+    int key = keyWidth(overlay.caption(), swatches, title, width);
     int margin = 2 * tokens.size("space-24");
     var area =
         new Rectangle(
@@ -55,13 +59,13 @@ final class SliceDrawing {
       if (!(part.primitive() instanceof Viewport.Label) && geometry(part.primitive()))
         drawn.add(DrawingRules.colorToken(part.primitive()));
     }
-    // Labels go over every line.
+    // Labels go over every line, and stay clear of the key.
     for (var part : parts) {
-      if (part.primitive() instanceof Viewport.Label label && label(label, width, height))
+      if (part.primitive() instanceof Viewport.Label label && label(label, width - key, height))
         drawn.add(label.colorToken());
     }
     note();
-    key(overlay, title, width - key, key);
+    key(overlay.caption(), swatches, title, width - key, key);
   }
 
   // Studio names a layer from its id, so `work-limit` reads Work limit.
@@ -121,19 +125,22 @@ final class SliceDrawing {
     if (scale < tokens.size("space-8")) return;
     g.setColor(tokens.color("cad-grid-minor"));
     g.setStroke(new BasicStroke(tokens.size("stroke-hairline")));
-    for (double x = Math.ceil((area.x - shiftAcross) / scale);
-        x * scale + shiftAcross <= area.getMaxX();
-        x++) {
-      g.draw(
-          new Line2D.Double(
-              x * scale + shiftAcross, area.y, x * scale + shiftAcross, area.getMaxY()));
+    for (double x : gridLines(area.x, area.width, shiftAcross))
+      g.draw(new Line2D.Double(x, area.y, x, area.getMaxY()));
+    for (double y : gridLines(area.y, area.height, shiftDown))
+      g.draw(new Line2D.Double(area.x, y, area.getMaxX(), y));
+  }
+
+  // Where the block lines fall across a span of the image. Counted, since adding one to a
+  // coordinate of 1e17 leaves it as it was.
+  private List<Double> gridLines(int from, int length, double shift) {
+    double first = Math.ceil((from - shift) / scale);
+    var lines = new ArrayList<Double>();
+    for (int i = 0; i <= length / scale; i++) {
+      double line = (first + i) * scale + shift;
+      if (line <= from + length) lines.add(line);
     }
-    for (double v = Math.ceil((area.y - shiftDown) / scale);
-        v * scale + shiftDown <= area.getMaxY();
-        v++) {
-      g.draw(
-          new Line2D.Double(area.x, v * scale + shiftDown, area.getMaxX(), v * scale + shiftDown));
-    }
+    return lines;
   }
 
   // What has some thickness shows where it overlaps the block, and what is flat in the block that
@@ -270,8 +277,9 @@ final class SliceDrawing {
     return true;
   }
 
-  // A pill on the raised surface with a dot of the label's color, centered on its point.
-  private boolean label(Viewport.Label label, int width, int height) {
+  // A pill on the raised surface with a dot of the label's color, centered on its point and kept
+  // inside the drawing's column.
+  private boolean label(Viewport.Label label, int column, int height) {
     double depth = depth(label.at());
     if (depth < at || depth >= at + 1.0) return false;
     var point = screen(label.at());
@@ -279,9 +287,10 @@ final class SliceDrawing {
     var metrics = g.getFontMetrics();
     int side = tokens.size("space-8");
     int dot = tokens.size("space-6");
-    int across = 2 * side + 2 * dot + metrics.stringWidth(label.text());
+    var text = fitted(metrics, label.text(), column - 2 * side - 2 * dot);
+    int across = 2 * side + 2 * dot + metrics.stringWidth(text);
     int down = metrics.getHeight() + 2 * tokens.size("space-4");
-    int x = Math.clamp(Math.round(point.x - across / 2.0), 0, Math.max(0, width - across));
+    int x = Math.clamp(Math.round(point.x - across / 2.0), 0, Math.max(0, column - across));
     int y = Math.clamp(Math.round(point.y - down / 2.0), 0, Math.max(0, height - down));
     int arc = 2 * tokens.size("radius-md");
     g.setColor(tokens.color("surface-raised"));
@@ -292,8 +301,7 @@ final class SliceDrawing {
     g.setColor(tokens.color(label.colorToken()));
     g.fillOval(x + side, y + (down - dot) / 2, dot, dot);
     g.setColor(tokens.color("text-primary"));
-    g.drawString(
-        label.text(), x + side + 2 * dot, y + tokens.size("space-4") + metrics.getAscent());
+    g.drawString(text, x + side + 2 * dot, y + tokens.size("space-4") + metrics.getAscent());
     return true;
   }
 
@@ -306,49 +314,75 @@ final class SliceDrawing {
     g.drawString(text, tokens.size("space-8"), g.getFontMetrics().getHeight());
   }
 
-  private int keyWidth(Viewport.Overlay overlay, String title) {
+  // The key's column: as wide as its longest line, up to two fifths of the image.
+  private int keyWidth(
+      String caption, List<Viewport.LegendEntry> entries, String title, int width) {
     g.setFont(tokens.type("ui-caption"));
     FontMetrics metrics = g.getFontMetrics();
     int widest = metrics.stringWidth(title);
-    for (var line : overlay.caption().split("\\R"))
-      widest = Math.max(widest, metrics.stringWidth(line));
-    for (var entry : overlay.legend())
+    for (var line : caption.split("\\R")) widest = Math.max(widest, metrics.stringWidth(line));
+    for (var entry : entries)
       widest =
           Math.max(
               widest,
               tokens.size("space-8") + tokens.size("space-6") + metrics.stringWidth(entry.label()));
-    return widest + 2 * tokens.size("space-12");
+    int padding = 2 * tokens.size("space-12");
+    return Math.min(widest + padding, Math.max(padding + 1, width * 2 / 5));
   }
 
   // The layer's name, then its caption and the swatches of the colors that reached the view.
-  private void key(Viewport.Overlay overlay, String title, int x, int width) {
+  private void key(
+      String caption, List<Viewport.LegendEntry> entries, String title, int x, int width) {
     g.setFont(tokens.type("ui-caption"));
     var metrics = g.getFontMetrics();
     int row = metrics.getHeight() + tokens.size("space-4");
-    var swatches =
-        overlay.legend().stream().filter(entry -> drawn.contains(entry.colorToken())).toList();
-    var caption =
-        drawn.isEmpty() || overlay.caption().isEmpty()
-            ? new String[0]
-            : overlay.caption().split("\\R");
+    int across = width - 2 * tokens.size("space-12");
+    var swatches = entries.stream().filter(entry -> drawn.contains(entry.colorToken())).toList();
+    var lines = drawn.isEmpty() ? List.<String>of() : wrapped(caption, across);
     int padding = tokens.size("space-8");
     int y = padding;
-    int tall = 2 * padding + row * (1 + caption.length + swatches.size());
+    int tall = 2 * padding + row * (1 + lines.size() + swatches.size());
     g.setColor(tokens.color("surface-raised"));
     g.fillRect(x, y, width - padding, tall);
     int left = x + padding;
     int line = y + padding + metrics.getAscent();
     g.setColor(tokens.color("text-primary"));
-    g.drawString(title, left, line);
+    g.drawString(fitted(metrics, title, across), left, line);
     g.setColor(tokens.color("text-secondary"));
-    for (var text : caption) g.drawString(text, left, line += row);
+    for (var text : lines) g.drawString(text, left, line += row);
     int swatch = tokens.size("space-8");
+    int indent = swatch + tokens.size("space-6");
     for (var entry : swatches) {
       line += row;
       g.setColor(tokens.color(entry.colorToken()));
       g.fillRect(left, line - swatch, swatch, swatch);
       g.setColor(tokens.color("text-primary"));
-      g.drawString(entry.label(), left + swatch + tokens.size("space-6"), line);
+      g.drawString(fitted(metrics, entry.label(), across - indent), left + indent, line);
     }
+  }
+
+  // Each paragraph of the caption broken between words to fit, as Studio breaks it.
+  private List<String> wrapped(String caption, int across) {
+    var lines = new ArrayList<String>();
+    for (var paragraph : caption.split("\\R")) {
+      if (paragraph.isBlank()) continue;
+      var text = new AttributedString(paragraph);
+      text.addAttribute(TextAttribute.FONT, g.getFont());
+      var breaker = new LineBreakMeasurer(text.getIterator(), g.getFontRenderContext());
+      while (breaker.getPosition() < paragraph.length()) {
+        int from = breaker.getPosition();
+        breaker.nextLayout(Math.max(1, across));
+        lines.add(paragraph.substring(from, breaker.getPosition()).strip());
+      }
+    }
+    return lines;
+  }
+
+  // Cut at the end with an ellipsis, where there is no room for all of it.
+  private static String fitted(FontMetrics metrics, String text, int across) {
+    if (metrics.stringWidth(text) <= across) return text;
+    int end = text.length();
+    while (end > 0 && metrics.stringWidth(text.substring(0, end) + "…") > across) end--;
+    return text.substring(0, end) + "…";
   }
 }
