@@ -1402,6 +1402,7 @@ public final class StudioDesk extends StudioPanel
     quietly(() -> {
       place(DeskChoices.over(remembered, snapshot(false), chosen), true, chosen);
       maximized = focused;
+      // An absent panel that was remembered floating would take the front when it arrives.
       for (var region : PaneRegion.values()) if (chosen.contains(slot(region))) forgetFront(region);
       sync();
       arranged.run();

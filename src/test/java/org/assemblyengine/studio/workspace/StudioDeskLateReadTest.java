@@ -99,21 +99,19 @@ class StudioDeskLateReadTest {
   }
 
   @Test
-  void aMovedPaneStaysMoved() throws Exception {
+  void aMovedPaneStaysWhereItWasMoved() throws Exception {
     remember();
     try (var current = open()) {
       edt(() -> {
-        current.desk().movePane("agent", PaneRegion.RIGHT);
-        current.desk().closePane("agent");
+        current.desk().movePane("annotations", PaneRegion.BOTTOM);
+        current.desk().closePane("annotations");
         return null;
       });
       current.deliver();
-      var moved = Map.of("annotations", "RIGHT", "agent", "RIGHT");
-      var expected = changed("locations", moved);
-      // Moving it put it in front on the right, and closing it left that side empty. The task
-      // remembered in front is the pane that moved, so the Site takes its place.
+      // The remembered arrangement has the pane on the right, where it is pinned.
+      var expected = changed("locations", Map.of("annotations", "BOTTOM"));
+      expected.put("output", null);
       expected.put("pinned", null);
-      expected.put("active", "site");
       assertDesk(current, expected);
     }
   }
@@ -328,9 +326,10 @@ class StudioDeskLateReadTest {
 
   @Test
   void aChosenDrawerStaysWhenARememberedProfilePanelArrivesLater() throws Exception {
-    remember(changed("output", WorkspacePanes.PROFILE));
+    // One that floated comes back in front of the drawer, whatever the drawer field names.
+    remember(changed("floating", List.of(WorkspacePanes.PROFILE)));
     try (var current = open()) {
-      current.run("view.findings");
+      current.run("view.runs");
       current.deliver();
       edt(() -> {
         var panel =
@@ -347,13 +346,22 @@ class StudioDeskLateReadTest {
         current.view().extensionPanes().register(panel);
         return null;
       });
-      assertDesk(current, remembered());
+      assertDesk(current, changed("output", "run"));
     }
   }
 
   @Test
   void readingTheRememberedArrangementDropsNoOtherRead() throws Exception {
-    remember();
+    // A dialog's read is dropped when the desk's revision moves under it. Shared sizes and a pane
+    // that was floating are what would move it.
+    var shared = new PaneLayout.Sizes(318, 380, .47, .34);
+    new LayoutStore(sharedFile()).saveSizes(shared).get(5, TimeUnit.SECONDS);
+    assertRevisionStays();
+    remember(changed("floating", List.of("run")));
+    assertRevisionStays();
+  }
+
+  private void assertRevisionStays() throws Exception {
     try (var current = open()) {
       var before = edt(current.desk()::revision);
       current.deliver();
