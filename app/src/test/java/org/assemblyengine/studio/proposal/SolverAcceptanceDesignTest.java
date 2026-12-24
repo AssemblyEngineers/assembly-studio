@@ -595,6 +595,24 @@ class SolverAcceptanceDesignTest {
     }
   }
 
+  // Plant: removing a folder that holds a file Studio didn't write fails, so every later open
+  // tries the same recovery and fails the same way.
+  @Test
+  void recoveryKeepsAFolderThatHoldsAStrayFileAndFinishes() throws Exception {
+    var expected = new TreeMap<>(snapshot());
+    crashAt("survey", "synced");
+    put("data/kits/.DS_Store", "finder");
+    put("plots/mine.txt", "mine");
+    expected.put("data/kits/.DS_Store", "finder");
+    expected.put("plots/mine.txt", "mine");
+
+    proposal = Proposal.open(temp.resolve("checkpoints"), site);
+
+    assertEquals(expected, snapshot());
+    assertFalse(pending());
+    assertFalse(Files.exists(site.resolve("data/notes")), "an empty folder of the accept is gone");
+  }
+
   // Plant: restoring every entry from its backup overwrites the line added after the crash.
   @Test
   void recoveryKeepsADesignFileChangedSinceStudioWroteIt() throws Exception {
