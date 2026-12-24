@@ -409,6 +409,21 @@ class StationStepsTest {
     }
   }
 
+  @Test
+  void aRangeWithALostAnswerIsAskedForAgain() throws Exception {
+    try (var bench = new StationBench(ViewMode.PLAN)) {
+      bench.begin(TWO_RANGES);
+      pick(bench, "road_a");
+      bench.clickStation(101);
+      bench.clickStation(104);
+      assertEquals(List.of("rail"), onEdt(bench.stations::missing));
+      bench.worker.rangeFailure = ServeError.of(-32803, "Response too large", Map.of());
+      bench.type("deck", "102", "105");
+      // The tool may hold either span of the deck now.
+      assertEquals(List.of("deck", "rail"), onEdt(bench.stations::missing));
+    }
+  }
+
   private static void span(
       StationBench bench, List<org.assemblyengine.studio.serve.Point> road, int from, int to)
       throws Exception {
