@@ -188,6 +188,14 @@ final class CaptureStage {
     });
   }
 
+  /// Presses and releases the primary button at a point of a component.
+  void click(Component target, Point at) throws Exception {
+    edt(() -> {
+      mouse(target, MouseEvent.MOUSE_PRESSED, at, InputEvent.BUTTON1_DOWN_MASK, MouseEvent.BUTTON1);
+      mouse(target, MouseEvent.MOUSE_RELEASED, at, 0, MouseEvent.BUTTON1);
+    });
+  }
+
   void hover(Component target, Point at) throws Exception {
     edt(() -> {
       mouse(target, MouseEvent.MOUSE_ENTERED, at, 0, MouseEvent.NOBUTTON);

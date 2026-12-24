@@ -138,6 +138,10 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `overlay-3d` | An extension's dashed line, label, box outline and marker in 3D, with its layers in the key |
 | `overlay-top` | The same geometry where it crosses a layer in Top |
 | `overlay-side` | The same geometry where it crosses a section in Side |
+| `station-pick` | A tool that asks for a road and two stations, just started |
+| `station-span` | From set and the span to the pointer marked on a curved walk, in 3D |
+| `station-span-top` | The same span in Top |
+| `station-range-dialog` | The range dialog of the same tool, the path that types the numbers |
 | `overlay-layer-off` | One layer switched off, its row still in the key |
 | `overlay-layers-menu` | The layer switches as `view.overlay-layers` opens them |
 | `overlay-items` | The picker that reaches a pickable overlay item from the keyboard |
@@ -173,7 +177,7 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `trust` | The question a new site asks before its engine runs |
 | `welcome` | The window shown with no site open |
 
-The `overlay-` and `profile-` scenarios open a copy of the test extension's site on the pinned
+The `overlay-`, `profile-` and `station-` scenarios open a copy of the test extension's site on the pinned
 Engine runtime, so they are listed only when `AE_TEST_RUNTIME` names that runtime's directory, as `AGENTS.md`
 describes. Without it a run leaves them out and still exits with 0, so set it when a change touches
 what extensions draw.
