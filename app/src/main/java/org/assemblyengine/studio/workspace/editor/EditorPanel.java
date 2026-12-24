@@ -1671,8 +1671,6 @@ public final class EditorPanel extends ToolWindow
     return navigation.authoringCaretRevision();
   }
 
-  private static final String RESTORING = "Wait for the files to be restored.";
-
   public static final String SOLVE_ADMISSION_WAIT = "Waiting for the design check to finish.";
 
   /// Whether the editor can take a solve now, with the reason when it cannot.
