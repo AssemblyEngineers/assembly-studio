@@ -7,12 +7,14 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -22,6 +24,7 @@ import java.util.stream.Stream;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
+import org.assemblyengine.studio.lsp.UnreadReply;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Answer;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Block;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Column;
@@ -165,6 +168,23 @@ class ColumnProbeClientTest {
     var result = new ColumnProbeClient(channel).probe(query).get(5, TimeUnit.SECONDS);
     assertEquals(List.of(), channel.requests.getFirst().params().get("blockIds"));
     assertEquals(List.of(), result.blocks());
+  }
+
+  /// The other clients read their replies through [Calls], which this one stands for.
+  @Test
+  void aReplyThatRunsOutOfMemoryFailsTheCallAsStudiosOwn() {
+    Map<String, Object> reply =
+        new AbstractMap<>() {
+          @Override
+          public Set<Map.Entry<String, Object>> entrySet() {
+            throw new OutOfMemoryError("Java heap space");
+          }
+        };
+
+    var failure = failure(new ColumnProbeClient(StubChannel.answering(reply)).probe(QUERY));
+
+    assertInstanceOf(UnreadReply.class, failure);
+    assertEquals("Studio ran out of memory reading the engine’s reply.", failure.getMessage());
   }
 
   @ParameterizedTest

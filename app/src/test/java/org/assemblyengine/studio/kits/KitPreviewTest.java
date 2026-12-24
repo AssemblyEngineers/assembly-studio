@@ -20,6 +20,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Queue;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -626,8 +628,18 @@ class KitPreviewTest {
         });
     var sentence = "Studio ran out of memory asking the engine to paint. Nothing saved.";
 
-    var first = onEdt(editor::save).get(5, TimeUnit.SECONDS);
-    var second = onEdt(editor::save).get(5, TimeUnit.SECONDS);
+    // Caught here, since JUnit gives up the whole run for an OutOfMemoryError that reaches it.
+    Callable<CompletableFuture<Optional<String>>> save =
+        () -> {
+          try {
+            return editor.save();
+          } catch (Error thrown) {
+            return CompletableFuture.failedFuture(new AssertionError("the save threw it"));
+          }
+        };
+
+    var first = onEdt(save).get(5, TimeUnit.SECONDS);
+    var second = onEdt(save).get(5, TimeUnit.SECONDS);
 
     assertEquals(Optional.of(sentence), first);
     assertEquals(Optional.of(sentence), second);
