@@ -24,6 +24,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.fife.ui.rsyntaxtextarea.SyntaxConstants;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -217,6 +218,44 @@ class KitTextDocumentTest {
     }
 
     assertEquals(List.of(), told);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"data/kits/wall.aekit", "plots/wall.ae"})
+  void everyChangeOfTheTextIsSentOnceAndAChangeOfColorIsNot(String path) throws Exception {
+    var file = Path.of(path);
+    var editor = open(file);
+    try {
+      onEdt(() -> {
+        var area = editor.source();
+
+        assertSent(file, () -> area.insert("# a\n", 0), "# a\n" + TEXT);
+        assertSent(file, () -> area.replaceRange("", 0, 4), TEXT);
+        // A replacement is a removal and then an insertion, and each is sent.
+        told.clear();
+        area.replaceRange("KIT", 0, 3);
+        assertEquals("changeDocument " + file + " KIT wall {}\n", told.getLast());
+        told.clear();
+        area.undoLastAction();
+        assertEquals("changeDocument " + file + " " + TEXT, told.getLast());
+        area.redoLastAction();
+        assertEquals("changeDocument " + file + " KIT wall {}\n", told.getLast());
+
+        told.clear();
+        area.setSyntaxEditingStyle(SyntaxConstants.SYNTAX_STYLE_NONE);
+        area.setSyntaxEditingStyle(SyntaxConstants.SYNTAX_STYLE_JAVA);
+        assertEquals(List.of(), told);
+        return null;
+      });
+    } finally {
+      editor.close();
+    }
+  }
+
+  private void assertSent(Path file, Runnable edit, String text) {
+    told.clear();
+    edit.run();
+    assertEquals(List.of("changeDocument " + file + " " + text), told);
   }
 
   @Test

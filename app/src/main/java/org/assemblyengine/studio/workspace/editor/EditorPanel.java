@@ -2528,9 +2528,9 @@ public final class EditorPanel extends ToolWindow
                 changed();
               }
 
-              public void changedUpdate(DocumentEvent e) {
-                changed();
-              }
+              // Only the look of the text changed, as when lines are colored again, which an
+              // insertion does before it is reported.
+              public void changedUpdate(DocumentEvent e) {}
 
               private void changed() {
                 tab.buffer.edited();

@@ -121,11 +121,8 @@ public final class AeEditor {
   /// The caller tells the server. Does nothing to a plain text editor.
   public void served(boolean taken) {
     if (documentation == null || taken == served) return;
-    // A change of style reaches the document's listeners as an edit does, and they must not tell
-    // the server of a buffer it does not hold.
-    served = false;
-    area.setSyntaxEditingStyle(taken ? AeTokenMaker.STYLE : SyntaxConstants.SYNTAX_STYLE_NONE);
     served = taken;
+    area.setSyntaxEditingStyle(taken ? AeTokenMaker.STYLE : SyntaxConstants.SYNTAX_STYLE_NONE);
     area.getAccessibleContext().setAccessibleName(kind(file, taken) + file);
     scroll.setIconRowHeaderEnabled(taken);
     completion.setAutoCompleteEnabled(taken);
