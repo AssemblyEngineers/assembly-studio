@@ -253,7 +253,7 @@ class SolveSetWorkspaceTest {
         focus.press(area, "edit.redo");
       }
     });
-    until("redo the set", () -> files().equals(accepted) && settled());
+    until("redo the set", () -> settled() && files().equals(accepted));
     assertEquals(written, ui(() -> view.editorPanel().currentText()));
   }
 
@@ -641,7 +641,8 @@ class SolveSetWorkspaceTest {
     String closeFirst = "Close design.ae to accept. These solves were made from the saved file.";
     until("block Accept", () -> closeFirst.equals(reason("proposal.accept")));
     until("say why in Review", () -> closeFirst.equals(blockedText()));
-    SwingUtilities.invokeAndWait(() -> view.run("file.close-tab"));
+    // The tab shows before the editor is done opening it, and a press until then is refused.
+    runWhenAvailable("file.close-tab");
     until("allow Accept again", () -> reason("proposal.accept") == null);
     until("clear the reason", () -> blockedText().isEmpty());
   }

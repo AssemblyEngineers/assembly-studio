@@ -96,8 +96,7 @@ final class SolveAcceptanceRun {
         .toList();
   }
 
-  private static WorkspaceEditApplier.Refused refusal(
-      List<SolverOffer.Request> requests, Exception e) {
+  static WorkspaceEditApplier.Refused refusal(List<SolverOffer.Request> requests, Exception e) {
     String reason = SolverAcceptance.refusalMessage(e);
     var details = new StringWriter();
     e.printStackTrace(new PrintWriter(details));
