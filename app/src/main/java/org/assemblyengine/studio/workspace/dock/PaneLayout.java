@@ -4,6 +4,7 @@ import static org.assemblyengine.studio.theme.StudioTheme.px;
 
 import com.formdev.flatlaf.util.UIScale;
 import java.util.List;
+import java.util.Set;
 
 /// The three stable columns and the preview which shares the centre with the editor.
 public record PaneLayout(
@@ -136,6 +137,14 @@ public record PaneLayout(
   /// The share of the center column's height the bottom region starts with.
   public static final double BOTTOM_SHARE = 0.3;
 
+  /// One of the sizes a person gives the regions.
+  public enum Size {
+    LEFT,
+    RIGHT,
+    EDITOR,
+    BOTTOM
+  }
+
   /// The sizes a person gives the regions: the side columns' widths in pixels, and the editor's and
   /// the bottom region's shares of the center column.
   public record Sizes(int left, int right, double editor, double bottom) {
@@ -154,6 +163,15 @@ public record PaneLayout(
           || right > 10000
           || !Double.isNaN(editor) && !(editor > 0 && editor < 1)
           || !(bottom > 0 && bottom < 1)) throw new IllegalArgumentException("Invalid pane sizes");
+    }
+
+    /// These sizes, with each size named in `chosen` taken from `choices`.
+    Sizes with(Set<Size> chosen, Sizes choices) {
+      return new Sizes(
+          chosen.contains(Size.LEFT) ? choices.left : left,
+          chosen.contains(Size.RIGHT) ? choices.right : right,
+          chosen.contains(Size.EDITOR) ? choices.editor : editor,
+          chosen.contains(Size.BOTTOM) ? choices.bottom : bottom);
     }
   }
 

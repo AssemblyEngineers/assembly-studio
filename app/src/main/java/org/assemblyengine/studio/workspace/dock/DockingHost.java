@@ -47,6 +47,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import javax.swing.BorderFactory;
 import javax.swing.Icon;
@@ -138,7 +139,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
   private int navigationWidth = DockOverlay.px("layout-site-width");
   private int propertiesWidth = DockOverlay.px("dock-properties-width");
   private double bottomShare = PaneLayout.BOTTOM_SHARE;
-  private long sizeRevision;
+  private final EnumSet<PaneLayout.Size> chosen = EnumSet.noneOf(PaneLayout.Size.class);
   private int previousWidth = -1;
   private boolean bottomDormant = true;
   private boolean columnChanged = true;
@@ -855,6 +856,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
     pane.setDividerLocation(share);
     trackDivider(
         pane,
+        PaneLayout.Size.EDITOR,
         () ->
             editorShare =
                 DividerSizing.leadingShare(
@@ -948,14 +950,14 @@ public final class DockingHost extends StudioPanel implements DockHost {
     });
   }
 
-  private void trackDivider(JSplitPane pane, Runnable save) {
+  private void trackDivider(JSplitPane pane, PaneLayout.Size size, Runnable save) {
     if (pane.getClientProperty(SPLIT_TRACKER) != null) return;
     if (!(pane.getUI() instanceof BasicSplitPaneUI ui) || ui.getDivider() == null) return;
     pane.putClientProperty(SPLIT_TRACKER, Boolean.TRUE);
     // Keyboard resize commits through the same operation as a mouse release.
     Runnable commit =
         () -> {
-          sizeRevision++;
+          chosen.add(size);
           save.run();
         };
     pane.putClientProperty(PaneResize.SAVE, commit);
@@ -966,7 +968,6 @@ public final class DockingHost extends StudioPanel implements DockHost {
 
           @Override
           public void mousePressed(MouseEvent event) {
-            sizeRevision++;
             pressedAt = pane.getDividerLocation();
             dragged = false;
             heldDivider = event.getComponent();
@@ -1060,7 +1061,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
     var task = selectedTaskPane();
     if (task != null) navigationWidth = Math.max(navigationWidth, PaneLayout.taskMinimum(task));
     double share = Math.min(0.9, navigationWidth / (double) extent);
-    trackDivider(split, () -> navigationWidth = split.getDividerLocation());
+    trackDivider(split, PaneLayout.Size.LEFT, () -> navigationWidth = split.getDividerLocation());
     return share;
   }
 
@@ -1070,7 +1071,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
     tools.setMinimumSize(new Dimension(DockOverlay.px("dock-properties-min-width"), 0));
     split.setResizeWeight(1);
     double share = Math.max(0.1, 1 - propertiesWidth / (double) extent);
-    trackDivider(split, () -> propertiesWidth = tools.getWidth());
+    trackDivider(split, PaneLayout.Size.RIGHT, () -> propertiesWidth = tools.getWidth());
     return share;
   }
 
@@ -1078,6 +1079,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
     double share = 1 - bottomShare;
     trackDivider(
         split,
+        PaneLayout.Size.BOTTOM,
         () ->
             bottomShare =
                 DividerSizing.trailingShare(
@@ -1272,7 +1274,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
   @Override
   public void resetLayout() {
     if (window == null) return;
-    sizeRevision++;
+    chosen.addAll(EnumSet.allOf(PaneLayout.Size.class));
     redockDefaults();
     stripe.setSelected(DockStripe.SHOW_SITE, true);
   }
@@ -1491,13 +1493,12 @@ public final class DockingHost extends StudioPanel implements DockHost {
   }
 
   @Override
-  public long paneSizeRevision() {
-    return sizeRevision;
+  public Set<PaneLayout.Size> chosenSizes() {
+    return Set.copyOf(chosen);
   }
 
   @Override
   public void sizes(PaneLayout.Sizes sizes) {
-    sizeRevision++;
     navigationWidth = sizes.left();
     propertiesWidth = Math.max(sizes.right(), DockOverlay.px("dock-properties-min-width"));
     editorShare = sizes.editor();
@@ -1691,9 +1692,11 @@ public final class DockingHost extends StudioPanel implements DockHost {
       overlay.dismiss();
       restoreMaximized();
       docking.getDockingState().restoreApplicationLayout(saved);
-      sizeRevision++;
       bottomDormant = false;
-      if (!Double.isNaN(arrangedShare)) editorShare = arrangedShare;
+      if (!Double.isNaN(arrangedShare)) {
+        editorShare = arrangedShare;
+        chosen.add(PaneLayout.Size.EDITOR);
+      }
       layOutRestoredWindow();
       compact = compactColumn();
       var pair = previewPair();

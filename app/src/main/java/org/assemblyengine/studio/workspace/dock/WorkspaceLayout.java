@@ -32,8 +32,6 @@ public final class WorkspaceLayout {
   private BackgroundRead<PaneLayout.Sizes> sizeRead;
   private BackgroundRead<Boolean> pinRead;
   private boolean sizesLoaded;
-  private long openingSizeRevision;
-  private boolean reset;
   private boolean closed;
   private PaneResize resize;
   // A null choice lets the width decide. A narrow window suspends the pin without changing it.
@@ -64,29 +62,24 @@ public final class WorkspaceLayout {
   }
 
   private void restoreSizes() {
-    openingSizeRevision = dock.paneSizeRevision();
     sizeRead = new BackgroundRead<>(readers, READ_LIMIT, store::readRememberedSizes);
     sizeRead
         .result()
         .whenCompleteAsync(
             (sizes, failure) -> {
               if (closed || failure != null) return;
-              // Fitting the first window is provisional. An explicit divider change or reset
-              // takes precedence over a read that was started before the builder acted.
-              if (sizesChanged() || resize != null) return;
-              if (sizes != null) dock.sizes(sizes);
+              // A keyboard resize owns the dividers until it ends.
+              if (resize != null) return;
+              // Fitting the first window is provisional. What the builder chose while the read was
+              // out stands, and the rest is as remembered.
+              if (sizes != null) dock.sizes(sizes.with(dock.chosenSizes(), dock.sizes()));
               sizesLoaded = true;
             },
             SwingUtilities::invokeLater);
   }
 
-  private boolean sizesChanged() {
-    return reset || dock.paneSizeRevision() != openingSizeRevision;
-  }
-
   public void reset() {
     if (resize != null) resize.finish(false);
-    reset = true;
     dock.resetLayout();
   }
 
@@ -176,7 +169,9 @@ public final class WorkspaceLayout {
     if (sizeRead != null) {
       sizeRead.cancel();
       // Closing before the read arrives must not overwrite it with provisional sizes.
-      if (sizesLoaded || sizesChanged()) store.saveSizes(dock.sizes());
+      if (sizesLoaded) store.saveSizes(dock.sizes());
+      else if (!dock.chosenSizes().isEmpty())
+        store.saveChosenSizes(dock.sizes(), dock.chosenSizes());
     }
   }
 }

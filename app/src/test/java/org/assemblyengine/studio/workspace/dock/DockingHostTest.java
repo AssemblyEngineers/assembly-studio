@@ -37,6 +37,7 @@ import javax.swing.plaf.basic.BasicSplitPaneUI;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.DockAreaTest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -1156,6 +1157,89 @@ class DockingHostTest {
     } finally {
       SwingUtilities.invokeAndWait(preview[0]::close);
     }
+  }
+
+  /// The remembered sizes are read off the event thread, and here only when the test runs them. The
+  /// pointer holds the divider while they load, or has let go of it before.
+  @Test
+  void aPressBeforeTheRememberedSizesLoadKeepsThem() throws Exception {
+    var remembered = new PaneLayout.Sizes(300, 395, .62, .39);
+    for (boolean held : List.of(false, true)) {
+      var store = storeWithSizes(remembered);
+      var reads = new java.util.ArrayDeque<Runnable>();
+      var owner = new WorkspaceLayout[1];
+      openSaved(1900, Double.NaN);
+      SwingUtilities.invokeAndWait(() -> {
+        owner[0] = new WorkspaceLayout(store, registry, host, new StatusBar(), reads::add);
+        owner[0].restore();
+        mouse(MouseEvent.MOUSE_PRESSED, 0);
+        if (!held) mouse(MouseEvent.MOUSE_RELEASED, 0);
+        reads.forEach(Runnable::run);
+      });
+      drain();
+      if (held) SwingUtilities.invokeAndWait(() -> mouse(MouseEvent.MOUSE_RELEASED, 0));
+      drain();
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(remembered, host.sizes(), "held " + held);
+        assertPlaced(.62);
+        owner[0].close();
+      });
+      assertEquals(remembered, store.readSizes(), "held " + held);
+    }
+  }
+
+  @Test
+  void aDragBeforeTheRememberedSizesLoadKeepsTheOtherSizes() throws Exception {
+    var store = storeWithSizes(new PaneLayout.Sizes(300, 395, .62, .39));
+    var reads = new java.util.ArrayDeque<Runnable>();
+    var owner = new WorkspaceLayout[1];
+    var chosen = new double[1];
+    openSaved(1900, Double.NaN);
+    SwingUtilities.invokeAndWait(() -> {
+      owner[0] = new WorkspaceLayout(store, registry, host, new StatusBar(), reads::add);
+      owner[0].restore();
+      drag(pair(), -60);
+      chosen[0] = host.sizes().editor();
+      reads.forEach(Runnable::run);
+    });
+    drain();
+    var expected = new PaneLayout.Sizes(300, 395, chosen[0], .39);
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(expected, host.sizes());
+      owner[0].close();
+    });
+    assertEquals(expected, store.readSizes());
+  }
+
+  @Test
+  void closingBeforeTheRememberedSizesLoadKeepsTheUnchosenOnes() throws Exception {
+    var store = storeWithSizes(new PaneLayout.Sizes(300, 395, .62, .39));
+    var chosen = new double[1];
+    openSaved(1900, Double.NaN);
+    SwingUtilities.invokeAndWait(() -> {
+      var owner = new WorkspaceLayout(store, registry, host, new StatusBar(), read -> {});
+      owner.restore();
+      drag(pair(), -60);
+      chosen[0] = host.sizes().editor();
+      owner.close();
+    });
+    assertEquals(new PaneLayout.Sizes(300, 395, chosen[0], .39), store.readSizes());
+  }
+
+  private LayoutStore storeWithSizes(PaneLayout.Sizes sizes) throws Exception {
+    var store =
+        new LayoutStore(
+            directory.resolve("layouts").resolve(LayoutStore.GENERATION).resolve("site.xml"));
+    store.saveSizes(sizes).get(5, java.util.concurrent.TimeUnit.SECONDS);
+    return store;
+  }
+
+  /// A drag of `split`'s divider by `dx` pixels.
+  private static void drag(JSplitPane split, int dx) {
+    mouse(split, MouseEvent.MOUSE_PRESSED, 0);
+    mouse(split, MouseEvent.MOUSE_DRAGGED, dx);
+    split.validate();
+    mouse(split, MouseEvent.MOUSE_RELEASED, 0);
   }
 
   private void openSaved(int width, double share) throws Exception {

@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
@@ -620,6 +621,34 @@ public class DockAreaTest {
         area.setSize(900, 700);
         layoutTree(area);
         assertEquals(chosen.left(), area.sizes().left(), "after the window narrows");
+      } finally {
+        area.dispose();
+        context.siteActions().close();
+      }
+    });
+  }
+
+  @Test
+  void layingTheWindowOutChoosesNothing() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var context = new FakeContext();
+      var area = area(context, new ToolWindow("site", "Site", "folder"));
+      try {
+        var defaults = area.sizes();
+        // The bottom region's share of this height is no whole number of pixels.
+        area.setSize(1900, 701);
+        layoutTree(area);
+        paint(area);
+        area.focusPane("run");
+        layoutTree(area);
+        paint(area);
+        for (int width : List.of(900, 1900)) {
+          area.setSize(width, 701);
+          layoutTree(area);
+          paint(area);
+        }
+        assertEquals(Set.of(), area.chosenSizes());
+        assertEquals(defaults, area.sizes());
       } finally {
         area.dispose();
         context.siteActions().close();

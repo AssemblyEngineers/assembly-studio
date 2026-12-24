@@ -3,7 +3,9 @@ package org.assemblyengine.studio.workspace.dock;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JSplitPane;
@@ -45,6 +47,7 @@ public final class DockArea extends StudioPanel implements DockHost {
   private boolean navigationSized;
   private int rightWidth = DockOverlay.px("dock-properties-width");
   private long sizeRevision;
+  private final EnumSet<PaneLayout.Size> chosen = EnumSet.noneOf(PaneLayout.Size.class);
   private int lastWidth = -1;
   private int lastHeight = -1;
 
@@ -55,10 +58,10 @@ public final class DockArea extends StudioPanel implements DockHost {
     layout = registry.defaultLayout();
     StudioTheme.bg(this, "surface-base");
     initializeSlots();
-    watchDivider(previewSplit, this::rememberEditorShare);
-    watchDivider(outer, this::rememberNavigationWidth);
-    watchDivider(inner, this::rememberRightWidth);
-    watchDivider(center, this::rememberBottomShare);
+    watchDivider(previewSplit, PaneLayout.Size.EDITOR, this::rememberEditorShare);
+    watchDivider(outer, PaneLayout.Size.LEFT, this::rememberNavigationWidth);
+    watchDivider(inner, PaneLayout.Size.RIGHT, this::rememberRightWidth);
+    watchDivider(center, PaneLayout.Size.BOTTOM, this::rememberBottomShare);
     stripe = new DockStripe(registry, actions, this);
     stripe.setSelected(DockStripe.SHOW_SITE, true);
     add(stripe, BorderLayout.WEST);
@@ -93,33 +96,32 @@ public final class DockArea extends StudioPanel implements DockHost {
     preview.setMinimumSize(new Dimension(0, 0));
   }
 
-  private void watchDivider(Splitter split, Runnable remember) {
+  private void watchDivider(Splitter split, PaneLayout.Size size, Runnable remember) {
     // Mouse and keyboard moves both change the location. Ignore the writes made during layout, and
     // those of a keyboard resize, which records its moves when the builder keeps them.
     split.addPropertyChangeListener(
         JSplitPane.DIVIDER_LOCATION_PROPERTY,
         ignored -> {
           if (resizing || split.layingOut()) return;
-          if (split.getClientProperty(PaneResize.PENDING) == null) remember.run();
+          if (split.getClientProperty(PaneResize.PENDING) == null) {
+            var before = sizes();
+            remember.run();
+            if (!sizes().equals(before)) choose(size);
+          }
           placeInside(split);
         });
     split.putClientProperty(
         PaneResize.SAVE,
         (Runnable)
             () -> {
-              sizeRevision++;
+              choose(size);
               remember.run();
             });
-    if (split.getUI() instanceof javax.swing.plaf.basic.BasicSplitPaneUI ui) {
-      ui.getDivider()
-          .addMouseListener(
-              new java.awt.event.MouseAdapter() {
-                @Override
-                public void mousePressed(java.awt.event.MouseEvent event) {
-                  sizeRevision++;
-                }
-              });
-    }
+  }
+
+  private void choose(PaneLayout.Size size) {
+    sizeRevision++;
+    chosen.add(size);
   }
 
   /// A divider changes the room of the splits inside it, such as the editor and preview beside the
@@ -494,7 +496,12 @@ public final class DockArea extends StudioPanel implements DockHost {
   }
 
   @Override
-  public long paneSizeRevision() {
+  public Set<PaneLayout.Size> chosenSizes() {
+    return Set.copyOf(chosen);
+  }
+
+  /// Advances for a divider edit or restored sizes, for tests that have to see neither happen.
+  long paneSizeRevision() {
     return sizeRevision;
   }
 
@@ -552,6 +559,7 @@ public final class DockArea extends StudioPanel implements DockHost {
   @Override
   public void resetLayout() {
     sizeRevision++;
+    chosen.addAll(EnumSet.allOf(PaneLayout.Size.class));
     overlay.dismiss();
     expanded = false;
     editorShare = Double.NaN;
