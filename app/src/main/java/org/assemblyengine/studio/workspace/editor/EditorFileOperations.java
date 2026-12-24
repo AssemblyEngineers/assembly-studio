@@ -525,7 +525,7 @@ final class EditorFileOperations {
   private void acknowledgeProposal(Tab tab, Review.FileDiff file) {
     if (!file.text() || file.after() == null) return;
     // Review shows the agent's version against these unsaved edits.
-    tab.buffer.keepOver(file.after());
+    keep(tab, file.after());
     if (file.after().equals(tab.buffer.diskChange())) showDiskChange(tab, null);
   }
 
@@ -747,7 +747,10 @@ final class EditorFileOperations {
     if (gate.closed() || !stillOpen(tab, document)) return DiskCheck.SAME;
     var buffer = tab.buffer;
     var text = disk.text();
-    if (document.holds(disk) || buffer.keptOver(text)) {
+    boolean returned = document.holds(disk);
+    // A file back to what the tab last read or saved leaves nothing to keep the text over.
+    if (returned) keep(tab, null);
+    if (returned || buffer.keptOver(text)) {
       refreshDiskChange(tab, null);
       return DiskCheck.SAME;
     }
@@ -761,13 +764,21 @@ final class EditorFileOperations {
         return DiskCheck.RELOADED;
       }
       if (dirty && diskActivity.ownedElsewhere()) {
-        buffer.keepOver(text);
+        keep(tab, text);
         refreshDiskChange(tab, null);
         return DiskCheck.SAME;
       }
     }
     refreshDiskChange(tab, text);
     return DiskCheck.CHANGED;
+  }
+
+  /// Keeps the tab's text over `version` of its file, or over none. Whether the tab holds unsaved
+  /// work can turn on that, so the tab is shown again.
+  private void keep(Tab tab, String version) {
+    if (!tab.buffer.keepOver(version)) return;
+    display.refresh(tab);
+    gate.changed();
   }
 
   private boolean stillOpen(Tab tab, StudioDocument expected) {

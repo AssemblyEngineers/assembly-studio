@@ -62,9 +62,9 @@ class KitSeededTest {
   private String file = START;
   // What the tab last read from the file or wrote to it.
   private String saved = START;
-  // Set while the builder's version is kept over a file that changed. A save of the tab then asks
-  // and writes, even when undo has taken the text back to what was last read. Save kit, which the
-  // grid has, is not offered for a tab with nothing unsaved.
+  // Set while the builder's version is kept over a file that changed. The tab is then unsaved
+  // while its text differs from the file's, even where undo has taken it back to what was last
+  // read, and a save of it asks first.
   private boolean kept;
   private boolean held;
   private boolean onGrid;
@@ -193,6 +193,10 @@ class KitSeededTest {
     else waiting.add(redo ? Step.REDO : Step.UNDO);
   }
 
+  private boolean unsaved() {
+    return !text.equals(kept ? file : saved);
+  }
+
   private void apply(Step step) {
     switch (step) {
       case UNDO -> {
@@ -221,7 +225,8 @@ class KitSeededTest {
       return null;
     });
     if (waiting.isEmpty()) {
-      if (!onGrid || !text.equals(saved)) apply(Step.SAVE);
+      // Save kit, which the grid has, is not offered for a tab with nothing unsaved.
+      if (!onGrid || unsaved()) apply(Step.SAVE);
       // Nothing is painted, so the save waits for no answer and only has to be written.
       awaitState(() -> !site.view.editorPanel().isBusy(), "the save" + history());
     } else waiting.add(Step.SAVE);
@@ -234,7 +239,7 @@ class KitSeededTest {
     var written = file.replaceFirst("(?m)^# .*$", "# disk " + ++writes);
     if (random.nextBoolean())
       written = withCell(written, random.nextInt(CELLS), PAINTS.get(random.nextInt(PAINTS.size())));
-    boolean dirty = !text.equals(saved) || !waiting.isEmpty();
+    boolean dirty = unsaved() || !waiting.isEmpty();
     boolean keep = dirty && random.nextBoolean();
     log.add("disk " + (dirty ? keep ? "kept " : "reloaded " : "followed ") + writes);
     Files.writeString(site.root.resolve(KitSite.KIT), written);
@@ -250,8 +255,6 @@ class KitSeededTest {
         return null;
       });
       awaitState(() -> !site.view.editorPanel().currentChangedOnDisk(), "its end" + history());
-      // A kept version is still unsaved against what was last read, so undoing back to that
-      // leaves nothing to save, as in any text file.
       if (keep) {
         kept = true;
         return;
@@ -345,7 +348,7 @@ class KitSeededTest {
     edt(() -> {
       assertEquals(text, tab.editor.area().getText(), history());
       assertEquals(
-          !text.equals(saved),
+          unsaved(),
           site.view.editorPanel().dirtyFiles().stream()
               .anyMatch(path -> path.endsWith(KitSite.KIT)),
           "unsaved" + history());

@@ -27,6 +27,7 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.extensions.ExtensionRecovery;
 import org.assemblyengine.studio.extensions.TestKitFormat;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -515,6 +516,223 @@ class KitDiskTest {
       awaitHeader(site, CHANGED);
       assertEquals(OTHER, site.text());
     }
+  }
+
+  @Test
+  void aKeptKitUndoneToWhatWasSavedIsStillUnsaved() throws Exception {
+    try (var site = quiet(TEXT)) {
+      var editor = site.openGrid();
+      edt(() -> {
+        site.view.editorPanel().open(KitSite.KIT);
+        return null;
+      });
+      awaitState(() -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text");
+      KitSite.paint(editor);
+      site.painted();
+      edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS);
+      var saved = site.text();
+      edt(() -> {
+        editor.moveTo(0, 0);
+        editor.paintCell();
+        return null;
+      });
+      site.painted();
+
+      keepOver(site, OTHER);
+      edt(() -> {
+        site.view.ownHistoryAt(editor.grid()).step(false);
+        return null;
+      });
+      awaitState(() -> saved.equals(tabText(site)), "the text that was saved");
+
+      assertKeptUnsaved(site, KitSite.KIT, saved);
+      awaitHeader(site, "Not saved");
+      assertTrue(edt(() -> site.inPane("kitSave").isEnabled()), "Save kit is offered");
+
+      write(site, THIRD);
+      follow(site);
+      awaitHeader(site, CHANGED);
+      assertEquals(saved, site.tabText(), "a later write does not replace the text");
+
+      saveAllOver(site);
+      awaitState(() -> holds(site.root.resolve(KitSite.KIT), saved), "the kept text in the file");
+      awaitHeader(site, "Saved");
+      edt(() -> {
+        assertFalse(site.view.editorPanel().dirty());
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void aKeptDesignFileUndoneToWhatWasSavedIsStillUnsaved() throws Exception {
+    try (var site = quiet(TEXT)) {
+      var design = Path.of("site.ae");
+      var file = site.root.resolve(design);
+      edt(() -> {
+        site.view.editorPanel().open(design);
+        return null;
+      });
+      awaitState(() -> design.equals(site.view.editorPanel().currentFile()), "the design file");
+      var tab = edt(() -> site.view.editorPanel().current());
+      typeAtEnd(tab, "# one\n");
+      edt(() -> {
+        site.view.run("file.save");
+        return null;
+      });
+      awaitState(() -> !site.view.editorPanel().dirty(), "the save");
+      var saved = Files.readString(file);
+      typeAtEnd(tab, "# two\n");
+
+      Files.writeString(file, "# from elsewhere\n" + saved);
+      follow(site);
+      keep(site);
+      edt(() -> {
+        tab.editor.area().undoLastAction();
+        assertEquals(saved, tab.editor.area().getText());
+        return null;
+      });
+
+      assertKeptUnsaved(site, design, saved);
+
+      var later = "# later\n" + saved;
+      Files.writeString(file, later);
+      follow(site);
+      awaitState(
+          () -> later.equals(tab.buffer.diskChange()), "the notice of the second outside write");
+      edt(() -> {
+        assertEquals(saved, tab.editor.area().getText(), "a later write does not replace the text");
+        return null;
+      });
+
+      saveAllOver(site);
+      awaitState(() -> holds(file, saved), "the kept text in the file");
+      awaitState(() -> !site.view.editorPanel().dirty(), "nothing left to save");
+    }
+  }
+
+  @Test
+  void aKeptTextThatIsTheFilesIsSavedAndFollowsIt() throws Exception {
+    try (var site = quiet(TEXT)) {
+      site.openGrid();
+      edt(() -> {
+        site.view.editorPanel().open(KitSite.KIT);
+        return null;
+      });
+      awaitState(() -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text");
+      var tab = edt(site::tab);
+      typeAtEnd(tab, "# mine\n");
+      keepOver(site, OTHER);
+
+      edt(() -> {
+        var area = tab.editor.area();
+        area.replaceRange(OTHER, 0, area.getDocument().getLength());
+        return null;
+      });
+      site.painted();
+      edt(() -> {
+        assertFalse(site.view.editorPanel().dirty(), "the file holds this text");
+        assertEquals(List.of(), site.view.editorPanel().recoverySnapshots());
+        return null;
+      });
+
+      write(site, THIRD);
+      follow(site);
+      awaitState(() -> THIRD.equals(tabText(site)), "the file's next text");
+    }
+  }
+
+  @Test
+  void aKeptKitWhoseFileGoesBackIsUnsavedAgainstWhatWasSaved() throws Exception {
+    try (var site = quiet(TEXT)) {
+      var editor = site.openGrid();
+      edt(() -> {
+        site.view.editorPanel().open(KitSite.KIT);
+        return null;
+      });
+      awaitState(() -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text");
+      KitSite.paint(editor);
+      site.painted();
+      keepOver(site, OTHER);
+
+      write(site, TEXT);
+      follow(site);
+      edt(() -> {
+        site.view.ownHistoryAt(editor.grid()).step(false);
+        return null;
+      });
+
+      awaitState(
+          () -> TEXT.equals(tabText(site)) && !site.view.editorPanel().dirty(),
+          "the file's text with nothing to save");
+      awaitHeader(site, "");
+    }
+  }
+
+  /// Another program writes the kit, and the builder keeps the tab's version.
+  private static void keepOver(KitSite site, String written) throws Exception {
+    write(site, written);
+    follow(site);
+    keep(site);
+  }
+
+  private static void keep(KitSite site) throws Exception {
+    awaitState(
+        () -> site.view.unavailableReason(EditorPanel.KEEP_MY_VERSION) == null, "the banner");
+    edt(() -> {
+      site.view.run(EditorPanel.KEEP_MY_VERSION);
+      return null;
+    });
+  }
+
+  /// The tab counts as unsaved, has a recovery copy and holds the window open.
+  private static void assertKeptUnsaved(KitSite site, Path file, String text) throws Exception {
+    var asked = new AtomicInteger();
+    site.standIns.closeSite.set(() -> {
+      asked.incrementAndGet();
+      return JOptionPane.CLOSED_OPTION;
+    });
+    edt(() -> {
+      var panel = site.view.editorPanel();
+      assertEquals(List.of(file), panel.dirtyFiles());
+      assertEquals(
+          List.of(text),
+          panel.recoverySnapshots().stream().map(ExtensionRecovery.Copy::text).toList());
+      assertNull(site.view.unavailableReason("file.save-all"));
+      site.view.requestClose(() -> {}, () -> {});
+      return null;
+    });
+    awaitState(() -> asked.get() == 1, "the question before closing");
+  }
+
+  /// Runs Save all, which asks before it replaces what another program wrote.
+  private static void saveAllOver(KitSite site) throws Exception {
+    var asked = new AtomicInteger();
+    site.standIns.saveConflict.set(path -> {
+      asked.incrementAndGet();
+      return KitEditor.OVERWRITE;
+    });
+    edt(() -> {
+      site.view.run("file.save-all");
+      return null;
+    });
+    awaitState(() -> asked.get() == 1, "the question before replacing the file");
+  }
+
+  private static boolean holds(Path file, String text) {
+    try {
+      return text.equals(Files.readString(file));
+    } catch (IOException replaced) {
+      // A file caught while it is replaced. The wait looks again.
+      return false;
+    }
+  }
+
+  private static void typeAtEnd(EditorPanel.Tab tab, String text) throws Exception {
+    edt(() -> {
+      tab.editor.asStep("Typing", () -> tab.editor.area().append(text));
+      return null;
+    });
   }
 
   @Test

@@ -111,14 +111,23 @@ public final class EditorBuffer {
     return removed || changed;
   }
 
-  /// Whether the text differs from what was last saved.
+  /// Whether the text holds work its file may not.
   boolean differs() {
     var text = text();
-    if (comparedWith != savedText) {
-      dirty = !text.equals(savedText);
-      comparedWith = savedText;
+    var against = unsavedAgainst();
+    if (comparedWith != against) {
+      dirty = !text.equals(against);
+      comparedWith = against;
     }
     return dirty;
+  }
+
+  /// What the text is unsaved against: what was last read or saved, or, where the builder kept
+  /// their text over a file that changed, what the file holds now. Undo can take a kept text back
+  /// to what was saved while the file holds something else.
+  private String unsavedAgainst() {
+    if (keptOver == null) return savedText;
+    return conflict == null ? keptOver : conflict.text();
   }
 
   public String savedText() {
@@ -159,10 +168,13 @@ public final class EditorBuffer {
     return true;
   }
 
-  void keepOver(String disk) {
-    if (Objects.equals(keptOver, disk)) return;
+  /// @param disk the file's text that the tab's own is kept over, or null for none
+  /// @return whether that changed
+  boolean keepOver(String disk) {
+    if (Objects.equals(keptOver, disk)) return false;
     keptOver = disk;
     diskDecisionRevision++;
+    return true;
   }
 
   boolean keptOver(String disk) {
@@ -181,7 +193,7 @@ public final class EditorBuffer {
         && editRevision == revision
         && liveText().equals(expectedText)
         && savedText.equals(expectedSaved)
-        && expectedText.equals(expectedSaved);
+        && expectedText.equals(unsavedAgainst());
   }
 
   SaveSnapshot captureSave() {
