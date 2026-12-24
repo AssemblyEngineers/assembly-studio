@@ -98,19 +98,28 @@ public final class KitDocument implements AutoCloseable {
   /// A cell's paint before and after, each the empty string for none.
   public record Change(String from, String to) {}
 
+  /// The one block of the text a change may touch: the block of `type` called `before`, which the
+  /// changed text calls `after`. A null name is for the block a change adds or removes.
+  public record Subject(String type, String before, String after) {}
+
   /// A change to the kit other than painting, planned on the text as it is.
   ///
   /// @param edits the edits of that text, in ascending order and not overlapping
   /// @param meant whether what the engine reads in the changed text is what the change meant
+  /// @param subject the block it changes. The text of every other block stays.
   /// @param refusal why there is no such change, and then the others are null
   public record Rewrite(
-      List<KitPainting.Edit> edits, Predicate<EngineKits.Grids> meant, String refusal) {
-    static Rewrite of(List<KitPainting.Edit> edits, Predicate<EngineKits.Grids> meant) {
-      return new Rewrite(List.copyOf(edits), meant, null);
+      List<KitPainting.Edit> edits,
+      Predicate<EngineKits.Grids> meant,
+      Subject subject,
+      String refusal) {
+    static Rewrite of(
+        List<KitPainting.Edit> edits, Predicate<EngineKits.Grids> meant, Subject subject) {
+      return new Rewrite(List.copyOf(edits), meant, subject, null);
     }
 
     static Rewrite refused(String why) {
-      return new Rewrite(null, null, why);
+      return new Rewrite(null, null, null, why);
     }
   }
 
@@ -145,6 +154,8 @@ public final class KitDocument implements AutoCloseable {
   private static final String CLOSED = "The kit’s tab was closed.";
   private static final String MOVED = "The text changed while the engine read it. Try again.";
   static final String NO_KIT = "The text doesn’t read as a kit.";
+  static final String SPILLED =
+      "Studio can’t make this change without altering other parts of the kit’s text.";
 
   private final Text text;
   private final LanguageServer engine;
@@ -413,6 +424,9 @@ public final class KitDocument implements AutoCloseable {
                     + findings.findings().getFirst().message());
           else if (!(reading instanceof EngineKits.Grids grids) || !rewrite.meant().test(grids))
             changing.refuse("The engine reads the changed kit differently from the change.");
+          // The reading says nothing of a part or a comment, so the text is compared for those.
+          else if (!KitSource.untouched(before.text(), after, rewrite.subject()))
+            changing.refuse(SPILLED);
           else take(changing, before.text(), rewrite, after, grids);
         });
   }

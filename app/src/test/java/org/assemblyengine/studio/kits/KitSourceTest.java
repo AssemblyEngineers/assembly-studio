@@ -1,10 +1,14 @@
 package org.assemblyengine.studio.kits;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 /// Where Studio places the edits of a kit's text that the engine has no request for.
@@ -276,6 +280,203 @@ class KitSourceTest {
     assertEquals(first + "\n" + third, applied(text, KitSource.delete(text, "b")));
     assertEquals(first + "\n" + second, applied(text, KitSource.delete(text, "c")));
     assertEquals("", applied(first, KitSource.delete(first, "a")));
+  }
+
+  @Test
+  void aSectionGoesWithOneBlankLineWhicheverWayEachLineEnds() {
+    // A file with Windows line ends, and lines typed in Studio that end in a line feed alone.
+    var section = "section low {\r\n  bay = 1\r\n}\r\n";
+    for (var above :
+        List.of(
+            "# keep this in step with bridges.ae\n",
+            "part post { cells = [] }\r\n",
+            "section a {\r\n}\r\n",
+            "kit k {}\n")) {
+      for (var blank : List.of("\n", "\r\n")) {
+        var text = above + blank + section;
+        assertEquals(above, applied(text, KitSource.delete(text, "low")), text);
+      }
+    }
+  }
+
+  @Test
+  void aCommentOfASectionThatSharesItsLineCommentsOutNothing() {
+    var text =
+        "kit k {} section low { bay = 1 # one\n  at = [0, 0] # two\n} part post { cells = [] } # p\n";
+
+    assertEquals(
+        "kit k {} \n# one\n# two\n part post { cells = [] } # p\n",
+        applied(text, KitSource.delete(text, "low")));
+    var first = "section low { # one\n} part post { cells = [] }\n";
+    assertEquals(
+        "# one\n part post { cells = [] }\n", applied(first, KitSource.delete(first, "low")));
+  }
+
+  @Test
+  void theCheckOfAChangedTextSeesALostPartOrComment() {
+    var text = "# top\nsection a {} # a\npart p { cells = [] }\nsection b {}\n";
+    var removed = new KitDocument.Subject("section", "a", null);
+
+    assertTrue(
+        KitSource.untouched(text, "# top\n# a\npart p { cells = [] }\nsection b {}\n", removed));
+    for (var after :
+        List.of(
+            "# top\n# a\nsection b {}\n",
+            "# top\npart p { cells = [] }\nsection b {}\n",
+            "# top # a\npart p { cells = [] }\nsection b {}\n",
+            "# top\n# a\n# part p { cells = [] }\nsection b {}\n",
+            "# top\n# a\n# a\npart p { cells = [] }\nsection b {}\n",
+            "# top\n# a\nsection b {}\npart p { cells = [] }\n",
+            "# top\n# a\npart p { cells = [ ] }\nsection b {}\n",
+            "# top\n# a\npart p { cells = [] }\nsection b {}\nsection c {}\n"))
+      assertFalse(KitSource.untouched(text, after, removed), after);
+  }
+
+  /// A kit typed by hand can hold anything the grammar takes: either line end, comments anywhere
+  /// and blocks side by side. Whatever it holds, a change leaves the other blocks and the comments.
+  @Test
+  void everyChangeOfAGeneratedKitKeepsTheOtherBlocksAndComments() {
+    var random = new Random(176);
+    for (int kit = 0; kit < 2_000; kit++) {
+      var written = new Generated(random);
+      var text = written.text;
+      var section = written.sections.get(random.nextInt(written.sections.size()));
+      var gone = new KitDocument.Subject("section", section, null);
+      var added = new KitDocument.Subject("section", null, "added");
+
+      var deleted = applied(text, KitSource.delete(text, section));
+      kept(text, deleted, gone);
+      tookOnlyTheSection(text, deleted, section);
+      kept(
+          text,
+          applied(text, KitSource.rename(text, section, "added")),
+          new KitDocument.Subject("section", section, "added"));
+      kept(text, applied(text, KitSource.duplicate(text, section, "added")), added);
+      var width = 1 + random.nextInt(5);
+      var height = 1 + random.nextInt(4);
+      var left = KitChanges.left(2, width);
+      // The cell on the path is the first, which a narrower copy would cut off.
+      if (left >= 0) {
+        var sized = KitSource.duplicate(text, section, "added", width, height, left);
+        var copy = applied(text, sized);
+        kept(text, copy, added);
+        var rows = (SourceBlocks.Items) block(copy, "added").member("rows").orElseThrow().value();
+        assertEquals(height, rows.values().size(), copy);
+        for (var row : rows.values())
+          assertEquals(width, ((SourceBlocks.Quoted) row).text().length(), copy);
+      }
+      kept(text, applied(text, KitSource.newSection(text, "added", 2, 2, 0, 0, 1)), added);
+      kept(
+          text,
+          applied(text, KitSource.addRole(text, "s", "a:b")),
+          new KitDocument.Subject("kit", "k", "k"));
+    }
+  }
+
+  private static void kept(String before, String after, KitDocument.Subject subject) {
+    var said = subject + "\n" + before + "\n--- became ---\n" + after;
+    assertEquals(
+        others(before, subject.type(), subject.before()),
+        others(after, subject.type(), subject.after()),
+        said);
+    var comments = new ArrayList<>(SourceBlocks.comments(after, 0, after.length()));
+    for (var comment : SourceBlocks.comments(before, 0, before.length())) {
+      int at = comments.indexOf(comment);
+      assertTrue(at >= 0, () -> "lost " + comment + "\n" + said);
+      comments.subList(0, at + 1).clear();
+    }
+    // The check Studio makes must not refuse what it places itself.
+    assertTrue(KitSource.untouched(before, after, subject), said);
+  }
+
+  private static void tookOnlyTheSection(String before, String after, String section) {
+    var block = block(before, section);
+    var within = String.join("", SourceBlocks.comments(before, block.start(), block.end()));
+    assertEquals(
+        squashed(before.substring(0, block.start()) + within + before.substring(block.end())),
+        squashed(after),
+        before);
+    var inside = before.substring(block.start(), block.end()).lines().skip(1);
+    long allowed = inside.filter(String::isBlank).count() + 1;
+    assertTrue(blank(before) - blank(after) <= allowed, before + "\n--- became ---\n" + after);
+  }
+
+  private static String squashed(String text) {
+    return text.replaceAll("\\s", "");
+  }
+
+  private static long blank(String text) {
+    return text.lines().filter(String::isBlank).count();
+  }
+
+  private static SourceBlocks.Block block(String text, String name) {
+    return SourceBlocks.parse(text).orElseThrow().stream()
+        .filter(each -> each.type().equals("section") && each.name().equals(name))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private static List<String> others(String text, String type, String name) {
+    return SourceBlocks.parse(text).orElseThrow(() -> new AssertionError(text)).stream()
+        .filter(each -> !(each.type().equals(type) && each.name().equals(name)))
+        .map(each -> text.substring(each.start(), each.end()))
+        .toList();
+  }
+
+  /// A kit with its entry, some sections two cells wide and some parts, in any order and layout.
+  private static final class Generated {
+    private final Random random;
+    private int comments;
+    final List<String> sections = new ArrayList<>();
+    final String text;
+
+    Generated(Random random) {
+      this.random = random;
+      var blocks = new ArrayList<String>();
+      blocks.add(words("kit k {", "version = 1", "roles = {", role(), "}", "legend = {}", "}"));
+      for (int at = 0, count = 1 + random.nextInt(3); at < count; at++) {
+        sections.add("s" + at);
+        var more = random.nextBoolean() ? words(",", "\"cd\"") : "";
+        blocks.add(
+            words(
+                "section s" + at + " {",
+                "bay = 1",
+                "at = [0, 0]",
+                "rows = [",
+                "\"ab\"",
+                more,
+                "]",
+                "}"));
+      }
+      for (int at = 0, count = random.nextInt(3); at < count; at++)
+        blocks.add(words("part p" + at + " {", "cells = []", "}"));
+      Collections.shuffle(blocks, random);
+      var written = new StringBuilder(random.nextBoolean() ? gap() : "");
+      for (var block : blocks) written.append(block).append(gap());
+      text = written.toString();
+    }
+
+    private String role() {
+      return random.nextBoolean() ? "r = \"a:a\"" : "";
+    }
+
+    private String words(String... words) {
+      var joined = new StringBuilder(words[0]);
+      for (int at = 1; at < words.length; at++) joined.append(gap()).append(words[at]);
+      return joined.toString();
+    }
+
+    private String gap() {
+      var end = random.nextBoolean() ? "\n" : "\r\n";
+      return switch (random.nextInt(8)) {
+        case 0, 1 -> " ";
+        case 2 -> end + "  ";
+        case 3 -> end + (random.nextBoolean() ? "\n" : "\r\n");
+        case 4 -> " # c" + comments++ + end;
+        case 5 -> end + "# c" + comments++ + end;
+        default -> end;
+      };
+    }
   }
 
   @Test

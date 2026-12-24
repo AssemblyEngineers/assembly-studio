@@ -161,8 +161,7 @@ final class KitSource {
         .map(block -> List.of(new Edit(block.nameStart(), block.nameEnd(), name)));
   }
 
-  /// Removes the section's lines and one blank line beside them. Comments on those lines stay where
-  /// the section stood.
+  /// Removes the section. See [#removal] for what goes with it.
   static Optional<List<Edit>> delete(String text, String section) {
     return find(text, section).map(block -> List.of(removal(text, block)));
   }
@@ -194,26 +193,30 @@ final class KitSource {
     return new Edit(last, last, (oneLine ? " " : newline + inner) + entry);
   }
 
+  /// Removes the block's own text. Comments on the lines it stood on stay where it stood, each on a
+  /// line of its own. With none, the lines it had to itself go, and one blank line beside them.
+  /// Each line's end is read from the text, since one file can hold both kinds.
   private static Edit removal(String text, Block block) {
     var newline = newline(text);
     boolean ownLine = startsLine(text, block.start());
+    boolean endsLine = restIsBlank(text, block.end());
     int start = ownLine ? lineStart(text, block.start()) : block.start();
-    int end = block.end();
-    if (restIsBlank(text, end)) end = ownLine ? nextLine(text, end) : lineEnd(text, end);
-    var comments =
-        SourceBlocks.comments(
-            text, block.start(), Math.max(block.end(), lineEnd(text, block.end())));
-    var kept = new StringBuilder();
+    int end = endsLine ? lineEnd(text, block.end()) : block.end();
+    var comments = SourceBlocks.comments(text, block.start(), end);
     if (!comments.isEmpty()) {
-      if (!ownLine) kept.append(newline);
-      for (var comment : comments) kept.append(comment).append(ownLine ? newline : "");
-    } else if (ownLine) {
+      // A comment runs to the end of its line, so no other block may follow it there.
+      var kept =
+          (ownLine ? "" : newline) + String.join(newline, comments) + (endsLine ? "" : newline);
+      return new Edit(start, end, kept);
+    }
+    if (ownLine && endsLine) {
+      end = nextLine(text, end);
       if (end < text.length() && text.substring(end, lineEnd(text, end)).isBlank())
         end = nextLine(text, end);
-      else if (start > 0 && previousLineIsBlank(text, start))
-        start = lineStart(text, lineStart(text, start) - newline.length());
+      else if (start > 0 && text.substring(previousLine(text, start), start).isBlank())
+        start = previousLine(text, start);
     }
-    return new Edit(start, end, kept.toString());
+    return new Edit(start, end, "");
   }
 
   /// `entry` after `block` and whatever comment ends its line, a blank line between.
@@ -230,6 +233,39 @@ final class KitSource {
             ? ""
             : text.endsWith("\n") || text.endsWith("\r") ? newline : newline + newline;
     return new Edit(text.length(), text.length(), gap + entry + newline);
+  }
+
+  /// The name of the kit entry of `text`, or empty when it has none.
+  static Optional<String> kitName(String text) {
+    return kit(text).map(Block::name);
+  }
+
+  /// Whether `after` leaves alone what a change of one block must not touch: every other block of
+  /// `before` with the text it had, in the same order, no block that was not there, and every
+  /// comment of `before` in order. Only a change that adds a block may add comments, those of the
+  /// block it copies.
+  static boolean untouched(String before, String after, KitDocument.Subject subject) {
+    var was = SourceBlocks.parse(before);
+    var now = SourceBlocks.parse(after);
+    if (was.isEmpty() || now.isEmpty()) return false;
+    if (!others(before, was.get(), subject.type(), subject.before())
+        .equals(others(after, now.get(), subject.type(), subject.after()))) return false;
+    var had = SourceBlocks.comments(before, 0, before.length());
+    var has = SourceBlocks.comments(after, 0, after.length());
+    return subject.before() == null ? inOrder(had, has) : had.equals(has);
+  }
+
+  private static List<String> others(String text, List<Block> blocks, String type, String subject) {
+    return blocks.stream()
+        .filter(block -> !(block.type().equals(type) && block.name().equals(subject)))
+        .map(block -> text.substring(block.start(), block.end()))
+        .toList();
+  }
+
+  private static boolean inOrder(List<String> wanted, List<String> in) {
+    int found = 0;
+    for (var each : in) if (found < wanted.size() && wanted.get(found).equals(each)) found++;
+    return found == wanted.size();
   }
 
   private static Optional<Block> kit(String text) {
@@ -271,9 +307,9 @@ final class KitSource {
     return Math.min(text.length(), end + 1);
   }
 
-  private static boolean previousLineIsBlank(String text, int lineStart) {
-    int end = lineStart - (text.startsWith("\r\n", lineStart - 2) ? 2 : 1);
-    return text.substring(lineStart(text, end), end).isBlank();
+  /// Where the line before the one that starts at `start` starts, whichever way it ends.
+  private static int previousLine(String text, int start) {
+    return lineStart(text, start - (text.startsWith("\r\n", start - 2) ? 2 : 1));
   }
 
   private static boolean startsLine(String text, int at) {

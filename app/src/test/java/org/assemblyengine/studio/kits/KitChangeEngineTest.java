@@ -3,12 +3,15 @@ package org.assemblyengine.studio.kits;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
@@ -154,7 +157,9 @@ class KitChangeEngineTest {
             tab,
             before ->
                 KitDocument.Rewrite.of(
-                    KitSource.rename(before.text(), "low", "other").orElseThrow(), grids -> false));
+                    KitSource.rename(before.text(), "low", "other").orElseThrow(),
+                    grids -> false,
+                    new KitDocument.Subject("section", "low", "other")));
     assertEquals("The engine reads the changed kit differently from the change.", other);
     tab.locked = "This file is read-only.";
     assertEquals("This file is read-only.", refused(tab, KitChanges.renameSection("low", "other")));
@@ -232,6 +237,103 @@ class KitChangeEngineTest {
   }
 
   @Test
+  void textTypedWhileTheEngineReadsTheChangeStays() throws Exception {
+    var tab = tab(PLAIN);
+
+    var refusal =
+        refused(
+            tab,
+            before -> {
+              var planned = KitChanges.deleteSection("low").apply(before);
+              tab.text.area().append("# typed meanwhile\n");
+              return planned;
+            });
+
+    assertEquals("The text changed while the engine read it. Try again.", refusal);
+    assertEquals(PLAIN + "# typed meanwhile\n", onEdt(tab::text));
+  }
+
+  @Test
+  void aTabThatClosedTakesNoChange() throws Exception {
+    var tab = tab(PLAIN);
+
+    var refusal =
+        refused(
+            tab,
+            before -> {
+              var planned = KitChanges.deleteSection("low").apply(before);
+              tab.kit.close();
+              return planned;
+            });
+
+    assertEquals("The kit’s tab was closed.", refusal);
+    assertEquals(PLAIN, onEdt(tab::text));
+  }
+
+  @Test
+  void aChangeThatWouldAlterAnotherPartOrCommentIsRefused() throws Exception {
+    var tab = tab(PLAIN);
+    int part = PLAIN.indexOf("part post");
+    for (var lost :
+        List.of(
+            new KitPainting.Edit(part, PLAIN.length(), ""),
+            new KitPainting.Edit(0, PLAIN.indexOf("kit wall"), ""))) {
+      var refusal =
+          refused(
+              tab,
+              before -> {
+                var planned = KitChanges.deleteSection("low").apply(before);
+                var edits = new ArrayList<>(planned.edits());
+                edits.add(lost);
+                edits.sort(Comparator.comparingInt(KitPainting.Edit::start));
+                // A reading that says nothing of parts or comments is satisfied.
+                return KitDocument.Rewrite.of(edits, grids -> true, planned.subject());
+              });
+      assertEquals(KitDocument.SPILLED, refusal);
+    }
+    assertEquals(PLAIN, onEdt(tab::text));
+  }
+
+  @Test
+  void eachPartOfAChangeIsHeldToTheEnginesReading() throws Exception {
+    var tab = tab(PLAIN);
+    var before = new KitDocument.InText(PLAIN, read(tab));
+
+    var renamed = KitChanges.renameSection("low", "deck").apply(before);
+    var after = EngineKits.edited(PLAIN, renamed.edits());
+    assertTrue(renamed.meant().test(reading(after)));
+    for (var other :
+        List.of(
+            after.replace("at = [0, 1]", "at = [1, 1]"),
+            after.replace("legend = { s = stone }", "legend = { s = stone q = rail }"),
+            after.replace("stone = \"minecraft:stone\"", "stone = \"minecraft:andesite\"")))
+      assertFalse(renamed.meant().test(reading(other)), other);
+
+    var role = KitChanges.addRole("lamp", "minecraft:lantern").apply(before);
+    var added = EngineKits.edited(PLAIN, role.edits());
+    assertTrue(role.meant().test(reading(added)));
+    for (var other :
+        List.of(
+            added.replace("minecraft:lantern", "minecraft:torch"),
+            added.replace("lamp =", "torch ="),
+            added.replace("rows = [ \"s.\"", "rows = [ \"ss\"")))
+      assertFalse(role.meant().test(reading(other)), other);
+  }
+
+  @Test
+  void aSectionIsDeletedFromATextOfMixedLineEnds() throws Exception {
+    var head =
+        "kit k {\r\n  version = 1\r\n  roles = {}\r\n  legend = {}\r\n}\r\n"
+            + "# keep this in step with bridges.ae\n";
+    var tab =
+        tab(head + "\nsection low {\r\n  bay = 1\r\n  at = [0, 0]\r\n  rows = [\".\"]\r\n}\r\n");
+
+    change(tab, "Delete section", KitChanges.deleteSection("low"));
+
+    assertEquals(head, onEdt(tab::text));
+  }
+
+  @Test
   void aChangeCalledOffBeforeTheEngineAnswersIsNotMade() throws Exception {
     var tab = tab(PLAIN);
 
@@ -275,7 +377,11 @@ class KitChangeEngineTest {
   }
 
   private EngineKits.Grids read(TextGrid tab) throws Exception {
-    var reading = onEdt(() -> new EngineKits(engine).read(tab.text())).get(30, TimeUnit.SECONDS);
+    return reading(onEdt(tab::text));
+  }
+
+  private EngineKits.Grids reading(String text) throws Exception {
+    var reading = onEdt(() -> new EngineKits(engine).read(text)).get(30, TimeUnit.SECONDS);
     return (EngineKits.Grids) reading;
   }
 }
