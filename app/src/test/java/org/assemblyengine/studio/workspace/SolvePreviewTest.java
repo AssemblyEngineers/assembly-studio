@@ -261,6 +261,20 @@ class SolvePreviewTest {
     assertEquals(List.of(), answers);
   }
 
+  // Plant: a design error stops the run and the preview does not say where it is.
+  @Test
+  void aFindingWithAPlaceNamesTheFileAndLine() throws Exception {
+    answer =
+        listed(
+            List.of(),
+            List.of(
+                new EngineFinding("AE2001", "unknown_name", "Unknown.", "links.ae", 3L, 5L, null)));
+    SwingUtilities.invokeAndWait(() -> {
+      preview.ask(this::current, () -> {}, () -> {});
+      assertEquals(List.of("AE2001 · links.ae:3"), labels(card(), "solvePreviewFindingCode"));
+    });
+  }
+
   @Test
   void anOrderTheEngineDoesNotKnowReadsApartFromNothingPending() {
     var unknown = new SolveOrder.Answer.Listed(new Pending("", Optional.empty(), List.of()));
