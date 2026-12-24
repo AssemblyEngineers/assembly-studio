@@ -1173,7 +1173,8 @@ final class CaptureScenarios {
   private static boolean saysErrors(Container root) {
     for (var child : root.getComponents()) {
       var context = child.getAccessibleContext();
-      if (context != null && "Has errors".equals(context.getAccessibleDescription())) return true;
+      var said = context == null ? null : context.getAccessibleDescription();
+      if ("Has errors".equals(said) || "Unsaved, has errors".equals(said)) return true;
       if (child instanceof Container nested && saysErrors(nested)) return true;
     }
     return false;
