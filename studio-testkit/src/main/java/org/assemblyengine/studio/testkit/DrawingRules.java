@@ -65,11 +65,7 @@ final class DrawingRules {
       case Viewport.Pickable pickable ->
           throw new IllegalArgumentException("A pickable is drawn as its parts.");
     }
-    color(colorToken(primitive), tokens);
-  }
-
-  static void color(String token, ThemeTokens tokens) {
-    if (!tokens.hasColor(token)) throw new IllegalArgumentException("no color token " + token);
+    tokens.color(colorToken(primitive));
   }
 
   private static void stroke(String sizeToken, ThemeTokens tokens) {

@@ -65,13 +65,11 @@ final class ThemeTokens implements Tokens {
     }
   }
 
-  boolean hasColor(String name) {
-    return colors.containsKey(name);
-  }
-
   @Override
   public Color color(String name) {
-    return Objects.requireNonNull(colors.get(name), "no color token " + name);
+    var color = colors.get(name);
+    if (color == null) throw new IllegalArgumentException("no color token " + name);
+    return color;
   }
 
   @Override

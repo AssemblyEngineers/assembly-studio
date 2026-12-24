@@ -202,6 +202,20 @@ class FakeStudioContextTest {
   }
 
   @Test
+  void aNameWithNoTokenFailsAsTheContractSays() {
+    Edt.call(() -> {
+      var context = new FakeStudioContext();
+      var tokens = context.tokens();
+      var error = assertThrows(IllegalArgumentException.class, () -> tokens.color("nope"));
+      assertEquals("no color token nope", error.getMessage());
+      assertThrows(NullPointerException.class, () -> tokens.type("nope"));
+      assertThrows(NullPointerException.class, () -> tokens.size("nope"));
+      context.close();
+      return null;
+    });
+  }
+
+  @Test
   void closingContextReleasesAllAndNotifiesThemesBeforeClose() {
     Edt.call(() -> {
       var context = new FakeStudioContext();
