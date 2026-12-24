@@ -56,6 +56,7 @@ import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.RowMenuPlacement;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
+import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
@@ -2442,9 +2443,11 @@ public final class EditorPanel extends ToolWindow
 
   /// Registers the server buffer before attaching listeners that forward edits or caret changes.
   private Tab createLocationTab(Path file, StudioDocument loaded) {
+    // The engine serves a kit as it does a design file, so its tab is one in all that follows.
     boolean design =
-        file.toString().endsWith(".ae")
-            && (site.designFiles().contains(file) || !site.editorFiles().contains(file));
+        DesignFiles.isKit(site.root(), file)
+            || file.toString().endsWith(".ae")
+                && (site.designFiles().contains(file) || !site.editorFiles().contains(file));
     var tab =
         new Tab(
             design

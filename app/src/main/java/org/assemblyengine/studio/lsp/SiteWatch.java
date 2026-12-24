@@ -158,9 +158,8 @@ final class SiteWatch {
   private boolean designSourceEvent(Map<String, Object> change) {
     var file = Path.of(URI.create((String) change.get("uri")));
     String name = file.getFileName().toString();
-    // No kit has an open document, so every change to one is a source edit.
-    if (!name.endsWith(".ae"))
-      return name.equals("ae.lock") || name.endsWith(".aekit") || name.endsWith(".jar");
+    if (!name.endsWith(".ae") && !name.endsWith(".aekit"))
+      return name.equals("ae.lock") || name.endsWith(".jar");
     var open = openBuffer.apply(site.relativize(file));
     // Studio saving an already checked open buffer is not a second source edit.
     if (open == null || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return true;
