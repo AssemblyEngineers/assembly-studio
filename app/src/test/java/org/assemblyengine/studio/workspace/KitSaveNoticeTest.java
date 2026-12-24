@@ -342,6 +342,44 @@ class KitSaveNoticeTest {
     assertEquals("", message());
   }
 
+  @Test
+  void anAnswerWithAnErrorSettlesNothingThoughItCallsElementsStale() throws Exception {
+    save("wall");
+
+    edt(() -> {
+      engine.broken(2, "panels.ae", "north");
+      notice.languageChanged();
+      return null;
+    });
+    FakeDesignEngine.settle();
+
+    assertEquals("", message());
+  }
+
+  @Test
+  void theMessageStaysWhileTheCountDoes() throws Exception {
+    paintAndSave("wall", "north", "south");
+
+    answer(4, "north", "south");
+
+    assertEquals("Saved wall.aekit · 2 elements to solve", message());
+  }
+
+  @Test
+  void aReplyThatComesAfterARestartSaysNothing() throws Exception {
+    edt(() -> {
+      engine.hold();
+      return null;
+    });
+    paintAndSave("wall", "north", "south");
+    engine.connection = 2;
+    answer(1, "north", "south");
+
+    release();
+
+    assertEquals("", message());
+  }
+
   // A kit that no element names refuses nothing, and the engine counts as it does without it.
   @Test
   void anErrorInAKitNoElementNamesDoesNotSilenceTheNotice() throws Exception {
