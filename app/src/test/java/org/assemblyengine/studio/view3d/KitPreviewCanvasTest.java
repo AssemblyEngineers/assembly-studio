@@ -293,7 +293,7 @@ class KitPreviewCanvasTest {
   }
 
   @Test
-  void aPreviewNoLongerOnScreenLetsItsRendererGoUntilItIsPaintedAgain() throws Exception {
+  void aPreviewLongOffScreenLetsItsRendererGoUntilItIsPaintedAgain() throws Exception {
     var canvas = canvas(new KitPreviewFixtures.Scene(null), Runnable::run, Runnable::run);
     onEdt(() -> {
       canvas.show(bay("minecraft:stone", 2, 2, null));
@@ -302,20 +302,95 @@ class KitPreviewCanvasTest {
     });
     var renderer = canvas.rendererForTest();
     awaitFrame(canvas);
-    onEdt(() ->
-        canvas.dispatchEvent(
-            new HierarchyEvent(
-                canvas,
-                HierarchyEvent.HIERARCHY_CHANGED,
-                canvas,
-                null,
-                HierarchyEvent.SHOWING_CHANGED)));
-    assertNull(canvas.rendererForTest());
+    onEdt(() -> {
+      canvas.keepHiddenForTest(50);
+      hide(canvas);
+    });
     await(() -> !renderer.isAlive());
+    onEdt(() -> assertNull(canvas.rendererForTest()));
     onEdt(() -> paintOnce(canvas));
     awaitFrame(canvas);
     assertNotEquals(renderer, canvas.rendererForTest());
     onEdt(canvas::close);
+  }
+
+  @Test
+  void aPreviewShownAgainSoonKeepsItsRenderer() throws Exception {
+    var canvas = canvas(new KitPreviewFixtures.Scene(null), Runnable::run, Runnable::run);
+    onEdt(() -> {
+      canvas.show(bay("minecraft:stone", 2, 2, null));
+      canvas.setSize(120, 120);
+      paintOnce(canvas);
+    });
+    var renderer = canvas.rendererForTest();
+    awaitFrame(canvas);
+    // Hidden and painted in one turn of the event thread, so the time it is kept for, however
+    // short, can't pass in between.
+    onEdt(() -> {
+      canvas.keepHiddenForTest(200);
+      hide(canvas);
+      paintOnce(canvas);
+    });
+    Thread.sleep(600);
+    onEdt(() -> assertSame(renderer, canvas.rendererForTest()));
+    assertTrue(renderer.isAlive());
+    onEdt(canvas::close);
+  }
+
+  @Test
+  void aHiddenPreviewKeepsItsRendererAndDrawsNothingUntilItIsPainted() throws Exception {
+    var canvas = canvas(new KitPreviewFixtures.Scene(null), Runnable::run, Runnable::run);
+    var red = new KitPreviewCanvas.Cell(0, 0, "mod:missing", Map.of(), PAINT);
+    var green = new KitPreviewCanvas.Cell(0, 0, "mod:missing", Map.of(), 0x20D040);
+    onEdt(() -> {
+      canvas.setSize(120, 120);
+      canvas.show(new KitPreviewCanvas.Bay(1, 1, 2, List.of(red), null));
+      paintOnce(canvas);
+    });
+    var renderer = canvas.rendererForTest();
+    awaitFrame(canvas);
+    assertTrue(renderer.awaitRest(30_000));
+    long turns = renderer.turns();
+    onEdt(() -> {
+      hide(canvas);
+      canvas.show(new KitPreviewCanvas.Bay(1, 1, 2, List.of(green), null));
+    });
+    assertTrue(renderer.awaitRest(30_000));
+    assertEquals(turns, renderer.turns(), "a build shown while hidden is not drawn");
+    await(() -> {
+      var seen = new Color(middle(canvas));
+      return seen.getGreen() > 2 * seen.getRed();
+    });
+    onEdt(() -> assertSame(renderer, canvas.rendererForTest()));
+    onEdt(canvas::close);
+  }
+
+  @Test
+  void closingAHiddenPreviewEndsItsRenderer() throws Exception {
+    var canvas = canvas(new KitPreviewFixtures.Scene(null), Runnable::run, Runnable::run);
+    onEdt(() -> {
+      canvas.show(bay("minecraft:stone", 2, 2, null));
+      canvas.setSize(120, 120);
+      paintOnce(canvas);
+    });
+    var renderer = canvas.rendererForTest();
+    awaitFrame(canvas);
+    onEdt(() -> {
+      hide(canvas);
+      canvas.close();
+    });
+    await(() -> !renderer.isAlive());
+  }
+
+  /// Tells the preview it left the screen, which a canvas in no window never does by itself.
+  private static void hide(KitPreviewCanvas canvas) {
+    canvas.dispatchEvent(
+        new HierarchyEvent(
+            canvas,
+            HierarchyEvent.HIERARCHY_CHANGED,
+            canvas,
+            null,
+            HierarchyEvent.SHOWING_CHANGED));
   }
 
   @Test

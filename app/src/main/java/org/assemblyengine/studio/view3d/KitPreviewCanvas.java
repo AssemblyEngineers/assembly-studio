@@ -19,6 +19,7 @@ import java.util.function.Consumer;
 import javax.swing.AbstractAction;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.artifacts.PlanCellFiles;
 import org.assemblyengine.studio.artifacts.PlanCells;
@@ -35,9 +36,10 @@ import org.assemblyengine.studio.ui.StudioPanel;
 ///
 /// Meshes are built away from the event thread and the last frame stays up until the next is ready.
 /// At most one build runs and one waits, the newest, so painting fast on a large section doesn't
-/// pile them up. Each has a number and only a newer one than the one shown is taken. The renderer
-/// and its GL context last only while the preview is on screen. Everything else is used on the
-/// event thread, apart from what [SceneSource] gives the render thread.
+/// pile them up. Each has a number and only a newer one than the one shown is taken. The first
+/// paint starts the renderer and its GL context, which end when the preview closes or has been off
+/// the screen for two minutes. A hidden preview draws nothing. Everything else is used on the event
+/// thread, apart from what [SceneSource] gives the render thread.
 public final class KitPreviewCanvas extends StudioPanel implements SceneSource, AutoCloseable {
   /// A cell of the section that sets a block.
   ///
@@ -91,6 +93,12 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
   private static final Built NOTHING =
       new Built(List.of(), null, null, List.of(), List.of(), List.of());
 
+  // The macOS graphics driver keeps what it compiled for a context after the context is gone, about
+  // 350 KB a renderer, until Studio quits. So switching away from a kit and back must not end one.
+  // A kept renderer holds its frames and atlas, tens of megabytes, so it is kept only long enough
+  // for switching back and forth.
+  private static final int KEPT_HIDDEN_MILLIS = 2 * 60 * 1000;
+
   private final SceneSource world;
   private final Executor builds;
   private final Executor events;
@@ -109,6 +117,9 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
   private boolean building;
   private volatile RenderThread renderer;
   private volatile BlockList listed;
+  private final Timer expiry = new Timer(KEPT_HIDDEN_MILLIS, event -> release());
+  // Whether a build is one the renderer has not been told of. Only a paint tells it.
+  private boolean unsent;
   private RenderThread.Frame frame;
   private Camera camera = FIRST_VIEW;
   private Bay wanted;
@@ -152,8 +163,11 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
     addMouseMotionListener(mouse);
     addMouseWheelListener(mouse);
     addFocusListener(new Ring());
+    expiry.setRepeats(false);
     addHierarchyListener(event -> {
-      if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && !isShowing()) release();
+      if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) == 0) return;
+      if (isShowing()) expiry.stop();
+      else if (renderer != null) expiry.restart();
     });
     world.onChange(worldListener);
   }
@@ -296,7 +310,7 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
     if (closed || number <= shown) return;
     shown = number;
     drawn = built;
-    if (renderer != null) renderer.sceneChanged();
+    unsent = true;
     for (var listener : listeners) listener.run();
     repaint();
     shownChanged.run();
@@ -401,9 +415,14 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
   }
 
   private void update() {
+    expiry.stop();
     var params = params();
     if (renderer == null) renderer = RenderThread.start(this, params, frames::attach);
-    else renderer.update(params);
+    else {
+      if (unsent) renderer.sceneChanged();
+      renderer.update(params);
+    }
+    unsent = false;
   }
 
   /// What the renderer is to draw: a frame of device pixels, as the 3D view asks for.
@@ -482,6 +501,7 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
 
   /// Ends the renderer, if one runs. The next paint starts another.
   private void release() {
+    expiry.stop();
     var old = renderer;
     if (old == null) return;
     renderer = null;
@@ -502,6 +522,11 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
     if (shown != asked || getWidth() <= 0 || getHeight() <= 0) return false;
     update();
     return renderer.awaitRest(1) && frame != null;
+  }
+
+  /// Keeps a hidden renderer for this long, from the next time it is hidden, for tests.
+  void keepHiddenForTest(int millis) {
+    expiry.setInitialDelay(millis);
   }
 
   /// The renderer while there is one, for tests of its release.
