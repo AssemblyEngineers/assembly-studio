@@ -29,6 +29,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.serve.JobClient.Pending;
 import org.assemblyengine.studio.serve.JobClient.PendingSolve;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -52,6 +53,7 @@ class SolvePreviewTest {
   private SolveOrder.Answer answer;
   private LanguageServer.State engine = LanguageServer.State.READY;
   private Runnable engineChanged;
+  private Throwable rejected;
   private SolvePreview preview;
 
   @BeforeEach
@@ -324,6 +326,19 @@ class SolvePreviewTest {
     assertEquals(List.of(), answers);
   }
 
+  // Plant: the order is blamed on the design when the chosen world snapshot is what was rejected.
+  @Test
+  void anOrderTheEngineDoesNotKnowNamesARejectedSnapshot() {
+    rejected =
+        new ServeRefusal(
+            -32803, "Context rejected", Map.of("problems", List.of(Map.of("input", "snapshot"))));
+    var unknown = new SolveOrder.Answer.Listed(new Pending("", Optional.empty(), List.of()));
+    assertEquals(
+        "The engine couldn’t use the selected world snapshot.", content(unknown, null).empty());
+    var none = listed(List.of(), List.of());
+    assertEquals("The engine names no element that needs a solve.", content(none, null).empty());
+  }
+
   // Plant: a refusal of the run hides why Studio itself can't start it, which comes first.
   @Test
   void studiosOwnReasonOutranksTheEnginesRefusal() {
@@ -559,6 +574,7 @@ class SolvePreviewTest {
         (proxy, method, args) -> {
           if (method.getName().equals("diagnostics")) return List.copyOf(findings);
           if (method.getName().equals("state")) return engine;
+          if (method.getName().equals("savedInputFailure")) return Optional.ofNullable(rejected);
           throw new UnsupportedOperationException(method.getName());
         };
     return (LanguageServer)

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -13,6 +14,7 @@ import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.serve.JobClient.Pending;
 import org.assemblyengine.studio.serve.JobClient.PendingSolve;
+import org.assemblyengine.studio.workspace.command.SavedInputFailure;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 
@@ -77,7 +79,7 @@ record SolveContent(
       case SolveOrder.Answer.Failed(var why) -> unlisted(why, command, unavailable);
       case SolveOrder.Answer.Unsupported() -> fromFindings(lsp, command, unavailable);
       case SolveOrder.Answer.Listed(var pending) ->
-          listed(pending, command, unavailable);
+          listed(pending, lsp.savedInputFailure(), command, unavailable);
     };
   }
 
@@ -118,7 +120,10 @@ record SolveContent(
   /// about one element, so the list stays to show which; any other refusal is about the whole run,
   /// and its findings stand where the list would.
   ///
-  private static SolveContent listed(Pending pending, String command, String unavailable) {
+  /// @param rejected why the engine does not have the chosen world snapshot or block list, which
+  ///   leaves it unable to list elements that need them
+  private static SolveContent listed(
+      Pending pending, Optional<Throwable> rejected, String command, String unavailable) {
     var refused = pending.refused();
     var solves = pending.solves().orElse(List.of());
     boolean perElement = !solves.isEmpty() && refused.stream().allMatch(SolveContent::noSolver);
@@ -130,7 +135,9 @@ record SolveContent(
         refused,
         pending.solves().isPresent()
             ? NONE_PENDING
-            : "The engine can’t list the elements for this design.",
+            : rejected
+                .map(failure -> SavedInputFailure.decode(failure).savedHeadline())
+                .orElse("The engine can’t list the elements for this design."),
         command,
         why);
   }
