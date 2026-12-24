@@ -8,11 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -21,6 +23,7 @@ import java.util.stream.Stream;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
+import org.assemblyengine.studio.lsp.UnreadReply;
 import org.assemblyengine.studio.serve.RollbackComparison.At;
 import org.assemblyengine.studio.serve.RollbackComparison.Compared;
 import org.assemblyengine.studio.serve.RollbackComparison.Query;
@@ -70,6 +73,25 @@ class ReceiptClientTest {
     assertEquals(COMPARED, get(new ReceiptClient(channel).compareRollback(QUERY)));
     assertEquals(List.of(new StubChannel.Sent(METHOD, PARAMS)), channel.requests);
     assertTrue(channel.notifications.isEmpty());
+  }
+
+  /// Checking and reading a reply run inside the call's future, which keeps an `Error` to itself.
+  @Test
+  void aReplyThatRunsOutOfMemoryFailsTheCallAsStudiosOwn() {
+    Map<String, Object> reply =
+        new AbstractMap<>() {
+          @Override
+          public Set<Map.Entry<String, Object>> entrySet() {
+            throw new OutOfMemoryError("Java heap space");
+          }
+        };
+    var call = new ReceiptClient(StubChannel.answering(reply)).compareRollback(QUERY);
+
+    var failure = assertThrows(ExecutionException.class, () -> get(call));
+
+    assertInstanceOf(UnreadReply.class, failure.getCause());
+    assertEquals(
+        "Studio ran out of memory reading the engine’s reply.", failure.getCause().getMessage());
   }
 
   @Test

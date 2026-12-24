@@ -14,6 +14,7 @@ import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -22,8 +23,11 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
+import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -541,6 +545,59 @@ class KitPreviewTest {
   }
 
   @Test
+  void theNoteSaysStudioRanOutOfMemoryOverTheSectionsReply() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    engine.unreadable("ae/workspace/section", new OutOfMemoryError("Java heap space"));
+    var states = states(engine, new AtomicInteger());
+
+    follow(states, question(grids(engine), 0));
+
+    assertEquals(
+        "Studio ran out of memory reading the engine’s reply, so blocks are drawn as written.",
+        note(states));
+  }
+
+  /// The preview asks for the text of unsaved painting with a paint request, whose reply is read as
+  /// any other.
+  @Test
+  void theNoteSaysStudioCouldNotReadTheReplyThatPaintedTheKit() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    var grids = grids(engine);
+    var states = states(engine, new AtomicInteger());
+    follow(states, question(grids, 0));
+    engine.unreadable("ae/workspace/paint", new AssertionError());
+
+    follow(states, new KitStates.Question(KIT, true, paint(grids, 0, 1, "wood"), 0));
+
+    assertEquals(
+        "Studio couldn’t read the engine’s reply, so blocks are drawn as last connected, and"
+            + " newly painted ones as written.",
+        note(states));
+  }
+
+  @Test
+  void aKitStudioRunsOutOfMemoryReadingSaysSo() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.unreadable("ae/workspace/kit", new OutOfMemoryError("Java heap space"));
+    var document = document();
+    var view =
+        onEdt(() -> {
+          StudioTheme.install(Theme.DARK);
+          var opened = new KitView(document, "kit.aekit", null, engine.server(), host(grid -> {}));
+          opened.start();
+          return opened;
+        });
+    flush();
+
+    var said = onEdt(() -> texts(named(view, "kitState")));
+    assertTrue(said.contains("Studio couldn’t read this kit"), said.toString());
+    assertTrue(
+        said.contains("Studio ran out of memory reading the engine’s reply."), said.toString());
+  }
+
+  @Test
   void theNoteNamesTheBlocksTheBlockListDoesNotHave() throws Exception {
     var engine = new FakeKitEngine();
     engine.connects();
@@ -825,24 +882,10 @@ class KitPreviewTest {
     var scene = new KitPreviewFixtures.Scene(archive);
     var editor = new AtomicReference<KitEditor>();
     var host =
-        new KitView.Host() {
-          @Override
-          public String unavailableReason(String actionId) {
-            return null;
-          }
-
-          @Override
-          public void run(String actionId) {}
-
-          @Override
-          public void openAsText(int line, int column) {}
-
-          @Override
-          public void opened(KitEditor grid) {
-            grid.previewWith(scene, blockList::get, engine.server(), Runnable::run);
-            editor.set(grid);
-          }
-        };
+        host(grid -> {
+          grid.previewWith(scene, blockList::get, engine.server(), Runnable::run);
+          editor.set(grid);
+        });
     onEdt(() -> {
       StudioTheme.install(Theme.DARK);
       new KitView(document, "kit.aekit", null, engine.server(), host).start();
@@ -850,6 +893,37 @@ class KitPreviewTest {
     });
     flush();
     return editor.get();
+  }
+
+  /// A workspace with every action available, which is told of each grid that opens.
+  private static KitView.Host host(Consumer<KitEditor> opened) {
+    return new KitView.Host() {
+      @Override
+      public String unavailableReason(String actionId) {
+        return null;
+      }
+
+      @Override
+      public void run(String actionId) {}
+
+      @Override
+      public void openAsText(int line, int column) {}
+
+      @Override
+      public void opened(KitEditor grid) {
+        opened.accept(grid);
+      }
+    };
+  }
+
+  /// Every text a component and its parts show.
+  private static List<String> texts(Component component) {
+    var texts = new ArrayList<String>();
+    if (component instanceof JLabel label) texts.add(label.getText());
+    if (component instanceof JTextComponent area) texts.add(area.getText());
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) texts.addAll(texts(child));
+    return texts;
   }
 
   private StudioDocument document() throws IOException {
@@ -893,9 +967,9 @@ class KitPreviewTest {
 
   private static EngineKits.Grids paint(
       EngineKits.Grids grids, int section, int cell, String paint) {
-    var sections = new java.util.ArrayList<>(grids.kit().sections());
+    var sections = new ArrayList<>(grids.kit().sections());
     var shown = sections.get(section);
-    var cells = new java.util.ArrayList<>(shown.cells());
+    var cells = new ArrayList<>(shown.cells());
     cells.set(cell, paint);
     sections.set(
         section,

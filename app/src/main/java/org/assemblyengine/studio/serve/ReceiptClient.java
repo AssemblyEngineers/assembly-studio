@@ -6,7 +6,9 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.Function;
 import org.assemblyengine.studio.lsp.ServeRefusal;
+import org.assemblyengine.studio.lsp.UnreadReply;
 import org.assemblyengine.studio.serve.RollbackComparison.At;
 import org.assemblyengine.studio.serve.RollbackComparison.Compared;
 import org.assemblyengine.studio.serve.RollbackComparison.Query;
@@ -53,9 +55,11 @@ public final class ReceiptClient {
     } catch (RuntimeException failure) {
       return CompletableFuture.failedFuture(failure);
     }
+    Function<Object, RollbackComparison> read =
+        UnreadReply.reading(METHOD, result -> readReply(result, params));
     var reply =
-        wire.handle((result, failure) ->
-            failure == null ? readReply(result, params) : handleFailure(failure));
+        wire.handle(
+            (result, failure) -> failure == null ? read.apply(result) : handleFailure(failure));
     reply.whenComplete((result, failure) -> {
       if (reply.isCancelled()) wire.cancel(false);
     });

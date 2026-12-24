@@ -3,12 +3,15 @@ package org.assemblyengine.studio.kits;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
+import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.lsp.LanguageContext;
@@ -50,6 +53,7 @@ public final class FakeKitEngine {
   private volatile List<LanguageServer.Diagnostic> diagnostics = List.of();
   private volatile ServeRefusal refusal;
   private volatile String fault = "";
+  private final Map<String, Error> unreadable = new ConcurrentHashMap<>();
   private volatile boolean holding;
   private volatile boolean paintsSomethingElse;
   private volatile boolean reletters;
@@ -141,6 +145,12 @@ public final class FakeKitEngine {
     sectionRefusal = error;
   }
 
+  /// Answers `method` from now on with a reply that throws `error` once Studio reads it, as reading
+  /// a large one can run out of memory.
+  public void unreadable(String method, Error error) {
+    unreadable.put(method, error);
+  }
+
   /// The texts whose save was reported.
   public List<String> saves() {
     return saves;
@@ -227,6 +237,8 @@ public final class FakeKitEngine {
 
   @SuppressWarnings("unchecked")
   private CompletableFuture<Object> answer(String method, Map<String, Object> params) {
+    var error = unreadable.get(method);
+    if (error != null) return reply(unreadable(error), null);
     return switch (method) {
       case "ae/workspace/kit" -> reply(read(params.get("text") + fault), null);
       case "ae/workspace/paint" -> {
@@ -243,6 +255,15 @@ public final class FakeKitEngine {
             : reply(joined((String) params.get("text"), (String) params.get("section")), null);
       }
       default -> CompletableFuture.failedFuture(new UnsupportedOperationException(method));
+    };
+  }
+
+  private static Map<String, Object> unreadable(Error error) {
+    return new AbstractMap<>() {
+      @Override
+      public Set<Map.Entry<String, Object>> entrySet() {
+        throw error;
+      }
     };
   }
 

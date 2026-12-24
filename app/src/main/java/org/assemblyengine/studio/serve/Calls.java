@@ -7,6 +7,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.ObjLongConsumer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
+import org.assemblyengine.studio.lsp.UnreadReply;
 
 /// The request path every namespace client shares: send, type a refusal, check the reply against
 /// its schema, and only then build a model from it.
@@ -16,7 +17,8 @@ final class Calls {
   /// Sends a request and reads the reply as `parse` does, once `schema` accepts it.
   ///
   /// The future fails with a [ServeError] for a refusal, a [MalformedReply] for a reply that breaks
-  /// the contract, and otherwise with what the connection failed with, such as a timeout.
+  /// the contract, an [UnreadReply] where checking or reading it throws an `Error`, and otherwise
+  /// with what the connection failed with, such as a timeout.
   static <T> CompletableFuture<T> request(
       ServeChannel channel,
       String method,
@@ -24,17 +26,23 @@ final class Calls {
       ContractSchema schema,
       String definition,
       Function<Object, T> parse) {
+    Function<Object, T> read =
+        UnreadReply.reading(
+            method,
+            result -> {
+              try {
+                if (definition == null) schema.validate(result);
+                else schema.validate(result, definition);
+                return parse.apply(result);
+              } catch (RuntimeException bad) {
+                throw new CompletionException(new MalformedReply(method, bad));
+              }
+            });
     var wire = channel.request(method, params);
     var reply =
         wire.handle((result, failure) -> {
           if (failure != null) throw new CompletionException(typed(failure));
-          try {
-            if (definition == null) schema.validate(result);
-            else schema.validate(result, definition);
-            return parse.apply(result);
-          } catch (RuntimeException bad) {
-            throw new CompletionException(new MalformedReply(method, bad));
-          }
+          return read.apply(result);
         });
     reply.whenComplete((result, error) -> {
       if (reply.isCancelled()) wire.cancel(false);
