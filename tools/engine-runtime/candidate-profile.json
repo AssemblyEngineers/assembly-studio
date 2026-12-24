@@ -42,13 +42,13 @@
     "workspace",
     "world"
   ],
-  "profile_id": "engine-8f9cd020f-source-candidate-v1",
+  "profile_id": "engine-e89bef757-source-candidate-v1",
   "runtime_sha256": {
-    "authoring-api.jar": "13ec223eec1188f4b4c84b98bca75231268d584f14bc5ae643c99e59c3c02b11",
-    "authoring.jar": "ce619643881ac7ebfaab93fb6a19bd4b559e6576ba88a531a8cd03482015ae1a",
+    "authoring-api.jar": "350f16d983b24c7db530a38b087bbb5912ccb2574924650a0f91e4d4ef48bbb8",
+    "authoring.jar": "c4f416f853fdbe4699ab9de267adebb6ab46e8fecbd65990663708956a9546b4",
     "canonical-json.jar": "1cd25e4f812c64c1d124940b17366eb03d75740b709a5ee5dfe4014bd9ab388a",
-    "cli.jar": "c4e944bb87ea7aab05a3b4a7b4eeec46c332770024c328fd43fa21a3e9582eeb",
-    "engine.jar": "45e84de36f8f2cc59b5e2e6fff61e7f25c9bdf2f02a8042a1a885977d7cf9bc0",
+    "cli.jar": "ea806d3d629988c8df3a7e72ff2f8ce3294bdc08b99933b89757f3ec5e515a75",
+    "engine.jar": "fd7881dc0538177424490e9ce06713ee2f4c9ed9a67ac684c55f782f50ef4966",
     "extension-api.jar": "f3f28f26b341ebca6d3cb32b1a563a48ac57fa4444cc958cd8b19c9112c8c35c",
     "lsp.jar": "0ad483f7df479b54b9b255679949eacdfd205b05fd5acd5a248f5de51fb85c75",
     "picocli-4.7.7.jar": "f86e30fffd10d2b13b8caa8d4b237a7ee61f2ffccf5b1941de718b765d235bf8",
@@ -57,8 +57,8 @@
     "workspace.jar": "ea4032a299237d7f774d438c2cd5a691ca8a1b3bdfca4daf0df554fff1a1117f",
     "world.jar": "0087eff9d54fdf8674e4713c02da76846b0d93e2fe727cfe63e8dcf251f43358"
   },
-  "source_archive_sha256": "484dc975f2f950013c58662f16df269cf257d16f4de26fa0f62febbaac164689",
-  "source_revision": "8f9cd020f868f5b062af3c1b2369c4368c5182ef",
+  "source_archive_sha256": "16e1bafeafa427d8147bdbb301c58c8c5ae57cd5ecba5dc1f6afc7bfae54f9e7",
+  "source_revision": "e89bef757a048de106c473c14166eaae500505ed",
   "status": "review candidate, not promoted",
   "verification_metadata": "verification-metadata.xml",
   "wrapper_jar_sha256": "3b8a25775a69158b5ad2b1d17a80a88dc7b40a352a73eb27d06c612a7ce68e98"

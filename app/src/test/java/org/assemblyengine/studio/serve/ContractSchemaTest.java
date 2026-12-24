@@ -117,6 +117,33 @@ class ContractSchemaTest {
   }
 
   @Test
+  void containsIsBoundedByItsMinimumAndMaximum() {
+    var fingerprint = "sha256:" + "1".repeat(64);
+    var solved =
+        """
+        {"kind":"solvedFile","oldUri":"file:///a","newUri":"file:///b","designUri":"file:///c",
+         "version":null,"designFingerprint":"%1$s","previousFingerprint":null,
+         "solutionFingerprint":"%1$s"}
+        """
+            .formatted(fingerprint);
+    var store =
+        """
+        {"kind":"solverStore","directory":"data/stores/fixture","fingerprint":"%1$s",
+         "designFingerprint":"%1$s","solutionFingerprint":"%1$s","files":[]}
+        """
+            .formatted(fingerprint);
+    var changes = "[" + solved + "," + solved + "%s]";
+    // minContains is 0, so a solve without a store is valid.
+    assertDoesNotThrow(() -> JOB.validate(Json.parse(changes.formatted("")), "solveChanges"));
+    assertDoesNotThrow(
+        () -> JOB.validate(Json.parse(changes.formatted("," + store)), "solveChanges"));
+    assertThrows(
+        ContractSchema.Violation.class,
+        () ->
+            JOB.validate(Json.parse(changes.formatted("," + store + "," + store)), "solveChanges"));
+  }
+
+  @Test
   void aNumberIsNotAStringAndAStringIsNotANumber() {
     assertThrows(
         ContractSchema.Violation.class,
