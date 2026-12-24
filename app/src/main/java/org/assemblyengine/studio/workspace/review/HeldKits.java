@@ -41,11 +41,14 @@ final class HeldKits extends StudioPanel {
   }
 
   private Banner banner(List<LeftAlone> held, String undo) {
-    var rows = Ui.stack(StudioTheme.px("space-8"));
+    // One column, with no stack inside it: a paragraph a level down is measured before it has its
+    // width, and loses the lines it wraps to.
+    var rows = Ui.stack(StudioTheme.px("space-2"));
     for (var kit : held) {
       var path = Prose.small(kit.path(), "text-primary");
-      var advice = Prose.small(kit.advice(undo), "text-secondary");
-      rows.add(Ui.stack(StudioTheme.px("space-2"), path, advice));
+      if (rows.getComponentCount() > 0) path.setBorder(Ui.pad(StudioTheme.px("space-8"), 0, 0, 0));
+      rows.add(path);
+      rows.add(Prose.small(kit.advice(undo), "text-secondary"));
     }
     var them = held.size() == 1 ? "this kit" : "these kits";
     var after =
@@ -56,6 +59,7 @@ final class HeldKits extends StudioPanel {
                 + " in saved-kits/ in the site folder, leaves your files as they are and closes this"
                 + " review.",
             "text-secondary");
+    after.setBorder(Ui.pad(StudioTheme.px("space-8"), 0, 0, 0));
     rows.add(after);
     var count = held.size() == 1 ? "1 kit." : held.size() + " kits.";
     return new Banner(
