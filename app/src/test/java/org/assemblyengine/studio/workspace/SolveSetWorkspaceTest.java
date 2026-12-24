@@ -14,7 +14,9 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -272,6 +274,24 @@ class SolveSetWorkspaceTest {
     assertFalse(ui(() -> view.proposals().isOpen()));
     assertNotNull(reason("proposal.accept"));
     assertEquals(before, files());
+  }
+
+  // Plant: the headline and the reason each end with "No files changed."
+  @Test
+  void aRefusedSetSaysOnceThatNothingChanged() throws Exception {
+    var latin = new byte[] {'#', ' ', (byte) 0xff, '\n'};
+    Files.write(site.resolve("extra.ae"), latin);
+    var digest = MessageDigest.getInstance("SHA-256").digest(latin);
+    var stdout =
+        editing(set.stdout(), "extra.ae", "")
+            .replace(StaleSetSite.sha(""), "sha256:" + HexFormat.of().formatHex(digest));
+    solve(StaleSolveEvents.parse(stdout, 0));
+
+    runWhenAvailable("proposal.accept");
+    until("refuse the set", () -> statusText().contains("Studio couldn’t accept these solves"));
+
+    var said = statusText();
+    assertEquals(said.indexOf("changed"), said.lastIndexOf("changed"), said);
   }
 
   /// The run's output with a design file edit added to the last job's offer.

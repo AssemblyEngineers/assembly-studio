@@ -934,14 +934,54 @@ class JobResultWorkspaceTest {
   }
 
   private void typeInto(Path file) throws Exception {
+    typeInto(file, "# typing\n");
+  }
+
+  private void typeInto(Path file, String text) throws Exception {
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));
     until(
         "open " + file,
         () ->
             ui(() ->
                 file.equals(view.editorPanel().currentFile()) && !view.editorPanel().isBusy()));
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().selectedEditor().area().append(text));
+  }
+
+  // Plant: telling someone to solve again when the text the result was made from was never saved.
+  @Test
+  void anEditMadeFromUnsavedTextAsksForASaveInReview() throws Exception {
+    var typed = JobSite.BEFORE + "# typed\n";
+    Files.writeString(site.resolve("decks.ae"), typed);
+    channel.offerSurvey(site, Map.of("data/notes/read.txt", NOTE), GUARD);
+    Files.writeString(site.resolve("decks.ae"), JobSite.BEFORE);
     SwingUtilities.invokeAndWait(
-        () -> view.editorPanel().selectedEditor().area().append("# typing\n"));
+        () -> view.proposals().surveyStarted(JobSite.DONE, "org.example.solver", "copy_style"));
+    typeInto(Path.of("decks.ae"), "# typed\n");
+
+    preview(JobSite.DONE);
+
+    assertEquals(
+        "decks.ae has unsaved text that the result was made from. Save it, then run the survey"
+            + " again.",
+        paneText("reviewDesignMisfit"));
+  }
+
+  // Plant: a survey is a solve again once it is accepted.
+  @Test
+  void anAcceptedSurveyIsCalledASurveyThroughUndoAndRedo() throws Exception {
+    channel.offerSurvey(site, Map.of("data/notes/read.txt", NOTE), GUARD);
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().surveyStarted(JobSite.DONE, "org.example.solver", "copy_style"));
+    preview(JobSite.DONE);
+    acceptSolve();
+    assertEquals(
+        "Undo Accept survey", ui(() -> view.actionName(Actions.get(ReviewTestHooks.UNDO_ACCEPT))));
+
+    runWhenAvailable(ReviewTestHooks.UNDO_ACCEPT);
+    awaitStatus("Survey undone. The earlier files are back in place.");
+    until("settle", this::settled);
+    runWhenAvailable("edit.redo-workspace-edit", () -> pressPreviewHistory(true));
+    awaitStatus("Survey accepted again.");
   }
 
   // Plant: showing the diff of an edit against whatever the file holds now misleads the reviewer.

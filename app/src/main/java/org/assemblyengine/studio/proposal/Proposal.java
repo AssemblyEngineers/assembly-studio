@@ -124,7 +124,10 @@ public final class Proposal {
     }
 
     public AcceptanceKind kind() {
-      return solve() ? AcceptanceKind.SOLVE : AcceptanceKind.review(agent, source);
+      if (!solve()) return AcceptanceKind.review(agent, source);
+      return SolverOffer.DATA.matcher(solveFiles.getFirst()).matches()
+          ? AcceptanceKind.SOLVE
+          : AcceptanceKind.SURVEY;
     }
   }
 
@@ -133,7 +136,8 @@ public final class Proposal {
     CHECKPOINT,
     AGENT,
     EXTENSION,
-    SOLVE;
+    SOLVE,
+    SURVEY;
 
     private static AcceptanceKind review(boolean agent, NamedSource source) {
       if (agent) return AGENT;
@@ -1625,7 +1629,8 @@ public final class Proposal {
 
   private Optional<AcceptanceKind> undoableAcceptanceKind(Optional<AcceptedSolve> solve) {
     if (open || !undoable) return Optional.empty();
-    if (solve.isPresent()) return Optional.of(AcceptanceKind.SOLVE);
+    if (solve.isPresent())
+      return Optional.of(solve.get().survey() ? AcceptanceKind.SURVEY : AcceptanceKind.SOLVE);
     return store.acceptedFilesChanged()
         ? Optional.of(AcceptanceKind.review(acceptedAgent, namedSource))
         : Optional.empty();

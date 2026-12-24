@@ -260,6 +260,8 @@ class SolverAcceptanceDesignTest {
     assertEquals(PROTECTION, read("plots/east.ae"));
 
     var reopened = Proposal.open(temp.resolve("checkpoints"), site);
+    assertEquals(
+        Optional.of(Proposal.AcceptanceKind.SURVEY), reopened.view().undoableAcceptanceKind());
     reopened.undoSolve();
     assertEquals(before, snapshot());
   }
@@ -411,6 +413,69 @@ class SolverAcceptanceDesignTest {
     assertEquals(
         List.of("data/solved/trunk.shape (its name is spelled differently now)"),
         left.stream().map(file -> file.path() + " (" + file.reason() + ")").toList());
+  }
+
+  // Plant: a failure part way through says only that Studio couldn't accept the result.
+  @Test
+  void aFolderStudioCannotWriteToIsNamedBeforeAnythingIsWritten() throws Exception {
+    var kits = Files.createDirectories(site.resolve("data/kits"));
+    var writable = Files.getPosixFilePermissions(kits);
+    Files.setPosixFilePermissions(kits, PosixFilePermissions.fromString("r-xr-xr-x"));
+    try {
+      assumeTrue(!Files.isWritable(kits), "this account writes anywhere");
+      assertEquals(
+          "Studio isn’t allowed to write to data/kits. No files changed. Allow writing to it, then"
+              + " run the survey again.",
+          refused(survey()));
+    } finally {
+      Files.setPosixFilePermissions(kits, writable);
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"data/kits, data/kits/stone.aekit", "plots, plots/east.ae"})
+  void aLinkInPlaceOfAFolderIsNamed(String folder, String file) throws Exception {
+    var elsewhere = Files.createDirectory(temp.resolve("elsewhere"));
+    Files.createDirectories(site.resolve(folder).getParent());
+    Files.createSymbolicLink(site.resolve(folder), elsewhere);
+    var refusal = assertThrows(SolverAcceptance.Refusal.class, () -> accept(survey()));
+
+    assertEquals(
+        folder
+            + " is a link or can’t be read, so "
+            + file
+            + " can’t be created. No files changed. Put a folder there, then run the survey again.",
+        SolverAcceptance.refusalMessage(refusal));
+    assertEquals(0, checkpoints);
+    assertFalse(Files.exists(site.resolve("data/notes")));
+  }
+
+  @Test
+  void anOpenFileTheEngineHasNotCheckedIsNamed() throws Exception {
+    put("other.ae", POSTS);
+    var lost = "The engine hasn’t checked the latest version of other.ae.";
+    meanwhile =
+        path -> {
+          if (path.equals(Path.of("other.ae"))) throw new IllegalStateException(lost);
+        };
+    var request =
+        solve(
+            List.of(
+                solved("answer", "solution", "new answer", DESIGN),
+                append("other.ae", POSTS, PROTECTION, null)));
+
+    assertEquals(lost + " No files changed. Solve again once it has.", refused(request));
+  }
+
+  // Plant: a folder made private to be moved into place stays unreadable to others.
+  @Test
+  void aNewFolderGetsTheModeAnyNewFolderGets() throws Exception {
+    var usual = Files.getPosixFilePermissions(Files.createDirectory(temp.resolve("usual")));
+
+    accept(survey());
+
+    for (var folder : List.of("plots", "data/kits", "data/notes"))
+      assertEquals(usual, Files.getPosixFilePermissions(site.resolve(folder)), folder);
   }
 
   // Plant: applying an edit without comparing its fingerprint puts it into text it was not made

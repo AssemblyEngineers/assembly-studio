@@ -6,6 +6,7 @@ import static org.assemblyengine.studio.proposal.SolverOffer.require;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.OverlappingFileLockException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -330,9 +331,21 @@ public final class SolverAcceptance {
   /// @param before the text the offer's edit applies to, or null for a file it creates
   /// @param after the text accepting leaves, or null when the edit can't be shown because the file
   ///   no longer holds the text it was made for
-  public record DesignText(Path file, String before, String after) {
+  /// @param madeFor the fingerprint of the text an edit that can't be shown was made for, or null
+  public record DesignText(Path file, String before, String after, String madeFor) {
+    public DesignText(Path file, String before, String after) {
+      this(file, before, after, null);
+    }
+
     public boolean shown() {
       return after != null;
+    }
+
+    /// Whether `text` is what an edit that can't be shown was made for.
+    public boolean madeFrom(String text) {
+      return text != null
+          && madeFor != null
+          && StoreDisk.hash(text.getBytes(StandardCharsets.UTF_8)).equals(madeFor);
     }
   }
 
