@@ -70,6 +70,9 @@ final class TabKits {
     @Override
     public void paint(List<KitPainting.Edit> edits) {
       var area = tab.editor.area();
+      // A row is replaced whole, which would carry a caret or a selection in it to the row's end.
+      int dot = moved(area.getCaret().getDot(), edits);
+      int mark = moved(area.getCaret().getMark(), edits);
       tab.editor.asStep(
           "Painting",
           () -> {
@@ -77,7 +80,24 @@ final class TabKits {
             for (var edit : edits.reversed())
               area.replaceRange(edit.text(), edit.start(), edit.end());
           });
+      if (area.getCaret().getDot() != dot || area.getCaret().getMark() != mark) {
+        area.setCaretPosition(mark);
+        area.moveCaretPosition(dot);
+      }
       changed.run();
+    }
+
+    /// Where the offset `at` of the text is once `edits` are made: a row keeps its width, so a
+    /// place in one stays on its cell.
+    private static int moved(int at, List<KitPainting.Edit> edits) {
+      int shift = 0;
+      for (var edit : edits) {
+        if (at < edit.start()) break;
+        if (at < edit.end())
+          return edit.start() + shift + Math.min(at - edit.start(), edit.text().length());
+        shift += edit.text().length() - (edit.end() - edit.start());
+      }
+      return at + shift;
     }
 
     @Override

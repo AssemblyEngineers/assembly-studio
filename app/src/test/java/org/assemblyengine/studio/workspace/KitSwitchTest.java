@@ -67,6 +67,34 @@ class KitSwitchTest {
   }
 
   @Test
+  void paintingLeavesASelectionInTheTextOnItsCells() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      edt(() -> {
+        site.view.editorPanel().open(KitSite.KIT);
+        return null;
+      });
+      awaitState(() -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text");
+      var tab = edt(site::tab);
+      // Both cells of the row, the second of which is painted.
+      edt(() -> {
+        tab.editor.area().setCaretPosition(FIRST_CELL);
+        tab.editor.area().moveCaretPosition(FIRST_CELL + 2);
+        return null;
+      });
+
+      KitSite.paint(editor);
+      site.painted();
+
+      edt(() -> {
+        assertEquals("sw", tab.editor.area().getSelectedText());
+        assertEquals(FIRST_CELL + 2, tab.editor.area().getCaretPosition());
+        return null;
+      });
+    }
+  }
+
+  @Test
   void theCommandPaletteListsIt() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
       edt(() -> {
