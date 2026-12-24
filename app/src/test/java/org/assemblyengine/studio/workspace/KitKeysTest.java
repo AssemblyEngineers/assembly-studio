@@ -91,6 +91,28 @@ class KitKeysTest {
     }
   }
 
+  /// Outside a kit and its text, the keys on a pane step the design, and the palette says which.
+  @Test
+  void thePaletteOpenedOnTheGridDoesNotPromiseTheDesignsHistory() throws Exception {
+    try (var focus = new KitGuardsTest.Focus();
+        var site = KitSite.open(temporary, KitSite.TEXT)) {
+      renameTheSite(site);
+      var editor = site.openGrid();
+      KitSite.paint(editor);
+      awaitState(() -> PAINTED.equals(textOf(site)), "the painted cell");
+
+      var said =
+          edt(() -> {
+            focus.grant(editor.grid());
+            var palette = ActionSurfaceParityTest.palette(site.view);
+            palette.search().setText("edit.undo");
+            return palette.search().getToolTipText();
+          });
+
+      assertEquals("Edit · Uses the history of the editor or text field that had focus.", said);
+    }
+  }
+
   @Test
   void theKeysOnAKitsPaneAreTheKitsToo() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
