@@ -141,6 +141,9 @@ public final class FakeStudioContext implements StudioContext {
   private int outOfDateSolves;
   private String outOfDateSolveRefusal;
   private final List<Jobs.Box> framedCells = new ArrayList<>();
+  private final List<FakeSurvey> surveys = new ArrayList<>();
+  private Jobs.Box selectionBounds;
+  private int solvesRunning;
   private Workspace.Selected selected = new Workspace.Selected(List.of());
   private Workspace.CameraPlace place =
       new Workspace.CameraPlace(new Workspace.Point(0, 0, 0), new Workspace.Point(0, 0, 0));
@@ -1212,10 +1215,29 @@ public final class FakeStudioContext implements StudioContext {
     };
   }
 
+  /// {@return the surveys modules have started, oldest first} Each records what was asked for and
+  /// lets the test play the builder and the engine.
+  public List<FakeSurvey> startedSurveys() {
+    requireOpen();
+    return List.copyOf(surveys);
+  }
+
+  /// Sets the box Studio would put around the selection, for surveys of it. The fake's selected
+  /// elements have no place in the world, so a survey of the selection is refused until this is
+  /// set. Call on the EDT.
+  ///
+  /// @param bounds the inclusive cell bounds, or null for a selection with no place
+  public void selectionBounds(Jobs.Box bounds) {
+    requireUi();
+    selectionBounds = bounds;
+  }
+
   /// Provides jobs that start in `running` and can report `cancelled` to their followers. Starting
-  /// a job here does not run a solver or produce job output or a preview. Asking to solve
-  /// everything out of date only counts in [#outOfDateSolves()], or is refused as
-  /// [#refuseOutOfDateSolve(String)] says. Ask on the EDT.
+  /// a solve here does not run a solver or produce job output or a preview. A survey can be given a
+  /// proposal through [#startedSurveys()]. As in Studio, a survey does not start while another job
+  /// runs, and no job starts while a survey does. Asking to solve everything out of date only
+  /// counts in [#outOfDateSolves()], or is refused as [#refuseOutOfDateSolve(String)] says. Ask on
+  /// the EDT.
   ///
   /// @return the service for creating simulated jobs owned by this context
   @Override
@@ -1225,7 +1247,15 @@ public final class FakeStudioContext implements StudioContext {
       @Override
       public Jobs.OwnedJob start(Jobs.Request request) {
         requireUi();
+        if (surveys.stream().anyMatch(survey -> !survey.over()))
+          throw new IllegalStateException("This extension already has a survey in progress.");
         return job(request);
+      }
+
+      @Override
+      public Jobs.OwnedJob startSurvey(Jobs.SurveyRequest request) {
+        requireUi();
+        return survey(request);
       }
 
       @Override
@@ -1243,8 +1273,23 @@ public final class FakeStudioContext implements StudioContext {
     };
   }
 
+  private Jobs.OwnedJob survey(Jobs.SurveyRequest request) {
+    if (surveys.stream().anyMatch(survey -> !survey.over()))
+      throw new IllegalStateException("This extension already has a survey in progress.");
+    if (solvesRunning > 0)
+      throw new IllegalStateException("This extension already has a solve in progress.");
+    Objects.requireNonNull(request);
+    boolean selection = request.area() == Jobs.SurveyArea.SELECTION;
+    if (selection && selectionBounds == null)
+      throw new Refusal("Select what the survey should cover, then run it again.");
+    var survey = new FakeSurvey(this, request, selection ? selectionBounds : null);
+    surveys.add(survey);
+    return survey.handle();
+  }
+
   private Jobs.OwnedJob job(Jobs.Request request) {
-    var handle = register("job " + request.jobId(), () -> {});
+    var handle = register("job " + request.jobId(), () -> solvesRunning--);
+    solvesRunning++;
     return new Jobs.OwnedJob() {
       private final Listeners<Jobs.Update> followers = new Listeners<>();
       private Jobs.Update state = new Jobs.Update("running", "Test job started", 0);
@@ -1376,7 +1421,7 @@ public final class FakeStudioContext implements StudioContext {
     cleanup.finish();
   }
 
-  private Handle register(String description, Runnable release) {
+  Handle register(String description, Runnable release) {
     requireOpen();
     var handle = new Handle(release);
     live.put(handle, description);
@@ -1391,7 +1436,11 @@ public final class FakeStudioContext implements StudioContext {
     return !closed;
   }
 
-  private void requireUi() {
+  <T> Listeners<T> listeners() {
+    return new Listeners<>();
+  }
+
+  void requireUi() {
     requireOpen();
     requireEventThread();
   }
@@ -1529,7 +1578,7 @@ public final class FakeStudioContext implements StudioContext {
     }
   }
 
-  private final class Listeners<T> {
+  final class Listeners<T> {
     private final List<Subscription> subscriptions = new ArrayList<>();
 
     Registration add(String description, Consumer<T> callback) {
@@ -1580,7 +1629,7 @@ public final class FakeStudioContext implements StudioContext {
     }
   }
 
-  private final class Handle implements Registration {
+  final class Handle implements Registration {
     private Runnable release;
 
     Handle(Runnable release) {
