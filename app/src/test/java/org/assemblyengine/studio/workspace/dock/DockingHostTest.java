@@ -1339,6 +1339,48 @@ class DockingHostTest {
     return store;
   }
 
+  /// A fitted share is not a choice, so an arrangement saved with one opens with the fit of the
+  /// window it is applied in.
+  @Test
+  void anArrangementSavedWithNoChosenShareOpensWithTheFreshFit() throws Exception {
+    openSaved(1900, Double.NaN);
+    var fresh = new int[1];
+    SwingUtilities.invokeAndWait(() -> fresh[0] = pane("editor").getWidth());
+    openSaved(1300, Double.NaN);
+    var captured = new AtomicReference<LayoutStore.Layout>();
+    SwingUtilities.invokeAndWait(() -> captured.set(capture()));
+    for (double before : new double[] {Double.NaN, .7}) {
+      openSaved(1900, before);
+      SwingUtilities.invokeAndWait(() -> apply(captured.get()));
+      drain();
+      resize(1900);
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(Double.NaN, host.sizes().editor(), "over " + before);
+        assertEquals(fresh[0], pane("editor").getWidth(), UIScale.scale(2), "over " + before);
+      });
+    }
+  }
+
+  /// An arrangement from before the file could say that nobody chose keeps meaning what it did.
+  @Test
+  void anOlderArrangementStillChoosesTheShareItHolds() throws Exception {
+    openSaved(1300, Double.NaN);
+    var captured = new AtomicReference<LayoutStore.Layout>();
+    var held = new double[1];
+    SwingUtilities.invokeAndWait(() -> {
+      held[0] = pair().getDividerLocation() / (double) extent();
+      captured.set(capture());
+    });
+    var older =
+        new String(captured.get().input().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+            .replaceFirst("<app-layout[^>]*>", "<app-layout>");
+    openSaved(1900, .4);
+    SwingUtilities.invokeAndWait(() ->
+        apply(new LayoutStore.Layout(older.getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+    drain();
+    SwingUtilities.invokeAndWait(() -> assertEquals(held[0], host.sizes().editor(), .002));
+  }
+
   /// The Site column takes room from the editor and preview, which are fitted to what it leaves.
   @Test
   void movingTheSiteDividerFitsThePairAtOnce() throws Exception {
