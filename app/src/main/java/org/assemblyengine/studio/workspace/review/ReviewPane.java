@@ -976,6 +976,8 @@ final class ReviewPane extends ToolWindow {
         diff.setName("reviewDesignDiff");
         diff.scrollWithin();
         rows.add(diff);
+        for (var block : ProposedBoxes.added(List.of(design)))
+          if (!block.placed()) rows.add(unplaced(block));
         continue;
       }
       var note =
@@ -988,6 +990,15 @@ final class ReviewPane extends ToolWindow {
       rows.add(note);
     }
     return Ui.column(StudioTheme.px("space-8"), rows.toArray(Component[]::new));
+  }
+
+  private static JComponent unplaced(ProposedBoxes.Added block) {
+    var note =
+        Prose.small(
+            block.kind() + " " + block.name() + " has no box, so the 3D view can’t outline it.",
+            "text-secondary");
+    note.setName("reviewUnplaced");
+    return note;
   }
 
   private static String fileStatus(FileSummary file) {

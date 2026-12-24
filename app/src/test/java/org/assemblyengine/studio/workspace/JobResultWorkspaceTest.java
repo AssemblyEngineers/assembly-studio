@@ -735,11 +735,13 @@ class JobResultWorkspaceTest {
     assertEquals("Survey Copy Style", paneText("reviewResultTitle"));
     assertEquals("New\nNew\nEdits design", paneText("solveFileStatus"));
     assertEquals(List.of(JobSite.BEFORE + GUARD), proposedTexts());
+    assertEquals(List.of("protection copied"), proposedBoxLabels());
     assertEquals(JobSite.BEFORE, read("decks.ae"), "a review writes nothing");
     assertFalse(Files.exists(site.resolve("data/kits/stone.aekit")));
 
     acceptSolve();
 
+    assertEquals(List.of(), proposedBoxLabels(), "the review ended");
     assertEquals(JobSite.BEFORE + GUARD, read("decks.ae"));
     assertArrayEquals(KIT, Files.readAllBytes(site.resolve("data/kits/stone.aekit")));
     assertArrayEquals(NOTE, Files.readAllBytes(site.resolve("data/notes/read.txt")));
@@ -761,6 +763,18 @@ class JobResultWorkspaceTest {
     assertTrue(
         paneProse("reviewDesignMisfit")
             .startsWith("decks.ae is not the text this edit was made for"));
+  }
+
+  private List<String> proposedBoxLabels() throws Exception {
+    return ui(() -> {
+      var boxes = view.view3dPane().proposedBoxesForTest();
+      return boxes == null
+          ? List.<String>of()
+          : boxes.primitives().stream()
+              .filter(Viewport.Label.class::isInstance)
+              .map(label -> ((Viewport.Label) label).text())
+              .toList();
+    });
   }
 
   /// The text after each design comparison of the review, unchanged and added rows.

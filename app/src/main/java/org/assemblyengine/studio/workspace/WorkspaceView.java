@@ -2625,6 +2625,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
+    public Registration showProposedBoxes(Viewport.Overlay overlay) {
+      return view3d.showProposedBoxes(overlay);
+    }
+
+    @Override
     public ElementShapes.ShapeId currentAddress() {
       return disposed ? null : inspector.currentAddress();
     }

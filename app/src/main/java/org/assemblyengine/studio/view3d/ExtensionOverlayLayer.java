@@ -164,6 +164,12 @@ final class ExtensionOverlayLayer {
     return entry.name;
   }
 
+  /// What the overlay registered as `id` holds, or null.
+  Viewport.Overlay snapshot(String id) {
+    for (var entry : entries) if (entry.id.equals(id)) return entry.snapshot;
+    return null;
+  }
+
   /// A module's layer as the key and the menu list it.
   record Layer(String id, String name, boolean shown) {}
 
