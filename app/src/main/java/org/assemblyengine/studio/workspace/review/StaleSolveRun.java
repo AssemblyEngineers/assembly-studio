@@ -152,7 +152,8 @@ final class StaleSolveRun {
               new ReviewPane.Source(member.job().element(), member.job().component()),
               member.report(),
               member.offer().store(),
-              member.files()));
+              member.files(),
+              member.designs()));
     pane.showStoreSet(entries);
     tabs.showReview(true);
     status.message(

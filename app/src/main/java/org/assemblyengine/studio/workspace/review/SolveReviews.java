@@ -23,7 +23,8 @@ final class SolveReviews {
       SolverOffer.Request request,
       SolverOffer offer,
       JobPreviews.Origin origin,
-      List<SolverAcceptance.FileSummary> files)
+      List<SolverAcceptance.FileSummary> files,
+      List<SolverAcceptance.DesignText> designs)
       implements Offer {
     @Override
     public List<SolverOffer.Request> requests() {
@@ -49,6 +50,7 @@ final class SolveReviews {
       SolverOffer.Request request,
       SolverOffer offer,
       List<SolverAcceptance.FileSummary> files,
+      List<SolverAcceptance.DesignText> designs,
       JobReport report) {}
 
   record Batch(List<Member> members, long generation, long started) implements Offer {

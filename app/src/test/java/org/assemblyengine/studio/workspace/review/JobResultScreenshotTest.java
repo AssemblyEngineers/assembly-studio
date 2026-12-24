@@ -156,7 +156,8 @@ class JobResultScreenshotTest {
               new ReviewPane.Source(job.element(), job.component()),
               JobReport.of(result, RECEIVED),
               offer.store(),
-              new SolverAcceptance(site).preview(offer)));
+              new SolverAcceptance(site).preview(offer),
+              new SolverAcceptance(site).designTexts(List.of(offer)).getFirst()));
     }
     return entries;
   }
@@ -174,9 +175,10 @@ class JobResultScreenshotTest {
     var offer =
         SolverOffer.decode(site, JobSite.DONE, "org.example.solver", JobSite.BINDING, result);
     var files = new SolverAcceptance(site).preview(offer);
+    var designs = new SolverAcceptance(site).designTexts(List.of(offer)).getFirst();
     var pane = ReviewPaneScreenshotTest.pane();
-    SwingUtilities.invokeAndWait(
-        () -> pane.showStore(SOURCE, JobReport.of(result, RECEIVED), offer, files, null, false));
+    SwingUtilities.invokeAndWait(() ->
+        pane.showStore(SOURCE, JobReport.of(result, RECEIVED), offer, files, designs, null, false));
     ReviewScreenshotTest.shoot(name, theme, pane, new Dimension(460, 620));
     if (name.equals("review-solver-store"))
       SwingUtilities.invokeAndWait(() -> {

@@ -325,6 +325,26 @@ public final class SolverAcceptance {
     }
   }
 
+  /// A design file as one offer would leave it, for Review.
+  ///
+  /// @param before the text the offer's edit applies to, or null for a file it creates
+  /// @param after the text accepting leaves, or null when the edit can't be shown because the file
+  ///   no longer holds the text it was made for
+  public record DesignText(Path file, String before, String after) {
+    public boolean shown() {
+      return after != null;
+    }
+  }
+
+  /// What each offer of one review does to design files, in solve order, a later one applied to
+  /// what the earlier ones leave. Nothing is written, and Accept checks every guard again.
+  public List<List<DesignText>> designTexts(List<SolverOffer> offers) throws IOException {
+    var proposed = new ProposedSite(disk);
+    var texts = new ArrayList<List<DesignText>>();
+    for (var offer : offers) texts.add(proposed.show(offer));
+    return texts;
+  }
+
   public List<FileSummary> preview(SolverOffer offer) throws IOException {
     var summaries = new ArrayList<FileSummary>();
     for (var file : offer.solved()) summaries.add(summary(file.file(), true));

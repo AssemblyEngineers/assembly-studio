@@ -46,6 +46,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -68,6 +69,7 @@ import org.assemblyengine.studio.api.Workspace.Point;
 import org.assemblyengine.studio.api.Workspace.SolveState;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.extensions.ExtensionCalls;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -711,6 +713,7 @@ class JobResultWorkspaceTest {
     preview(JobSite.DONE);
     assertEquals(JobSite.BEFORE, read("decks.ae"), "a review writes nothing");
     assertEquals("New\nEdits design", paneText("solveFileStatus"));
+    assertEquals(List.of("\n" + JobSite.BEFORE), proposedTexts());
 
     acceptSolve();
 
@@ -731,6 +734,7 @@ class JobResultWorkspaceTest {
     preview(JobSite.DONE);
     assertEquals("Survey Copy Style", paneText("reviewResultTitle"));
     assertEquals("New\nNew\nEdits design", paneText("solveFileStatus"));
+    assertEquals(List.of(JobSite.BEFORE + GUARD), proposedTexts());
     assertEquals(JobSite.BEFORE, read("decks.ae"), "a review writes nothing");
     assertFalse(Files.exists(site.resolve("data/kits/stone.aekit")));
 
@@ -744,6 +748,47 @@ class JobResultWorkspaceTest {
     until(() -> !Files.exists(site.resolve("data/kits/stone.aekit")) && settled());
     assertFalse(Files.exists(site.resolve("data/notes/read.txt")));
     assertEquals(JobSite.BEFORE, read("decks.ae"));
+  }
+
+  // Plant: showing the diff of an edit against whatever the file holds now misleads the reviewer.
+  @Test
+  void anEditThatNoLongerFitsIsSaidSoInPlaceOfItsDiff() throws Exception {
+    channel.offerDesignEdit(site);
+    Files.writeString(site.resolve("decks.ae"), JobSite.BEFORE + "# mine\n");
+    preview(JobSite.DONE);
+
+    assertEquals(List.of(), proposedTexts());
+    assertTrue(
+        paneProse("reviewDesignMisfit")
+            .startsWith("decks.ae is not the text this edit was made for"));
+  }
+
+  /// The text after each design comparison of the review, unchanged and added rows.
+  private List<String> proposedTexts() throws Exception {
+    return ui(() -> {
+      var texts = new ArrayList<String>();
+      for (var diff : all(proposals(view.proposals()).pane().component(), DiffView.class))
+        texts.add(
+            diff.diff().rows().stream()
+                .filter(row -> row.afterNumber() > 0)
+                .map(row -> row.text() + "\n")
+                .collect(Collectors.joining()));
+      return texts;
+    });
+  }
+
+  private String paneProse(String name) throws Exception {
+    return ui(() ->
+        component(proposals(view.proposals()).pane().component(), JTextComponent.class, name)
+            .getText());
+  }
+
+  private static <T> List<T> all(Component root, Class<T> type) {
+    var found = new ArrayList<T>();
+    if (type.isInstance(root)) found.add(type.cast(root));
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) found.addAll(all(child, type));
+    return found;
   }
 
   @Test

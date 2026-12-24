@@ -45,6 +45,40 @@ final class ProposedSite {
     for (var edit : offer.edits()) applyEdit(edit, host, again);
   }
 
+  /// Applies one offer's design edits as [#apply] would, without its guards, and gives the text
+  /// each file had and would have.
+  List<SolverAcceptance.DesignText> show(SolverOffer offer) throws IOException {
+    var shown = new ArrayList<SolverAcceptance.DesignText>();
+    for (var edit : offer.edits()) shown.add(show(edit));
+    return shown;
+  }
+
+  private SolverAcceptance.DesignText show(SolverOffer.DesignEdit edit) throws IOException {
+    var path = edit.file();
+    var held = designs.get(path);
+    if (held == null) {
+      var saved = disk.stat(path) == null ? null : disk.read(path, MAX_DESIGN);
+      held = remember(path, saved);
+    }
+    var bytes = held.proposed();
+    boolean fits =
+        edit.creates()
+            ? bytes == null
+            : bytes != null && StoreDisk.hash(bytes).equals(edit.fingerprint());
+    if (!fits) return new SolverAcceptance.DesignText(path, null, null);
+    var name = SitePath.slashed(path);
+    String before;
+    String after;
+    try {
+      before = bytes == null ? null : decoded(name, bytes);
+      after = WorkspaceEditApplier.proposedText(path, before == null ? "" : before, edit.edits());
+    } catch (IOException unreadable) {
+      return new SolverAcceptance.DesignText(path, null, null);
+    }
+    designs.put(path, new Text(held.original(), after.getBytes(UTF_8)));
+    return new SolverAcceptance.DesignText(path, before, after);
+  }
+
   /// The design files the offers change, in the order they were first named.
   List<Path> changed() {
     var changed = new ArrayList<Path>();
