@@ -36,6 +36,8 @@ public final class StationGesture {
   private String id;
   private Phase phase = Phase.IDLE;
   private ToolClient.RangeLine line;
+  // What the range held when pointing at it began.
+  private Optional<ToolClient.RangeValue> valued = Optional.empty();
   private OptionalLong from = OptionalLong.empty();
   private OptionalLong to = OptionalLong.empty();
   private OptionalLong at = OptionalLong.empty();
@@ -99,9 +101,17 @@ public final class StationGesture {
     offered.addAll(session.rangeLines());
   }
 
+  private Optional<ToolClient.RangeValue> value(String range) {
+    return session.ranges().stream()
+        .filter(state -> state.name().equals(range))
+        .findFirst()
+        .flatMap(ToolClient.RangeState::value);
+  }
+
   private void follow() {
     var next = session.rangeLine(line.range()).orElse(null);
-    if (next == null) {
+    // Stations typed while pointing are the answer, so the pointing is over.
+    if (next == null || !value(line.range()).equals(valued)) {
       stop();
       return;
     }
@@ -130,6 +140,7 @@ public final class StationGesture {
     if (found == null) return false;
     stop();
     line = found;
+    valued = value(range);
     phase = Phase.FROM;
     return true;
   }

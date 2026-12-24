@@ -18,6 +18,7 @@ import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.swing.AbstractButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
@@ -28,6 +29,7 @@ import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.tools.LineWorker;
 import org.assemblyengine.studio.tools.StationGesture;
 import org.assemblyengine.studio.ui.DialogScaffold;
@@ -159,6 +161,46 @@ class StationKeyboardTest {
       assertNotNull(onEdt(form::get), "the dialog opens from the notice");
       SwingUtilities.invokeAndWait(() -> form.get().dismiss());
     }
+  }
+
+  @Test
+  void finishStaysWhileStationsArePointedAtAndTypedStationsEndThePointing() throws Exception {
+    var form = new AtomicReference<DialogScaffold>();
+    try (var ui = onEdt(() -> new ToolPanelHarness(Theme.DARK, worker, path -> "original"))) {
+      var stations = ui.panel.layer().stations();
+      SwingUtilities.invokeAndWait(() -> {
+        ui.panel.presentDialogs((dialog, title, modal) -> form.set(dialog));
+        ui.panel.session().begin(LineWorker.TOOL, LineWorker.target());
+        stations.choose("road_a");
+      });
+      pump();
+      var finish = onEdt(() -> named(ui.view, "drawingFinish"));
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(finish.isVisible() && ui.unavailableReason("tools.commit") == null);
+        assertEquals(finish.getText(), finish.getToolTipText(), "Return is the stations' key");
+        stations.nudge(1);
+        var prompt = (JComponent) SwingUtilities.getAncestorOfClass(DrawingPrompt.class, finish);
+        prompt.getActionMap().get("finish").actionPerformed(new ActionEvent(prompt, 0, "finish"));
+        assertEquals(StationGesture.Phase.TO, stations.phase(), "Return in the prompt sets From");
+        ui.run("tools.range");
+        var fields = fields(form.get());
+        fields.getFirst().setText("101");
+        fields.getLast().setText("104");
+        ui.run("tools.range");
+      });
+      pump();
+      assertEquals(StationGesture.Phase.IDLE, onEdt(stations::phase));
+      assertEquals(List.of(List.of("101", "104")), worker.spans);
+      assertTrue(onEdt(finish::getToolTipText).contains("(Enter)"));
+      assertEquals(0, worker.count("ae/tool/commit"), "typed stations are previewed only");
+    }
+  }
+
+  private static AbstractButton named(Container container, String name) {
+    return buttons(container).stream()
+        .filter(button -> name.equals(button.getName()))
+        .findFirst()
+        .orElseThrow();
   }
 
   private static List<AbstractButton> buttons(Container container) {

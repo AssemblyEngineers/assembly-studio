@@ -321,7 +321,17 @@ public final class DrawingPrompt extends StudioPanel {
     keys.put(KeyStroke.getKeyStroke("BACK_SPACE"), "back");
     keys.put(KeyStroke.getKeyStroke("ESCAPE"), "cancel");
     keys.put(KeyStroke.getKeyStroke("H"), "changeHeight");
-    getActionMap().put("finish", click(finish));
+    getActionMap()
+        .put(
+            "finish",
+            new AbstractAction() {
+              @Override
+              public void actionPerformed(java.awt.event.ActionEvent event) {
+                // Return sets a station while one is pointed at, as it does in the view.
+                if (stations != null && stations.pointing()) stations.set();
+                else click(finish).actionPerformed(event);
+              }
+            });
     getActionMap().put("back", click(back));
     getActionMap().put("changeHeight", click(changeHeight));
     getActionMap()
@@ -398,11 +408,7 @@ public final class DrawingPrompt extends StudioPanel {
     backWhy.setVisible(false);
     finishWhy.setVisible(false);
     if (!pickLevel) {
-      String label = finishLabel(session);
-      finish.putClientProperty("studio.fullLabel", label);
-      if (!label.equals(finish.getText())) finish.setText(label);
-      String reason = refusal == null ? session.finishRefusal() : null;
-      buttonState(finish, "tools.commit", "Enter", reason);
+      finishButton(session, refusal == null ? session.finishRefusal() : null);
       String unavailable = unavailable(finish);
       showReason(
           finishWhy,
@@ -415,6 +421,14 @@ public final class DrawingPrompt extends StudioPanel {
       if (!session.drawing().isEmpty()) showReason(backWhy, unavailable(back), "");
     }
     buttonState(cancel, "tools.cancel", "Esc", session.unavailableReason("cancel"));
+  }
+
+  private void finishButton(ToolSession session, String reason) {
+    String label = finishLabel(session);
+    finish.setVisible(true);
+    finish.putClientProperty("studio.fullLabel", label);
+    if (!label.equals(finish.getText())) finish.setText(label);
+    buttonState(finish, "tools.commit", "Enter", reason);
   }
 
   private String finishLabel(ToolSession session) {
@@ -838,7 +852,8 @@ public final class DrawingPrompt extends StudioPanel {
   }
 
   /// The steps of pointing at stations: the element where the tool asks for one, then From and To.
-  /// Back and Escape walk them in reverse, so neither Finish nor Cancel claims a key they use.
+  /// Finish stays, since a tool need not be given every station. Back and Escape walk the steps in
+  /// reverse, so neither Finish nor Cancel claims a key they use.
   private void updateStations(ToolSession session, ToolSession.Notice notice) {
     var phase = stations.phase();
     compact(true);
@@ -848,10 +863,10 @@ public final class DrawingPrompt extends StudioPanel {
     footer.setVisible(true);
     buttons.setVisible(true);
     cancel.setVisible(true);
-    finish.setVisible(false);
     back.setVisible(stations.pointing());
     backWhy.setVisible(false);
     finishWhy.setVisible(false);
+    finishButton(session, refusal == null ? session.finishRefusal() : null);
     buttonState(back, "tools.draw-remove", "Backspace", null);
     buttonState(cancel, "tools.cancel", "Esc", session.unavailableReason("cancel"));
     if (phase != StationGesture.Phase.ELEMENT) cancel.setToolTipText(cancel.getText());
@@ -865,6 +880,9 @@ public final class DrawingPrompt extends StudioPanel {
         };
     compactCopy(
         heading, name(session), stationText(session), notice == null ? null : notice.text());
+    // Return and Escape act on the stations, so the buttons must not claim them.
+    finishKey.setVisible(false);
+    finish.setToolTipText(finish.getText());
     if (phase != StationGesture.Phase.ELEMENT) cancelKey.setVisible(false);
   }
 

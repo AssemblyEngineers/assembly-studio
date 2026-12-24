@@ -218,7 +218,8 @@ dragged out is `cad-selection`: a thick line through its cells, and a square on 
 at least 8 px wide, so a long walk seen from far off stays quick to paint. The ends are grips with
 readouts that say "From 103", "To 108" or "Station 108", and the prompt says the same in words.
 The walk and the span are drawn over terrain, as other tool marks are. Escape takes back To, then
-From, then the element.
+From, then the element. Finish stays beside the steps, since a tool need not be given every
+station, and Return takes a station instead of finishing while one is pointed at.
 
 A recorded sample has no outlines to fit, so its home is the recorded camera. When the palette
 covers that framing, or the pane is too narrow to hold the recorded subject,
