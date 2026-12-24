@@ -2,6 +2,8 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Point;
@@ -9,19 +11,26 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.assemblyengine.studio.workspace.editor.LanguageLocation;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.plan.PlanSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// A kit open as text, against the engine Studio is pinned to.
 class KitTextEngineTest {
@@ -182,6 +191,95 @@ class KitTextEngineTest {
                       finding.code().equals("AE2602") && finding.file().equals(file.toString())),
           "the library kit's finding");
     }
+  }
+
+  @Test
+  void aKitNoMemberNamesStopsNoPlanOrSolveHoweverBrokenItIs() throws Exception {
+    var spare = Path.of("data/kits/spare.aekit");
+    var root = design();
+    write(root.resolve(spare), LIBRARY_KIT.replace("t = top", "t = edge"));
+    try (var kit = open(root, spare)) {
+      var server = kit.server();
+      EngineWaits.await(
+          server, () -> found(server, "AE2602") && server.designCurrent(), "the check of the kit");
+
+      assertFalse(PlanSource.hasErrors(server));
+      assertEquals(Optional.empty(), new DesignState(DesignState.site(server, false)).runReason());
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"data/stores/fixture/a.aekit", "data/solved/a.aekit"})
+  void aKitTheEngineRefusesDoesNotHoldTheCheckBack(String path) throws Exception {
+    var file = Path.of(path);
+    var root = design();
+    write(root.resolve(file), LIBRARY_KIT);
+    try (var kit = open(root, file)) {
+      assertFalse(onEdt(kit.editor().panel()::currentIsDesignFile));
+      assertEquals(Map.of(), kit.server().fileVersions());
+      // The engine refuses the whole site over a stray file among the solved ones.
+      if (path.startsWith("data/stores/"))
+        EngineWaits.await(kit.server(), () -> kit.server().designCurrent(), "a finished check");
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"data/kits/deck.aekit", "deck.ae"})
+  void aLibrarysFileLeavesTheServerWithItsLibraryAndComesBack(String inside) throws Exception {
+    var root = design();
+    var folder = root.resolve(".ae/libraries/" + LIBRARY);
+    write(folder.resolve("library.json"), "{\"uses\":[]}\n");
+    write(folder.resolve("data/kits/deck.aekit"), LIBRARY_KIT);
+    var file = root.relativize(folder.resolve(inside));
+    if (inside.endsWith(".ae")) write(root.resolve(file), "# deck\n");
+    var lock = root.resolve("ae.lock");
+    var locked =
+        "{\"components\":{},\"libraries\":{\"fixture.halls\":\"sha256:" + LIBRARY + "\"}}\n";
+    Files.writeString(lock, locked);
+    try (var kit = open(root, file)) {
+      var server = kit.server();
+      var panel = kit.editor().panel();
+      EngineWaits.await(server, () -> server.fileVersions().size() == 1, "the open document");
+
+      relock(server, panel, lock, "{\"components\":{},\"libraries\":{}}\n");
+      long connection = server.connectionGeneration();
+      server.restart();
+      EngineWaits.awaitReplacement(server, connection);
+      EngineWaits.await(server, () -> server.designCurrent(), "a check without the library");
+      assertFalse(onEdt(panel::currentIsDesignFile));
+
+      relock(server, panel, lock, locked);
+      EngineWaits.await(
+          server,
+          () -> server.fileVersions().containsKey(file.toString().replace('\\', '/')),
+          "the document again");
+      assertTrue(onEdt(panel::currentIsDesignFile));
+    }
+  }
+
+  private static void relock(LiveLanguageServer server, EditorPanel panel, Path lock, String text)
+      throws Exception {
+    Files.writeString(lock, text);
+    server.filesWritten(List.of(Path.of("ae.lock")));
+    // The window does this when the site's files change.
+    onEdt(() -> {
+      panel.followDisk();
+      return null;
+    });
+  }
+
+  private static void write(Path file, String text) throws Exception {
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, text);
+  }
+
+  private Path design() throws Exception {
+    var root = Files.createDirectory(temporary.resolve("site")).toRealPath();
+    var from =
+        TestEngine.projectRoot().resolve("app/src/test/resources/contracts/plan-directory/one-box");
+    Files.copy(from.resolve("site.ae"), root.resolve("site.ae"));
+    Files.copy(from.resolve("floor.ae"), root.resolve("floor.ae"));
+    return root;
   }
 
   private record Open(LiveLanguageServer server, StandaloneEditorFixture editor)

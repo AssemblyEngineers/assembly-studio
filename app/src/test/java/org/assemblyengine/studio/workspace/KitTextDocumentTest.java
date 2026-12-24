@@ -68,11 +68,84 @@ class KitTextDocumentTest {
     assertEquals(List.of("openDocument " + file + " " + TEXT, "closeDocument " + file), told);
   }
 
+  @Test
+  void aKitTabClosedOnItsOwnIsClosedWithTheServer() throws Exception {
+    var file = Path.of("data/kits/wall.aekit");
+    var editor = open(file);
+    try {
+      assertTrue(onEdt(editor.panel()::closeCurrent));
+
+      assertEquals(List.of("openDocument " + file + " " + TEXT, "closeDocument " + file), told);
+    } finally {
+      editor.close();
+    }
+  }
+
   @ParameterizedTest
   @ValueSource(
-      strings = {"kits/wall.aekit", "database/wall.aekit", ".ae/libraries/unlocked/data/a.aekit"})
-  void aKitTheEngineWouldReadAsADesignFileIsPlainText(String path) throws Exception {
-    var file = Path.of(path.replace("unlocked", UNLOCKED));
+      strings = {".ae/libraries/locked/data/kits/deck.aekit", ".ae/libraries/locked/deck.ae"})
+  void aLibrarysFileIsADocumentOnlyWhileTheLockNamesItsLibrary(String path) throws Exception {
+    var file = Path.of(path.replace("locked", LOCKED));
+    var editor = open(file);
+    try {
+      var lock = temporary.resolve("site/ae.lock");
+      var locked = Files.readString(lock);
+      var opened = "openDocument " + file + " " + TEXT;
+
+      Files.writeString(lock, "{\"libraries\":{}}");
+      onEdt(() -> {
+        editor.panel().followDisk();
+        assertFalse(editor.panel().currentIsDesignFile());
+        assertEquals(
+            "Text file " + file, editor.source().getAccessibleContext().getAccessibleName());
+        return null;
+      });
+      assertEquals(List.of(opened, "closeDocument " + file), told);
+
+      Files.writeString(lock, locked);
+      onEdt(() -> {
+        editor.panel().refresh(false);
+        assertTrue(editor.panel().currentIsDesignFile());
+        return null;
+      });
+      assertEquals(List.of(opened, "closeDocument " + file, opened), told);
+    } finally {
+      editor.close();
+    }
+  }
+
+  @Test
+  void aLinkToAKitIsPlainText() throws Exception {
+    var real = Files.createDirectories(temporary.resolve("site/data/kits"));
+    Files.writeString(real.resolve("real.aekit"), TEXT);
+    Files.createSymbolicLink(real.resolve("link.aekit"), Path.of("real.aekit"));
+
+    var editor = openWritten(Path.of("data/kits/link.aekit"));
+    try {
+      assertFalse(onEdt(editor.panel()::currentIsDesignFile));
+    } finally {
+      editor.close();
+    }
+
+    assertEquals(List.of(), told);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "kits/wall.aekit",
+        "database/wall.aekit",
+        "data/stores/fixture/a.aekit",
+        "data/solved/a.aekit",
+        "data/Solved/a.aekit",
+        ".ae/libraries/unlocked/data/a.aekit",
+        ".ae/libraries/locked/data/solved/a.aekit",
+        ".ae/libraries/unlocked/deck.ae",
+        ".ae/libraries/locked/.drafts/deck.ae",
+        ".claude/deck.ae"
+      })
+  void aFileTheEngineWouldNotTakeIsPlainText(String path) throws Exception {
+    var file = Path.of(path.replace("unlocked", UNLOCKED).replace("locked", LOCKED));
     var editor = open(file);
     try {
       assertFalse(onEdt(editor.panel()::currentIsDesignFile));
@@ -84,13 +157,17 @@ class KitTextDocumentTest {
   }
 
   private StandaloneEditorFixture open(Path file) throws Exception {
-    var root = Files.createDirectory(temporary.resolve("site")).toRealPath();
+    var target = temporary.resolve("site").resolve(file);
+    Files.createDirectories(target.getParent());
+    Files.writeString(target, TEXT);
+    return openWritten(file);
+  }
+
+  private StandaloneEditorFixture openWritten(Path file) throws Exception {
+    var root = temporary.resolve("site").toRealPath();
     Files.writeString(root.resolve("site.ae"), "# site\n");
     Files.writeString(
         root.resolve("ae.lock"), "{\"libraries\":{\"fixture.halls\":\"sha256:" + LOCKED + "\"}}");
-    var target = root.resolve(file);
-    Files.createDirectories(target.getParent());
-    Files.writeString(target, TEXT);
     return StandaloneEditorFixture.open(root, file, new SessionOperations(), server());
   }
 
