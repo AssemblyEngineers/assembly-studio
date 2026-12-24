@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
+import java.nio.file.CopyOption;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -24,6 +25,7 @@ import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.FileWrites;
 import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.checkpoint.SavedKits;
+import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -242,6 +244,7 @@ class HeldReviewTest {
 
     assertFalse(proposal.isOpen());
     assertEquals("wall\n", read(spelled));
+    assertEquals(Map.of(held, onDisk(spelled)), proposal.closedRespelled());
   }
 
   @Test
@@ -349,7 +352,146 @@ class HeldReviewTest {
 
     assertEquals("wall\n", read(COPY));
     assertTrue(Files.isSymbolicLink(path(WALL)));
-    assertFalse(proposal.canUndoAccept());
+  }
+
+  // ---- copies close as Keep does, so undoing that brings back every old file ----
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void undoingTheCloseOfAnUndecidedReviewBringsBackEveryOldFile(boolean restarted)
+      throws Exception {
+    var old = layOutDesigns();
+    var proposal = open();
+    proposal.startAgentTurn(Optional.empty());
+    changeDesigns();
+    linkAway(WALL);
+
+    var closed = proposal.saveCopiesAndClose(Optional.empty());
+
+    assertEquals(Proposal.AcceptanceKind.AGENT, closed.accepted().kind());
+    assertFalse(proposal.isOpen());
+    undoTheClose(restarted ? open() : proposal, restarted ? null : closed.accepted(), old);
+  }
+
+  /// The disk fills while Undo changes puts the files back, so a restore is still pending.
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void undoingTheCloseAfterAStoppedUndoBringsBackEveryOldFile(boolean restarted) throws Exception {
+    var old = layOutDesigns();
+    var turn = open();
+    turn.startAgentTurn(Optional.empty());
+    changeDesigns();
+    linkAway(WALL);
+    var proposal = Proposal.open(cache, site, new Full(1));
+    assertThrows(IOException.class, () -> proposal.reject(proposal.pendingReject()));
+    assertTrue(Files.exists(restoreRecord()), "no restore is pending");
+    var stopped = files();
+
+    var closed = proposal.saveCopiesAndClose(Optional.empty());
+
+    assertFalse(Files.exists(restoreRecord()));
+    var reopened = open();
+    assertFalse(reopened.isOpen());
+    assertTrue(files().entrySet().containsAll(stopped.entrySet()), "the restore was finished");
+    undoTheClose(restarted ? reopened : proposal, restarted ? null : closed.accepted(), old);
+  }
+
+  /// The disk fills while a reopened review is kept again.
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void undoingTheCloseAfterAStoppedSecondKeepBringsBackEveryOldFile(boolean restarted)
+      throws Exception {
+    var old = layOutDesigns();
+    undoneKeep(() -> {
+      changeDesigns();
+      linkAway(WALL);
+    });
+    var proposal = Proposal.open(cache, site, new Full(1));
+    var held = proposal.keepReopenedAcceptance().orElseThrow();
+    assertThrows(IOException.class, () -> proposal.replayAcceptance(held, true));
+    assertTrue(Files.exists(restoreRecord()), "no restore is pending");
+
+    var closed = proposal.saveCopiesAndClose(Optional.empty());
+
+    assertFalse(Files.exists(restoreRecord()));
+    var reopened = open();
+    assertFalse(reopened.isOpen());
+    undoTheClose(restarted ? reopened : proposal, restarted ? null : closed.accepted(), old);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void undoingTheCloseOfAManualCheckpointReviewBringsBackEveryOldFile(boolean restarted)
+      throws Exception {
+    var old = layOutDesigns();
+    var proposal = open();
+    proposal.saveCheckpoint(Optional.empty());
+    changeDesigns();
+    linkAway(WALL);
+    proposal.compareCheckpoint();
+
+    var closed = proposal.saveCopiesAndClose(Optional.empty());
+
+    assertEquals(Proposal.AcceptanceKind.CHECKPOINT, closed.accepted().kind());
+    undoTheClose(restarted ? open() : proposal, restarted ? null : closed.accepted(), old);
+  }
+
+  /// A data file the new checkpoint left out would look changed to the undo, which would refuse.
+  @Test
+  void undoingTheCloseBringsBackADataFileNoDesignNamesAnyMore() throws Exception {
+    var old = layOutDesigns();
+    var proposal = open();
+    proposal.startAgentTurn(Optional.empty());
+    changeDesigns();
+    write("d.ae", "span d {\n}\n");
+    linkAway(WALL);
+
+    var closed = proposal.saveCopiesAndClose(Optional.empty());
+
+    undoTheClose(proposal, closed.accepted(), old);
+  }
+
+  /// A crash, or a disk that fills, at each durable step of the command in turn.
+  @ParameterizedTest
+  @CsvSource({
+    "undecided, true",
+    "undecided, false",
+    "reopened, true",
+    "reopened, false",
+    "stopped undo, true",
+    "stopped undo, false",
+    "stopped keep, true",
+    "stopped keep, false"
+  })
+  void aStopAtAnyStepLeavesTheReviewOpenOrAnAcceptToUndo(String from, boolean crash)
+      throws Exception {
+    var closedOnes = 0;
+    var openOnes = 0;
+    for (int step = 0; ; step++) {
+      startOver(from.replace(' ', '-') + step);
+      var old = layOutDesigns();
+      var proposal = held(from);
+      var disk = new Stopping(step, crash);
+      try {
+        ScopedValue.where(DurableFiles.STEPS, disk)
+            .call(() -> proposal.saveCopiesAndClose(Optional.empty()));
+      } catch (Crashing.Crash | IOException stopped) {
+        // What the next open finds is what counts.
+      }
+      if (!disk.stopped) break;
+      var next = open();
+      if (next.isOpen()) {
+        openOnes++;
+        assertFalse(next.unrestored().isEmpty(), "open with nothing held at step " + step);
+        next.saveCopiesAndClose(Optional.empty());
+        next = open();
+      } else closedOnes++;
+      assertTrue(next.canUndoAccept(), "closed with no accept to undo at step " + step);
+      undoTheClose(next, null, old);
+    }
+    // The next open finishes a Keep that stopped, so every stop of that one ends closed.
+    assertEquals(from.equals("stopped keep"), openOnes == 0, openOnes + " open");
+    assertTrue(closedOnes > 0);
   }
 
   // ---- the copies ----
@@ -385,10 +527,10 @@ class HeldReviewTest {
   @Test
   void aCopyThatCannotBeWrittenLeavesTheReviewOpenAndSaysWhy() throws Exception {
     var proposal = heldForALink();
-    Files.createDirectories(path("saved-kits"));
-    lock(path("saved-kits"), "r-x------");
+    lock(site, "r-x------");
 
-    var refused = assertThrows(IOException.class, proposal::saveCopiesAndClose);
+    var refused =
+        assertThrows(IOException.class, () -> proposal.saveCopiesAndClose(Optional.empty()));
 
     assertEquals(
         "Studio couldn’t save a copy of "
@@ -402,13 +544,149 @@ class HeldReviewTest {
   }
 
   @Test
+  void aSavedKitsFolderThatCannotBeWrittenIsPassedBy() throws Exception {
+    var proposal = heldForALink();
+    Files.createDirectories(path("saved-kits"));
+    lock(path("saved-kits"), "r-x------");
+
+    var saved = savesAndCloses(proposal, "wall\n");
+
+    assertEquals("saved-kits-2/checkpoint-1", saved.folder());
+  }
+
+  /// A stored copy that is damaged or gone never reads again, so refusing would keep nothing.
+  @ParameterizedTest
+  @ValueSource(strings = {"damaged", "gone"})
+  void aStoredCopyThatCannotBeReadIsNamedAndTheOthersAreSaved(String how) throws Exception {
+    var roof = "data/kits/roof.aekit";
+    write(WALL, "wall\n");
+    write(roof, "roof\n");
+    var proposal =
+        undoneKeep(() -> {
+          linkAway(WALL);
+          linkAway(roof);
+        });
+    var stored = storedCopy(roof);
+    if (how.equals("gone")) Files.delete(stored);
+    else Files.writeString(stored, "not the roof\n");
+
+    var saved = proposal.saveCopiesAndClose(Optional.empty()).copies();
+
+    assertEquals(List.of(WALL), saved.kits());
+    assertEquals(List.of(roof), saved.unread());
+    assertEquals("wall\n", read(saved.folder() + "/" + WALL));
+    assertFalse(Files.exists(path(saved.folder() + "/" + roof)));
+    assertFalse(proposal.isOpen());
+  }
+
+  /// The close records an accept, and undoing it must not fail for the copy that cannot be read.
+  @ParameterizedTest
+  @ValueSource(strings = {"damaged", "gone"})
+  void undoingTheCloseBringsBackTheRestWhenAStoredCopyCannotBeRead(String how) throws Exception {
+    var roof = "data/kits/roof.aekit";
+    write(roof, "roof\n");
+    var old = layOutDesigns();
+    var proposal = open();
+    proposal.startAgentTurn(Optional.empty());
+    changeDesigns();
+    linkAway(WALL);
+    Files.delete(path(roof));
+    var stored = storedCopy(roof);
+    if (how.equals("gone")) Files.delete(stored);
+    else Files.writeString(stored, "not the roof\n");
+    var closed = proposal.saveCopiesAndClose(Optional.empty());
+    assertEquals(List.of(roof), closed.copies().unread());
+
+    proposal.replayAcceptance(closed.accepted(), false);
+
+    assertTrue(proposal.reopened());
+    for (var file : old.entrySet())
+      assertEquals(file.getValue(), read(file.getKey()), file.getKey());
+    assertEquals(
+        List.of(roof, WALL), proposal.unrestored().stream().map(LeftAlone::path).sorted().toList());
+    var again = proposal.saveCopiesAndClose(Optional.empty()).copies();
+    assertEquals(List.of(roof), again.unread());
+    assertFalse(proposal.isOpen());
+  }
+
+  @Test
+  void noStoredCopyThatCanBeReadStillEndsTheReviewAndMakesNoFolder() throws Exception {
+    var proposal = heldForALink();
+    Files.delete(storedCopy(WALL));
+
+    var saved = proposal.saveCopiesAndClose(Optional.empty()).copies();
+
+    assertEquals(new SavedKits("", List.of(), List.of(WALL)), saved);
+    assertFalse(Files.exists(path("saved-kits")));
+    assertFalse(proposal.isOpen());
+  }
+
+  /// The second copy fails, or the accept after both copies does.
+  @ParameterizedTest
+  @ValueSource(strings = {"roof.aekit", "state.json"})
+  void aPressThatFailsRemovesWhatItMadeAndNothingElse(String failing) throws Exception {
+    var roof = "data/kits/roof.aekit";
+    write(WALL, "wall\n");
+    write(roof, "roof\n");
+    write("saved-kits/mine/notes.txt", "mine\n");
+    var proposal =
+        undoneKeep(() -> {
+          linkAway(WALL);
+          linkAway(roof);
+        });
+    var before = files();
+    var folders = folders();
+    var disk = new Stopping(failing);
+
+    assertThrows(
+        IOException.class,
+        () ->
+            ScopedValue.where(DurableFiles.STEPS, disk)
+                .call(() -> proposal.saveCopiesAndClose(Optional.empty())));
+
+    assertTrue(disk.stopped);
+    assertEquals(before, files());
+    assertEquals(folders, folders());
+    assertTrue(open().reopened());
+  }
+
+  /// The kit fits on the disk and a copy of it in a folder below the site does not.
+  @Test
+  void aCopyWhosePathIsTooLongKeepsTheReviewOpenAndNamesThePath() throws Exception {
+    var deep = temp.resolve("long");
+    while (deep.toString().length() < 700) deep = deep.resolve("d".repeat(100));
+    site = Files.createDirectories(deep.resolve("site")).toRealPath();
+    cache = temp.resolve("long-checkpoints");
+    write("site.ae", "site x {\n}\n");
+    int room = 1000 - path("data/kits").toString().length() - ".aekit".length();
+    var kit = "data/kits/" + "k".repeat(room) + ".aekit";
+    var copy = path("saved-kits/checkpoint-1").resolve(kit);
+    assumeTrue(tooLong(copy), "needs a disk with a shorter limit for a path");
+    var proposal = heldForALink(kit);
+
+    var refused =
+        assertThrows(IOException.class, () -> proposal.saveCopiesAndClose(Optional.empty()));
+
+    assertEquals(
+        "Studio couldn’t save a copy of "
+            + kit
+            + ", because the path of the copy is too long for this disk: "
+            + copy
+            + ".",
+        refused.getMessage());
+    assertTrue(proposal.reopened());
+    assertFalse(Files.exists(path("saved-kits")));
+  }
+
+  @Test
   void aReviewNoKitHoldsIsNotClosedByCopies() throws Exception {
     write(WALL, "wall\n");
     var proposal = open();
     proposal.startAgentTurn(Optional.empty());
     write("site.ae", "site y {\n}\n");
 
-    assertThrows(CheckpointStore.StaleReview.class, proposal::saveCopiesAndClose);
+    assertThrows(
+        CheckpointStore.StaleReview.class, () -> proposal.saveCopiesAndClose(Optional.empty()));
 
     assertTrue(proposal.isOpen());
     assertFalse(Files.exists(path("saved-kits")));
@@ -437,6 +715,185 @@ class HeldReviewTest {
   }
 
   // ---- fixtures ----
+
+  private static final List<String> OLD =
+      List.of("site.ae", "g.ae", "d.ae", "data/roads/curve.txt");
+
+  /// A site with designs, a data file one of them names, and the wall. Returns what each holds.
+  private Map<String, String> layOutDesigns() throws IOException {
+    write(WALL, "wall\n");
+    write("g.ae", "span g {\n}\n");
+    write("d.ae", "span d {\n  other = \"roads/curve.txt\"\n}\n");
+    write("data/roads/curve.txt", "curve\n");
+    var old = new TreeMap<String, String>();
+    for (var path : OLD) old.put(path, read(path));
+    return old;
+  }
+
+  /// A turn that changes a design and a data file and deletes a design.
+  private void changeDesigns() throws IOException {
+    write("site.ae", "site y {\n}\n");
+    Files.delete(path("g.ae"));
+    write("data/roads/curve.txt", "another curve\n");
+  }
+
+  private Proposal held(String from) throws Exception {
+    Edits turn =
+        () -> {
+          changeDesigns();
+          linkAway(WALL);
+        };
+    switch (from) {
+      case "undecided", "stopped undo" -> {
+        var started = open();
+        started.startAgentTurn(Optional.empty());
+        turn.make();
+        if (from.equals("undecided")) return started;
+        var proposal = Proposal.open(cache, site, new Full(1));
+        assertThrows(IOException.class, () -> proposal.reject(proposal.pendingReject()));
+        return proposal;
+      }
+      default -> {
+        undoneKeep(turn);
+        if (from.equals("reopened")) return open();
+        var proposal = Proposal.open(cache, site, new Full(1));
+        var accepted = proposal.keepReopenedAcceptance().orElseThrow();
+        assertThrows(IOException.class, () -> proposal.replayAcceptance(accepted, true));
+        return proposal;
+      }
+    }
+  }
+
+  /// Undoes the accept that closed the review, as a new window does when `closed` is null, and
+  /// checks that each old file is back and that the wall, which a link stands in the way of, comes
+  /// back once the link is gone.
+  private void undoTheClose(Proposal proposal, Proposal.Acceptance closed, Map<String, String> old)
+      throws IOException {
+    assertTrue(proposal.canUndoAccept());
+    var accepted = closed == null ? proposal.keepAcceptedProposal() : closed;
+
+    proposal.replayAcceptance(accepted, false);
+
+    assertTrue(proposal.reopened());
+    for (var file : old.entrySet())
+      assertEquals(file.getValue(), read(file.getKey()), file.getKey());
+    assertEquals(List.of(WALL), proposal.unrestored().stream().map(LeftAlone::path).toList());
+    Files.delete(path(WALL));
+    proposal.reject();
+    assertFalse(proposal.isOpen());
+    assertEquals("wall\n", read(WALL));
+  }
+
+  private Path restoreRecord() throws IOException {
+    try (var stores = Files.list(cache)) {
+      return stores.findFirst().orElseThrow().resolve("restore.json");
+    }
+  }
+
+  private Path storedCopy(String kit) throws IOException {
+    try (var all = Files.walk(cache)) {
+      return all.filter(path -> path.endsWith(Path.of("1", "files").resolve(kit)))
+          .findFirst()
+          .orElseThrow();
+    }
+  }
+
+  private boolean tooLong(Path file) throws IOException {
+    try {
+      Files.createDirectories(file.getParent());
+      Files.writeString(file, "probe");
+      return false;
+    } catch (IOException refused) {
+      return true;
+    } finally {
+      deleteTree(path("saved-kits"));
+    }
+  }
+
+  private String onDisk(String spelled) throws IOException {
+    var real = path(spelled).toRealPath();
+    return site.relativize(real).toString();
+  }
+
+  private List<String> folders() throws IOException {
+    try (var all = Files.walk(site)) {
+      return all.filter(path -> Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
+          .map(path -> site.relativize(path).toString())
+          .sorted()
+          .toList();
+    }
+  }
+
+  /// A disk that fills after `changes` of the site's files have been changed, once.
+  private static final class Full implements FileWrites {
+    private int left;
+
+    Full(int changes) {
+      left = changes;
+    }
+
+    @Override
+    public void put(SitePath.Observation source, Path target) throws IOException {
+      step();
+      ATOMIC.put(source, target);
+    }
+
+    @Override
+    public void delete(Path target) throws IOException {
+      step();
+      ATOMIC.delete(target);
+    }
+
+    private void step() throws IOException {
+      if (left-- == 0) throw new IOException("The disk is full.");
+    }
+  }
+
+  /// A crash, or a disk that fills, at one durable step: the step with that number, or the first
+  /// rename onto a file of that name.
+  private static final class Stopping implements DurableFiles.Steps {
+    private final String name;
+    private final boolean crash;
+    private int left;
+    boolean stopped;
+
+    Stopping(int step, boolean crash) {
+      this.name = null;
+      this.left = step;
+      this.crash = crash;
+    }
+
+    Stopping(String name) {
+      this.name = name;
+      this.crash = false;
+    }
+
+    @Override
+    public void forceFile(Path file) throws IOException {
+      step(file);
+      DurableFiles.SYSTEM.forceFile(file);
+    }
+
+    @Override
+    public void move(Path temporary, Path target, CopyOption... options) throws IOException {
+      step(target);
+      DurableFiles.SYSTEM.move(temporary, target, options);
+    }
+
+    @Override
+    public void forceFolder(Path folder) throws IOException {
+      DurableFiles.SYSTEM.forceFolder(folder);
+    }
+
+    private void step(Path path) throws IOException {
+      if (stopped) return;
+      var here = name == null ? left-- == 0 : path.getFileName().toString().equals(name);
+      if (!here) return;
+      stopped = true;
+      if (crash) throw new Crashing.Crash();
+      throw new IOException("The disk is full.");
+    }
+  }
 
   private interface Edits {
     void make() throws IOException;
@@ -504,7 +961,7 @@ class HeldReviewTest {
   /// gone or different, and that each of `contents` is in a file of the site.
   private SavedKits savesAndCloses(Proposal proposal, String... contents) throws IOException {
     var before = files();
-    var saved = proposal.saveCopiesAndClose();
+    var saved = proposal.saveCopiesAndClose(Optional.empty()).copies();
     var after = files();
     assertTrue(after.entrySet().containsAll(before.entrySet()), before + " -> " + after);
     for (var text : contents) assertTrue(after.containsValue(text), text + " is gone: " + after);

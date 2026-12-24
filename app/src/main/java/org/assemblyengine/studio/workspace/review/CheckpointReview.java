@@ -295,6 +295,12 @@ final class CheckpointReview {
         compared.invalidations());
   }
 
+  /// Ends a held review by way of copies, which accepts the files as [#accept] does.
+  Proposal.ClosedByCopies closeWithCopies(Proposal proposal)
+      throws IOException, InterruptedException {
+    return proposal.saveCopiesAndClose(cellsPath().path());
+  }
+
   Proposal.Acceptance accept(Proposal proposal, Review reviewed)
       throws IOException, InterruptedException {
     return proposal.acceptForHistory(reviewed, cellsPath().path());

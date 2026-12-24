@@ -2,10 +2,12 @@ package org.assemblyengine.studio.workspace.review;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.text.Normalizer;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.checkpoint.Checkpoint;
@@ -84,6 +86,28 @@ final class ProposalHistory {
   static String keptMessage(Proposal.Acceptance decision) {
     // Neither does Keep, of a file the accepted checkpoint cannot account for.
     return "Changes kept." + leftAsTheyWere(decision, decision.files().after());
+  }
+
+  /// A kit that counts as put back under another spelling of its name is one no design finds, so a
+  /// review that closes on it names the file and the spelling. Says nothing when there is none.
+  static String respelledNote(Map<String, String> respelled) {
+    var note = new StringBuilder();
+    new TreeMap<>(respelled)
+        .forEach((path, spelled) -> {
+          if (Normalizer.normalize(path, Normalizer.Form.NFC)
+              .equals(Normalizer.normalize(spelled, Normalizer.Form.NFC)))
+            note.append(" The disk stores the name of ")
+                .append(path)
+                .append(" in another Unicode form.");
+          else
+            note.append(" On the disk, ")
+                .append(path)
+                .append(" is spelled ")
+                .append(spelled)
+                .append('.');
+        });
+    if (!note.isEmpty()) note.append(" A design finds a kit only under its exact name.");
+    return note.toString();
   }
 
   /// The files Keep left that the accepted side does not hold.

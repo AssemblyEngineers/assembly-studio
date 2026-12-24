@@ -9,6 +9,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -68,6 +69,7 @@ import org.assemblyengine.studio.workspace.review.DecisionSubject.Outcome;
 import org.assemblyengine.studio.workspace.review.ProposalWork.EditorApproval;
 import org.assemblyengine.studio.workspace.review.ProposalWork.EditorCommit;
 import org.assemblyengine.studio.workspace.review.ProposalWork.PreparedKeep;
+import org.assemblyengine.studio.workspace.review.ReviewDecisions.Admission;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.Block;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.Command;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.Decision;
@@ -769,7 +771,8 @@ public final class ProposalController
     var shown = review();
     if (solves.open() || shown == null || shown.compared().unrestored().isEmpty())
       return "No kit is holding this review open.";
-    return agentOwnsDisk() ? "Wait for Studio to finish opening the agent’s changes." : null;
+    if (agentOwnsDisk()) return "Wait for Studio to finish opening the agent’s changes.";
+    return saveCopiesAdmission() instanceof Block block ? block.reason() : editorReason(false);
   }
 
   private String agentFinishReason() {
@@ -1479,18 +1482,52 @@ public final class ProposalController
         problem -> finishAgentReviewFailed(problem, "Studio couldn’t close the unchanged review."));
   }
 
-  /// Closes a held review by way of copies, which changes no file the site has.
+  /// Closes a held review by way of copies. That accepts the files as they are, so it is admitted
+  /// and remembered as Keep is.
   private void saveCopiesAndClose() {
+    switch (saveCopiesAdmission()) {
+      case Block block -> {
+        endReviewDecision();
+        status.message(block.reason());
+      }
+      case Decision decision -> closeWithCopies(decision);
+    }
+  }
+
+  private Admission saveCopiesAdmission() {
+    return displayed
+        .decisions()
+        .admit(Command.KEEP_CHANGES, pane.proposalFiles.selectedPath(), editor.dirtyFiles());
+  }
+
+  private void closeWithCopies(Decision decision) {
     var owner = proposal();
-    boolean agent = owner.view().agentReview();
-    boolean reopened = owner.reopened();
+    var view = decision.view();
+    boolean agent = view.agentReview();
+    var shown = view.reopened() ? List.<Review.FileDiff>of() : decision.comparison().files();
+    var subject = DecisionSubject.capture(Outcome.KEEP, shown, displayed.revision(), editor);
+    // The accept also takes in the files kept one by one, and a held review's own changes.
+    var historyFiles = new LinkedHashSet<>(subject.paths());
+    view.decidedFiles()
+        .forEach((file, state) -> {
+          if (state == FileDecision.KEPT) historyFiles.add(Path.of(file));
+        });
+    if (view.reopened())
+      view.held().files().changes().forEach(change -> historyFiles.add(Path.of(change.path())));
     beginReviewDecision();
-    steps.checkpointStep(
-        owner::saveCopiesAndClose,
-        saved -> {
-          if (reopened) history.dropReopened();
+    keepWithEditorApproval(
+        subject,
+        historyFiles,
+        () ->
+            approval -> {
+              approval.reserve();
+              return checkpoints.closeWithCopies(owner);
+            },
+        closed -> {
+          if (view.reopened()) history.dropReopened();
+          history.remember(owner, closed.value().accepted(), List.of(), closed.admission());
           closeReview();
-          var says = "Review closed. " + copiesMade(saved);
+          var says = copiesMessage(closed.value(), owner.closedRespelled());
           // Kept until dismissed, since it is the one place that says where the copies are.
           status.result(says);
           if (agent) agentOutcome.accept(says);
@@ -1499,13 +1536,31 @@ public final class ProposalController
             finishAgentReviewFailed(problem, problem.getMessage() + " The review stays open."));
   }
 
+  /// Kept short, since the status bar cuts a long message and the last part says how to get back.
+  private static String copiesMessage(
+      Proposal.ClosedByCopies closed, Map<String, String> respelled) {
+    return "Review closed. "
+        + copiesMade(closed.copies())
+        + " Your files are kept. Undo "
+        + DesignHistory.acceptanceTitle(closed.accepted())
+        + " brings the review back."
+        + ProposalHistory.respelledNote(respelled);
+  }
+
   private static String copiesMade(SavedKits saved) {
-    if (saved.kits().isEmpty()) return "Every kit it held is on the site.";
-    var what =
-        saved.kits().size() == 1
-            ? "A copy of " + saved.kits().getFirst() + " is"
-            : "Copies of " + saved.kits().size() + " kits are";
-    return what + " in " + saved.folder() + ".";
+    var said = new ArrayList<String>();
+    if (saved.kits().size() == 1)
+      said.add("A copy of " + saved.kits().getFirst() + " is in " + saved.folder() + ".");
+    else if (!saved.kits().isEmpty())
+      said.add("Copies of " + saved.kits().size() + " kits are in " + saved.folder() + ".");
+    if (!saved.unread().isEmpty())
+      said.add(
+          "Studio couldn’t read its own stored copy of "
+              + String.join(", ", saved.unread())
+              + ", so no copy of "
+              + (saved.unread().size() == 1 ? "that kit" : "those kits")
+              + " was saved.");
+    return said.isEmpty() ? "Every kit it held is on the site." : String.join(" ", said);
   }
 
   private void finishKeptReview(Decision decision, DecisionSubject subject) {
@@ -1809,13 +1864,15 @@ public final class ProposalController
             decision.command().singleFile()
                 ? "Undid the agent’s changes to " + decision.files().getFirst().path() + ". "
                 : "Changes undone. ";
+        var spelled = closingSpellings();
         restored(
             agent,
             says
                 + "The agent’s version is saved as checkpoint "
                 + result.backup()
                 + "."
-                + result.notRestored(),
+                + result.notRestored()
+                + spelled,
             result.backup(),
             reloadFailures);
       }
@@ -1827,7 +1884,9 @@ public final class ProposalController
         } else closeReview();
         restored(
             agent,
-            restoreMessage(decision.rejection(result.restoration()), result) + result.notRestored(),
+            restoreMessage(decision.rejection(result.restoration()), result)
+                + result.notRestored()
+                + closingSpellings(),
             result.backup(),
             reloadFailures);
       }
@@ -1850,9 +1909,15 @@ public final class ProposalController
     } else {
       history.dropReopened();
       closeReview();
-      says = "Review closed. Your current files are kept." + putBack;
+      says = "Review closed. Your current files are kept." + putBack + closingSpellings();
     }
     decided(agent, CheckpointRestore.withReloadWarning(says, reloadFailures));
+  }
+
+  /// Which kits a review that has just closed leaves under another spelling, or nothing while it is
+  /// still open.
+  private String closingSpellings() {
+    return isOpen() ? "" : ProposalHistory.respelledNote(proposal().closedRespelled());
   }
 
   private static String restoreMessage(Rejection rejection, CheckpointReview.Restored result) {
@@ -1935,7 +2000,7 @@ public final class ProposalController
   /// A file Keep left is named in the message until the next step, and Details lists every one,
   /// since the status bar cuts a long list short.
   private void sayKept(Proposal.Acceptance decision) {
-    var says = ProposalHistory.keptMessage(decision);
+    var says = ProposalHistory.keptMessage(decision) + closingSpellings();
     var left = ProposalHistory.leftByKeep(decision);
     if (left.isEmpty()) decided(decision.agent(), says);
     else {

@@ -28,7 +28,15 @@ record ProposalState(
     List<String> acceptedSolve,
     Prior prior,
     Map<String, Decision> decisions,
-    long replayBefore) {
+    long replayBefore,
+    Closing closing) {
+  /// A close that is about to publish the checkpoint numbered `checkpoint`. The store and this
+  /// record are two files, so the record says what the open review becomes if only the store was
+  /// written: closed, with an accept to undo.
+  ///
+  /// @param agent whether the closing review is of an agent's changes
+  record Closing(long checkpoint, boolean agent) {}
+
   record Decision(boolean kept, String digest, FileChange.Kind kind, long saved) {}
 
   /// The history an unused agent turn or extension draft can give back.
@@ -59,7 +67,8 @@ record ProposalState(
           readAcceptedSolve(json.get("accepted_solve")),
           prior,
           readDecisions(json.get("decisions")),
-          number(json.get("replay_before")));
+          number(json.get("replay_before")),
+          readClosing(json.get("closing")));
     } catch (RuntimeException unreadable) {
       throw new IOException("The proposal state is unreadable: " + state, unreadable);
     }
@@ -86,7 +95,23 @@ record ProposalState(
         acceptance.solveFiles(),
         Prior.NONE,
         Map.of(),
-        acceptance.files().before().id());
+        acceptance.files().before().id(),
+        null);
+  }
+
+  ProposalState closingAt(long next, boolean closingAgent) {
+    return new ProposalState(
+        checkpoint,
+        open,
+        undoable,
+        manual,
+        agent,
+        source,
+        acceptedSolve,
+        prior,
+        decisions,
+        replayBefore,
+        new Closing(next, closingAgent));
   }
 
   boolean describes(Replay held) {
@@ -98,6 +123,7 @@ record ProposalState(
   }
 
   ProposalState resume(long current, boolean hasPrevious) {
+    if (publishedClose(current)) return closedByClose(current, hasPrevious);
     if (current != 0 && current == checkpoint) {
       if (open) return this;
       return closed(current, undoable && hasPrevious, manual, source, acceptedSolve);
@@ -106,14 +132,39 @@ record ProposalState(
       return closed(
           current, prior.undoable() && hasPrevious, manual, prior.source(), acceptedSolve);
     }
-    // A solve Undo returns to a manual checkpoint with no held Review.
-    if (current != 0 && current == replayBefore && !hasPrevious && !acceptedSolve.isEmpty()) {
+    if (solveUndone(current, hasPrevious)) {
       return closed(current, false, true, null, List.of());
     }
     // Older turns recorded the right to undo but did not record the retained checkpoint id.
     // They can recover an ordinary undo, never a solve path or a named extension.
     boolean legacyUndo = prior.checkpoint() == 0 && prior.undoable();
     return closed(current, hasPrevious && (undoable || legacyUndo), false, null, List.of());
+  }
+
+  /// A solve Undo returns to a manual checkpoint with no held Review.
+  private boolean solveUndone(long current, boolean hasPrevious) {
+    return current != 0 && current == replayBefore && !hasPrevious && !acceptedSolve.isEmpty();
+  }
+
+  private boolean publishedClose(long current) {
+    return closing != null && current != 0 && current == closing.checkpoint();
+  }
+
+  /// The close this record announced was published, and the record after it was not written.
+  private ProposalState closedByClose(long current, boolean hasPrevious) {
+    var origin = closing.agent() ? null : source;
+    return new ProposalState(
+        current,
+        false,
+        hasPrevious,
+        false,
+        closing.agent(),
+        origin,
+        List.of(),
+        Prior.NONE,
+        Map.of(),
+        0,
+        null);
   }
 
   private ProposalState closed(
@@ -128,7 +179,8 @@ record ProposalState(
         undo ? solve : List.of(),
         Prior.NONE,
         Map.of(),
-        0);
+        0,
+        null);
   }
 
   private static List<String> readAcceptedSolve(Object value) {
@@ -137,6 +189,13 @@ record ProposalState(
     if (!accepted.isEmpty() && !SolverOffer.DATA.matcher(accepted.getFirst()).matches())
       throw new IllegalArgumentException("Invalid accepted solve result path");
     return accepted;
+  }
+
+  private static Closing readClosing(Object value) {
+    if (value == null) return null;
+    var closing = Json.object(value);
+    return new Closing(
+        number(closing.get("checkpoint")), Boolean.TRUE.equals(closing.get("agent")));
   }
 
   private static NamedSource readSource(Object value) {
@@ -195,6 +254,8 @@ record ProposalState(
     record.put("manual", manual);
     record.put("agent", agent);
     record.put("decisions", rows);
+    if (closing != null)
+      record.put("closing", Map.of("checkpoint", closing.checkpoint(), "agent", closing.agent()));
     var text = Json.encode(record) + "\n";
     var folder = state.getParent();
     Files.createDirectories(folder);
