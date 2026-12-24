@@ -106,6 +106,55 @@ class KitRefusedSaveTest {
     }
   }
 
+  /// A kit can be too large for the request that paints it, which is made as the stroke's turn
+  /// comes, with the save already waiting.
+  @Test
+  void aSaveBehindAPaintRequestThatCannotBeMadeSaysWhyAndNothingIsSaved() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      site.engine.hold();
+      KitSite.paint(editor);
+      edt(() -> {
+        editor.moveTo(0, 0);
+        editor.paintCell();
+        return null;
+      });
+      site.engine.cannotAsk("ae/workspace/paint", new OutOfMemoryError("Java heap space"));
+
+      var saved = edt(() -> site.view.kitPanes().save(editor));
+      refuse(site);
+
+      assertEquals(Optional.of("Studio didn’t save " + PATH + "."), answer(saved));
+      assertEquals(
+          "Studio didn’t save "
+              + PATH
+              + ". Studio ran out of memory asking the engine to paint. Nothing was painted.",
+          site.status());
+      assertEquals(KitSite.TEXT, site.text());
+    }
+  }
+
+  @Test
+  void aSaveBehindAPaintReplyStudioCannotReadSaysItWasStudio() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      site.engine.unreadable("ae/workspace/paint", new OutOfMemoryError("Java heap space"));
+      site.engine.hold();
+      KitSite.paint(editor);
+
+      var saved = edt(() -> site.view.kitPanes().save(editor));
+      refuse(site);
+
+      assertEquals(Optional.of("Studio didn’t save " + PATH + "."), answer(saved));
+      assertEquals(
+          "Studio didn’t save "
+              + PATH
+              + ". Studio ran out of memory reading the engine’s reply. Nothing was painted.",
+          site.status());
+      assertEquals(KitSite.TEXT, site.text());
+    }
+  }
+
   /// Paints a cell from the grid and leaves the engine to answer it.
   private static KitEditor holdAStroke(KitSite site) throws Exception {
     var editor = site.openGrid();
