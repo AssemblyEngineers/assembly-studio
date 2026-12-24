@@ -108,7 +108,7 @@ class SolvePreviewListWindowTest {
     assertEquals(outside, edt(SolvePreviewListWindowTest::focused));
   }
 
-  // Plant: Enter on a finding is taken by its text, which only beeps.
+  // Plant: Enter on a focused finding stops at its text and never reaches the card.
   @Test
   void enterOnAFindingStartsTheSolveThatCanStart() throws Exception {
     show(
