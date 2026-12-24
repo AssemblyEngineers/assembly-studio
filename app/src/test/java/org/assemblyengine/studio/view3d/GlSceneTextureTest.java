@@ -16,12 +16,17 @@ import static org.lwjgl.opengl.GL11C.glGetInteger;
 import static org.lwjgl.opengl.GL11C.glGetTexLevelParameteri;
 
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
 
 @EnabledOnOs(OS.MAC)
 class GlSceneTextureTest {
@@ -29,6 +34,11 @@ class GlSceneTextureTest {
   private static final int UNIT = VertexLayout.UNITS;
   private static final float[] IDENTITY = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
   private static final List<TileMesh> NO_MESHES = List.of();
+  private static final String RED = "minecraft:block/red";
+  private static final String GREEN = "minecraft:block/green";
+  private static final String BLUE = "minecraft:block/blue";
+
+  @TempDir Path temporary;
 
   @Test
   void warmupAndDrawingKeepTheAtlasSampleableAndPreserveFaceCoverage() {
@@ -59,6 +69,75 @@ class GlSceneTextureTest {
         scene.release();
       }
     }
+  }
+
+  // A world loaded again reads the same archive anew, and places each texture in the order it is
+  // first asked for.
+  @Test
+  void theAtlasOfAnotherReaderWithAsManyTexturesReplacesTheOneHeld() throws IOException {
+    var archive = colors();
+    var held = reader(archive, RED, BLUE);
+    var next = reader(archive, BLUE, RED);
+    drawsRedAfter(held, next, RED);
+  }
+
+  @Test
+  void theAtlasOfAnotherReaderWithMoreTexturesIsNotTakenForTheOneHeldGrown() throws IOException {
+    var archive = colors();
+    // The one held settles its first row, where the next has another texture.
+    var held = reader(archive, BLUE);
+    var next = reader(archive, RED, GREEN, BLUE);
+    drawsRedAfter(held, next, BLUE);
+  }
+
+  /// Draws `first` of the held atlas, and then the red texture of the next one.
+  private void drawsRedAfter(AtlasBuilder held, AtlasBuilder next, String first) {
+    try (var context = GlContext.create()) {
+      var scene = new GlScene();
+      var surface = new FrameBuffer();
+      try {
+        surface.resize(SIZE, SIZE);
+        surface.bind();
+        render(scene, surface, showing(held, first), held.atlas());
+        var drawn = render(scene, surface, showing(next, RED), next.atlas()).getRGB(16, 16);
+        assertEquals(0xFF800000, drawn, context::description);
+      } finally {
+        surface.release();
+        scene.release();
+      }
+    }
+  }
+
+  private Path colors() throws IOException {
+    var archive = temporary.resolve("colors.zip");
+    TestTiles.archive(
+        archive,
+        Map.of(
+            "assets/minecraft/textures/block/red.png", TestTiles.image(1, 1, 0xFFFF0000),
+            "assets/minecraft/textures/block/green.png", TestTiles.image(1, 1, 0xFF00FF00),
+            "assets/minecraft/textures/block/blue.png", TestTiles.image(1, 1, 0xFF0000FF)));
+    return archive;
+  }
+
+  private static AtlasBuilder reader(Path archive, String... asked) throws IOException {
+    var reader = new AtlasBuilder("sha256:colors", Optional.of(archive));
+    reader.slots(List.of(asked));
+    return reader;
+  }
+
+  /// A face across the picture that samples the middle of the texture's cell.
+  private static TileMesh showing(AtlasBuilder reader, String texture) {
+    var cell = reader.cellOf(reader.slots(List.of(texture))[0]);
+    int grid = reader.side() / reader.cell();
+    var vertices =
+        ByteBuffer.allocateDirect(VertexLayout.BYTES_PER_QUAD).order(ByteOrder.LITTLE_ENDIAN);
+    face(vertices, -UNIT, 0, VertexLayout.FLAG_TINTED, 255, 255, 255);
+    for (int corner = 0; corner < 4; corner++) {
+      int at = corner * TileMesh.VERTEX_BYTES + 6;
+      vertices.putShort(at, (short) ((2 * cell.column() + 1) * 0xffff / (2 * grid)));
+      vertices.putShort(at + 2, (short) ((2 * cell.row() + 1) * 0xffff / (2 * grid)));
+    }
+    return new TileMesh("face", 0, vertices.flip(), 1, new Bounds(0, 0, -1, 1, -1, 1, -1, 1));
   }
 
   private static TileMesh overlappingFaces() {
