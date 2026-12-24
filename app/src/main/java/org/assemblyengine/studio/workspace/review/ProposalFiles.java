@@ -690,7 +690,7 @@ final class ProposalFiles extends StudioPanel {
     var why = Availability.of(actions, "view.findings").reason();
     Buttons.block(showAll, why);
     findingSection.setVisible(held || !findings.isEmpty() || stoppingElsewhere > 0);
-    long stopping = findings.stream().filter(Finding::isError).count();
+    long stopping = findings.stream().filter(Finding::stopsPlan).count();
     // Keep is the pane's main action only once a current check has found nothing that stops a
     // plan. Before the first check is in, nothing is known, and nothing is recommended.
     Buttons.main(acceptAll, known && stopping + stoppingElsewhere == 0);
