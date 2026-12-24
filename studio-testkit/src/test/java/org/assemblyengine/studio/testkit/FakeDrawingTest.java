@@ -62,6 +62,47 @@ class FakeDrawingTest {
     });
   }
 
+  @Test
+  void aRegistrationWithoutASupplierIsRefused() {
+    onEdt(context -> {
+      assertThrows(NullPointerException.class, () -> context.overlay("none", null));
+      assertEquals(List.of(), context.overlayIds());
+      assertEquals(List.of(), context.outstandingRegistrations());
+    });
+  }
+
+  @Test
+  void whatWasReadStaysAsReadWhenTheSourceChangesItsLists() {
+    onEdt(context -> {
+      var source = line("Deck");
+      var lines = new java.util.ArrayList<>(source.lines);
+      var bands = new java.util.ArrayList<ProfileSource.Band>();
+      var markers = new java.util.ArrayList<>(List.of(marker("p1", 2)));
+      source.lines = lines;
+      source.bands = bands;
+      source.markers = markers;
+      context.profile("section", source);
+      var read = context.readProfile("section");
+      lines.clear();
+      markers.clear();
+      assertEquals(1, read.lines().size());
+      assertEquals(1, read.markers().size());
+      assertEquals(read, context.readProfile("section"));
+    });
+  }
+
+  @Test
+  void aMarkerPastTheLastRunLengthensTheSection() {
+    onEdt(context -> {
+      var source = line("Deck");
+      source.markers = List.of(marker("far", 14));
+      context.profile("section", source);
+      context.pickProfileDistance(14);
+      assertEquals(14, source.picks.getLast().distance());
+      assertThrows(IllegalArgumentException.class, () -> context.pickProfileDistance(14.5));
+    });
+  }
+
   private static Viewport.Line stroke(String color, String size) {
     return new Viewport.Line(at(0, 0, 0), at(1, 0, 0), color, size);
   }
@@ -247,6 +288,9 @@ class FakeDrawingTest {
     var nowhere = line("Deck");
     nowhere.selectedAt = OptionalDouble.of(Double.NaN);
     unreadable(nowhere, "The selected distance of a profile must be finite and not negative.");
+    var endless = line("Deck");
+    endless.selectedAt = OptionalDouble.of(Double.POSITIVE_INFINITY);
+    unreadable(endless, "The selected distance of a profile must be finite and not negative.");
   }
 
   @Test
