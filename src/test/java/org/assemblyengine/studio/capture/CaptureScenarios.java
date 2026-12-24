@@ -879,6 +879,51 @@ final class CaptureScenarios {
           stage.edt(() -> WorkspaceParts.openText(stage.workspace(), file));
           stage.await("the tab's mark", () -> saysErrors(stage.frame()));
         });
+    add(
+        "kit-text-painted",
+        "A kit's text beside its grid, holding the cell just painted and not yet saved",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        CaptureScenarios::openPaintedText);
+    add(
+        "kit-text-unreadable",
+        "A kit typed into a text that can't be read, with its findings in the grid's place",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          openKit(stage, "wall");
+          awaitKit(stage, "kitGrid");
+          openWallText(stage);
+          stage.edt(() -> WorkspaceParts.typeOver(stage.workspace(), "....l....", "....z...."));
+          awaitKit(stage, "kitFinding");
+          stage.await("the tab's mark", () -> saysErrors(stage.frame()));
+        });
+    add(
+        "kit-conflict",
+        "A kit's text with unsaved painting whose file another program has written since",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          openPaintedText(stage);
+          var editor = shownKit(stage);
+          Files.writeString(editor.file(), "\n# Written by another program.\n", APPEND);
+          awaitKit(stage, "editorDiskChanged");
+          awaitKitStatus(stage, "changed on disk");
+        });
+  }
+
+  /// Paints a cell of the wall kit and opens its text beside the grid.
+  private static void openPaintedText(CaptureStage stage) throws Exception {
+    var editor = paintWall(stage);
+    var saved = Files.readString(editor.file());
+    stage.await("the cell in the text", () -> !editor.text().equals(saved));
+    openWallText(stage);
+  }
+
+  private static void openWallText(CaptureStage stage) throws Exception {
+    var file = Path.of("data/kits/wall.aekit");
+    stage.edt(() -> WorkspaceParts.openText(stage.workspace(), file));
+    stage.await("the kit's text", () -> WorkspaceParts.showsText(stage.workspace(), file));
   }
 
   private void kitPreview() {
