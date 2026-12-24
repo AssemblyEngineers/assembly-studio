@@ -481,7 +481,7 @@ class KitWorkspaceTest {
       });
       awaitState(
           () -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text tab");
-      assertEquals(List.of(), site.panes());
+      assertEquals(List.of("Kit wall.aekit"), site.panes(), "the pane stays as a view");
     }
   }
 
@@ -503,16 +503,12 @@ class KitWorkspaceTest {
   }
 
   @Test
-  void unsavedPaintingStaysThroughAnEngineRestartAndThenSaves() throws Exception {
+  void unsavedPaintingStaysThroughAnEngineRestartAndSavesWithoutOne() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
       var editor = site.openGrid();
       KitSite.paint(editor);
+      site.painted();
       site.engine.state(LanguageServer.State.STOPPED);
-      var refused = edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS);
-      assertEquals(
-          Optional.of(
-              "The engine stopped. Your painting is still open. Save when the engine is ready."),
-          refused);
       edt(() -> {
         assertSame(editor, site.inPane("kitEditor"), "the grid still shows while stopped");
         return null;
@@ -525,6 +521,7 @@ class KitWorkspaceTest {
         assertTrue(editor.changed());
         return null;
       });
+      site.engine.state(LanguageServer.State.STOPPED);
       var saved = edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS);
       assertEquals(Optional.empty(), saved);
       assertEquals(KitSite.TEXT.replace("|s.|", "|sw|"), site.text());
@@ -532,7 +529,7 @@ class KitWorkspaceTest {
   }
 
   @Test
-  void theLetterOfANewPaintIsAskedForAgainWhenTheEngineComesBackAndIsSaved() throws Exception {
+  void aStrokeWithoutAnEngineIsRefusedAndTheNextAfterItIsGivenItsLetter() throws Exception {
     var kit = "stone=s lamp\n[wall]\nleft |s.| right\n";
     try (var site = KitSite.open(temporary, kit)) {
       var editor = site.openGrid();
@@ -544,16 +541,20 @@ class KitWorkspaceTest {
         editor.chooseFill("lamp");
         editor.moveTo(1, 0);
         editor.paintCell();
-        assertEquals("lamp, role, new letter on save, key 2", paintRow(editor));
+        assertEquals("", editor.kit().sections().getFirst().cell(1, 0), "nothing painted");
+        assertFalse(editor.changed());
         return null;
       });
       site.engine.state(LanguageServer.State.READY);
-      awaitState(
-          () -> paintRow(editor).equals("lamp, role, new letter a on save, key 2"),
-          "the letter the engine gives");
+      edt(() -> {
+        editor.paintCell();
+        return null;
+      });
+      site.painted();
+      awaitState(() -> paintRow(editor).equals("lamp, role, letter a, key 2"), "its letter");
       var saved = edt(() -> site.view.kitPanes().save(editor));
       assertEquals(Optional.empty(), saved.get(10, TimeUnit.SECONDS));
-      assertEquals("stone=s lamp lamp=a\n[wall]\nleft |sa| right\n", site.text());
+      assertNotEquals(KitSite.KIT, edt(() -> site.view.editorPanel().currentFile()));
     }
   }
 
@@ -601,7 +602,13 @@ class KitWorkspaceTest {
         editor.moveTo(1, 0);
         editor.paintCell();
         assertFalse(editor.changed());
-        assertNull(site.inPane("kitOpenAsText"), "a library's text tab would take edits");
+        ((JButton) site.inPane("kitOpenAsText")).doClick();
+        return null;
+      });
+      awaitState(
+          () -> locked.equals(site.view.editorPanel().currentFile()), "the library kit's text");
+      edt(() -> {
+        assertFalse(site.view.editorPanel().current().editor.area().isEditable());
         return null;
       });
       assertEquals(KitSite.TEXT, Files.readString(site.root.resolve(locked)));
@@ -671,7 +678,7 @@ class KitWorkspaceTest {
       });
       awaitState(
           () -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text tab");
-      assertEquals(List.of(), site.panes());
+      assertEquals(List.of("Kit wall.aekit"), site.panes(), "the pane stays as a view");
     }
   }
 
@@ -681,6 +688,9 @@ class KitWorkspaceTest {
       site.openGrid();
       Files.writeString(
           site.root.resolve(KitSite.KIT), KitSite.TEXT + "! the legend names no paint\n");
+      // The engine reports on a file it has read, by which time the kit's tab has followed it.
+      awaitState(
+          () -> site.tab().editor.area().getText().contains("!"), "the tab to follow the file");
       var finding = finding(4);
       site.engine.diagnostics(List.of(finding));
       edt(() -> {
@@ -689,32 +699,27 @@ class KitWorkspaceTest {
       });
       awaitState(
           () -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text tab");
-      assertEquals(List.of(), site.panes());
-      assertFalse(edt(() -> site.view.siteActions().has(KitPanes.SAVE)));
+      assertEquals(List.of("Kit wall.aekit"), site.panes(), "the pane stays as a view");
     }
   }
 
   @Test
   void aKitChangedOnDiskIsReadAgainWhenTheBuilderChoosesToReload() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
-      var old = site.openGrid();
-      KitSite.paint(old);
+      var editor = site.openGrid();
+      KitSite.paint(editor);
       var theirs = KitSite.TEXT.replace("|s.|", "|.w|");
       Files.writeString(site.root.resolve(KitSite.KIT), theirs);
-      var saved =
-          edt(() -> {
-            site.standIns.saveConflict.set(path -> KitEditor.RELOAD);
-            return site.view.kitPanes().save(old);
-          });
-      assertEquals(
-          Optional.of("Reloaded data/kits/wall.aekit from disk."), saved.get(10, TimeUnit.SECONDS));
-      var replacement = site.grid();
-      edt(() -> {
-        assertNotSame(old, replacement);
-        assertEquals("wood", replacement.kit().sections().getFirst().cell(1, 0));
-        assertFalse(replacement.changed());
-        return null;
-      });
+      edt(
+              () -> {
+                site.standIns.saveConflict.set(path -> KitEditor.RELOAD);
+                return site.view.kitPanes().save(editor);
+              })
+          .get(10, TimeUnit.SECONDS);
+      awaitState(
+          () -> "wood".equals(editor.kit().sections().getFirst().cell(1, 0)) && !editor.changed(),
+          "the grid of the file's text");
+      assertEquals("Reloaded data/kits/wall.aekit.", site.status());
       assertEquals(theirs, site.text());
     }
   }

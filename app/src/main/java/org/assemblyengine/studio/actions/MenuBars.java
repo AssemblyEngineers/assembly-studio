@@ -551,7 +551,13 @@ public final class MenuBars {
           // added even when empty and hides itself until it has items.
           view.add(menu(LAYOUT_MENU, 'L', context, surface));
           addItems(
-              view, context, surface, SEPARATOR, "view.soft-wrap-source", "view.show-commands");
+              view,
+              context,
+              surface,
+              SEPARATOR,
+              "kit.switch-view",
+              "view.soft-wrap-source",
+              "view.show-commands");
           var themes =
               menu(
                   "Theme",

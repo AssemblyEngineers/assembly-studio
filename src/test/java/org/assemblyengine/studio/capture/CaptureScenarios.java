@@ -956,6 +956,13 @@ final class CaptureScenarios {
     return KitPreviewFixtures.refusing(new ServeRefusal(-32601, "Method not found", Map.of()));
   }
 
+  /// Waits until the head of the shown grid says `words`.
+  private static void awaitKitStatus(CaptureStage stage, String words) throws Exception {
+    stage.await(
+        "the grid to say " + words,
+        () -> stage.named(JLabel.class, "kitStatus").getText().contains(words));
+  }
+
   private void kitDisk() {
     add(
         "kit-changed-on-disk",
@@ -965,7 +972,7 @@ final class CaptureScenarios {
         stage -> {
           var editor = paintWall(stage);
           Files.writeString(editor.file(), "\n# Written by another program.\n", APPEND);
-          stage.await("the change", () -> editor.outsideChange() != null);
+          awaitKitStatus(stage, "changed on disk");
         });
     add(
         "kit-unreadable",
@@ -976,7 +983,7 @@ final class CaptureScenarios {
           var editor = paintWall(stage);
           // No UTF-8 text starts with these bytes.
           Files.write(editor.file(), new byte[] {(byte) 0xff, (byte) 0xfe});
-          stage.await("the notice", () -> editor.outsideChange() != null);
+          awaitKitStatus(stage, "can’t be read");
         });
     add(
         "kit-deleted",
@@ -988,22 +995,19 @@ final class CaptureScenarios {
           awaitKit(stage, "kitGrid");
           var editor = shownKit(stage);
           Files.delete(editor.file());
-          stage.await("the deletion", () -> editor.outsideChange() != null);
+          awaitKitStatus(stage, "was deleted");
         });
     add(
-        "kit-save-all-refused",
-        "Save all with two painted kits and no engine to write them, both named",
-        SiteKind.KIT_PAINTS,
+        "kit-painting-without-engine",
+        "A kit's grid after the engine is disconnected, saying that painting waits for it",
+        SiteKind.KITS,
         List.of(SMALL, LAPTOP),
         stage -> {
-          paintNewLetters(stage, 2);
-          openKit(stage, "full");
-          stage.await("the second kit", () -> "data/kits/full.aekit".equals(shownPath(stage)));
-          stage.edt(() -> press(stage.named(JComponent.class, "kitGrid"), "SPACE"));
+          openKit(stage, "wall");
+          awaitKit(stage, "kitGrid");
           stage.await("the engine", () -> available(stage, "language.disconnect"));
           stage.run("language.disconnect");
-          stage.run("file.save-all");
-          stage.await("the refusals", () -> CaptureStage.mentions(stage.frame(), "full.aekit"));
+          awaitKitStatus(stage, "Painting waits");
         });
   }
 
@@ -1020,11 +1024,6 @@ final class CaptureScenarios {
 
   private static KitEditor shownKit(CaptureStage stage) throws Exception {
     return CaptureStage.ask(() -> stage.named(KitEditor.class, "kitEditor"));
-  }
-
-  private static String shownPath(CaptureStage stage) {
-    var editor = stage.named(KitEditor.class, "kitEditor");
-    return editor == null ? null : editor.shownPath();
   }
 
   private void kitPaints() {

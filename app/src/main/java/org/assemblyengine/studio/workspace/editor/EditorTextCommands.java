@@ -54,12 +54,21 @@ public final class EditorTextCommands {
 
   public boolean canUndo() {
     var tab = files.current();
-    return !history.replaying() && gate.canEdit(tab) && tab.editor.area().canUndo();
+    return !history.replaying()
+        && gate.canEdit(tab)
+        && (tab.editor.area().canUndo() || painting(tab));
   }
 
   public boolean canRedo() {
     var tab = files.current();
-    return !history.replaying() && gate.canEdit(tab) && tab.editor.area().canRedo();
+    return !history.replaying()
+        && gate.canEdit(tab)
+        && (tab.editor.area().canRedo() || painting(tab));
+  }
+
+  // Painted cells on their way are a step that the text's history does not hold yet.
+  private static boolean painting(EditorPanel.Tab tab) {
+    return tab.kit != null && tab.kit.pending();
   }
 
   public boolean nextTab() {

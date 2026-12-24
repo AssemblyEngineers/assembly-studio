@@ -339,6 +339,12 @@ public final class Actions {
     addKeyedLocal("render.reset-camera", "Reset camera", "HOME", "HOME", "render camera default");
     // A kit's bay preview, whose keys are bound only while it has focus. The arrows nudge grips
     // and W, A, S and D move the Render camera, so this takes Shift with I, J, K and L.
+    addKeyedLocal(
+        "kit.switch-view",
+        "Switch between grid and text",
+        "shift meta G",
+        "shift ctrl G",
+        "kit aekit paint");
     addKeyedLocal("kit.orbit-left", "Orbit kit preview left", "shift J", "shift J", "kit camera");
     addKeyedLocal("kit.orbit-right", "Orbit kit preview right", "shift L", "shift L", "kit camera");
     addKeyedLocal("kit.orbit-up", "Orbit kit preview up", "shift I", "shift I", "kit camera");
@@ -821,6 +827,7 @@ public final class Actions {
     return switch (id) {
       case "file.open-plan",
           "file.open-kit",
+          "kit.switch-view",
           "file.new-design",
           "finding.move-block",
           "file.dismiss-move-notice",

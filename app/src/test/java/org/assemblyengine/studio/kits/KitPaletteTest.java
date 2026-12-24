@@ -18,7 +18,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import javax.swing.Icon;
@@ -28,7 +30,7 @@ import javax.swing.JList;
 import javax.swing.JPanel;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.documents.StudioDocument;
-import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
@@ -77,16 +79,16 @@ class KitPaletteTest {
   }
 
   @Test
-  void aPaintInUseSaysTheLetterASaveAddsInTheRowAndOfTheCell() throws Exception {
+  void aPaintedPaintSaysTheLetterItsStrokeAddedInTheRowAndOfTheCell() throws Exception {
     var editor = open(KIT);
     onEdt(() -> {
       paint(editor, "lamp", 1, 0);
       return null;
     });
-    awaitRow(editor, 1, "lamp, role, new letter a on save, key 2");
+    awaitRow(editor, 1, "lamp, role, letter a, key 2");
     onEdt(() -> {
       assertEquals(
-          "wall, column 2, row 1, lamp, new letter a on save",
+          "wall, column 2, row 1, lamp, letter a",
           editor.grid().getAccessibleContext().getAccessibleDescription());
       editor.moveTo(0, 0);
       assertEquals(
@@ -172,6 +174,7 @@ class KitPaletteTest {
             .collect(Collectors.joining(" "));
     var editor = open(roles + " lamp post\n[wall]\nleft |...| right\n");
     awaitRow(editor, 26, "post, role, new letter z if painted");
+    engine.hold();
     onEdt(() -> {
       paint(editor, "lamp", 0, 0);
       return null;
@@ -324,20 +327,23 @@ class KitPaletteTest {
     awaitRow(editor, 26, "post, role, new letter z if painted");
     onEdt(() -> {
       paint(editor, "lamp", 0, 0);
-      return null;
-    });
-    awaitRow(editor, 25, "lamp, role, new letter z on save");
-    awaitRow(editor, 26, "post, role, no letter left");
-    onEdt(() -> {
       paint(editor, "post", 1, 0);
       assertEquals("", editor.kit().sections().getFirst().cell(1, 0), "nothing painted");
       assertEquals(
           "Your new paints take the last of the 26 letters, so post can’t have one.",
           label(editor, "kitStatus").getText());
       assertEquals("No letter left", words(cell(editor, 26)).getLast());
-      // Painting over the only cell of the other paint frees the letter for this one.
-      paint(editor, "post", 0, 0);
-      assertEquals("post", editor.kit().sections().getFirst().cell(0, 0));
+      return null;
+    });
+    awaitRow(editor, 25, "lamp, role, letter z");
+    onEdt(() -> {
+      // The legend keeps the letter though no cell uses it, as the text does.
+      paint(editor, "", 0, 0);
+      paint(editor, "post", 1, 0);
+      assertEquals("", editor.kit().sections().getFirst().cell(1, 0));
+      assertEquals(
+          "The legend already uses all 26 letters, so post can’t have one.",
+          label(editor, "kitStatus").getText());
       return null;
     });
   }
@@ -362,42 +368,60 @@ class KitPaletteTest {
   }
 
   @Test
-  void anAnswerToAnOlderPaintingIsDropped() throws Exception {
-    var editor = open(KIT);
-    awaitRow(editor, 3, "web, brace, new letter a if painted, key 4");
-    engine.hold();
-    onEdt(() -> {
-      // The first question has the lamp alone, and the second has the web ahead of it.
-      paint(editor, "lamp", 1, 0);
-      paint(editor, "web", 0, 0);
-      return null;
-    });
-    engine.releaseNewestFirst();
-    awaitRow(editor, 3, "web, brace, new letter a on save, key 4");
-    awaitRow(editor, 1, "lamp, role, new letter b on save, key 2");
-    // The older reply was queued before these two settled, so it has been handled by now.
-    onEdt(() -> {
-      assertEquals("lamp, role, new letter b on save, key 2", spoken(editor, 1));
-      return null;
-    });
+  void anAnswerToAnOlderPaintingIsDropped() {
+    var asked = new ArrayList<CompletableFuture<KitPainting.Painted>>();
+    var paints =
+        List.of(
+            new KitDetails.Paint("lamp", false, List.of("minecraft:lantern")),
+            new KitDetails.Paint("web", true, List.of("minecraft:cobweb")));
+    var details = new KitDetails(paints, List.of(), List.of(new KitDetails.Spot(0, 0)));
+    var fills =
+        List.of(
+            new Contributions.Fill("lamp", "lamp", "kit-paint-1"),
+            new Contributions.Fill("web", "web", "kit-paint-2"));
+    var letters =
+        new KitLetters(
+            (original, grids) -> {
+              var answer = new CompletableFuture<KitPainting.Painted>();
+              asked.add(answer);
+              return answer;
+            },
+            details,
+            () -> {});
+    letters.follow(KIT, details, wall(fills, "lamp", ""));
+    letters.follow(KIT, details, wall(fills, "web", "lamp"));
+
+    asked.getLast().complete(lettered(details, "web", "a", "lamp", "b"));
+    asked.getFirst().complete(lettered(details, "lamp", "a"));
+
+    assertEquals(Optional.of("b"), letters.letter("lamp"), "the newer painting's letter");
+  }
+
+  private static Contributions.Kit wall(List<Contributions.Fill> fills, String... cells) {
+    return new Contributions.Kit(
+        fills, List.of(new Contributions.Section("wall", cells.length, 1, 1, List.of(cells))));
+  }
+
+  /// The engine's answer that adds these paint and letter pairs to the legend.
+  private static KitPainting.Painted lettered(KitDetails details, String... pairs) {
+    var added = new ArrayList<KitDetails.Letter>();
+    for (int i = 0; i < pairs.length; i += 2)
+      added.add(new KitDetails.Letter(pairs[i + 1], pairs[i]));
+    return KitPainting.Painted.of(
+        "painted", List.of(), new KitDetails(details.paints(), added, details.spots()));
   }
 
   @Test
   void lettersTheEngineCouldNotGiveAreAskedForAgain() throws Exception {
+    engine.refusePaints(new ServeRefusal(-32803, "Unreadable kit", Map.of()));
     var editor = open(KIT);
-    awaitRow(editor, 1, "lamp, role, new letter a if painted, key 2");
-    engine.state(LanguageServer.State.STOPPED);
-    onEdt(() -> {
-      paint(editor, "lamp", 1, 0);
-      assertEquals("lamp, role, new letter on save, key 2", spoken(editor, 1));
-      return null;
-    });
-    engine.state(LanguageServer.State.READY);
+    awaitRow(editor, 1, "lamp, role, new letter if painted, key 2");
+    engine.refusePaints(null);
     onEdt(() -> {
       editor.engineChanged();
       return null;
     });
-    awaitRow(editor, 1, "lamp, role, new letter a on save, key 2");
+    awaitRow(editor, 1, "lamp, role, new letter a if painted, key 2");
   }
 
   @Test
@@ -420,12 +444,8 @@ class KitPaletteTest {
 
   @Test
   void aReadOnlyKitShowsNoLetterToComeAndAsksForNone() throws Exception {
-    var grids = grids(write(KIT));
-    var editor =
-        onEdt(() -> {
-          StudioTheme.install(Theme.DARK);
-          return KitEditor.readOnly(write(KIT), "wall.aekit", grids, "It is in a library.");
-        });
+    var file = write(KIT).path();
+    var editor = TextGrid.open(engine.server(), file, KIT, "It is in a library.").editor;
     onEdt(() -> {
       assertEquals("lamp, role, no letter", spoken(editor, 1));
       assertEquals("stone, role, letter s", spoken(editor, 0));
@@ -474,19 +494,8 @@ class KitPaletteTest {
     }
   }
 
-  private EngineKits.Grids grids(StudioDocument document) throws Exception {
-    var kits = new EngineKits(engine.server());
-    var reading = onEdt(() -> kits.read(document.text())).get(10, TimeUnit.SECONDS);
-    return (EngineKits.Grids) reading;
-  }
-
   private KitEditor open(String kit) throws Exception {
-    var document = write(kit);
-    var grids = grids(document);
-    return onEdt(() -> {
-      StudioTheme.install(Theme.DARK);
-      return new KitEditor(document, "wall.aekit", grids, new EngineKits(engine.server()));
-    });
+    return TextGrid.open(engine.server(), write(kit).path(), kit, null).editor;
   }
 
   private static JLabel named(Container container, String name) {

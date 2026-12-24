@@ -12,7 +12,6 @@ import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -1716,18 +1715,8 @@ public final class ProposalController
   private void confirmUndo(CheckpointReview.Undo undo, DecisionSubject subject) {
     var decision = undo.decision();
     var plan = undo.plan();
-    // An agent's file decision is refused for a design file with unsaved edits, so it offers to
-    // drop no painting either. A restore of the whole checkpoint names both as lost.
-    var painted = decision.target() == Target.FILES ? Map.<Path, Long>of() : editor.droppableWork();
-    var approval =
-        new RestoreApproval(editor.openTabs(), plan, decision.view().checkpoint(), painted);
+    var approval = new RestoreApproval(editor.openTabs(), plan, decision.view().checkpoint());
     var rejection = decision.rejection(plan).leaving(undo.leftAlone());
-    var refusal = editor.restoreRefusal(approval);
-    if (refusal != null) {
-      endReviewDecision();
-      status.message(refusal);
-      return;
-    }
     if (!plan.empty()
         && !reviewNavigation.confirm(() -> undoConfirmation.test(rejection, approval.unsaved()))) {
       endReviewDecision();

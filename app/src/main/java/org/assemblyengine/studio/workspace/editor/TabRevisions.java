@@ -28,7 +28,9 @@ public final class TabRevisions {
     var revisions = new HashMap<Tab, Revision>();
     for (var tab : tabs) {
       var buffer = tab.buffer;
-      revisions.put(tab, new Revision(buffer.document(), buffer.editRevision(), buffer.liveText()));
+      revisions.put(
+          tab,
+          new Revision(buffer.document(), buffer.editRevision(), buffer.liveText(), strokes(tab)));
     }
     return new TabRevisions(revisions);
   }
@@ -44,10 +46,14 @@ public final class TabRevisions {
   public boolean includes(Tab tab) {
     if (tab == null) return false;
     var revision = revisions.get(tab);
-    return revision != null && revision.matches(tab.buffer);
+    return revision != null && revision.matches(tab.buffer) && revision.strokes() == strokes(tab);
   }
 
-  private record Revision(StudioDocument document, long number, String text) {
+  private static long strokes(Tab tab) {
+    return tab.kit == null ? 0 : tab.kit.strokes();
+  }
+
+  private record Revision(StudioDocument document, long number, String text, long strokes) {
     boolean matches(EditorBuffer buffer) {
       // A synchronous check can see updated Swing text before the document event advances revision.
       return buffer.document() == document

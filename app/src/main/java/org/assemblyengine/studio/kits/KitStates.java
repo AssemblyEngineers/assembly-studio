@@ -15,8 +15,8 @@ import org.assemblyengine.studio.lsp.UnreadReply;
 /// Studio has no rule of its own for how blocks connect, so until an answer comes, and for a cell
 /// painted since the last one, a cell is drawn as the kit writes it.
 ///
-/// One question is out at a time, and painting meanwhile asks again once it is answered. A cell
-/// painted but not saved is asked about in the text a save would write, which the engine gives.
+/// One question is out at a time, and a change meanwhile asks again once it is answered. A stroke
+/// not yet in the text is not asked about until it is.
 ///
 /// An answer comes from the engine's last checked compile, or says the blocks are as written while
 /// it has none. The same question is therefore asked again when that compile changes: after the
@@ -26,8 +26,8 @@ import org.assemblyengine.studio.lsp.UnreadReply;
 final class KitStates {
   private static final int METHOD_NOT_FOUND = -32601;
 
-  /// @param original the kit's text as last read or written
-  /// @param painted whether cells have been painted since, so the text to ask about differs
+  /// @param original the kit's text as last read
+  /// @param painted whether cells have been painted since, so no text holds `grids` yet
   /// @param section which section of `grids` to ask about
   record Question(String original, boolean painted, EngineKits.Grids grids, int section) {
     private Contributions.Section shown() {
@@ -71,7 +71,6 @@ final class KitStates {
 
   private final LanguageServer engine;
   private final EngineKits kits;
-  private final KitPainting painting;
   private final Runnable changed;
   private Question wanted;
   // What was last asked and what the engine had then, so it is not asked twice.
@@ -86,12 +85,10 @@ final class KitStates {
   private String unready;
   private String failed;
 
-  /// @param painting gives the text of unsaved painting, or null for a kit that takes none
   /// @param changed told when an answer or the note may have changed
-  KitStates(LanguageServer engine, KitPainting painting, Runnable changed) {
+  KitStates(LanguageServer engine, Runnable changed) {
     this.engine = Objects.requireNonNull(engine);
     this.kits = new EngineKits(engine);
-    this.painting = painting;
     this.changed = changed;
   }
 
@@ -164,7 +161,7 @@ final class KitStates {
   }
 
   private void ask() {
-    if (stopped || waiting || wanted == null) return;
+    if (stopped || waiting || wanted == null || wanted.painted()) return;
     var state = EngineKits.unready(engine.state());
     if (state != null) {
       settle(state.substring(0, state.length() - 1), failed);
@@ -190,16 +187,14 @@ final class KitStates {
     waiting = true;
     settle(null, failed);
     var question = wanted;
-    CompletableFuture<String> written;
+    CompletableFuture<EngineKits.Shown> answering;
     try {
-      written = text(question);
+      answering = kits.section(question.original(), question.shown().name());
     } catch (RuntimeException | Error failure) {
       notAsked(failure);
       return;
     }
-    written
-        .thenCompose(text -> kits.section(text, question.shown().name()))
-        .whenComplete((shown, failure) -> answered(question, shown, failure));
+    answering.whenComplete((shown, failure) -> answered(question, shown, failure));
   }
 
   /// Ends a question that could not be put at all. Left waiting, the preview would never ask again.
@@ -234,19 +229,6 @@ final class KitStates {
     unready = nextUnready;
     failed = nextFailed;
     changed.run();
-  }
-
-  private CompletableFuture<String> text(Question question) {
-    if (!question.painted() || painting == null)
-      return CompletableFuture.completedFuture(question.original());
-    return painting
-        .paint(question.original(), question.grids())
-        .thenApply(painted -> {
-          // Studio's own failure to read the reply is kept, so the note doesn't blame the engine.
-          if (painted.failure() instanceof UnreadReply unread) throw unread;
-          if (painted.refusal() != null) throw new IllegalStateException(painted.refusal());
-          return painted.text();
-        });
   }
 
   private void answered(Question question, EngineKits.Shown shown, Throwable failure) {

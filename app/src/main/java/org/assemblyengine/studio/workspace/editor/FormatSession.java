@@ -9,7 +9,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.SiteCommandOwnership;
@@ -40,10 +39,9 @@ public final class FormatSession {
       OpenFiles files,
       DiskActivity disk,
       EditorFileOperations fileOperations,
-      WorkspaceEditing editing,
-      Supplier<OpenBeside> beside) {
+      WorkspaceEditing editing) {
     private boolean unsaved() {
-      return files.dirty() || !beside.get().unsaved().isEmpty();
+      return files.dirty();
     }
   }
 
@@ -140,10 +138,7 @@ public final class FormatSession {
     reserved = true;
     operations.setFormatLocked(true);
     try {
-      editors.forEach(editor -> {
-        editor.editing().tabsEditable(false);
-        editor.beside().get().hold("Wait for formatting to finish.");
-      });
+      editors.forEach(editor -> editor.editing().tabsEditable(false));
       var participants = editors.stream().map(e -> new Resolving(e, e.root())).toList();
       Thread.ofVirtual()
           .name("studio-format-admission")
@@ -232,10 +227,7 @@ public final class FormatSession {
   private void unlock() {
     // Keep admission closed until every editor has been unlocked, including reentrant
     // notifications.
-    editors.forEach(editor -> {
-      editor.editing().tabsEditable(true);
-      editor.beside().get().release();
-    });
+    editors.forEach(editor -> editor.editing().tabsEditable(true));
     for (var editor : List.copyOf(editors)) editor.gate().finishPendingClose();
     editors.removeIf(editor -> editor.gate().closed());
     operations.setFormatLocked(false);
@@ -331,7 +323,6 @@ public final class FormatSession {
                       results.add(read.editor().fileOperations().formatAdopt(tab));
                   unlock();
                   lease.release();
-                  for (var read : reads) read.editor().beside().get().reread();
                 } catch (RuntimeException e) {
                   completed.accept(
                       new Reconciliation(

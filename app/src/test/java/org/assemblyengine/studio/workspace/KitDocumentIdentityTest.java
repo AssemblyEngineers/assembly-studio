@@ -15,7 +15,6 @@ import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
-import javax.swing.JButton;
 import javax.swing.JLabel;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.extensions.TestKitFormat;
@@ -126,31 +125,30 @@ class KitDocumentIdentityTest {
   }
 
   @Test
-  void aKitOnItsGridIsNotAlsoOpenedAsText() throws Exception {
+  void aKitOnItsGridOpensAsTextOnTheSameDocument() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
       var editor = site.openGrid();
       KitSite.paint(editor);
+      site.painted();
       edt(() -> {
         site.view.editorPanel().open(KitSite.KIT);
         return null;
       });
-      var refusal = "data/kits/wall.aekit is open on the grid. Use Open as text there to switch.";
       awaitState(
-          () ->
-              refusal.equals(
-                  ((JLabel) ExtensionUiFixture.named(site.view, "statusMessage")).getText()),
-          "the refusal");
+          () -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text tab");
+      assertTrue(site.tabText().contains("|sw|"), "the unsaved painting is there as text");
       edt(() -> {
-        assertNotEquals(KitSite.KIT, site.view.editorPanel().currentFile(), "no text tab");
-        assertEquals(List.of(editor), site.view.kitPanes().editors());
-        assertEquals("wood", editor.kit().sections().getFirst().cell(1, 0));
+        assertEquals(
+            1,
+            site.view.editorPanel().openTabs().stream().filter(tab -> tab == site.tab()).count());
+        assertEquals(List.of(editor), site.view.kitPanes().editors(), "the grid stays");
         return null;
       });
     }
   }
 
   @Test
-  void aKitOpenAsTextIsNotAlsoOpenedOnTheGrid() throws Exception {
+  void aKitOpenAsTextOpensOnTheGridOfTheSameDocument() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
       edt(() -> {
         site.view.editorPanel().open(KitSite.KIT);
@@ -158,45 +156,26 @@ class KitDocumentIdentityTest {
       });
       awaitState(
           () -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text tab");
-      site.openKit();
-      assertEquals(List.of(), site.panes());
-      assertEquals(
-          "data/kits/wall.aekit is open as text. Close its tab to paint it on the grid.",
-          site.status());
-    }
-  }
-
-  @Test
-  void openAsTextWaitsUntilThePaintingIsSaved() throws Exception {
-    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      edt(() -> {
+        var area = site.tab().editor.area();
+        area.replaceRange(
+            "w", area.getText().indexOf("|s.|") + 2, area.getText().indexOf("|s.|") + 3);
+        return null;
+      });
       var editor = site.openGrid();
-      KitSite.paint(editor);
       edt(() -> {
-        ((JButton) site.inPane("kitOpenAsText")).doClick();
+        assertEquals("wood", editor.kit().sections().getFirst().cell(1, 0), "the typed text");
+        assertTrue(editor.changed());
+        assertEquals(
+            1,
+            site.view.editorPanel().openTabs().stream().filter(tab -> tab == site.tab()).count());
         return null;
       });
-      assertEquals(
-          "Save data/kits/wall.aekit before opening it as text, so the painted cells aren’t lost.",
-          site.status());
-      edt(
-              () -> {
-                assertEquals(List.of(editor), site.view.kitPanes().editors());
-                assertNotEquals(KitSite.KIT, site.view.editorPanel().currentFile());
-                return site.view.kitPanes().save(editor);
-              })
-          .get(10, TimeUnit.SECONDS);
-      edt(() -> {
-        ((JButton) site.inPane("kitOpenAsText")).doClick();
-        return null;
-      });
-      awaitState(
-          () -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text tab");
-      assertEquals(List.of(), site.panes());
     }
   }
 
   @Test
-  void aKitPaneWithNoGridGivesItsFileUpToTheTextEditor() throws Exception {
+  void aKitPaneWithNoGridStaysBesideItsText() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT + "! broken\n")) {
       site.openKit();
       awaitState(() -> site.inPane("kitFinding") != null, "the finding");
@@ -206,6 +185,18 @@ class KitDocumentIdentityTest {
       });
       awaitState(
           () -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text tab");
+      assertEquals(List.of("Kit wall.aekit"), site.panes());
+    }
+  }
+
+  @Test
+  void closingAKitsTabClosesItsGrid() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      site.openGrid();
+      edt(() -> {
+        site.view.editorPanel().removeTab(site.tab());
+        return null;
+      });
       assertEquals(List.of(), site.panes());
     }
   }

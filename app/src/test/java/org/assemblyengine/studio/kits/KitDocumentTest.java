@@ -294,13 +294,13 @@ class KitDocumentTest {
                 }
 
                 @Override
-                public void paint(String next) {
+                public void paint(List<KitPainting.Edit> edits) {
                   editor.asStep(
                       "Painting",
-                      () ->
-                          editor
-                              .area()
-                              .replaceRange(next, 0, editor.area().getDocument().getLength()));
+                      () -> {
+                        for (var edit : edits.reversed())
+                          editor.area().replaceRange(edit.text(), edit.start(), edit.end());
+                      });
                 }
               },
               engine.server(),

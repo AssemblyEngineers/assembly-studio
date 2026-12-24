@@ -122,7 +122,7 @@ final class PaintRows implements ListCellRenderer<String> {
     var letter = letters.letter(paint).map(given -> " " + given).orElse("");
     return switch (letters.standing(paint)) {
       case LEGEND -> "";
-      case ON_SAVE -> "New letter" + letter + " on save";
+      case PAINTING -> "New letter" + letter;
       case IF_PAINTED -> "New letter" + letter + " if painted";
       case NONE_LEFT -> "No letter left";
       case ABSENT -> "No letter";

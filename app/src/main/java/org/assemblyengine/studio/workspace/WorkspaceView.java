@@ -19,7 +19,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
@@ -63,6 +62,7 @@ import org.assemblyengine.studio.demo.RecordedSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.extensions.ExtensionSession;
 import org.assemblyengine.studio.findings.Findings;
+import org.assemblyengine.studio.kits.KitDocument;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.lsp.DesignState;
@@ -143,7 +143,6 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.ExtensionEditing;
 import org.assemblyengine.studio.workspace.editor.FileNavigator;
 import org.assemblyengine.studio.workspace.editor.FormatSession;
-import org.assemblyengine.studio.workspace.editor.OpenBeside;
 import org.assemblyengine.studio.workspace.editor.RetainedDeclaration;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.editor.WorkPlace;
@@ -1212,7 +1211,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void configureEditorActions() {
     editor.reportCaretPositionTo(status::right);
-    editor.shareFiles(new GridsBeside());
     if (preferences != null) {
       var loaded = preferences.loaded();
       if (loaded.isDone()) {
@@ -3701,7 +3699,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       return reason != null ? reason : editor.currentReadOnlyReason();
     }
     if (kit.readOnlyReason() != null) return kit.readOnlyReason();
-    if (kit.holdReason() != null) return kit.holdReason();
     if (kit.saving()) return "Wait for the kit to finish saving.";
     return kit.changed() ? null : "The kit has no unsaved changes.";
   }
@@ -3732,6 +3729,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "file.open-kit",
         () -> kitPanes().chooseKit(),
         () -> site.isDemo() ? "Open a site of your own to paint kits." : null);
+    commands.bind("kit.switch-view", this::switchKitView, this::switchKitViewReason);
     commands.delegate(
         id -> kitPanes().orbit(id),
         id -> kitPanes == null ? KitPanes.NO_PREVIEW : kitPanes.orbitUnavailable(),
@@ -3739,6 +3737,28 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.bind("go.element", this::showElementNavigator, this::elementNavigationReason);
     var lines = new GoToLineDialog(editor::currentFile, editor::goToLine, editor::focusText, this);
     commands.bind("go.line", lines::show, () -> editor.canGoToLine() ? null : "Open a file first.");
+  }
+
+  /// From the grid with the keyboard to its text, from a kit's text to its grid, and otherwise from
+  /// the grid on screen to its text. Each keeps the place where the engine can name it.
+  private void switchKitView() {
+    var grid = focusedKit();
+    if (grid != null && kitPanes.showText(grid)) return;
+    var tab = editor.current();
+    var file = editor.currentFile();
+    if (tab != null && isSiteKit(file)) {
+      var area = tab.editor.area();
+      kitPanes().showGrid(file, area.getText(), area.getCaretPosition());
+    } else if (kitPanes != null) kitPanes.showText(kitPanes.lastShown());
+  }
+
+  private String switchKitViewReason() {
+    var shown = focusedKit() != null || kitPanes != null && kitPanes.lastShown() != null;
+    return shown || isSiteKit(editor.currentFile()) ? null : "Open a kit first.";
+  }
+
+  private boolean isSiteKit(Path file) {
+    return !site.isDemo() && file != null && KitFiles.isKit(file);
   }
 
   private String elementNavigationReason() {
@@ -4343,15 +4363,36 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         documents::decideConflict,
         dialogs::askUnsavedKit,
         lsp,
-        new KitTextTabs(editor),
+        new KitTabs(editor, documents),
         worldScene,
         () -> inputs == null ? null : inputs.blockListFile());
   }
 
-  private record KitTextTabs(EditorPanel editor) implements KitPlaces.TextViews {
+  private record KitTabs(EditorPanel editor, DocumentActions documents) implements KitPlaces.Tabs {
     @Override
-    public boolean show(Path document, boolean focus) {
-      return editor.showDocument(document, focus);
+    public void open(Path file, Path document, Consumer<KitDocument> opened, Runnable refused) {
+      editor.openBehind(file, document, tab -> opened.accept(editor.kitDocument(tab)), refused);
+    }
+
+    @Override
+    public void show(Path file, int line, int column) {
+      // The grid's tab is open, so it can come to the front while a save or a format runs. Only
+      // the move to the place waits for them.
+      editor.selectPath(file);
+      editor.open(file, line, column);
+    }
+
+    @Override
+    public void show(Path file, String text, int offset) {
+      int at = Math.clamp(offset, 0, text.length());
+      int line = 1;
+      int start = 0;
+      for (int i = 0; i < at; i++)
+        if (text.charAt(i) == '\n') {
+          line++;
+          start = i + 1;
+        }
+      show(file, line, at - start + 1);
     }
 
     @Override
@@ -4360,52 +4401,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public void open(Path file, int line, int column, Runnable settled) {
-      editor.openAsText(file, line, column, settled);
+    public CompletableFuture<Optional<String>> save(Path file) {
+      var tab = editor.tabOfFile(file);
+      if (tab == null) return CompletableFuture.completedFuture(Optional.of("The kit is closed."));
+      return documents.save(tab);
     }
 
     @Override
     public String busyReason() {
       return editor.busyReason();
-    }
-  }
-
-  /// The kit grids as the editor shares the site's files with them.
-  private final class GridsBeside implements OpenBeside {
-    @Override
-    public boolean claim(Path document, boolean asked) {
-      return kitPanes != null && kitPanes.claim(document, asked);
-    }
-
-    @Override
-    public List<Path> unsaved() {
-      return kitPanes == null ? List.of() : kitPanes.unsavedFiles();
-    }
-
-    @Override
-    public void hold(String reason) {
-      // Made here if no kit is open yet, so that one opened meanwhile is held too.
-      kitPanes().hold(reason);
-    }
-
-    @Override
-    public Map<Path, Long> droppable() {
-      return kitPanes == null ? Map.of() : kitPanes.droppable();
-    }
-
-    @Override
-    public void drop(Set<Path> written, Set<Path> deleted) {
-      if (kitPanes != null) kitPanes.drop(written, deleted);
-    }
-
-    @Override
-    public void release() {
-      if (kitPanes != null) kitPanes.release();
-    }
-
-    @Override
-    public void reread() {
-      if (kitPanes != null) kitPanes.reread();
     }
   }
 

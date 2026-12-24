@@ -724,6 +724,7 @@ final class EditorFileOperations {
         superseded = true;
         continue;
       }
+      tab.unreadable(read.staged() == null);
       // A later change or restore can settle an unreadable file, including a deleted file.
       if (read.staged() != null)
         reloaded |= settleDisk(tab, target.document(), read.staged()) == DiskCheck.RELOADED;

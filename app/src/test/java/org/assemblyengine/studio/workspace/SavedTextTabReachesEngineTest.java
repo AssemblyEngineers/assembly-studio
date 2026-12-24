@@ -8,18 +8,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.TestEngine;
-import org.assemblyengine.studio.api.Contributions;
-import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
-import org.assemblyengine.studio.kits.EngineKits;
-import org.assemblyengine.studio.kits.KitDetails;
-import org.assemblyengine.studio.kits.KitEditor;
-import org.assemblyengine.studio.kits.KitPainting;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
@@ -59,52 +52,6 @@ class SavedTextTabReachesEngineTest {
 
     assertEquals(0, told.watched(), "a second report would start a second check");
     assertEquals(1, told.saved());
-  }
-
-  @Test
-  void aKitSavedFromItsGridIsReportedToTheEngineOnce() throws Exception {
-    var root = site();
-    var file = root.resolve("data/kits/wall.aekit");
-    Files.createDirectories(file.getParent());
-    Files.writeString(file, "before\n");
-    var log = temporary.resolve("engine.log");
-    var kit =
-        new EngineKits.Grids(
-            new Contributions.Kit(
-                List.of(new Contributions.Fill("stone", "stone", "cad-role-1")),
-                List.of(new Contributions.Section("wall", 1, 1, 1, List.of("")))),
-            new KitDetails(
-                List.of(new KitDetails.Paint("stone", false, List.of("minecraft:stone"))),
-                List.of(new KitDetails.Letter("s", "stone")),
-                List.of(new KitDetails.Spot(0, 0))));
-    try (var server = new LiveLanguageServer(engine(log), root)) {
-      EngineWaits.awaitReady(server);
-      var document = StudioDocument.openInSite(root, Path.of("data/kits/wall.aekit"));
-      var watched = SiteWatchTestSupport.nextObservation(server, file);
-      long sources = server.designSourceRevision();
-      var saved =
-          onEdt(() -> {
-            var editor =
-                new KitEditor(
-                    document,
-                    "data/kits/wall.aekit",
-                    kit,
-                    (original, painted) ->
-                        CompletableFuture.completedFuture(
-                            new KitPainting.Painted("after\n", painted.details(), null)));
-            editor.reportSavesTo(server);
-            editor.chooseFill("stone");
-            editor.paintCell();
-            return editor.save();
-          });
-      assertEquals(Optional.empty(), saved.get(10, TimeUnit.SECONDS));
-      watched.get(30, TimeUnit.SECONDS);
-      server.request("ae/sync", Map.of()).get(5, TimeUnit.SECONDS);
-      var lines = Files.readAllLines(log);
-      assertEquals(1, count(lines, WATCHED, file.toUri().toString()));
-      assertEquals(sources + 1, server.designSourceRevision(), "one save is one source edit");
-      assertEquals("after\n", Files.readString(file));
-    }
   }
 
   // The lock stands for the files the engine reads and Studio opens as text. A broken one is a

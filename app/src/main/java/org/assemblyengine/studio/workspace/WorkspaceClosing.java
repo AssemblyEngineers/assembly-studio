@@ -129,6 +129,15 @@ final class WorkspaceClosing implements AutoCloseable {
       cancel.run();
       return;
     }
+    // What was painted is part of the files being decided on.
+    boolean waits =
+        editor.whenPainted(
+            () -> request(title, decide, decideProgress, accept, cancel),
+            why -> {
+              status.message(why);
+              cancel.run();
+            });
+    if (waits) return;
     var prompted = capture();
     var request = new CloseRequest(decideProgress, accept, cancel, prompted.parkedDrafts());
     pendingCloseRequests.add(request);

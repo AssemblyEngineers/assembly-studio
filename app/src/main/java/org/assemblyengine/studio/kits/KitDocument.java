@@ -5,12 +5,16 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.UnreadReply;
 
 /// The grid's side of a `.aekit` file that has an editor tab. The tab's text is the one document of
 /// the kit. This keeps no copy of it: it has the engine read the text each time it changes, and
@@ -33,8 +37,23 @@ public final class KitDocument implements AutoCloseable {
     /// Why the text takes no edit now, or null when it does.
     String locked();
 
-    /// Replaces the text with `next`, as one step of its history.
-    void paint(String next);
+    /// Makes the edits of a stroke, which are in ascending order and do not overlap, as one step of
+    /// the text's history.
+    void paint(List<KitPainting.Edit> edits);
+
+    /// Whether the text holds edits not yet saved.
+    default boolean dirty() {
+      return false;
+    }
+
+    default boolean saving() {
+      return false;
+    }
+
+    /// What became of the file outside Studio while the text kept its own version, or null.
+    default String notice() {
+      return null;
+    }
   }
 
   /// What one press or drag painted, on one section of the size it had then.
@@ -95,6 +114,7 @@ public final class KitDocument implements AutoCloseable {
   private final Consumer<String> report;
   private final Timer patience;
   private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
+  private final List<Runnable> closing = new CopyOnWriteArrayList<>();
   private final ArrayDeque<Waiting> queue = new ArrayDeque<>();
   private final Runnable unsubscribe;
   // The last answer about a text, and that text, or both null before the first.
@@ -102,6 +122,8 @@ public final class KitDocument implements AutoCloseable {
   private String readText;
   // Why reading `readText` failed, or null when it did not.
   private String failure;
+  // Whether `failure` is Studio's own, met reading the engine's reply.
+  private boolean unreadReply;
   // Why the last stroke was given up, until the next one or the next edit.
   private String refusal;
   private long connection;
@@ -114,6 +136,9 @@ public final class KitDocument implements AutoCloseable {
   // Set while a waiting step runs, which may open a dialog and let events through.
   private boolean running;
   private boolean closed;
+  private long strokes;
+  // Whether a reading of an edited text is waiting for the edit to end.
+  private boolean due;
 
   /// @param report told why a stroke was given up, in words for the status line
   public KitDocument(Text text, LanguageServer engine, Consumer<String> report) {
@@ -167,6 +192,17 @@ public final class KitDocument implements AutoCloseable {
     return new EngineKits.Grids(kit, grids.details());
   }
 
+  /// A text and the grids it reads as.
+  public record InText(String text, EngineKits.Grids grids) {}
+
+  /// The text as it is now with the grids it holds, no stroke on its way among them, or empty while
+  /// the engine has not read it as a kit.
+  public Optional<InText> inText() {
+    return current() && reading instanceof EngineKits.Grids grids
+        ? Optional.of(new InText(readText, grids))
+        : Optional.empty();
+  }
+
   /// The text that [#reading] was read from, or null before the engine has answered.
   String readText() {
     return readText;
@@ -182,6 +218,12 @@ public final class KitDocument implements AutoCloseable {
     return failure != null && readText.equals(text.text()) ? failure : null;
   }
 
+  /// Whether [#failure] is Studio's own, met reading the engine's reply, and no fault of the
+  /// engine.
+  boolean unreadReply() {
+    return unreadReply;
+  }
+
   /// Why the engine can't be asked now, or null when it can.
   public String unready() {
     return EngineKits.unready(engine.state());
@@ -190,6 +232,33 @@ public final class KitDocument implements AutoCloseable {
   /// Why the last stroke was given up, or null once another is painted or the text is edited.
   public String refusal() {
     return refusal;
+  }
+
+  /// Whether the kit holds work not yet saved, strokes on their way included.
+  public boolean unsaved() {
+    return pending() || text.dirty();
+  }
+
+  public boolean saving() {
+    return text.saving();
+  }
+
+  /// What became of the file outside Studio, or null. See [Text#notice].
+  public String notice() {
+    return text.notice();
+  }
+
+  /// Reads again a text the engine could not read.
+  public void retry() {
+    failure = null;
+    readText = null;
+    read();
+    changed();
+  }
+
+  /// Runs `listener` once, when the tab closes.
+  public void onClose(Runnable listener) {
+    closing.add(Objects.requireNonNull(listener));
   }
 
   /// Why no stroke can be painted now, or null when one can.
@@ -203,6 +272,12 @@ public final class KitDocument implements AutoCloseable {
     return queue.stream().anyMatch(each -> each instanceof Paint);
   }
 
+  /// How many strokes this document has taken. A decision about its text was not made for a stroke
+  /// taken since, even before that stroke reaches the text.
+  public long strokes() {
+    return strokes;
+  }
+
   /// Paints a stroke. A cell it leaves as it was is not part of it.
   public void paint(Stroke stroke) {
     if (closed) return;
@@ -213,6 +288,7 @@ public final class KitDocument implements AutoCloseable {
       return;
     }
     queue.add(new Paint(Objects.requireNonNull(stroke)));
+    strokes++;
     if (!patience.isRunning()) patience.start();
     changed();
     pump();
@@ -251,7 +327,13 @@ public final class KitDocument implements AutoCloseable {
   public void textChanged() {
     if (writing || closed) return;
     refusal = null;
-    if (!listeners.isEmpty() || pending()) read();
+    // One edit can be a removal and then an insertion, so the text is read once both are made.
+    if (due) return;
+    due = true;
+    SwingUtilities.invokeLater(() -> {
+      due = false;
+      if (!closed && (!listeners.isEmpty() || pending())) read();
+    });
   }
 
   /// The tab's state that the grid shows, such as being saved, changed.
@@ -267,6 +349,8 @@ public final class KitDocument implements AutoCloseable {
     patience.stop();
     unsubscribe.run();
     listeners.clear();
+    closing.forEach(Runnable::run);
+    closing.clear();
   }
 
   private void engineChanged() {
@@ -309,6 +393,7 @@ public final class KitDocument implements AutoCloseable {
       failure = null;
     } else {
       failure = EngineKits.reason(failed);
+      unreadReply = EngineKits.cause(failed) instanceof UnreadReply;
     }
     if (!text.text().equals(sent)) read();
     changed();
@@ -374,11 +459,32 @@ public final class KitDocument implements AutoCloseable {
       giveUp(locked);
       return true;
     }
+    return ask(now, painted, new EngineKits.Grids(painted, grids.details()));
+  }
+
+  /// @return whether the stroke was dealt with, which it is when the engine can't be asked at all
+  private boolean ask(String now, Contributions.Kit painted, EngineKits.Grids grids) {
     long ask = ++requests;
+    CompletableFuture<KitPainting.Painted> answer;
+    try {
+      answer = kits.paint(now, grids);
+    } catch (RuntimeException | Error failure) {
+      // The request is encoded here. Left awaited, it would be given up for want of an answer.
+      notAsked(failure);
+      return true;
+    }
     asking = ask;
-    kits.asked(now, new EngineKits.Grids(painted, grids.details()))
-        .thenAccept(done -> landed(ask, now, painted, done));
+    answer.thenAccept(done -> landed(ask, now, painted, done));
     return false;
+  }
+
+  private void notAsked(Throwable failure) {
+    StudioDiagnostics.record("kit paint not asked error=" + failure.getClass().getSimpleName());
+    giveUp(
+        (failure instanceof OutOfMemoryError
+                ? "Studio ran out of memory asking the engine to paint."
+                : "Studio couldn’t ask the engine to paint.")
+            + NOTHING);
   }
 
   private void landed(long ask, String sent, Contributions.Kit kit, KitPainting.Painted painted) {
@@ -398,7 +504,7 @@ public final class KitDocument implements AutoCloseable {
       failure = null;
       writing = true;
       try {
-        text.paint(painted.text());
+        text.paint(painted.edits());
       } finally {
         writing = false;
       }

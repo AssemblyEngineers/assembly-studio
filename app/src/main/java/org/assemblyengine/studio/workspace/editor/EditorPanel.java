@@ -39,7 +39,6 @@ import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -67,6 +66,7 @@ import org.assemblyengine.studio.documents.StudioDocument.ReloadSnapshot;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.editor.AeEditor;
 import org.assemblyengine.studio.extensions.ExtensionRecovery;
+import org.assemblyengine.studio.kits.KitDocument;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.proposal.Proposal;
@@ -126,8 +126,6 @@ public final class EditorPanel extends ToolWindow
   /// The open files in strip order, a read-only view of [#openFiles].
   private final List<Tab> openTabs;
 
-  private OpenBeside beside = new OpenBeside() {};
-
   private String selectedElement;
 
   private final CardLayout contentCards = new CardLayout();
@@ -140,6 +138,7 @@ public final class EditorPanel extends ToolWindow
   private final FormatSession.Participant formatParticipant;
   private final TabBuffers buffers;
   private final EditorTextCommands textCommands;
+  private final TabKits kits;
   private final AtomicReference<Runnable> nextReviewAdmission = new AtomicReference<>();
   private final DiskActivity disk;
   private final EditorElementRename elementRename;
@@ -371,7 +370,7 @@ public final class EditorPanel extends ToolWindow
             this::removeTab);
     formatParticipant =
         new FormatSession.Participant(
-            site.root(), gate, openFiles, disk, fileOperations, workspaceEditing, () -> beside);
+            site.root(), gate, openFiles, disk, fileOperations, workspaceEditing);
     elementRename =
         new EditorElementRename(
             site.root(),
@@ -393,6 +392,7 @@ public final class EditorPanel extends ToolWindow
             this::current, languageServer, editing, this::comparing, this::placeMoved, caretStatus);
     textCommands =
         new EditorTextCommands(openFiles, gate, designHistory, comparison, menuSource, this);
+    kits = new TabKits(languageServer, this::reportHistory);
     this.bannerFor = bannerFor;
     layOut();
     OPEN_EDITORS.add(this);
@@ -1208,7 +1208,32 @@ public final class EditorPanel extends ToolWindow
   /// What an undo says when the builder dismisses its confirmation: a choice, not a refusal.
   public static final String UNDO_CANCELED = HistoryConfirmations.UNDO_CANCELED;
 
+  /// The kit of a tab as its grid shows and paints it, made on first use.
+  public KitDocument kitDocument(Tab tab) {
+    return kits.of(
+        tab,
+        () -> {
+          if (hasOpenTab(tab)) refreshTab(tab);
+          gate.changed();
+        });
+  }
+
+  /// Runs `then` once no painted cell of a tab is on its way to its text, or `refused` with why
+  /// some never got there.
+  ///
+  /// @return false when none is on its way, and the caller takes the step itself
+  public boolean whenPainted(Runnable then, Consumer<String> refused) {
+    return TabKits.whenPainted(List.copyOf(openTabs), then, refused);
+  }
+
+  /// As above, for one tab.
+  public boolean whenPainted(Tab tab, Runnable then, Consumer<String> refused) {
+    return tab != null && TabKits.whenPainted(List.of(tab), then, refused);
+  }
+
   private String historyBusyReason() {
+    if (openTabs.stream().anyMatch(tab -> tab.kit != null && tab.kit.pending()))
+      return "Wait for the painted cells to reach the text.";
     return isBusy()
             || gate.closed()
             || workspaceEditing.drawing()
@@ -1500,62 +1525,21 @@ public final class EditorPanel extends ToolWindow
   /// Reserves this editor between the confirmation and publication of all restored buffers. Normal
   /// typing remains available. File commands, closing and formatting must wait.
   public boolean beginRestore(RestoreApproval approval) {
-    if (gate.closed()
-        || isBusy()
-        || writes().pending()
-        || !approval.current(openTabs)
-        || restoreRefusal(approval) != null) return false;
+    if (gate.closed() || isBusy() || writes().pending() || !approval.current(openTabs))
+      return false;
     gate.setBusy(true);
-    beside.hold(RESTORING);
     gate.changed();
     return true;
   }
 
-  /// Why the files of this restore can't be written over now because of work beside the tabs, or
-  /// null when they can.
-  public String restoreRefusal(RestoreApproval approval) {
-    var now = beside.droppable();
-    var painting =
-        beside.unsaved().stream()
-            .filter(approval::affects)
-            .filter(file -> !approval.drops(file, now))
-            .toList();
-    return painting.isEmpty()
-        ? null
-        : "Save the painting in "
-            + painting.stream().map(Path::toString).collect(Collectors.joining(", "))
-            + " before restoring.";
-  }
-
-  /// The work beside the tabs that a restore may drop, for a confirmation that names it.
-  public Map<Path, Long> droppableWork() {
-    return beside.droppable();
-  }
-
-  /// Drops the work the builder agreed to lose on the files `done` says the restore did write or
-  /// delete. Work on any other file stays, as when the restore stopped before it got there.
-  public void dropRestoredWork(RestoreApproval approval, CheckpointStore.Restoration done) {
-    beside.drop(agreed(done.written(), approval), agreed(done.deleted(), approval));
-  }
-
-  private static Set<Path> agreed(List<String> files, RestoreApproval approval) {
-    return files.stream()
-        .map(Path::of)
-        .filter(approval.dropped()::contains)
-        .collect(Collectors.toUnmodifiableSet());
-  }
-
   public void finishFileReconciliation() {
     gate.setBusy(false);
-    beside.release();
-    beside.reread();
     fileOperations.startFollowingDisk(operations);
     gate.changed();
   }
 
   public void syncAfterStartup(RestoredFiles files, Consumer<List<String>> done) {
     syncAfterRestore(files, TabRevisions.untouched(openTabs), false, done);
-    beside.reread();
   }
 
   public void syncAfterRestore(
@@ -1592,6 +1576,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   private void showRestored(Tab tab, boolean keepHistory) {
+    if (tab.kit != null) tab.kit.drop();
     String prior = tab.buffer.liveText();
     tab.editor.withoutHistory(
         () -> replaceChangedMiddle(tab.editor.area(), prior, tab.buffer.savedText()));
@@ -1626,22 +1611,6 @@ public final class EditorPanel extends ToolWindow
 
   /// What a checkpoint replay changes of this editor's strip and tells the builder.
   private final class Replay implements CheckpointReplayRun.Host {
-    @Override
-    public List<Path> unsavedBeside() {
-      return beside.unsaved();
-    }
-
-    @Override
-    public void holdBeside() {
-      beside.hold(RESTORING);
-    }
-
-    @Override
-    public void releaseBeside() {
-      beside.release();
-      beside.reread();
-    }
-
     @Override
     public void unmount(Tab tab) {
       unmountTab(tab);
@@ -1828,17 +1797,15 @@ public final class EditorPanel extends ToolWindow
     fileOperations.adoptProposed(site.root(), files, done);
   }
 
-  /// Has the open tabs, and what holds files beside them, follow the disk.
+  /// Has the open tabs follow the disk.
   public void followDisk() {
     followLock();
-    beside.reread();
     fileOperations.followDisk(operations);
   }
 
   /// Follows the disk as [#followDisk] does, and then has the engine check again.
   public void refreshOpenFilesFromDisk() {
     followLock();
-    beside.reread();
     fileOperations.refreshOpenFilesFromDisk(operations);
   }
 
@@ -1946,6 +1913,28 @@ public final class EditorPanel extends ToolWindow
     openDocument(new EditorOpen.Document(new Location(file, line, column), () -> {}));
   }
 
+  /// Gives the tab of `file` to a surface that shows its text otherwise, as a kit's grid does,
+  /// opening one behind the tab in front when the file has none. `refused` runs when none opens.
+  public void openBehind(Path file, Path document, Consumer<Tab> opened, Runnable refused) {
+    var tab = tabOf(document);
+    if (tab != null) {
+      opened.accept(tab);
+      return;
+    }
+    if (fileOperationBlocked()) {
+      refused.run();
+      return;
+    }
+    openLocation(
+        new EditorOpen.Behind(
+            new Location(file, 1, 1),
+            () -> {
+              var arrived = tabOf(document);
+              if (arrived != null) opened.accept(arrived);
+              else refused.run();
+            }));
+  }
+
   private void openDocument(Visit visit) {
     if (fileOperationBlocked()) return;
     stopRestoringTabs();
@@ -1965,16 +1954,15 @@ public final class EditorPanel extends ToolWindow
     return navigation.intent().takesFocus();
   }
 
-  /// Names what else holds files of this site open. No new text tab is opened for a file it claims,
-  /// so the two can't overwrite each other. A file already in a tab stays there.
-  public void shareFiles(OpenBeside other) {
-    beside = Objects.requireNonNull(other);
-  }
-
   /// Opens a site file as text in place of the surface that held it, at a 1-based line and column.
   /// `settled` runs once the tab is open or will not be.
   public void openAsText(Path file, int line, int column, Runnable settled) {
     beginLocation(new EditorOpen.Handover(new Location(file, line, column), settled));
+  }
+
+  /// The tab of a file of the site, or null.
+  public Tab tabOfFile(Path file) {
+    return openTab(file);
   }
 
   /// Whether a tab holds the document at this canonical path.
@@ -2217,7 +2205,6 @@ public final class EditorPanel extends ToolWindow
     var existing = openOrRecoverTab(request.destination().file(), read.document());
     if (existing != null) openExistingLocation(attempt, existing);
     else if (read.error() != null) failedOpen(attempt, read.error());
-    else if (claimed(request, read.document())) return;
     else {
       var location = prepareLocation(attempt, read.document()::text);
       if (location != null) mountLocation(attempt, read.document(), location);
@@ -2234,22 +2221,7 @@ public final class EditorPanel extends ToolWindow
     var file = request.destination().file();
     var tab = openOrRecoverTab(file, read.document());
     if (tab != null) request.finish(Outcome.OPENED);
-    else if (!claimed(request, read.document()))
-      mountInBackground(request, createLocationTab(file, read.document()));
-  }
-
-  private boolean claimed(Request request, StudioDocument document) {
-    if (!beside.claim(document.path(), !(request instanceof Restore))) return false;
-    if (request instanceof Restore restore) skip(restore);
-    else refuseOpen(request, Outcome.SUPERSEDED);
-    return true;
-  }
-
-  /// The other surface stands for this saved tab, so the restore goes on with the next.
-  private void skip(Restore restore) {
-    if (tabRestoration != restore.sequence()) return;
-    restore.finish(Outcome.SUPERSEDED);
-    restoreNext(restore.sequence());
+    else mountInBackground(request, createLocationTab(file, read.document()));
   }
 
   private Tab openOrRecoverTab(Path file, StudioDocument disk) {
@@ -2306,6 +2278,10 @@ public final class EditorPanel extends ToolWindow
     var request = attempt.request();
     long selection = navigation.selectionRevision();
     var tab = createLocationTab(request.destination().file(), loaded);
+    if (request instanceof EditorOpen.Behind) {
+      mountInBackground(request, tab);
+      return;
+    }
     if (!owns(attempt)
         || selection != navigation.selectionRevision()
         || !request.originMatchesAfterOpen()) {
@@ -2441,7 +2417,15 @@ public final class EditorPanel extends ToolWindow
     }
   }
 
-  /// Registers the server buffer before attaching listeners that forward edits or caret changes.
+  /// Registers the server buffer before attaching listeners that forward edits or caret changes. A
+  /// kit's text has its grid one press away, at the head of the tab.
+  private void offerGrid(Tab tab) {
+    var grid = Buttons.quiet("Show grid", Buttons.Height.COMPACT);
+    grid.setName("kitShowGrid");
+    grid.addActionListener(event -> MenuBars.dispatch(actionContext, "kit.switch-view"));
+    tab.crumbRow.add(grid, BorderLayout.EAST);
+  }
+
   private Tab createLocationTab(Path file, StudioDocument loaded) {
     boolean taken = engineTakes(file);
     // A library's file can come to be a document while its tab is open, so it is built as one.
@@ -2457,8 +2441,10 @@ public final class EditorPanel extends ToolWindow
     if (!taken) tab.editor.served(false);
     var locked = loaded.readOnlyReason();
     if (locked != null) tab.lockReadOnly(locked);
+    if (file.toString().endsWith(".aekit") && !site.isDemo()) offerGrid(tab);
     tab.editor.area().setLineWrap(softWrap);
     designHistory.attach(tab.editor);
+    tab.editor.deferHistory((redo, step) -> tab.kit != null && tab.kit.history(redo, step));
     tab.editor.onTypingRecorded(() -> {
       if (tab.editor.isDesignFile()) StudioDiagnostics.interaction(Interaction.DESIGN_TYPING);
       designHistory.invalidateRedo(List.of(tab.editor.file()));
@@ -2548,6 +2534,7 @@ public final class EditorPanel extends ToolWindow
 
               private void changed() {
                 tab.buffer.edited();
+                if (tab.kit != null) tab.kit.textChanged();
                 refreshTab(tab);
                 if (tab.editor.isDesignFile()) {
                   editing.designEdited();
@@ -2664,12 +2651,26 @@ public final class EditorPanel extends ToolWindow
   }
 
   public void saveCurrent(Consumer<SaveOutcome> done) {
-    fileOperations.save(current(), null, done);
+    save(current(), done);
   }
 
   /// Saves one open file whether or not it is the active one.
   public void saveTab(Tab tab, Consumer<SaveOutcome> done) {
-    fileOperations.save(hasOpenTab(tab) ? tab : null, null, done);
+    save(hasOpenTab(tab) ? tab : null, done);
+  }
+
+  /// A save writes what was painted before it was asked for, so it waits for those cells.
+  private void save(Tab tab, Consumer<SaveOutcome> done) {
+    boolean waits =
+        whenPainted(
+            tab,
+            () -> save(hasOpenTab(tab) ? tab : null, done),
+            why -> done.accept(notPainted(tab.editor.file(), why)));
+    if (!waits) fileOperations.save(tab, null, done);
+  }
+
+  private static SaveOutcome notPainted(Path file, String why) {
+    return new SaveOutcome(file, null, new IOException(why), null, SaveCompletion.NOT_STARTED);
   }
 
   public void overwriteCurrent(StudioDocument.SaveConflict approved, Consumer<SaveOutcome> done) {
@@ -2677,7 +2678,8 @@ public final class EditorPanel extends ToolWindow
   }
 
   public void saveAll(Consumer<SaveOutcome> done) {
-    fileOperations.saveAll(this::dirty, done);
+    if (!whenPainted(() -> saveAll(done), why -> done.accept(notPainted(null, why))))
+      fileOperations.saveAll(this::dirty, done);
   }
 
   public void saveAll(TabRevisions approval, Consumer<SaveOutcome> done) {
@@ -2686,7 +2688,8 @@ public final class EditorPanel extends ToolWindow
 
   @Override
   public void saveDesignFiles(Consumer<SaveOutcome> done) {
-    fileOperations.saveAll(OpenFiles::dirtyDesign, done);
+    if (!whenPainted(() -> saveDesignFiles(done), why -> done.accept(notPainted(null, why))))
+      fileOperations.saveAll(OpenFiles::dirtyDesign, done);
   }
 
   public void reloadCurrent(Consumer<SaveOutcome> done) {
@@ -2704,6 +2707,7 @@ public final class EditorPanel extends ToolWindow
 
   /// A discarded buffer is one undo step, keeping the earlier history in place.
   private void showDiscardedReload(Tab tab, ReloadState kept) {
+    if (tab.kit != null) tab.kit.drop();
     tab.editor.withoutHistory(
         () -> replaceChangedMiddle(tab.editor.area(), kept.text(), tab.buffer.savedText()));
     rememberReload(tab, kept, tab.buffer.reloadState());
@@ -2735,6 +2739,7 @@ public final class EditorPanel extends ToolWindow
     var file = fileName(tab.editor.file());
     if (gate.closed() || !openTabs.contains(tab))
       return file + " was closed after the reload. Your changes are kept.";
+    if (tab.kit != null) tab.kit.drop();
     if (!tab.buffer.restoreReload(from, to, keptOver))
       return file + " changed after the reload. Your changes are kept.";
     tab.editor.withoutHistory(
@@ -2789,6 +2794,7 @@ public final class EditorPanel extends ToolWindow
     });
     if (navigation.afterClose(location(current()))) gate.changed();
     if (tab.editor.isDesignFile()) lsp.closeDocument(tab.editor.file());
+    if (tab.kit != null) tab.kit.close();
   }
 
   public void dispose() {
@@ -2805,6 +2811,7 @@ public final class EditorPanel extends ToolWindow
     comparison.dispose();
     openTabs.forEach(tab -> {
       tab.elementView.clear();
+      if (tab.kit != null) tab.kit.close();
       if (tab.editor.isDesignFile()) lsp.closeDocument(tab.editor.file());
       tab.editor.dispose();
     });
@@ -3139,6 +3146,7 @@ public final class EditorPanel extends ToolWindow
                 .anyMatch(d ->
                     SolveStanding.sourceError(d) && d.file().equals(tab.editor.file().toString())));
     if (current() == tab) comparison.refreshDisk();
+    if (tab.kit != null) tab.kit.tabChanged();
   }
 
   /// Coordinates have a separate status slot from editor outcomes and refusals.
@@ -3170,8 +3178,31 @@ public final class EditorPanel extends ToolWindow
     // Why the file takes no edits, or null when it does.
     private String readOnly;
 
+    private final StudioPanel crumbRow;
+    // The tab's kit while a grid shows or has shown it, or null.
+    KitDocument kit;
+    private boolean saving;
+    private boolean unreadable;
+
     public void saving(boolean saving) {
+      this.saving = saving;
       title.saving(saving);
+      if (kit != null) kit.tabChanged();
+    }
+
+    boolean saving() {
+      return saving;
+    }
+
+    /// Whether the last reading of the file on disk failed.
+    boolean unreadable() {
+      return unreadable;
+    }
+
+    void unreadable(boolean failed) {
+      if (unreadable == failed) return;
+      unreadable = failed;
+      if (kit != null) kit.tabChanged();
     }
 
     /// Why this tab takes no edits, or null when it does.
@@ -3192,7 +3223,7 @@ public final class EditorPanel extends ToolWindow
       buffer = new EditorBuffer(document, editor.area()::getText);
       title = new TabTitle(editor.file());
 
-      var crumbRow = new StudioPanel(new BorderLayout());
+      crumbRow = new StudioPanel(new BorderLayout());
       // No rule under the row: the breadcrumb is on the source's own surface and reads as the top
       // of the file, the way a document's path sits above its text.
       StudioTheme.bg(crumbRow, "surface-editor");

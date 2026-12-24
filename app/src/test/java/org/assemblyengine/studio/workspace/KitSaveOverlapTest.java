@@ -4,6 +4,7 @@ import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -30,35 +31,14 @@ class KitSaveOverlapTest {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
       var editor = site.openGrid();
       KitSite.paint(editor);
-      site.engine.hold();
-      var answer = saveForAgent(site);
-      awaitState(() -> site.engine.waiting() > 0, "the kit to be saving");
-      edt(() -> {
-        editor.moveTo(0, 0);
-        editor.paintCell();
-        site.engine.release();
-        return null;
-      });
-
-      assertEquals(
-          Optional.of("Some kits changed while Studio was saving."),
-          answer.get(10, TimeUnit.SECONDS));
-    }
-  }
-
-  @Test
-  void anAgentsTurnDoesNotStartOverADesignTypedInWhileAKitWasSaving() throws Exception {
-    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
-      var editor = site.openGrid();
-      KitSite.paint(editor);
-      site.engine.hold();
-      var answer = saveForAgent(site);
-      awaitState(() -> site.engine.waiting() > 0, "the kit to be saving");
-      edt(() -> {
-        site.view.editorPanel().current().editor.area().append("# typed\n");
-        site.engine.release();
-        return null;
-      });
+      site.painted();
+      var answer =
+          edt(() -> {
+            var saving = agentSave(site);
+            editor.moveTo(0, 0);
+            editor.paintCell();
+            return saving;
+          });
 
       assertEquals(
           Optional.of("Some design files changed while Studio was saving."),
@@ -67,25 +47,44 @@ class KitSaveOverlapTest {
   }
 
   @Test
-  void aCheckpointIsNotRestoredOverAKitThatIsBeingSaved() throws Exception {
+  void anAgentsTurnWaitsForCellsOnTheirWayAndSavesThem() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
-      var review = changedSinceCheckpoint(site);
       var editor = site.openGrid();
-      KitSite.paint(editor);
-      var asked = answerYes(review);
       site.engine.hold();
-      var saved = edt(() -> site.view.kitPanes().save(editor));
-
-      run(site, "proposal.reject");
-      awaitState(() -> !review.busy(), "the restore to be refused");
-
-      assertEquals(List.of(), asked);
-      assertEquals(FORMATTED, site.text());
+      KitSite.paint(editor);
+      var answer = saveForAgent(site);
+      assertFalse(answer.isDone(), "the turn waits for the painted cells");
       edt(() -> {
         site.engine.release();
         return null;
       });
-      saved.get(10, TimeUnit.SECONDS);
+
+      assertEquals(Optional.empty(), answer.get(10, TimeUnit.SECONDS));
+      assertTrue(site.text().contains("|sw|"), site.text());
+    }
+  }
+
+  @Test
+  void aRestoreAsksAboutCellsOnTheirWayAndDropsThemWhenAgreed() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var review = changedSinceCheckpoint(site);
+      var editor = site.openGrid();
+      var asked = answerYes(review);
+      site.engine.hold();
+      KitSite.paint(editor);
+
+      run(site, "proposal.reject");
+      awaitState(() -> !review.isOpen() && !review.busy(), "the restore");
+      edt(() -> {
+        site.engine.release();
+        return null;
+      });
+      edt(() -> null);
+
+      assertEquals(List.of(List.of(KitSite.KIT)), asked);
+      assertEquals(KitSite.TEXT, site.text());
+      awaitState(() -> KitSite.TEXT.equals(editor.text()), "the grid of the restored file");
+      assertEquals(KitSite.TEXT, site.tabText());
     }
   }
 
@@ -97,6 +96,7 @@ class KitSaveOverlapTest {
       edt(() -> site.view.kitPanes().openKit(OTHER, true)).get(10, TimeUnit.SECONDS);
       var other = site.grid();
       KitSite.paint(other);
+      awaitState(other::changed, "the painted cell");
       var asked = answerYes(review);
 
       run(site, "proposal.reject");
@@ -145,14 +145,15 @@ class KitSaveOverlapTest {
 
   /// @return why the turn can't start, or empty once it may
   private static CompletableFuture<Optional<String>> saveForAgent(KitSite site) throws Exception {
+    return edt(() -> agentSave(site));
+  }
+
+  private static CompletableFuture<Optional<String>> agentSave(KitSite site) {
     var answer = new CompletableFuture<Optional<String>>();
-    edt(() -> {
-      site.view
-          .documentsForTest()
-          .saveForAgent(
-              () -> answer.complete(Optional.empty()), why -> answer.complete(Optional.of(why)));
-      return null;
-    });
+    site.view
+        .documentsForTest()
+        .saveForAgent(
+            () -> answer.complete(Optional.empty()), why -> answer.complete(Optional.of(why)));
     return answer;
   }
 }

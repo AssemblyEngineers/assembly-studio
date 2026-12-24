@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.editor;
 import java.io.IOException;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.StudioDocument.SaveConflict;
@@ -31,11 +32,19 @@ public final class EditorBuffer {
   private String comparedWith;
   private boolean dirty;
   private boolean removed;
+  // Whether edits are on their way into the text, which the buffer holds no part of yet.
+  private BooleanSupplier coming = () -> false;
 
   EditorBuffer(StudioDocument document, Supplier<String> source) {
     this.document = document;
     this.source = source;
     savedText = document.text();
+  }
+
+  /// Counts `edits` that are not in the text yet as unsaved work, as a kit's painted cells are
+  /// until the engine has turned them into text.
+  void countComing(BooleanSupplier edits) {
+    coming = Objects.requireNonNull(edits);
   }
 
   public StudioDocument document() {
@@ -93,12 +102,23 @@ public final class EditorBuffer {
   }
 
   public boolean dirty() {
+    return coming.getAsBoolean() || textDirty();
+  }
+
+  /// Whether the tab holds unsaved work of its own, a deleted file's text included.
+  boolean textDirty() {
+    boolean changed = differs();
+    return removed || changed;
+  }
+
+  /// Whether the text differs from what was last saved.
+  boolean differs() {
     var text = text();
     if (comparedWith != savedText) {
       dirty = !text.equals(savedText);
       comparedWith = savedText;
     }
-    return removed || dirty;
+    return dirty;
   }
 
   public String savedText() {
@@ -157,6 +177,7 @@ public final class EditorBuffer {
 
   boolean stillClean(long revision, String expectedText, String expectedSaved) {
     return !removed
+        && !coming.getAsBoolean()
         && editRevision == revision
         && liveText().equals(expectedText)
         && savedText.equals(expectedSaved)
@@ -172,6 +193,11 @@ public final class EditorBuffer {
   public record SaveSnapshot(StudioDocument document, String text) {
     public Optional<SaveConflict> write(SaveConflict approved) throws IOException {
       document.setText(text);
+      // A kit's folder can be gone, as after a checkout of a branch without it.
+      if (document.path().toString().endsWith(".aekit"))
+        return approved == null
+            ? document.trySaveRemakingFolder()
+            : document.tryOverwriteRemakingFolder(approved);
       return approved == null ? document.trySave() : document.tryOverwrite(approved);
     }
   }

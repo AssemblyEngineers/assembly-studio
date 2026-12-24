@@ -6,8 +6,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import javax.swing.SwingUtilities;
@@ -90,6 +92,84 @@ public final class EngineKits implements KitPainting {
   ///   sets none. One grid answers for every station of the bay.
   record Shown(String snapshot, List<Block> blocks) {}
 
+  /// A cell of a section, counted from 0 at the top left.
+  public record Cell(String section, int column, int row) {}
+
+  /// Where `cell` stands in `text`, which reads as `grids`, as an offset in UTF-16 units. Studio
+  /// reads no kit, so it asks the engine to paint the cell otherwise: the edit that would replace
+  /// its row says where the row is, and a row holds one character for each cell. The future is
+  /// empty when the kit has no paint to try on an empty cell.
+  public CompletableFuture<Optional<Integer>> offsetOf(String text, Grids grids, Cell cell) {
+    var sections =
+        grids.kit().sections().stream().filter(each -> each.name().equals(cell.section())).toList();
+    int column = cell.column();
+    return rows(text, grids, sections, (section, at) -> at == cell.row() * section.width() + column)
+        .thenApply(rows -> rows.stream().findFirst().map(row -> row.start() + column));
+  }
+
+  /// The cell of `text` that stands on the line of `offset`, nearest to it, or empty when that line
+  /// is no row of a section. It is found as [#offsetOf] finds a cell, with every row tried at once:
+  /// the edits are one for each row, in the order of the file.
+  public CompletableFuture<Optional<Cell>> cellAt(String text, Grids grids, int offset) {
+    var sections = grids.kit().sections();
+    return rows(text, grids, sections, (section, at) -> true)
+        .thenApply(rows -> {
+          if (rows.size() != sections.stream().mapToInt(Contributions.Section::height).sum())
+            return Optional.empty();
+          var lines = lines(text);
+          int line = lineOf(lines, offset);
+          int next = 0;
+          for (var section : sections)
+            for (int row = 0; row < section.height(); row++) {
+              int start = rows.get(next++).start();
+              if (lineOf(lines, start) == line)
+                return Optional.of(
+                    new Cell(
+                        section.name(), Math.clamp(offset - start, 0, section.width() - 1), row));
+            }
+          return Optional.empty();
+        });
+  }
+
+  /// The edits of the rows that painting the cells `changes` picks in `sections` would replace.
+  private CompletableFuture<List<KitPainting.Edit>> rows(
+      String text,
+      Grids grids,
+      List<Contributions.Section> sections,
+      BiPredicate<Contributions.Section, Integer> changes) {
+    var fills = grids.kit().fills();
+    // Emptying a cell needs no letter. An empty one takes a paint, best one that has its letter.
+    var paint =
+        fills.stream()
+            .map(Contributions.Fill::id)
+            .filter(id -> grids.details().letter(id).isPresent())
+            .findFirst()
+            .or(() -> fills.stream().map(Contributions.Fill::id).findFirst())
+            .orElse("");
+    var tried = new ArrayList<Contributions.Section>();
+    for (var section : sections) {
+      var cells = new ArrayList<>(section.cells());
+      for (int at = 0; at < cells.size(); at++)
+        if (changes.test(section, at)) cells.set(at, cells.get(at).isEmpty() ? paint : "");
+      tried.add(
+          new Contributions.Section(
+              section.name(), section.width(), section.height(), section.bay(), cells));
+    }
+    var params = Map.of("text", text, "sections", sections(new Contributions.Kit(fills, tried)));
+    return ask(
+        PAINT,
+        params,
+        engine.connectionGeneration(),
+        // A letter the paint needs is inserted into the legend, which replaces nothing.
+        reply -> edits(text, reply).stream().filter(edit -> edit.start() < edit.end()).toList());
+  }
+
+  private static int lineOf(List<Line> lines, int offset) {
+    int line = 0;
+    while (line + 1 < lines.size() && lines.get(line + 1).start() <= offset) line++;
+    return line;
+  }
+
   /// How the blocks of the section `name` connect. Fails as [#read] does, and with the engine's
   /// refusal when it refuses or does not know the request.
   CompletableFuture<Shown> section(String text, String name) {
@@ -119,33 +199,24 @@ public final class EngineKits implements KitPainting {
   @Override
   public CompletableFuture<Painted> paint(String original, Grids painted) {
     var unready = unready(engine.state());
-    if (unready != null)
-      return CompletableFuture.completedFuture(
-          Painted.refused(
-              unready + " Your painting is still open. Save when the engine is ready."));
-    return asked(original, painted)
-        .thenApply(done ->
-            done.refusal() == null
-                ? done
-                : Painted.failed(done.refusal() + " Nothing saved.", done.failure()));
-  }
-
-  /// As [#paint] does, with a refusal that says only why, for a caller to say what it left undone.
-  CompletableFuture<Painted> asked(String original, Grids painted) {
+    if (unready != null) return CompletableFuture.completedFuture(Painted.refused(unready));
     long generation = engine.connectionGeneration();
     var params = Map.of("text", original, "sections", sections(painted.kit()));
-    return ask(PAINT, params, generation, reply -> edited(original, reply))
-        .thenCompose(text ->
-            read(text, generation)
-                .thenApply(UnreadReply.reading(PAINT, back -> checked(back, painted, text))))
-        .exceptionally(failure -> Painted.failed(reason(failure), cause(failure)));
+    return ask(PAINT, params, generation, reply -> edits(original, reply))
+        .thenCompose(edits -> {
+          var text = edited(original, edits);
+          return read(text, generation)
+              .thenApply(UnreadReply.reading(PAINT, back -> checked(back, painted, text, edits)));
+        })
+        .exceptionally(failure -> Painted.refused(reason(failure)));
   }
 
-  private static Painted checked(Reading back, Grids painted, String text) {
+  private static Painted checked(
+      Reading back, Grids painted, String text, List<KitPainting.Edit> edits) {
     return back instanceof Grids grids
             && grids.kit().equals(painted.kit())
             && grids.details().follows(painted.details(), painted.kit())
-        ? Painted.of(text, grids.details())
+        ? Painted.of(text, edits, grids.details())
         : Painted.refused("The engine reads the painted kit differently from your painting.");
   }
 
@@ -182,9 +253,7 @@ public final class EngineKits implements KitPainting {
         var paint = refusal.data().get("paint");
         return "The legend already uses all 26 letters, so "
             + paint
-            + " can’t have one. Paint over or empty the cells of "
-            + paint
-            + ", then save.";
+            + " can’t have one. Free a letter in the legend, in the kit’s text.";
       }
       return refusal.describe();
     }
@@ -310,11 +379,11 @@ public final class EngineKits implements KitPainting {
 
   private record Line(int start, int end) {}
 
-  /// `text` with the reply's edits, which are in ascending order, do not overlap and count UTF-16
+  /// The edits of a reply for `text`, which are in ascending order, do not overlap and count UTF-16
   /// units, as the connection agreed.
-  private static String edited(String text, Object reply) {
+  private static List<KitPainting.Edit> edits(String text, Object reply) {
     var lines = lines(text);
-    var result = new StringBuilder();
+    var edits = new ArrayList<KitPainting.Edit>();
     int at = 0;
     for (var value : Json.array(Json.object(reply).get("edits"))) {
       var edit = Json.object(value);
@@ -323,10 +392,20 @@ public final class EngineKits implements KitPainting {
       int end = offset(lines, Json.object(range.get("end")));
       if (start < at || end < start)
         throw new IllegalArgumentException("The edits overlap or run backwards.");
-      result.append(text, at, start).append((String) edit.get("newText"));
+      edits.add(new KitPainting.Edit(start, end, (String) edit.get("newText")));
       at = end;
     }
-    return result.append(text, at, text.length()).toString();
+    return edits;
+  }
+
+  private static String edited(String text, List<KitPainting.Edit> edits) {
+    var result = new StringBuilder(text);
+    // From the last, so that the offsets of the earlier edits still hold.
+    for (int i = edits.size() - 1; i >= 0; i--) {
+      var edit = edits.get(i);
+      result.replace(edit.start(), edit.end(), edit.text());
+    }
+    return result.toString();
   }
 
   private static int offset(List<Line> lines, Map<String, Object> position) {

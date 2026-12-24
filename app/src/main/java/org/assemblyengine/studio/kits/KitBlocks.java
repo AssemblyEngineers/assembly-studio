@@ -87,19 +87,13 @@ final class KitBlocks extends StudioPanel {
   /// Takes over from the flat drawing, or from the 3D preview of an earlier scene and engine.
   ///
   /// @param blockList the site's block list, or null while it has none
-  /// @param painting gives the text of unsaved painting, or null for a kit that takes none
   /// @param builds runs each mesh build, away from the event thread
-  void draw3d(
-      SceneSource world,
-      Supplier<Path> blockList,
-      LanguageServer engine,
-      KitPainting painting,
-      Executor builds) {
+  void draw3d(SceneSource world, Supplier<Path> blockList, LanguageServer engine, Executor builds) {
     var before = drawing();
     close();
     this.blockList = blockList;
     canvas = new KitPreviewCanvas(world, builds, this::say, this::cannotDraw);
-    states = new KitStates(engine, painting, this::redraw);
+    states = new KitStates(engine, this::redraw);
     swap(before, canvas);
     if (painted != null) show(painted);
   }
