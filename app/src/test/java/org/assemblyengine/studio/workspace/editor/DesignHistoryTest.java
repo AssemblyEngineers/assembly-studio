@@ -212,6 +212,32 @@ class DesignHistoryTest {
     });
   }
 
+  // Plant: a tab closed while the files were written left the text from before them, and the new
+  // step takes Studio's own write for a later save.
+  @Test
+  void aTabClosedWhileTheFilesWereWrittenDoesNotStopTheUndo() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var file = Path.of("third.ae");
+      history.remember(acceptance(file));
+      history.tabClosed(file, "base");
+      var later = acceptance(file);
+
+      history.recordingWritten(Map.of(file, "written"), () -> history.remember(later));
+
+      assertNull(history.blocked(later, false));
+    });
+  }
+
+  private static DesignHistory.Step acceptance(Path file) {
+    return new DesignHistory.Step(
+        "Accept solve",
+        List.of(file),
+        (redo, discard, done) -> done.accept(null),
+        () -> {},
+        false,
+        null);
+  }
+
   private static void leaveThirdGroupOnRedo(AeEditor editor) {
     typeGroup(editor, "A");
     typeGroup(editor, "B");

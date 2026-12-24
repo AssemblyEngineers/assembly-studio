@@ -51,13 +51,14 @@ class SolverAcceptanceDesignTest {
   private Proposal proposal;
   private int checkpoints;
   private final Map<Path, SolverAcceptance.Buffer> buffers = new HashMap<>();
+  private boolean retiresOnCheckpoint, retired;
   // Runs as Studio asks for a file's open document, which is between its looks at the disk.
   private Consumer<Path> meanwhile = path -> {};
 
   private final SolverAcceptance.Host host =
       new SolverAcceptance.Host() {
         public boolean current() {
-          return true;
+          return !retired;
         }
 
         public SolverAcceptance.Buffer buffer(Path path) {
@@ -67,6 +68,7 @@ class SolverAcceptanceDesignTest {
 
         public String checkpoint() throws IOException {
           checkpoints++;
+          retired = retiresOnCheckpoint;
           return proposal.checkpointBeforeSolve();
         }
 
@@ -875,6 +877,108 @@ class SolverAcceptanceDesignTest {
     var refused = assertThrows(IOException.class, () -> acceptance.proposedText(kit));
     assertEquals(
         "The proposed data/kits/stone.aekit changed since the job made it.", refused.getMessage());
+  }
+
+  // Plant: a tab that was open for the solve and is gone is taken for one that never was.
+  @Test
+  void aTabClosedSinceTheResultWasMadeRefusesIt() throws Exception {
+    var request = survey(List.of(append("design.ae", DESIGN, POSTS, 1L)));
+
+    assertEquals(
+        "design.ae was opened, closed or edited after the result was made. Run the survey again.",
+        refused(request));
+  }
+
+  // Plant: nothing looks at whether the review is still there once the checkpoint is taken.
+  @Test
+  void aReviewThatEndsWhileTheCheckpointIsTakenWritesNothing() throws Exception {
+    var before = snapshot();
+    retiresOnCheckpoint = true;
+
+    assertThrows(SolverAcceptance.Refusal.class, () -> accept(solve()));
+
+    assertEquals(before, snapshot());
+    assertFalse(pending());
+  }
+
+  // Plant: a survey refused while its files are staged asks for another solve.
+  @Test
+  void aSurveyRefusedWhileItsFilesAreStagedAsksForTheSurvey() throws Exception {
+    var request = survey();
+    put(job(SURVEY, "1-read.txt"), "something else");
+
+    var said = refused(request);
+
+    assertTrue(said.endsWith("Run the survey again."), said);
+  }
+
+  // Plants: each rule of the engine's contract, dropped, lets through what it forbids.
+  @Test
+  void aResultOutsideTheContractIsRefusedForTheRuleItBreaks() throws Exception {
+    var design = "The result edits a design file it may not edit, or lists them out of order.";
+    var change = "The result has an invalid design file change.";
+    var data = "The result proposes a data file outside data, or lists them out of order.";
+    var staged = "The result has an invalid data file change.";
+    var name = "a".repeat(201);
+    refusedFor(design, survey(List.of(create(name + ".ae", POSTS))));
+    refusedFor(data, survey(List.of(data("1-read.txt", "data/notes/" + name, NOTE))));
+    var twice =
+        new WorkspaceEdit.DesignFile(
+            uri("walls.ae"), null, null, List.of(insert(0, POSTS), insert(0, PROTECTION)));
+    refusedFor(change, survey(List.of(twice)));
+    refusedFor(
+        staged,
+        survey(
+            List.of(
+                new WorkspaceEdit.DataFile(
+                    uri("data/unrelated.bin"), uri("data/notes/read.txt"), hash("leave alone")))));
+    refusedFor(
+        "The result edits a different design than it solved.",
+        solve(
+            List.of(
+                solved("answer", "solution", "new answer", DESIGN),
+                append("design.ae", DESIGN + "// other\n", PROTECTION, null))));
+  }
+
+  private void refusedFor(String why, SolverOffer.Request request) throws IOException {
+    assertEquals(why + " No files changed.", refused(request));
+  }
+
+  /// For a refusal whose words for the builder are general and whose details say why.
+  private void refusedSaying(String why, SolverOffer.Request request) throws IOException {
+    var before = snapshot();
+    var refusal = assertThrows(SolverAcceptance.Refusal.class, () -> accept(request));
+    assertTrue(refusal.getMessage().contains(why), refusal.getMessage());
+    assertEquals(before, snapshot());
+  }
+
+  // Plant: a staged file nothing names is accepted along with the rest.
+  @Test
+  void aJobThatStagedAFileTheOfferDoesNotNameIsRefused() throws Exception {
+    var changes =
+        List.<WorkspaceEdit.Change>of(data("0-stone.aekit", "data/kits/stone.aekit", KIT));
+    var files = List.of(job(SURVEY, "0-stone.aekit"), job(SURVEY, "1-read.txt"));
+    var request =
+        new SolverOffer.Request(SURVEY, COMPONENT, null, result(SURVEY, files, changes), "copy");
+
+    refusedSaying("The staged files do not match the survey result.", request);
+  }
+
+  // Plant: members listed out of order are accepted.
+  @Test
+  void solvedMembersOutOfOrderAreRefused() throws Exception {
+    put(job(SOLVE, "solution.grade"), "new grade");
+    var changes =
+        List.<WorkspaceEdit.Change>of(
+            solved("answer", "solution", "new answer", DESIGN),
+            solved("shape", "solution.shape", "new shape", DESIGN),
+            solved("grade", "solution.grade", "new grade", DESIGN));
+    var binding = new JobClient.Binding("design.ae", "trunk", Set.of("answer", "shape", "grade"));
+    var files =
+        List.of(job(SOLVE, "solution"), job(SOLVE, "solution.grade"), job(SOLVE, "solution.shape"));
+    var request = new SolverOffer.Request(SOLVE, COMPONENT, binding, result(SOLVE, files, changes));
+
+    refusedSaying("The result names a different element, member or design file.", request);
   }
 
   // Plant: applying each offer to the file on disk lets the second overwrite the first's edit.
