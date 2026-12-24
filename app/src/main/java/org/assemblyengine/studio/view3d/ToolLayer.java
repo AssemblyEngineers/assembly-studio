@@ -12,6 +12,7 @@ import java.awt.event.MouseEvent;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
+import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -65,6 +66,8 @@ public final class ToolLayer {
   private final DrawingMeasurements.HeightInset heightInset;
   private final MeasurementModel measurement;
   private final StationGesture stations;
+  private final StationMarks sceneMarks = new StationMarks();
+  private final StationMarks sliceMarks = new StationMarks();
   // The pick editor takes the view's clicks and keys while it is open.
   private boolean pickOpen;
   private Runnable changeHeight;
@@ -1518,7 +1521,9 @@ public final class ToolLayer {
 
   private void paintSlice(Graphics2D g, SchematicView top) {
     paintDrawing(g, top::placementPixel);
-    if (!pickOpen) StationMarks.paint(g, stations, top::shapePixel, top.drawingBounds());
+    if (!pickOpen)
+      sliceMarks.paint(
+          g, stations, top::shapePixel, StationMarks.affine(top::shapePixel), top.drawingBounds());
   }
 
   private void stationsChanged() {
@@ -1667,7 +1672,12 @@ public final class ToolLayer {
     paintOverlay(g, matrix);
     paintDrawing(g, (x, y, z) -> screen(matrix, x, y, z));
     if (!pickOpen)
-      StationMarks.paint(g, stations, (x, y, z) -> screen(matrix, x, y, z), pane.editBounds());
+      sceneMarks.paint(
+          g,
+          stations,
+          (x, y, z) -> screen(matrix, x, y, z),
+          List.of(FloatBuffer.wrap(matrix.clone()), pane.getWidth(), pane.getHeight()),
+          pane.editBounds());
     paintToolHandles(g, matrix);
     g.dispose();
   }
