@@ -1070,10 +1070,11 @@ public final class CheckpointStore {
     var deleted = new ArrayList<String>();
     var approved = new LinkedHashMap<String, String>();
     addAccounted(changed, left, from, to, discard, written, deleted, approved);
-    addLeftAlone(left, from, to, redo, written, deleted, approved);
+    addLeftAlone(left, to, redo, written, deleted, approved);
     var scope =
         restoreScope.directoryPlan(
             to, written, deleted, RestoreScope.solveParents(changed)::contains);
+    if (redo) requireNoLeftKitInTheWay(left, written, deleted);
     restoreScope.check(to, scope, redo ? from : null);
     requireNothingRenamedOver(to, written, deleted);
     return new RestoreJournal(to.id(), false, redo ? from.id() : 0L, 0, scope, approved);
@@ -1100,31 +1101,53 @@ public final class CheckpointStore {
     }
   }
 
-  /// What one side cannot account for is written only where nothing stands. It is removed only when
-  /// a redo finds there what the undo put back, to make the accepted files again.
+  /// What one side cannot account for is never removed or written over. It is written only where
+  /// nothing stands, and whatever stands there otherwise stays. A redo refuses when that is a file
+  /// with other bytes than the accepted ones, which would leave the accepted kit nowhere on the
+  /// site.
   private void addLeftAlone(
       Set<String> left,
-      Checkpoint from,
       Checkpoint to,
       boolean redo,
       List<String> written,
       List<String> deleted,
       Map<String, String> approved)
       throws IOException {
-    for (var path : left)
-      if (redo
-          && !to.contains(path)
-          && SiteFiles.blocked(site, path) == null
-          && siteRestore.present(path).equals(versionIn(from, path))) {
-        deleted.add(path);
-        approved.put(path, versionIn(from, path));
-      }
     var removed = Set.copyOf(deleted);
-    for (var path : left)
-      if (to.contains(path) && restoreScope.free(path, removed)) {
+    for (var path : left) {
+      if (!to.contains(path)) continue;
+      if (restoreScope.free(path, removed)) {
         written.add(path);
         approved.put(path, MISSING_FILE);
+      } else if (redo && replaced(to, path)) {
+        throw new IOException(path + " changed since this decision. No files changed.");
       }
+    }
+  }
+
+  /// Whether a file with other bytes than `checkpoint` holds stands at the path of one of its kits.
+  private boolean replaced(Checkpoint checkpoint, String path) throws IOException {
+    return SiteFiles.blocked(site, path) == null
+        && Files.isRegularFile(site.resolve(path))
+        && !SiteFiles.digest(site, Path.of(path)).equals(checkpoint.digests().get(path));
+  }
+
+  /// Names the left kit that stands where a redo would write, or under it. The redo does not remove
+  /// it, so the whole redo is refused before anything changes.
+  private void requireNoLeftKitInTheWay(
+      Set<String> left, List<String> written, List<String> deleted) throws IOException {
+    var removed = Set.copyOf(deleted);
+    for (var path : written) {
+      if (restoreScope.free(path, removed)) continue;
+      var wanted = path.toLowerCase(Locale.ROOT) + "/";
+      for (var kit : left) {
+        var other = kit.toLowerCase(Locale.ROOT) + "/";
+        if ((wanted.startsWith(other) || other.startsWith(wanted))
+            && !wanted.equals(other)
+            && Files.exists(site.resolve(kit), LinkOption.NOFOLLOW_LINKS))
+          throw new IOException(kit + " is in the way of " + path + ". No files changed.");
+      }
+    }
   }
 
   /// A file renamed since the decision, which the disk finds under the name to be written, is
@@ -1228,6 +1251,55 @@ public final class CheckpointStore {
       unnamedKits = Set.copyOf(unnamedKits);
       unrestored = List.copyOf(unrestored);
     }
+  }
+
+  /// The kits the current checkpoint holds that the disk does not account for, with why. A kit is
+  /// accounted for when a file stands under its own name, or its removal was kept.
+  ///
+  /// @param removed the kits whose removal was kept
+  /// @param asHeld the kits whose file must also have the bytes the checkpoint holds
+  public synchronized List<LeftAlone> unaccounted(Set<String> removed, Predicate<String> asHeld)
+      throws IOException {
+    var current = state.current();
+    if (current == null) return List.of();
+    var found = new ArrayList<LeftAlone>();
+    for (var path : new TreeSet<>(current.digests().keySet())) {
+      if (!SiteFiles.kitPath(path) || removed.contains(path)) continue;
+      var why = SiteFiles.blocked(site, path);
+      if (why == null) why = otherThanHeld(current, path, asHeld.test(path));
+      if (why != null) found.add(new LeftAlone(path, why));
+    }
+    return found;
+  }
+
+  /// Why the file at `path`, where nothing blocks one, is not the kit `current` holds, or null.
+  private String otherThanHeld(Checkpoint current, String path, boolean asHeld) throws IOException {
+    if (!Files.isRegularFile(site.resolve(path))) return LeftAlone.MISSING;
+    if (!SiteFiles.spelled(site, path)) return LeftAlone.RESPELLED;
+    return asHeld && !SiteFiles.digest(site, Path.of(path)).equals(current.digests().get(path))
+        ? LeftAlone.REPLACED
+        : null;
+  }
+
+  /// Writes back the kits the current checkpoint holds where nothing stands at their paths. It
+  /// writes over nothing, so there is nothing to copy first and no record to resume. A kit that
+  /// cannot be written stays missing and does not stop the others.
+  public synchronized Restoration putBackMissingKits() throws IOException {
+    requireNoUnfinishedRestore();
+    var current = state.current();
+    var written = new ArrayList<String>();
+    for (var path : new TreeSet<>(current.digests().keySet())) {
+      if (!SiteFiles.kitPath(path) || !restoreScope.free(path, Set.of())) continue;
+      try {
+        var one = new Restoration(List.of(path), List.of());
+        restoreScope.check(current, one);
+        siteRestore.apply(current, one, Map.of(path, MISSING_FILE), 0, false);
+        written.add(path);
+      } catch (IOException unwritable) {
+        // The review sees that it is still missing.
+      }
+    }
+    return new Restoration(written, List.of());
   }
 
   public synchronized Comparison compare() throws IOException {

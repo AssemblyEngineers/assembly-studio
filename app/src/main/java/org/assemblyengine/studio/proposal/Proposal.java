@@ -24,6 +24,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import org.assemblyengine.studio.checkpoint.Checkpoint;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.BackedUpRestore;
@@ -270,26 +272,42 @@ public final class Proposal {
       resumeHeldReview(held.orElseThrow());
       return;
     }
+    boolean stale =
+        store.staleRestore() && !store.staleHistory() && !store.reopenedWithSavedRecovery();
+    boolean finished =
+        !store.reopenedWithSavedRecovery()
+            && store.recovered().isPresent()
+            && !store.recoveredHistory();
     // Neither way of closing the review here may forget the only copy of a kit.
-    boolean closable = store.current().isEmpty() || !holdsUnrestored();
-    if (closable
-        && store.staleRestore()
-        && !store.staleHistory()
-        && !store.reopenedWithSavedRecovery()) {
-      staleReview.set(true);
-      if (store.isTentative()) store.discardTentative();
-      if (Files.isRegularFile(state)) writeState(decisions);
-      return;
-    }
-    if (closable
-        && !store.reopenedWithSavedRecovery()
-        && store.recovered().isPresent()
-        && !store.recoveredHistory()) {
-      store.keepTentative();
+    if ((stale || finished) && closable(!stale)) {
+      if (stale) {
+        staleReview.set(true);
+        if (store.isTentative()) store.discardTentative();
+      } else store.keepTentative();
       if (Files.isRegularFile(state)) writeState(decisions);
       return;
     }
     loadReviewState();
+  }
+
+  /// Whether the review a restore was cut short in may close. A restore that has now been finished
+  /// has to have left each kit no decision kept as the checkpoint holds it.
+  private boolean closable(boolean finished) {
+    var recorded = recordedReview();
+    // With no review recorded as open there is none to keep.
+    if (store.current().isEmpty() || !recorded.map(it -> it.reviews(currentId())).orElse(false))
+      return true;
+    var answered = recorded.orElseThrow().decisions();
+    return accounted(
+        answered, path -> finished && !(answered.containsKey(path) && answered.get(path).kept()));
+  }
+
+  private Optional<ProposalState> recordedReview() {
+    try {
+      return Files.isRegularFile(state) ? Optional.of(ProposalState.read(state)) : Optional.empty();
+    } catch (IOException unreadable) {
+      return Optional.empty();
+    }
   }
 
   private void loadReviewState() throws IOException {
@@ -561,21 +579,45 @@ public final class Proposal {
     return !compared.changes().isEmpty() || !compared.unrestored().isEmpty();
   }
 
-  /// The kits the checkpoint holds that cannot be put back as the site is now. No restore closes a
-  /// review over one, so that the checkpoint with its bytes stays until the kit is back or the
-  /// builder accepts the files as they are.
+  /// The kits the checkpoint holds that are not back on the site and keep the review open, so that
+  /// the checkpoint with its bytes stays until each is back or the builder accepts the files as
+  /// they are.
   public synchronized List<LeftAlone> unrestored() throws IOException {
     requireOpen();
-    return reopenedAcceptance != null ? List.of() : store.compare().unrestored();
+    return reopenedAcceptance == null
+        ? store.compare().unrestored()
+        : unaccounted(Map.of(), leftByUndo(reopenedAcceptance.files()));
   }
 
-  private boolean holdsUnrestored() {
+  /// The kits the review's checkpoint holds that the disk does not account for. This is the one
+  /// answer for every way of closing a review short of Keep, asked after any restore and from the
+  /// disk rather than from what the restore planned.
+  ///
+  /// @param answered the decisions that still stand: a removal one of them kept needs no file
+  /// @param asHeld the kits whose file must also have the bytes the checkpoint holds
+  private List<LeftAlone> unaccounted(Map<String, Decision> answered, Predicate<String> asHeld)
+      throws IOException {
+    var removed = new HashSet<String>();
+    answered.forEach((path, decision) -> {
+      if (decision.kept() && decision.kind() == FileChange.Kind.DELETED) removed.add(path);
+    });
+    return store.unaccounted(removed, asHeld);
+  }
+
+  private boolean accounted(Map<String, Decision> answered, Predicate<String> asHeld) {
     try {
-      return !store.compare().unrestored().isEmpty();
+      return unaccounted(answered, asHeld).isEmpty();
     } catch (IOException unreadable) {
       // Keeping a checkpoint that is not needed costs only its space.
-      return true;
+      return false;
     }
+  }
+
+  /// A kit the undone Keep left alone has to hold the checkpoint's bytes again. The others were put
+  /// back by it, and what became of them since is the builder's doing.
+  private static Predicate<String> leftByUndo(Replay held) {
+    var left = held.leftAlone().stream().map(LeftAlone::path).collect(Collectors.toSet());
+    return left::contains;
   }
 
   /// Closes an unused agent proposal and deletes only its checkpoint storage. It never restores
@@ -688,6 +730,7 @@ public final class Proposal {
       var accepted = reopenedAcceptance.files();
       inputs = accepted.referencedData();
       left = accepted.leftAlone();
+      unrestored = unrestored();
       for (var change : accepted.changes())
         files.add(diff(checkpoint, change, accepted.after().directory().resolve("files")));
       after = savedCells(accepted.after(), "The cells file saved with these changes");
@@ -1093,7 +1136,7 @@ public final class Proposal {
   }
 
   private void closeAfterFileDecisions(Checkpoint checkpoint) throws IOException {
-    if (holdsUnrestored()) return;
+    if (!accounted(decisions, path -> false)) return;
     manualCheckpoint = false;
     store.keepTentative();
     open = false;
@@ -1366,7 +1409,7 @@ public final class Proposal {
   }
 
   /// Rejects the changes: puts the checkpoint's files back, deletes covered files created since,
-  /// and closes the proposal, unless a kit the checkpoint holds could not be put back (see
+  /// and closes the proposal, unless a kit the checkpoint holds is not back as it was (see
   /// [#unrestored]). The restore writes its record first, so a crash partway is finished when the
   /// site is opened again.
   ///
@@ -1380,18 +1423,10 @@ public final class Proposal {
   public synchronized BackedUpRestore reject(CheckpointStore.Recovery confirmed)
       throws IOException {
     var checkpoint = requireOpen();
-    if (reopenedAcceptance != null) {
-      store.dropHeldReview();
-      reopenedAcceptance = null;
-      open = false;
-      namedSource = null;
-      saveState();
-      // Dropping a held review changes no file, so nothing was saved first.
-      return new BackedUpRestore(new Restoration(List.of(), List.of()), 0);
-    }
+    if (reopenedAcceptance != null) return rejectReopened();
     try {
       var done = store.reject(confirmed);
-      if (holdsUnrestored()) {
+      if (!accounted(Map.of(), path -> true)) {
         writeState(decisions);
         return done;
       }
@@ -1405,6 +1440,24 @@ public final class Proposal {
       writeState(decisions);
       Annotations.removeProposal(site, checkpoint.id());
       return done;
+    } finally {
+      publishView();
+    }
+  }
+
+  /// Undo changes on a held review puts back the kits that are missing, and closes it once every
+  /// kit is accounted for. It writes over nothing, so no copy is saved first.
+  private BackedUpRestore rejectReopened() throws IOException {
+    try {
+      var done = store.putBackMissingKits();
+      if (accounted(Map.of(), leftByUndo(reopenedAcceptance.files()))) {
+        store.dropHeldReview();
+        reopenedAcceptance = null;
+        open = false;
+        namedSource = null;
+        saveState();
+      }
+      return new BackedUpRestore(done, 0);
     } finally {
       publishView();
     }

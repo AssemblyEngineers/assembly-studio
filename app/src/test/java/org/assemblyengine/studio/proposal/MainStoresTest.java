@@ -83,6 +83,21 @@ class MainStoresTest {
   }
 
   @Test
+  void keepRefusesAnotherFileWhereTheAgentsNewKitBelongsAndUndoStillCloses() throws Exception {
+    var proposal = mainStore("held-new-kit");
+    write(NEW_KIT, "mine\n");
+    var held = proposal.keepReopenedAcceptance().orElseThrow();
+
+    var refused = assertThrows(IOException.class, () -> proposal.replayAcceptance(held, true));
+
+    assertEquals(NEW_KIT + " changed since this decision. No files changed.", refused.getMessage());
+    assertFalse(Files.exists(site.resolve("d.ae")));
+    assertEquals("mine\n", read(NEW_KIT));
+    proposal.reject();
+    assertFalse(proposal.isOpen());
+  }
+
+  @Test
   void closingAHeldReviewThatMainSavedChangesNoFile() throws Exception {
     var proposal = mainStore("held-new-kit");
 

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.checkpoint;
 import java.io.IOException;
 import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -182,6 +183,7 @@ final class SiteRestore {
     // Staging also uses the target's parent. Check its path before creating anything there.
     try {
       SitePath.requireWritable(site, Path.of(path));
+      removeEmptyFolder(site.resolve(path));
       SiteFiles.regularFile(site, site.resolve(path));
     } catch (IOException changed) {
       throw new TargetChanged(path, changed);
@@ -204,6 +206,21 @@ final class SiteRestore {
         site.resolve(path),
         () -> requireApproved(path, approved));
     return true;
+  }
+
+  /// Takes away a folder where a file is to be written, when it holds no file. A crash between the
+  /// removal of the last file in a folder and of the folder leaves one. A folder with anything else
+  /// in it stays, and the write is refused.
+  private static void removeEmptyFolder(Path at) throws IOException {
+    if (!Files.isDirectory(at, LinkOption.NOFOLLOW_LINKS)) return;
+    try (var children = Files.newDirectoryStream(at)) {
+      for (var child : children) removeEmptyFolder(child);
+    }
+    try {
+      Files.delete(at);
+    } catch (DirectoryNotEmptyException full) {
+      // What it holds is left, and the caller sees a folder still standing.
+    }
   }
 
   private boolean delete(Checkpoint from, String path, String approved, boolean resumed)

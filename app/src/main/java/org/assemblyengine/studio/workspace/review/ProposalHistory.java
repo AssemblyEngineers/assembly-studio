@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
+import org.assemblyengine.studio.checkpoint.Checkpoint;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.editor.AeEditor.DraftMark;
@@ -76,14 +77,22 @@ final class ProposalHistory {
   }
 
   static String reopenedReviewMessage(Proposal.Acceptance decision) {
-    var files = decision.files();
     // Undo never removes a file its checkpoint cannot account for.
+    return reopenedReview(decision) + leftAsTheyWere(decision, decision.files().before());
+  }
+
+  static String keptMessage(Proposal.Acceptance decision) {
+    // Neither does Keep, of a file the accepted checkpoint cannot account for.
+    return "Changes kept." + leftAsTheyWere(decision, decision.files().after());
+  }
+
+  /// Names the kits a replay toward `side` neither removed nor wrote over, or says nothing.
+  private static String leftAsTheyWere(Proposal.Acceptance decision, Checkpoint side) {
     var stayed =
-        files.leftAlone().stream().filter(file -> !files.before().contains(file.path())).toList();
-    var said = reopenedReview(decision);
+        decision.files().leftAlone().stream().filter(file -> !side.contains(file.path())).toList();
     return stayed.isEmpty()
-        ? said
-        : said + " Some files were left as they are: " + LeftAlone.list(stayed, 3, ", ") + ".";
+        ? ""
+        : " Some files were left as they are: " + LeftAlone.list(stayed, 3, ", ") + ".";
   }
 
   private static String reopenedReview(Proposal.Acceptance decision) {

@@ -154,7 +154,9 @@ final class RestoreScope {
   }
 
   /// Whether a file can be written at `path` once `removed` are deleted: nothing stands there, or
-  /// what stands there, a folder at the path or a file where a folder belongs, goes with them.
+  /// what stands there goes with them. A folder without a file in it holds nothing, so a folder at
+  /// the path is in the way only for a file under it that stays, and a file where a folder belongs
+  /// only while it stays.
   boolean free(String path, Set<String> removed) throws IOException {
     var at = site;
     var names = path.split("/");
@@ -169,28 +171,41 @@ final class RestoreScope {
         return false;
       }
       boolean last = i == names.length - 1;
-      if (last) return entry.isDirectory() && emptied(at, removed);
+      if (last) return entry.isDirectory() && emptied(at.toRealPath(), entries(removed));
       if (!entry.isDirectory())
-        return entry.isRegularFile()
-            && removed.contains(String.join("/", List.of(names).subList(0, i + 1)));
+        return entry.isRegularFile() && entries(removed).contains(at.toRealPath());
     }
     return false;
   }
 
-  /// Whether deleting `removed` takes everything in `folder`, and so the folder itself.
-  private boolean emptied(Path folder, Set<String> removed) throws IOException {
-    boolean any = false;
+  /// The entries at `paths` as the disk spells them. A disk that ignores case or Unicode form finds
+  /// an entry under a path that names it otherwise, so the text of two paths does not say whether
+  /// they are one entry.
+  private Set<Path> entries(Set<String> paths) {
+    var found = new HashSet<Path>();
+    for (var path : paths) {
+      try {
+        found.add(site.resolve(path).toRealPath());
+      } catch (IOException gone) {
+        // Nothing stands there to remove.
+      }
+    }
+    return found;
+  }
+
+  /// Whether nothing stays in `folder` once `removed` are deleted: every file in it, at any depth,
+  /// is among them.
+  private static boolean emptied(Path folder, Set<Path> removed) throws IOException {
     try (var children = Files.newDirectoryStream(folder)) {
       for (var child : children) {
-        any = true;
         boolean goes =
             Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)
                 ? emptied(child, removed)
-                : removed.contains(SiteFiles.relative(site, child));
+                : removed.contains(child);
         if (!goes) return false;
       }
     }
-    return any;
+    return true;
   }
 
   /// Why a file made since `current` was taken is not deleted, or null when it is.
