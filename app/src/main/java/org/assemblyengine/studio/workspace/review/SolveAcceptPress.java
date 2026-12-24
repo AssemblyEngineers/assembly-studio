@@ -15,6 +15,7 @@ import org.assemblyengine.studio.proposal.SolverAcceptance;
 import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.editor.DesignHistory;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.EditorPanel.SolveAdmission;
 import org.assemblyengine.studio.workspace.editor.SolveEditing;
 
@@ -275,23 +276,37 @@ final class SolveAcceptPress {
     if (single != null) reportDiscardFailure(single.offer().job(), decision, discard);
   }
 
-  /// Whether the design and kit files the accept wrote are still as it left them, with nothing
-  /// unsaved over them. An open tab reloading one, and the watcher seeing the write, come after the
-  /// accept is said and aren't changes since it. Never true when it wrote no such file.
+  /// Whether the design and kit files the accept wrote are still as it left them, on disk and in
+  /// their tabs. An open tab reloading one, and the watcher seeing the write, come after the accept
+  /// is said and aren't changes since it. Text another tab holds unsaved says nothing of them, and
+  /// neither does text one of theirs already held. Never true when it wrote no such file.
   private BooleanSupplier unchangedSince(List<SolverOffer> accepted) {
-    var written = new LinkedHashMap<Path, byte[]>();
+    var written = new LinkedHashMap<Path, Written>();
     for (var offer : accepted) {
       for (var file : offer.destinations()) {
         var name = file.toString();
         if (name.endsWith(".ae") || name.endsWith(".aekit"))
-          written.put(results.site().resolve(file), bytes(results.site().resolve(file)));
+          written.put(file, new Written(bytes(results.site().resolve(file)), openText(file)));
       }
     }
     return () ->
         !written.isEmpty()
-            && !editor.hasUnsavedDesignFiles()
             && written.entrySet().stream()
-                .allMatch(file -> Arrays.equals(file.getValue(), bytes(file.getKey())));
+                .allMatch(file ->
+                    file.getValue()
+                        .stands(
+                            bytes(results.site().resolve(file.getKey())), openText(file.getKey())));
+  }
+
+  private record Written(byte[] onDisk, String inTab) {
+    /// Whether the file and its tab, if it has one now, hold what they did.
+    boolean stands(byte[] disk, String tab) {
+      return Arrays.equals(onDisk, disk) && (tab == null || tab.equals(inTab));
+    }
+  }
+
+  private String openText(Path file) {
+    return editor.editBuffer(file).map(EditorPanel.EditBuffer::text).orElse(null);
   }
 
   // Null for a file that can't be read, which then counts as changed once it can.

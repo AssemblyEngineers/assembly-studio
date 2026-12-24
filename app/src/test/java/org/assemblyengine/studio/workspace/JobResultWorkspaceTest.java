@@ -751,6 +751,7 @@ class JobResultWorkspaceTest {
   @Test
   void anAcceptedEditToADesignOpenInATabIsUndoneAndRedone() throws Exception {
     openVersionedDesign();
+    startedJobForTheDesign();
     channel.offerDesignEdit(site);
     channel.madeFromOpenText();
     preview(JobSite.DONE);
@@ -770,6 +771,7 @@ class JobResultWorkspaceTest {
   @Test
   void textSavedAfterAnAcceptStillRefusesItsUndo() throws Exception {
     openVersionedDesign();
+    startedJobForTheDesign();
     channel.offerDesignEdit(site);
     channel.madeFromOpenText();
     preview(JobSite.DONE);
@@ -793,6 +795,7 @@ class JobResultWorkspaceTest {
   @Test
   void textTypedAfterAnAcceptIsAskedAboutAndUndoneWithIt() throws Exception {
     openVersionedDesign();
+    startedJobForTheDesign();
     channel.offerDesignEdit(site);
     channel.madeFromOpenText();
     preview(JobSite.DONE);
@@ -821,6 +824,9 @@ class JobResultWorkspaceTest {
     until(
         "publish the opened design file's version",
         () -> ui(() -> view.editorPanel().openVersion(file) != null));
+  }
+
+  private void startedJobForTheDesign() throws Exception {
     SwingUtilities.invokeAndWait(
         () -> view.proposals().jobStarted(JobSite.DONE, "org.example.solver", JobSite.BINDING));
   }
@@ -897,6 +903,45 @@ class JobResultWorkspaceTest {
     assertNotNull(reason(ProposalController.ACCEPT));
     assertEquals(JobSite.BEFORE, read("decks.ae"));
     assertFalse(Files.exists(site.resolve(JobSite.DATA)));
+  }
+
+  // Plants: asking every tab, or counting text that was unsaved before, takes Survey accepted and
+  // its Undo away as soon as Studio sees its own write.
+  @ParameterizedTest
+  @ValueSource(strings = {"other.ae", "decks.ae"})
+  void acceptedStaysBesideTextThatWasUnsavedBefore(String dirty) throws Exception {
+    Files.writeString(site.resolve("other.ae"), "# other\n");
+    openVersionedDesign();
+    channel.offerSurvey(site, Map.of("data/notes/read.txt", NOTE), GUARD);
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().surveyStarted(JobSite.DONE, "org.example.solver", "copy_style"));
+    typeInto(Path.of(dirty));
+    preview(JobSite.DONE);
+
+    acceptSolve();
+    SwingUtilities.invokeAndWait(() -> view.proposals().designFileChanged(System.nanoTime()));
+    assertNotNull(ui(this::solveConfirmation), "Survey accepted");
+    // Undo waits while the tab of a file the accept wrote holds other text.
+    if (!dirty.equals("decks.ae"))
+      until(
+          "offer its Undo",
+          () ->
+              ui(() -> component(view.statusBar(), JButton.class, "statusUndoSolve").isVisible()));
+
+    // Typing over a file the accept wrote is a change since it.
+    typeInto(Path.of("decks.ae"));
+    until("take Survey accepted away", () -> ui(this::solveConfirmation) == null);
+  }
+
+  private void typeInto(Path file) throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));
+    until(
+        "open " + file,
+        () ->
+            ui(() ->
+                file.equals(view.editorPanel().currentFile()) && !view.editorPanel().isBusy()));
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().selectedEditor().area().append("# typing\n"));
   }
 
   // Plant: showing the diff of an edit against whatever the file holds now misleads the reviewer.
