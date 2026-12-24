@@ -160,18 +160,48 @@ class SolveSetWorkspaceTest {
     assertEquals(before, files());
   }
 
+  // Plant: accepting without having the tabs follow the disk leaves the old text on screen.
+  @Test
+  void anOpenDesignFileTheSetEditsShowsTheNewText() throws Exception {
+    var file = Path.of("extra.ae");
+    Files.writeString(site.resolve(file), "# extra\n");
+    var stdout = editing(set.stdout(), "extra.ae", "# extra\n");
+    // The site watcher polls, so the acceptance has the tabs follow the disk itself.
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    solve(StaleSolveEvents.parse(stdout, 0));
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));
+    until(
+        "open the file",
+        () ->
+            ui(() ->
+                file.equals(view.editorPanel().currentFile()) && !view.editorPanel().isBusy()));
+
+    runWhenAvailable("proposal.accept");
+    until("show Solve accepted", () -> statusText().contains("Solve accepted."));
+
+    until(
+        "reload the tab",
+        () -> ui(() -> view.editorPanel().selectedEditor().area().getText().equals("\n# extra\n")));
+  }
+
   /// The run's output with a design file edit added to the last job's offer.
   private String editingTheDesign(String stdout) {
+    return editing(stdout, "design.ae", StaleSetSite.DESIGN);
+  }
+
+  /// The run's output with a line added at the start of `name`, which holds `text`, by the last
+  /// job's offer.
+  private String editing(String stdout, String name, String text) {
     var lines = new ArrayList<>(stdout.lines().toList());
     var finished = Json.object(Json.parse(lines.removeLast()));
     var last = Json.object(Json.array(finished.get("review")).getLast());
     var start = Map.of("line", 0L, "character", 0L);
     var design = new LinkedHashMap<String, Object>();
     design.put("kind", "designFile");
-    design.put("uri", site.resolve("design.ae").toUri().toString());
+    design.put("uri", site.resolve(name).toUri().toString());
     // The command has no open document to give a version of.
     design.put("version", null);
-    design.put("fingerprint", StaleSetSite.sha(StaleSetSite.DESIGN));
+    design.put("fingerprint", StaleSetSite.sha(text));
     design.put(
         "edits", List.of(Map.of("range", Map.of("start", start, "end", start), "newText", "\n")));
     Json.array(Json.object(last.get("edit")).get("documentChanges")).add(design);

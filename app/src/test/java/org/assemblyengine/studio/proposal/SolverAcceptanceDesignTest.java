@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -18,6 +19,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Consumer;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,6 +48,8 @@ class SolverAcceptanceDesignTest {
   private Proposal proposal;
   private int checkpoints;
   private final Map<Path, SolverAcceptance.Buffer> buffers = new HashMap<>();
+  // Runs as Studio asks for a file's open document, which is between its looks at the disk.
+  private Consumer<Path> meanwhile = path -> {};
 
   private final SolverAcceptance.Host host =
       new SolverAcceptance.Host() {
@@ -54,6 +58,7 @@ class SolverAcceptanceDesignTest {
         }
 
         public SolverAcceptance.Buffer buffer(Path path) {
+          meanwhile.accept(path);
           return buffers.get(path);
         }
 
@@ -258,6 +263,18 @@ class SolverAcceptanceDesignTest {
     assertEquals(before, snapshot());
   }
 
+  // Plant: a staged copy keeps the permissions it was created with, which anyone may read.
+  @Test
+  void aRewrittenDesignFileKeepsItsPermissions() throws Exception {
+    var design = site.resolve("design.ae");
+    var ownerOnly = PosixFilePermissions.fromString("rw-------");
+    Files.setPosixFilePermissions(design, ownerOnly);
+
+    accept(solve());
+
+    assertEquals(ownerOnly, Files.getPosixFilePermissions(design));
+  }
+
   @Test
   void undoRestoresNothingOnceADesignFileItWroteWasEdited() throws Exception {
     accept(solve());
@@ -339,11 +356,80 @@ class SolverAcceptanceDesignTest {
         solve(
             List.of(
                 solved("answer", "solution", "new answer", DESIGN),
-                append("other.ae", POSTS, PROTECTION, null)));
+                append("other.ae", POSTS, PROTECTION, 8L)));
 
     accept(request);
 
     assertEquals(POSTS + PROTECTION, read("other.ae"));
+  }
+
+  // Plant: applying an edit without comparing its fingerprint puts it into text it was not made
+  // for.
+  @Test
+  void aDesignFileThatIsNotTheTextTheEditWasMadeForRefusesTheResult() throws Exception {
+    put("other.ae", POSTS + "// mine\n");
+    var changes =
+        List.<WorkspaceEdit.Change>of(
+            solved("answer", "solution", "new answer", DESIGN),
+            append("other.ae", POSTS, PROTECTION, null));
+
+    var said = refused(solve(changes));
+
+    assertEquals(
+        "other.ae changed since the result was made, so its edit no longer fits. Solve again.",
+        said);
+  }
+
+  @Test
+  void anEditMadeFromUnsavedTextAsksForASave() throws Exception {
+    put("other.ae", "// saved\n");
+    buffers.put(Path.of("other.ae"), new SolverAcceptance.Buffer(POSTS, 9L));
+    var changes =
+        List.<WorkspaceEdit.Change>of(
+            solved("answer", "solution", "new answer", DESIGN),
+            append("other.ae", POSTS, PROTECTION, 9L));
+
+    var said = refused(solve(changes));
+
+    assertEquals(
+        "other.ae has unsaved text that the result was made from. Save it, then solve again.",
+        said);
+  }
+
+  // Plant: taking the file as it is once it has been backed up writes over what appeared.
+  @ParameterizedTest
+  @CsvSource({"data/notes/read.txt", "design.ae"})
+  void aFileThatChangesWhileTheResultIsCheckedIsKept(String path) throws Exception {
+    var before = new TreeMap<>(snapshot());
+    meanwhile =
+        asked -> {
+          if (!asked.equals(Path.of(path))) return;
+          try {
+            put(path, "from outside");
+          } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+          }
+        };
+
+    assertThrows(SolverAcceptance.Refusal.class, () -> accept(survey()));
+
+    before.put(path, "from outside");
+    assertEquals(before, snapshot());
+    assertFalse(pending());
+    assertEquals(0, checkpoints);
+  }
+
+  // Plant: claiming each new file against the disk alone lets the second replace the first.
+  @Test
+  void twoNewDesignFilesThatDifferOnlyByCaseAreRefused() throws Exception {
+    var request = survey(List.of(create("Walls.ae", POSTS), create("walls.ae", PROTECTION)));
+
+    var said = refused(request);
+
+    assertEquals(
+        "The results create two files that can’t both exist, one of them walls.ae. No files"
+            + " changed.",
+        said);
   }
 
   @Test
