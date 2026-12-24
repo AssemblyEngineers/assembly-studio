@@ -296,6 +296,16 @@ class AgentGateTest {
     assertRule(Rule.SITE_EDIT, edit("a.ae", "data/b.txt"));
   }
 
+  // A library's kit is locked, and a kit outside data/ is none to the engine.
+  @Test
+  void aKitIsEditedUnderTheRuleADesignFileIs() {
+    assertRule(Rule.SITE_EDIT, edit("data/kits/wall.aekit"));
+    assertRule(Rule.SITE_EDIT, edit("plots/east.ae", "data/kits/wall.aekit"));
+    var library = ".ae/libraries/" + "a".repeat(64) + "/data/kits/deck.aekit";
+    assertVerdict(Verdict.ASK, edit(library));
+    assertVerdict(Verdict.ASK, edit("kits/wall.aekit"));
+  }
+
   @Test
   void otherEditsAreAsked() throws IOException {
     Files.createSymbolicLink(site.resolve("door"), outside);
