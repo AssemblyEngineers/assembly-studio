@@ -156,6 +156,42 @@ class StudioDeskLateReadTest {
   }
 
   @Test
+  void aResetIsSavedThoughTheReadIsStillOut() throws Exception {
+    remember();
+    var chosen = new LinkedHashMap<String, Object>();
+    try (var current = open()) {
+      current.run("window.reset-layout");
+      chosen.putAll(edt(() -> current.desk().snapshot(false)));
+    }
+    LayoutStore.flushWrites().get(5, TimeUnit.SECONDS);
+    assertSaved(chosen);
+  }
+
+  @Test
+  void aResetAfterTheReadRanOutOfTimeIsSaved() throws Exception {
+    remember();
+    var chosen = new LinkedHashMap<String, Object>();
+    try (var current = open()) {
+      current.awaitStatus("Studio couldn’t read the layout for this site.");
+      current.run("window.reset-layout");
+      chosen.putAll(edt(() -> current.desk().snapshot(false)));
+    }
+    LayoutStore.flushWrites().get(5, TimeUnit.SECONDS);
+    assertSaved(chosen);
+  }
+
+  @Test
+  void aPaneHiddenAfterTheReadRanOutOfTimeKeepsTheFile() throws Exception {
+    remember();
+    var before = Files.readAllBytes(lastFile());
+    try (var current = open()) {
+      current.awaitStatus("Studio couldn’t read the layout for this site.");
+      current.run("view.site");
+    }
+    assertKept(before);
+  }
+
+  @Test
   void leavingAKeyboardResizeWithEscapeIsNoChange() throws Exception {
     remember();
     try (var current = open()) {
@@ -618,6 +654,40 @@ class StudioDeskLateReadTest {
       current.deliver();
       assertEquals("agent", edt(() -> current.desk().snapshot(false).get("active")));
     }
+  }
+
+  @Test
+  @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
+  void aNamedLayoutOpenedWhileTheReadIsOutIsSaved() throws Exception {
+    remember();
+    var named = changed("output", "run");
+    saveNamed("Detail", named);
+    try (var current = shown()) {
+      SwingUtilities.invokeLater(() -> current.view().run("studio.open-arrangement"));
+      await("the names are asked for", () -> !current.window().reads().isEmpty());
+      current.window().nextRead();
+      current.accept("Open named layout");
+      current.window().nextRead();
+      assertDesk(current.window(), named);
+    }
+    LayoutStore.flushWrites().get(5, TimeUnit.SECONDS);
+    assertSaved(named);
+  }
+
+  @Test
+  @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
+  void aDragAfterTheReadRanOutOfTimeKeepsTheFile() throws Exception {
+    remember();
+    var before = Files.readAllBytes(lastFile());
+    try (var current = shown()) {
+      current.window().awaitStatus("Studio couldn’t read the layout for this site.");
+      var left = edt(() -> current.desk().sizes().left());
+      current.drag(MouseEvent.MOUSE_PRESSED, 3);
+      current.drag(MouseEvent.MOUSE_DRAGGED, 63);
+      current.drag(MouseEvent.MOUSE_RELEASED, 3);
+      assertNotEquals(left, edt(() -> current.desk().sizes().left()));
+    }
+    assertKept(before);
   }
 
   private Shown shown() throws Exception {

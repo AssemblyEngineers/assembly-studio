@@ -175,8 +175,10 @@ final class DeskLayouts {
   void close() {
     disposed = true;
     // Until the read ends, the file may hold what the screen does not, so it stays. A file that
-    // cannot be used is replaced only by what the person has arranged since.
-    if (base.file() != null && (loaded || unreadable && desk.choices().any()))
+    // cannot be used is replaced only by what the person has arranged since. A reset or a named
+    // layout takes nothing from the file, so it is saved whatever became of the read.
+    var choices = desk.choices();
+    if (base.file() != null && (loaded || choices.all() || unreadable && choices.any()))
       file("last").save(desk.captureLayout());
   }
 
