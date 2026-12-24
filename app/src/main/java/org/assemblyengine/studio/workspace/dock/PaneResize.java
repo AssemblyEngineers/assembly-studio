@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.dock;
 
 import java.awt.Component;
+import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
@@ -12,7 +13,9 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import javax.swing.JComponent;
 import javax.swing.JLayeredPane;
 import javax.swing.JSplitPane;
@@ -25,34 +28,37 @@ import org.assemblyengine.studio.theme.StudioTheme;
 /// Tab and Shift+Tab choose a divider, the arrows along its axis move it by `divider-key-step` and
 /// Shift with an arrow by one. Return keeps the sizes and Escape puts back the ones the mode
 /// started with. Any other key keeps the sizes and goes on to the window, so the mode never
-/// swallows typing. Only a divider the arrows moved and the person kept is recorded.
+/// swallows typing. Only a divider the arrows moved and the person kept is recorded, with the share
+/// or width the arrows left it at, whatever later steps on other dividers did to its room.
 public final class PaneResize implements KeyEventDispatcher {
-  /// The client property a host sets on a split pane to record a divider moved by hand, which a
-  /// mouse release would otherwise trigger.
+  /// The client property a host sets on a split pane, holding a `Supplier<Runnable>` that reads
+  /// where the divider stands and returns what records it. The mode reads after each step, so a
+  /// step is kept as it was made.
+  public static final String READ = "studio.readDivider";
+
+  /// The client property a host sets on a split pane to record a divider the pointer has moved, at
+  /// its release.
   public static final String SAVE = "studio.saveDivider";
 
   /// The client property a split pane carries while an arrow has moved it and nothing has confirmed
-  /// the move, so a host that records dividers as they move waits for [#SAVE].
-  static final String PENDING = "studio.dividerPending";
+  /// the move. A host leaves such a divider where it is and waits to record it, and clears the
+  /// property when the pointer moves the divider instead.
+  public static final String PENDING = "studio.dividerPending";
 
-  /// Where a divider stood, and how long its split was along the way it moves. A split that has
-  /// changed length since, with the window or with a column beside it, has placed its divider
-  /// again, and the old location went with the old length.
-  private record Place(int extent, int location) {
-    static Place of(JSplitPane split) {
-      int extent =
-          split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT
-              ? split.getWidth()
-              : split.getHeight();
-      return new Place(extent, split.getDividerLocation());
-    }
-  }
+  /// The window's size and the dividers it shows. A resized window or a hidden column places the
+  /// dividers again, so a step made before one no longer counts.
+  private record Stage(Dimension window, Set<JSplitPane> showing) {}
+
+  /// What the arrows have done to one divider: the stage they did it in, where it stood before
+  /// them, whether it stands elsewhere now, and what records where they left it.
+  private record Step(Stage stage, int from, boolean moved, Runnable keep) {}
 
   private final DockHost dock;
   private final PaneLayout.Sizes sizes;
   private final List<JSplitPane> splits;
-  private final List<Place> entry;
-  private final Map<JSplitPane, Place> steps = new HashMap<>();
+  private final Stage started;
+  private final List<Integer> entry;
+  private final Map<JSplitPane, Step> steps = new HashMap<>();
   private final Consumer<String> status;
   private final Runnable ended;
   private final Marker marker = new Marker();
@@ -66,7 +72,8 @@ public final class PaneResize implements KeyEventDispatcher {
     this.splits = splits;
     this.status = status;
     this.ended = ended;
-    this.entry = splits.stream().map(Place::of).toList();
+    this.started = stage();
+    this.entry = splits.stream().map(JSplitPane::getDividerLocation).toList();
   }
 
   /// Starts the mode on the dividers showing in `dock`, on the one nearest the focus owner.
@@ -220,14 +227,28 @@ public final class PaneResize implements KeyEventDispatcher {
     int max = ui.getMaximumDividerLocation(split);
     int next = Math.clamp(split.getDividerLocation() + by, min, Math.max(min, max));
     if (next != split.getDividerLocation()) {
-      var now = Place.of(split);
+      var stage = stage();
       var step = steps.get(split);
-      if (step == null || step.extent() != now.extent()) steps.put(split, now);
+      int from =
+          step != null && step.stage().equals(stage) ? step.from() : split.getDividerLocation();
       split.putClientProperty(PENDING, true);
       split.setDividerLocation(next);
+      split.validate();
+      steps.put(split, new Step(stage, from, split.getDividerLocation() != from, read(split)));
     }
-    split.validate();
     marker.place();
+  }
+
+  private Stage stage() {
+    var root = dock.component();
+    return new Stage(root.getSize(), Set.copyOf(dividers(root)));
+  }
+
+  private static Runnable read(JSplitPane split) {
+    return split.getClientProperty(READ) instanceof Supplier<?> reader
+            && reader.get() instanceof Runnable record
+        ? record
+        : () -> {};
   }
 
   /// Ends the mode, keeping the sizes or putting back the ones it started with.
@@ -236,27 +257,46 @@ public final class PaneResize implements KeyEventDispatcher {
     active = false;
     KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(this);
     marker.remove();
-    for (int i = 0; i < splits.size(); i++) {
-      var split = splits.get(i);
-      var now = Place.of(split);
+    if (keep) keepSteps();
+    else putBack();
+    status.accept(keep ? "Pane sizes kept." : "Pane sizes put back.");
+    ended.run();
+  }
+
+  private void keepSteps() {
+    var now = stage();
+    boolean recorded = false;
+    for (var split : splits) {
       var step = steps.get(split);
-      boolean stepped = step != null && step.extent() == now.extent();
-      if (!keep) {
-        if (entry.get(i).extent() == now.extent())
-          split.setDividerLocation(entry.get(i).location());
-        else if (stepped) split.setDividerLocation(step.location());
-      } else if (stepped
-          && now.location() != step.location()
-          && split.getClientProperty(SAVE) instanceof Runnable save) {
-        save.run();
+      // A drag with the mouse since the step has cleared the mark, and recorded the divider itself.
+      if (step != null
+          && step.stage().equals(now)
+          && step.moved()
+          && split.getClientProperty(PENDING) != null) {
+        step.keep().run();
+        recorded = true;
       }
       split.putClientProperty(PENDING, null);
     }
+    // A later step may have changed the room of an earlier one, so the dividers are placed again.
+    if (recorded) dock.sizes(dock.sizes());
+  }
+
+  private void putBack() {
+    var now = stage();
+    boolean stepped = steps.values().stream().anyMatch(step -> step.stage().equals(now));
+    // Moving one divider back can move another, which a host must not record.
+    for (var split : splits) split.putClientProperty(PENDING, true);
+    for (int i = 0; i < splits.size(); i++) {
+      var split = splits.get(i);
+      var step = steps.get(split);
+      if (started.equals(now)) split.setDividerLocation(entry.get(i));
+      else if (step != null && step.stage().equals(now)) split.setDividerLocation(step.from());
+    }
+    for (var split : splits) split.putClientProperty(PENDING, null);
     // A drag with the mouse during the mode was saved as it ended, so the sizes go back too. After
     // the dividers, since a host may record a location as it is set.
-    if (!keep && !sizes.equals(dock.sizes())) dock.sizes(sizes);
-    status.accept(keep ? "Pane sizes kept." : "Pane sizes put back.");
-    ended.run();
+    if (stepped || !sizes.equals(dock.sizes())) dock.sizes(sizes);
   }
 
   private void show() {

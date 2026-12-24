@@ -6,6 +6,7 @@ import java.awt.Dimension;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Supplier;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JSplitPane;
@@ -50,6 +51,8 @@ public final class DockArea extends StudioPanel implements DockHost {
   private final EnumSet<PaneLayout.Size> chosen = EnumSet.noneOf(PaneLayout.Size.class);
   private int lastWidth = -1;
   private int lastHeight = -1;
+  private int lastColumns;
+  private final DividerGrip grip = new DividerGrip(() -> {});
 
   public DockArea(PaneRegistry registry, ActionContext actions) {
     super(new BorderLayout());
@@ -58,10 +61,10 @@ public final class DockArea extends StudioPanel implements DockHost {
     layout = registry.defaultLayout();
     StudioTheme.bg(this, "surface-base");
     initializeSlots();
-    watchDivider(previewSplit, PaneLayout.Size.EDITOR, this::rememberEditorShare);
-    watchDivider(outer, PaneLayout.Size.LEFT, this::rememberNavigationWidth);
-    watchDivider(inner, PaneLayout.Size.RIGHT, this::rememberRightWidth);
-    watchDivider(center, PaneLayout.Size.BOTTOM, this::rememberBottomShare);
+    watchDivider(previewSplit, PaneLayout.Size.EDITOR, this::readEditorShare);
+    watchDivider(outer, PaneLayout.Size.LEFT, this::readNavigationWidth);
+    watchDivider(inner, PaneLayout.Size.RIGHT, this::readRightWidth);
+    watchDivider(center, PaneLayout.Size.BOTTOM, this::readBottomShare);
     stripe = new DockStripe(registry, actions, this);
     stripe.setSelected(DockStripe.SHOW_SITE, true);
     add(stripe, BorderLayout.WEST);
@@ -83,40 +86,57 @@ public final class DockArea extends StudioPanel implements DockHost {
   }
 
   private void initializeSlots() {
-    populate(navigation, layout.left());
+    populateNavigation();
     populate(editor, layout.center());
     populate(tools, layout.right());
     populate(bottom, layout.bottom());
     if (layout.preview() != null) populate(preview, List.of(layout.preview()));
     bottom.setVisible(false);
     tools.setVisible(!layout.right().isEmpty());
-    navigation.setMinimumSize(new Dimension(DockOverlay.px("dock-navigation-min-width"), 0));
     tools.setMinimumSize(new Dimension(DockOverlay.px("dock-properties-min-width"), 0));
     editor.setMinimumSize(new Dimension(DockOverlay.px("dock-editor-min-width"), 0));
     preview.setMinimumSize(new Dimension(0, 0));
   }
 
-  private void watchDivider(Splitter split, PaneLayout.Size size, Runnable remember) {
+  private void populateNavigation() {
+    populate(navigation, layout.left());
+    // The pane in front can need the column wider.
+    if (navigation.getComponentCount() != 0
+        && navigation.getComponent(0) instanceof JTabbedPane tabs)
+      tabs.addChangeListener(event -> revalidate());
+  }
+
+  private void watchDivider(Splitter split, PaneLayout.Size size, Supplier<Runnable> read) {
     // Mouse and keyboard moves both change the location. Ignore the writes made during layout, and
     // those of a keyboard resize, which records its moves when the builder keeps them.
     split.addPropertyChangeListener(
         JSplitPane.DIVIDER_LOCATION_PROPERTY,
         ignored -> {
           if (resizing || split.layingOut()) return;
+          if (grip.holds(split)) split.putClientProperty(PaneResize.PENDING, null);
           if (split.getClientProperty(PaneResize.PENDING) == null) {
             var before = sizes();
-            remember.run();
+            read.get().run();
             if (!sizes().equals(before)) choose(size);
           }
           placeInside(split);
         });
     split.putClientProperty(
-        PaneResize.SAVE,
-        (Runnable)
+        PaneResize.READ,
+        (Supplier<Runnable>)
             () -> {
-              choose(size);
-              remember.run();
+              var record = read.get();
+              return () -> {
+                choose(size);
+                record.run();
+              };
             });
+    grip.watch(split, DividerGrip.Drag.NONE);
+  }
+
+  @Override
+  public void whenDividersFree(Runnable action) {
+    grip.whenFree(action);
   }
 
   private void choose(PaneLayout.Size size) {
@@ -125,45 +145,87 @@ public final class DockArea extends StudioPanel implements DockHost {
   }
 
   /// A divider changes the room of the splits inside it, such as the editor and preview beside the
-  /// Site pane. They are placed again from their chosen sizes.
+  /// Site pane. They are placed again from their chosen sizes, except those a keyboard resize has
+  /// stepped.
   private void placeInside(Splitter moved) {
     if (moved == previewSplit) return;
     resizing = true;
     try {
       moved.doLayout();
-      if (moved == outer) placeRightColumn();
+      if (moved == outer) {
+        if (stepped(inner)) inner.doLayout();
+        else placeRightColumn();
+      }
       center.doLayout();
-      layoutPreviewDivider();
+      if (stepped(previewSplit)) previewSplit.doLayout();
+      else layoutPreviewDivider();
     } finally {
       resizing = false;
     }
   }
 
-  private void rememberEditorShare() {
-    if (!previewOpen) return;
-    editorShare =
+  private static boolean stepped(Splitter split) {
+    return split.getClientProperty(PaneResize.PENDING) != null;
+  }
+
+  private Runnable readEditorShare() {
+    if (!previewOpen) return () -> {};
+    double share =
         DividerSizing.leadingShare(previewSplit.getDividerLocation(), splitExtent(), editorShare);
+    // A stepped pair keeps its share while the room beside it changes.
+    if (share > 0) previewSplit.setResizeWeight(share);
+    return () -> editorShare = share;
   }
 
-  private void rememberNavigationWidth() {
+  private Runnable readNavigationWidth() {
     int divider = outer.getDividerLocation();
-    if (navigation.isVisible() && divider > 0) navigationWidth = divider;
+    if (!navigation.isVisible() || divider <= 0) return () -> {};
+    return () -> navigationWidth = divider;
   }
 
-  private void rememberRightWidth() {
+  private Runnable readRightWidth() {
     int divider = inner.getDividerLocation();
-    if (!tools.isVisible() || expanded || divider <= 0) return;
-    rightWidth =
+    if (!tools.isVisible() || expanded || divider <= 0) return () -> {};
+    int width =
         Math.max(
             DockOverlay.px("dock-properties-min-width"),
             inner.getWidth() - inner.getDividerSize() - divider);
+    return () -> rightWidth = width;
   }
 
-  private void rememberBottomShare() {
-    if (!bottom.isVisible() || expanded) return;
-    bottomShare =
+  private Runnable readBottomShare() {
+    if (!bottom.isVisible() || expanded) return () -> {};
+    double share =
         DividerSizing.trailingShare(
             center.getDividerLocation(), center.getHeight() - center.getDividerSize(), bottomShare);
+    return () -> bottomShare = share;
+  }
+
+  /// The least width the pane in front of the task slot needs, whether or not the slot shows.
+  private int navigationMinimum() {
+    for (var spec : layout.left()) {
+      var parent = spec.component().getParent();
+      if (parent == navigation
+          || parent instanceof JTabbedPane tabs && tabs.getSelectedComponent() == spec.component())
+        return PaneLayout.taskMinimum(spec.id());
+    }
+    return 0;
+  }
+
+  /// The task slot's width: the one chosen, or more while the pane in front needs it.
+  private int navigationShown() {
+    return Math.max(navigationWidth, navigationMinimum());
+  }
+
+  private void placeNavigation() {
+    // A column widened for the pane in front is not a choice of that width.
+    boolean within = resizing;
+    resizing = true;
+    try {
+      outer.setDividerLocation(navigationShown());
+    } finally {
+      resizing = within;
+    }
   }
 
   private static JPanel slot() {
@@ -193,7 +255,8 @@ public final class DockArea extends StudioPanel implements DockHost {
           case RIGHT -> tools;
           case BOTTOM -> bottom;
         };
-    populate(group, layout.in(spec.region()));
+    if (group == navigation) populateNavigation();
+    else populate(group, layout.in(spec.region()));
     if (spec.region() == PaneRegion.RIGHT) tools.setVisible(!layout.right().isEmpty());
     rebuildStripe();
   }
@@ -261,7 +324,10 @@ public final class DockArea extends StudioPanel implements DockHost {
 
   private void updateShape() {
     int right = tools.isVisible() ? rightWidth : 0;
-    boolean nextCompact = PaneLayout.compact(getWidth(), navigationWidth, right, shapeSelected);
+    navigation.setMinimumSize(
+        new Dimension(
+            Math.max(DockOverlay.px("dock-navigation-min-width"), navigationMinimum()), 0));
+    boolean nextCompact = PaneLayout.compact(getWidth(), navigationShown(), right, shapeSelected);
     boolean nextStacked = PaneLayout.stacked(getWidth(), right, shapeSelected);
     if (nextCompact != compact) {
       overlay.dismiss();
@@ -316,29 +382,38 @@ public final class DockArea extends StudioPanel implements DockHost {
       updateShape();
       super.doLayout();
       overlay.doLayout();
-      if (!sizeChanged) return;
+      // A column that comes back has no width until the dividers are placed.
+      int columns = columns();
+      if (!sizeChanged && columns == lastColumns) return;
       layoutDividers();
       lastWidth = getWidth();
       lastHeight = getHeight();
+      lastColumns = columns;
     } finally {
       resizing = false;
     }
   }
 
+  /// What decides where the dividers go besides the window's size: the columns that show, and how
+  /// wide the pane in front needs the task slot.
+  private int columns() {
+    int shown =
+        (navigation.isVisible() ? 1 : 0)
+            | (tools.isVisible() ? 2 : 0)
+            | (preview.isVisible() ? 4 : 0);
+    return navigationMinimum() * 8 + shown;
+  }
+
   private void sizeNavigationOnFirstLayout() {
     if (navigationSized || getWidth() <= 0) return;
-    var task = selectedTaskPane();
-    navigationWidth =
-        Math.max(
-            PaneLayout.defaultNavigationWidth(getWidth()),
-            task == null ? 0 : PaneLayout.taskMinimum(task));
+    navigationWidth = PaneLayout.defaultNavigationWidth(getWidth());
     navigationSized = true;
   }
 
   private void layoutDividers() {
     // Lay out each parent before using the extent it gives to the next split.
     outer.doLayout();
-    if (navigation.isVisible()) outer.setDividerLocation(navigationWidth);
+    if (navigation.isVisible()) outer.setDividerLocation(navigationShown());
     outer.doLayout();
     placeRightColumn();
     center.doLayout();
@@ -358,6 +433,9 @@ public final class DockArea extends StudioPanel implements DockHost {
     if (!previewOpen || extent <= 0) return;
     double share = DividerSizing.fitEditor(editorShare, extent, getWidth(), stacked, shapeSelected);
     previewSplit.setResizeWeight(share);
+    // Once painted, the first layout after a change of size places the divider by Swing's own rule,
+    // over a location set before it.
+    previewSplit.doLayout();
     previewSplit.setDividerLocation((int) Math.round(share * extent));
     previewSplit.doLayout();
   }
@@ -385,10 +463,7 @@ public final class DockArea extends StudioPanel implements DockHost {
     if (layout.right().contains(spec)) tools.setVisible(true);
     select(spec);
     if (spec.region() == PaneRegion.LEFT && !navigation.isVisible()) toggleLeft();
-    if (spec.region() == PaneRegion.LEFT && navigationWidth < PaneLayout.taskMinimum(id)) {
-      navigationWidth = PaneLayout.taskMinimum(id);
-      if (navigation.isVisible()) outer.setDividerLocation(navigationWidth);
-    }
+    if (spec.region() == PaneRegion.LEFT && navigation.isVisible()) placeNavigation();
     if (spec.region() == PaneRegion.BOTTOM && !bottom.isVisible()) openBottom();
     revalidate();
   }
@@ -568,6 +643,7 @@ public final class DockArea extends StudioPanel implements DockHost {
     preview.setVisible(true);
     tools.setVisible(!layout.right().isEmpty());
     navigationOpen = true;
+    center.getTopComponent().setVisible(true);
     navigationWidth = PaneLayout.defaultNavigationWidth(getWidth());
     rightWidth = DockOverlay.px("dock-properties-width");
     lastWidth = lastHeight = -1;
@@ -589,7 +665,7 @@ public final class DockArea extends StudioPanel implements DockHost {
     }
     navigationOpen = !navigationOpen;
     navigation.setVisible(navigationOpen);
-    if (navigationOpen) outer.setDividerLocation(navigationWidth);
+    if (navigationOpen) placeNavigation();
     stripe.setSelected(DockStripe.SHOW_SITE, navigationOpen);
     // The editor and preview are fitted to the room beside this column. Place the dividers again
     // on the next layout, or the split's own resize brings the editor back narrower than it left.

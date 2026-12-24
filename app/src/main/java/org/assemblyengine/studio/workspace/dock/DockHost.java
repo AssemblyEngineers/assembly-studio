@@ -47,6 +47,12 @@ public interface DockHost {
   /// A keyboard resize owns the visible dividers until it is kept or canceled.
   default void paneResizeStarted() {}
 
+  /// Runs `action` now, or once the pointer lets go of the divider it holds, for what would
+  /// otherwise move that divider under it. One action waits at a time.
+  default void whenDividersFree(Runnable action) {
+    action.run();
+  }
+
   default void togglePane(String id) {
     if (id.equals(focusedPane())) {
       closePane(id);
