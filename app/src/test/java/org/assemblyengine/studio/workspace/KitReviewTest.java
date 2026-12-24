@@ -12,12 +12,12 @@ import java.awt.Container;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.AbstractButton;
@@ -309,7 +309,10 @@ class KitReviewTest {
         });
         run(site, command);
         awaitState(() -> !review.busy(), command + " to end");
-        assertEquals(REFUSED, site.status(), command);
+        assertEquals(
+            "Resolve the file with both your edits and the agent’s changes first.",
+            site.status(),
+            command);
       }
 
       assertEquals(List.of(), asked);
@@ -342,7 +345,7 @@ class KitReviewTest {
       run(site, "proposal.reject");
       awaitState(() -> !review.busy(), "the declined restore");
 
-      assertEquals(List.of(List.of(NEW, KitSite.KIT)), declined);
+      assertEquals(List.of(List.of(KitSite.KIT, NEW)), declined);
       assertEquals(FORMATTED, site.text());
       edt(() -> {
         assertTrue(wall.changed());
@@ -357,15 +360,12 @@ class KitReviewTest {
       assertEquals(KitSite.TEXT, site.text());
       assertFalse(Files.exists(site.root.resolve(NEW)));
       awaitState(
-          () -> {
-            var editors = site.view.kitPanes().editors();
-            return editors.size() == 1
-                && editors.getFirst() != wall
-                && !editors.getFirst().changed();
-          },
+          () ->
+              site.view.kitPanes().editors().equals(List.of(wall))
+                  && !wall.changed()
+                  && KitSite.TEXT.equals(wall.text()),
           "the grid to follow the restored file, and the deleted kit's to close");
-      assertEquals(KitSite.TEXT, edt(() -> site.view.kitPanes().editors().getFirst().text()));
-      assertEquals(List.of(), edt(() -> site.view.kitPanes().unsavedFiles()));
+      assertEquals(List.of(), edt(() -> site.view.editorPanel().dirtyFiles()));
     }
   }
 
@@ -393,7 +393,8 @@ class KitReviewTest {
       run(site, "proposal.reject");
       awaitState(() -> !review.busy(), "the restore to be refused");
 
-      assertEquals(REFUSED, site.status());
+      assertEquals(
+          "The open files changed or are busy. Review them before restoring.", site.status());
       assertEquals(FORMATTED, site.text());
       edt(() -> {
         assertTrue(editor.changed());
@@ -487,11 +488,16 @@ class KitReviewTest {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
       var editor = site.openGrid();
       KitSite.paint(editor);
-      site.engine.state(LanguageServer.State.STOPPED);
-
-      assertEquals(
-          Optional.of("Studio couldn’t save data/kits/wall.aekit. Your edits are still open."),
-          saveForAgent(site));
+      var folder = site.root.resolve(KitSite.KIT).getParent();
+      var permissions = Files.getPosixFilePermissions(folder);
+      Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("r-x------"));
+      try {
+        assertEquals(
+            Optional.of("Studio couldn’t save data/kits/wall.aekit. Your edits are still open."),
+            saveForAgent(site));
+      } finally {
+        Files.setPosixFilePermissions(folder, permissions);
+      }
 
       assertEquals(KitSite.TEXT, site.text());
     }
@@ -532,6 +538,7 @@ class KitReviewTest {
           asked.incrementAndGet();
           return KitEditor.KEEP;
         });
+        site.standIns.reloadFailure.set(outcome -> {});
         return null;
       });
       var file = site.root.resolve(KitSite.KIT);
@@ -549,7 +556,7 @@ class KitReviewTest {
         return null;
       });
       assertEquals(
-          Optional.of("data/kits/wall.aekit is gone. Nothing saved; your painting is still open."),
+          Optional.of("Studio didn’t save data/kits/wall.aekit."),
           edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS));
       edt(() -> {
         assertEquals(List.of(editor), site.view.kitPanes().editors());
@@ -575,12 +582,13 @@ class KitReviewTest {
       edt(() -> {
         site.view.stopWatchingSiteForTest();
         site.standIns.saveConflict.set(path -> KitEditor.RELOAD);
+        site.standIns.reloadFailure.set(outcome -> {});
         return null;
       });
       Files.write(site.root.resolve(KitSite.KIT), new byte[] {(byte) 0xff});
 
       assertEquals(
-          Optional.of("Studio couldn’t reload data/kits/wall.aekit from disk."),
+          Optional.of("Studio didn’t save data/kits/wall.aekit."),
           edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS));
 
       edt(() -> {
@@ -602,36 +610,23 @@ class KitReviewTest {
       run(site, "proposal.review");
       awaitState(() -> site.view.unavailableReason("proposal.reject") == null, "the comparison");
       var editor = site.openGrid();
-      var answers = new ConcurrentLinkedQueue<Runnable>();
       edt(() -> {
-        site.view.stopWatchingSiteForTest();
-        site.view.kitPanes().answerReadsForTest(answers::add);
         review.confirmationForTest((plan, unsaved) -> true);
         return null;
       });
       // Painting that the restore is told it may drop.
       KitSite.paint(editor);
+      site.painted();
 
       run(site, "proposal.reject");
       awaitState(() -> !review.isOpen() && !review.busy(), "the restore");
-      var painted = editor.editRevision();
+      awaitState(() -> KitSite.TEXT.equals(editor.text()), "the grid of the restored file");
       edt(() -> {
-        editor.moveTo(0, 0);
-        editor.paintCell();
-        assertEquals(painted, editor.editRevision(), "no painting until the file is read");
+        site.view.stopWatchingSiteForTest();
         return null;
       });
       Files.delete(site.root.resolve(KitSite.KIT));
-      edt(() -> {
-        site.view.kitPanes().reread();
-        return null;
-      });
-      awaitState(
-          () -> {
-            for (var answer = answers.poll(); answer != null; answer = answers.poll()) answer.run();
-            return editor.holdReason() == null;
-          },
-          "the grid to take painting again");
+      KitSite.paint(editor);
 
       edt(() -> {
         site.standIns.saveConflict.set(path -> KitEditor.OVERWRITE);
@@ -639,7 +634,7 @@ class KitReviewTest {
       });
       assertEquals(
           Optional.empty(), edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS));
-      assertEquals(FORMATTED.replace("|s.|", "|sw|"), site.text());
+      assertEquals(PAINTED, site.text());
     }
   }
 

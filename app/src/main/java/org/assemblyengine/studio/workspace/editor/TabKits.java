@@ -1,0 +1,107 @@
+package org.assemblyengine.studio.workspace.editor;
+
+import java.nio.file.Files;
+import java.util.List;
+import java.util.function.Consumer;
+import org.assemblyengine.studio.kits.KitDocument;
+import org.assemblyengine.studio.kits.KitPainting;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
+
+/// The kit documents of the editor's tabs. A tab of a `.aekit` file gets one when a grid first
+/// shows it, and painted cells on their way into a tab's text count as its unsaved work, so what
+/// needs that text waits for them here.
+final class TabKits {
+  private final LanguageServer lsp;
+  private final Consumer<String> report;
+
+  /// @param report told why painted cells were given up
+  TabKits(LanguageServer lsp, Consumer<String> report) {
+    this.lsp = lsp;
+    this.report = report;
+  }
+
+  KitDocument of(Tab tab, Runnable changed) {
+    if (tab.kit == null) {
+      tab.kit = new KitDocument(new TabText(tab, changed), lsp, report);
+      tab.buffer.countComing(tab.kit::pending);
+    }
+    return tab.kit;
+  }
+
+  /// Runs `then` once no painted cell of `tabs` is on its way to a text, or `refused` with why some
+  /// never got there.
+  ///
+  /// @return false when none is on its way, and the caller takes the step itself
+  static boolean whenPainted(List<Tab> tabs, Runnable then, Consumer<String> refused) {
+    for (var tab : tabs) {
+      if (tab.kit == null) continue;
+      boolean waits =
+          tab.kit.after(
+              () -> {
+                if (!whenPainted(tabs, then, refused)) then.run();
+              },
+              refused);
+      if (waits) return true;
+    }
+    return false;
+  }
+
+  private static final class TabText implements KitDocument.Text {
+    private final Tab tab;
+    private final Runnable changed;
+
+    TabText(Tab tab, Runnable changed) {
+      this.tab = tab;
+      this.changed = changed;
+    }
+
+    @Override
+    public String text() {
+      return tab.buffer.text();
+    }
+
+    @Override
+    public String locked() {
+      if (tab.readOnlyReason() != null) return tab.readOnlyReason();
+      return tab.editor.area().isEditable() ? null : "This file takes no edits now.";
+    }
+
+    @Override
+    public void paint(List<KitPainting.Edit> edits) {
+      var area = tab.editor.area();
+      tab.editor.asStep(
+          "Painting",
+          () -> {
+            // From the last, so that the offsets of the earlier edits still hold.
+            for (var edit : edits.reversed())
+              area.replaceRange(edit.text(), edit.start(), edit.end());
+          });
+      changed.run();
+    }
+
+    @Override
+    public boolean dirty() {
+      return tab.buffer.textDirty();
+    }
+
+    @Override
+    public boolean saving() {
+      return tab.saving();
+    }
+
+    @Override
+    public String notice() {
+      // The tab's path is relative to the site; the document's is the file on disk.
+      var file = tab.buffer.document().path();
+      var name = tab.editor.file().getFileName().toString();
+      var kept =
+          tab.buffer.textDirty() ? " Your edits are still open." : " The grid is still open.";
+      if (Files.notExists(file)) return name + " was deleted." + kept;
+      if (tab.unreadable()) return name + " can’t be read." + kept;
+      return tab.buffer.conflict() == null
+          ? null
+          : name + " changed on disk. Open it as text to compare or reload.";
+    }
+  }
+}

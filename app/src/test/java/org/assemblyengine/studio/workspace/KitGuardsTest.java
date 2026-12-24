@@ -5,9 +5,7 @@ import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -53,7 +51,6 @@ class KitGuardsTest {
       "This kit is in the locked library fixture.halls, so Studio opens it read-only.";
   private static final String FILES_BUSY =
       "Wait for site and file operations or formatting to finish.";
-  private static final String FORMATTING = "Wait for formatting to finish.";
 
   @TempDir Path temporary;
 
@@ -141,7 +138,7 @@ class KitGuardsTest {
   }
 
   @Test
-  void formattingWaitsForPaintingHoldsTheGridAndReadsItAgain() throws Exception {
+  void formattingWaitsForPaintingAndTheGridFollowsTheFormattedText() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
       var editor = site.openGrid();
       KitSite.paint(editor);
@@ -150,30 +147,26 @@ class KitGuardsTest {
           reserve(site).refusal());
       assertEquals(
           Optional.empty(), edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS));
+      awaitState(() -> !site.view.editorPanel().writes().pending(), "the writes to end");
       var admitted = reserve(site);
       assertNull(admitted.refusal());
       edt(() -> {
-        assertEquals(FORMATTING, site.view.unavailableReason(KitPanes.SAVE));
         editor.moveTo(0, 0);
         editor.chooseFill("");
         editor.paintCell();
-        assertFalse(editor.changed(), "a held grid takes no painting");
+        assertFalse(editor.changed(), "the grid takes no painting while the site is formatted");
+        assertEquals("stone", editor.kit().sections().getFirst().cell(0, 0));
         return null;
       });
-      assertEquals(
-          Optional.of(FORMATTING),
-          edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS));
       var formatted = site.text().replace("left ", "left  ");
       Files.writeString(site.root.resolve(KitSite.KIT), formatted);
       edt(() -> {
         admitted.reservation().reconcileAfterTermination(result -> {});
         return null;
       });
-      awaitState(() -> replaced(site, editor), "the grid read again");
+      awaitState(() -> formatted.equals(editor.text()), "the grid of the formatted text");
       edt(() -> {
-        var fresh = site.view.kitPanes().editors().getFirst();
-        assertEquals(formatted, fresh.text());
-        assertNull(fresh.holdReason());
+        assertSame(editor, site.inPane("kitEditor"));
         assertEquals("The kit has no unsaved changes.", site.view.unavailableReason(KitPanes.SAVE));
         return null;
       });
@@ -181,41 +174,41 @@ class KitGuardsTest {
   }
 
   @Test
-  void aKitOpenedWhileTheSiteIsFormattedIsHeldUntilItEnds() throws Exception {
+  void aKitWithNoTabDoesNotOpenWhileTheSiteIsFormattedAsNoFileDoes() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
       var admitted = reserve(site);
       assertNull(admitted.refusal());
-      var editor = site.openGrid();
-      assertEquals(FORMATTING, edt(editor::holdReason));
+      site.openKit();
+      assertEquals(List.of(), site.panes());
+      assertTrue(site.status().startsWith("Studio didn’t open data/kits/wall.aekit."));
       edt(() -> {
         admitted.reservation().reconcileAfterTermination(result -> {});
         return null;
       });
-      awaitState(() -> editor.holdReason() == null, "the hold released");
+      awaitState(() -> !site.view.editorPanel().isBusy(), "formatting to end");
+      site.openGrid();
     }
   }
 
   @Test
-  void aRestoreWaitsForPaintingHoldsTheGridAndReadsItAgain() throws Exception {
+  void aRestoreAsksAboutPaintingAsAboutAnyEditAndTheGridFollowsIt() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
       var editor = site.openGrid();
       KitSite.paint(editor);
+      site.painted();
       var plan = new CheckpointStore.Restoration(List.of("data/kits/wall.aekit"), List.of());
       var panel = site.view.editorPanel();
       edt(() -> {
         var approval = new RestoreApproval(panel.openTabs(), plan, Optional.empty());
-        assertEquals(
-            "Save the painting in data/kits/wall.aekit before restoring.",
-            panel.restoreRefusal(approval));
-        assertFalse(panel.beginRestore(approval));
+        assertEquals(List.of(KitSite.KIT), approval.unsaved());
         return null;
       });
       edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS);
       awaitState(() -> !panel.writes().pending(), "the writes to end");
       edt(() -> {
         var approval = new RestoreApproval(panel.openTabs(), plan, Optional.empty());
+        assertEquals(List.of(), approval.unsaved());
         assertTrue(panel.beginRestore(approval));
-        assertEquals("Wait for the files to be restored.", editor.holdReason());
         return null;
       });
       Files.writeString(site.root.resolve(KitSite.KIT), KitSite.TEXT);
@@ -223,18 +216,18 @@ class KitGuardsTest {
         panel.finishFileReconciliation();
         return null;
       });
-      awaitState(() -> replaced(site, editor), "the grid read again");
+      awaitState(() -> KitSite.TEXT.equals(editor.text()), "the grid of the restored text");
       edt(() -> {
-        var fresh = site.view.kitPanes().editors().getFirst();
-        assertEquals(KitSite.TEXT, fresh.text());
-        assertNull(fresh.holdReason());
+        assertSame(editor, site.inPane("kitEditor"));
+        assertEquals("", editor.kit().sections().getFirst().cell(1, 0));
+        assertFalse(editor.changed());
         return null;
       });
     }
   }
 
   @Test
-  void undoingKeptChangesHoldsAKitAndRedoingThemWaitsForPainting() throws Exception {
+  void undoingKeptChangesReachesAKitAndRedoingThemWaitsForPainting() throws Exception {
     var changed = KitSite.TEXT.replace("|s.|", "|sw|");
     var directory = Files.createDirectories(temporary.resolve("kept-site"));
     FakeKitEngine.writeSite(directory, KitSite.TEXT);
@@ -256,37 +249,26 @@ class KitGuardsTest {
         return null;
       });
       awaitState(() -> !review.isOpen() && !review.busy(), "the kept changes");
-      var clean = site.openGrid();
-      var held = new CompletableFuture<String>();
-      var undone =
-          edt(() -> {
-            var undo = site.view.undoDesignEdit();
-            held.complete(clean.holdReason());
-            return undo;
-          });
-      assertEquals("Wait for the files to be restored.", held.get(10, TimeUnit.SECONDS));
+      var editor = site.openGrid();
+      var undone = edt(site.view::undoDesignEdit);
       assertEquals(Optional.empty(), undone.get(10, TimeUnit.SECONDS));
-      awaitState(() -> replaced(site, clean), "the grid read again");
-      var editor = edt(() -> site.view.kitPanes().editors().getFirst());
-      assertEquals(KitSite.TEXT, edt(editor::text));
+      awaitState(() -> KitSite.TEXT.equals(editor.text()), "the grid of the undone text");
+      awaitState(() -> !site.view.editorPanel().isBusy(), "the undo to end");
       edt(() -> {
-        assertNull(editor.holdReason());
         editor.chooseFill("wood");
         editor.moveTo(0, 0);
         editor.paintCell();
         return null;
       });
-      awaitState(() -> !site.view.editorPanel().isBusy(), "the undo to end");
+      site.painted();
 
       var refusal = edt(site.view::redoDesignEdit).get(10, TimeUnit.SECONDS);
 
-      assertEquals(
-          Optional.of(
-              "Studio can’t redo Keep agent changes because data/kits/wall.aekit has changed."
-                  + " Your changes are kept."),
-          refusal);
+      // Painting is an edit of the text, so it retires the redo history as typing does.
+      assertEquals(Optional.of("No design edit to redo."), refusal);
       assertEquals(KitSite.TEXT, site.text());
       assertTrue(edt(editor::changed));
+      assertTrue(site.tabText().contains("|w.|"), "the painting stays");
       edt(() -> site.view.kitPanes().save(editor)).get(10, TimeUnit.SECONDS);
     }
   }
@@ -313,7 +295,7 @@ class KitGuardsTest {
   }
 
   @Test
-  void aGridIsKeptWhenItsTextCannotOpen() throws Exception {
+  void aKitsOpenTabComesToTheFrontWhileAFileOperationRuns() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
       var editor = site.openGrid();
       edt(() -> {
@@ -321,18 +303,12 @@ class KitGuardsTest {
         ((JButton) site.inPane("kitOpenAsText")).doClick();
         return null;
       });
-      assertEquals(
-          "Studio didn’t open data/kits/wall.aekit as text. Wait for the current file operation.",
-          site.status());
+      awaitState(() -> KitSite.KIT.equals(current(site)), "the kit's text tab");
       edt(() -> {
         site.view.editorPanel().setFileOperationBusy(false);
         assertSame(editor, site.inPane("kitEditor"));
-        assertNull(editor.holdReason());
-        assertNotEquals(KitSite.KIT, current(site));
         return null;
       });
-      KitSite.paint(editor);
-      assertTrue(edt(editor::changed));
     }
   }
 
@@ -354,38 +330,30 @@ class KitGuardsTest {
   }
 
   @Test
-  void aGridIsKeptWhenAFindingCannotOpenItsText() throws Exception {
+  void aPaneIsKeptWhenAFindingCannotOpenItsText() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
-      var editor = site.openGrid();
-      site.engine.findsFault("the legend names no paint");
+      site.openGrid();
+      Files.writeString(
+          site.root.resolve(KitSite.KIT), KitSite.TEXT + "! the legend names no paint\n");
+      awaitState(() -> site.inPane("kitFinding") != null, "the finding");
       var finding = finding(KitSite.KIT, 4);
       site.engine.diagnostics(List.of(finding));
-      site.engine.hold();
       edt(() -> {
+        site.view.editorPanel().setFileOperationBusy(true);
         site.view.goTo(finding);
         return null;
       });
-      awaitState(() -> site.engine.waiting() == 1, "the finding's read");
-      edt(() -> {
-        site.view.editorPanel().setFileOperationBusy(true);
-        return null;
-      });
-      site.engine.release();
       edt(() -> null);
       edt(() -> {
         site.view.editorPanel().setFileOperationBusy(false);
-        assertSame(editor, site.inPane("kitEditor"));
-        assertFalse(editor.closed());
-        assertNull(editor.holdReason());
         return null;
       });
-      KitSite.paint(editor);
-      assertTrue(edt(editor::changed));
+      assertEquals(List.of("Kit wall.aekit"), site.panes());
     }
   }
 
   @Test
-  void aGridTakesNoPaintingWhileItsTextOpens() throws Exception {
+  void aStrokePaintedWhileItsTextOpensIsInThatText() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
       var editor = site.openGrid();
       edt(() -> {
@@ -393,40 +361,35 @@ class KitGuardsTest {
         editor.chooseFill("wood");
         editor.moveTo(1, 0);
         editor.paintCell();
-        assertFalse(editor.changed());
         return null;
       });
       awaitState(() -> KitSite.KIT.equals(current(site)), "the text tab");
-      awaitState(() -> site.view.kitPanes().editors().isEmpty(), "the grid given up");
-      assertEquals(List.of(), site.panes());
+      site.painted();
+      assertTrue(site.tabText().contains("|sw|"), site.tabText());
+      assertEquals(List.of("Kit wall.aekit"), site.panes(), "the grid stays beside its text");
     }
   }
 
   @Test
-  void openAsTextWaitsForASaveThatIsRunning() throws Exception {
+  void openingAsTextAfterASaveShowsTheSavedDocument() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
       var editor = site.openGrid();
-      site.engine.hold();
+      KitSite.paint(editor);
       var saving =
           edt(() -> {
             var save = site.view.kitPanes().save(editor);
-            assertFalse(editor.changed());
-            assertTrue(editor.saving());
             ((JButton) site.inPane("kitOpenAsText")).doClick();
             return save;
           });
-      assertEquals(
-          "Save data/kits/wall.aekit before opening it as text, so the painted cells aren’t lost.",
-          site.status());
-      site.engine.release();
-      edt(() -> null);
-      site.engine.release();
-      saving.get(10, TimeUnit.SECONDS);
+      assertEquals(Optional.empty(), saving.get(10, TimeUnit.SECONDS));
+      awaitState(() -> KitSite.KIT.equals(current(site)), "the text tab");
+      assertEquals(site.text(), site.tabText());
+      assertTrue(site.text().contains("|sw|"), site.text());
     }
   }
 
   @Test
-  void aRestoreOfTabsSkipsAKitThatIsOnItsGridAndGoesOn() throws Exception {
+  void aRestoreOfTabsKeepsOneTabForAKitThatIsOnItsGrid() throws Exception {
     try (var focus = new Focus();
         var site = KitSite.open(temporary, KitSite.TEXT)) {
       Files.writeString(site.root.resolve("notes.txt"), "x\n");
@@ -447,15 +410,14 @@ class KitGuardsTest {
       done.get(10, TimeUnit.SECONDS);
       edt(() -> {
         assertEquals(
-            List.of("site.ae", "notes.txt", "other.ae"),
+            1,
             site.view.editorPanel().openTabs().stream()
-                .map(tab -> tab.editor.file().toString())
-                .toList());
+                .filter(tab -> tab.editor.file().equals(KitSite.KIT))
+                .count());
         assertEquals(Path.of("other.ae"), current(site));
         assertFalse(focus.granted.contains(editor.grid()), "a restore takes no keyboard");
         return null;
       });
-      assertFalse(site.status().contains("open on the grid"));
     }
   }
 
@@ -487,21 +449,26 @@ class KitGuardsTest {
   }
 
   @Test
-  void aKitReloadedFromDiskGivesItsNewGridTheKeyboard() throws Exception {
-    try (var focus = new Focus();
-        var site = KitSite.open(temporary, KitSite.TEXT)) {
-      var old = site.openGrid();
-      KitSite.paint(old);
-      Files.writeString(site.root.resolve(KitSite.KIT), KitSite.TEXT.replace("|s.|", "|.w|"));
+  void aKitReloadedFromDiskKeepsItsGrid() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      KitSite.paint(editor);
+      site.painted();
+      var theirs = KitSite.TEXT.replace("|s.|", "|.w|");
+      Files.writeString(site.root.resolve(KitSite.KIT), theirs);
       edt(
               () -> {
                 site.standIns.saveConflict.set(path -> KitEditor.RELOAD);
-                return site.view.kitPanes().save(old);
+                return site.view.kitPanes().save(editor);
               })
           .get(10, TimeUnit.SECONDS);
-      awaitState(() -> replaced(site, old), "the grid read again");
-      var fresh = site.grid();
-      assertTrue(focus.granted.contains(edt(fresh::grid)));
+      awaitState(() -> theirs.equals(editor.text()), "the grid of the file's text");
+      assertEquals(theirs, site.tabText());
+      edt(() -> {
+        assertSame(editor, site.inPane("kitEditor"));
+        assertFalse(editor.changed());
+        return null;
+      });
     }
   }
 
@@ -516,21 +483,22 @@ class KitGuardsTest {
   }
 
   @Test
-  void aFindingReplacesAGridThatHoldsOlderText() throws Exception {
+  void aFindingShowsTheGridOfTheNewerText() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
-      var old = site.openGrid();
-      Files.writeString(site.root.resolve(KitSite.KIT), KitSite.TEXT.replace("|s.|", "|.w|"));
+      var editor = site.openGrid();
+      var theirs = KitSite.TEXT.replace("|s.|", "|.w|");
+      Files.writeString(site.root.resolve(KitSite.KIT), theirs);
+      awaitState(() -> theirs.equals(editor.text()), "the grid of the newer text");
       var finding = finding(KitSite.KIT, 4);
       site.engine.diagnostics(List.of(finding));
       edt(() -> {
         site.view.goTo(finding);
         return null;
       });
-      awaitState(() -> replaced(site, old), "the grid of the newer text");
+      edt(() -> null);
       edt(() -> {
-        var fresh = site.view.kitPanes().editors().getFirst();
-        assertNotSame(old, fresh);
-        assertEquals("wood", fresh.kit().sections().getFirst().cell(1, 0));
+        assertSame(editor, site.inPane("kitEditor"));
+        assertEquals("wood", editor.kit().sections().getFirst().cell(1, 0));
         return null;
       });
     }
@@ -618,11 +586,6 @@ class KitGuardsTest {
 
   private static Path current(KitSite site) {
     return site.view.editorPanel().currentFile();
-  }
-
-  private static boolean replaced(KitSite site, KitEditor old) {
-    var editors = site.view.kitPanes().editors();
-    return editors.size() == 1 && editors.getFirst() != old;
   }
 
   private static void assertReadOnly(KitSite site, String reason) {

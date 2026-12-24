@@ -111,7 +111,6 @@ final class CheckpointRestore {
       Predicate<Throwable> moved) {
     if (review.closed()) return;
     var why = blocked.get();
-    if (why == null) why = editor.restoreRefusal(approval);
     if (why == null
         && (!approval.covers(review.proposal().checkpoint()) || !editor.beginRestore(approval)))
       why = CHANGED;
@@ -125,7 +124,6 @@ final class CheckpointRestore {
         subject,
         () -> checkpoints.restore(operation),
         result -> {
-          editor.dropRestoredWork(approval, result.applied().plan());
           editor.syncAfterRestore(
               RestoredFiles.from(result.applied()),
               approval.revisions(),
@@ -205,9 +203,7 @@ final class CheckpointRestore {
       status.message("Your files already match checkpoint " + recovery.id() + ".");
       return;
     }
-    var approval =
-        new RestoreApproval(
-            editor.openTabs(), plan, review.proposal().checkpoint(), editor.droppableWork());
+    var approval = new RestoreApproval(editor.openTabs(), plan, review.proposal().checkpoint());
     var unsaved = approval.unsaved();
     if (!unsaved.isEmpty()) {
       status.message(

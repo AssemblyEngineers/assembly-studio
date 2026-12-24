@@ -4,6 +4,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -75,6 +77,25 @@ final class DocumentActions implements AutoCloseable {
     editor.saveCurrent(outcome -> saved(outcome, () -> {}));
   }
 
+  /// Saves the tab of a kit for its grid, as Save does for the tab in front.
+  ///
+  /// @return empty once saved, or why it wasn't
+  CompletableFuture<Optional<String>> save(EditorPanel.Tab tab) {
+    var result = new CompletableFuture<Optional<String>>();
+    var file = tab.editor.file();
+    editor.saveTab(
+        tab,
+        outcome ->
+            completeSave(
+                outcome,
+                new SaveRequest(
+                    () -> result.complete(Optional.empty()),
+                    () -> result.complete(Optional.of("Studio didn’t save " + file + ".")),
+                    Scope.ONE,
+                    null)));
+    return result;
+  }
+
   /// The banner's answer that drops the edits for the file's new text, without asking again: the
   /// banner already said what changed.
   void reloadFromDisk() {
@@ -100,6 +121,15 @@ final class DocumentActions implements AutoCloseable {
     var target = editor.currentFile();
     status.clearProblem("file.reload");
     long generation = editor.selectionGeneration();
+    // The question is about the text with what was painted in it.
+    boolean waits =
+        editor.whenPainted(
+            editor.current(),
+            () -> {
+              if (generation == editor.selectionGeneration()) reloadCurrent();
+            },
+            status::message);
+    if (waits) return;
     if (!editor.currentDirty()) {
       reloadSelected(target, generation, false);
       return;
@@ -211,6 +241,7 @@ final class DocumentActions implements AutoCloseable {
       status.message(busy);
       return;
     }
+    if (editor.whenPainted(tab, () -> closeTab(tab), status::message)) return;
     if (!tab.buffer.dirty()) {
       editor.removeTab(tab);
       return;
@@ -298,6 +329,14 @@ final class DocumentActions implements AutoCloseable {
   }
 
   void saveAll(Runnable afterSave, Runnable cancelled) {
+    boolean waits =
+        editor.whenPainted(
+            () -> saveAll(afterSave, cancelled),
+            why -> {
+              status.message(why);
+              cancelled.run();
+            });
+    if (waits) return;
     // Conflict resolution can restart the batch after another tab has acquired edits.
     var dirty = editor.openTabs().stream().filter(tab -> tab.buffer.dirty()).toList();
     var approval = TabRevisions.capture(dirty);

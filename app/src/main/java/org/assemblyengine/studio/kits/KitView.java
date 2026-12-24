@@ -2,17 +2,15 @@ package org.assemblyengine.studio.kits;
 
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Stream;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JScrollPane;
-import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
-import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.lsp.LanguageServer;
-import org.assemblyengine.studio.lsp.UnreadReply;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.EmptyState;
@@ -21,9 +19,10 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
-/// A kit Studio reads itself: its grid, or why there is none and what to do about it. The kit is
-/// read from the text of its document, again on each engine connection, until it has a grid. The
-/// grid then stays, with whatever is painted on it, through every engine restart.
+/// The grid of a `.aekit` file's tab, or why there is none and what to do about it. It draws what
+/// the tab's text reads as, again after each change. While the text can't be read as a kit the
+/// findings stand in the grid's place, and the grid comes back with the section and the paint it
+/// had.
 public final class KitView extends StudioPanel {
   /// The next steps a view offers, in the order it tries them.
   private static final List<String> STARTS =
@@ -38,134 +37,132 @@ public final class KitView extends StudioPanel {
 
     void run(String actionId);
 
-    /// The builder asked for the plain text, at a 1-based line and column.
+    /// The builder asked for the text, at a 1-based line and column.
     void openAsText(int line, int column);
+
+    /// The builder asked for the text where the grid's cursor is, on `cell` of `text`.
+    void openAsText(KitDocument.InText text, EngineKits.Cell cell);
 
     /// The grid is ready, for the host to wire its saving and focus.
     void opened(KitEditor editor);
   }
 
-  private StudioDocument document;
+  private final KitDocument text;
+  private final Path file;
   private final String shownPath;
   private final String readOnly;
   private final LanguageServer engine;
-  private final EngineKits kits;
   private final Host host;
   private Runnable unsubscribe = () -> {};
+  // Kept while the findings stand in its place, with where the builder was in it.
   private KitEditor editor;
-  // Where the builder was in the grid being read again, for the next grid, or null.
-  private KitEditor.Place place;
-  // The connection whose answer is shown or awaited, or -1 when the next one is to be asked.
-  private long asked = -1;
-  // Counts the reads asked, so only the latest one's answer is shown.
-  private int reads;
+  // What the view now shows, so that a change that leaves it as it is leaves the focus alone.
+  private Object shown;
   private boolean closed;
+  // Where to put the grid's cursor once there is a grid.
+  private EngineKits.Cell wanted;
 
   /// @param readOnly why this kit takes no painting, or null when it does
   public KitView(
-      StudioDocument document,
+      KitDocument text,
+      Path file,
       String shownPath,
       String readOnly,
       LanguageServer engine,
       Host host) {
     super(new BorderLayout());
-    this.document = Objects.requireNonNull(document);
+    this.text = Objects.requireNonNull(text);
+    this.file = Objects.requireNonNull(file);
     this.shownPath = Objects.requireNonNull(shownPath);
     this.readOnly = readOnly;
     this.engine = Objects.requireNonNull(engine);
-    this.kits = new EngineKits(engine);
     this.host = Objects.requireNonNull(host);
     setName("kitView");
     setOpaque(false);
     getAccessibleContext().setAccessibleName("Kit " + shownPath);
   }
 
-  /// Shows the kit's state now and follows the engine's.
+  /// Shows the kit now and follows its text and the engine.
   public void start() {
-    unsubscribe =
-        engine.onChange(() -> {
-          if (SwingUtilities.isEventDispatchThread()) refresh();
-          else SwingUtilities.invokeLater(this::refresh);
-        });
+    unsubscribe = text.onChange(this::refresh);
     refresh();
   }
 
-  /// The grid, or null while the kit has none.
+  /// The grid, or null while there is none to paint.
   public KitEditor editor() {
-    return editor;
+    return editor != null && editor.getParent() == this ? editor : null;
   }
 
   public void close() {
     closed = true;
     unsubscribe.run();
+    if (editor != null) editor.releaseFormat();
   }
 
   public String shownPath() {
     return shownPath;
   }
 
-  /// The file's text as this view last read or wrote it.
-  public String text() {
-    return editor == null ? document.text() : editor.text();
+  /// Asks for the text where the grid's cursor is, or at the first finding while there is no grid.
+  public void showText() {
+    var painted = text.inText();
+    if (editor() != null && painted.isPresent()) {
+      var place = editor.place();
+      var cell = new EngineKits.Cell(place.section(), place.column(), place.row());
+      host.openAsText(painted.get(), cell);
+    } else if (text.reading() instanceof EngineKits.Findings findings && text.current()) {
+      var first = findings.findings().getFirst();
+      host.openAsText(first.line(), first.column());
+    } else host.openAsText(1, 1);
   }
 
-  /// Reads the kit again from `fresh`, the file as it now is. The caller makes sure any grid holds
-  /// nothing unsaved. The next grid starts where this one was left, though the file may read as
-  /// something else in between.
-  public void reread(StudioDocument fresh) {
-    if (editor != null) {
-      place = editor.place();
-      editor.releaseFormat();
-    }
-    editor = null;
-    document = Objects.requireNonNull(fresh);
-    asked = -1;
-    refresh();
+  /// Whether the pane shows the findings of a text that can't be read, in place of a grid.
+  public boolean showsFindings() {
+    return text.reading() instanceof EngineKits.Findings;
+  }
+
+  /// Moves the grid's cursor to `cell`, now or once there is a grid. A grid without that section
+  /// stays where it is.
+  public void goTo(EngineKits.Cell cell) {
+    wanted = cell;
+    if (editor() != null) goToWanted();
+  }
+
+  private void goToWanted() {
+    if (wanted == null) return;
+    editor.goTo(wanted.section(), wanted.column(), wanted.row());
+    wanted = null;
   }
 
   private void refresh() {
     if (closed) return;
-    if (editor != null) {
-      editor.engineChanged();
-      return;
-    }
+    var reading = text.reading();
     var state = engine.state();
     var unready = EngineKits.unready(state);
-    if (unready != null) {
-      asked = -1;
-      reads++;
+    if (editor != null) editor.engineChanged();
+    if (unready != null && !text.current()) {
       showUnready(state, unready);
-      return;
-    }
-    long generation = engine.connectionGeneration();
-    if (asked == generation) return;
-    asked = generation;
-    int read = ++reads;
-    showState("Reading the kit…", null, null);
-    kits.read(document.text()).whenComplete((reading, failure) -> answered(read, reading, failure));
-  }
-
-  private void answered(int read, EngineKits.Reading reading, Throwable failure) {
-    if (closed || editor != null || read != reads) return;
-    if (failure != null) {
-      var again = Buttons.secondary("Try again");
-      again.setName("kitRetry");
-      again.addActionListener(event -> {
-        asked = -1;
-        refresh();
-      });
-      var title =
-          EngineKits.cause(failure) instanceof UnreadReply
-              ? "Studio couldn’t read this kit"
-              : "The engine couldn’t read this kit";
-      showState(title, EngineKits.reason(failure), again);
+    } else if (text.failure() != null) {
+      showFailure(text.failure());
+    } else if (reading == null) {
+      showState("reading", "Reading the kit…", null, null);
     } else {
       switch (reading) {
         case EngineKits.Findings findings -> showFindings(findings.findings());
         case EngineKits.Grids grids -> showGrid(grids);
-        case EngineKits.TooLarge large -> showState("Too large to show", large.reason(), null);
+        case EngineKits.TooLarge large ->
+            showState(large, "Too large to show", large.reason(), null);
       }
     }
+  }
+
+  private void showFailure(String failure) {
+    var again = Buttons.secondary("Try again");
+    again.setName("kitRetry");
+    again.addActionListener(event -> text.retry());
+    var title =
+        text.unreadReply() ? "Studio couldn’t read this kit" : "The engine couldn’t read this kit";
+    showState(failure, title, failure, again);
   }
 
   private void showUnready(LanguageServer.State state, String unready) {
@@ -180,7 +177,11 @@ public final class KitView extends StudioPanel {
         id != null || state == LanguageServer.State.RELOADING
             ? "The kit opens here when the engine is ready."
             : host.unavailableReason(ids.getFirst());
-    showState(unready.substring(0, unready.length() - 1), message, id == null ? null : action(id));
+    showState(
+        unready + message + id,
+        unready.substring(0, unready.length() - 1),
+        message,
+        id == null ? null : action(id));
   }
 
   private JButton action(String id) {
@@ -194,35 +195,50 @@ public final class KitView extends StudioPanel {
   private void showGrid(EngineKits.Grids grids) {
     if (grids.kit().sections().isEmpty()) {
       showState(
-          "No sections to paint", "This kit reads, but it has no section to show as a grid.", null);
+          "empty",
+          "No sections to paint",
+          "This kit reads, but it has no section to show as a grid.",
+          null);
       return;
     }
-    editor =
-        readOnly == null
-            ? new KitEditor(document, shownPath, grids, kits)
-            : KitEditor.readOnly(document, shownPath, grids, readOnly);
-    // A locked library's text tab would take edits, so a kit of one is not offered as text.
-    if (readOnly == null) editor.addHeaderAction(textButton(1, 1));
-    replace(editor);
-    if (place != null) {
+    boolean first = editor == null;
+    if (first) {
+      editor =
+          KitEditor.of(
+              text,
+              grids,
+              file,
+              shownPath,
+              readOnly,
+              readOnly == null ? new EngineKits(engine) : null);
+      editor.addHeaderAction(textButton(this::showText));
+    } else {
+      editor.show(grids);
+    }
+    if (editor.getParent() != this) {
+      replace(editor);
+      shown = editor;
       // Laid out first, so that the cursor's cell and the chosen paint can be scrolled to.
       validate();
-      editor.goTo(place);
-      place = null;
+      var place = editor.place();
+      editor.goTo(place.section(), place.column(), place.row());
+      if (first) host.opened(editor);
     }
-    host.opened(editor);
+    goToWanted();
   }
 
-  private void showState(String title, String message, JButton action) {
+  private void showState(Object state, String title, String message, JButton action) {
+    if (state.equals(shown)) return;
     var explanation = message == null ? null : Ui.small(message, "text-secondary");
     var empty = new EmptyState("inspect", Ui.heading(title), explanation, action);
     empty.setName("kitState");
     // The dock's bottom region is short, and the usual margin would cut the action off.
     empty.setBorder(null);
-    show(empty, 1, 1);
+    show(state, empty, 1, 1);
   }
 
   private void showFindings(List<EngineKits.Finding> findings) {
+    if (findings.equals(shown)) return;
     var rows = Ui.stack(StudioTheme.px("space-12"));
     var count = findings.size() == 1 ? "1 finding" : findings.size() + " findings";
     var summary =
@@ -245,33 +261,32 @@ public final class KitView extends StudioPanel {
     scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
     scroll.getVerticalScrollBar().setUnitIncrement(StudioTheme.px("row-height-compact"));
     var first = findings.getFirst();
-    show(scroll, first.line(), first.column());
+    show(findings, scroll, first.line(), first.column());
   }
 
   /// A state under the same header the grid has: the file, and its text one step away.
-  private void show(JComponent content, int line, int column) {
+  private void show(Object state, JComponent content, int line, int column) {
     int pad = StudioTheme.px("space-12");
     var header = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
     header.setOpaque(false);
     header.add(Ui.title(shownPath), BorderLayout.WEST);
-    if (readOnly == null) {
-      var commands = new StudioPanel(new FlowLayout(FlowLayout.TRAILING, 0, 0));
-      commands.setOpaque(false);
-      commands.add(textButton(line, column));
-      header.add(commands, BorderLayout.EAST);
-    }
+    var commands = new StudioPanel(new FlowLayout(FlowLayout.TRAILING, 0, 0));
+    commands.setOpaque(false);
+    commands.add(textButton(() -> host.openAsText(line, column)));
+    header.add(commands, BorderLayout.EAST);
     var page = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-8")));
     page.setOpaque(false);
     page.setBorder(Ui.pad(pad, pad, pad, pad));
     page.add(header, BorderLayout.NORTH);
     page.add(content, BorderLayout.CENTER);
     replace(page);
+    shown = state;
   }
 
-  private JButton textButton(int line, int column) {
+  private JButton textButton(Runnable open) {
     var button = Buttons.secondary("Open as text");
     button.setName("kitOpenAsText");
-    button.addActionListener(event -> host.openAsText(line, column));
+    button.addActionListener(event -> open.run());
     return button;
   }
 

@@ -18,10 +18,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Queue;
 import java.util.concurrent.Callable;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -56,6 +54,9 @@ class KitPreviewTest {
 
   @TempDir Path temporary;
 
+  // The text behind the grid last made.
+  private TextGrid grid;
+
   private static EngineKits.Block connected(String name) {
     return new EngineKits.Block("fake:" + name, Map.of("joined", "true"));
   }
@@ -70,17 +71,17 @@ class KitPreviewTest {
     assertEquals(connected("stone"), block(states, "wall", 0, "stone"));
     assertNull(block(states, "wall", 1, ""));
 
-    engine.hold();
+    int asked = engine.sections().size();
     var painted = paint(grids, 0, 1, "wood");
     follow(states, new KitStates.Question(KIT, true, painted, 0));
     assertNull(block(states, "wall", 1, "wood"), "a cell painted since the answer is as written");
     assertEquals(connected("stone"), block(states, "wall", 0, "stone"), "the others stay");
+    assertEquals(asked, engine.sections().size(), "asked once the text holds the painting");
 
-    engine.release();
-    flush();
+    var text = KIT.replace("|s.|", "|sw|");
+    follow(states, new KitStates.Question(text, false, painted, 0));
     assertEquals(connected("wood"), block(states, "wall", 1, "wood"));
-    var asked = (String) engine.sections().getLast().get("text");
-    assertTrue(asked.contains("|sw|"), "the engine is asked about the painting: " + asked);
+    assertEquals(text, engine.sections().getLast().get("text"));
     assertTrue(engine.saves().isEmpty());
   }
 
@@ -143,22 +144,6 @@ class KitPreviewTest {
     assertNull(block(states, "wall", 0, "stone"));
     assertEquals(
         "The engine couldn’t work out how these blocks connect, " + AS_WRITTEN, note(states));
-  }
-
-  @Test
-  void aRefusedPaintingIsSaidAndAsksAboutNoText() throws Exception {
-    var engine = new FakeKitEngine();
-    engine.connects();
-    var grids = grids(engine);
-    var states = states(engine, new AtomicInteger());
-    follow(states, question(grids, 0));
-    engine.refusePaints(new ServeRefusal(-32803, "Unreadable kit", Map.of()));
-    follow(states, new KitStates.Question(KIT, true, paint(grids, 0, 1, "wood"), 0));
-    assertEquals(1, engine.sections().size(), "there is no painted text to ask about");
-    assertEquals(
-        "The engine couldn’t work out how these blocks connect, so they’re drawn as last connected,"
-            + " and newly painted ones as written.",
-        note(states));
   }
 
   @Test
@@ -488,7 +473,7 @@ class KitPreviewTest {
       return null;
     });
     flush();
-    assertEquals(List.of(true, false, true, true), joined(editor));
+    assertEquals(List.of(true, true, true), joined(editor), "no painting without an engine");
     assertEquals(2, engine.sections().size());
 
     // A restarted engine has not checked the design again yet.
@@ -500,14 +485,14 @@ class KitPreviewTest {
     flush();
     assertEquals(3, engine.sections().size());
     assertEquals(checking, unconnected(editor));
-    assertEquals(List.of(false, false, false, false), joined(editor));
+    assertEquals(List.of(false, false, false), joined(editor));
     onEdt(() -> {
       engine.compiled("compile-2");
       return null;
     });
     flush();
     assertEquals(4, engine.sections().size(), "the same compile as before the restart");
-    assertEquals(List.of(true, true, true, true), joined(editor));
+    assertEquals(List.of(true, true, true), joined(editor));
     assertNull(unconnected(editor));
   }
 
@@ -566,18 +551,17 @@ class KitPreviewTest {
         note(states));
   }
 
-  /// The preview asks for the text of unsaved painting with a paint request, whose reply is read as
-  /// any other.
   @Test
-  void theNoteSaysStudioCouldNotReadTheReplyThatPaintedTheKit() throws Exception {
+  void theNoteSaysStudioCouldNotReadTheReplyAboutThePaintedKit() throws Exception {
     var engine = new FakeKitEngine();
     engine.connects();
     var grids = grids(engine);
     var states = states(engine, new AtomicInteger());
     follow(states, question(grids, 0));
-    engine.unreadable("ae/workspace/paint", new AssertionError());
+    engine.unreadable("ae/workspace/section", new AssertionError());
 
-    follow(states, new KitStates.Question(KIT, true, paint(grids, 0, 1, "wood"), 0));
+    var painted = paint(grids, 0, 1, "wood");
+    follow(states, new KitStates.Question(KIT.replace("|s.|", "|sw|"), false, painted, 0));
 
     assertEquals(
         "Studio couldn’t read the engine’s reply, so blocks are drawn as last connected, and"
@@ -585,27 +569,43 @@ class KitPreviewTest {
         note(states));
   }
 
-  /// A paint request that throws at once leaves no reply to end the question.
+  /// A stroke reaches the text through a paint request, whose reply is read as any other.
+  @Test
+  void aStrokeWhosePaintReplyCannotBeReadSaysItWasStudio() throws Exception {
+    var engine = new FakeKitEngine();
+    var editor = editor(engine);
+    engine.unreadable("ae/workspace/paint", new AssertionError());
+
+    onEdt(() -> {
+      editor.moveTo(1, 0);
+      editor.chooseFill("wood");
+      editor.paintCell();
+      return null;
+    });
+    flush();
+
+    assertEquals(
+        "Studio couldn’t read the engine’s reply. Nothing was painted.",
+        onEdt(() -> grid.kit.refusal()));
+    assertEquals(KIT, onEdt(grid::text));
+  }
+
+  /// A section request that throws at once leaves no reply to end the question.
   @Test
   void aQuestionThatCannotBePutIsNotWaitedFor() throws Exception {
     var engine = new FakeKitEngine();
     engine.connects();
     var grids = grids(engine);
-    var asked = new AtomicInteger();
-    var states =
-        new KitStates(
-            engine.server(),
-            (original, painted) -> {
-              asked.incrementAndGet();
-              throw new OutOfMemoryError("Java heap space");
-            },
-            () -> {});
+    var states = states(engine, new AtomicInteger());
+    engine.cannotAsk("ae/workspace/section", new OutOfMemoryError("Java heap space"));
+    var painted =
+        new KitStates.Question(KIT.replace("|s.|", "|sw|"), false, paint(grids, 0, 1, "wood"), 0);
 
     // Caught here, since JUnit gives up the whole run for an OutOfMemoryError that reaches it.
     Callable<String> ask =
         () -> {
           try {
-            states.follow(new KitStates.Question(KIT, true, paint(grids, 0, 1, "wood"), 0));
+            states.follow(painted);
             return states.note();
           } catch (Error thrown) {
             return "the question threw it";
@@ -616,8 +616,9 @@ class KitPreviewTest {
         "Studio ran out of memory asking the engine how these blocks connect, so they’re drawn as"
             + " written.",
         onEdt(ask));
+    engine.canAsk("ae/workspace/section");
     follow(states, question(grids, 0));
-    assertEquals(1, asked.get());
+    assertEquals(1, engine.sections().size());
     assertNull(note(states));
     assertNotNull(block(states, "wall", 0, "stone"));
   }
@@ -626,11 +627,13 @@ class KitPreviewTest {
   void aKitStudioRunsOutOfMemoryReadingSaysSo() throws Exception {
     var engine = new FakeKitEngine();
     engine.unreadable("ae/workspace/kit", new OutOfMemoryError("Java heap space"));
-    var document = document();
+    var file = temporary.resolve("kit.aekit");
+    Files.writeString(file, KIT);
+    var document = TextGrid.document(engine.server(), file, KIT).kit;
     var view =
         onEdt(() -> {
-          StudioTheme.install(Theme.DARK);
-          var opened = new KitView(document, "kit.aekit", null, engine.server(), host(grid -> {}));
+          var opened =
+              new KitView(document, file, "kit.aekit", null, engine.server(), host(grid -> {}));
           opened.start();
           return opened;
         });
@@ -644,44 +647,33 @@ class KitPreviewTest {
 
   /// The paint request is encoded on the event thread, where a large kit can run out of memory.
   @Test
-  void aSaveWhosePaintRequestCannotBeMadeSaysWhyAndCanBeTriedAgain() throws Exception {
-    var document = document();
-    var grids = grids(new FakeKitEngine());
-    var asked = new AtomicInteger();
-    var editor =
-        onEdt(() -> {
-          var opened =
-              new KitEditor(
-                  document,
-                  "kit.aekit",
-                  grids,
-                  (original, painted) -> {
-                    asked.incrementAndGet();
-                    throw new OutOfMemoryError("Java heap space");
-                  });
-          opened.chooseFill("wood");
-          opened.paintCell();
-          return opened;
-        });
-    var sentence = "Studio ran out of memory asking the engine to paint. Nothing saved.";
+  void aStrokeWhosePaintRequestCannotBeMadeSaysWhyAndCanBeTriedAgain() throws Exception {
+    var engine = new FakeKitEngine();
+    var editor = editor(engine);
+    engine.cannotAsk("ae/workspace/paint", new OutOfMemoryError("Java heap space"));
+    var sentence = "Studio ran out of memory asking the engine to paint. Nothing was painted.";
 
     // Caught here, since JUnit gives up the whole run for an OutOfMemoryError that reaches it.
-    Callable<CompletableFuture<Optional<String>>> save =
+    Callable<String> stroke =
         () -> {
           try {
-            return editor.save();
+            editor.moveTo(1, 0);
+            editor.chooseFill("wood");
+            editor.paintCell();
+            return grid.kit.refusal();
           } catch (Error thrown) {
-            return CompletableFuture.failedFuture(new AssertionError("the save threw it"));
+            return "the stroke threw it";
           }
         };
 
-    var first = onEdt(save).get(5, TimeUnit.SECONDS);
-    var second = onEdt(save).get(5, TimeUnit.SECONDS);
-
-    assertEquals(Optional.of(sentence), first);
-    assertEquals(Optional.of(sentence), second);
-    assertEquals(2, asked.get());
-    assertFalse(onEdt(editor::saving));
+    assertEquals(sentence, onEdt(stroke));
+    assertEquals(sentence, onEdt(stroke));
+    assertFalse(onEdt(grid.kit::pending));
+    assertEquals(KIT, onEdt(grid::text));
+    engine.canAsk("ae/workspace/paint");
+    onEdt(stroke);
+    flush();
+    assertEquals(KIT.replace("|s.|", "|sw|"), onEdt(grid::text));
   }
 
   @Test
@@ -864,11 +856,15 @@ class KitPreviewTest {
             + " and newly painted ones as written.",
         unconnected(editor));
     engine.connects();
-    onEdt(editor::save).get(10, TimeUnit.SECONDS);
+    onEdt(() -> {
+      editor.moveTo(0, 0);
+      editor.chooseFill("wood");
+      editor.paintCell();
+      return null;
+    });
     flush();
     assertNull(unconnected(editor));
-    assertEquals(
-        Files.readString(temporary.resolve("kit.aekit")), engine.sections().getLast().get("text"));
+    assertEquals(grid.text(), engine.sections().getLast().get("text"));
   }
 
   @Test
@@ -1084,8 +1080,9 @@ class KitPreviewTest {
   private KitEditor opened(
       FakeKitEngine engine, String text, AtomicReference<Path> blockList, Path archive)
       throws Exception {
-    Files.writeString(temporary.resolve("kit.aekit"), text);
-    var document = StudioDocument.openInSite(temporary, Path.of("kit.aekit"));
+    var file = temporary.resolve("kit.aekit");
+    Files.writeString(file, text);
+    var document = TextGrid.document(engine.server(), file, text).kit;
     var scene = new KitPreviewFixtures.Scene(archive);
     var editor = new AtomicReference<KitEditor>();
     var host =
@@ -1095,7 +1092,7 @@ class KitPreviewTest {
         });
     onEdt(() -> {
       StudioTheme.install(Theme.DARK);
-      new KitView(document, "kit.aekit", null, engine.server(), host).start();
+      new KitView(document, file, "kit.aekit", null, engine.server(), host).start();
       return null;
     });
     flush();
@@ -1115,6 +1112,9 @@ class KitPreviewTest {
 
       @Override
       public void openAsText(int line, int column) {}
+
+      @Override
+      public void openAsText(KitDocument.InText painted, EngineKits.Cell cell) {}
 
       @Override
       public void opened(KitEditor grid) {
@@ -1156,16 +1156,14 @@ class KitPreviewTest {
   }
 
   private KitEditor editor(FakeKitEngine engine, String text) throws Exception {
-    var document = document(text);
-    var grids = grids(engine, text);
-    return onEdt(() -> {
-      StudioTheme.install(Theme.DARK);
-      return new KitEditor(document, "kit.aekit", grids, new EngineKits(engine.server()));
-    });
+    var file = temporary.resolve("kit.aekit");
+    Files.writeString(file, text);
+    grid = TextGrid.open(engine.server(), file, text, null);
+    return grid.editor;
   }
 
   private static KitStates states(FakeKitEngine engine, AtomicInteger told) {
-    return new KitStates(engine.server(), new EngineKits(engine.server()), told::incrementAndGet);
+    return new KitStates(engine.server(), told::incrementAndGet);
   }
 
   private static KitStates.Question question(EngineKits.Grids grids, int section) {

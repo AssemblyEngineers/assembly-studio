@@ -6,28 +6,26 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.awt.Component;
+import java.awt.Container;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import org.assemblyengine.studio.TestEngine;
-import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
-import org.assemblyengine.studio.theme.StudioTheme;
-import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/// The letters the pinned engine gives, as the editor shows them before a save and as the save
-/// writes them.
+/// The letters the pinned engine gives, as the editor shows them before a stroke and as the stroke
+/// writes them into the text.
 class KitLettersEngineTest {
   // Seven letters taken, among them every letter of two roles without one.
   private static final String TAKEN =
@@ -77,8 +75,7 @@ class KitLettersEngineTest {
   @TempDir Path temporary;
 
   @Test
-  void aSaveThatTakesTheLastLetterWhileOtherPaintGoesInLeavesAKitThatCanStillBeSaved()
-      throws Exception {
+  void aStrokeThatTakesTheLastLetterRefusesTheNextAndLeavesAKitThatPaints() throws Exception {
     // Twenty-five letters taken, and two roles without one.
     var roles =
         IntStream.range(0, 25)
@@ -96,45 +93,34 @@ class KitLettersEngineTest {
             + " }\n}\n\nsection s {\n  bay = 1\n  at = [0, 0]\n  rows = [\".....\"]\n}\n";
     try (var kit = open(text)) {
       var editor = kit.editor();
+      // In one turn of the event thread, so the first stroke has not landed yet.
       onEdt(() -> {
         paint(editor, "lamp", 0, 0);
+        paint(editor, "post", 1, 0);
+        assertEquals("", editor.kit().sections().getFirst().cell(1, 0), "nothing painted");
+        assertEquals(
+            "Your new paints take the last of the 26 letters, so post can’t have one.",
+            ((JLabel) named(editor, "kitStatus")).getText());
         return null;
       });
-      awaitRow(editor, 25, "lamp, role, new letter z on save");
-      // In one turn of the event thread, so the save cannot have ended.
-      var saving =
-          onEdt(() -> {
-            var save = editor.save();
-            paint(editor, "post", 0, 0);
-            paint(editor, "post", 1, 0);
-            return save;
-          });
-      assertEquals(Optional.empty(), saving.get(30, TimeUnit.SECONDS));
+      landed(kit);
       awaitRow(editor, 26, "post, role, no letter left");
       onEdt(() -> {
+        assertEquals("lamp", editor.kit().sections().getFirst().cell(0, 0));
         paint(editor, "r0", 2, 0);
-        assertEquals("r0", editor.kit().sections().getFirst().cell(2, 0), "r0 has a letter");
-        return null;
-      });
-      assertEquals(
-          Optional.of(
-              "The legend already uses all 26 letters, so post can’t have one. Paint over or empty"
-                  + " the cells of post, then save. Nothing saved."),
-          onEdt(editor::save).get(30, TimeUnit.SECONDS));
-      onEdt(() -> {
         paint(editor, "r0", 0, 0);
-        paint(editor, "", 1, 0);
         return null;
       });
-      save(editor);
+      landed(kit);
       assertEquals(
           text.replace("y = r24 }", "y = r24 z = lamp }").replace("\".....\"", "\"a.a..\""),
-          Files.readString(temporary.resolve("data/kits/wall.aekit")));
+          kit.text());
     }
   }
 
   @Test
-  void theSampleKitSavesLampPostWithALegendEntryAndNoOtherChangeOutsideTheGrid() throws Exception {
+  void paintingLampPostIntoTheSampleKitAddsALegendEntryAndNoOtherChangeOutsideTheGrid()
+      throws Exception {
     var sample = sample();
     try (var kit = open(sample)) {
       var editor = kit.editor();
@@ -146,10 +132,10 @@ class KitLettersEngineTest {
         paint(editor, "lamp_post", 2, 0);
         return null;
       });
-      awaitRow(editor, 2, "lamp_post, role, new letter l on save, key 3");
+      landed(kit);
+      awaitRow(editor, 2, "lamp_post, role, letter l, key 3");
       // The lamp post takes l, so the light would be left its next letter.
       awaitRow(editor, 3, "lamp_light, role, new letter a if painted, key 4");
-      save(editor);
       var expected =
           sample
               .replace(
@@ -157,22 +143,19 @@ class KitLettersEngineTest {
                   "legend = { p = parapet d = deck l = lamp_post }")
               .replace("\"p...p\"", "\"p.l.p\"");
       assertArrayEquals(
-          expected.getBytes(StandardCharsets.UTF_8),
-          Files.readAllBytes(temporary.resolve("data/kits/wall.aekit")));
-      awaitRow(editor, 2, "lamp_post, role, letter l, key 3");
-      awaitRow(editor, 3, "lamp_light, role, new letter a if painted, key 4");
-      // The saved text is what the next save is painted over.
+          expected.getBytes(StandardCharsets.UTF_8), kit.text().getBytes(StandardCharsets.UTF_8));
+      // The painted text is what the next stroke is painted on.
       onEdt(() -> {
         paint(editor, "web", 1, 0);
         return null;
       });
-      awaitRow(editor, 4, "web, brace, new letter w on save, key 5");
-      save(editor);
+      landed(kit);
+      awaitRow(editor, 4, "web, brace, letter w, key 5");
       assertEquals(
           expected
               .replace("l = lamp_post }", "l = lamp_post w = web }")
               .replace("\"p.l.p\"", "\"pwl.p\""),
-          Files.readString(temporary.resolve("data/kits/wall.aekit")));
+          kit.text());
     }
   }
 
@@ -185,52 +168,72 @@ class KitLettersEngineTest {
         paint(editor, "last", 1, 0);
         return null;
       });
-      awaitRow(editor, 7, "lamp_post, role, new letter b on save, key 8");
-      awaitRow(editor, 8, "last, role, new letter c on save, key 9");
-      save(editor);
+      landed(kit);
+      awaitRow(editor, 7, "lamp_post, role, letter b, key 8");
+      awaitRow(editor, 8, "last, role, letter c, key 9");
       assertEquals(
           TAKEN
               .replace("t = tile }", "t = tile b = lamp_post c = last }")
               .replace("\"...\"", "\"bc.\""),
-          Files.readString(temporary.resolve("data/kits/wall.aekit")));
+          kit.text());
     }
   }
 
   @Test
-  void severalNewPaintsAreShownTheLettersTheOrderOfTheirCellsGivesThem() throws Exception {
+  void eachStrokeGivesItsNewPaintTheLetterItWasShownAndKeepsIt() throws Exception {
     try (var kit = open(THREE_WANT_R)) {
       var editor = kit.editor();
+      awaitRow(editor, 0, "rail, role, new letter r if painted, key 1");
       onEdt(() -> {
         paint(editor, "rail", 1, 0);
         return null;
       });
-      awaitRow(editor, 0, "rail, role, new letter r on save, key 1");
+      landed(kit);
+      awaitRow(editor, 0, "rail, role, letter r, key 1");
+      awaitRow(editor, 1, "rope, role, new letter o if painted, key 2");
       onEdt(() -> {
         paint(editor, "rope", 2, 0);
         return null;
       });
-      awaitRow(editor, 1, "rope, role, new letter o on save, key 2");
-      // The same two paints are in use, but rope is now met first, so it takes the letter rail had.
+      landed(kit);
+      awaitRow(editor, 1, "rope, role, letter o, key 2");
+      // Rope is now met first, and rail keeps the letter its stroke wrote.
       onEdt(() -> {
         paint(editor, "rope", 0, 0);
         return null;
       });
-      awaitRow(editor, 1, "rope, role, new letter r on save, key 2");
-      awaitRow(editor, 0, "rail, role, new letter a on save, key 1");
+      landed(kit);
+      awaitRow(editor, 0, "rail, role, letter r, key 1");
       awaitRow(editor, 2, "rush, role, new letter u if painted, key 3");
-      save(editor);
       assertEquals(
           THREE_WANT_R
-              .replace("legend = {}", "legend = { r = rope a = rail }")
-              .replace("\"...\"", "\"rar\""),
-          Files.readString(temporary.resolve("data/kits/wall.aekit")));
+              .replace("legend = {}", "legend = { r = rail o = rope }")
+              .replace("\"...\"", "\"oro\""),
+          kit.text());
     }
   }
 
-  private record Open(KitEditor editor, LiveLanguageServer server) implements AutoCloseable {
+  private record Open(TextGrid grid, LiveLanguageServer server) implements AutoCloseable {
+    KitEditor editor() {
+      return grid.editor;
+    }
+
+    String text() throws Exception {
+      return onEdt(grid::text);
+    }
+
     @Override
     public void close() {
-      server.close();
+      try {
+        onEdt(() -> {
+          grid.kit.close();
+          return null;
+        });
+      } catch (Exception failure) {
+        throw new IllegalStateException(failure);
+      } finally {
+        server.close();
+      }
     }
   }
 
@@ -242,20 +245,18 @@ class KitLettersEngineTest {
     var server = new LiveLanguageServer(List.of(ae.toString(), "serve"), root);
     try {
       EngineWaits.awaitReady(server);
-      var document = StudioDocument.openInSite(root, Path.of("data/kits/wall.aekit"));
-      var kits = new EngineKits(server);
-      var grids =
-          (EngineKits.Grids) onEdt(() -> kits.read(document.text())).get(30, TimeUnit.SECONDS);
-      var editor =
-          onEdt(() -> {
-            StudioTheme.install(Theme.DARK);
-            return new KitEditor(document, "wall.aekit", grids, kits);
-          });
-      return new Open(editor, server);
+      var file = root.resolve("data/kits/wall.aekit");
+      return new Open(TextGrid.open(server, file, text, null), server);
     } catch (Exception | Error failure) {
       server.close();
       throw failure;
     }
+  }
+
+  private static void landed(Open kit) throws Exception {
+    awaitState(
+        () -> !kit.grid().kit.pending() && kit.grid().kit.current(),
+        "the strokes to reach the text");
   }
 
   private static String sample() throws IOException {
@@ -270,12 +271,19 @@ class KitLettersEngineTest {
     editor.paintCell();
   }
 
-  private static void save(KitEditor editor) throws Exception {
-    assertEquals(Optional.empty(), onEdt(editor::save).get(30, TimeUnit.SECONDS));
-  }
-
   private static void awaitRow(KitEditor editor, int row, String name) throws Exception {
     awaitState(() -> spoken(editor, row).equals(name), "row " + row + " to say " + name);
+  }
+
+  private static Component named(Container container, String name) {
+    for (var child : container.getComponents()) {
+      if (name.equals(child.getName())) return child;
+      if (child instanceof Container inner) {
+        var found = named(inner, name);
+        if (found != null) return found;
+      }
+    }
+    return null;
   }
 
   private static String spoken(KitEditor editor, int row) {

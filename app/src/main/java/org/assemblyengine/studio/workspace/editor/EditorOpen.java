@@ -45,7 +45,7 @@ final class EditorOpen {
     default void finish(Outcome outcome) {}
   }
 
-  sealed interface Visit extends Request permits Document, Element {
+  sealed interface Visit extends Request permits Document, Element, Behind {
     @Override
     default LoadMode loadMode() {
       return LoadMode.OPEN_IN_BACKGROUND;
@@ -56,6 +56,14 @@ final class EditorOpen {
     @Override
     public void finish(Outcome outcome) {
       if (outcome == Outcome.OPENED) completed.run();
+    }
+  }
+
+  /// A tab for a surface that shows the file's text otherwise. It takes nobody to it.
+  record Behind(Location destination, Runnable settled) implements Visit {
+    @Override
+    public void finish(Outcome outcome) {
+      settled.run();
     }
   }
 

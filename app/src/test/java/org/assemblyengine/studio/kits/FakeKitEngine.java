@@ -54,6 +54,7 @@ public final class FakeKitEngine {
   private volatile ServeRefusal refusal;
   private volatile String fault = "";
   private final Map<String, Error> unreadable = new ConcurrentHashMap<>();
+  private final Map<String, Error> unaskable = new ConcurrentHashMap<>();
   private final Set<String> unknown = ConcurrentHashMap.newKeySet();
   private final Map<String, Map<String, String>> written = new ConcurrentHashMap<>();
   private volatile boolean holding;
@@ -164,6 +165,17 @@ public final class FakeKitEngine {
     unreadable.put(method, error);
   }
 
+  /// Throws `error` as Studio asks `method` from now on, as encoding a large request can run out of
+  /// memory.
+  public void cannotAsk(String method, Error error) {
+    unaskable.put(method, error);
+  }
+
+  /// Takes requests of `method` again.
+  public void canAsk(String method) {
+    unaskable.remove(method);
+  }
+
   /// The texts whose save was reported.
   public List<String> saves() {
     return saves;
@@ -250,6 +262,8 @@ public final class FakeKitEngine {
 
   @SuppressWarnings("unchecked")
   private CompletableFuture<Object> answer(String method, Map<String, Object> params) {
+    var refused = unaskable.get(method);
+    if (refused != null) throw refused;
     var error = unreadable.get(method);
     if (error != null) return reply(unreadable(error), null);
     return switch (method) {

@@ -22,12 +22,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.LinkSite;
 import org.assemblyengine.studio.TestEngine;
-import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
-import org.assemblyengine.studio.theme.StudioTheme;
-import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.view3d.KitPreviewCanvas;
 import org.assemblyengine.studio.view3d.KitPreviewFixtures;
@@ -86,17 +83,12 @@ class KitPreviewEngineTest {
       assertEquals(
           new EngineKits.Block("minecraft:stone_brick_wall", Map.of()), shown.blocks().getFirst());
 
-      var document = StudioDocument.openInSite(root, Path.of("data/kits/wall.aekit"));
-      var grids =
-          (EngineKits.Grids) onEdt(() -> kits.read(document.text())).get(30, TimeUnit.SECONDS);
       var scene = new KitPreviewFixtures.Scene(KitPreviewFixtures.archive(temporary));
-      var editor =
-          onEdt(() -> {
-            StudioTheme.install(Theme.DARK);
-            var opened = new KitEditor(document, "wall.aekit", grids, kits);
-            opened.previewWith(scene, () -> list, server, Runnable::run);
-            return opened;
-          });
+      var editor = grid(server, root);
+      onEdt(() -> {
+        editor.previewWith(scene, () -> list, server, Runnable::run);
+        return null;
+      });
       var note = (Prose) Objects.requireNonNull(named(editor, "kitPreviewNote"));
       awaitState(() -> note.getText().contains(LINE), "the note to name the wall");
       assertEquals(
@@ -156,6 +148,12 @@ class KitPreviewEngineTest {
     }
   }
 
+  /// The grid of the kit the site holds, over its text.
+  private static KitEditor grid(LiveLanguageServer server, Path root) throws Exception {
+    var file = root.resolve("data/kits/wall.aekit");
+    return TextGrid.open(server, file, Files.readString(file), null).editor;
+  }
+
   /// A site with a floor to compile, and the stored world snapshot and block list of the
   /// stale-chain fixture, whose list has stone, dirt and air only.
   private Path site() throws Exception {
@@ -193,19 +191,13 @@ class KitPreviewEngineTest {
     EngineWaits.awaitReady(server);
     choose(server, list);
     EngineWaits.await(server, server::designCurrent, "the design to bind");
-    var kits = new EngineKits(server);
     var chosen = new AtomicReference<>(root.resolve(".ae/registry/" + list + ".json"));
-    var document = StudioDocument.openInSite(root, Path.of("data/kits/wall.aekit"));
-    var grids =
-        (EngineKits.Grids) onEdt(() -> kits.read(document.text())).get(30, TimeUnit.SECONDS);
     var scene = new KitPreviewFixtures.Scene(KitPreviewFixtures.archive(temporary));
-    var editor =
-        onEdt(() -> {
-          StudioTheme.install(Theme.DARK);
-          var opened = new KitEditor(document, "wall.aekit", grids, kits);
-          opened.previewWith(scene, chosen::get, server, Runnable::run);
-          return opened;
-        });
+    var editor = grid(server, root);
+    onEdt(() -> {
+      editor.previewWith(scene, chosen::get, server, Runnable::run);
+      return null;
+    });
     // As the workspace does on every change of the engine.
     server.onChange(() -> SwingUtilities.invokeLater(editor::engineChanged));
     return new Preview(

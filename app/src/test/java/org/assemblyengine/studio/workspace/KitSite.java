@@ -20,6 +20,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.dock.PaneSpec;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 /// A window on a site with no extension and one `.aekit` file, checked by a stand-in engine.
@@ -91,6 +92,25 @@ final class KitSite implements AutoCloseable {
   KitEditor grid() throws Exception {
     awaitState(() -> !view.kitPanes().editors().isEmpty(), "the kit's grid");
     return edt(() -> view.kitPanes().editors().getFirst());
+  }
+
+  /// The tab that holds the kit's document, or null. Call it on the event thread.
+  EditorPanel.Tab tab() {
+    return view.editorPanel().openTabs().stream()
+        .filter(tab -> tab.editor.file().equals(KIT))
+        .findFirst()
+        .orElse(null);
+  }
+
+  String tabText() throws Exception {
+    return edt(() -> tab().editor.area().getText());
+  }
+
+  /// Waits until every painted cell is in the kit's text.
+  void painted() throws Exception {
+    awaitState(
+        () -> tab() != null && !view.editorPanel().kitDocument(tab()).pending(),
+        "the painted cells to reach the text");
   }
 
   /// Paints the second cell of the first row with wood.

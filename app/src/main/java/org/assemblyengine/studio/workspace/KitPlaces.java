@@ -2,9 +2,13 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
 import java.nio.file.Path;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.kits.KitDocument;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.view3d.SceneSource;
 import org.assemblyengine.studio.workspace.dock.DockHost;
@@ -22,7 +26,7 @@ import org.assemblyengine.studio.workspace.dock.PaneRegistry;
 /// @param askUnsavedKit whether to save a kit's unsaved painting before its extension turns off: 0
 ///   saves
 /// @param language reads and paints the site's `.aekit` files, and hears of their saves
-/// @param texts the window's text tabs
+/// @param tabs the window's editor tabs, which hold the text of each `.aekit` file
 /// @param world the scene of the 3D view, whose textures the previews of kits draw blocks with
 /// @param blockList the site's block list, or null while it has none
 record KitPlaces(
@@ -34,20 +38,30 @@ record KitPlaces(
     ToIntFunction<Path> decideConflict,
     ToIntFunction<String> askUnsavedKit,
     LanguageServer language,
-    TextViews texts,
+    Tabs tabs,
     SceneSource world,
     Supplier<Path> blockList) {
-  /// The text tabs, as a kit's grid needs them.
-  interface TextViews {
-    /// Selects the tab holding the document at this canonical path, and says whether one does.
-    boolean show(Path document, boolean focus);
+  /// The editor tabs, as a kit's grid needs them. A `.aekit` file's tab holds its document, and the
+  /// grid is another view of it.
+  interface Tabs {
+    /// Gives the kit of the tab at this canonical path, opening a tab behind the one in front when
+    /// the file has none. `refused` runs when no tab opens.
+    void open(Path file, Path document, Consumer<KitDocument> opened, Runnable refused);
+
+    /// Selects the file's tab and puts the caret at a 1-based line and column.
+    void show(Path file, int line, int column);
+
+    /// Selects the file's tab and puts the caret at `offset` of `text`, or where it falls in the
+    /// text the tab holds by now.
+    void show(Path file, String text, int offset);
 
     /// Whether a tab holds the document at this canonical path.
     boolean holds(Path document);
 
-    /// Opens a site file as text at a 1-based line and column. `settled` runs once the tab is open
-    /// or will not be.
-    void open(Path file, int line, int column, Runnable settled);
+    /// Saves the file's tab as Save does.
+    ///
+    /// @return empty once saved, or why it wasn't
+    CompletableFuture<Optional<String>> save(Path file);
 
     /// Why the editor can't take a file now, or null when it can.
     String busyReason();

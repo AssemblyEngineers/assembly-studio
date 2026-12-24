@@ -34,15 +34,6 @@ final class CheckpointReplayRun {
 
     /// Tells the builder what the shared history could not do.
     void report(String text);
-
-    /// The files that something beside the tabs has unsaved work on.
-    List<Path> unsavedBeside();
-
-    /// Makes writes from beside the tabs wait until [#releaseBeside].
-    void holdBeside();
-
-    /// Lets those writes go on, and has the files read again.
-    void releaseBeside();
   }
 
   private record Replay(
@@ -94,12 +85,6 @@ final class CheckpointReplayRun {
       CheckpointStore.Discard discard,
       Consumer<String> done) {
     var retry = history.checkpointReplayContinuation();
-    var painted = host.unsavedBeside();
-    for (var change : decision.files().changes())
-      if (painted.contains(Path.of(change.path()))) {
-        done.accept(refusal(decision, redo, change.path()));
-        return;
-      }
     var targets = new HashMap<String, OpenDocument>();
     for (var change : decision.files().changes()) {
       var path = Path.of(change.path());
@@ -123,7 +108,6 @@ final class CheckpointReplayRun {
     // Reserve the editor and keep typing out of the tabs until the replay is published.
     gate.setBusy(true);
     editing.tabsEditable(false);
-    host.holdBeside();
     queue.submit(deliver -> {
       var replay = restore(proposal, decision, redo, discard, retry);
       var observations =
@@ -235,7 +219,6 @@ final class CheckpointReplayRun {
     } finally {
       gate.setBusy(false);
       editing.tabsEditable(true);
-      host.releaseBeside();
       gate.changed();
     }
   }

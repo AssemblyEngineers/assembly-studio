@@ -1,29 +1,23 @@
 package org.assemblyengine.studio.kits;
 
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
-/// How painting becomes the new text of a kit file Studio reads itself.
+/// How painted grids become the new text of a kit file Studio reads itself.
 @FunctionalInterface
 public interface KitPainting {
-  /// The file's new text with what the engine reads in it beyond the grids, or why there is none.
-  /// Either `refusal` and `failure` are null or the other two are.
-  ///
-  /// @param failure what the request failed with, or null where nothing did
-  record Painted(String text, KitDetails details, String refusal, Throwable failure) {
-    public Painted(String text, KitDetails details, String refusal) {
-      this(text, details, refusal, null);
-    }
+  /// A replacement of the text from `start` to `end`, in UTF-16 units of the text it was made for.
+  record Edit(int start, int end, String text) {}
 
-    static Painted of(String text, KitDetails details) {
-      return new Painted(text, details, null);
+  /// The file's new text, the edits that make it and what the engine reads in it beyond the grids,
+  /// or why there is none. Either `refusal` is null or the other three are.
+  record Painted(String text, List<Edit> edits, KitDetails details, String refusal) {
+    static Painted of(String text, List<Edit> edits, KitDetails details) {
+      return new Painted(text, List.copyOf(edits), details, null);
     }
 
     static Painted refused(String refusal) {
-      return new Painted(null, null, refusal);
-    }
-
-    static Painted failed(String refusal, Throwable failure) {
-      return new Painted(null, null, refusal, failure);
+      return new Painted(null, null, null, refusal);
     }
   }
 
