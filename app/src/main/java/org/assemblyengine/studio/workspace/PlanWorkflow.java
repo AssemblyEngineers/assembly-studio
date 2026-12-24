@@ -230,8 +230,15 @@ final class PlanWorkflow {
     if (outcome.result() == SaveResult.SAVED && !editor.hasUnsavedDesignFiles()) {
       readWhenChecked(repeat);
     } else if (proceed(repeat)) {
-      readDefaults(repeat, "A design file was not saved, so check the plan in the form.");
+      readDefaults(repeat, reviewAfter(outcome));
     }
+  }
+
+  /// Why Repeat stops at the form after a save that did not finish.
+  static String reviewAfter(EditorPanel.SaveOutcome outcome) {
+    if (outcome.completion() == EditorPanel.SaveCompletion.NOT_PAINTED)
+      return outcome.error().getMessage() + " Check the plan in the form.";
+    return "A design file was not saved, so check the plan in the form.";
   }
 
   private void readWhenChecked(Repeat repeat) {

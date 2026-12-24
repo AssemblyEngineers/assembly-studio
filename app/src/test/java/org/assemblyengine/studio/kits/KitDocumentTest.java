@@ -292,6 +292,36 @@ class KitDocumentTest {
     assertFalse(pending());
   }
 
+  @Test
+  void aWaitingCallThatFailsIsReportedAndTheOthersAreStillTold() throws Exception {
+    open(KIT);
+    engine.hold();
+    engine.refusePaints(new ServeRefusal(-32803, "Unreadable kit", Map.of()));
+    var told = new ArrayList<String>();
+    var reported = new ArrayList<Throwable>();
+    onEdt(() -> {
+      Thread.currentThread()
+          .setUncaughtExceptionHandler((thread, failure) -> reported.add(failure));
+      paint(0, "stone", "wood");
+      kit.after(
+          () -> {},
+          why -> {
+            throw new IllegalStateException("first");
+          });
+      return kit.after(() -> {}, told::add);
+    });
+    try {
+      release();
+      assertEquals(1, told.size());
+      assertEquals(List.of("first"), reported.stream().map(Throwable::getMessage).toList());
+    } finally {
+      onEdt(() -> {
+        Thread.currentThread().setUncaughtExceptionHandler(null);
+        return null;
+      });
+    }
+  }
+
   private void open(String content) throws Exception {
     open(content, 60_000);
   }

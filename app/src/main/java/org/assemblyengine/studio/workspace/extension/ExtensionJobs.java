@@ -428,6 +428,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   }
 
   private static String saveFailure(EditorPanel.SaveOutcome saved) {
+    if (saved.completion() == EditorPanel.SaveCompletion.NOT_PAINTED)
+      return saved.error().getMessage();
     if (saved.error() != null)
       return SaveFailureMessage.create(saved.path(), saved.error()).replace('\n', ' ');
     if (saved.result() == StudioDocument.SaveResult.CONFLICT)

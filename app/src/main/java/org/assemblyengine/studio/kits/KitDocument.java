@@ -321,7 +321,7 @@ public final class KitDocument implements AutoCloseable {
     if (queue.isEmpty()) return;
     var steps = empty();
     changed();
-    steps.forEach(step -> step.refused().accept(DISCARDED));
+    refuse(steps, DISCARDED);
   }
 
   /// The tab's text changed other than by a stroke.
@@ -416,7 +416,7 @@ public final class KitDocument implements AutoCloseable {
   private void run(Step step) {
     running = true;
     try {
-      step.run().run();
+      call(step.run());
     } finally {
       running = false;
     }
@@ -527,7 +527,22 @@ public final class KitDocument implements AutoCloseable {
     var steps = empty();
     report.accept(why);
     changed();
-    steps.forEach(step -> step.refused().accept(why));
+    refuse(steps, why);
+  }
+
+  private static void refuse(List<Step> steps, String why) {
+    steps.forEach(step -> call(() -> step.refused().accept(why)));
+  }
+
+  /// Runs what a caller left waiting. One that fails is reported as an uncaught failure, and those
+  /// behind it still run.
+  private static void call(Runnable callback) {
+    try {
+      callback.run();
+    } catch (RuntimeException failure) {
+      var thread = Thread.currentThread();
+      thread.getUncaughtExceptionHandler().uncaughtException(thread, failure);
+    }
   }
 
   /// Empties the queue and answers with the steps that were in it, whose callers still wait.
