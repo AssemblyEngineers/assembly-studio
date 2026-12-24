@@ -6,6 +6,7 @@ import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposa
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -16,15 +17,23 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.AbstractButton;
 import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JTabbedPane;
+import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.kits.KitEditor;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.junit.jupiter.api.Test;
@@ -212,8 +221,161 @@ class KitReviewTest {
                       "Changes kept. Some files were left as they are: data/kits/wall.aekit (this"
                           + " checkpoint does not cover it)."),
           "the kit that was left to be named");
+      // The status bar cuts a long list short, so Details has all of it.
+      assertEquals("Details", edt(() -> status(site).actionLabel("status.details")));
       assertEquals(KitSite.TEXT, site.text());
     }
+  }
+
+  @Test
+  void aHeldReviewSaysWhatHoldsItUntilCopiesCloseIt() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var kit = site.root.resolve(KitSite.KIT);
+      var target = Files.writeString(temporary.resolve("elsewhere.aekit"), KitSite.TEXT);
+      var review =
+          turn(
+              site,
+              () -> {
+                Files.delete(kit);
+                Files.createSymbolicLink(kit, target);
+              });
+      answer(review, true);
+      var saveCopies = "review.save-copies";
+
+      run(site, "proposal.reject");
+      awaitState(
+          () -> !review.busy() && shownStatus(site).contains("Review stays open"), "the undo");
+      // The next message takes the status bar, and the review still says it.
+      edt(() -> {
+        ((JLabel) ExtensionUiFixture.named(site.view, "statusMessage")).setText("");
+        return null;
+      });
+
+      awaitState(() -> held(site, "agentHeldKits").contains("wall.aekit"), "the held kit");
+      var held = edt(() -> held(site, "agentHeldKits"));
+      assertTrue(held.contains("Held open. Studio can’t put back 1 kit."), held);
+      assertTrue(
+          held.contains(
+              "data/kits/wall.aekit\nIt is a link. Remove the link, then choose Undo changes."),
+          held);
+      assertTrue(held.contains("in saved-kits/ in the site folder"), held);
+      var note = edt(() -> ((Prose) ExtensionUiFixture.named(site.view, "agentApplied")).getText());
+      assertFalse(note.contains("can’t restore"), note);
+      assertTrue(edt(() -> offered(review, saveCopies)), "Save copies and close");
+      awaitState(() -> site.view.unavailableReason(saveCopies) == null, "Save copies and close");
+
+      run(site, saveCopies);
+      awaitState(() -> !review.isOpen() && !review.busy(), "the review to close");
+
+      assertEquals(
+          "Review closed. A copy of data/kits/wall.aekit is in saved-kits/checkpoint-1.",
+          site.status());
+      assertEquals(
+          KitSite.TEXT,
+          Files.readString(site.root.resolve("saved-kits/checkpoint-1/data/kits/wall.aekit")));
+      assertTrue(Files.isSymbolicLink(kit));
+    }
+  }
+
+  @Test
+  void aManualCheckpointReviewHeldForAKitSaysSoInItsFilesTab() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var review = proposals(site.view.proposals());
+      awaitState(() -> site.view.unavailableReason("checkpoint.save") == null, "checkpoints");
+      run(site, "checkpoint.save");
+      awaitState(() -> !review.busy(), "the checkpoint");
+      var kit = site.root.resolve(KitSite.KIT);
+      var target = Files.writeString(temporary.resolve("elsewhere.aekit"), KitSite.TEXT);
+      Files.delete(kit);
+      Files.createSymbolicLink(kit, target);
+      run(site, "proposal.review");
+      awaitState(() -> site.view.unavailableReason("proposal.reject") == null, "the comparison");
+      answer(review, true);
+
+      awaitState(() -> held(site, "reviewHeldKits").contains("wall.aekit"), "the held kit");
+      var held = edt(() -> held(site, "reviewHeldKits"));
+      assertTrue(
+          held.contains("It is a link. Remove the link, then choose Restore checkpoint."), held);
+      edt(() -> {
+        ((JTabbedPane) ExtensionUiFixture.named(site.view, "reviewTabs")).setSelectedIndex(1);
+        return null;
+      });
+      var shown = edt(() -> words(review.pane().component()));
+      assertTrue(shown.contains("The kits named above are not back yet."), shown);
+      assertFalse(shown.contains("No files changed since the checkpoint."), shown);
+
+      awaitState(
+          () -> site.view.unavailableReason("review.save-copies") == null, "Save copies and close");
+      run(site, "review.save-copies");
+      awaitState(() -> !review.isOpen() && !review.busy(), "the review to close");
+      assertTrue(site.status().startsWith("Review closed. A copy of "), site.status());
+    }
+  }
+
+  @Test
+  void savingCopiesIsOfferedOnlyWhileAKitHoldsTheReview() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var review = turn(site, () -> Files.writeString(site.root.resolve(KitSite.KIT), FORMATTED));
+
+      assertEquals(
+          "No kit is holding this review open.",
+          edt(() -> site.view.unavailableReason("review.save-copies")));
+      assertFalse(edt(() -> offered(review, "review.save-copies")));
+    }
+  }
+
+  @Test
+  void aRefusedUndoOfOneFileSaysWhyInTheStatus() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var kit = site.root.resolve(KitSite.KIT);
+      var capital = kit.resolveSibling("Wall.aekit");
+      assumeTrue(Files.exists(kit.resolveSibling("WALL.aekit")), "needs a disk that ignores case");
+      var review =
+          turn(
+              site,
+              () -> {
+                var aside = kit.resolveSibling("aside");
+                Files.move(kit, aside);
+                Files.move(aside, capital);
+                Files.writeString(capital, FORMATTED);
+              });
+      answer(review, true);
+      // The deleted side, which undoing alone would write over the renamed file.
+      edt(() -> {
+        var list = (JList<?>) ExtensionUiFixture.named(site.view, "proposalFiles");
+        for (int i = 0; i < list.getModel().getSize(); i++)
+          if (((Review.FileDiff) list.getModel().getElementAt(i))
+              .path()
+              .equals("data/kits/wall.aekit")) list.setSelectedIndex(i);
+        return null;
+      });
+
+      run(site, "proposal.reject-file");
+      awaitState(
+          () -> !review.busy() && shownStatus(site).contains("Undo both together."), "the refusal");
+
+      assertTrue(site.status().startsWith("Studio couldn’t restore these files."), site.status());
+      assertEquals(Map.of(), edt(() -> review.proposal().decidedFiles()));
+    }
+  }
+
+  /// The words of the held kits the review named `name` shows, or empty while it shows none.
+  private static String held(KitSite site, String name) {
+    var panel = ExtensionUiFixture.named(site.view, name);
+    return panel.isVisible() ? words(panel) : "";
+  }
+
+  /// The labels and texts under `component` that are not hidden, a line each.
+  private static String words(Component component) {
+    if (!component.isVisible()) return "";
+    var text = new StringBuilder();
+    if (component instanceof JLabel label) {
+      var name = label.getAccessibleContext().getAccessibleName();
+      if (name != null && !name.isEmpty()) text.append(name).append('\n');
+    } else if (component instanceof JTextComponent prose) text.append(prose.getText()).append('\n');
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) text.append(words(child));
+    return text.toString();
   }
 
   /// An agent turn that puts a link where the kit was, kept.
@@ -782,6 +944,12 @@ class KitReviewTest {
         && command.equals(button.getClientProperty("studio.actionId"))) return true;
     return component instanceof Container container
         && Arrays.stream(container.getComponents()).anyMatch(child -> offered(child, command));
+  }
+
+  private static StatusBar status(KitSite site) {
+    return (StatusBar)
+        SwingUtilities.getAncestorOfClass(
+            StatusBar.class, ExtensionUiFixture.named(site.view, "statusMessage"));
   }
 
   /// The status bar's words, for a condition that is checked on the event thread.

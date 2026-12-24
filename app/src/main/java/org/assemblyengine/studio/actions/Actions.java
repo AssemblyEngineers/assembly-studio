@@ -603,6 +603,9 @@ public final class Actions {
     addKeyedLocal("review.undo-keep", "Undo keep", "alt meta Z", "ctrl alt Z");
     addKeyedLocal("review.redo-keep", "Redo keep", "shift alt meta Z", "ctrl alt shift Z");
     addLocal("review.close-unchanged", "Close unchanged review", "finish review");
+    // Writes only new copies, in a folder the review names, so it asks nothing first. It has no
+    // chord, since it ends a review for good.
+    addLocal("review.save-copies", "Save copies and close", "held kits");
     // A solver job's result goes through the same review. Previewing asks `ae serve` for the result
     // and applies its edit to the site's files under a checkpoint, and an accept then sends
     // `ae/job/discard`. It runs no `ae` command and touches no world, so it may have a key.

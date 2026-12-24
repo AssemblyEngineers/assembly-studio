@@ -252,6 +252,7 @@ class WorkspaceAvailabilityTest {
           plan.retry-read receipt.retry-read plan.cancel-materials plan.retry-materials
           review.reveal-change review.accept-change review.reject-change review.undo-keep review.redo-keep review.return-to-chat
           review.close-unchanged
+          review.save-copies
           checkpoint.recover operation.verify view.reveal-selection view.restore-reveal
           view.inspector-follow annotations.frame file.dismiss-move-notice
           element.open-in-editor element.copy-name file.close-other-tabs file.close-tabs-right
@@ -358,6 +359,7 @@ class WorkspaceAvailabilityTest {
           plan.retry-read receipt.retry-read plan.cancel-materials plan.retry-materials
           review.reveal-change review.accept-change review.reject-change review.undo-keep review.redo-keep review.return-to-chat plan.repeat
           review.close-unchanged
+          review.save-copies
           checkpoint.recover
             annotations.frame file.dismiss-move-notice view.inspector-follow
           file.close-tabs-right run.open-result
