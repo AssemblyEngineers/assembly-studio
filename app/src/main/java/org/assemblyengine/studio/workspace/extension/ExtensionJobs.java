@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.extension;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -39,13 +40,14 @@ import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.site.SaveFailureMessage;
 
 /// One module's worker jobs. All public operations and observations belong to the EDT; protocol
-/// requests run in the background. A request's jobId is a published solver name of this component,
-/// not a worker job digest. Arguments name an element, or give a path, line and character with
-/// optional snapshot. The path is site-relative with slash separators and no empty, dot or parent
-/// segments; positions are nonnegative decimal int strings, and snapshot is a lowercase 64-digit
-/// SHA-256 digest. Unknown keys, missing values and malformed values throw IllegalArgumentException
-/// before I/O. Updates use pending, running, cancelling and the Engine's lowercase terminal outcome
-/// names. Progress is a fraction, or -1 when the worker has not supplied a usable total.
+/// requests run in the background. A request's jobId is a published solver or survey name of this
+/// component, not a worker job digest. Arguments name an element, or give a path, line and
+/// character with optional snapshot. The path is site-relative with slash separators and no empty,
+/// dot or parent segments; positions are nonnegative decimal int strings, and snapshot is a
+/// lowercase 64-digit SHA-256 digest. Unknown keys, missing values and malformed values throw
+/// IllegalArgumentException before I/O. Updates use pending, running, cancelling and the Engine's
+/// lowercase terminal outcome names. Progress is a fraction, or -1 when the worker has not supplied
+/// a usable total.
 public final class ExtensionJobs implements Jobs, AutoCloseable {
   private static final Set<String> ARGUMENTS = Set.of("path", "line", "character", "snapshot");
 
@@ -73,12 +75,23 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   private Handle active;
   private boolean closed;
   private Window window = Window.NONE;
+  private Supplier<List<String>> selection = List::of;
 
   /// What one solve would run.
   ///
   /// @param element the element's name, or null when the engine has not named it
   /// @param unavailable why it can't start now, or null
   public record Solve(String element, String component, String solver, String unavailable) {}
+
+  /// What one survey would run.
+  ///
+  /// @param name what the survey is called on screen
+  /// @param box the cells it reads
+  /// @param settings each given value by what its setting is called on screen, in declared order
+  /// @param path the design file for new elements
+  /// @param unavailable why it can't start now, or null
+  public record Survey(
+      String name, Box box, Map<String, String> settings, String path, String unavailable) {}
 
   /// What the window does for a module's solves before they reach the engine.
   public interface Window {
@@ -126,6 +139,23 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     /// @param typed what [#typing] returned when the solve was asked for
     /// @return what takes the question down, or null when solves start at once
     Runnable ask(Supplier<Solve> solve, Runnable start, Runnable cancel, BooleanSupplier typed);
+
+    /// As [#ask], for a survey.
+    default Runnable askSurvey(
+        Supplier<Survey> survey, Runnable start, Runnable cancel, BooleanSupplier typed) {
+      return null;
+    }
+
+    /// Has the builder draw the box of a survey, with the box gesture of the drawing tools.
+    ///
+    /// @param title what the drawing is called while it is open
+    /// @param drawn given the box, once the drawing has closed
+    /// @param abandoned run when the drawing closes without one
+    /// @return what takes the drawing down
+    /// @throws ExtensionCalls.Refusal if nothing can be drawn now, with why
+    default Runnable drawBox(String title, Consumer<Box> drawn, Runnable abandoned) {
+      throw new ExtensionCalls.Refusal("Studio has nowhere to draw a box.");
+    }
 
     /// Gives the waiting question the keys, for a solve refused because of it.
     ///
@@ -204,6 +234,11 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     window = Objects.requireNonNull(shownIn);
   }
 
+  /// Sets how the names of the selected elements are read, for a survey of the selection.
+  public void selection(Supplier<List<String>> names) {
+    selection = Objects.requireNonNull(names);
+  }
+
   @Override
   public void solveOutOfDate() {
     requireEdt();
@@ -223,16 +258,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
 
   @Override
   public OwnedJob start(Request request) {
-    requireEdt();
-    if (closed) throw new IllegalStateException("The module’s jobs are closed.");
-    requireRunningEngine();
-    // A second request cannot replace the active solve or its notice.
-    if (busy()) throw new IllegalStateException("This extension already has a solve in progress.");
-    if (window.waiting()) {
-      window.takeKeys(window.typing());
-      notice.accept(new Notice(SOLVE_WAITING, null));
-      throw new ExtensionCalls.Refusal(SOLVE_WAITING);
-    }
+    admit();
     Objects.requireNonNull(request);
     if (request.jobId() == null || !request.jobId().matches("[a-z][a-z0-9_]*")) {
       throw new IllegalArgumentException(
@@ -241,10 +267,68 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     var target = target(request);
     var element = requestedElement(request, target);
     var typed = window.typing();
-    var handle = new Handle(element, request.stopReasonsForBuilders());
+    var handle = open(new Handle(element, null, request.stopReasonsForBuilders()));
+    onceListed(
+        handle,
+        offered -> {
+          if (offered.solvers().stream()
+              .noneMatch(solver ->
+                  solver.component().equals(componentId)
+                      && solver.name().equals(request.jobId()))) {
+            handle.problem("failed", notOffered(offered, request.jobId()));
+            return;
+          }
+          askThenStart(
+              handle,
+              typed,
+              () ->
+                  window.ask(
+                      () -> solveAsItStands(request, target),
+                      () -> startAnswered(handle, request),
+                      handle::requestCancel,
+                      typed),
+              solveLaunch(request, target));
+        });
+    return handle;
+  }
+
+  @Override
+  public OwnedJob startSurvey(SurveyRequest request) {
+    admit();
+    Objects.requireNonNull(request);
+    var box = request.area() == SurveyArea.SELECTION ? selectionBounds() : null;
+    var typed = window.typing();
+    var handle = new Handle(null, request.jobId(), false);
+    handle.box = box;
+    open(handle);
+    onceListed(handle, offered -> survey(handle, request, offered, typed));
+    return handle;
+  }
+
+  private void admit() {
+    requireEdt();
+    if (closed) throw new IllegalStateException("The module’s jobs are closed.");
+    requireRunningEngine();
+    // A second request cannot replace the active job or its notice.
+    if (busy())
+      throw new IllegalStateException(
+          "This extension already has a " + active.noun() + " in progress.");
+    if (window.waiting()) {
+      window.takeKeys(window.typing());
+      notice.accept(new Notice(SOLVE_WAITING, null));
+      throw new ExtensionCalls.Refusal(SOLVE_WAITING);
+    }
+  }
+
+  private Handle open(Handle handle) {
     handles.add(handle);
     active = handle;
     notice.accept(null);
+    return handle;
+  }
+
+  /// Asks the engine what the site's components register, and goes on with a job that still stands.
+  private void onceListed(Handle handle, Consumer<JobClient.Offered> then) {
     background(handle.ownedClient::offered)
         .whenComplete((offered, failure) ->
             onEdt(() -> {
@@ -253,23 +337,146 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                 handle.connectionChanged();
                 return;
               }
-              if (failure != null) {
-                handle.fail(failure);
-              } else if (offered.solvers().stream()
-                  .noneMatch(solver ->
-                      solver.component().equals(componentId)
-                          && solver.name().equals(request.jobId()))) {
-                handle.problem("failed", notOffered(offered, request.jobId()));
-              } else {
-                askThenStart(handle, request, target, typed);
-              }
+              if (failure != null) handle.fail(failure);
+              else then.accept(offered);
             }));
     changed.run();
-    return handle;
   }
 
-  /// A survey is named apart from a solver that does not exist: the component has it, and Studio is
-  /// what cannot run it.
+  /// Holds the request to what the survey declares, then finds its box.
+  private void survey(
+      Handle handle, SurveyRequest request, JobClient.Offered offered, BooleanSupplier typed) {
+    var survey =
+        offered.surveys().stream()
+            .filter(s -> s.component().equals(componentId) && s.name().equals(request.jobId()))
+            .findFirst()
+            .orElse(null);
+    if (survey == null) {
+      handle.problem("failed", surveyNotOffered(offered, request.jobId()));
+      return;
+    }
+    var refused =
+        SurveySettings.refused(
+            JobPreviews.name(survey.name()), survey.settings(), request.settings());
+    if (refused.isPresent()) {
+      var details = "Survey: " + survey.name() + "\nExtension: " + componentId;
+      handle.problem("failed", new Notice(refused.orElseThrow(), details));
+      return;
+    }
+    if (handle.box == null) drawThenSurvey(handle, survey, request);
+    else askThenSurvey(handle, survey, request, typed);
+  }
+
+  private void drawThenSurvey(Handle handle, JobClient.Survey survey, SurveyRequest request) {
+    var name = JobPreviews.name(survey.name());
+    handle.waitingForStart = true;
+    // Set first: the drawing tools are open to the builder only while this job says it draws.
+    handle.drawing = true;
+    try {
+      handle.dismiss =
+          window.drawBox(
+              name + " box",
+              box -> drawn(handle, survey, request, box),
+              () -> {
+                handle.dismiss = () -> {};
+                handle.requestCancel();
+              });
+    } catch (ExtensionCalls.Refusal refusal) {
+      handle.problem("failed", new Notice(refusal.getMessage(), null));
+      return;
+    }
+    handle.publish(new Update("pending", "Draw the box for " + name + ".", -1));
+  }
+
+  private void drawn(Handle handle, JobClient.Survey survey, SurveyRequest request, Box box) {
+    handle.dismiss = () -> {};
+    if (handle.stoppedBeforeStart()) return;
+    handle.drawing = false;
+    handle.waitingForStart = false;
+    handle.box = box;
+    if (!handle.currentConnection()) {
+      handle.connectionChanged();
+      return;
+    }
+    // The keys that drew the box are not typing that came after the question.
+    askThenSurvey(handle, survey, request, window.typing());
+  }
+
+  private void askThenSurvey(
+      Handle handle, JobClient.Survey survey, SurveyRequest request, BooleanSupplier typed) {
+    var launch = surveyLaunch(survey, request);
+    askThenStart(
+        handle,
+        typed,
+        () ->
+            window.askSurvey(
+                () -> surveyAsItStands(survey, request, handle.box),
+                () -> surveyAnswered(handle, launch),
+                handle::requestCancel,
+                typed),
+        launch);
+  }
+
+  private Survey surveyAsItStands(JobClient.Survey survey, SurveyRequest request, Box box) {
+    var settings = new LinkedHashMap<String, String>();
+    for (var setting : survey.settings()) {
+      var value = request.settings().get(setting.name());
+      if (value != null) settings.put(setting.label(), value);
+    }
+    var unavailable = lsp == null ? null : EngineReadiness.refusal(lsp.state()).orElse(null);
+    return new Survey(
+        JobPreviews.name(survey.name()),
+        box,
+        Collections.unmodifiableMap(settings),
+        request.path(),
+        unavailable);
+  }
+
+  /// One box around the boxes of the selected elements, as the engine last reported them.
+  private Box selectionBounds() {
+    var names = selection.get();
+    if (names.isEmpty())
+      throw refuse("Select what the survey should cover, then run it again.", null);
+    if (lsp == null || !lsp.designCurrent())
+      throw refuse("Studio can’t tell where the selection is until the design is checked.", null);
+    Box bounds = null;
+    for (var name : names) {
+      var box =
+          lsp.elements().stream()
+              .filter(element -> element.name().equals(name) && element.box() != null)
+              .map(LanguageServer.Element::box)
+              .findFirst()
+              .orElseThrow(() ->
+                  refuse(
+                      "Studio can’t tell where "
+                          + name
+                          + " is, so a survey can’t cover the selection.",
+                      null));
+      bounds = around(bounds, box);
+    }
+    return bounds;
+  }
+
+  private static Box around(Box bounds, LanguageServer.Box box) {
+    if (bounds == null)
+      return new Box(
+          new Cell(box.minX(), box.minY(), box.minZ()),
+          new Cell(box.maxX(), box.maxY(), box.maxZ()));
+    var min = bounds.min();
+    var max = bounds.max();
+    return new Box(
+        new Cell(
+            Math.min(min.x(), box.minX()),
+            Math.min(min.y(), box.minY()),
+            Math.min(min.z(), box.minZ())),
+        new Cell(
+            Math.max(max.x(), box.maxX()),
+            Math.max(max.y(), box.maxY()),
+            Math.max(max.z(), box.maxZ())));
+  }
+
+  /// A survey is named apart from a solver that does not exist: the component has it, and it is
+  /// started another way.
   private Notice notOffered(JobClient.Offered offered, String jobId) {
     boolean survey =
         offered.surveys().stream()
@@ -278,8 +485,21 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     String details = (survey ? "Survey: " : "Solver: ") + jobId + "\nExtension: " + componentId;
     return new Notice(
         survey
-            ? component + " offers " + jobId + " as a survey, which Studio can’t run yet."
+            ? component + " offers " + jobId + " as a survey, not as a solver."
             : component + " doesn’t provide the requested solver.",
+        details);
+  }
+
+  private Notice surveyNotOffered(JobClient.Offered offered, String jobId) {
+    boolean solver =
+        offered.solvers().stream()
+            .anyMatch(s -> s.component().equals(componentId) && s.name().equals(jobId));
+    String component = JobPreviews.name(componentId);
+    String details = (solver ? "Solver: " : "Survey: ") + jobId + "\nExtension: " + componentId;
+    return new Notice(
+        solver
+            ? component + " offers " + jobId + " as a solver, not as a survey."
+            : component + " doesn’t provide the requested survey.",
         details);
   }
 
@@ -299,39 +519,42 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     return element;
   }
 
-  private void askThenStart(Handle handle, Request request, Target target, BooleanSupplier typed) {
-    // A solve asked for elsewhere may have reached the preview while the solvers were listed.
+  private void askThenStart(
+      Handle handle, BooleanSupplier typed, Supplier<Runnable> ask, Launch launch) {
+    // A solve asked for elsewhere may have reached the preview while the jobs were listed.
     if (window.waiting()) {
       window.takeKeys(typed);
       handle.problem("failed", new Notice(SOLVE_WAITING, null));
       return;
     }
     handle.waitingForStart = true;
-    var dismiss =
-        window.ask(
-            () -> solveAsItStands(request, target),
-            () -> startAnswered(handle, request),
-            handle::requestCancel,
-            typed);
+    var dismiss = ask.get();
     if (dismiss == null) {
       handle.waitingForStart = false;
-      saveAndStart(handle, request, target);
+      saveAndStart(handle, launch);
       return;
     }
     handle.dismiss = dismiss;
-    handle.publish(new Update("pending", "Waiting for you to start the solve.", -1));
+    handle.publish(
+        new Update("pending", "Waiting for you to start the " + handle.noun() + ".", -1));
+  }
+
+  /// Whether a job the builder has just started in the preview still stands.
+  private boolean answered(Handle handle) {
+    handle.waitingForStart = false;
+    handle.dismiss = () -> {};
+    if (handle.stoppedBeforeStart()) return false;
+    if (!handle.currentConnection()) {
+      handle.connectionChanged();
+      return false;
+    }
+    return true;
   }
 
   /// Starts a solve the builder has just asked for in the preview, against the element as it is
   /// now.
   private void startAnswered(Handle handle, Request request) {
-    handle.waitingForStart = false;
-    handle.dismiss = () -> {};
-    if (handle.stoppedBeforeStart()) return;
-    if (!handle.currentConnection()) {
-      handle.connectionChanged();
-      return;
-    }
+    if (!answered(handle)) return;
     Target target;
     try {
       target = target(request);
@@ -343,7 +566,14 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     handle.element = requestedElement(request, target);
     handle.publish(new Update("pending", "Starting the solve.", -1));
     if (handle.stoppedBeforeStart()) return;
-    saveAndStart(handle, request, target);
+    saveAndStart(handle, solveLaunch(request, target));
+  }
+
+  private void surveyAnswered(Handle handle, Launch launch) {
+    if (!answered(handle)) return;
+    handle.publish(new Update("pending", "Starting the survey.", -1));
+    if (handle.stoppedBeforeStart()) return;
+    saveAndStart(handle, launch);
   }
 
   /// What a request would solve against the design as it is now. A request by position names no
@@ -379,16 +609,15 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
         .orElse(null);
   }
 
-  private void saveAndStart(Handle handle, Request request, Target target) {
+  private void saveAndStart(Handle handle, Launch launch) {
     if (!handle.currentConnection()) {
       handle.connectionChanged();
       return;
     }
-    if (!targetStillSelected(handle, request, target)) return;
+    if (!launch.stands(handle)) return;
     if (!editor.hasUnsavedDesignFiles()) {
-      // A check that began after the element was named holds no binding to compare it with yet.
-      if (target == null || boundAfterCheck(request)) handle.afterSave(request, target);
-      else handle.start(request, target);
+      if (launch.waitsForCheck()) handle.afterSave(launch);
+      else launch.send(handle);
       return;
     }
     if (editor.isBusy()) {
@@ -406,8 +635,91 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       }
       String failure = saveFailure(saved);
       if (failure != null) handle.problem("failed", new Notice(failure, null));
-      else handle.afterSave(request, target);
+      else handle.afterSave(launch);
     });
+  }
+
+  private Launch solveLaunch(Request request, Target target) {
+    return new Launch() {
+      @Override
+      public boolean stands(Handle handle) {
+        return targetStillSelected(handle, request, target);
+      }
+
+      // A check that began after the element was named holds no binding to compare it with yet.
+      @Override
+      public boolean waitsForCheck() {
+        return target == null || boundAfterCheck(request);
+      }
+
+      @Override
+      public void resume(Handle handle) {
+        var name = request.arguments().get("element");
+        if (name == null) {
+          send(handle, target);
+          return;
+        }
+        var named = namedTarget(name);
+        var current =
+            named.filter(key ->
+                target == null
+                    || (key.path().equals(target.path()) && key.start().equals(target.start())));
+        if (current.isPresent()) send(handle, current.orElseThrow());
+        else if (named.isPresent())
+          handle.problem(
+              "failed",
+              new Notice("The selected element changed before the solve could start.", null));
+        else handle.finish(new Update("failed", unlocated(name).getMessage(), 0), false);
+      }
+
+      @Override
+      public void send(Handle handle) {
+        send(handle, target);
+      }
+
+      private void send(Handle handle, Target at) {
+        handle.send(() ->
+            handle
+                .ownedClient
+                .startForReview(componentId, request.jobId(), at)
+                .thenApply(bound -> {
+                  var job = bound.started().job();
+                  return new Begun(
+                      job,
+                      () -> previews.started(job, componentId, handle.generation, bound.binding()));
+                }));
+      }
+    };
+  }
+
+  private Launch surveyLaunch(JobClient.Survey survey, SurveyRequest request) {
+    return new Launch() {
+      @Override
+      public boolean waitsForCheck() {
+        return lsp != null && lsp.checkingDesign();
+      }
+
+      @Override
+      public void send(Handle handle) {
+        var box = handle.box;
+        var cells = new JobClient.Cells(point(box.min()), point(box.max()));
+        var settings = SurveySettings.wire(survey.settings(), request.settings());
+        handle.send(() ->
+            handle
+                .ownedClient
+                .startSurvey(componentId, survey.name(), cells, settings, request.path())
+                .thenApply(started ->
+                    new Begun(
+                        started.job(),
+                        () ->
+                            previews.surveyStarted(
+                                started.job(), componentId, handle.generation, survey.name()))));
+      }
+    };
+  }
+
+  private static Point point(Cell cell) {
+    return new Point(cell.x(), cell.y(), cell.z());
   }
 
   private boolean targetStillSelected(Handle handle, Request request, Target target) {
@@ -468,7 +780,23 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
   public String activeJob() {
     requireEdt();
     if (active == null) return null;
-    return active.waitingForStart ? "Waiting for you to start " + active.solve() : active.solving();
+    if (active.drawing) return "Waiting for you to draw the " + active.title() + " box";
+    return active.waitingForStart
+        ? "Waiting for you to start " + active.theJob()
+        : active.working();
+  }
+
+  /// Whether this module's job keeps the drawing tools closed. A survey that waits for its box
+  /// needs them.
+  public boolean blocksTools() {
+    requireEdt();
+    return active != null && !active.drawing;
+  }
+
+  /// Whether the job that is running or waiting is a survey.
+  public boolean surveying() {
+    requireEdt();
+    return active != null && active.survey != null;
   }
 
   public boolean presentationFailed() {
@@ -713,6 +1041,27 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     return new Cell(point.x(), point.y(), point.z());
   }
 
+  /// What goes to the engine once the builder has had their say, and what must still hold first.
+  private interface Launch {
+    /// Whether what was asked for still stands. When it does not, the handle has been told why.
+    default boolean stands(Handle handle) {
+      return true;
+    }
+
+    /// Whether it can only start once the design check in flight settles.
+    boolean waitsForCheck();
+
+    /// Goes on after a save or that check.
+    default void resume(Handle handle) {
+      send(handle);
+    }
+
+    void send(Handle handle);
+  }
+
+  /// A job the engine has started, and what binds its result to what Studio asked for.
+  private record Begun(String job, Runnable bind) {}
+
   private final class Handle implements OwnedJob {
     private final Set<Consumer<Update>> listeners = new LinkedHashSet<>();
     private final long startedAt = runs.now();
@@ -764,11 +1113,23 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     private long sourceRevision;
 
     private String element;
+    private final String survey;
     private final boolean builderReason;
+    private Box box;
+    private boolean drawing;
 
-    Handle(String element, boolean builderReason) {
+    Handle(String element, String survey, boolean builderReason) {
       this.builderReason = builderReason;
       this.element = element;
+      this.survey = survey;
+    }
+
+    private String noun() {
+      return survey == null ? "solve" : "survey";
+    }
+
+    private String title() {
+      return JobPreviews.name(survey);
     }
 
     private boolean currentConnection() {
@@ -780,13 +1141,14 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       if (!startSent) {
         problem(
             "failed",
-            new Notice("The engine connection changed before the solve could start.", null));
+            new Notice(
+                "The engine connection changed before the " + noun() + " could start.", null));
         return;
       }
       goingAhead();
       String message =
           "Studio lost contact with "
-              + solve()
+              + theJob()
               + ". It may still be running."
               + " Check and stop it before trying again."
               + " Its result does not show what changed in the world.";
@@ -795,7 +1157,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
           new Notice(message, withContactDetails("The original engine connection changed.")));
     }
 
-    private String solve() {
+    private String theJob() {
+      if (survey != null) return "the " + title() + " survey";
       return element == null ? "the solve" : "the solve for " + element;
     }
 
@@ -824,7 +1187,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       if (active == this && currentConnection() && !cancelConfirmed) requestCancel();
     }
 
-    private String solving() {
+    private String working() {
+      if (survey != null) return "Running " + title();
       return element == null ? "Solving" : "Solving " + element;
     }
 
@@ -842,6 +1206,12 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     public Optional<ProposedData> proposedData() {
       requireEdt();
       return data != null && data.pending() ? Optional.of(data) : Optional.empty();
+    }
+
+    @Override
+    public Optional<Box> surveyedBox() {
+      requireEdt();
+      return Optional.ofNullable(box);
     }
 
     @Override
@@ -867,19 +1237,19 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     private boolean stoppedBeforeStart() {
       if (terminal) return true;
       if (!cancelled && !closed) return false;
-      finish("cancelled", "Solve cancelled.", 0);
+      finish("cancelled", (survey == null ? "Solve" : "Survey") + " cancelled.", 0);
       return true;
     }
 
-    private void afterSave(Request request, Target target) {
+    private void afterSave(Launch launch) {
       if (lsp == null) {
-        start(request, target);
+        launch.send(this);
         return;
       }
       // Saving starts a design check, even though the editor text did not change.
       var savedVersions = lsp.fileVersions();
       waitingForDesign = true;
-      Runnable resume = () -> startChecked(request, target, savedVersions);
+      Runnable resume = () -> startChecked(launch, savedVersions);
       unsubscribe = lsp.onChange(() -> onEdt(resume));
       resume.run();
       // Said as Accept says it while a press waits for the same check.
@@ -887,7 +1257,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
         publish(new Update("pending", EditorPanel.SOLVE_ADMISSION_WAIT, -1));
     }
 
-    private void startChecked(Request request, Target target, Map<String, Integer> savedVersions) {
+    private void startChecked(Launch launch, Map<String, Integer> savedVersions) {
       if (!waitingForDesign || terminal) return;
       if (generation == lsp.connectionGeneration() && lsp.checkingDesign()) return;
       waitingForDesign = false;
@@ -905,32 +1275,14 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       }
       if (editor.hasUnsavedDesignFiles() || !savedVersions.equals(lsp.fileVersions())) {
         problem(
-            "failed", new Notice("The design files changed before the solve could start.", null));
+            "failed",
+            new Notice("The design files changed before the " + noun() + " could start.", null));
         return;
       }
-      var name = request.arguments().get("element");
-      if (name == null) {
-        start(request, target);
-      } else {
-        var named = namedTarget(name);
-        var current =
-            named.filter(key ->
-                target == null
-                    || (key.path().equals(target.path()) && key.start().equals(target.start())));
-        if (current.isPresent()) start(request, current.orElseThrow());
-        else if (named.isPresent())
-          problem(
-              "failed",
-              new Notice("The selected element changed before the solve could start.", null));
-        else {
-          var issue = unlocated(name);
-          finish(new Update("failed", issue.getMessage(), 0), false);
-        }
-      }
+      launch.resume(this);
     }
 
-    private void start(Request request, Target target) {
-      var solver = request.jobId();
+    private void send(Supplier<CompletableFuture<Begun>> begin) {
       try {
         unsubscribe =
             ownedClient.subscribeProgress(
@@ -944,22 +1296,22 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       background(
               () -> {
                 if (lsp == null) startSent = true;
-                return ownedClient.startForReview(componentId, solver, target);
+                return begin.get();
               })
-          .whenComplete((started, failure) -> onEdt(() -> startedJob(started, failure)));
+          .whenComplete((begun, failure) -> onEdt(() -> startedJob(begun, failure)));
     }
 
     private void progressFailed(Throwable failure) {
       if (!closed && !terminal && !released && contactFailure == null && currentConnection())
         notice.accept(
             new Notice(
-                "Studio couldn’t read a progress update for " + solve() + ".",
+                "Studio couldn’t read a progress update for " + theJob() + ".",
                 explanation(failure),
                 id == null ? null : "tools.cancel-job",
                 id == null ? null : this::stopIfCurrent));
     }
 
-    private void startedJob(JobClient.BoundStart started, Throwable failure) {
+    private void startedJob(Begun begun, Throwable failure) {
       if (!currentConnection()) {
         connectionChanged();
         return;
@@ -973,7 +1325,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
               && !closed) {
             goingAhead();
             lostContact(
-                "Studio couldn’t confirm that " + solve() + " started.",
+                "Studio couldn’t confirm that " + theJob() + " started.",
                 describe(cause),
                 "language.disconnect");
           } else {
@@ -982,15 +1334,15 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
         }
         return;
       }
-      id = started.started().job();
-      previews.started(id, componentId, generation, started.binding());
+      id = begun.job();
+      begun.bind().run();
       // A late start reply supplies the job ID needed to stop it after cancellation or release.
       if (cancelled || closed || released) {
         cancelStarted();
         return;
       }
       goingAhead();
-      var message = solving() + ".";
+      var message = working() + ".";
       publish(new Update("running", message, -1));
       if (!released && !cancelled)
         notice.accept(
@@ -1021,7 +1373,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       publish(
           new Update(
               "running",
-              solving()
+              working()
                   + ": "
                   + progress.done()
                   + (total.isPresent() ? " of " + total.getAsLong() : "")
@@ -1045,7 +1397,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
         publish(
             new Update(
                 "cancelling",
-                "The solve has ended. Studio is checking the stop.",
+                "The " + noun() + " has ended. Studio is checking the stop.",
                 update.progress()));
         return;
       }
@@ -1066,15 +1418,19 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       String detail =
           failure != null ? explanation(failure) : "Received result for " + result.job() + ".";
       if (cancelConfirmed) {
-        finish("cancelled", "The solve is no longer running.", update.progress());
+        finish("cancelled", gone(), update.progress());
       } else {
         lostContact(
             failure != null
-                ? "Studio couldn’t read the result of " + solve() + "."
-                : "The engine returned a result for a different solve.",
+                ? "Studio couldn’t read the result of " + theJob() + "."
+                : "The engine returned a result for a different " + noun() + ".",
             detail,
             "tools.cancel-job");
       }
+    }
+
+    private String gone() {
+      return "The " + noun() + " is no longer running.";
     }
 
     private boolean retainResultForReview(JobClient.Result result) {
@@ -1099,14 +1455,16 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       return switch (result.outcome()) {
         case DONE ->
             preview
-                ? "Solve complete."
+                ? (survey == null ? "Solve" : "Survey") + " complete."
                 : result.edit().isPresent()
-                    ? "Studio requested a stop and didn’t open the solve result for review."
+                    ? "Studio requested a stop and didn’t open the "
+                        + noun()
+                        + " result for review."
                     : noReview(result);
-        case CANCELLED -> "Solve stopped.";
+        case CANCELLED -> (survey == null ? "Solve" : "Survey") + " stopped.";
         case STOPPED ->
-            element == null ? "The solve stopped." : "Solve stopped for " + element + ".";
-        case FAILED -> "Studio couldn’t finish " + solve() + ".";
+            element == null ? "The " + noun() + " stopped." : "Solve stopped for " + element + ".";
+        case FAILED -> "Studio couldn’t finish " + theJob() + ".";
       };
     }
 
@@ -1138,14 +1496,16 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       return reportAvailable;
     }
 
-    private static String noReview(JobClient.Result result) {
+    private String noReview(JobClient.Result result) {
       var refusal = result.refused().orElse(null);
-      if (refusal == null) return "The solve finished without a result to review.";
+      if (refusal == null) return "The " + noun() + " finished without a result to review.";
       return switch (refusal) {
-        case SYNTAX -> "A syntax finding prevented Studio from opening the solve result.";
-        case LOCKED_LIBRARY -> "The solve result can’t change an element in a locked library.";
+        case SYNTAX -> "A syntax finding prevented Studio from opening the " + noun() + " result.";
+        case LOCKED_LIBRARY ->
+            "The " + noun() + " result can’t change an element in a locked library.";
         case UNKNOWN_ELEMENT -> "The design no longer has the solved element.";
-        case CONTENT_MODIFIED -> "The design changed before Studio could open the solve result.";
+        case CONTENT_MODIFIED ->
+            "The design changed before Studio could open the " + noun() + " result.";
         case STORE_MODIFIED -> "The files from the earlier solve changed during this solve.";
       };
     }
@@ -1172,7 +1532,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       publish(
           new Update(
               "cancelling",
-              startSent ? "Stopping the solve." : "Cancelling the solve request.",
+              startSent ? "Stopping the " + noun() + "." : "Cancelling the " + noun() + " request.",
               update.progress()));
       if (id != null) cancelStarted();
     }
@@ -1199,15 +1559,14 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                   // Cancel returns null even when the solver already finished. Only the
                   // result says which outcome won and carries the engine's report.
                   cancelConfirmed = true;
-                  if (released || resultUnavailable)
-                    finish("cancelled", "The solve is no longer running.", update.progress());
+                  if (released || resultUnavailable) finish("cancelled", gone(), update.progress());
                   else observeResult();
                 } else {
                   cancelled = false;
                   // Stop pressed before the start was answered leaves this solve unannounced.
                   goingAhead();
                   lostContact(
-                      "Studio couldn’t stop " + solve() + ".",
+                      "Studio couldn’t stop " + theJob() + ".",
                       explanation(failure),
                       "tools.cancel-job");
                   observeResult();
@@ -1227,16 +1586,22 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
             case "AE8027" -> "The files from the earlier solve are in an older location.";
             case "AE8028" ->
                 "The files from the earlier solve no longer match an element in this site.";
-            default ->
-                failure instanceof ServeError.ContentModified
-                    ? "The design changed before the solve could start."
-                    : failure instanceof LanguageServer.EngineRestartedException
-                        ? failure.getMessage()
-                        : "Studio couldn’t start " + solve() + ".";
+            default -> whyNotStarted(failure);
           };
       problem(
           "AE8027".equals(code) ? "legacy-store" : "failed",
           new Notice(message, describe(failure)));
+    }
+
+    private String whyNotStarted(Throwable failure) {
+      if (failure instanceof ServeError.ContentModified)
+        return "The design changed before the " + noun() + " could start.";
+      if (failure instanceof LanguageServer.EngineRestartedException) return failure.getMessage();
+      if (survey != null
+          && failure instanceof ServeError refusal
+          && refusal.data().get("path") instanceof String path)
+        return "The engine can’t put new elements in " + path + ".";
+      return "Studio couldn’t start " + theJob() + ".";
     }
 
     private void problem(String state, Notice problem) {
@@ -1255,6 +1620,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
     private void finish(Update observation, boolean showStatus) {
       terminal = true;
       waitingForStart = false;
+      drawing = false;
       dismiss.run();
       dismiss = () -> {};
       unsubscribe.run();
@@ -1305,8 +1671,7 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
       }
       released = true;
       if (waitingForDesign || waitingForStart) stoppedBeforeStart();
-      if (cancelConfirmed && !terminal)
-        finish("cancelled", "The solve is no longer running.", update.progress());
+      if (cancelConfirmed && !terminal) finish("cancelled", gone(), update.progress());
       unsubscribe.run();
       unsubscribe = () -> {};
       if (terminal) handles.remove(this);

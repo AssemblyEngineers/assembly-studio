@@ -10,7 +10,7 @@
 /// Studio closes the context at unload. Release independently owned resources in
 /// [StudioModule#close()].
 ///
-/// [Jobs] runs published solvers and can ask Studio to solve everything out of date.
+/// [Jobs] runs published solvers and surveys, and can ask Studio to solve everything out of date.
 /// [ProposedEdits] submits local changes through Studio's review and undo workflows.
 /// [StudioContext#runHostAction] opens Studio's kit commands from a module's toolbar. The API
 /// exposes neither server credentials nor world-changing commands. Extension code itself runs

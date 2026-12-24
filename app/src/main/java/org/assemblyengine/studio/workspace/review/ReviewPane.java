@@ -763,6 +763,10 @@ final class ReviewPane extends ToolWindow {
     storeReview.removeAll();
     clearSolvePreview();
     if (preview != null) {
+      // A survey proposes what was not there, so there is no earlier solve to set it beside.
+      boolean survey = offer.design() == null;
+      previewBefore.setText(survey ? "Before: the site now" : "Before: last accepted solve");
+      previewProposed.setText(survey ? "Proposed: this survey" : "Proposed: this solve");
       previewChoice.setVisible(true);
       String result = preview.summary();
       solveSummary.setText(result);

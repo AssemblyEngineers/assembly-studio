@@ -37,7 +37,8 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
-/// The surface of [SolvePreview]: what will be solved, the exact command and the two answers.
+/// The surface of [SolvePreview]: what will run, the exact command where there is one, and the two
+/// answers.
 final class SolvePreviewCard extends StudioPanel {
   private final JLabel title = Ui.title("");
   private final Prose note = Prose.small("", "text-secondary");
@@ -155,11 +156,14 @@ final class SolvePreviewCard extends StudioPanel {
     note.setText(next.note());
     note.getAccessibleContext().setAccessibleName(next.note());
     list(next);
-    command.show(
-        next.command().isBlank()
-            ? "Studio can’t show the command until the engine names the element."
-            : next.command(),
-        next.command());
+    solve.setText(next.run());
+    command.setVisible(next.command() != null);
+    if (next.command() != null)
+      command.show(
+          next.command().isBlank()
+              ? "Studio can’t show the command until the engine names the element."
+              : next.command(),
+          next.command());
     var why = next.unavailable();
     Buttons.block(solve, why);
     reason.setText(why == null ? "" : why);

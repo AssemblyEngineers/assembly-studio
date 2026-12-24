@@ -70,8 +70,11 @@ public final class ToolPanel {
   private BooleanSupplier externalJobs = () -> false;
   private BooleanSupplier externalJobWaits = () -> false;
   private Supplier<String> externalJobName = () -> null;
+  private BooleanSupplier externalSurvey = () -> false;
+  private final SurveyBoxDrawing surveyBox;
   private static final String TOOL_JOB_RUNNING = "A tool job is running.";
   private static final String CANCEL_SOLVE = "Cancel solve";
+  private static final String CANCEL_SURVEY = "Cancel survey";
   private final DrawingKeys keys;
   private Runnable cancelExternalJobs = () -> {};
   private final GestureEditors gestures;
@@ -193,6 +196,12 @@ public final class ToolPanel {
               }
             });
     catalog.refresh();
+    surveyBox = new SurveyBoxDrawing(this);
+  }
+
+  /// Where a module's survey has its box drawn.
+  public SurveyBoxDrawing surveyBox() {
+    return surveyBox;
   }
 
   private void toolConnectionChanged() {
@@ -571,6 +580,11 @@ public final class ToolPanel {
     layer.drawingInputChanged();
   }
 
+  /// Says whether the module job is a survey, which the control that stops it names.
+  public void externalSurvey(BooleanSupplier survey) {
+    externalSurvey = survey;
+  }
+
   /// A queued solve blocks tools while the toolbar's run widget reports its pending status.
   public void externalJobWaits(BooleanSupplier waiting) {
     externalJobWaits = waiting;
@@ -596,7 +610,7 @@ public final class ToolPanel {
         ToolLayer.externalJobRunning(externalJobName.get()),
         null,
         "tools.cancel-job",
-        CANCEL_SOLVE);
+        externalSurvey.getAsBoolean() ? CANCEL_SURVEY : CANCEL_SOLVE);
   }
 
   private void registerRecoveryActions() {

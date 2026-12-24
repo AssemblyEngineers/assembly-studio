@@ -47,9 +47,54 @@ public final class JobClient {
     }
   }
 
-  /// A survey a component's authoring module registered. A survey starts from boxes in the world,
-  /// which Studio cannot send yet, so only its name is read, to refuse it by that name.
-  public record Survey(String component, String name) {}
+  /// A survey a component's authoring module registered, and what it takes.
+  ///
+  /// @param settings in the order declared
+  public record Survey(String component, String name, List<Setting> settings) {
+    public Survey {
+      settings = List.copyOf(settings);
+    }
+
+    private static Survey of(Object json) {
+      return new Survey(
+          Wire.string(json, "component"),
+          Wire.string(json, "name"),
+          Wire.array(json, "settings").stream().map(Setting::of).toList());
+    }
+  }
+
+  /// One setting a survey declares, with the facts Studio holds a given value to.
+  ///
+  /// @param type `INTEGER`, `NUMBER`, `CHOICE`, `RESOURCE_ID` or `NAME`
+  /// @param words the words of a choice, empty for another type
+  /// @param label what the setting is called on screen, or its name
+  /// @param minimum the lowest value, a `Long` or the text of an exact number, or null
+  /// @param maximum the highest value, as `minimum`
+  public record Setting(
+      String name,
+      String type,
+      boolean required,
+      List<String> words,
+      String label,
+      Object minimum,
+      Object maximum) {
+    public Setting {
+      words = List.copyOf(words);
+    }
+
+    private static Setting of(Object json) {
+      var members = Json.object(json);
+      var name = Wire.string(json, "name");
+      return new Setting(
+          name,
+          Wire.string(json, "type"),
+          Wire.string(json, "presence").equals("required"),
+          members.get("words") == null ? List.of() : Wire.strings(json, "words"),
+          Wire.optionalString(json, "label").orElse(name),
+          members.get("minimum"),
+          members.get("maximum"));
+    }
+  }
 
   /// The result of `ae/job/list`.
   public record Offered(List<Solver> solvers, List<Survey> surveys) {
@@ -70,10 +115,7 @@ public final class JobClient {
       // The member is left out when there are none.
       var surveys =
           Json.object(json).containsKey("surveys")
-              ? Wire.array(json, "surveys").stream()
-                  .map(survey ->
-                      new Survey(Wire.string(survey, "component"), Wire.string(survey, "name")))
-                  .toList()
+              ? Wire.array(json, "surveys").stream().map(Survey::of).toList()
               : List.<Survey>of();
       return new Offered(solvers, surveys);
     }
@@ -276,6 +318,35 @@ public final class JobClient {
     params.put("component", component);
     params.put("solver", solver);
     params.put("target", target.toJson());
+    return Calls.request(
+        channel,
+        "ae/job/start",
+        params,
+        JOB,
+        "started",
+        json -> new Started(Wire.string(json, "job"), Wire.string(json, "directory")));
+  }
+
+  /// A box of cells for a survey, inclusive on every axis.
+  public record Cells(Point min, Point max) {
+    private Map<String, Object> toJson() {
+      return Map.of(
+          "min", List.of(min.x(), min.y(), min.z()), "max", List.of(max.x(), max.y(), max.z()));
+    }
+  }
+
+  /// Starts a survey's job. Its proposal comes back through [#result], as a solve's does.
+  ///
+  /// @param settings by name, a `Long` for an integer and text for every other type
+  /// @param path the design file for new elements, relative to the site
+  public CompletableFuture<Started> startSurvey(
+      String component, String survey, Cells box, Map<String, Object> settings, String path) {
+    var params = new LinkedHashMap<String, Object>();
+    params.put("component", component);
+    params.put("survey", survey);
+    params.put("boxes", List.of(box.toJson()));
+    params.put("settings", settings);
+    params.put("path", path);
     return Calls.request(
         channel,
         "ae/job/start",
