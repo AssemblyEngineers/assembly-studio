@@ -49,6 +49,7 @@ public final class FakeKitEngine {
   private volatile long generation = 1;
   private volatile List<LanguageServer.Diagnostic> diagnostics = List.of();
   private volatile ServeRefusal refusal;
+  private volatile String fault = "";
   private volatile boolean holding;
   private volatile boolean paintsSomethingElse;
   private volatile boolean reletters;
@@ -156,6 +157,12 @@ public final class FakeKitEngine {
     diagnostics = List.copyOf(listed);
   }
 
+  /// Finds the fault `message` in every kit from now on, whatever its text. A test can so have a
+  /// finding without writing the file, which Studio follows and would read again.
+  public void findsFault(String message) {
+    fault = "\n! " + message;
+  }
+
   /// Refuses every paint with `error`.
   public void refusePaints(ServeRefusal error) {
     refusal = error;
@@ -221,7 +228,7 @@ public final class FakeKitEngine {
   @SuppressWarnings("unchecked")
   private CompletableFuture<Object> answer(String method, Map<String, Object> params) {
     return switch (method) {
-      case "ae/workspace/kit" -> reply(read((String) params.get("text")), null);
+      case "ae/workspace/kit" -> reply(read(params.get("text") + fault), null);
       case "ae/workspace/paint" -> {
         var text = (String) params.get("text");
         paints.add(params);

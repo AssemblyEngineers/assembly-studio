@@ -51,6 +51,8 @@ class KitGuardsTest {
   private static final Path LOCKED = DATA.resolve("kits/deck.aekit");
   private static final String LOCKED_REASON =
       "This kit is in the locked library fixture.halls, so Studio opens it read-only.";
+  private static final String FILES_BUSY =
+      "Wait for site and file operations or formatting to finish.";
   private static final String FORMATTING = "Wait for formatting to finish.";
 
   @TempDir Path temporary;
@@ -355,8 +357,7 @@ class KitGuardsTest {
   void aGridIsKeptWhenAFindingCannotOpenItsText() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
       var editor = site.openGrid();
-      Files.writeString(
-          site.root.resolve(KitSite.KIT), KitSite.TEXT + "! the legend names no paint\n");
+      site.engine.findsFault("the legend names no paint");
       var finding = finding(KitSite.KIT, 4);
       site.engine.diagnostics(List.of(finding));
       site.engine.hold();
@@ -644,13 +645,20 @@ class KitGuardsTest {
     return Optional.ofNullable(saved.error()).map(Exception::getMessage);
   }
 
+  /// Asks to format the site, and asks again while Studio still works on the files, as it does for
+  /// a moment after a site opens.
   private static FormatSession.Admission reserve(KitSite site) throws Exception {
-    var admission = new CompletableFuture<FormatSession.Admission>();
-    edt(() -> {
-      site.view.formatSession().reserve(site.root, admission::complete);
-      return null;
-    });
-    return admission.get(10, TimeUnit.SECONDS);
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (true) {
+      var admission = new CompletableFuture<FormatSession.Admission>();
+      edt(() -> {
+        site.view.formatSession().reserve(site.root, admission::complete);
+        return null;
+      });
+      var answer = admission.get(10, TimeUnit.SECONDS);
+      if (!FILES_BUSY.equals(answer.refusal()) || System.nanoTime() > deadline) return answer;
+      Thread.sleep(10);
+    }
   }
 
   /// Opens the kit, presses the mouse on `target` while its read is out, then lets it answer.

@@ -51,7 +51,9 @@ public final class SolvePreviewSteps {
     target.dispatchEvent(new KeyEvent(target, id, System.currentTimeMillis(), 0, key, value));
   }
 
-  /// Waits for the preview and presses Enter on it, as a test that starts a solve does next.
+  /// Waits for the preview and presses Enter on it, as a test that starts a solve does next. Enter
+  /// starts nothing while the design is being checked or when the card has just changed, so this
+  /// presses again until the card is gone.
   public static void start(Component view) throws Exception {
     answer(view, KeyEvent.VK_ENTER);
   }
@@ -65,12 +67,13 @@ public final class SolvePreviewSteps {
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
     var answered = new boolean[1];
     while (!answered[0]) {
-      if (System.nanoTime() > deadline) throw new AssertionError("No solve preview appeared.");
+      if (System.nanoTime() > deadline)
+        throw new AssertionError("No solve preview appeared, or it did not take the key.");
       SwingUtilities.invokeAndWait(() ->
           showing(view)
               .ifPresent(card -> {
                 press(card, key);
-                answered[0] = true;
+                answered[0] = !card.isVisible();
               }));
       if (!answered[0]) Thread.sleep(10);
     }
