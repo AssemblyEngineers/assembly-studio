@@ -53,6 +53,8 @@ public final class FakeStudioContext implements StudioContext {
   private final Map<String, String> buffers = new ConcurrentHashMap<>();
   private final Map<String, SiteFiles.AppliedReceipt> receiptStates = new ConcurrentHashMap<>();
   private final List<String> openedReceipts = new ArrayList<>();
+  private final List<String> hostActionRuns = new ArrayList<>();
+  private final java.util.Map<String, String> hostActionReasons = new java.util.HashMap<>();
   private final Listeners<Void> designListeners = new Listeners<>();
   private final Listeners<Void> findingListeners = new Listeners<>();
   private List<Workspace.Finding> findings = List.of();
@@ -306,6 +308,37 @@ public final class FakeStudioContext implements StudioContext {
     if (shapeTools.putIfAbsent(tool.id(), tool) != null)
       throw new IllegalArgumentException("Duplicate shape tool: " + tool.id());
     return register("shape tool " + tool.id(), () -> shapeTools.remove(tool.id(), tool));
+  }
+
+  /// Records a request for one of Studio's commands, for [#hostActionRuns()]. The fake runs nothing
+  /// and takes any id. Call on the EDT.
+  @Override
+  public void runHostAction(String actionId) {
+    requireUi();
+    hostActionRuns.add(Objects.requireNonNull(actionId));
+  }
+
+  /// {@return the reason set by [#hostActionReason] for the command, or empty}
+  @Override
+  public java.util.Optional<String> hostActionUnavailableReason(String actionId) {
+    requireUi();
+    return java.util.Optional.ofNullable(hostActionReasons.get(Objects.requireNonNull(actionId)));
+  }
+
+  /// Sets why a command can't run, or null once it can. Call on the EDT.
+  ///
+  /// @param actionId the id a module asks about
+  /// @param reason the sentence to give, or null
+  public void hostActionReason(String actionId, String reason) {
+    requireUi();
+    if (reason == null) hostActionReasons.remove(Objects.requireNonNull(actionId));
+    else hostActionReasons.put(Objects.requireNonNull(actionId), reason);
+  }
+
+  /// {@return the ids of the commands the module has asked for, in call order}
+  public List<String> hostActionRuns() {
+    requireOpen();
+    return List.copyOf(hostActionRuns);
   }
 
   /// Records a refresh request for [#actionAvailabilityRefreshes()]. Call on the EDT.

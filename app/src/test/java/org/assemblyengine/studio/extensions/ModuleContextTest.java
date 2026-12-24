@@ -402,6 +402,44 @@ class ModuleContextTest {
   }
 
   @Test
+  void aKitCommandAModuleAsksForRunsAfterTheCallReturnsAndNoOtherCommandCan() throws Exception {
+    var services = new TestModuleServices();
+    var host = new Host();
+    var context =
+        edt(() ->
+            new ModuleContext(
+                root, host.selection, host.camera, services.bindings(), message -> {}));
+    try {
+      edt(() -> {
+        context.runHostAction("kit.new-section");
+        assertEquals(List.of(), services.hostRuns, "not inside the module's own callback");
+        assertEquals(Optional.empty(), context.hostActionUnavailableReason("kit.add-role"));
+        services.hostReason = "Open a kit first.";
+        assertEquals(
+            Optional.of("Open a kit first."), context.hostActionUnavailableReason("kit.add-role"));
+        for (var id : List.of("server.apply", "file.save", "kit.switch-view")) {
+          assertThrows(IllegalArgumentException.class, () -> context.runHostAction(id), id);
+          assertThrows(
+              IllegalArgumentException.class, () -> context.hostActionUnavailableReason(id), id);
+        }
+        return null;
+      });
+      edt(() -> null);
+      assertEquals(List.of("kit.new-section"), services.hostRuns);
+      assertThrows(IllegalStateException.class, () -> context.runHostAction("kit.new"));
+    } finally {
+      edt(() -> {
+        context.runHostAction("kit.new");
+        context.close();
+        return null;
+      });
+    }
+    edt(() -> null);
+    assertEquals(
+        List.of("kit.new-section"), services.hostRuns, "a module gone by then asks for nothing");
+  }
+
+  @Test
   void aSeeThroughRequestCarriesTheModulesIdAndEndsWithTheModule() throws Exception {
     var host = new Host();
     var requests = new ArrayList<String>();

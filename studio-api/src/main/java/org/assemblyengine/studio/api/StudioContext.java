@@ -39,6 +39,27 @@ public interface StudioContext extends AutoCloseable {
   /// by an availability callback changes independently of the drawing.
   void refreshActionAvailability();
 
+  /// Runs one of Studio's own kit commands, for a module's toolbar item to call from its invoke
+  /// callback. The ids are `kit.new`, `kit.new-section`, `kit.duplicate-section`,
+  /// `kit.rename-section`, `kit.delete-section` and `kit.add-role`. Studio runs the command as its
+  /// menu does, after this call returns, so the command's dialog never opens inside the module's
+  /// callback. The section and role commands act on the kit on screen. A command that can't run
+  /// then says why in the status line. Call on the EDT.
+  ///
+  /// @param actionId one of the ids above
+  /// @throws IllegalArgumentException if the id is not one of them
+  default void runHostAction(String actionId) {}
+
+  /// Why one of the commands [#runHostAction] takes can't run now, for a module's action to report
+  /// as its own reason. Call on the EDT, such as from an availability callback.
+  ///
+  /// @param actionId one of the ids [#runHostAction] takes
+  /// @return the sentence Studio's own menu gives, or empty while the command can run
+  /// @throws IllegalArgumentException if the id is not one of them
+  default java.util.Optional<String> hostActionUnavailableReason(String actionId) {
+    return java.util.Optional.of("This version of Studio has no such command.");
+  }
+
   /// Reports this module's solve status for the selected element to the title toolbar. Call
   /// [#refreshActionAvailability()] after publishing so the toolbar rereads it.
   ///

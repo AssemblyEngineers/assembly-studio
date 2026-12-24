@@ -11,7 +11,8 @@
 /// [StudioModule#close()].
 ///
 /// [Jobs] runs published solvers and can ask Studio to solve everything out of date.
-/// [ProposedEdits] submits local changes through Studio's review and undo workflows. The API
+/// [ProposedEdits] submits local changes through Studio's review and undo workflows.
+/// [StudioContext#runHostAction] opens Studio's kit commands from a module's toolbar. The API
 /// exposes neither server credentials nor world-changing commands. Extension code itself runs
 /// inside Studio with the user's permissions.
 package org.assemblyengine.studio.api;
