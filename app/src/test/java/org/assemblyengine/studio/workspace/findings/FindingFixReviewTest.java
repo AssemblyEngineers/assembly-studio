@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.AbstractList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -180,6 +181,37 @@ class FindingFixReviewTest {
       assertTrue(fixture.settled().message().contains("changed"));
       assertEquals(TEXT, onEdt(fixture.editor.source()::getText));
       assertEquals(TEXT, Files.readString(fixture.root.resolve(SITE)));
+    } finally {
+      fixture.close();
+    }
+  }
+
+  /// The reply is read away from the event thread, in a future that keeps an `Error` to itself.
+  @Test
+  void aReplyStudioCannotReadEndsTheReviewAtOnce(@TempDir Path directory) throws Exception {
+    var fixture = Fixture.open(directory, List.of(ALPHA));
+    try {
+      SwingUtilities.invokeAndWait(fixture.review::refresh);
+      fixture
+          .engine
+          .take()
+          .reply()
+          .complete(
+              new AbstractList<>() {
+                @Override
+                public Object get(int index) {
+                  throw new OutOfMemoryError("Java heap space");
+                }
+
+                @Override
+                public int size() {
+                  throw new OutOfMemoryError("Java heap space");
+                }
+              });
+
+      var row = fixture.settled().rows().getFirst();
+      assertEquals("The engine couldn’t check this fix.", row.reason());
+      assertFalse(row.applicable());
     } finally {
       fixture.close();
     }

@@ -21,6 +21,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.CatalogEntry;
@@ -42,6 +43,7 @@ final class FindingFixReview implements AutoCloseable {
   private static final String STALE =
       "The findings or design text changed. Review the fixes again.";
   private static final String CHANGED_FIX = "The engine’s fix changed. Review it again.";
+  private static final String NOT_CHECKED = "The engine couldn’t check this fix.";
 
   record Row(
       Diagnostic diagnostic,
@@ -364,8 +366,7 @@ final class FindingFixReview implements AutoCloseable {
           if (request != pending || !owns(owner, accepting)) return;
           request = null;
           if (!current(scope)) finish(STALE);
-          else if (failure != null)
-            done.accept(Prepared.excluded(finding, file, "The engine couldn’t check this fix."));
+          else if (failure != null) done.accept(Prepared.excluded(finding, file, NOT_CHECKED));
           else read(scope, finding, file, text.orElse(null), expected, reply, done);
         }));
   }
@@ -395,7 +396,7 @@ final class FindingFixReview implements AutoCloseable {
     var accepting = decision;
     read =
         reads.submit(() -> {
-          var result = prepare(finding, file, buffer, expected, reply);
+          var result = attempt(finding, file, buffer, expected, reply);
           if (Thread.currentThread().isInterrupted()) return;
           SwingUtilities.invokeLater(() -> {
             if (!owns(owner, accepting)) return;
@@ -404,6 +405,17 @@ final class FindingFixReview implements AutoCloseable {
             else finish(STALE);
           });
         });
+  }
+
+  // The read's future would keep what is thrown, and the review would sit out its time limit.
+  private Prepared attempt(
+      Diagnostic finding, Path file, String buffer, Source expected, Object reply) {
+    try {
+      return prepare(finding, file, buffer, expected, reply);
+    } catch (RuntimeException | Error failure) {
+      StudioDiagnostics.record("finding fix not read error=" + failure.getClass().getSimpleName());
+      return Prepared.excluded(finding, file, NOT_CHECKED);
+    }
   }
 
   private Prepared prepare(
