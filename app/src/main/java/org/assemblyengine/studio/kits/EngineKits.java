@@ -398,7 +398,7 @@ public final class EngineKits implements KitPainting {
     return edits;
   }
 
-  private static String edited(String text, List<KitPainting.Edit> edits) {
+  static String edited(String text, List<KitPainting.Edit> edits) {
     var result = new StringBuilder(text);
     // From the last, so that the offsets of the earlier edits still hold.
     for (int i = edits.size() - 1; i >= 0; i--) {

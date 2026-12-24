@@ -8,7 +8,10 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.api.Contributions;
@@ -40,6 +43,12 @@ public final class KitDocument implements AutoCloseable {
     /// Makes the edits of a stroke, which are in ascending order and do not overlap, as one step of
     /// the text's history.
     void paint(List<KitPainting.Edit> edits);
+
+    /// Makes the edits of any other change, in ascending order and not overlapping, as one step of
+    /// the history called `step`.
+    default void change(String step, List<KitPainting.Edit> edits) {
+      paint(edits);
+    }
 
     /// Whether the text holds edits not yet saved.
     default boolean dirty() {
@@ -89,6 +98,32 @@ public final class KitDocument implements AutoCloseable {
   /// A cell's paint before and after, each the empty string for none.
   public record Change(String from, String to) {}
 
+  /// A change to the kit other than painting, planned on the text as it is.
+  ///
+  /// @param edits the edits of that text, in ascending order and not overlapping
+  /// @param meant whether what the engine reads in the changed text is what the change meant
+  /// @param refusal why there is no such change, and then the others are null
+  public record Rewrite(
+      List<KitPainting.Edit> edits, Predicate<EngineKits.Grids> meant, String refusal) {
+    static Rewrite of(List<KitPainting.Edit> edits, Predicate<EngineKits.Grids> meant) {
+      return new Rewrite(List.copyOf(edits), meant, null);
+    }
+
+    static Rewrite refused(String why) {
+      return new Rewrite(null, null, why);
+    }
+  }
+
+  private record Changing(
+      String step,
+      BooleanSupplier wanted,
+      Function<InText, Rewrite> plan,
+      CompletableFuture<Optional<String>> done) {
+    void refuse(String why) {
+      done.complete(Optional.of(why));
+    }
+  }
+
   private sealed interface Waiting {}
 
   private record Paint(Stroke stroke) implements Waiting {}
@@ -108,6 +143,8 @@ public final class KitDocument implements AutoCloseable {
   static final String NOTHING = " Nothing was painted.";
   static final String DISCARDED = "The painted cells were discarded.";
   private static final String CLOSED = "The kit’s tab was closed.";
+  private static final String MOVED = "The text changed while the engine read it. Try again.";
+  static final String NO_KIT = "The text doesn’t read as a kit.";
 
   private final Text text;
   private final LanguageServer engine;
@@ -314,6 +351,93 @@ public final class KitDocument implements AutoCloseable {
     if (!pending()) return false;
     queue.add(new Step(Kind.OTHER, step, refused));
     return true;
+  }
+
+  /// Makes a change other than painting as one step of the text's history, called `step`. It waits
+  /// for the strokes on their way, and the text takes it only once the engine reads the changed
+  /// text with no finding and as `plan` meant it.
+  ///
+  /// @param wanted asked before the text is touched, for a builder who has called the change off
+  /// @param plan the change to a text that reads as a kit
+  /// @return why nothing changed, or empty once it has. It completes on the event thread.
+  public CompletableFuture<Optional<String>> change(
+      String step, BooleanSupplier wanted, Function<InText, Rewrite> plan) {
+    var changing = new Changing(step, wanted, plan, new CompletableFuture<>());
+    begin(changing);
+    return changing.done();
+  }
+
+  private void begin(Changing changing) {
+    if (after(() -> begin(changing), changing::refuse)) return;
+    var why = closed ? CLOSED : unready() != null ? unready() : text.locked();
+    if (why != null) {
+      changing.refuse(why);
+      return;
+    }
+    var now = text.text();
+    kits.read(now)
+        .whenComplete((reading, failed) -> {
+          if (failed != null) changing.refuse(EngineKits.reason(failed));
+          else if (!(reading instanceof EngineKits.Grids grids)) changing.refuse(NO_KIT);
+          else if (!text.text().equals(now)) changing.refuse(MOVED);
+          else plan(changing, new InText(now, grids));
+        });
+  }
+
+  private void plan(Changing changing, InText before) {
+    Rewrite rewrite;
+    try {
+      rewrite = changing.plan().apply(before);
+    } catch (RuntimeException failure) {
+      // Left to the future it came from, this would leave the caller waiting for ever.
+      changing.done().completeExceptionally(failure);
+      return;
+    }
+    if (rewrite.refusal() != null) {
+      changing.refuse(rewrite.refusal());
+      return;
+    }
+    var after = EngineKits.edited(before.text(), rewrite.edits());
+    kits.read(after)
+        .whenComplete((reading, failed) -> {
+          if (failed != null) changing.refuse(EngineKits.reason(failed));
+          else if (reading instanceof EngineKits.Findings findings)
+            changing.refuse(
+                "The engine doesn’t read the changed kit: "
+                    + findings.findings().getFirst().message());
+          else if (!(reading instanceof EngineKits.Grids grids) || !rewrite.meant().test(grids))
+            changing.refuse("The engine reads the changed kit differently from the change.");
+          else take(changing, before.text(), rewrite, after, grids);
+        });
+  }
+
+  private void take(
+      Changing changing, String sent, Rewrite rewrite, String after, EngineKits.Grids grids) {
+    // A stroke painted meanwhile goes first, and the change is planned again on its text.
+    if (pending()) {
+      begin(changing);
+      return;
+    }
+    var why = closed ? CLOSED : text.locked();
+    if (why == null && !text.text().equals(sent)) why = MOVED;
+    if (why == null && !changing.wanted().getAsBoolean()) why = "Nothing was changed.";
+    if (why != null) {
+      changing.refuse(why);
+      return;
+    }
+    reading = grids;
+    readText = after;
+    failure = null;
+    refusal = null;
+    writing = true;
+    try {
+      text.change(changing.step(), rewrite.edits());
+    } finally {
+      writing = false;
+    }
+    read();
+    changed();
+    changing.done().complete(Optional.empty());
   }
 
   /// Gives up every stroke not yet in the text, for a builder who is dropping their edits.

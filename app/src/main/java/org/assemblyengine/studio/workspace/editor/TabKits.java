@@ -69,12 +69,17 @@ final class TabKits {
 
     @Override
     public void paint(List<KitPainting.Edit> edits) {
+      change("Painting", edits);
+    }
+
+    @Override
+    public void change(String step, List<KitPainting.Edit> edits) {
       var area = tab.editor.area();
       // A row is replaced whole, which would carry a caret or a selection in it to the row's end.
       int dot = moved(area.getCaret().getDot(), edits);
       int mark = moved(area.getCaret().getMark(), edits);
       tab.editor.asStep(
-          "Painting",
+          step,
           () -> {
             // From the last, so that the offsets of the earlier edits still hold.
             for (var edit : edits.reversed())
