@@ -13,6 +13,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import javax.xml.stream.XMLInputFactory;
@@ -156,6 +157,10 @@ public record LayoutStore(Path file) {
   public PaneLayout.Sizes readRememberedSizes() throws IOException {
     if (file == null) return null;
     awaitWrite(sizesFile());
+    return rememberedSizes();
+  }
+
+  private PaneLayout.Sizes rememberedSizes() throws IOException {
     var current = readSizes(sizesFile());
     if (current != null) return current;
     var previous = previousSizesFile();
@@ -234,8 +239,25 @@ public record LayoutStore(Path file) {
 
   public CompletableFuture<Void> saveSizes(PaneLayout.Sizes sizes) {
     if (file == null) return CompletableFuture.completedFuture(null);
+    return write(sizesFile(), encode(sizes));
+  }
+
+  /// Saves the sizes named in `chosen` and keeps the file's others, for a window that closed before
+  /// it had read them.
+  CompletableFuture<Void> saveChosenSizes(PaneLayout.Sizes sizes, Set<PaneLayout.Size> chosen) {
+    if (file == null) return CompletableFuture.completedFuture(null);
+    return WRITES.enqueue(
+        sizesFile(),
+        () -> {
+          // Read in the write's own turn, behind every save accepted before it.
+          var remembered = rememberedSizes();
+          replace(sizesFile(), encode(remembered == null ? sizes : remembered.with(chosen, sizes)));
+        });
+  }
+
+  private static byte[] encode(PaneLayout.Sizes sizes) {
     String text = sizes.left() + " " + sizes.right() + " " + sizes.editor() + " " + sizes.bottom();
-    return write(sizesFile(), text.getBytes(StandardCharsets.UTF_8));
+    return text.getBytes(StandardCharsets.UTF_8);
   }
 
   public CompletableFuture<Void> save(Layout layout) {
@@ -243,22 +265,19 @@ public record LayoutStore(Path file) {
   }
 
   private static CompletableFuture<Void> write(Path file, byte[] bytes) {
-    return WRITES.enqueue(
-        file,
-        () -> {
-          Files.createDirectories(file.getParent());
-          Path temporary = Files.createTempFile(file.getParent(), "layout-", ".tmp");
-          try {
-            Files.write(temporary, bytes);
-            Files.move(
-                temporary,
-                file,
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING);
-          } finally {
-            Files.deleteIfExists(temporary);
-          }
-        });
+    return WRITES.enqueue(file, () -> replace(file, bytes));
+  }
+
+  private static void replace(Path file, byte[] bytes) throws IOException {
+    Files.createDirectories(file.getParent());
+    Path temporary = Files.createTempFile(file.getParent(), "layout-", ".tmp");
+    try {
+      Files.write(temporary, bytes);
+      Files.move(
+          temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    } finally {
+      Files.deleteIfExists(temporary);
+    }
   }
 
   private static void awaitWrite(Path file) throws IOException {

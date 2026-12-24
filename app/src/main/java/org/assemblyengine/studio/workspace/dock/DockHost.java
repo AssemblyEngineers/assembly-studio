@@ -5,6 +5,7 @@ import java.awt.GraphicsEnvironment;
 import java.awt.KeyboardFocusManager;
 import java.io.IOException;
 import java.util.List;
+import java.util.Set;
 import javax.swing.JComponent;
 import javax.swing.LayoutFocusTraversalPolicy;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -30,9 +31,11 @@ public interface DockHost {
 
   void sizes(PaneLayout.Sizes sizes);
 
-  /// Advances for a divider edit or an explicit layout, independently of automatic fitting.
-  default long paneSizeRevision() {
-    return 0;
+  /// The sizes a person has chosen in this window, by a divider, a layout reset or an applied
+  /// arrangement. The others in [#sizes()] are defaults or fits, which never replace remembered
+  /// ones.
+  default Set<PaneLayout.Size> chosenSizes() {
+    return Set.of();
   }
 
   /// Starts the host's own per-site restore, when its saved arrangement already includes sizes.
