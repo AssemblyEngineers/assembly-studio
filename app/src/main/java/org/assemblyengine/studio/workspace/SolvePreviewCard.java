@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import com.formdev.flatlaf.util.UIScale;
 import java.awt.BorderLayout;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
@@ -144,7 +145,10 @@ final class SolvePreviewCard extends StudioPanel {
   }
 
   void show(SolveContent next) {
-    var held = heldLine();
+    // The window remembers where its keys are while another window is active.
+    var window = SwingUtilities.getWindowAncestor(this);
+    var focused = window == null ? null : window.getMostRecentFocusOwner();
+    var held = heldLine(focused);
     content = next;
     title.setText(next.title());
     getAccessibleContext().setAccessibleName(next.title());
@@ -163,13 +167,13 @@ final class SolvePreviewCard extends StudioPanel {
     revalidate();
     repaint();
     if (held != null) restore(held);
+    else if (focused == reason && why == null) takeFocus();
   }
 
   /// The line that has the keys, by what it says and which of the lines saying that it is.
   private record Held(String text, int nth) {}
 
-  private Held heldLine() {
-    var focused = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+  private Held heldLine(Component focused) {
     var said = new HashMap<String, Integer>();
     for (var line : rows.getComponents()) {
       if (!(line instanceof Prose prose)) continue;

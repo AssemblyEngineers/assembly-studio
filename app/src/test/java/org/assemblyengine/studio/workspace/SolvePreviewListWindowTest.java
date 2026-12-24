@@ -102,10 +102,39 @@ class SolvePreviewListWindowTest {
   @Test
   void keysOutsideTheListStayWhereTheyAre() throws Exception {
     show(refused("Once."));
+    // The card asks for the keys as it opens, which must not arrive after they are moved.
+    until("give the card the keys", () -> focused() == control("Cancel"));
     focus(outside);
     show(refused("Once.", "Twice."));
     Thread.sleep(200);
     assertEquals(outside, edt(SolvePreviewListWindowTest::focused));
+  }
+
+  // Plant: the reason under the list had the keys and goes, and they go behind the card.
+  @Test
+  void theKeysGoToSolveWhenTheReasonThatHadThemGoes() throws Exception {
+    show(refused("Once."));
+    focus(edt(() -> find(card(), "solvePreviewReason")));
+    show(rows("trunk"));
+    until("move the keys to Solve", () -> focused() == control("Start"));
+  }
+
+  // Plant: with another window active the line that had the keys is not known, and a list read
+  // again leaves them behind the card.
+  @Test
+  void theKeysAreKeptForTheCardWhileAnotherWindowIsActive() throws Exception {
+    show(refused("Once.", "Twice."));
+    focus(line(1));
+    elsewhere(refused("New.", "Twice."));
+    until("come back to the same line", () -> focused() == lineNow(1));
+
+    elsewhere(rows("trunk"));
+    until("come back to Solve, as the line has gone", () -> focused() == control("Start"));
+
+    show(refused("Once."));
+    focus(edt(() -> find(card(), "solvePreviewReason")));
+    elsewhere(rows("trunk"));
+    until("come back to Solve, as the reason has gone", () -> focused() == control("Start"));
   }
 
   // Plant: Enter on a focused finding stops at its text and never reaches the card.
@@ -128,16 +157,31 @@ class SolvePreviewListWindowTest {
     until("start the solve", () -> starts.get() == 1);
   }
 
-  // Plant: a finding reached with Tab stays below the edge of the list.
+  // Plants: a finding reached with Tab stays past the edge of the list, above or below; it shows
+  // without the line that says where it is.
   @Test
-  void aFocusedFindingScrollsIntoView() throws Exception {
-    var many = new ArrayList<String>();
-    for (int i = 0; i < 40; i++) many.add("Finding number " + i + ".");
-    show(refused(many.toArray(String[]::new)));
-    var last = (JComponent) line(39);
-    assertEquals(0, edt(() -> last.getVisibleRect().height), "the last finding starts out of view");
-    focus(last);
-    until("scroll to it", () -> last.getVisibleRect().height == last.getHeight());
+  void aFocusedFindingAndItsPlaceScrollIntoView() throws Exception {
+    show(refused(many()));
+    assertEquals(0, edt(() -> ((JComponent) lineNow(39)).getVisibleRect().height));
+    focus(line(39));
+    until("scroll down to it", () -> inView(lineNow(39)) && inView(place(39)));
+    focus(line(5));
+    until("scroll up to it", () -> inView(lineNow(5)) && inView(place(5)));
+  }
+
+  // Plant: a finding keeps the keys as the list is read again, and is left out of view where it has
+  // moved to.
+  @Test
+  void theListFollowsTheFindingThatHasTheKeysWhenItIsReadAgain() throws Exception {
+    var said = new ArrayList<>(List.of(many()));
+    show(refused(many()));
+    focus(line(39));
+    until("scroll to it", () -> inView(lineNow(39)));
+    said.add(20, said.removeLast());
+    show(refused(said.toArray(String[]::new)));
+    until(
+        "follow it to the middle",
+        () -> focused() == lineNow(20) && inView(lineNow(20)) && inView(place(20)));
   }
 
   // Plants: a long name pushes its reason and mark out of the card; the name is cut and nothing
@@ -206,6 +250,65 @@ class SolvePreviewListWindowTest {
       return null;
     });
     until("give it its room back", () -> placeText().length() > narrow.length());
+  }
+
+  /// Gives another window the keys, reads the preview again as `next`, and comes back.
+  private void elsewhere(SolveContent next) throws Exception {
+    var field = new JTextField(20);
+    var other =
+        edt(() -> {
+          var window = new JFrame("Elsewhere");
+          window.add(field);
+          window.pack();
+          window.setVisible(true);
+          window.toFront();
+          return window;
+        });
+    try {
+      until(
+          "move to the other window",
+          () -> {
+            other.toFront();
+            field.requestFocus();
+            return focused() == field;
+          });
+      show(next);
+    } finally {
+      edt(() -> {
+        other.dispose();
+        return null;
+      });
+    }
+    until(
+        "come back",
+        () -> {
+          if (!frame.isActive()) frame.toFront();
+          return frame.isActive();
+        });
+  }
+
+  private static String[] many() {
+    var said = new String[40];
+    for (int i = 0; i < said.length; i++) said[i] = "Finding number " + i + ".";
+    return said;
+  }
+
+  private static boolean inView(Component line) {
+    var shown = (JComponent) line;
+    return shown.getHeight() > 0 && shown.getVisibleRect().height == shown.getHeight();
+  }
+
+  /// The line that says where finding `at` is.
+  private Component place(int at) {
+    var found = new ArrayList<Component>();
+    named(card(), "solvePreviewFindingCode", found);
+    return found.get(at);
+  }
+
+  private static void named(Component root, String name, List<Component> found) {
+    if (name.equals(root.getName())) found.add(root);
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) named(child, name, found);
   }
 
   private String placeText() {
