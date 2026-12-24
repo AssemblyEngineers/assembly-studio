@@ -781,7 +781,7 @@ final class CaptureScenarios {
     stage.await("the proposal to review", () -> available(stage, "proposal.accept"));
     stage.run("scene.mode-3d");
     stage.edt(
-        () -> pane.moveTo(new Camera(9, 4.5, 3, Math.toRadians(205), Math.toRadians(30), 24)));
+        () -> pane.moveTo(new Camera(11, 5, 3.5, Math.toRadians(205), Math.toRadians(30), 34)));
   }
 
   /// The test extension's bridge profile: a deck over a ground band with a support in each marker

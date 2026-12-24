@@ -842,14 +842,16 @@ final class ReviewPane extends ToolWindow {
       var entry = entries.get(i);
       var heading = sourceTitle((i + 1) + ". " + entry.element());
       heading.setName("reviewSetElement");
-      rows.add(
-          Ui.column(
-              StudioTheme.px("space-6"),
-              heading,
-              Ui.small(entry.source().extension(), "text-secondary"),
-              new JobReportPanel(entry.report()),
-              solveFiles(entry.source(), entry.store(), entry.files()),
-              designChanges(entry.designs(), false)));
+      var parts =
+          new ArrayList<java.awt.Component>(
+              List.of(
+                  heading,
+                  Ui.small(entry.source().extension(), "text-secondary"),
+                  new JobReportPanel(entry.report()),
+                  solveFiles(entry.source(), entry.store(), entry.files())));
+      // An empty part would still take its gap, so a solve that edits nothing has none.
+      if (!entry.designs().isEmpty()) parts.add(designChanges(entry.designs(), false));
+      rows.add(Ui.column(StudioTheme.px("space-6"), parts.toArray(java.awt.Component[]::new)));
     }
     var sections = Ui.column(PaneContent.inset(), rows.toArray(java.awt.Component[]::new));
     var scroll = new JScrollPane(new SolvePage(sections));
