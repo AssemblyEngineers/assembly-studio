@@ -637,7 +637,7 @@ class KitPreviewTest {
         onEdt(ask));
     engine.canAsk("ae/workspace/section");
     follow(states, question(grids, 0));
-    assertEquals(1, engine.sections().size());
+    assertEquals(1, engine.couldNotAsk("ae/workspace/section"));
     assertNull(note(states));
     assertNotNull(block(states, "wall", 0, "stone"));
   }
@@ -687,6 +687,7 @@ class KitPreviewTest {
 
     assertEquals(sentence, onEdt(stroke));
     assertEquals(sentence, onEdt(stroke));
+    assertEquals(2, engine.couldNotAsk("ae/workspace/paint"));
     assertFalse(onEdt(grid.kit::pending));
     assertEquals(KIT, onEdt(grid::text));
     engine.canAsk("ae/workspace/paint");
