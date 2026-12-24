@@ -632,6 +632,7 @@ class StagedOperationTest {
         });
     try {
       var result = onEdt(() -> text(panel, "applyDryRunSummary"));
+      var release = fixture.holdCommands();
       awaitText(
           result,
           expected::equals,
@@ -641,6 +642,7 @@ class StagedOperationTest {
             var run = button(panel, "applyDryRunRun");
             run.doClick(0);
             BlockedButtons.assertInert(run);
+            release.run();
           },
           expected);
       assertEquals(arguments, fixture.arguments());
@@ -1174,6 +1176,7 @@ class StagedOperationTest {
       throws Exception {
     var arguments = List.of("--json", "check", THIRD, "--snapshot", digest);
     var result = onEdt(() -> text(panel, "checkEvidenceSummary"));
+    var release = fixture.holdCommands();
     awaitText(
         result,
         value -> value.startsWith(expected),
@@ -1184,6 +1187,7 @@ class StagedOperationTest {
           assertPreview(panel, "checkEvidencePreview", arguments);
           button(panel, "checkEvidenceRun").doClick(0);
           BlockedButtons.assertInert(button(panel, "checkEvidenceRun"));
+          release.run();
         },
         expected);
     assertEquals(arguments, fixture.arguments());
