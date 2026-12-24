@@ -478,6 +478,11 @@ public final class LanguageServerSession implements LanguageServer {
   }
 
   @Override
+  public java.util.OptionalLong answeredCompile() {
+    return delegate.answeredCompile();
+  }
+
+  @Override
   public List<PlanFinding> planFindings() {
     return delegate.planFindings();
   }
