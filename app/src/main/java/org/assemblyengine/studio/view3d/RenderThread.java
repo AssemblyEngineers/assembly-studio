@@ -364,6 +364,7 @@ final class RenderThread implements AutoCloseable {
     GlContext context = null;
     GlScene scene = null;
     FrameBuffer frameBuffer = null;
+    var start = NativeResources.record();
     try {
       context = GlContext.create();
       scene = new GlScene();
@@ -372,6 +373,7 @@ final class RenderThread implements AutoCloseable {
       frameBuffer.resize(initial.width(), initial.height());
       frameBuffer.bind();
       scene.warmUp();
+      start.keep();
       renderFrames(scene, frameBuffer);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
@@ -382,7 +384,7 @@ final class RenderThread implements AutoCloseable {
       if (listener != null) listener.failed(e);
     } finally {
       try {
-        releaseGraphics(frameBuffer, scene, context);
+        releaseGraphics(frameBuffer, scene, start, context);
       } catch (Throwable cleanup) {
         stopped.completeExceptionally(cleanup);
         throw cleanup;
@@ -500,7 +502,8 @@ final class RenderThread implements AutoCloseable {
     watcher.frame(synced - started, System.nanoTime() - started);
   }
 
-  private static void releaseGraphics(FrameBuffer frameBuffer, GlScene scene, GlContext context) {
+  private static void releaseGraphics(
+      FrameBuffer frameBuffer, GlScene scene, NativeResources.Start start, GlContext context) {
     // Even when deletion fails, release the remaining objects before closing their context.
     try {
       if (frameBuffer != null) frameBuffer.release();
@@ -508,7 +511,12 @@ final class RenderThread implements AutoCloseable {
       try {
         if (scene != null) scene.release();
       } finally {
-        if (context != null) context.close();
+        try {
+          // A start that failed halfway has no owner for some of what it had made.
+          start.rollback();
+        } finally {
+          if (context != null) context.close();
+        }
       }
     }
   }

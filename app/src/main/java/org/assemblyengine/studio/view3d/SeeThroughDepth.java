@@ -1,5 +1,16 @@
 package org.assemblyengine.studio.view3d;
 
+import static org.assemblyengine.studio.view3d.NativeResources.allocInts;
+import static org.assemblyengine.studio.view3d.NativeResources.deleteBuffer;
+import static org.assemblyengine.studio.view3d.NativeResources.deleteFramebuffer;
+import static org.assemblyengine.studio.view3d.NativeResources.deleteProgram;
+import static org.assemblyengine.studio.view3d.NativeResources.deleteTexture;
+import static org.assemblyengine.studio.view3d.NativeResources.deleteVertexArray;
+import static org.assemblyengine.studio.view3d.NativeResources.free;
+import static org.assemblyengine.studio.view3d.NativeResources.newBuffer;
+import static org.assemblyengine.studio.view3d.NativeResources.newFramebuffer;
+import static org.assemblyengine.studio.view3d.NativeResources.newTexture;
+import static org.assemblyengine.studio.view3d.NativeResources.newVertexArray;
 import static org.lwjgl.opengl.GL11C.GL_BACK;
 import static org.lwjgl.opengl.GL11C.GL_CULL_FACE;
 import static org.lwjgl.opengl.GL11C.GL_DEPTH_BUFFER_BIT;
@@ -20,12 +31,10 @@ import static org.lwjgl.opengl.GL11C.glBindTexture;
 import static org.lwjgl.opengl.GL11C.glClear;
 import static org.lwjgl.opengl.GL11C.glClearDepth;
 import static org.lwjgl.opengl.GL11C.glCullFace;
-import static org.lwjgl.opengl.GL11C.glDeleteTextures;
 import static org.lwjgl.opengl.GL11C.glDepthFunc;
 import static org.lwjgl.opengl.GL11C.glDisable;
 import static org.lwjgl.opengl.GL11C.glDrawBuffer;
 import static org.lwjgl.opengl.GL11C.glEnable;
-import static org.lwjgl.opengl.GL11C.glGenTextures;
 import static org.lwjgl.opengl.GL11C.glGetInteger;
 import static org.lwjgl.opengl.GL11C.glGetIntegerv;
 import static org.lwjgl.opengl.GL11C.glReadBuffer;
@@ -35,9 +44,6 @@ import static org.lwjgl.opengl.GL15C.GL_ARRAY_BUFFER;
 import static org.lwjgl.opengl.GL15C.GL_STATIC_DRAW;
 import static org.lwjgl.opengl.GL15C.glBindBuffer;
 import static org.lwjgl.opengl.GL15C.glBufferData;
-import static org.lwjgl.opengl.GL15C.glDeleteBuffers;
-import static org.lwjgl.opengl.GL15C.glGenBuffers;
-import static org.lwjgl.opengl.GL20C.glDeleteProgram;
 import static org.lwjgl.opengl.GL20C.glEnableVertexAttribArray;
 import static org.lwjgl.opengl.GL20C.glGetUniformLocation;
 import static org.lwjgl.opengl.GL20C.glUniform1f;
@@ -54,11 +60,7 @@ import static org.lwjgl.opengl.GL30C.GL_READ_FRAMEBUFFER_BINDING;
 import static org.lwjgl.opengl.GL30C.glBindFramebuffer;
 import static org.lwjgl.opengl.GL30C.glBindVertexArray;
 import static org.lwjgl.opengl.GL30C.glCheckFramebufferStatus;
-import static org.lwjgl.opengl.GL30C.glDeleteFramebuffers;
-import static org.lwjgl.opengl.GL30C.glDeleteVertexArrays;
 import static org.lwjgl.opengl.GL30C.glFramebufferTexture2D;
-import static org.lwjgl.opengl.GL30C.glGenFramebuffers;
-import static org.lwjgl.opengl.GL30C.glGenVertexArrays;
 import static org.lwjgl.opengl.GL30C.glVertexAttribIPointer;
 import static org.lwjgl.opengl.GL31C.glDrawArraysInstanced;
 import static org.lwjgl.opengl.GL32C.GL_DEPTH_CLAMP;
@@ -67,7 +69,6 @@ import static org.lwjgl.opengl.GL33C.glVertexAttribDivisor;
 import java.nio.ByteBuffer;
 import java.util.List;
 import org.assemblyengine.studio.lsp.LanguageServer.Box;
-import org.lwjgl.system.MemoryUtil;
 
 /// The far side, at every pixel, of the cells of the element seen through to, grown by [#MARGIN].
 /// The world passes dim a surface that is nearer than it, which is terrain standing between the eye
@@ -131,10 +132,10 @@ final class SeeThroughDepth {
     program = GlScene.link(VERTEX_SHADER, FRAGMENT_SHADER);
     viewProjection = glGetUniformLocation(program, "uViewProjection");
     margin = glGetUniformLocation(program, "uMargin");
-    array = glGenVertexArrays();
-    instances = glGenBuffers();
-    framebuffer = glGenFramebuffers();
-    texture = glGenTextures();
+    array = newVertexArray();
+    instances = newBuffer();
+    framebuffer = newFramebuffer();
+    texture = newTexture();
     glBindVertexArray(array);
     glBindBuffer(GL_ARRAY_BUFFER, instances);
     int stride = INTS_PER_BOX * Integer.BYTES;
@@ -214,7 +215,7 @@ final class SeeThroughDepth {
   // The same list is given frame after frame while the element and its cells stay as they are.
   private void upload(List<Box> boxes) {
     if (boxes == uploaded) return;
-    var data = MemoryUtil.memAllocInt(boxes.size() * INTS_PER_BOX);
+    var data = allocInts(boxes.size() * INTS_PER_BOX);
     try {
       for (var box : boxes) {
         data.put(box.minX()).put(box.minY()).put(box.minZ());
@@ -224,17 +225,17 @@ final class SeeThroughDepth {
       glBindBuffer(GL_ARRAY_BUFFER, instances);
       glBufferData(GL_ARRAY_BUFFER, data, GL_STATIC_DRAW);
     } finally {
-      MemoryUtil.memFree(data);
+      free(data);
     }
     uploaded = boxes;
   }
 
   /// Deletes every GL object this made.
   void release() {
-    glDeleteFramebuffers(framebuffer);
-    glDeleteTextures(texture);
-    glDeleteBuffers(instances);
-    glDeleteVertexArrays(array);
-    glDeleteProgram(program);
+    deleteFramebuffer(framebuffer);
+    deleteTexture(texture);
+    deleteBuffer(instances);
+    deleteVertexArray(array);
+    deleteProgram(program);
   }
 }

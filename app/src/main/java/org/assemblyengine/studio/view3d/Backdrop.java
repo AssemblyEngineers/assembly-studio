@@ -1,15 +1,15 @@
 package org.assemblyengine.studio.view3d;
 
+import static org.assemblyengine.studio.view3d.NativeResources.deleteProgram;
+import static org.assemblyengine.studio.view3d.NativeResources.deleteVertexArray;
+import static org.assemblyengine.studio.view3d.NativeResources.newVertexArray;
 import static org.lwjgl.opengl.GL11C.GL_DEPTH_TEST;
 import static org.lwjgl.opengl.GL11C.GL_TRIANGLES;
 import static org.lwjgl.opengl.GL30C.glBindVertexArray;
-import static org.lwjgl.opengl.GL30C.glDeleteProgram;
-import static org.lwjgl.opengl.GL30C.glDeleteVertexArrays;
 import static org.lwjgl.opengl.GL30C.glDepthMask;
 import static org.lwjgl.opengl.GL30C.glDisable;
 import static org.lwjgl.opengl.GL30C.glDrawArrays;
 import static org.lwjgl.opengl.GL30C.glEnable;
-import static org.lwjgl.opengl.GL30C.glGenVertexArrays;
 import static org.lwjgl.opengl.GL30C.glGetUniformLocation;
 import static org.lwjgl.opengl.GL30C.glUniform1f;
 import static org.lwjgl.opengl.GL30C.glUniform3f;
@@ -80,7 +80,7 @@ final class Backdrop {
   Backdrop() {
     program = GlScene.link(VERTEX_SHADER, FRAGMENT_SHADER);
     // A core profile draws nothing without a vertex array bound, though this one has no buffers.
-    emptyArray = glGenVertexArrays();
+    emptyArray = newVertexArray();
     canvas = glGetUniformLocation(program, "uCanvas");
     glow = glGetUniformLocation(program, "uGlow");
     aspect = glGetUniformLocation(program, "uAspect");
@@ -110,7 +110,7 @@ final class Backdrop {
 
   /// Deletes the program and the vertex array.
   void release() {
-    glDeleteVertexArrays(emptyArray);
-    glDeleteProgram(program);
+    deleteVertexArray(emptyArray);
+    deleteProgram(program);
   }
 }

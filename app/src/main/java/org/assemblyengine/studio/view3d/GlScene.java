@@ -1,5 +1,18 @@
 package org.assemblyengine.studio.view3d;
 
+import static org.assemblyengine.studio.view3d.NativeResources.allocInts;
+import static org.assemblyengine.studio.view3d.NativeResources.deleteBuffer;
+import static org.assemblyengine.studio.view3d.NativeResources.deleteProgram;
+import static org.assemblyengine.studio.view3d.NativeResources.deleteQuery;
+import static org.assemblyengine.studio.view3d.NativeResources.deleteShader;
+import static org.assemblyengine.studio.view3d.NativeResources.deleteTexture;
+import static org.assemblyengine.studio.view3d.NativeResources.deleteVertexArray;
+import static org.assemblyengine.studio.view3d.NativeResources.newBuffer;
+import static org.assemblyengine.studio.view3d.NativeResources.newProgram;
+import static org.assemblyengine.studio.view3d.NativeResources.newQuery;
+import static org.assemblyengine.studio.view3d.NativeResources.newShader;
+import static org.assemblyengine.studio.view3d.NativeResources.newTexture;
+import static org.assemblyengine.studio.view3d.NativeResources.newVertexArray;
 import static org.lwjgl.opengl.GL11C.GL_BLEND;
 import static org.lwjgl.opengl.GL11C.GL_CULL_FACE;
 import static org.lwjgl.opengl.GL11C.GL_DEPTH_TEST;
@@ -50,14 +63,6 @@ import static org.lwjgl.opengl.GL30C.glBufferData;
 import static org.lwjgl.opengl.GL30C.glBufferSubData;
 import static org.lwjgl.opengl.GL30C.glColorMask;
 import static org.lwjgl.opengl.GL30C.glCompileShader;
-import static org.lwjgl.opengl.GL30C.glCreateProgram;
-import static org.lwjgl.opengl.GL30C.glCreateShader;
-import static org.lwjgl.opengl.GL30C.glDeleteBuffers;
-import static org.lwjgl.opengl.GL30C.glDeleteProgram;
-import static org.lwjgl.opengl.GL30C.glDeleteQueries;
-import static org.lwjgl.opengl.GL30C.glDeleteShader;
-import static org.lwjgl.opengl.GL30C.glDeleteTextures;
-import static org.lwjgl.opengl.GL30C.glDeleteVertexArrays;
 import static org.lwjgl.opengl.GL30C.glDepthFunc;
 import static org.lwjgl.opengl.GL30C.glDepthMask;
 import static org.lwjgl.opengl.GL30C.glDepthRange;
@@ -66,10 +71,6 @@ import static org.lwjgl.opengl.GL30C.glDrawElements;
 import static org.lwjgl.opengl.GL30C.glEnable;
 import static org.lwjgl.opengl.GL30C.glEnableVertexAttribArray;
 import static org.lwjgl.opengl.GL30C.glEndQuery;
-import static org.lwjgl.opengl.GL30C.glGenBuffers;
-import static org.lwjgl.opengl.GL30C.glGenQueries;
-import static org.lwjgl.opengl.GL30C.glGenTextures;
-import static org.lwjgl.opengl.GL30C.glGenVertexArrays;
 import static org.lwjgl.opengl.GL30C.glGetProgramInfoLog;
 import static org.lwjgl.opengl.GL30C.glGetProgrami;
 import static org.lwjgl.opengl.GL30C.glGetQueryObjecti;
@@ -110,7 +111,6 @@ import java.util.Map;
 import java.util.function.DoublePredicate;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
 /// Owns a scene's OpenGL resources on the render thread, with the context current.
 ///
@@ -671,7 +671,7 @@ final class GlScene {
 
   GlScene() {
     program = link(VERTEX_SHADER, FRAGMENT_SHADER);
-    for (int i = 0; i < timers.length; i++) timers[i] = glGenQueries();
+    for (int i = 0; i < timers.length; i++) timers[i] = newQuery();
     viewProjection = glGetUniformLocation(program, "uViewProjection");
     origin = glGetUniformLocation(program, "uOrigin");
     atlasSampler = glGetUniformLocation(program, "uAtlas");
@@ -701,27 +701,27 @@ final class GlScene {
   static int link(String vertexSource, String fragmentSource) {
     int vertex = compile(GL_VERTEX_SHADER, vertexSource);
     int fragment = compile(GL_FRAGMENT_SHADER, fragmentSource);
-    int program = glCreateProgram();
+    int program = newProgram();
     glAttachShader(program, vertex);
     glAttachShader(program, fragment);
     glLinkProgram(program);
-    glDeleteShader(vertex);
-    glDeleteShader(fragment);
+    deleteShader(vertex);
+    deleteShader(fragment);
     if (glGetProgrami(program, GL_LINK_STATUS) == 0) {
       String log = glGetProgramInfoLog(program);
-      glDeleteProgram(program);
+      deleteProgram(program);
       throw new IllegalStateException("OpenGL program link failed:\n" + log);
     }
     return program;
   }
 
   private static int compile(int type, String source) {
-    int shader = glCreateShader(type);
+    int shader = newShader(type);
     glShaderSource(shader, source);
     glCompileShader(shader);
     if (glGetShaderi(shader, GL_COMPILE_STATUS) == 0) {
       String log = glGetShaderInfoLog(shader);
-      glDeleteShader(shader);
+      deleteShader(shader);
       String stage = type == GL_VERTEX_SHADER ? "vertex" : "fragment";
       throw new IllegalStateException("OpenGL " + stage + " shader compilation failed:\n" + log);
     }
@@ -957,8 +957,8 @@ final class GlScene {
   /// Makes the array and the buffer of a tile, with the room for all of it.
   private Partial begin(String key, TileMesh mesh, Pass pass) {
     ensureIndices(mesh.quadCount());
-    int array = glGenVertexArrays();
-    int buffer = glGenBuffers();
+    int array = newVertexArray();
+    int buffer = newBuffer();
     glBindVertexArray(array);
     glBindBuffer(GL_ARRAY_BUFFER, buffer);
     glBufferData(
@@ -992,8 +992,8 @@ final class GlScene {
     Translucent translucent = null;
     if (mesh.translucentQuads() > 0) {
       // The same vertices through indices of their own, which [#sort] fills.
-      int sorted = glGenVertexArrays();
-      int indices = glGenBuffers();
+      int sorted = newVertexArray();
+      int indices = newBuffer();
       glBindVertexArray(sorted);
       glBindBuffer(GL_ARRAY_BUFFER, tile.buffer);
       bindAttributes();
@@ -1015,12 +1015,12 @@ final class GlScene {
   }
 
   private static void freeBuffers(int array, int buffer) {
-    glDeleteVertexArrays(array);
-    glDeleteBuffers(buffer);
+    deleteVertexArray(array);
+    deleteBuffer(buffer);
   }
 
   private static int createAtlasTexture() {
-    int texture = glGenTextures();
+    int texture = newTexture();
     glBindTexture(GL_TEXTURE_2D, texture);
     // The linked shader has an active sampler even during warmup and flat-only draws. Start with
     // a complete texture whose opaque black texel preserves the sample before an atlas arrives.
@@ -1120,7 +1120,7 @@ final class GlScene {
   // tile's vertex array remembers, so no array needs rebinding.
   private void ensureIndices(int quads) {
     if (quads <= indexedQuads) return;
-    IntBuffer indices = MemoryUtil.memAllocInt(quads * 6);
+    IntBuffer indices = allocInts(quads * 6);
     try {
       for (int quad = 0; quad < quads; quad++) {
         int vertex = quad * 4;
@@ -1133,11 +1133,11 @@ final class GlScene {
             .put(vertex + 3);
       }
       indices.flip();
-      if (indexBuffer == 0) indexBuffer = glGenBuffers();
+      if (indexBuffer == 0) indexBuffer = newBuffer();
       glBindBuffer(GL_COPY_WRITE_BUFFER, indexBuffer);
       glBufferData(GL_COPY_WRITE_BUFFER, indices, GL_STATIC_DRAW);
     } finally {
-      MemoryUtil.memFree(indices);
+      NativeResources.free(indices);
     }
     indexedQuads = quads;
   }
@@ -1147,11 +1147,11 @@ final class GlScene {
       skins.remove(tile.arena());
       return;
     }
-    glDeleteVertexArrays(tile.array());
-    glDeleteBuffers(tile.buffer());
+    deleteVertexArray(tile.array());
+    deleteBuffer(tile.buffer());
     if (tile.translucent() != null) {
-      glDeleteVertexArrays(tile.translucent().array);
-      glDeleteBuffers(tile.translucent().indices);
+      deleteVertexArray(tile.translucent().array);
+      deleteBuffer(tile.translucent().indices);
     }
   }
 
@@ -1702,7 +1702,7 @@ final class GlScene {
       for (int quad = 0; quad < t.count; quad++) order[quad] = quad;
     }
     int firstQuad = tile.quadCount() - tile.translucentQuads();
-    IntBuffer indices = MemoryUtil.memAllocInt(t.count * 6);
+    IntBuffer indices = allocInts(t.count * 6);
     try {
       for (int rank = 0; rank < t.count; rank++) {
         int vertex = (firstQuad + order[rank]) * 4;
@@ -1720,7 +1720,7 @@ final class GlScene {
       glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, t.indices);
       glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices, GL_DYNAMIC_DRAW);
     } finally {
-      MemoryUtil.memFree(indices);
+      NativeResources.free(indices);
     }
     t.sortedX = eye[0];
     t.sortedY = eye[1];
@@ -1738,7 +1738,7 @@ final class GlScene {
 
   /// Deletes every GL object this scene made.
   void release() {
-    for (int timer : timers) glDeleteQueries(timer);
+    for (int timer : timers) deleteQuery(timer);
     skins.release();
     for (GpuTile tile : tiles.values()) free(tile);
     tiles.clear();
@@ -1746,9 +1746,9 @@ final class GlScene {
     toFree.clear();
     if (partial != null) freeBuffers(partial.array, partial.buffer);
     partial = null;
-    glDeleteTextures(atlasTexture);
-    if (indexBuffer != 0) glDeleteBuffers(indexBuffer);
-    glDeleteProgram(program);
+    deleteTexture(atlasTexture);
+    if (indexBuffer != 0) deleteBuffer(indexBuffer);
+    deleteProgram(program);
     hidden.release();
     grid.release();
     backdrop.release();

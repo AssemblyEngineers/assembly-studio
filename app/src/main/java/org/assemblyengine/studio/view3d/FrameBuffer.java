@@ -1,5 +1,15 @@
 package org.assemblyengine.studio.view3d;
 
+import static org.assemblyengine.studio.view3d.NativeResources.deleteBuffer;
+import static org.assemblyengine.studio.view3d.NativeResources.deleteFramebuffer;
+import static org.assemblyengine.studio.view3d.NativeResources.deleteRenderbuffer;
+import static org.assemblyengine.studio.view3d.NativeResources.deleteSync;
+import static org.assemblyengine.studio.view3d.NativeResources.deleteTexture;
+import static org.assemblyengine.studio.view3d.NativeResources.newBuffer;
+import static org.assemblyengine.studio.view3d.NativeResources.newFence;
+import static org.assemblyengine.studio.view3d.NativeResources.newFramebuffer;
+import static org.assemblyengine.studio.view3d.NativeResources.newRenderbuffer;
+import static org.assemblyengine.studio.view3d.NativeResources.newTexture;
 import static org.lwjgl.opengl.GL11C.GL_COLOR_BUFFER_BIT;
 import static org.lwjgl.opengl.GL11C.GL_NEAREST;
 import static org.lwjgl.opengl.GL11C.GL_PACK_ALIGNMENT;
@@ -27,17 +37,9 @@ import static org.lwjgl.opengl.GL30C.glBindTexture;
 import static org.lwjgl.opengl.GL30C.glBlitFramebuffer;
 import static org.lwjgl.opengl.GL30C.glBufferData;
 import static org.lwjgl.opengl.GL30C.glCheckFramebufferStatus;
-import static org.lwjgl.opengl.GL30C.glDeleteBuffers;
-import static org.lwjgl.opengl.GL30C.glDeleteFramebuffers;
-import static org.lwjgl.opengl.GL30C.glDeleteRenderbuffers;
-import static org.lwjgl.opengl.GL30C.glDeleteTextures;
 import static org.lwjgl.opengl.GL30C.glFlush;
 import static org.lwjgl.opengl.GL30C.glFramebufferRenderbuffer;
 import static org.lwjgl.opengl.GL30C.glFramebufferTexture2D;
-import static org.lwjgl.opengl.GL30C.glGenBuffers;
-import static org.lwjgl.opengl.GL30C.glGenFramebuffers;
-import static org.lwjgl.opengl.GL30C.glGenRenderbuffers;
-import static org.lwjgl.opengl.GL30C.glGenTextures;
 import static org.lwjgl.opengl.GL30C.glGetInteger;
 import static org.lwjgl.opengl.GL30C.glMapBufferRange;
 import static org.lwjgl.opengl.GL30C.glPixelStorei;
@@ -150,11 +152,11 @@ final class FrameBuffer {
   void resize(int newWidth, int newHeight) {
     if (framebuffer != 0 && newWidth == width && newHeight == height) return;
     release();
-    framebuffer = glGenFramebuffers();
-    color = glGenTextures();
+    framebuffer = newFramebuffer();
+    color = newTexture();
     glBindTexture(GL_TEXTURE_2D, color);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, newWidth, newHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0L);
-    depth = glGenRenderbuffers();
+    depth = newRenderbuffer();
     glBindRenderbuffer(GL_RENDERBUFFER, depth);
     glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, newWidth, newHeight);
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
@@ -178,7 +180,7 @@ final class FrameBuffer {
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     long bytes = 4L * newWidth * newHeight;
     for (int i = 0; i < RING; i++) {
-      buffers[i] = glGenBuffers();
+      buffers[i] = newBuffer();
       glBindBuffer(GL_PIXEL_PACK_BUFFER, buffers[i]);
       glBufferData(GL_PIXEL_PACK_BUFFER, bytes, GL_STREAM_READ);
     }
@@ -190,11 +192,11 @@ final class FrameBuffer {
   private void createMultisample() {
     int samples = Math.min(SAMPLES, glGetInteger(GL_MAX_SAMPLES));
     if (samples < 2) return;
-    multisample = glGenFramebuffers();
-    multisampleColor = glGenRenderbuffers();
+    multisample = newFramebuffer();
+    multisampleColor = newRenderbuffer();
     glBindRenderbuffer(GL_RENDERBUFFER, multisampleColor);
     glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, width, height);
-    multisampleDepth = glGenRenderbuffers();
+    multisampleDepth = newRenderbuffer();
     glBindRenderbuffer(GL_RENDERBUFFER, multisampleDepth);
     glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24, width, height);
     glBindFramebuffer(GL_FRAMEBUFFER, multisample);
@@ -208,9 +210,9 @@ final class FrameBuffer {
 
   private void releaseMultisample() {
     if (multisample == 0) return;
-    glDeleteFramebuffers(multisample);
-    glDeleteRenderbuffers(multisampleColor);
-    glDeleteRenderbuffers(multisampleDepth);
+    deleteFramebuffer(multisample);
+    deleteRenderbuffer(multisampleColor);
+    deleteRenderbuffer(multisampleDepth);
     multisample = 0;
     multisampleColor = 0;
     multisampleDepth = 0;
@@ -257,7 +259,7 @@ final class FrameBuffer {
     // The resolve bound the single-sample surface for drawing. Put the surface that is drawn into
     // back, so a caller that draws again without binding does not draw where the resolve writes.
     if (multisample != 0) glBindFramebuffer(GL_DRAW_FRAMEBUFFER, multisample);
-    long fence = GL32C.glFenceSync(GL32C.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    long fence = newFence();
     // The fence is only reached once the commands before it are on their way to the GPU.
     glFlush();
     busy[slot] = true;
@@ -268,7 +270,7 @@ final class FrameBuffer {
   private int freeSlot() {
     for (int i = 0; i < RING; i++) if (!busy[i]) return i;
     var oldest = inFlight.removeFirst();
-    GL32C.glDeleteSync(oldest.fence);
+    deleteSync(oldest.fence);
     return oldest.slot;
   }
 
@@ -289,7 +291,7 @@ final class FrameBuffer {
     if (done == null) return null;
     while (inFlight.peekFirst() != done) {
       var older = inFlight.removeFirst();
-      GL32C.glDeleteSync(older.fence);
+      deleteSync(older.fence);
       busy[older.slot] = false;
     }
     return done;
@@ -312,7 +314,7 @@ final class FrameBuffer {
       glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
     }
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-    GL32C.glDeleteSync(frame.fence);
+    deleteSync(frame.fence);
     busy[frame.slot] = false;
   }
 
@@ -321,16 +323,16 @@ final class FrameBuffer {
     // A resize can replace the surface while both sides of a transfer are still in use.
     // Drain those reads before deleting the buffers, outside the normal frame loop.
     if (pending()) glFinish();
-    for (var frame : inFlight) GL32C.glDeleteSync(frame.fence);
+    for (var frame : inFlight) deleteSync(frame.fence);
     inFlight.clear();
     if (framebuffer != 0) {
       for (int i = 0; i < RING; i++) {
-        glDeleteBuffers(buffers[i]);
+        deleteBuffer(buffers[i]);
         busy[i] = false;
       }
-      glDeleteFramebuffers(framebuffer);
-      glDeleteTextures(color);
-      glDeleteRenderbuffers(depth);
+      deleteFramebuffer(framebuffer);
+      deleteTexture(color);
+      deleteRenderbuffer(depth);
       releaseMultisample();
       framebuffer = 0;
     }
