@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Dimension;
+import java.awt.event.InputEvent;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
@@ -233,6 +236,58 @@ class SplitterTest {
       assertTrue(grip.getX() < 240 && grip.getX() + grip.getWidth() > 241);
       assertEquals(0, split.getComponentZOrder(grip));
     });
+  }
+
+  /// The grip reaches past the hairline, which neither a release nor a pane's minimum may show.
+  @Test
+  void aDragStopsAtAPanesMinimumAndItsReleaseMovesNothing() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      for (int orientation : new int[] {JSplitPane.HORIZONTAL_SPLIT, JSplitPane.VERTICAL_SPLIT}) {
+        var split = split(orientation);
+        split.getLeftComponent().setMinimumSize(new Dimension(200, 200));
+        for (var drag : new int[][] {{-20, 220}, {-100, 200}, {60, 300}}) {
+          int grabbed =
+              orientation == JSplitPane.HORIZONTAL_SPLIT ? gripAt(split) : gripDown(split);
+          pointer(split, MouseEvent.MOUSE_PRESSED, 2);
+          pointer(split, MouseEvent.MOUSE_DRAGGED, 2 + drag[0]);
+          assertEquals(drag[1], split.getDividerLocation(), "dragged by " + drag[0]);
+          split.doLayout();
+          int moved =
+              (orientation == JSplitPane.HORIZONTAL_SPLIT ? gripAt(split) : gripDown(split))
+                  - grabbed;
+          pointer(split, MouseEvent.MOUSE_RELEASED, 2 + drag[0] - moved);
+          split.doLayout();
+          assertEquals(drag[1], split.getDividerLocation(), "released after " + drag[0]);
+          split.setDividerLocation(240);
+          split.doLayout();
+        }
+      }
+    });
+  }
+
+  private static int gripAt(Splitter split) {
+    return split.grip().getX();
+  }
+
+  private static int gripDown(Splitter split) {
+    return split.grip().getY();
+  }
+
+  private static void pointer(Splitter split, int id, int at) {
+    var grip = split.grip();
+    boolean across = split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT;
+    grip.dispatchEvent(
+        new MouseEvent(
+            grip,
+            id,
+            System.currentTimeMillis(),
+            InputEvent.BUTTON1_DOWN_MASK,
+            across ? at : 50,
+            across ? 50 : at,
+            1,
+            false,
+            MouseEvent.BUTTON1));
   }
 
   private static Splitter split(int orientation) {
