@@ -119,6 +119,12 @@ public final class KitView extends StudioPanel {
     } else host.openAsText(1, 1);
   }
 
+  /// Puts the keyboard on the grid, or on the page that stands in its place.
+  public void takeKeys() {
+    if (editor() != null) FocusReturn.request(editor.grid());
+    else if (getComponentCount() > 0) FocusReturn.request(getComponent(0));
+  }
+
   /// Whether the pane shows the findings of a text that can't be read, in place of a grid.
   public boolean showsFindings() {
     return text.reading() instanceof EngineKits.Findings;

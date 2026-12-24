@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.kits;
 
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -320,6 +321,71 @@ class KitDocumentTest {
         return null;
       });
     }
+  }
+
+  @Test
+  void aTextLockedWhileTheEngineAnswersTakesNoStroke() throws Exception {
+    open(KIT);
+    engine.hold();
+    onEdt(() -> paint(0, "stone", "wood"));
+    onEdt(() -> locked = "A review holds this file.");
+    release();
+    assertEquals(KIT, text());
+    assertEquals(List.of("A review holds this file."), reports);
+    assertFalse(pending());
+  }
+
+  @Test
+  void eachStrokeThatLandsGivesTheNextItsOwnTime() throws Exception {
+    open(KIT, 2_000);
+    engine.hold();
+    onEdt(() -> {
+      paint(0, "stone", "wood");
+      return paint(1, "", "wood");
+    });
+    // More than half of the time for each, so both together are past it.
+    Thread.sleep(1_200);
+    // A stroke takes more than one reply. Only the first stroke's are let through.
+    while (!text().contains("|w.|")) {
+      onEdt(() -> {
+        engine.releaseOne();
+        return null;
+      });
+      settle();
+    }
+    Thread.sleep(1_200);
+    assertEquals(List.of(), onEdt(() -> List.copyOf(reports)));
+    release();
+    assertEquals(KIT.replace("|s.|", "|ww|"), text());
+  }
+
+  @Test
+  void aReadTheEngineNeverAnswersIsForgottenWhenAStrokeGivesUpOnIt() throws Exception {
+    open(KIT, 200);
+    engine.hold();
+    onEdt(() -> type("# typed\n", 0));
+    settle();
+    onEdt(() -> paint(0, "stone", "wood"));
+    awaitReport(1);
+    onEdt(() -> {
+      engine.forget();
+      return type("# more\n", 0);
+    });
+    awaitState(() -> kit.current(), "the text to be read again");
+  }
+
+  @Test
+  void aNewConnectionForgetsTheReadItReplaced() throws Exception {
+    open(KIT);
+    engine.hold();
+    onEdt(() -> type("# typed\n", 0));
+    settle();
+    onEdt(() -> {
+      engine.forget();
+      engine.restart();
+      return null;
+    });
+    awaitState(() -> kit.current(), "the text to be read again");
   }
 
   private void open(String content) throws Exception {

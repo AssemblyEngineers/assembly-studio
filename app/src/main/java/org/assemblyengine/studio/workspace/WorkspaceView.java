@@ -3774,7 +3774,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var file = editor.currentFile();
     if (tab != null && isSiteKit(file)) {
       var area = tab.editor.area();
-      kitPanes().showGrid(file, area.getText(), area.getCaretPosition());
+      kitPanes()
+          .showGrid(file, tab.buffer.document().path(), area.getText(), area.getCaretPosition());
     } else if (kitPanes != null) kitPanes.showText(kitPanes.shownView());
   }
 

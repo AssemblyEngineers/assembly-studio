@@ -240,6 +240,23 @@ public final class FakeKitEngine {
     waiting.forEach(Runnable::run);
   }
 
+  /// Releases the reply asked first and keeps holding the rest.
+  public synchronized void releaseOne() {
+    held.removeFirst().run();
+  }
+
+  /// Drops the held replies, as an engine that hung on them would, and answers from now on.
+  public synchronized void forget() {
+    holding = false;
+    held.clear();
+  }
+
+  /// Takes a new connection with no other state between that Studio hears of.
+  public void restart() {
+    generation++;
+    listeners.forEach(Runnable::run);
+  }
+
   /// Releases the held replies with the one asked last first, so an older answer arrives late.
   public synchronized void releaseNewestFirst() {
     holding = false;
