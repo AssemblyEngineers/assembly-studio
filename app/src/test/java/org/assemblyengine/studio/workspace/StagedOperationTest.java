@@ -21,6 +21,7 @@ import static org.assemblyengine.studio.workspace.worldchange.StagedReviewContro
 import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.stageRows;
 import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.stagedRollback;
 import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.text;
+import static org.assemblyengine.studio.workspace.worldchange.StagedReviewControls.whenSubmitEnabled;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -428,13 +429,25 @@ class StagedOperationTest {
       picker(panel, "mutationArtifactPicker").setSelectedItem(plan);
     });
     review(panel);
+    var follow =
+        onEdt(() -> named(panel, JCheckBox.class, box -> "mutationFollowUp".equals(box.getName())));
     SwingUtilities.invokeAndWait(() -> {
-      var follow = named(panel, JCheckBox.class, box -> "mutationFollowUp".equals(box.getName()));
       assertTrue(follow.isVisible() && follow.isSelected());
       follow.doClick(0);
-      assertTrue(WorldChangeTestHooks.button(panel, "mutationSubmit").isEnabled());
-      WorldChangeTestHooks.button(panel, "mutationSubmit").doClick(0);
+      // The site watcher can report a change at any time, as it does soon after a workspace opens,
+      // and Run waits while the form checks its files again. Report one so every run meets that.
+      panel.siteFilesMayHaveChanged(List.of());
+      assertFalse(WorldChangeTestHooks.button(panel, "mutationSubmit").isEnabled());
+      assertTrue(follow.isVisible());
+      assertFalse(follow.isSelected());
     });
+    whenSubmitEnabled(
+        panel,
+        submit -> {
+          assertTrue(follow.isVisible());
+          assertFalse(follow.isSelected());
+          submit.doClick(0);
+        });
   }
 
   private void awaitDeferredApply(MutationPanel panel, MutationRuns runs, String receipt, int count)
