@@ -432,6 +432,25 @@ final class CaptureScenarios {
           stage.hover(top, planPoint(top, 13, 9));
         });
     add(
+        "station-span-side",
+        "The same span in Side",
+        SiteKind.SPAN,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          startSpan(stage);
+          pickSample(stage);
+          stage.run("scene.mode-elevation");
+          var pane = WorkspaceParts.preview(stage.workspace());
+          stage.edt(() -> {
+            pane.sliceView().setSectionZ(6);
+            pane.sliceView().fit();
+          });
+          var side = CaptureStage.ask(pane::sliceView);
+          stage.click(side, sidePoint(side, 5, 4, 6));
+          awaitStations(stage, "To station");
+          stage.hover(side, sidePoint(side, 13, 4, 9));
+        });
+    add(
         "station-range-dialog",
         "The range dialog of the same tool, the path that types the numbers",
         SiteKind.SPAN,
@@ -509,6 +528,14 @@ final class CaptureScenarios {
   private static Point planPoint(SchematicView top, long x, long z) throws Exception {
     return CaptureStage.ask(() -> {
       var middle = top.placementPixel(x, 3, z);
+      return new Point((int) middle[0], (int) middle[1]);
+    });
+  }
+
+  /// The middle of a cell as Side draws it.
+  private static Point sidePoint(SchematicView side, long x, long y, long z) throws Exception {
+    return CaptureStage.ask(() -> {
+      var middle = side.placementPixel(x, y, z);
       return new Point((int) middle[0], (int) middle[1]);
     });
   }
