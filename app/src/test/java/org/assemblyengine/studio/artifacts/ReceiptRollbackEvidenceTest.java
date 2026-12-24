@@ -215,6 +215,7 @@ class ReceiptRollbackEvidenceTest {
             mask(List.of("waterlogged"), List.of()),
             mask(List.of("shape", "waterlogged"), List.of()),
             mask(List.of("waterlogged"), List.of("up")),
+            mask(List.of("waterlogged"), List.of("shape", "up", "north", "east")),
             mask(List.of(), List.of("shape")))) {
       masked(ROLLBACK, wrong);
       saveRollback(Map.of(), undo);
@@ -236,6 +237,37 @@ class ReceiptRollbackEvidenceTest {
     // One property more may be the post of the block, two may not be: the block was not reopened.
     masked(ROLLBACK, mask(List.of("waterlogged", "up", "north"), List.of()));
     saveRollback(Map.of(), List.of(List.of(cell(SLAB, TURNED, STAIRS))));
+    assertMalformed("Invalid rollback request");
+  }
+
+  // Plant: asking for every owned property to stay owned calls this rollback malformed.
+  @Test
+  void takesARollbackThatPredictsAPropertyTheApplyOwned() throws IOException {
+    masked(APPLY, mask(List.of("waterlogged", "half"), List.of("shape")));
+    save(APPLY, "apply", Map.of(), List.of(List.of(cell(SLAB, AIR, STAIRS))));
+
+    masked(ROLLBACK, mask(List.of("waterlogged"), List.of("shape", "half")));
+    saveRollback(Map.of(), List.of(List.of(cell(SLAB, STAIRS, AIR))));
+    assertRecorded();
+  }
+
+  // Plant: never counting a block as reopened allows one property more and calls the first
+  // rollback malformed.
+  @Test
+  void letsARollbackThatLeavesABlocksWriteOverItselfAddTwoProperties() throws IOException {
+    // The apply turns one stair and places another. The rollback leaves the turned one, so it no
+    // longer writes the block over itself.
+    var units = List.of(List.of(cell(SLAB, STAIRS, TURNED)), List.of(cell(BANK, AIR, STAIRS)));
+    masked(APPLY, mask(List.of("waterlogged"), List.of("shape")));
+    save(APPLY, "apply", Map.of(), units);
+    var left = Map.of("left", List.of(left(SLAB, "changed")));
+    var undo = List.of(List.of(cell(BANK, STAIRS, AIR)));
+
+    masked(ROLLBACK, mask(List.of("waterlogged", "up", "north"), List.of()));
+    saveRollback(left, undo);
+    assertRecorded();
+    masked(ROLLBACK, mask(List.of("waterlogged", "up", "north", "east"), List.of()));
+    saveRollback(left, undo);
     assertMalformed("Invalid rollback request");
   }
 

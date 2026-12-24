@@ -1078,21 +1078,41 @@ class ToolSessionTest {
     });
   }
 
-  // Plants: taking lines only from a preview the session shows misses the change during the commit,
-  // since a line is not sent again; keeping the old lines when the list is empty fails the last.
+  // Plants: ignoring the lines of a gesture's reply, or clearing them for a reply that has none,
+  // loses them. Taking lines only from a preview the session shows misses the change during the
+  // commit, since a line is not sent again, and leaving that change unannounced keeps the old note.
   @Test
   void rangeLinesFollowEveryReplyOfThisSessionThatSendsThem() throws Exception {
     edt(() -> {
-      var line = Map.of("range", "height", "start", 0L, "cells", List.of(List.of(1L, 2L, 3L)));
-      var begun = new LinkedHashMap<>(Json.object(BEGUN));
-      begun.put("lines", List.of(line));
-      session.begin(TOOL, TARGET);
-      channel.reply("ae/tool/begin", begun);
-      assertEquals(List.of("height"), session.rangeLines());
+      var line = Map.of("range", "station", "start", 0L, "cells", List.of(List.of(1L, 2L, 3L)));
+      var shown = Map.<String, Object>of("lines", List.of(line));
+      var none = Map.<String, Object>of("lines", List.of());
+      beginGestures(shown);
+      assertEquals(List.of("station"), session.rangeLines());
+
+      session.insert("corner", 1, new Point(2000, 5000, 6000));
+      replyHandled("ae/tool/insert", Map.of());
+      assertEquals(List.of("station"), session.rangeLines());
+      session.insert("corner", 1, new Point(2000, 5000, 6000));
+      replyHandled("ae/tool/insert", none);
+      assertEquals(List.of(), session.rangeLines());
+      session.remove("corner", 1);
+      replyHandled("ae/tool/remove", shown);
+      assertEquals(List.of("station"), session.rangeLines());
+
+      session.pick("targets", List.of("a"));
+      replyInputChanged("ae/tool/pick", Map.of());
+      assertEquals(List.of("station"), session.rangeLines());
+      session.pick("targets", List.of("a"));
+      replyInputChanged("ae/tool/pick", none);
+      assertEquals(List.of(), session.rangeLines());
+      session.range("station", "0", "1");
+      replyInputChanged("ae/tool/range", shown);
+      assertEquals(List.of("station"), session.rangeLines());
 
       var unchanged = preview("1", new Point(3000, 5000, 10000));
       channel.emit("ae/tool/preview", unchanged);
-      assertEquals(List.of("height"), session.rangeLines());
+      assertEquals(List.of("station"), session.rangeLines());
 
       // A preview that arrives while the commit is out is not shown. Its lines still count.
       session.commit();
@@ -1100,18 +1120,40 @@ class ToolSessionTest {
       var moved = new LinkedHashMap<>(preview("1", new Point(3000, 5000, 10000)));
       moved.put(
           "lines", List.of(line, Map.of("range", "cant", "start", 0L, "cells", line.get("cells"))));
+      int before = changes;
       channel.emit("ae/tool/preview", moved);
-      assertEquals(List.of("height", "cant"), session.rangeLines());
+      assertEquals(List.of("station", "cant"), session.rangeLines());
+      assertEquals(before + 1, changes);
 
       var other = new LinkedHashMap<>(preview("2", new Point(3000, 5000, 10000)));
       other.put("lines", List.of());
       channel.emit("ae/tool/preview", other);
-      assertEquals(List.of("height", "cant"), session.rangeLines());
+      assertEquals(List.of("station", "cant"), session.rangeLines());
 
       var gone = new LinkedHashMap<>(preview("1", new Point(3000, 5000, 10000)));
       gone.put("lines", List.of());
       channel.emit("ae/tool/preview", gone);
       assertEquals(List.of(), session.rangeLines());
+    });
+  }
+
+  // Plant: matching the session id alone takes a preview that another connection sent, which
+  // numbers its sessions from the start again.
+  @Test
+  void aPreviewFromAReplacedConnectionIsDroppedBeforeTheHostReportsIt() throws Exception {
+    edt(() -> {
+      begin();
+      var position = session.handles().getFirst().position();
+      int before = changes;
+      channel.generation = 1;
+      var late = new LinkedHashMap<>(preview("1", new Point(3500, 5000, 10000)));
+      late.put(
+          "lines",
+          List.of(Map.of("range", "station", "start", 0L, "cells", List.of(List.of(1L, 2L, 3L)))));
+      channel.emit("ae/tool/preview", late);
+      assertEquals(position, session.handles().getFirst().position());
+      assertEquals(List.of(), session.rangeLines());
+      assertEquals(before, changes);
     });
   }
 
@@ -2085,6 +2127,11 @@ class ToolSessionTest {
   }
 
   private void beginGestures() {
+    beginGestures(Map.of());
+  }
+
+  /// Begins a tool with one pick and one range, with `extra` among what the engine answers.
+  private void beginGestures(Map<String, Object> extra) {
     var info =
         new ToolClient.ToolInfo(
             TOOL.component(),
@@ -2113,7 +2160,42 @@ class ToolSessionTest {
     range.put("name", "station");
     range.put("value", null);
     begun.put("ranges", List.of(range));
+    begun.putAll(extra);
     channel.reply("ae/tool/begin", begun);
+  }
+
+  /// Answers an `ae/tool/insert` or `ae/tool/remove`.
+  private void replyHandled(String method, Map<String, Object> extra) {
+    var state =
+        new LinkedHashMap<>(
+            Json.object(recorded("tool.jsonl", "method", "ae/tool/insert").get("result")));
+    state.putAll(extra);
+    channel.reply(method, state);
+  }
+
+  /// Answers an `ae/tool/pick` or `ae/tool/range`, which says what the picks and ranges are now.
+  private void replyInputChanged(String method, Map<String, Object> extra) {
+    var range = new LinkedHashMap<String, Object>();
+    range.put("name", "station");
+    range.put("value", null);
+    var targets =
+        Map.of(
+            "name",
+            "targets",
+            "kinds",
+            List.of("route"),
+            "min",
+            1L,
+            "max",
+            2L,
+            "elements",
+            List.of("a"));
+    var state = new LinkedHashMap<String, Object>(extra);
+    state.put("handles", Json.object(BEGUN).get("handles"));
+    state.put("overlay", List.of());
+    state.put("picks", List.of(targets));
+    state.put("ranges", List.of(range));
+    channel.reply(method, state);
   }
 
   private static Map<String, Object> gestureReply(String file, String id) {

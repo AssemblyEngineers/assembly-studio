@@ -853,6 +853,26 @@ class ExtensionJobsTest {
     assertTrue(channel.calls.isEmpty());
   }
 
+  // Plant: matching a survey by its name alone says this component has another one's survey.
+  @Test
+  void aSurveyOfTheSameNameInAnotherComponentIsNotThisComponents() throws Exception {
+    open(new JobClient(channel));
+    start(REQUEST);
+    channel
+        .next("ae/job/list")
+        .answer(
+            Map.of(
+                "jobs",
+                List.of(),
+                "surveys",
+                List.of(
+                    Map.of(
+                        "component", "other.survey", "name", "profile", "settings", List.of()))));
+    var failed = await(update -> update.state().equals("failed"));
+    assertEquals(
+        JobPreviews.name(COMPONENT) + " doesn’t provide the requested solver.", failed.message());
+  }
+
   @Test
   void progressRoutesOnlyOwnedIdsAndFollowRegistrationsUnsubscribeIndependently() throws Exception {
     open(new JobClient(channel));
