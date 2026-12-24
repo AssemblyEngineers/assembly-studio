@@ -1,11 +1,16 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.Container;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.reflect.Proxy;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import javax.swing.JTextArea;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.contracts.EngineFinding;
@@ -29,6 +34,54 @@ public final class WorkspaceParts {
 
   public static void close(WorkspaceView view, String pane) {
     view.dockHost().closePane(pane);
+  }
+
+  /// The site's folder.
+  public static Path root(WorkspaceView view) {
+    return view.editorPanel().formatSite();
+  }
+
+  /// Writes a design file that names `section` of `kit`, and waits for nothing.
+  public static void writeBridge(WorkspaceView view, String kit, String section) {
+    try {
+      Files.writeString(
+          root(view).resolve("bridges.ae"),
+          """
+          structure main_span {
+            kit = "%s"
+            section = %s
+          }
+          """
+              .formatted(kit, section));
+    } catch (IOException failure) {
+      throw new UncheckedIOException(failure);
+    }
+    view.run("file.refresh-site");
+  }
+
+  /// Opens Add role as Studio does, over a block list of a few blocks.
+  public static void askForRole(WorkspaceView view) {
+    try {
+      var list = Files.createTempFile("studio-blocks", ".json");
+      list.toFile().deleteOnExit();
+      Files.writeString(
+          list,
+          """
+          {"blocks": {"minecraft:andesite": {}, "minecraft:deepslate_bricks": {},
+           "minecraft:oak_planks": {}, "minecraft:polished_andesite": {}, "minecraft:spruce_log": {},
+           "minecraft:stone": {}, "minecraft:stone_bricks": {}, "minecraft:stone_brick_wall": {}}}
+          """);
+      KitDialogs.addRole(
+              "wall.aekit",
+              Set.of("stone"),
+              KitCommands.blocks(list),
+              (name, block) -> wanted -> CompletableFuture.completedFuture(Optional.empty()),
+              () -> {})
+          .dialog()
+          .showModal(view, "Add role");
+    } catch (IOException failure) {
+      throw new UncheckedIOException(failure);
+    }
   }
 
   public static void openText(WorkspaceView view, Path file) {

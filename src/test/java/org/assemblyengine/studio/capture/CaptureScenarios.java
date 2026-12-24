@@ -5,6 +5,7 @@ import static java.nio.file.StandardOpenOption.APPEND;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.EventQueue;
 import java.awt.Point;
 import java.awt.event.ActionEvent;
 import java.nio.file.Files;
@@ -14,12 +15,14 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import javax.swing.AbstractButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
+import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPopupMenu;
@@ -28,6 +31,7 @@ import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.MenuSelectionManager;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.capture.CaptureScenario.SiteKind;
 import org.assemblyengine.studio.capture.CaptureScenario.Steps;
 import org.assemblyengine.studio.cli.Engine;
@@ -820,6 +824,7 @@ final class CaptureScenarios {
           awaitKit(stage, "kitFinding");
         });
     kitText();
+    kitChanges();
     add(
         "kit-read-only",
         "A locked library's kit, open with no way to paint it",
@@ -864,6 +869,159 @@ final class CaptureScenarios {
           openKit(stage, "wall");
           awaitKit(stage, "kitState");
         });
+  }
+
+  private void kitChanges() {
+    add(
+        "kit-new",
+        "New kit, refusing a name a kit already has",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          stage.await("New kit", () -> available(stage, "kit.new"));
+          stage.open("kit.new");
+          stage.edt(() -> {
+            inDialog(stage, JTextField.class, "kitName").setText("wall");
+            create(stage);
+          });
+          stage.await("the refusal", () -> inDialog(stage, JComponent.class, "kitProblem") != null);
+        });
+    add(
+        "kit-empty",
+        "A kit with no section yet, offering its first",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        CaptureScenarios::openEmptyKit);
+    add(
+        "kit-empty-unsaved",
+        "A kit with a role and no section, not yet saved",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          openEmptyKit(stage);
+          stage.await("Add role", () -> available(stage, "kit.add-role"));
+          stage.open("kit.add-role");
+          stage.edt(() -> create(stage));
+          awaitKit(stage, "kitSave");
+        });
+    kitSectionChanges();
+  }
+
+  private void kitSectionChanges() {
+    add(
+        "kit-section-new",
+        "New section on a kit's grid",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> askOfWall(stage, "kit.new-section"));
+    add(
+        "kit-section-duplicate",
+        "Duplicate section, which asks for the copy's name",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> askOfWall(stage, "kit.duplicate-section"));
+    add(
+        "kit-section-rename",
+        "Rename section, with the element that names it",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> askOfNamedWall(stage, "kit.rename-section"));
+    add(
+        "kit-section-delete",
+        "Delete section, warning of the element that names it",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> askOfNamedWall(stage, "kit.delete-section"));
+    add(
+        "kit-section-menu",
+        "The section list's menu",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          openKit(stage, "wall");
+          awaitKit(stage, "kitGrid");
+          stage.edt(() -> {
+            var sections = stage.named(JList.class, "kitSections");
+            sections.requestFocusInWindow();
+            press(sections, "shift F10");
+          });
+        });
+    add(
+        "kit-role-add",
+        "Add role, with its block picked from a block list",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          openKit(stage, "wall");
+          awaitKit(stage, "kitGrid");
+          EventQueue.invokeLater(() -> WorkspaceParts.askForRole(stage.workspace()));
+          stage.await("the dialog", () -> inDialog(stage, JList.class, "kitBlocks") != null);
+        });
+  }
+
+  private static void openEmptyKit(CaptureStage stage) throws Exception {
+    var root = CaptureStage.ask(() -> WorkspaceParts.root(stage.workspace()));
+    Files.writeString(
+        root.resolve("data/kits/blank.aekit"),
+        "kit blank {\n  version = 1\n  roles = {}\n  legend = {}\n}\n");
+    stage.run("file.refresh-site");
+    openKit(stage, "blank");
+    awaitKit(stage, "kit.new-section");
+  }
+
+  private static void askOfWall(CaptureStage stage, String command) throws Exception {
+    openKit(stage, "wall");
+    awaitKit(stage, "kitGrid");
+    stage.open(command);
+  }
+
+  /// Asks with a design file in the site that names the section on the grid.
+  private static void askOfNamedWall(CaptureStage stage, String command) throws Exception {
+    openKit(stage, "wall");
+    awaitKit(stage, "kitGrid");
+    stage.edt(() -> WorkspaceParts.writeBridge(stage.workspace(), "kits/wall.aekit", "wall"));
+    stage.open(command);
+    // The file is listed a moment after it is written, so a dialog opened before that is asked
+    // again.
+    for (int attempt = 0; attempt < 20; attempt++) {
+      stage.await("the design files to be read", () -> usesRead(stage).isPresent());
+      if (CaptureStage.ask(() -> usesRead(stage).orElse("").contains("main_span"))) return;
+      stage.dismissDialog();
+      Thread.sleep(200);
+      stage.open(command);
+    }
+    throw new IllegalStateException("No dialog named the element.");
+  }
+
+  /// What the open dialog says of the elements that name the section, once it has read them.
+  private static Optional<String> usesRead(CaptureStage stage) {
+    var panel = inDialog(stage, JComponent.class, "kitUses");
+    if (panel == null) return Optional.empty();
+    var said = new StringBuilder();
+    collectText(panel, said);
+    return said.indexOf("Looking for") >= 0 ? Optional.empty() : Optional.of(said.toString());
+  }
+
+  private static void collectText(Component component, StringBuilder into) {
+    if (component instanceof JTextComponent text) into.append(text.getText()).append('\n');
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) collectText(child, into);
+  }
+
+  /// The visible component of this name in an open dialog, or null.
+  private static <T extends Component> T inDialog(CaptureStage stage, Class<T> type, String name) {
+    for (var window : stage.frame().getOwnedWindows()) {
+      if (!window.isShowing()) continue;
+      var found = CaptureStage.named(window, type, name);
+      if (found != null) return found;
+    }
+    return null;
+  }
+
+  /// Presses the primary button of the open dialog.
+  private static void create(CaptureStage stage) {
+    for (var window : stage.frame().getOwnedWindows())
+      if (window.isShowing()) ((JDialog) window).getRootPane().getDefaultButton().doClick(0);
   }
 
   private void kitText() {
