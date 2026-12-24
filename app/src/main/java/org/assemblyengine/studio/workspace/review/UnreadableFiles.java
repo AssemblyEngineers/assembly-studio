@@ -33,8 +33,11 @@ final class UnreadableFiles extends IOException {
     if (!(denied instanceof AccessDeniedException refused)) return problem;
     var path = Path.of(refused.getFile());
     // A file is out of reach too when a folder above it cannot be entered.
-    for (var above = path.getParent(); above != null; above = above.getParent())
-      if (Files.isDirectory(above) && !readable(above)) path = above;
+    // Nothing above the site is the builder's to mend here, and a shared one may not be listable.
+    for (var below = path; below.getParent() != null && !below.equals(site); ) {
+      below = below.getParent();
+      if (Files.isDirectory(below) && !readable(below)) path = below;
+    }
     // A refused write can name a file that is not there yet, which nothing has to read.
     if (!Files.exists(path) || readable(path)) return problem;
     return new UnreadableFiles(named(path, site), problem);
