@@ -185,10 +185,11 @@ class HeldReviewTest {
   }
 
   /// A disk that ignores case still finds the kit, and one that tells the names apart does not, as
-  /// when the kit is gone. Studio reads `data` under no other name, so each says the same.
+  /// when the kit is gone. Studio reads `data` under no other name, so each says the same, and a
+  /// close by copies waits for the name.
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
-  void aRenamedDataFolderIsNamedAsTheReasonAndCopiesStillEndTheReview(boolean thereToo)
+  void aRenamedDataFolderIsNamedAsTheReasonUntilItIsNamedDataAgain(boolean thereToo)
       throws Exception {
     var proposal = heldForALink();
     Files.delete(path(WALL));
@@ -203,8 +204,14 @@ class HeldReviewTest {
         "Data must be spelled data. Rename that folder, then choose Undo changes.",
         held.advice("Undo changes"));
     assertEquals(List.of(held), open().unrestored());
-    var saved = savesAndCloses(proposal, "wall\n");
-    assertEquals(List.of(WALL), saved.kits());
+    var refused =
+        assertThrows(IOException.class, () -> proposal.saveCopiesAndClose(Optional.empty()));
+    assertEquals("Data must be spelled data. Rename it, then try again.", refused.getMessage());
+    assertTrue(proposal.isOpen());
+    rename("Data", "data");
+    if (thereToo) proposal.reject();
+    else assertEquals(List.of(WALL), savesAndCloses(proposal, "wall\n").kits());
+    assertFalse(proposal.isOpen());
   }
 
   @Test
@@ -434,6 +441,26 @@ class HeldReviewTest {
 
     assertEquals(Proposal.AcceptanceKind.CHECKPOINT, closed.accepted().kind());
     undoTheClose(restarted ? open() : proposal, restarted ? null : closed.accepted(), old);
+  }
+
+  @Test
+  void aDataFolderSpelledOtherwiseKeepsTheReviewOpenUntilItIsRenamed() throws Exception {
+    var old = layOutDesigns();
+    var proposal = open();
+    proposal.startAgentTurn(Optional.empty());
+    changeDesigns();
+    linkAway(WALL);
+    rename("data", "Data");
+
+    var refused =
+        assertThrows(IOException.class, () -> proposal.saveCopiesAndClose(Optional.empty()));
+
+    assertEquals("Data must be spelled data. Rename it, then try again.", refused.getMessage());
+    assertTrue(proposal.isOpen());
+    assertFalse(Files.exists(path("saved-kits")));
+    rename("Data", "data");
+    var closed = proposal.saveCopiesAndClose(Optional.empty());
+    undoTheClose(proposal, closed.accepted(), old);
   }
 
   /// A data file the new checkpoint left out would look changed to the undo, which would refuse.
