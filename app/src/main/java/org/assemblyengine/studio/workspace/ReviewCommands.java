@@ -59,6 +59,7 @@ final class ReviewCommands {
         ProposalController.UNDO_KEEP,
         ProposalController.REDO_KEEP,
         ProposalController.CLOSE_UNCHANGED,
+        ProposalController.SAVE_COPIES,
         "review.return-to-chat",
         "checkpoint.recover");
     commands.bind(

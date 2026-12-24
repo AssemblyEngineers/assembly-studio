@@ -195,6 +195,7 @@ final class ReviewPane extends ToolWindow {
   private final JLabel checkpointSavedAt = Ui.small("", "text-secondary");
   private final JLabel summary = Ui.small("", "text-primary");
   private final Prose designNote = Prose.small("", "text-secondary");
+  private final HeldKits heldKits;
   private final Map<ReviewView, JToggleButton> viewButtons = new EnumMap<>(ReviewView.class);
   private final JButton refreshButton =
       Buttons.quiet(Icons.get("reload"), "Refresh", Buttons.Height.COMPACT);
@@ -319,6 +320,12 @@ final class ReviewPane extends ToolWindow {
     proposalFiles.findingActivated = host::findingActivated;
     setName("reviewPane");
     var gap = StudioTheme.px("space-6");
+    var saveCopies =
+        Buttons.secondary(
+            Actions.get(ProposalController.SAVE_COPIES).name(), Buttons.Height.COMPACT);
+    heldKits =
+        new HeldKits(actionButton(ProposalController.SAVE_COPIES, saveCopies, "reviewSaveCopies"));
+    heldKits.setName("reviewHeldKits");
 
     var nonePanel = emptyCard();
     reviewTitle.setName("reviewSourceTitle");
@@ -450,7 +457,7 @@ final class ReviewPane extends ToolWindow {
     top.add(Ui.row(0, refreshButton), BorderLayout.EAST);
     var details = new WrapRow(StudioTheme.px("space-12"), checkpointSavedAt, summary);
     var switcher = new WrapRow(StudioTheme.px("space-4"), views.toArray(Component[]::new));
-    return Ui.stack(gap, reviewTitle, extension, top, details, designNote, switcher);
+    return Ui.stack(gap, reviewTitle, extension, top, details, heldKits, designNote, switcher);
   }
 
   private static <T> JList<T> fitList(DefaultListModel<T> model) {
@@ -1201,6 +1208,8 @@ final class ReviewPane extends ToolWindow {
     designNote.getAccessibleContext().setAccessibleName(note);
     StudioTheme.fg(designNote, unsaved ? "warning-text" : "text-secondary");
     designNote.setVisible(!note.isEmpty());
+    var undo = buttons.get(REJECT).getText().replace("…", "");
+    heldKits.show(next.compared().unrestored(), undo);
     tabs.setToolTipTextAt(0, checkpoint && !compared && !cellNote.isBlank() ? cellNote : null);
     changes.setVisible(!checkpoint || compared);
     if (checkpoint && !compared) changes.showMessage("", "");
@@ -1255,7 +1264,11 @@ final class ReviewPane extends ToolWindow {
     fileScroll.setPreferredSize(
         new Dimension(0, ListRows.height() * Math.min(files.size(), FILE_ROWS) + 1));
     tabs.setTitleAt(1, files.isEmpty() ? "Files" : "Files " + files.size());
-    if (refresh == Refresh.SAME_FILES) return;
+    if (refresh == Refresh.SAME_FILES) {
+      // With no file to select, what the empty page says can still change.
+      if (files.isEmpty()) showDiff(null);
+      return;
+    }
     if (selectedPath != null) selectFile(selectedPath);
     if (fileList.isSelectionEmpty() && !files.isEmpty()) fileList.setSelectedIndex(0);
     showDiff(fileList.getSelectedValue());
@@ -1279,7 +1292,10 @@ final class ReviewPane extends ToolWindow {
   }
 
   static String withReferences(String message, Review review) {
-    var left = review.compared().leftAlone();
+    // A held kit is named, with what to do about it, on its own.
+    var held = review.compared().unrestored().stream().map(LeftAlone::path).toList();
+    var left =
+        review.compared().leftAlone().stream().filter(file -> !held.contains(file.path())).toList();
     if (!left.isEmpty()) {
       String kept =
           "Studio can’t restore these files and leaves them as they are:\n"
@@ -1379,16 +1395,18 @@ final class ReviewPane extends ToolWindow {
     diffHolder.removeAll();
     if (file == null) {
       boolean unchanged = review != null && review.files().isEmpty();
+      var heading = unchanged ? "No files changed" : "No file selected";
+      var text =
+          unchanged
+              ? "No files changed since the checkpoint."
+              : "Select a file to see its changes.";
+      if (unchanged && !review.compared().unrestored().isEmpty()) {
+        heading = "Kits held";
+        text = "The kits named above are not back yet.";
+      }
       diffHolder.add(
           new EmptyState(
-              "design-file",
-              Ui.heading(unchanged ? "No files changed" : "No file selected"),
-              Ui.small(
-                  unchanged
-                      ? "No files changed since the checkpoint."
-                      : "Select a file to see its changes.",
-                  "text-secondary"),
-              null),
+              "design-file", Ui.heading(heading), Ui.small(text, "text-secondary"), null),
           BorderLayout.CENTER);
     } else if (!showingCheckpoint()) {
       diffHolder.add(fileComparison.body(), BorderLayout.CENTER);

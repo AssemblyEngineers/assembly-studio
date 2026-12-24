@@ -432,7 +432,10 @@ final class DisplayedReview {
               ProposalController.UNDO_KEEP ->
               file;
           case ProposalController.REDO_KEEP -> displayedRedo;
-          case ProposalController.CLOSE_UNCHANGED, ProposalController.REVIEW_FILES -> wholeReview;
+          case ProposalController.CLOSE_UNCHANGED,
+              ProposalController.SAVE_COPIES,
+              ProposalController.REVIEW_FILES ->
+              wholeReview;
           case ProposalController.ACCEPT, ProposalController.REJECT -> decision;
           default -> null;
         };

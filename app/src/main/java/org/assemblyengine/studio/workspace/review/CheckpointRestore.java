@@ -159,6 +159,17 @@ final class CheckpointRestore {
           null);
       return;
     }
+    // A refusal is in words for the builder, so it shows without opening Details.
+    if (failure instanceof CheckpointStore.Refused) {
+      steps.problem(
+          "Studio couldn’t restore these files.",
+          failure.getMessage(),
+          failure.toString(),
+          null,
+          null,
+          null);
+      return;
+    }
     steps.problem(
         "Studio couldn’t restore these files. Review them again.",
         failure.toString(),

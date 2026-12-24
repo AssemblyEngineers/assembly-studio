@@ -32,6 +32,7 @@ import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.checkpoint.LeftAlone;
+import org.assemblyengine.studio.checkpoint.SavedKits;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
@@ -110,6 +111,7 @@ public final class ProposalController
   public static final String UNDO_KEEP = "review.undo-keep";
   public static final String REDO_KEEP = "review.redo-keep";
   public static final String CLOSE_UNCHANGED = "review.close-unchanged";
+  public static final String SAVE_COPIES = "review.save-copies";
   static final String REVEAL_CHANGE = "review.reveal-change";
   static final String RETURN_TO_CHAT = EditorComparison.RETURN_TO_CHAT;
 
@@ -624,6 +626,7 @@ public final class ProposalController
       }
       case UNDO_KEEP, REDO_KEEP -> keepChangeReason(id.equals(REDO_KEEP));
       case CLOSE_UNCHANGED -> closeUnchangedReason();
+      case SAVE_COPIES -> saveCopiesReason();
       case REVEAL_CHANGE ->
           !displayed.evidenceAvailable()
                   || (pane.addresses().selected() == null && pane.changeTree().selected().isEmpty())
@@ -643,6 +646,7 @@ public final class ProposalController
       case REJECT_CHANGE -> run("proposal.reject-file");
       case UNDO_KEEP, REDO_KEEP -> changeKeep(id.equals(REDO_KEEP));
       case CLOSE_UNCHANGED -> closeUnchangedReview();
+      case SAVE_COPIES -> saveCopiesAndClose();
       case REVEAL_CHANGE -> {
         if (pane.showingAgent() && comparison.paused()) reviewReturn.showReview(false);
         var address = pane.addresses().selected();
@@ -758,6 +762,13 @@ public final class ProposalController
     if (solves.open() || !pane.showingAgent()) return "Open the agent’s changes in Review.";
     var block = displayed.decisions().closeUnchangedBlock();
     return block == null ? agentFinishReason() : block.reason();
+  }
+
+  private String saveCopiesReason() {
+    var shown = review();
+    if (solves.open() || shown == null || shown.compared().unrestored().isEmpty())
+      return "No kit is holding this review open.";
+    return agentOwnsDisk() ? "Wait for Studio to finish opening the agent’s changes." : null;
   }
 
   private String agentFinishReason() {
@@ -1467,6 +1478,35 @@ public final class ProposalController
         problem -> finishAgentReviewFailed(problem, "Studio couldn’t close the unchanged review."));
   }
 
+  /// Closes a held review by way of copies, which changes no file the site has.
+  private void saveCopiesAndClose() {
+    var owner = proposal();
+    boolean agent = owner.view().agentReview();
+    boolean reopened = owner.reopened();
+    beginReviewDecision();
+    steps.checkpointStep(
+        owner::saveCopiesAndClose,
+        saved -> {
+          if (reopened) history.dropReopened();
+          closeReview();
+          var says = "Review closed. " + copiesMade(saved);
+          // Kept until dismissed, since it is the one place that says where the copies are.
+          status.result(says);
+          if (agent) agentOutcome.accept(says);
+        },
+        problem ->
+            finishAgentReviewFailed(problem, problem.getMessage() + " The review stays open."));
+  }
+
+  private static String copiesMade(SavedKits saved) {
+    if (saved.kits().isEmpty()) return "Every kit it held is on the site.";
+    var what =
+        saved.kits().size() == 1
+            ? "A copy of " + saved.kits().getFirst() + " is"
+            : "Copies of " + saved.kits().size() + " kits are";
+    return what + " in " + saved.folder() + ".";
+  }
+
   private void finishKeptReview(Decision decision, DecisionSubject subject) {
     var owner = proposal();
     keepFileStep(
@@ -1878,7 +1918,7 @@ public final class ProposalController
             redo ? "Solve accepted again." : "Solve undone. The earlier files are back in place.");
       } else if (redo) {
         closeReview();
-        decided(decision.agent(), ProposalHistory.keptMessage(decision));
+        sayKept(decision);
       } else {
         // The decision comes back where the builder is working: Command Z does not
         // move focus into Review.
@@ -1888,6 +1928,18 @@ public final class ProposalController
       }
       open.refreshActions();
       open.changed();
+    }
+  }
+
+  /// A file Keep left is named in the message until the next step, and Details lists every one,
+  /// since the status bar cuts a long list short.
+  private void sayKept(Proposal.Acceptance decision) {
+    var says = ProposalHistory.keptMessage(decision);
+    var left = ProposalHistory.leftByKeep(decision);
+    if (left.isEmpty()) decided(decision.agent(), says);
+    else {
+      steps.problem(says, LeftAlone.list(left, Integer.MAX_VALUE, "\n"), null, null, null);
+      if (decision.agent()) agentOutcome.accept(says);
     }
   }
 

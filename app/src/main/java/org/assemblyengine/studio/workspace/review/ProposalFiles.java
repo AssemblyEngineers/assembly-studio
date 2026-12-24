@@ -124,6 +124,8 @@ final class ProposalFiles extends StudioPanel {
   private final Map<String, Counts> counts = new HashMap<>();
   private final JButton accept, reject, acceptAll, rejectAll;
   private final JButton closeUnchanged;
+  private final JButton saveCopies;
+  private final HeldKits heldKits;
   private final JButton undoKeep, redoKeep;
   private final JPanel fileActions, keptFileActions;
   private final JPanel comments = new StudioPanel(new BorderLayout());
@@ -159,6 +161,13 @@ final class ProposalFiles extends StudioPanel {
             ProposalController.CLOSE_UNCHANGED,
             Buttons.primary(
                 Actions.get(ProposalController.CLOSE_UNCHANGED).name(), Buttons.Height.COMPACT));
+    saveCopies =
+        action(
+            ProposalController.SAVE_COPIES,
+            Buttons.secondary(
+                Actions.get(ProposalController.SAVE_COPIES).name(), Buttons.Height.COMPACT));
+    heldKits = new HeldKits(saveCopies);
+    heldKits.setName("agentHeldKits");
     addresses.onSelect(change -> addressSelected.accept(change));
     changesTitle.setName("agentChangesTitle");
     setupFileList();
@@ -256,6 +265,7 @@ final class ProposalFiles extends StudioPanel {
         Ui.stack(
             gap,
             Ui.title(ReviewPane.Source.AGENT.title()),
+            heldKits,
             findingSection,
             conflictCard,
             addressSection,
@@ -569,12 +579,11 @@ final class ProposalFiles extends StudioPanel {
   }
 
   private void showDecisionScope(String finishAdvice) {
+    var held = review.compared().unrestored();
+    heldKits.show(held, "Undo changes");
     var pending = pending();
     int undecided = pending.size();
-    var finish =
-        reopened
-            ? null
-            : ReviewDecisions.finish(pending, decisions, !review.compared().unrestored().isEmpty());
+    var finish = reopened ? null : ReviewDecisions.finish(pending, decisions, !held.isEmpty());
     remaining.setText(files(undecided) + " to decide");
     remaining.setVisible(!reopened && finish == null);
     showProgress(rows.size() - undecided, rows.size(), !reopened && finish == null);
@@ -588,8 +597,12 @@ final class ProposalFiles extends StudioPanel {
     if (reopened)
       help =
           "Keep changes puts back all the saved changes in this review. It can also bring back"
-              + " unsaved edits undone at the same time. Undo changes closes this review and"
-              + " leaves your files and open edits as they are.";
+              + " unsaved edits undone at the same time. "
+              + (held.isEmpty()
+                  ? "Undo changes closes this review and leaves your files and open edits as they"
+                      + " are."
+                  : "Undo changes puts back the kits it can and closes this review once none is"
+                      + " missing.");
     else if (finish == Finish.UNCHANGED)
       help = "The saved files match the checkpoint. You can close this review and keep working.";
     else if (finish == Finish.UNRESTORED)
@@ -929,7 +942,7 @@ final class ProposalFiles extends StudioPanel {
       Buttons.block(button, why);
       describeFileAction(button, row, why);
     }
-    for (var b : List.of(acceptAll, rejectAll, openConflict, closeUnchanged)) {
+    for (var b : List.of(acceptAll, rejectAll, openConflict, closeUnchanged, saveCopies)) {
       Buttons.block(b, unavailableReason(b));
     }
     showDecisionBlocked();

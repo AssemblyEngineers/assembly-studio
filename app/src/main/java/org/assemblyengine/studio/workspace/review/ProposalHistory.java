@@ -86,10 +86,20 @@ final class ProposalHistory {
     return "Changes kept." + leftAsTheyWere(decision, decision.files().after());
   }
 
+  /// The files Keep left that the accepted side does not hold.
+  static List<LeftAlone> leftByKeep(Proposal.Acceptance decision) {
+    return stayed(decision, decision.files().after());
+  }
+
+  private static List<LeftAlone> stayed(Proposal.Acceptance decision, Checkpoint side) {
+    return decision.files().leftAlone().stream()
+        .filter(file -> !side.contains(file.path()))
+        .toList();
+  }
+
   /// Names the kits a replay toward `side` neither removed nor wrote over, or says nothing.
   private static String leftAsTheyWere(Proposal.Acceptance decision, Checkpoint side) {
-    var stayed =
-        decision.files().leftAlone().stream().filter(file -> !side.contains(file.path())).toList();
+    var stayed = stayed(decision, side);
     return stayed.isEmpty()
         ? ""
         : " Some files were left as they are: " + LeftAlone.list(stayed, 3, ", ") + ".";
