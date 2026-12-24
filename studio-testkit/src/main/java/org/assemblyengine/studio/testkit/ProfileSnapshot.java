@@ -7,37 +7,60 @@ import java.util.OptionalDouble;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.api.ProfileSource;
 
-/// What one profile source supplied when [FakeStudioContext] last read it.
-///
-/// @param lines the runs in the source's order
-/// @param bands the fills in drawing order
-/// @param markers the markers, whose ids are distinct
-/// @param element the element the source is tied to, or empty for a source shown whatever is
-///   selected
-/// @param selectedAt where the source marks the current selection, or empty
-/// @param sideOn whether the source asked for one scale on both axes
-public record ProfileSnapshot(
-    List<ProfileSource.Line> lines,
-    List<ProfileSource.Band> bands,
-    List<ProfileSource.Marker> markers,
-    Optional<String> element,
-    OptionalDouble selectedAt,
-    boolean sideOn) {
-  /// Copies the lists so that a source that changes its own cannot change what was read.
-  ///
-  /// @param lines the runs
-  /// @param bands the fills
-  /// @param markers the markers
-  /// @param element the element, or empty
-  /// @param selectedAt the marked distance, or empty
-  /// @param sideOn the scale request
-  /// @throws NullPointerException if a list, an entry or an optional is null
-  public ProfileSnapshot {
-    lines = List.copyOf(lines);
-    bands = List.copyOf(bands);
-    markers = List.copyOf(markers);
-    Objects.requireNonNull(element, "element");
-    Objects.requireNonNull(selectedAt, "selectedAt");
+/// What one profile source supplied when [FakeStudioContext] last read it. Compare its parts: two
+/// snapshots are equal only if they are one object.
+public final class ProfileSnapshot {
+  private final List<ProfileSource.Line> lines;
+  private final List<ProfileSource.Band> bands;
+  private final List<ProfileSource.Marker> markers;
+  private final Optional<String> element;
+  private final OptionalDouble selectedAt;
+  private final boolean sideOn;
+
+  // Copies the lists so that a source that changes its own cannot change what was read.
+  ProfileSnapshot(
+      List<ProfileSource.Line> lines,
+      List<ProfileSource.Band> bands,
+      List<ProfileSource.Marker> markers,
+      Optional<String> element,
+      OptionalDouble selectedAt,
+      boolean sideOn) {
+    this.lines = List.copyOf(lines);
+    this.bands = List.copyOf(bands);
+    this.markers = List.copyOf(markers);
+    this.element = Objects.requireNonNull(element, "element");
+    this.selectedAt = Objects.requireNonNull(selectedAt, "selectedAt");
+    this.sideOn = sideOn;
+  }
+
+  /// {@return the runs in the source's order}
+  public List<ProfileSource.Line> lines() {
+    return lines;
+  }
+
+  /// {@return the fills in drawing order}
+  public List<ProfileSource.Band> bands() {
+    return bands;
+  }
+
+  /// {@return the markers, whose ids are distinct}
+  public List<ProfileSource.Marker> markers() {
+    return markers;
+  }
+
+  /// {@return the element the source is tied to, or empty for a source shown whatever is selected}
+  public Optional<String> element() {
+    return element;
+  }
+
+  /// {@return where the source marks the current selection, or empty}
+  public OptionalDouble selectedAt() {
+    return selectedAt;
+  }
+
+  /// {@return whether the source asked for one scale on both axes}
+  public boolean sideOn() {
+    return sideOn;
   }
 
   // Where the section ends: the furthest distance anything here reaches.

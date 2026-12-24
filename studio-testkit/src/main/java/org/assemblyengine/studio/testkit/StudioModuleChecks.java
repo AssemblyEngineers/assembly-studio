@@ -30,7 +30,10 @@ public final class StudioModuleChecks {
   public static void assertClosesCleanly(StudioModule module, FakeStudioContext context) {
     Edt.call(() -> {
       var cleanup = new Failures();
-      cleanup.run(() -> module.start(context));
+      cleanup.run(() -> {
+        module.start(context);
+        context.mounted();
+      });
       cleanup.run(() -> module.close());
       if (!cleanup.failed()) {
         cleanup.run(() -> {

@@ -25,12 +25,15 @@ final class DrawnContributions {
     final List<Runnable> listeners = new ArrayList<>();
     final List<String> reads = new ArrayList<>();
     Runnable onPick = () -> {};
+    Runnable onRead = () -> {};
 
     @Override
     public List<Line> lines() {
       reads.add("lines");
       if (failure != null) throw failure;
-      return lines;
+      var read = lines;
+      onRead.run();
+      return read;
     }
 
     @Override
