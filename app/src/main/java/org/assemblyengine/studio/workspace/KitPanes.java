@@ -127,6 +127,7 @@ final class KitPanes implements AutoCloseable {
   private int batches;
   // The `.aekit` kits whose tab is on its way, by canonical path.
   private final Map<Path, Opening> opening = new HashMap<>();
+  private final KitUseTitles uses;
 
   /// An open of a kit that has no tab yet, which later requests for the file join.
   private static final class Opening {
@@ -147,6 +148,28 @@ final class KitPanes implements AutoCloseable {
     this.places = places;
     this.root = root.toAbsolutePath().normalize();
     unsavedDecision = places.askUnsavedKit();
+    uses = new KitUseTitles(places.language(), places.users(), this::retitle);
+  }
+
+  /// Counts again which elements use the open kits, for their panes' titles.
+  void elementsChanged() {
+    if (!closed && !open.isEmpty()) uses.refresh();
+  }
+
+  private void retitle() {
+    for (var kit : open.values()) {
+      Component body = kit.view() != null ? kit.view() : kit.editor();
+      if (!(SwingUtilities.getAncestorOfClass(ToolWindow.class, body) instanceof ToolWindow pane))
+        continue;
+      var title = title(kit.file());
+      if (title.equals(pane.getClientProperty(PaneSpec.TITLE_PROPERTY))) continue;
+      pane.putClientProperty(PaneSpec.TITLE_PROPERTY, title);
+      places.dock().paneTitleChanged(kit.paneId());
+    }
+  }
+
+  private String title(Path file) {
+    return "Kit " + file.getFileName() + uses.suffix(file);
   }
 
   /// The action and editors for a single mounted format publication.
@@ -360,7 +383,7 @@ final class KitPanes implements AutoCloseable {
       owed = awaited.owed();
     }
     try {
-      register(kit, relative, view);
+      register(kit, view);
       if (open.get(path) != kit) return;
       reveal(kit, owed);
       view.start();
@@ -888,7 +911,7 @@ final class KitPanes implements AutoCloseable {
     try {
       if (first) registerSave();
       if (opened(editor) == null) return;
-      register(kit, relative, editor);
+      register(kit, editor);
       if (opened(editor) != null) {
         places.dock().focusPane(id);
         editor.grid().requestFocusInWindow();
@@ -929,10 +952,10 @@ final class KitPanes implements AutoCloseable {
                 .availableWhen(this::saveUnavailable));
   }
 
-  private void register(OpenKit kit, Path relative, Component body) {
+  private void register(OpenKit kit, Component body) {
     var window = new ToolWindow(kit.paneId(), "Kit", "inspect");
     window.body().add(body, BorderLayout.CENTER);
-    window.putClientProperty(PaneSpec.TITLE_PROPERTY, "Kit " + relative.getFileName());
+    window.putClientProperty(PaneSpec.TITLE_PROPERTY, title(kit.file()));
     // A pane given up a moment ago may still be listed under this id.
     places.panes().remove(kit.paneId());
     places
@@ -948,6 +971,7 @@ final class KitPanes implements AutoCloseable {
                 true,
                 null,
                 window));
+    uses.refresh();
   }
 
   List<KitEditor> editors() {
