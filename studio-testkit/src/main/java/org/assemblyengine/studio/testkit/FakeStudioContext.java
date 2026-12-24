@@ -32,8 +32,9 @@ import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
 
 /// A recording host for testing a module with supplied site and workspace state. Make UI calls and
-/// change fixtures on the Swing event dispatch thread (EDT). The fake enforces the EDT rule for
-/// selected operations only. Use [#runBackgroundTasks()] off the EDT to deliver queued work.
+/// change fixtures on the Swing event dispatch thread (EDT). What a module calls, the fake refuses
+/// on the thread Studio refuses it on: registrations, services and closing a handle off the EDT,
+/// and blocking site reads on it. Use [#runBackgroundTasks()] off the EDT to deliver queued work.
 ///
 /// The fake has no Engine or editor and reads site content from memory. It records contributions
 /// without mounting them and skips Studio's full contribution and site path validation. Use
@@ -94,24 +95,25 @@ public final class FakeStudioContext implements StudioContext {
       new Tokens() {
         @Override
         public java.awt.Color color(String name) {
-          requireOpen();
+          requireUi();
           return themeTokens.color(name);
         }
 
         @Override
         public java.awt.Font type(String name) {
-          requireOpen();
+          requireUi();
           return themeTokens.type(name);
         }
 
         @Override
         public int size(String name) {
-          requireOpen();
+          requireUi();
           return themeTokens.size(name);
         }
 
         @Override
         public Registration listen(Runnable changed) {
+          requireUi();
           Objects.requireNonNull(changed);
           return themeListeners.add("token listener", ignored -> changed.run());
         }
@@ -259,14 +261,15 @@ public final class FakeStudioContext implements StudioContext {
   /// @return a service for reading current findings and subscribing to later replacements
   @Override
   public Workspace.Findings findings() {
-    requireOpen();
+    requireUi();
     return new Workspace.Findings() {
       public List<Workspace.Finding> current(String element) {
-        requireOpen();
+        requireUi();
         return findings.stream().filter(f -> f.element().equals(element)).toList();
       }
 
       public Registration listen(String element, Consumer<List<Workspace.Finding>> listener) {
+        requireUi();
         Objects.requireNonNull(listener);
         return findingListeners.add(
             "findings listener", ignored -> listener.accept(current(element)));
@@ -302,7 +305,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @throws IllegalArgumentException if a pane with that ID is already registered
   @Override
   public Registration pane(Contributions.Pane pane) {
-    requireOpen();
+    requireUi();
     if (panes.putIfAbsent(pane.id(), pane) != null)
       throw new IllegalArgumentException("Duplicate pane: " + pane.id());
     return register("pane " + pane.id(), () -> panes.remove(pane.id()));
@@ -314,6 +317,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @return the handle for releasing the group record
   @Override
   public Registration toolbar(Contributions.ToolbarGroup group) {
+    requireUi();
     return register("toolbar " + group.id(), () -> {});
   }
 
@@ -323,6 +327,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @return the handle for releasing the section record
   @Override
   public Registration inspector(Contributions.InspectorSection section) {
+    requireUi();
     return register("inspector " + section.id(), () -> {});
   }
 
@@ -563,7 +568,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @throws IllegalArgumentException if a viewport tool with that ID is already registered
   @Override
   public Viewport.ToolRegistration tool(Viewport.Tool tool) {
-    requireOpen();
+    requireUi();
     var listeners = new Listeners<Viewport.Finished>();
     if (finished.putIfAbsent(tool.id(), listeners) != null)
       throw new IllegalArgumentException("Duplicate tool: " + tool.id());
@@ -577,18 +582,19 @@ public final class FakeStudioContext implements StudioContext {
     return new Viewport.ToolRegistration() {
       @Override
       public Optional<String> unavailableReason() {
-        requireOpen();
+        requireUi();
         return tool.unavailableReason().get();
       }
 
       @Override
       public void requestActivation() {
-        requireOpen();
+        requireUi();
         if (!handle.isLive()) throw new IllegalStateException("Tool is closed");
       }
 
       @Override
       public Registration listenFinished(Consumer<Viewport.Finished> listener) {
+        requireUi();
         if (!handle.isLive()) throw new IllegalStateException("Tool is closed");
         return listeners.add("tool finish listener", listener);
       }
@@ -628,17 +634,17 @@ public final class FakeStudioContext implements StudioContext {
   /// @throws IllegalArgumentException if the ID is already registered
   @Override
   public Registration overlay(String id, Supplier<Viewport.Overlay> overlay) {
-    requireOpen();
+    requireUi();
     Objects.requireNonNull(overlay);
     requireNewDrawingId(id);
     overlays.put(id, overlay);
     return register("overlay " + id, () -> overlays.remove(id));
   }
 
-  /// Subscribes to the source and, when called on the EDT, reads it. The source is read again only
-  /// after it signals a change, so a module that changes what it draws without signalling keeps the
-  /// old drawing here as it does in Studio. A read that fails is thrown by [#readProfile] and the
-  /// other calls that need the source, never by this one.
+  /// Subscribes to the source and reads it. The source is read again only after it signals a
+  /// change, so a module that changes what it draws without signalling keeps the old drawing here
+  /// as it does in Studio. A read that fails is thrown by [#readProfile] and the other calls that
+  /// need the source, never by this one.
   ///
   /// @param id module-local ID, distinct among this context's overlays and profile sources
   /// @param source provider of the profile and its subscription
@@ -646,7 +652,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @throws IllegalArgumentException if the ID is already registered
   @Override
   public Registration profile(String id, ProfileSource source) {
-    requireOpen();
+    requireUi();
     Objects.requireNonNull(source);
     requireNewDrawingId(id);
     var feed = profiles.feed(source);
@@ -884,7 +890,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @throws IllegalArgumentException if the same directory string is already registered
   @Override
   public Registration checkpointStore(String directory) {
-    requireOpen();
+    requireUi();
     if (!checkpointStores.add(directory))
       throw new IllegalArgumentException("Duplicate checkpoint store: " + directory);
     return register("checkpoint store " + directory, () -> checkpointStores.remove(directory));
@@ -894,16 +900,17 @@ public final class FakeStudioContext implements StudioContext {
   /// current state separately, including the selection published by a finished tool.
   @Override
   public Workspace.Selection selection() {
-    requireOpen();
+    requireUi();
     return new Workspace.Selection() {
       @Override
       public Workspace.Selected current() {
-        requireOpen();
+        requireUi();
         return selected;
       }
 
       @Override
       public Registration listen(Consumer<Workspace.Selected> listener) {
+        requireUi();
         return selections.add("selection listener", listener);
       }
     };
@@ -913,22 +920,23 @@ public final class FakeStudioContext implements StudioContext {
   /// listeners} The initial eye and target are both at the origin.
   @Override
   public Workspace.Camera camera() {
-    requireOpen();
+    requireUi();
     return new Workspace.Camera() {
       @Override
       public Workspace.CameraPlace current() {
-        requireOpen();
+        requireUi();
         return place;
       }
 
       @Override
       public Registration listen(Consumer<Workspace.CameraPlace> listener) {
+        requireUi();
         return cameras.add("camera listener", listener);
       }
 
       @Override
       public void requestMove(Workspace.CameraPlace value) {
-        requireOpen();
+        requireUi();
         place = value;
         cameras.publish(value);
       }
@@ -951,25 +959,25 @@ public final class FakeStudioContext implements StudioContext {
   /// @return the fixture-backed site service
   @Override
   public SiteFiles siteFiles() {
-    requireOpen();
+    requireUi();
     return new SiteFiles() {
       @Override
       public List<String> list(String directory) {
-        requireOpen();
+        requireBlockingRead();
         String prefix = directory.isEmpty() ? "" : directory + "/";
         return files.keySet().stream().filter(file -> file.startsWith(prefix)).sorted().toList();
       }
 
       @Override
       public String readText(String file) throws FileNotFoundException {
-        requireOpen();
+        requireBlockingRead();
         if (!files.containsKey(file)) throw new FileNotFoundException(file);
         return files.get(file);
       }
 
       @Override
       public byte[] readBytes(String file, int maxBytes) throws IOException {
-        requireOpen();
+        requireBlockingRead();
         if (maxBytes < 0) throw new IllegalArgumentException("Negative byte limit");
         var recorded = binaryFiles.get(file);
         var bytes = recorded != null ? recorded : readText(file).getBytes(StandardCharsets.UTF_8);
@@ -979,9 +987,7 @@ public final class FakeStudioContext implements StudioContext {
 
       @Override
       public String readDesignText(String file) throws FileNotFoundException {
-        requireOpen();
-        if (javax.swing.SwingUtilities.isEventDispatchThread())
-          throw new IllegalStateException("Blocking site reads require a background thread");
+        requireBlockingRead();
         if (!file.endsWith(".ae")) throw new IllegalArgumentException("A design file is required.");
         var text = buffers.get(file);
         return text != null ? text : readText(file);
@@ -999,15 +1005,14 @@ public final class FakeStudioContext implements StudioContext {
 
       @Override
       public Registration listenDesignChanges(Runnable listener) {
+        requireUi();
         Objects.requireNonNull(listener);
         return designListeners.add("design listener", ignored -> listener.run());
       }
 
       @Override
       public AppliedReceipt appliedReceipt(String element) {
-        requireOpen();
-        if (javax.swing.SwingUtilities.isEventDispatchThread())
-          throw new IllegalStateException("Blocking site reads require a background thread");
+        requireBlockingRead();
         return receiptStates.getOrDefault(element, new Unknown());
       }
 
@@ -1033,10 +1038,11 @@ public final class FakeStudioContext implements StudioContext {
   /// @return the service for creating simulated jobs owned by this context
   @Override
   public Jobs jobs() {
-    requireOpen();
+    requireUi();
     return new Jobs() {
       @Override
       public Jobs.OwnedJob start(Jobs.Request request) {
+        requireUi();
         return job(request);
       }
 
@@ -1057,19 +1063,20 @@ public final class FakeStudioContext implements StudioContext {
 
       @Override
       public Jobs.Update current() {
-        requireOpen();
+        requireUi();
         return state;
       }
 
       @Override
       public Registration follow(Consumer<Jobs.Update> listener) {
+        requireUi();
         if (!handle.isLive()) throw new IllegalStateException("Job is closed");
         return followers.add("job listener " + request.jobId(), listener);
       }
 
       @Override
       public void cancel() {
-        requireOpen();
+        requireUi();
         state = new Jobs.Update("cancelled", "Test job cancelled", 0);
         followers.publish(state);
         close();
@@ -1101,17 +1108,17 @@ public final class FakeStudioContext implements StudioContext {
   /// {@return an edit service whose only effect is adding proposals to [#proposedChanges()]}
   @Override
   public ProposedEdits proposedEdits() {
-    requireOpen();
+    requireUi();
     return new ProposedEdits() {
       @Override
       public void review(Proposal proposal) {
-        requireOpen();
+        requireUi();
         proposals.add(proposal);
       }
 
       @Override
       public void oneUndoStep(String toolId, Proposal proposal) {
-        requireOpen();
+        requireUi();
         proposals.add(proposal);
       }
     };
@@ -1124,7 +1131,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @return a token service that follows [#useTheme(String)] changes
   @Override
   public Tokens tokens() {
-    requireOpen();
+    requireUi();
     return tokens;
   }
 
@@ -1144,7 +1151,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @return the context-owned queue for background work
   @Override
   public Background background() {
-    requireOpen();
+    requireUi();
     return new Background() {
       @Override
       public <T> Registration submit(
@@ -1166,6 +1173,7 @@ public final class FakeStudioContext implements StudioContext {
   /// repeated call has no effect.
   @Override
   public void close() {
+    requireEventThread();
     if (closed) return;
     closed = true;
     var cleanup = new Failures();
@@ -1191,8 +1199,18 @@ public final class FakeStudioContext implements StudioContext {
 
   private void requireUi() {
     requireOpen();
+    requireEventThread();
+  }
+
+  private static void requireEventThread() {
     if (!javax.swing.SwingUtilities.isEventDispatchThread())
       throw new IllegalStateException("Studio UI calls require the EDT");
+  }
+
+  private void requireBlockingRead() {
+    requireOpen();
+    if (javax.swing.SwingUtilities.isEventDispatchThread())
+      throw new IllegalStateException("Blocking site reads require a background thread");
   }
 
   private Registration startPick(Controls.PickRequest request) {
@@ -1334,7 +1352,7 @@ public final class FakeStudioContext implements StudioContext {
     private Handle handle;
 
     Registration publish(String description, T source) {
-      requireOpen();
+      requireUi();
       Objects.requireNonNull(source);
       if (handle != null) handle.close();
       value = source;
@@ -1362,6 +1380,7 @@ public final class FakeStudioContext implements StudioContext {
 
     @Override
     public void close() {
+      requireEventThread();
       var dispose = release;
       if (dispose == null) return;
       release = null;

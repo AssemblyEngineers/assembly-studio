@@ -98,7 +98,7 @@ class DrawingDetailTest {
     var context = new FakeStudioContext();
     Edt.call(() -> context.profile("section", source));
     var image = dark(DrawingScreenshots.paintProfile(context, SHOTS.resolve(folder)));
-    context.close();
+    DrawnContributions.close(context);
     return image;
   }
 
@@ -200,9 +200,9 @@ class DrawingDetailTest {
   private static BufferedImage top(String name, Viewport.Overlay overlay, int layer)
       throws IOException {
     var context = new FakeStudioContext();
-    context.overlay(name, () -> overlay);
+    Edt.call(() -> context.overlay(name, () -> overlay));
     var image = dark(DrawingScreenshots.paintTop(context, name, layer, SHOTS));
-    context.close();
+    DrawnContributions.close(context);
     return image;
   }
 
@@ -288,23 +288,24 @@ class DrawingDetailTest {
         new Contributions.Picture.Stroke(
             List.of(point(0, 0), point(5, 0), point(5, 5), point(0, 5)), true, "cad-selection");
     var picture = new Contributions.Picture(10, 10, List.of(box));
-    context.pictures(
-        new Contributions.ElementPictures() {
-          @Override
-          public boolean pictures(String kind, String member) {
-            return true;
-          }
+    Edt.call(() ->
+        context.pictures(
+            new Contributions.ElementPictures() {
+              @Override
+              public boolean pictures(String kind, String member) {
+                return true;
+              }
 
-          @Override
-          public Optional<Contributions.Picture> picture(String element) {
-            return Optional.of(picture);
-          }
-        });
+              @Override
+              public Optional<Contributions.Picture> picture(String element) {
+                return Optional.of(picture);
+              }
+            }));
     var image = dark(DrawingScreenshots.paintPicture(context, "pier", SHOTS));
     var drawn = extent(image, "cad-selection");
     assertTrue(drawn.width > 30 && drawn.height > 30, drawn.toString());
     assertTrue(count(image, "cad-selection") > 0.8 * drawn.width * drawn.height);
-    context.close();
+    DrawnContributions.close(context);
   }
 
   private static Contributions.Picture.Point point(double x, double y) {
@@ -329,6 +330,6 @@ class DrawingDetailTest {
             IllegalArgumentException.class,
             () -> DrawingScreenshots.paintTop(context, "../bad", 0, dir));
     assertEquals("Unsafe name: ../bad", outside.getMessage());
-    context.close();
+    DrawnContributions.close(context);
   }
 }

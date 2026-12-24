@@ -108,6 +108,13 @@ final class DrawnContributions {
             .toList());
   }
 
+  static void close(FakeStudioContext context) {
+    Edt.call(() -> {
+      context.close();
+      return null;
+    });
+  }
+
   static Viewport.Overlay overlay(Viewport.Primitive... primitives) {
     return new Viewport.Overlay(List.of(primitives));
   }
