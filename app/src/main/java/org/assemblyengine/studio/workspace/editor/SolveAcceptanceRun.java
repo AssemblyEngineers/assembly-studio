@@ -101,7 +101,11 @@ final class SolveAcceptanceRun {
     String reason = SolverAcceptance.refusalMessage(e);
     var details = new StringWriter();
     e.printStackTrace(new PrintWriter(details));
-    String headline = requests.size() > 1 ? setHeadline(e) : singleHeadline(requests.getFirst());
+    boolean set = requests.size() > 1;
+    String headline = set ? setHeadline(e) : singleHeadline(requests.getFirst());
+    // A set's refusal always says whether files changed, and so does one with no reason to give.
+    if ((set || reason == null) && !SolverAcceptance.mayHaveChanged(e) && !saysUnchanged(reason))
+      headline += " No files changed.";
     return new WorkspaceEditApplier.Refused(
         reason == null ? headline : headline + " " + reason, details.toString());
   }
@@ -119,8 +123,12 @@ final class SolveAcceptanceRun {
         SolverAcceptance.refusedElement(e)
             .map(element -> " because of the one for " + element)
             .orElse("");
-    var untouched = SolverAcceptance.mayHaveChanged(e) ? "" : " No files changed.";
-    return "Studio couldn’t accept these solves" + whose + "." + untouched;
+    return "Studio couldn’t accept these solves" + whose + ".";
+  }
+
+  private static boolean saysUnchanged(String reason) {
+    return reason != null
+        && (reason.contains("No files changed.") || reason.contains("Studio changed no files."));
   }
 
   private void publish(

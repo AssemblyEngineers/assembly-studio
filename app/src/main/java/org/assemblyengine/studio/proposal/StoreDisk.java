@@ -190,13 +190,26 @@ final class StoreDisk {
     return Files.createTempDirectory(site, ".solver-accept-").getFileName();
   }
 
+  /// The nearest folder above `file` that is there, when this account can't write to it, or null.
+  Path unwritableFolder(Path file) {
+    var folder = file.getParent();
+    while (folder != null && !Files.exists(site.resolve(folder), NOFOLLOW_LINKS))
+      folder = folder.getParent();
+    if (folder == null) return Files.isWritable(site) ? null : ROOT;
+    return Files.isWritable(site.resolve(folder)) ? null : folder;
+  }
+
   void mkdir(Path path) throws IOException {
-    // SecureDirectoryStream has no mkdirat. Create a private directory at the trusted root
-    // and install it using the already-open destination directory descriptor.
+    // SecureDirectoryStream has no mkdirat. Create the folder inside a private directory at the
+    // trusted root, where it gets the mode any new folder gets, and install it using the
+    // already-open destination directory descriptor.
     var temp = temporaryDirectory();
+    var made = temp.resolve("folder");
     try {
-      move(temp, path);
+      Files.createDirectory(site.resolve(made));
+      move(made, path);
     } finally {
+      delete(made, true);
       delete(temp, true);
     }
   }

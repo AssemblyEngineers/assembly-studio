@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -40,9 +41,22 @@ final class ProposedSite {
   /// Checks every guard of one offer, then applies its design edits.
   void apply(SolverOffer offer, SolverAcceptance.Host host) throws IOException {
     var again = offer.solved().isEmpty() ? "run the survey again" : "solve again";
-    if (offer.design() != null) checkSolved(offer, host);
+    if (offer.design() != null) checkSolved(offer, host, again);
     for (var file : offer.data()) claim(file.to(), host, again);
     for (var edit : offer.edits()) applyEdit(edit, host, again);
+    for (var file : offer.destinations()) requireWritable(file, again);
+  }
+
+  /// A folder Studio may not write to would stop the save part way, with no reason to give.
+  private void requireWritable(Path file, String again) throws IOException {
+    var folder = disk.unwritableFolder(file);
+    if (folder == null) return;
+    throw told(
+        "Studio isn’t allowed to write to "
+            + (folder.equals(StoreDisk.ROOT) ? "the site folder" : SitePath.slashed(folder))
+            + ". No files changed. Allow writing to it, then "
+            + again
+            + ".");
   }
 
   /// Applies one offer's design edits as [#apply] would, without its guards, and gives the text
@@ -65,7 +79,7 @@ final class ProposedSite {
         edit.creates()
             ? bytes == null
             : bytes != null && StoreDisk.hash(bytes).equals(edit.fingerprint());
-    if (!fits) return new SolverAcceptance.DesignText(path, null, null);
+    if (!fits) return new SolverAcceptance.DesignText(path, null, null, edit.fingerprint());
     var name = SitePath.slashed(path);
     String before;
     String after;
@@ -97,9 +111,10 @@ final class ProposedSite {
     return designs.get(path).proposed();
   }
 
-  private void checkSolved(SolverOffer offer, SolverAcceptance.Host host) throws IOException {
+  private void checkSolved(SolverOffer offer, SolverAcceptance.Host host, String again)
+      throws IOException {
     var path = offer.design();
-    var buffer = buffer(host, path);
+    var buffer = buffer(host, path, again);
     Check.VERSION_MODIFIED.require(
         buffer == null
             ? offer.version() == null
@@ -134,7 +149,7 @@ final class ProposedSite {
                 path,
                 Check.DESIGN_MODIFIED.reading(path, false, () -> disk.read(path, MAX_DESIGN)));
       requireSameName(path, again);
-      guard(edit, held, buffer(host, path), again);
+      guard(edit, held, buffer(host, path, again), again);
     }
     var before = held.proposed() == null ? "" : decoded(name, held.proposed());
     String after;
@@ -225,13 +240,24 @@ final class ProposedSite {
                 + ", then "
                 + again
                 + ".");
-      var attributes = disk.stat(here);
+      BasicFileAttributes attributes;
+      try {
+        attributes = disk.stat(here);
+      } catch (IOException linked) {
+        throw told(
+            shown
+                + " is a link or can’t be read, so "
+                + name
+                + " can’t be created. No files changed. Put a folder there, then "
+                + again
+                + ".");
+      }
       if (!found.equals(wanted) || attributes == null || !attributes.isDirectory())
         throw told(
             shown + " is in the way of " + name + ". Move or rename it, then " + again + ".");
       folder = here;
     }
-    if (buffer(host, path) != null)
+    if (buffer(host, path, again) != null)
       throw told(
           name
               + " is open and not saved yet, so it can’t be created. Close it, then "
@@ -284,8 +310,15 @@ final class ProposedSite {
     return text;
   }
 
-  private static Buffer buffer(SolverAcceptance.Host host, Path path) throws IOException {
-    return Check.BUFFER_MODIFIED.reading(path, false, () -> host.buffer(path));
+  private static Buffer buffer(SolverAcceptance.Host host, Path path, String again)
+      throws IOException {
+    try {
+      return Check.BUFFER_MODIFIED.reading(path, false, () -> host.buffer(path));
+    } catch (IllegalStateException unchecked) {
+      // An open tab whose text the engine hasn't checked has no version to compare.
+      throw told(
+          unchecked.getMessage() + " No files changed. " + capitalized(again) + " once it has.");
+    }
   }
 
   private static boolean holds(Buffer buffer, byte[] saved) {

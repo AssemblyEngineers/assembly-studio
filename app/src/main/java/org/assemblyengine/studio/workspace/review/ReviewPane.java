@@ -111,6 +111,11 @@ final class ReviewPane extends ToolWindow {
     /// The reviewer asked to compare the selected checkpoint file.
     default void checkpointFileSelected() {}
 
+    /// The text of `file` in an open tab, or null when it has none.
+    default String openText(Path file) {
+      return null;
+    }
+
     /// A finding was activated: the editor opens its place.
     void findingActivated(Finding finding);
 
@@ -990,7 +995,7 @@ final class ReviewPane extends ToolWindow {
   }
 
   /// What accepting would do to each design file's text, one comparison a file.
-  private static JComponent designChanges(List<DesignText> designs, boolean survey) {
+  private JComponent designChanges(List<DesignText> designs, boolean survey) {
     var rows = new ArrayList<Component>();
     if (!designs.isEmpty()) rows.add(Ui.title("Design changes"));
     for (var design : designs) {
@@ -1005,16 +1010,21 @@ final class ReviewPane extends ToolWindow {
           if (!block.placed()) rows.add(unplaced(block));
         continue;
       }
-      var note =
-          Prose.small(
-              name
-                  + " is not the text this edit was made for, so Studio can’t show the edit. "
-                  + (survey ? "Run the survey again." : "Solve again."),
-              "warning-text");
+      var note = Prose.small(misfit(design, name, survey), "warning-text");
       note.setName("reviewDesignMisfit");
       rows.add(note);
     }
     return Ui.column(StudioTheme.px("space-8"), rows.toArray(Component[]::new));
+  }
+
+  // Saying to solve again where only a save helps would bring the same result back.
+  private String misfit(DesignText design, String name, boolean survey) {
+    var again = survey ? "run the survey again" : "solve again";
+    if (design.madeFrom(host.openText(design.file())))
+      return name + " has unsaved text that the result was made from. Save it, then " + again + ".";
+    return name
+        + " is not the text this edit was made for, so Studio can’t show the edit. "
+        + (survey ? "Run the survey again." : "Solve again.");
   }
 
   private static JComponent unplaced(ProposedBoxes.Added block) {

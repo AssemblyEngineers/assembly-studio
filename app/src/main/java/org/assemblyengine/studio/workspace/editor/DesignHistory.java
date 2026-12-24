@@ -39,6 +39,7 @@ public final class DesignHistory {
       case AGENT -> "Keep agent changes";
       case EXTENSION -> "Accept proposal";
       case SOLVE -> "Accept solve";
+      case SURVEY -> "Accept survey";
     };
   }
 

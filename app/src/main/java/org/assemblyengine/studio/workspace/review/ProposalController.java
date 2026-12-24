@@ -2085,7 +2085,10 @@ public final class ProposalController
         if (!solves.open()) showIdleReview();
         staleRun.noteChanged();
         noteDesignChangedAfterSolve();
-        status.message(redo ? "Solve accepted again." : ProposalHistory.undone(decision));
+        status.message(
+            redo
+                ? ProposalHistory.accepted(decision) + " accepted again."
+                : ProposalHistory.undone(decision));
       } else if (redo) {
         closeReview();
         sayKept(decision);
@@ -2238,6 +2241,11 @@ public final class ProposalController
   // ---- what the pane's rows do ----
 
   private final class PaneHost implements ReviewPane.Host {
+    @Override
+    public String openText(Path file) {
+      return editor.openDesignText(file).orElse(null);
+    }
+
     @Override
     public void openProposedKit(Path file) {
       openProposedKits(file);
