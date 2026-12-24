@@ -746,6 +746,97 @@ class JobResultWorkspaceTest {
     assertEquals(JobSite.BEFORE, read("decks.ae"));
   }
 
+  // Plants: a step that takes the saved text from the tab expects what the tab held before the
+  // accept wrote, and a tab that reads the write as typing asks about it before it undoes.
+  @Test
+  void anAcceptedEditToADesignOpenInATabIsUndoneAndRedone() throws Exception {
+    openVersionedDesign();
+    channel.offerDesignEdit(site);
+    channel.madeFromOpenText();
+    preview(JobSite.DONE);
+    acceptSolve();
+    var written = "\n" + JobSite.BEFORE;
+    assertEquals(written, ui(() -> view.editorPanel().currentText()));
+
+    for (boolean redo : List.of(false, true, false)) {
+      pressHistory(redo, redo ? "Redo Accept solve" : "Undo Accept solve");
+      until(() -> Files.exists(site.resolve(JobSite.DATA)) == redo && settled());
+      assertEquals(redo ? written : JobSite.BEFORE, read("decks.ae"));
+      assertEquals(redo ? written : JobSite.BEFORE, ui(() -> view.editorPanel().currentText()));
+    }
+  }
+
+  // Plant: expecting the written text must not pass over text saved after the accept.
+  @Test
+  void textSavedAfterAnAcceptStillRefusesItsUndo() throws Exception {
+    openVersionedDesign();
+    channel.offerDesignEdit(site);
+    channel.madeFromOpenText();
+    preview(JobSite.DONE);
+    acceptSolve();
+    var typed = "\n" + JobSite.BEFORE + "# mine\n";
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().selectedEditor().area().append("# mine\n"));
+    step("file.save");
+    until("save the typed text", () -> typed.equals(read("decks.ae")));
+
+    until(
+        "refuse the undo",
+        () ->
+            ui(() -> view.unavailableReason(ReviewTestHooks.UNDO_ACCEPT)) instanceof String why
+                && why.contains("would replace later saved text in decks.ae"));
+    assertEquals(typed, read("decks.ae"));
+    assertTrue(Files.exists(site.resolve(JobSite.DATA)));
+  }
+
+  // Plant: taking the written text without history must not swallow what is typed over it.
+  @Test
+  void textTypedAfterAnAcceptIsAskedAboutAndUndoneWithIt() throws Exception {
+    openVersionedDesign();
+    channel.offerDesignEdit(site);
+    channel.madeFromOpenText();
+    preview(JobSite.DONE);
+    acceptSolve();
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().selectedEditor().area().append("# mine\n"));
+    var sheets = observeHistoryConfirmations();
+
+    runWhenAvailable(ReviewTestHooks.UNDO_ACCEPT);
+
+    var confirmation = nextConfirmation(sheets);
+    assertEquals(
+        "Undoing Accept solve also undoes your later typing in decks.ae.",
+        ui(confirmation::headingText));
+    SwingUtilities.invokeAndWait(() -> confirmation.primaryButton().doClick(0));
+    until(() -> !Files.exists(site.resolve(JobSite.DATA)) && settled());
+    assertEquals(JobSite.BEFORE, read("decks.ae"));
+    assertEquals(JobSite.BEFORE, ui(() -> view.editorPanel().currentText()));
+  }
+
+  /// Opens the design of the offer in a tab, with an engine that has checked the open text.
+  private void openVersionedDesign() throws Exception {
+    connectSolveStateEngine(site.resolve(JobSite.DATA).toUri().toString());
+    var file = Path.of("decks.ae");
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));
+    until(
+        "publish the opened design file's version",
+        () -> ui(() -> view.editorPanel().openVersion(file) != null));
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().jobStarted(JobSite.DONE, "org.example.solver", JobSite.BINDING));
+  }
+
+  /// Presses Undo or Redo in the open tab, which has to name the shared step it moves.
+  private void pressHistory(boolean redo, String name) throws Exception {
+    until(() -> ui(() -> view.editorPanel().designHistoryReason(redo)) == null);
+    SwingUtilities.invokeAndWait(() -> {
+      var area = view.editorPanel().selectedEditor().area();
+      assertEquals(name, view.historyActionName(redo, area));
+      try (var focus = new DesignEditUndoTest.Focus()) {
+        focus.press(area, redo ? "edit.redo" : "edit.undo");
+      }
+    });
+  }
+
   // Plant: a result with no solved file is taken for a broken solve.
   @Test
   void aSurveyIsReviewedAcceptedAndUndone() throws Exception {

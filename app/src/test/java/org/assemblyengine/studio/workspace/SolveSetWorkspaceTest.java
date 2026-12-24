@@ -213,6 +213,47 @@ class SolveSetWorkspaceTest {
     assertFalse(statusText().contains("Solve accepted."), statusText());
   }
 
+  // Plant: the step of a set takes the open file's saved text before the tab has read the write.
+  @Test
+  void aSetThatEditsADesignOpenInATabIsUndoneAndRedone() throws Exception {
+    var file = Path.of("extra.ae");
+    Files.writeString(site.resolve(file), "# extra\n");
+    var before = files();
+    var stdout = editing(set.stdout(), "extra.ae", "# extra\n");
+    // The site watcher polls, so the acceptance has the tabs take the written text itself.
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    solve(StaleSolveEvents.parse(stdout, 0));
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));
+    until(
+        "open the file",
+        () ->
+            ui(() ->
+                file.equals(view.editorPanel().currentFile()) && !view.editorPanel().isBusy()));
+
+    runWhenAvailable("proposal.accept");
+    until("show Solve accepted", () -> statusText().contains("Solve accepted."));
+    until("settle", this::settled);
+    var accepted = files();
+    var written = "\n# extra\n";
+    assertEquals(written, ui(() -> view.editorPanel().currentText()));
+
+    runWhenAvailable(ReviewTestHooks.UNDO_ACCEPT);
+    until("say the solve is undone", () -> statusText().contains("Solve undone."));
+    until("settle", this::settled);
+    assertEquals(before, files());
+    assertEquals("# extra\n", ui(() -> view.editorPanel().currentText()));
+
+    until("offer redo", () -> ui(() -> view.editorPanel().designHistoryReason(true)) == null);
+    SwingUtilities.invokeAndWait(() -> {
+      var area = view.editorPanel().selectedEditor().area();
+      try (var focus = new DesignEditUndoTest.Focus()) {
+        focus.press(area, "edit.redo");
+      }
+    });
+    until("redo the set", () -> files().equals(accepted) && settled());
+    assertEquals(written, ui(() -> view.editorPanel().currentText()));
+  }
+
   /// The run's output with a design file edit added to the last job's offer.
   private String editingTheDesign(String stdout) {
     return editing(stdout, "design.ae", StaleSetSite.DESIGN);
