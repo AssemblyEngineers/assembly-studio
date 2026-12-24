@@ -62,6 +62,10 @@ class KitSeededTest {
   private String file = START;
   // What the tab last read from the file or wrote to it.
   private String saved = START;
+  // Set while the builder's version is kept over a file that changed. A save of the tab then asks
+  // and writes, even when undo has taken the text back to what was last read. Save kit, which the
+  // grid has, is not offered for a tab with nothing unsaved.
+  private boolean kept;
   private boolean held;
   private boolean onGrid;
   private int writes;
@@ -69,7 +73,7 @@ class KitSeededTest {
   private EditorPanel.Tab tab;
 
   @ParameterizedTest
-  @ValueSource(longs = {1, 2, 3, 4, 5, 6})
+  @ValueSource(longs = {1, 2, 3, 4, 5, 6, 25, 26, 30, 37, 65, 121})
   void theTextTheGridAndTheFileAgreeWhereverNothingIsAwaited(long seed) throws Exception {
     var random = new Random(seed);
     try (var opened = KitSite.open(temporary, START)) {
@@ -201,9 +205,10 @@ class KitSeededTest {
       }
       case SAVE -> {
         // A tab with nothing unsaved writes nothing, whatever the file holds by now.
-        if (text.equals(saved)) return;
+        if (text.equals(saved) && !kept) return;
         file = text;
         saved = text;
+        kept = false;
       }
     }
   }
@@ -216,7 +221,7 @@ class KitSeededTest {
       return null;
     });
     if (waiting.isEmpty()) {
-      apply(Step.SAVE);
+      if (!onGrid || !text.equals(saved)) apply(Step.SAVE);
       // Nothing is painted, so the save waits for no answer and only has to be written.
       awaitState(() -> !site.view.editorPanel().isBusy(), "the save" + history());
     } else waiting.add(Step.SAVE);
@@ -247,7 +252,10 @@ class KitSeededTest {
       awaitState(() -> !site.view.editorPanel().currentChangedOnDisk(), "its end" + history());
       // A kept version is still unsaved against what was last read, so undoing back to that
       // leaves nothing to save, as in any text file.
-      if (keep) return;
+      if (keep) {
+        kept = true;
+        return;
+      }
       // The painted cells go with the edits that are dropped.
       waiting.clear();
     }
@@ -255,6 +263,7 @@ class KitSeededTest {
     awaitState(() -> read.equals(tab.editor.area().getText()), "the file in the tab" + history());
     text = written;
     saved = written;
+    kept = false;
     undone.clear();
     redone.clear();
   }
@@ -290,21 +299,32 @@ class KitSeededTest {
     held = false;
   }
 
+  private void take(Step step) {
+    // A save waits for every cell painted by the time it would write, those painted since it was
+    // asked for too, as it takes in what was typed since.
+    if (step == Step.SAVE && waiting.stream().anyMatch(each -> each instanceof Stroke))
+      waiting.add(step);
+    // Over a kept version the save asks, and a step behind it has changed the text by the time
+    // the write meets the changed file. Studio says so and writes nothing.
+    else if (step != Step.SAVE || !kept || !historyNext()) apply(step);
+  }
+
+  private boolean historyNext() {
+    return waiting.peek() == Step.UNDO || waiting.peek() == Step.REDO;
+  }
+
+  /// A stroke for cells the text no longer holds is given up, with all that waits behind it.
+  private void take(Stroke stroke) {
+    if (text.contains(BROKEN) || !cell(text, stroke.cell()).equals(stroke.from())) waiting.clear();
+    else edit(withCell(text, stroke.cell(), stroke.to()));
+  }
+
   /// Has the model take what waited, in order, and compares once the window has too.
   private void settle() throws Exception {
     while (!waiting.isEmpty()) {
       var next = waiting.removeFirst();
-      // A save waits for every cell painted by the time it would write, those painted since it
-      // was asked for too, as it takes in what was typed since.
-      if (next == Step.SAVE && waiting.stream().anyMatch(each -> each instanceof Stroke))
-        waiting.add(next);
-      else if (next instanceof Step step) apply(step);
-      else if (next instanceof Stroke stroke) {
-        // A stroke for cells the text no longer holds is given up, with all that waits behind it.
-        if (text.contains(BROKEN) || !cell(text, stroke.cell()).equals(stroke.from()))
-          waiting.clear();
-        else edit(withCell(text, stroke.cell(), stroke.to()));
-      }
+      if (next instanceof Step step) take(step);
+      else if (next instanceof Stroke stroke) take(stroke);
     }
     awaitState(
         () -> {
