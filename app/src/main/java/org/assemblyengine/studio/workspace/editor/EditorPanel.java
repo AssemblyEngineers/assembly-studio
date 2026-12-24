@@ -2794,7 +2794,11 @@ public final class EditorPanel extends ToolWindow
     });
     if (navigation.afterClose(location(current()))) gate.changed();
     if (tab.editor.isDesignFile()) lsp.closeDocument(tab.editor.file());
-    if (tab.kit != null) tab.kit.close();
+    if (tab.kit != null) {
+      tab.kit.close();
+      // History can put this tab back, which then needs a document that is open.
+      tab.kit = null;
+    }
   }
 
   public void dispose() {

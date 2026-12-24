@@ -25,6 +25,7 @@ import javax.swing.JLabel;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -287,6 +288,61 @@ class KitReviewTest {
 
       assertEquals(List.of(opened, closed, opened), documentsOf(site, NEW));
     }
+  }
+
+  @Test
+  void aStrokeOnAKitTabThatRedoBroughtBackReachesItsFile() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var design = site.root.resolve("site.ae");
+      var review =
+          turn(
+              site,
+              () -> {
+                Files.writeString(site.root.resolve(NEW), KitSite.TEXT);
+                Files.writeString(design, "# wider\n" + Files.readString(design));
+              });
+      run(site, "proposal.accept");
+      awaitState(() -> !review.isOpen() && !review.busy(), "the kept changes");
+      var panel = site.view.editorPanel();
+      KitSite.paint(open(site, NEW, 1));
+      awaitState(() -> textOf(panel, NEW).equals(PAINTED), "the first painted cell");
+
+      // Undoing takes the painted cell back too, so it asks first.
+      var sheet = new CompletableFuture<DialogScaffold>();
+      edt(() -> {
+        panel.onHistoryConfirmation(sheet::complete);
+        return null;
+      });
+      var undone = edt(site.view::undoDesignEdit);
+      var confirm = sheet.get(10, TimeUnit.SECONDS).primaryButton();
+      edt(() -> {
+        confirm.doClick(0);
+        return null;
+      });
+      assertEquals(Optional.empty(), undone.get(10, TimeUnit.SECONDS), "undo");
+      awaitState(() -> !panel.isBusy() && site.view.kitPanes().editors().isEmpty(), "the undo");
+      assertEquals(
+          Optional.empty(), edt(site.view::redoDesignEdit).get(10, TimeUnit.SECONDS), "redo");
+      awaitState(() -> !panel.isBusy() && panel.tabOfFile(NEW) != null, "the tab to come back");
+
+      var grid = open(site, NEW, 1);
+      edt(() -> {
+        grid.chooseFill("wood");
+        grid.moveTo(0, 0);
+        grid.paintCell();
+        return null;
+      });
+      var both = KitSite.TEXT.replace("|s.|", "|ww|");
+      awaitState(() -> textOf(panel, NEW).equals(both), "the second painted cell");
+      assertEquals(
+          Optional.empty(), edt(() -> site.view.kitPanes().save(grid)).get(10, TimeUnit.SECONDS));
+      assertEquals(both, Files.readString(site.root.resolve(NEW)));
+    }
+  }
+
+  private static String textOf(EditorPanel panel, Path file) {
+    var tab = panel.tabOfFile(file);
+    return tab == null ? "" : tab.editor.area().getText();
   }
 
   private static List<String> documentsOf(KitSite site, Path file) {

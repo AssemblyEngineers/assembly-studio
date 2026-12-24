@@ -669,6 +669,22 @@ class KitEditorTest {
   }
 
   @Test
+  void aGridWhoseDocumentClosedTakesTheCellBackAndSaysWhy() throws Exception {
+    var grid = wall(new FakeKitEngine());
+    onEdt(() -> {
+      grid.kit.close();
+      paintFirst(grid.editor);
+      assertEquals("stone", grid.editor.kit().sections().getFirst().cell(0, 0));
+      assertFalse(grid.editor.changed());
+      assertEquals(
+          "The kit’s tab was closed. Nothing was painted.",
+          ((JLabel) named(grid.editor, "kitStatus")).getText());
+      assertEquals(WALL, grid.text());
+      return null;
+    });
+  }
+
+  @Test
   void aReadOnlyKitTakesNoPaintAndSaysWhy() throws Exception {
     var engine = new FakeKitEngine();
     Files.writeString(temporary.resolve("wall.aekit"), WALL);
