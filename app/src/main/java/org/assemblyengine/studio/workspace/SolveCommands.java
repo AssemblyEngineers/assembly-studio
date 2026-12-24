@@ -47,12 +47,14 @@ final class SolveCommands {
   private final StatusBar status;
   private final Updates updates;
   private final SolvePreview preview;
+  private final SolveOrder order;
 
   /// @param extensions the site's extensions, or null for a site that loads none or before they
   ///   load
   /// @param engines the engine a solve of everything out of date runs with
   /// @param proposals the review, which runs and holds a solve of everything out of date
   /// @param preview shows what a solve will run before it runs
+  /// @param order what the engine says a solve of everything out of date would run
   SolveCommands(
       DemoSite site,
       ElementSolveWorkflow solves,
@@ -62,7 +64,8 @@ final class SolveCommands {
       StaleSolves proposals,
       StatusBar status,
       Updates updates,
-      SolvePreview preview) {
+      SolvePreview preview,
+      SolveOrder order) {
     this.site = site;
     this.solves = solves;
     this.availability = availability;
@@ -72,6 +75,7 @@ final class SolveCommands {
     this.status = status;
     this.updates = updates;
     this.preview = preview;
+    this.order = order;
   }
 
   void bind(CommandBindings commands) {
@@ -143,6 +147,7 @@ final class SolveCommands {
       status.message(why);
       return;
     }
+    order.forget();
     if (preview.ask(this::outOfDateContent, this::runOutOfDate, () -> {}) == null) runOutOfDate();
   }
 
@@ -151,7 +156,10 @@ final class SolveCommands {
     var executable =
         engines.current().map(Engine::executable).orElseGet(() -> Path.of("ae").toAbsolutePath());
     return SolveContent.outOfDate(
-        site.lsp(), StaleSolve.shown(outOfDateInvocation(executable)), outOfDateReason());
+        site.lsp(),
+        order::current,
+        StaleSolve.shown(outOfDateInvocation(executable)),
+        outOfDateReason());
   }
 
   private Invocation outOfDateInvocation(Path executable) {

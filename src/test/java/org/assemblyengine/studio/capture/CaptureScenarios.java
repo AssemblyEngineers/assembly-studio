@@ -1150,6 +1150,48 @@ final class CaptureScenarios {
         List.of(SMALL, LAPTOP),
         stage -> {
           stage.edt(() ->
+              WorkspaceParts.solveOrder(
+                  stage.workspace(),
+                  List.of(
+                      new WorkspaceParts.Listed("grade", "stale", true),
+                      new WorkspaceParts.Listed("upper_bench", "dependency", true),
+                      new WorkspaceParts.Listed("spur", "absent", true)),
+                  List.of(),
+                  "ae --json solve --stale" + digests));
+        });
+    add(
+        "solve-preview-no-solver",
+        "A solve of everything out of date that one element with no solver stops",
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          stage.edt(() ->
+              WorkspaceParts.solveOrder(
+                  stage.workspace(),
+                  List.of(
+                      new WorkspaceParts.Listed("grade", "stale", true),
+                      new WorkspaceParts.Listed("upper_bench", "dependency", false),
+                      new WorkspaceParts.Listed("spur", "absent", true)),
+                  List.of("no_solver", "upper_bench"),
+                  "ae --json solve --stale" + digests));
+        });
+    add(
+        "solve-preview-cycle",
+        "A solve of everything out of date that elements waiting for one another stop",
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          stage.edt(() ->
+              WorkspaceParts.solveOrder(
+                  stage.workspace(),
+                  List.of(),
+                  List.of("cycle", "grade, upper_bench"),
+                  "ae --json solve --stale" + digests));
+        });
+    add(
+        "solve-preview-older-engine",
+        "A solve of everything out of date on an engine that cannot list the solve order",
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          stage.edt(() ->
               WorkspaceParts.solvePreview(
                   stage.workspace(),
                   null,

@@ -18,6 +18,8 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -25,7 +27,10 @@ import javax.swing.JPanel;
 import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.serve.JobClient.Pending;
+import org.assemblyengine.studio.serve.JobClient.PendingSolve;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.CommandBlock;
@@ -44,6 +49,7 @@ class SolvePreviewTest {
   private final AtomicReference<SolveContent> content = new AtomicReference<>();
   private final List<String> answers = new ArrayList<>();
   private boolean skipped;
+  private SolveOrder.Answer answer;
   private LanguageServer.State engine = LanguageServer.State.READY;
   private Runnable engineChanged;
   private SolvePreview preview;
@@ -118,7 +124,7 @@ class SolvePreviewTest {
       SwingUtilities.invokeAndWait(() -> {
         // Registered after the preview's, so it sees what the preview lets through.
         keys.addKeyEventDispatcher(after);
-        content.set(SolveContent.outOfDate(language(), SHOWN, null));
+        content.set(fromFindings(SHOWN, null));
         var source = new JPanel();
         send(source, KeyEvent.KEY_PRESSED, key);
         ask();
@@ -138,6 +144,7 @@ class SolvePreviewTest {
     }
   }
 
+  // The list for an engine that cannot say what a run would solve.
   // Plants: listing only the engine's direct findings hides bridge, which the run solves after
   // trunk; a second finding of one element lists it twice or gives the weaker reason.
   @Test
@@ -148,7 +155,7 @@ class SolvePreviewTest {
     findings.add(finding("trunk", "AE3003", "dependency", "pending"));
     findings.add(finding("wall", "AE5001", "unlisted_block", "error"));
     SwingUtilities.invokeAndWait(() -> {
-      content.set(SolveContent.outOfDate(language(), SHOWN, null));
+      content.set(fromFindings(SHOWN, null));
       var dismiss = ask();
       assertNotNull(dismiss);
       preview.doLayout();
@@ -168,10 +175,142 @@ class SolvePreviewTest {
     assertEquals(List.of(), answers, "showing the preview starts nothing");
   }
 
+  // Plants: the findings' order stands in for the engine's; an element the run leaves out is shown;
+  // the note still says the order is unknown.
+  @Test
+  void listsTheElementsInTheEnginesOrder() throws Exception {
+    findings.add(finding("surveyed", "AE3005", "stale", "pending"));
+    answer =
+        listed(
+            List.of(
+                solve("trunk", "road", "lay", "AE3005", "stale"),
+                solve("bridge", "carried", "lay", "AE3003", "dependency"),
+                solve("cut", "earthwork", "lay", "AE3005", "absent")),
+            List.of());
+    SwingUtilities.invokeAndWait(() -> {
+      preview.ask(this::current, () -> answers.add("start"), () -> answers.add("cancel"));
+      var card = card();
+      assertEquals(List.of("trunk", "bridge", "cut"), labels(card, "solvePreviewElement"));
+      assertEquals(
+          List.of("Changed since the last solve", "Waiting for another solve", "Needs solve"),
+          labels(card, "solvePreviewElementReason"));
+      assertEquals(List.of(), labels(card, "solvePreviewElementProblem"));
+      assertEquals(
+          "Nothing in the site changes until you accept the results in Review.",
+          text(card, "solvePreviewNote"));
+      assertFalse(find(card, "solvePreviewReason").isVisible());
+      press(card, KeyEvent.VK_ENTER);
+    });
+    assertEquals(List.of("start"), answers);
+  }
+
+  // Plants: the list goes with the refusal, so nobody sees which element stops the run; an element
+  // of another kind is said to have no solver when it may have several.
+  @Test
+  void anElementWithoutASolverIsMarkedInTheListAndBlocksSolve() throws Exception {
+    answer =
+        listed(
+            List.of(
+                solve("trunk", "road", "lay", "AE3005", "stale"),
+                solve("bridge", "carried", null, "AE3003", "dependency"),
+                solve("span", "carried", null, "AE3005", "stale"),
+                solve("cut", "earthwork", null, "AE3005", "stale")),
+            List.of(refusal("no_solver", "bridge")));
+    SwingUtilities.invokeAndWait(() -> {
+      preview.ask(this::current, () -> answers.add("start"), () -> answers.add("cancel"));
+      var card = card();
+      assertEquals(List.of("trunk", "bridge", "span", "cut"), labels(card, "solvePreviewElement"));
+      assertEquals(
+          List.of(
+              "No solver for this kind",
+              "No solver for this kind",
+              "No single solver for this kind"),
+          labels(card, "solvePreviewElementProblem"));
+      assertEquals(
+          "The pending solves cannot run: no_solver for bridge.",
+          text(card, "solvePreviewFinding"));
+      assertEquals(List.of("AE8029"), labels(card, "solvePreviewFindingCode"));
+      assertEquals("The engine would refuse this solve.", text(card, "solvePreviewReason"));
+      press(card, KeyEvent.VK_ENTER);
+      assertTrue(preview.waiting(), "Solve is blocked");
+    });
+    assertEquals(List.of(), answers);
+  }
+
+  // Plant: a run that would refuse to start is listed as one that will run.
+  @ParameterizedTest
+  @ValueSource(strings = {"cycle", "ambiguous_solver", "locked_library"})
+  void anyOtherRefusalStandsWhereTheListWouldAndBlocksSolve(String cause) throws Exception {
+    var solves =
+        cause.equals("cycle")
+            ? List.<PendingSolve>of()
+            : List.of(solve("trunk", "road", null, "AE3005", "stale"));
+    answer = listed(solves, List.of(refusal(cause, "trunk")));
+    SwingUtilities.invokeAndWait(() -> {
+      preview.ask(this::current, () -> answers.add("start"), () -> answers.add("cancel"));
+      var card = card();
+      assertEquals(List.of(), labels(card, "solvePreviewElement"));
+      assertNull(find(card, "solvePreviewEmpty"), "nothing claims that no element is pending");
+      assertEquals(
+          "The pending solves cannot run: " + cause + " for trunk.",
+          text(card, "solvePreviewFinding"));
+      assertEquals("The engine would refuse this solve.", text(card, "solvePreviewReason"));
+      press(card, KeyEvent.VK_ENTER);
+      assertTrue(preview.waiting(), "Solve is blocked");
+    });
+    assertEquals(List.of(), answers);
+  }
+
+  @Test
+  void anOrderTheEngineDoesNotKnowReadsApartFromNothingPending() {
+    var unknown = new SolveOrder.Answer.Listed(new Pending("", Optional.empty(), List.of()));
+    var none = listed(List.of(), List.of());
+    assertEquals(
+        "The engine can’t list the elements for this design.", content(unknown, null).empty());
+    assertNull(content(unknown, null).unavailable());
+    assertEquals("The engine names no element that needs a solve.", content(none, null).empty());
+  }
+
+  // Plant: a refusal of the run hides why Studio itself can't start it, which comes first.
+  @Test
+  void studiosOwnReasonOutranksTheEnginesRefusal() {
+    var refused = listed(List.of(), List.of(refusal("cycle", "a, b")));
+    assertEquals(
+        "Accept or reject the open solves first.",
+        content(refused, "Accept or reject the open solves first.").unavailable());
+  }
+
+  // Plant: a slow or failed answer holds the preview back, blocks Solve or keeps an old list.
+  @Test
+  void anAnswerStillToComeOrFailedIsSaidInPlaceOfTheListAndBlocksNothing() throws Exception {
+    answer = listed(List.of(solve("trunk", "road", "lay", "AE3005", "stale")), List.of());
+    var said =
+        Map.<SolveOrder.Answer, String>of(
+            new SolveOrder.Answer.Checking(),
+            "Waiting for the engine to check the design…",
+            new SolveOrder.Answer.Asking(),
+            "Asking the engine for the solve order…",
+            new SolveOrder.Answer.Failed("Studio couldn’t list the elements."),
+            "Studio couldn’t list the elements.");
+    SwingUtilities.invokeAndWait(() -> {
+      preview.ask(this::current, () -> answers.add("start"), () -> answers.add("cancel"));
+      var card = card();
+      said.forEach((next, words) -> {
+        answer = next;
+        preview.refresh();
+        assertEquals(List.of(), labels(card, "solvePreviewElement"));
+        assertEquals(words, text(card, "solvePreviewEmpty"));
+        assertFalse(find(card, "solvePreviewReason").isVisible());
+      });
+      press(card, KeyEvent.VK_ENTER);
+    });
+    assertEquals(List.of("start"), answers);
+  }
+
   @Test
   void enterStartsOnceAndEscClosesWithoutStarting() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      content.set(SolveContent.outOfDate(language(), SHOWN, null));
+      content.set(fromFindings(SHOWN, null));
       ask();
       press(card(), KeyEvent.VK_ENTER);
       assertFalse(preview.waiting());
@@ -188,9 +327,9 @@ class SolvePreviewTest {
   @Test
   void aChangeIsShownBeforeEnterRunsIt() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      content.set(SolveContent.outOfDate(language(), SHOWN, null));
+      content.set(fromFindings(SHOWN, null));
       ask();
-      content.set(SolveContent.outOfDate(language(), SHOWN + "a", null));
+      content.set(fromFindings(SHOWN + "a", null));
       press(card(), KeyEvent.VK_ENTER);
       assertEquals(SHOWN + "a", command(card()));
       assertEquals(List.of(), answers);
@@ -202,7 +341,7 @@ class SolvePreviewTest {
   @Test
   void aSolveThatCannotStartSaysWhyAndEnterDoesNothing() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      content.set(SolveContent.outOfDate(language(), SHOWN, "The engine is not ready."));
+      content.set(fromFindings(SHOWN, "The engine is not ready."));
       ask();
       var card = card();
       var reason = (JTextComponent) find(card, "solvePreviewReason");
@@ -226,17 +365,15 @@ class SolvePreviewTest {
     findings.add(finding("trunk", "AE3005", "stale", "pending"));
     SwingUtilities.invokeAndWait(() -> {
       preview.ask(
-          () -> SolveContent.outOfDate(language(), SHOWN, null),
-          () -> answers.add("start"),
-          () -> answers.add("cancel"));
+          () -> fromFindings(SHOWN, null), () -> answers.add("start"), () -> answers.add("cancel"));
       var card = card();
       assertEquals(
           "The engine isn’t connected.",
           ((JTextComponent) find(card, "solvePreviewReason")).getText());
       assertEquals(List.of(), labels(card, "solvePreviewElement"));
-      var listed = labels(find(card, "solvePreviewElements"), null);
       assertEquals(
-          List.of("Studio can’t list the elements until the engine is connected."), listed);
+          "Studio can’t list the elements until the engine is connected.",
+          text(card, "solvePreviewEmpty"));
       press(card, KeyEvent.VK_ENTER);
       assertTrue(preview.waiting(), "Solve is not available");
 
@@ -256,7 +393,7 @@ class SolvePreviewTest {
     CommandBlock.remember(() -> false, written::add);
     try {
       SwingUtilities.invokeAndWait(() -> {
-        content.set(SolveContent.outOfDate(language(), SHOWN, null));
+        content.set(fromFindings(SHOWN, null));
         ask();
         var area = find(card(), "solveCommandPreview").getParent().getParent();
         assertTrue(area.isVisible());
@@ -280,12 +417,54 @@ class SolvePreviewTest {
   void theSettingLeavesTheCallerToStartAtOnce() throws Exception {
     skipped = true;
     SwingUtilities.invokeAndWait(() -> {
-      content.set(SolveContent.outOfDate(language(), SHOWN, null));
+      content.set(fromFindings(SHOWN, null));
       assertNull(ask());
       assertFalse(preview.waiting());
       assertTrue(SolvePreviewSteps.showing(preview).isEmpty());
     });
     assertEquals(List.of(), answers);
+  }
+
+  private SolveContent fromFindings(String command, String unavailable) {
+    return SolveContent.outOfDate(
+        language(), SolveOrder.Answer.Unsupported::new, command, unavailable);
+  }
+
+  private SolveContent current() {
+    return content(answer, null);
+  }
+
+  private SolveContent content(SolveOrder.Answer given, String unavailable) {
+    return SolveContent.outOfDate(language(), () -> given, SHOWN, unavailable);
+  }
+
+  private static SolveOrder.Answer listed(List<PendingSolve> solves, List<EngineFinding> refused) {
+    return new SolveOrder.Answer.Listed(new Pending("", Optional.of(solves), refused));
+  }
+
+  private static PendingSolve solve(
+      String element, String kind, String solver, String code, String cause) {
+    return new PendingSolve(
+        element,
+        kind,
+        Optional.ofNullable(solver).map(name -> "test.chain"),
+        Optional.ofNullable(solver),
+        new EngineFinding(code, cause, "Waits.", null, null, null, element));
+  }
+
+  private static EngineFinding refusal(String cause, String name) {
+    return new EngineFinding(
+        "AE8029",
+        cause,
+        "The pending solves cannot run: " + cause + " for " + name + ".",
+        null,
+        null,
+        null,
+        name);
+  }
+
+  private static String text(JComponent card, String name) {
+    return ((JTextComponent) find(card, name)).getText();
   }
 
   private Runnable ask() {

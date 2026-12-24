@@ -2,9 +2,11 @@ package org.assemblyengine.studio.workspace;
 
 import com.formdev.flatlaf.util.UIScale;
 import java.awt.BorderLayout;
+import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.KeyboardFocusManager;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
@@ -16,10 +18,12 @@ import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComponent;
-import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.KeyStroke;
+import javax.swing.ScrollPaneConstants;
+import javax.swing.Scrollable;
 import javax.swing.SwingUtilities;
+import javax.swing.UIManager;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
@@ -31,7 +35,7 @@ import org.assemblyengine.studio.ui.Ui;
 final class SolvePreviewCard extends StudioPanel {
   private final javax.swing.JLabel title = Ui.title("");
   private final Prose note = Prose.small("", "text-secondary");
-  private final JPanel rows = new StudioPanel();
+  private final Listing rows = new Listing();
   private final CommandBlock command = new CommandBlock("solveCommand").whole();
   private final Prose reason = Prose.small("", "warning-text");
   private final JButton cancel = Buttons.secondary("Cancel");
@@ -59,6 +63,7 @@ final class SolvePreviewCard extends StudioPanel {
 
     add(Ui.column(StudioTheme.px("space-4"), title, note), BorderLayout.NORTH);
     var scroll = new JScrollPane(rows);
+    scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
     scroll.setBorder(null);
     scroll.setOpaque(false);
     scroll.getViewport().setOpaque(false);
@@ -139,13 +144,7 @@ final class SolvePreviewCard extends StudioPanel {
     getAccessibleContext().setAccessibleName(next.title());
     note.setText(next.note());
     note.getAccessibleContext().setAccessibleName(next.note());
-    rows.removeAll();
-    if (next.rows().isEmpty()) rows.add(Ui.small(next.empty(), "text-secondary"));
-    for (var row : next.rows()) {
-      if (rows.getComponentCount() > 0)
-        rows.add(Box.createVerticalStrut(StudioTheme.px("space-4")));
-      rows.add(row(row));
-    }
+    list(next);
     command.show(
         next.command().isBlank()
             ? "Studio can’t show the command until the engine names the element."
@@ -159,6 +158,37 @@ final class SolvePreviewCard extends StudioPanel {
     repaint();
   }
 
+  private void list(SolveContent next) {
+    rows.removeAll();
+    if (next.rows().isEmpty() && next.findings().isEmpty()) {
+      var empty = Prose.small(next.empty(), "text-secondary");
+      empty.setName("solvePreviewEmpty");
+      append(empty, "space-4");
+    }
+    for (var row : next.rows()) append(row(row), "space-4");
+    for (var finding : next.findings()) {
+      var said = Prose.small(finding.message(), "text-primary");
+      said.setName("solvePreviewFinding");
+      append(said, "space-8");
+      var where = finding.path() == null ? "" : " · " + finding.path();
+      if (finding.line() != null) where += ":" + finding.line();
+      var code =
+          Ui.mono(finding.code() + where, "text-muted", StudioTheme.font("code-small").getSize2D());
+      code.setName("solvePreviewFindingCode");
+      append(code, "space-4");
+    }
+    rows.revalidate();
+  }
+
+  private void append(JComponent line, String gap) {
+    if (rows.getComponentCount() > 0) rows.add(Box.createVerticalStrut(StudioTheme.px(gap)));
+    line.setAlignmentX(LEFT_ALIGNMENT);
+    // Read-only text would otherwise take Enter and only beep.
+    if (line instanceof Prose)
+      line.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "none");
+    rows.add(line);
+  }
+
   private static JComponent row(SolveContent.Row row) {
     var name = Ui.mono(row.element(), "text-primary", StudioTheme.font("code-small").getSize2D());
     name.setName("solvePreviewElement");
@@ -170,7 +200,12 @@ final class SolvePreviewCard extends StudioPanel {
       line.add(Box.createHorizontalStrut(StudioTheme.px("space-12")));
       line.add(why);
     }
-    line.setAlignmentX(LEFT_ALIGNMENT);
+    if (row.problem() != null) {
+      var stops = Ui.small(row.problem(), "warning-text");
+      stops.setName("solvePreviewElementProblem");
+      line.add(Box.createHorizontalStrut(StudioTheme.px("space-12")));
+      line.add(stops);
+    }
     return line;
   }
 
@@ -186,6 +221,10 @@ final class SolvePreviewCard extends StudioPanel {
     note.setWidthHint(text);
     reason.setWidthHint(text);
     command.setWidthHint(text);
+    // The list may scroll, and its scroll bar takes some of the width.
+    int listed = Math.max(1, text - UIManager.getInt("ScrollBar.width"));
+    for (var line : rows.getComponents())
+      if (line instanceof Prose prose) prose.setWidthHint(listed);
     invalidateTree(this);
     return getPreferredSize().height;
   }
@@ -194,6 +233,34 @@ final class SolvePreviewCard extends StudioPanel {
     for (var child : parent.getComponents())
       if (child instanceof java.awt.Container container) invalidateTree(container);
     parent.invalidate();
+  }
+
+  /// The elements and findings, as wide as the card so that a finding wraps inside it.
+  private static final class Listing extends StudioPanel implements Scrollable {
+    @Override
+    public Dimension getPreferredScrollableViewportSize() {
+      return getPreferredSize();
+    }
+
+    @Override
+    public int getScrollableUnitIncrement(Rectangle visible, int orientation, int direction) {
+      return StudioTheme.px("row-height-compact");
+    }
+
+    @Override
+    public int getScrollableBlockIncrement(Rectangle visible, int orientation, int direction) {
+      return visible.height;
+    }
+
+    @Override
+    public boolean getScrollableTracksViewportWidth() {
+      return true;
+    }
+
+    @Override
+    public boolean getScrollableTracksViewportHeight() {
+      return false;
+    }
   }
 
   @Override
