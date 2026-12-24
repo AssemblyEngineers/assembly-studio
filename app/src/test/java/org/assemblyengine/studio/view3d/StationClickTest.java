@@ -15,8 +15,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -26,6 +29,8 @@ import org.assemblyengine.studio.tools.StationGesture;
 import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.view3d.PickMeshes.Box;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /// Three clicks complete a tool that asks for a road and two stations along it, in each view.
 class StationClickTest {
@@ -34,6 +39,7 @@ class StationClickTest {
   private View3dPane pane;
   private ToolSession session;
   private StationGesture stations;
+  private ToolLayer layer;
 
   /// Ground at level 0 and the road's deck at level 4.
   private static List<TileMesh> world() {
@@ -90,7 +96,7 @@ class StationClickTest {
       pane.setSize(800, 560);
       pane.useSlices(road());
       session = worker.session();
-      var layer = new ToolLayer(pane, session);
+      layer = new ToolLayer(pane, session);
       stations = layer.stations();
       layout(pane);
       pane.startForTest();
@@ -211,6 +217,83 @@ class StationClickTest {
       var cells = ask(() -> WALK.stream().map(this::scenePixel).toList());
       threeClicks(pane, () -> cells.get(1), cells);
     } finally {
+      edt(() -> {
+        session.close();
+        pane.close();
+        return null;
+      });
+    }
+  }
+
+  /// What happens while the 3D view is still reading which element a click was on.
+  enum Meanwhile {
+    NOTHING,
+    ANOTHER_SESSION,
+    THE_PICK_EDITOR,
+    THE_PICK_EDITOR_AND_BACK,
+    ANOTHER_STEP,
+    ANOTHER_VIEW
+  }
+
+  @ParameterizedTest
+  @EnumSource(Meanwhile.class)
+  void aSlowClickAnswersOnlyTheStepItWasMadeFor(Meanwhile meanwhile) throws Exception {
+    var release = new CountDownLatch(1);
+    var read = new CountDownLatch(1);
+    open(world());
+    try {
+      View3dPaneTest.awaitFrame(pane);
+      View3dPaneTest.paint(pane);
+      await(pane::canPickSceneCells, "a frame that answers picks");
+      var road = ask(() -> scenePixel(WALK.get(1)));
+      edt(() -> {
+        pane.pointerCells(ray ->
+            cancelled -> {
+              try {
+                release.await();
+              } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+              }
+              read.countDown();
+              return Optional.of(new View3dPane.Pointed(WALK.get(1), "road_a", true));
+            });
+        return null;
+      });
+      click(pane, road);
+      edt(() -> {
+        switch (meanwhile) {
+          case NOTHING -> {}
+          case ANOTHER_SESSION -> {
+            session.cancel();
+            session.begin(LineWorker.TOOL, LineWorker.target());
+          }
+          case THE_PICK_EDITOR -> layer.pickEditor(new JPanel());
+          case THE_PICK_EDITOR_AND_BACK -> {
+            layer.pickEditor(new JPanel());
+            layer.pickEditor(null);
+          }
+          case ANOTHER_STEP -> stations.choose("road_a");
+          case ANOTHER_VIEW -> pane.setMode(ViewMode.PLAN);
+        }
+        return null;
+      });
+      pump();
+      // Back at the element step, which looks as it did when the click was made.
+      if (meanwhile == Meanwhile.ANOTHER_STEP)
+        edt(() -> {
+          stations.back();
+          return null;
+        });
+      var picks = worker.count("ae/tool/pick");
+      release.countDown();
+      assertTrue(read.await(10, TimeUnit.SECONDS));
+      // The answer is posted to the event thread just after the read returns.
+      Thread.sleep(200);
+      pump();
+      assertEquals(
+          meanwhile == Meanwhile.NOTHING ? picks + 1 : picks, worker.count("ae/tool/pick"));
+    } finally {
+      release.countDown();
       edt(() -> {
         session.close();
         pane.close();

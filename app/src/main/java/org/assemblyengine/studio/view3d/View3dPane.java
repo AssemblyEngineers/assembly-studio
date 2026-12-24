@@ -4139,7 +4139,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// calling this method. A direct caller must supply a point on the canvas.
   @Override
   public void click(int x, int y) {
-    if (hasToolSession() && toolLayer.click(x, y)) return;
+    click(x, y, 1);
+  }
+
+  @Override
+  public void click(int x, int y, int count) {
+    if (hasToolSession() && toolLayer.click(x, y, count)) return;
     var item = sceneOverlayAt(x, y);
     if (annotationClicked(x, y)) return;
     // A pickable answers the click alone, so the cell behind it stays unselected.

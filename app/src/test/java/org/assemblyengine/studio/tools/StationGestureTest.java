@@ -27,7 +27,7 @@ class StationGestureTest {
   void open() throws Exception {
     edt(() -> {
       session = worker.session();
-      stations = new StationGesture(session, () -> {});
+      stations = new StationGesture(session, command -> true, () -> {});
       session.onChange(stations::sync);
       session.begin(LineWorker.TOOL, LineWorker.target());
     });
@@ -84,9 +84,10 @@ class StationGestureTest {
   @Test
   void aRefusedSpanKeepsFromAndAsksForToAgain() throws Exception {
     pickRoad();
+    worker.rangeFailure = ServeError.of(-32602, "Input refused", Map.of("range", "span"));
     station(104);
-    station(104);
-    assertEquals(List.of(List.of("104", "104")), worker.spans, "the Engine decides an empty span");
+    station(106);
+    assertEquals(List.of(List.of("104", "106")), worker.spans);
     assertEquals(Phase.TO, phase());
     assertEquals(OptionalLong.of(104), ask(stations::from));
     assertEquals(OptionalLong.empty(), ask(stations::to));
@@ -160,7 +161,7 @@ class StationGestureTest {
     worker.rangeFailure = ServeError.of(-32803, "Response too large", Map.of("limit", 1L));
     station(101);
     station(105);
-    assertEquals(Phase.IDLE, phase());
+    assertEquals(Phase.NUMBERS, phase());
     assertEquals(List.of(), ask(session::rangeLines));
     assertEquals("tools.range", ask(() -> session.notice().actionId()));
     assertEquals(0, worker.count("ae/tool/commit"));

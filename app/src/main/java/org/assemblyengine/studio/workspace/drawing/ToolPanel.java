@@ -164,6 +164,7 @@ public final class ToolPanel {
             });
     layer.coordinateField(drawingEditor.component());
     layer.drawingCommands(this::unavailableReason, id -> MenuBars.dispatch(context, id));
+    layer.refusals(context::status);
     registerRecoveryActions();
     layer.notices(this::externalNotice);
     session.onFinished(this::finished);

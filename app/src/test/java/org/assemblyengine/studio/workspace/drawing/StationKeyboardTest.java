@@ -150,7 +150,7 @@ class StationKeyboardTest {
       pump();
       worker.rangeFailure = ServeError.of(-32803, "Response too large", Map.of());
       press(ui.view, KeyEvent.VK_RIGHT, KeyEvent.VK_ENTER, KeyEvent.VK_RIGHT, KeyEvent.VK_ENTER);
-      assertEquals(StationGesture.Phase.IDLE, onEdt(stations::phase));
+      assertEquals(StationGesture.Phase.NUMBERS, onEdt(stations::phase));
       var offer =
           onEdt(() ->
               buttons(ui.view).stream()

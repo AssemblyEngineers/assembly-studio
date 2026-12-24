@@ -217,9 +217,18 @@ whose cell is nearest on screen, within `cad-handle-hit`, the lower one on a tie
 dragged out is `cad-selection`: a thick line through its cells, and a square on each cell that is
 at least 8 px wide, so a long walk seen from far off stays quick to paint. The ends are grips with
 readouts that say "From 103", "To 108" or "Station 108", and the prompt says the same in words.
-The walk and the span are drawn over terrain, as other tool marks are. Escape takes back To, then
-From, then the element. Finish stays beside the steps, since a tool need not be given every
-station, and Return takes a station instead of finishing while one is pointed at.
+The walk and the span are drawn over terrain, as other tool marks are. A station chosen with the
+arrows stays until the mouse points at another station or the step changes; leaving the line clears
+only a station the mouse chose.
+
+Escape takes back To, then From, then the element. Only the first click of a double click counts
+while the steps run, and a To at From's station is not sent: the prompt says that a span needs a
+second station and that Edit range takes a span of one. Return takes a station while one is pointed
+at and does nothing at the element step. Finish stays beside the steps, since a tool need not be
+given every station. The tool finishes by itself only when every range was given since the last
+pick. While a solve waits or runs, choosing and finishing give the same refusal as their commands,
+and the pick editor, while open, owns the clicks and keys. After an answer too large to send, the
+step says which stations to type, and then that only Finish is left.
 
 A recorded sample has no outlines to fit, so its home is the recorded camera. When the palette
 covers that framing, or the pane is too narrow to hold the recorded subject,

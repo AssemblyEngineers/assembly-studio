@@ -77,6 +77,7 @@ public final class ToolLayer {
   private OptionalLong draftPathHeight = OptionalLong.empty();
   private Function<String, String> drawingRefusal = this::drawingReason;
   private Consumer<String> drawingCommand = this::runDrawingCommand;
+  private Consumer<String> refused = reason -> {};
   private Supplier<List<TileMesh>> terrain = List::of;
   private Supplier<ToolSession.Notice> externalNotice = () -> null;
   private Point hover;
@@ -104,7 +105,7 @@ public final class ToolLayer {
     this.pane = pane;
     this.session = session;
     measurement = new MeasurementModel(session, this::measurementChanged);
-    stations = new StationGesture(session, this::stationsChanged);
+    stations = new StationGesture(session, this::allows, this::stationsChanged);
     prompt.stations(stations);
     session.footprintGroundAt((a, b) -> topSolid(groundAtFootprintCenter(a, b)));
     changeHeight = session::changeHeight;
@@ -412,6 +413,18 @@ public final class ToolLayer {
     changeHeight = action;
   }
 
+  /// Where a refused click or key says why. A workspace gives its status line.
+  public void refusals(Consumer<String> say) {
+    refused = Objects.requireNonNull(say);
+  }
+
+  /// The one question every way of choosing or finishing a span asks, clicks and keys alike.
+  private boolean allows(String command) {
+    var reason = drawingRefusal.apply(command);
+    if (reason != null) refused.accept(reason);
+    return reason == null;
+  }
+
   public void drawingCommands(Function<String, String> refusal, Consumer<String> run) {
     drawingRefusal = refusal;
     drawingCommand = run;
@@ -454,6 +467,8 @@ public final class ToolLayer {
     if (externalJobs.getAsBoolean()) return externalJobReason();
     return switch (id) {
       case "tools.commit" -> finishRefusal();
+      case "tools.pick" -> session.unavailableReason("pick");
+      case "tools.station-set" -> stations.setRefusal();
       case "tools.draw-remove" -> session.backReason();
       case "tools.cancel" -> session.unavailableReason("cancel");
       case "tools.retry-drawing" -> session.canRetry() ? null : "No drawing to retry.";
@@ -523,6 +538,7 @@ public final class ToolLayer {
 
   public void pickEditor(JComponent editor) {
     pickOpen = editor != null;
+    if (pickOpen) stations.interrupt();
     prompt.picking(editor);
     drawingInputChanged();
   }
@@ -1443,17 +1459,21 @@ public final class ToolLayer {
 
   /// Takes a click in the 3D view that sets a station or picks the tool's element, before it
   /// selects anything. A click away from the line selects as usual.
-  boolean click(int x, int y) {
+  ///
+  /// @param count how many clicks this one makes with those just before it
+  boolean click(int x, int y, int count) {
     if (pane.mode() != ViewMode.SCENE || !answersClicks()) return false;
+    if (repeated(count)) return true;
     if (stations.pointing()) return setStation(stationAt(x, y, sceneView()));
     if (stations.phase() != StationGesture.Phase.ELEMENT) return false;
-    pane.elementAt(
-        x,
-        y,
-        name -> {
-          if (name != null) stations.choose(name);
-        });
+    pane.elementAt(x, y, stations.elementClick());
     return true;
+  }
+
+  // Only the first click of a double click counts while the steps run, so that it cannot pick an
+  // element and set a station, or be both ends of a span.
+  private boolean repeated(int count) {
+    return count > 1 && stations.running();
   }
 
   // Hovering only watches, so the view still reads the cell under the pointer and pans.
@@ -1469,6 +1489,7 @@ public final class ToolLayer {
 
   private boolean sliceClick(SchematicView top, MouseEvent e) {
     if (!answersClicks()) return false;
+    if (repeated(e.getClickCount())) return true;
     if (stations.pointing()) return setStation(stationAt(e.getX(), e.getY(), top::shapePixel));
     if (stations.phase() != StationGesture.Phase.ELEMENT) return false;
     var name = top.elementAt(e.getX(), e.getY());

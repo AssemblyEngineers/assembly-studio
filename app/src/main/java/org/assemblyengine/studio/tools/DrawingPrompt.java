@@ -327,9 +327,12 @@ public final class DrawingPrompt extends StudioPanel {
             new AbstractAction() {
               @Override
               public void actionPerformed(java.awt.event.ActionEvent event) {
-                // Return sets a station while one is pointed at, as it does in the view.
-                if (stations != null && stations.pointing()) stations.set();
-                else click(finish).actionPerformed(event);
+                // Return previews the selection while the pick is open, sets a station while one is
+                // pointed at, and at the element step does not finish, as it does in the view.
+                if (pickEditor != null || stations == null) click(finish).actionPerformed(event);
+                else if (stations.pointing()) stations.set();
+                else if (stations.phase() != StationGesture.Phase.ELEMENT)
+                  click(finish).actionPerformed(event);
               }
             });
     getActionMap().put("back", click(back));
@@ -341,8 +344,11 @@ public final class DrawingPrompt extends StudioPanel {
               @Override
               public void actionPerformed(java.awt.event.ActionEvent event) {
                 boolean canCancel = cancel.isVisible() && unavailable(cancel) == null;
-                // While stations are pointed at, Escape walks back a step, as it does in the view.
-                if (stations != null && stations.pointing()) click(back).actionPerformed(event);
+                // Escape closes an open pick first. While stations are pointed at, it walks back a
+                // step, as it does in the view.
+                if (pickEditor != null) click(cancel).actionPerformed(event);
+                else if (stations != null && stations.pointing())
+                  click(back).actionPerformed(event);
                 else if (drawing && canCancel) cancel.doClick(0);
                 else if (dismiss.isVisible() && dismiss.isEnabled()) dismiss.doClick(0);
                 else if (canCancel) cancel.doClick(0);
@@ -876,11 +882,17 @@ public final class DrawingPrompt extends StudioPanel {
         switch (phase) {
           case ELEMENT -> step(1, total, "Pick an element");
           case FROM -> step(total - 1, total, "From station");
+          case NUMBERS ->
+              stations.missing().isEmpty()
+                  ? step(total, total, "Finish")
+                  : step(total - 1, total, "Stations as numbers");
           default -> step(total, total, "To station");
         };
     compactCopy(
         heading, name(session), stationText(session), notice == null ? null : notice.text());
-    // Return and Escape act on the stations, so the buttons must not claim them.
+    // Once the stations are numbers, Return and Escape mean Finish and Cancel again.
+    if (phase == StationGesture.Phase.NUMBERS) return;
+    // Return and Escape act on the steps, so the buttons must not claim them.
     finishKey.setVisible(false);
     finish.setToolTipText(finish.getText());
     if (phase != StationGesture.Phase.ELEMENT) cancelKey.setVisible(false);
@@ -913,9 +925,18 @@ public final class DrawingPrompt extends StudioPanel {
                   + from.getAsLong()
                   + (at.isPresent() && !at.equals(from) ? " to " + at.getAsLong() : "")
                   + ".",
+              stations.single()
+                  ? "A span needs a second station. Edit range takes a span of one."
+                  : "",
               keys + " Esc goes back.");
       case SENDING ->
           join(range, "Stations " + from.getAsLong() + " and " + stations.to().getAsLong() + ".");
+      case NUMBERS ->
+          stations.missing().isEmpty()
+              ? "Only Finish is left."
+              : "Give the stations of "
+                  + String.join(" and ", stations.missing())
+                  + " as numbers with Edit range.";
     };
   }
 
