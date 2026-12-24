@@ -139,7 +139,8 @@ final class SolvePresentation {
     // Before is the site as it is, without what the edits add.
     showBoxes(side == Jobs.PreviewSide.PROPOSED);
     pane.previewSide(side);
-    ExtensionCalls.run(component, "show solve preview", () -> target.preview.shown().accept(side));
+    var shown = "show " + target.owner.origin().kind() + " preview";
+    ExtensionCalls.run(component, shown, () -> target.preview.shown().accept(side));
   }
 
   private void endPreview(Comparison ended) {

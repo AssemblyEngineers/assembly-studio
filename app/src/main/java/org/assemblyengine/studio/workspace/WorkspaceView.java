@@ -1829,6 +1829,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           .terrain(() -> localScene.streamer().map(TileStreamer::meshes).orElseGet(List::of));
     }
     tools.externalJobs(extensions::busy, extensions::activeJob, extensions::cancelRunning);
+    tools.externalSurvey(extensions::surveying);
     tools.externalJobWaits(() -> siteCommands.solveAvailability().waitingForCheck());
     tools.activeFile(() -> drawingFile.enginePath(editor.currentFile()));
   }
@@ -4725,6 +4726,20 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             Runnable cancel,
             BooleanSupplier typed) {
           return solvePreview.ask(() -> solveContent(solve.get()), start, cancel, typed);
+        }
+
+        @Override
+        public Runnable askSurvey(
+            Supplier<ExtensionJobs.Survey> survey,
+            Runnable start,
+            Runnable cancel,
+            BooleanSupplier typed) {
+          return solvePreview.ask(() -> SolveContent.survey(survey.get()), start, cancel, typed);
+        }
+
+        @Override
+        public Runnable drawBox(String title, Consumer<Jobs.Box> drawn, Runnable abandoned) {
+          return tools.surveyBox().draw(title, drawn, abandoned);
         }
 
         @Override

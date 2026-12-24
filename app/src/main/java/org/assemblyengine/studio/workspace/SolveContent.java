@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -15,6 +16,7 @@ import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.serve.JobClient.Pending;
 import org.assemblyengine.studio.serve.JobClient.PendingSolve;
 import org.assemblyengine.studio.workspace.command.SavedInputFailure;
+import org.assemblyengine.studio.workspace.extension.ExtensionJobs;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 
@@ -25,8 +27,10 @@ import org.assemblyengine.studio.workspace.site.EngineReadiness;
 /// @param rows the elements, in the order shown
 /// @param findings what the engine would refuse the solve with, shown after the elements
 /// @param empty what stands in for the elements when there are none and no findings
-/// @param command the command line form of the solve, or blank when the element has no name yet
+/// @param command the command line form of the solve, blank when the element has no name yet, or
+///   null for a job the command line can't start
 /// @param unavailable why the solve can't start now, or null
+/// @param run what the button that starts it says
 record SolveContent(
     String title,
     String note,
@@ -34,7 +38,10 @@ record SolveContent(
     List<EngineFinding> findings,
     String empty,
     String command,
-    String unavailable) {
+    String unavailable,
+    String run) {
+  private static final String SOLVE = "Solve";
+
   /// One element and why it waits for a solve.
   ///
   /// @param element the element's name
@@ -55,6 +62,63 @@ record SolveContent(
   SolveContent {
     rows = List.copyOf(rows);
     findings = List.copyOf(findings);
+  }
+
+  /// A solve's content.
+  SolveContent(
+      String title,
+      String note,
+      List<Row> rows,
+      List<EngineFinding> findings,
+      String empty,
+      String command,
+      String unavailable) {
+    this(title, note, rows, findings, empty, command, unavailable, SOLVE);
+  }
+
+  /// A module's survey: the box it reads, what it is given and where its elements go. The command
+  /// line has no survey, so there is no command to show.
+  static SolveContent survey(ExtensionJobs.Survey survey) {
+    var rows = new ArrayList<Row>();
+    var min = survey.box().min();
+    var max = survey.box().max();
+    rows.add(
+        new Row(
+            "Box",
+            size(min.x(), max.x())
+                + " × "
+                + size(min.y(), max.y())
+                + " × "
+                + size(min.z(), max.z())
+                + " blocks",
+            null,
+            false,
+            null));
+    rows.add(new Row("From", at(min), null, false, null));
+    rows.add(new Row("To", at(max), null, false, null));
+    survey
+        .settings()
+        .forEach((setting, value) -> rows.add(new Row(setting, value, null, false, null)));
+    rows.add(new Row("New elements", survey.path(), null, false, null));
+    return new SolveContent(
+        "Run " + survey.name(),
+        "Studio saves changed design files first. Nothing else changes until you accept what the"
+            + " survey proposes.",
+        rows,
+        List.of(),
+        "",
+        null,
+        survey.unavailable(),
+        "Run survey");
+  }
+
+  /// The blocks from one corner to the other on an axis, both counted.
+  private static long size(long min, long max) {
+    return max - min + 1;
+  }
+
+  private static String at(Jobs.Cell cell) {
+    return "X " + cell.x() + ", Y " + cell.y() + ", Z " + cell.z();
   }
 
   /// The solve of everything out of date. The elements are the ones the engine says a run would

@@ -207,9 +207,29 @@ class JobClientTest {
     var client = new JobClient(StubChannel.answering(listed));
 
     assertEquals(
-        List.of(new JobClient.Survey("fixture.gate", "ridge")), get(client.offered()).surveys());
+        List.of(new JobClient.Survey("fixture.gate", "ridge", List.of())),
+        get(client.offered()).surveys());
     assertEquals(1, get(client.list()).size());
     assertEquals(List.of(), get(this.client.offered()).surveys());
+  }
+
+  @Test
+  void aSurveysSettingsAreReadWithTheFactsAGivenValueIsHeldTo() throws Exception {
+    var listed =
+        Json.parse(
+            "{\"jobs\":[],\"surveys\":[{\"component\":\"fixture.gate\",\"name\":\"ridge\","
+                + "\"settings\":[{\"name\":\"width\",\"type\":\"INTEGER\",\"presence\":\"required\","
+                + "\"words\":null,\"label\":\"Ridge width\",\"minimum\":1,\"maximum\":9},"
+                + "{\"name\":\"edge\",\"type\":\"CHOICE\",\"presence\":\"optional\","
+                + "\"words\":[\"open\",\"closed\"]}]}]}");
+    var client = new JobClient(StubChannel.answering(listed));
+
+    assertEquals(
+        List.of(
+            new JobClient.Setting("width", "INTEGER", true, List.of(), "Ridge width", 1L, 9L),
+            new JobClient.Setting(
+                "edge", "CHOICE", false, List.of("open", "closed"), "edge", null, null)),
+        get(client.offered()).surveys().getFirst().settings());
   }
 
   @Test

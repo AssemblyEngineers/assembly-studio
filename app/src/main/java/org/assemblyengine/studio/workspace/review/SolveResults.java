@@ -151,7 +151,7 @@ final class SolveResults {
     var preview =
         ExtensionCalls.call(
             fetched.store().origin().component(),
-            "prepare solve preview",
+            "prepare " + fetched.store().origin().kind() + " preview",
             query.preparation(),
             () -> null);
     return new PreviewResult(fetched, preview, preview == null);

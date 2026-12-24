@@ -47,6 +47,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.editor.DesignDocuments;
@@ -893,7 +894,7 @@ class ExtensionJobsTest {
                 List.of(Map.of("component", COMPONENT, "name", "profile", "settings", List.of()))));
     var failed = await(update -> update.state().equals("failed"));
     assertEquals(
-        JobPreviews.name(COMPONENT) + " offers profile as a survey, which Studio can’t run yet.",
+        JobPreviews.name(COMPONENT) + " offers profile as a survey, not as a solver.",
         failed.message());
     assertTrue(channel.calls.isEmpty());
   }
@@ -916,6 +917,295 @@ class ExtensionJobsTest {
     var failed = await(update -> update.state().equals("failed"));
     assertEquals(
         JobPreviews.name(COMPONENT) + " doesn’t provide the requested solver.", failed.message());
+  }
+
+  private static final List<Map<String, Object>> DECLARED =
+      List.of(
+          Map.of(
+              "name", "width",
+              "type", "INTEGER",
+              "presence", "required",
+              "words", new Object[0],
+              "label", "Ridge width",
+              "minimum", 1,
+              "maximum", 9),
+          Map.of("name", "trim", "type", "NAME", "presence", "optional", "words", new Object[0]));
+
+  private static Jobs.SurveyRequest survey(Jobs.SurveyArea area, Map<String, String> settings) {
+    return new Jobs.SurveyRequest("ridge", area, settings, "surveyed.ae");
+  }
+
+  private void startSurvey(Jobs.SurveyRequest request) throws Exception {
+    ui(() -> {
+      handle = jobs.startSurvey(request);
+      assertEquals("pending", handle.current().state());
+      handle.follow(updates::add);
+      return null;
+    });
+  }
+
+  private void answerSurveyList() throws Exception {
+    var declared =
+        DECLARED.stream()
+            .map(setting -> {
+              var copy = new HashMap<>(setting);
+              copy.put("words", null);
+              return copy;
+            })
+            .toList();
+    channel
+        .next("ae/job/list")
+        .answer(
+            Map.of(
+                "jobs",
+                List.of(),
+                "surveys",
+                List.of(Map.of("component", COMPONENT, "name", "ridge", "settings", declared))));
+  }
+
+  private static LanguageServer.Element placed(String name, LanguageServer.Box box) {
+    return new LanguageServer.Element(
+        name, "deck", COMPONENT, "decks.ae", 0, 0, box, 0, 1, List.of());
+  }
+
+  private void openOnSelection(List<String> selected) throws Exception {
+    open(language(LanguageServer.State.READY, null, false));
+    ui(() -> {
+      jobs.selection(() -> selected);
+      return null;
+    });
+  }
+
+  // Plant: an integer sent as text, or the box of one selected element alone, starts another
+  // survey than the module asked for.
+  @Test
+  void aSurveyOfTheSelectionStartsWithOneBoxAroundItAndItsSettings() throws Exception {
+    elements.add(placed("east", new LanguageServer.Box(8, 2, -1, 12, 4, 3)));
+    elements.add(placed("west", new LanguageServer.Box(-3, 3, 0, 1, 9, 2)));
+    elements.add(placed("other", new LanguageServer.Box(100, 100, 100, 101, 101, 101)));
+    openOnSelection(List.of("east", "west"));
+
+    startSurvey(survey(Jobs.SurveyArea.SELECTION, Map.of("width", "3", "trim", "stone")));
+    var bounds = new Jobs.Box(new Jobs.Cell(-3, 2, -1), new Jobs.Cell(12, 9, 3));
+    ui(() -> {
+      assertEquals(Optional.of(bounds), handle.surveyedBox());
+      return null;
+    });
+    answerSurveyList();
+    var start = channel.next("ae/job/start");
+
+    assertEquals(
+        Map.of(
+            "component",
+            COMPONENT,
+            "survey",
+            "ridge",
+            "boxes",
+            List.of(Map.of("min", List.of(-3L, 2L, -1L), "max", List.of(12L, 9L, 3L))),
+            "settings",
+            Map.of("width", 3L, "trim", "stone"),
+            "path",
+            "surveyed.ae"),
+        start.params());
+    start.answer(Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/"));
+    channel.next("ae/job/result");
+    var running = await(update -> update.state().equals("running"));
+    assertEquals("Running Ridge.", running.message());
+    ui(() -> {
+      assertEquals("Running Ridge", jobs.activeJob());
+      assertTrue(jobs.surveying());
+      assertTrue(jobs.blocksTools());
+      var refused = assertThrows(IllegalStateException.class, () -> jobs.start(REQUEST));
+      assertEquals("This extension already has a survey in progress.", refused.getMessage());
+      handle.cancel();
+      return null;
+    });
+    channel.next("ae/job/cancel");
+  }
+
+  // Plant: a selection with a part left out surveys less than the builder selected, without saying.
+  @Test
+  void aSelectionWithoutAPlaceRefusesTheSurveyBeforeAnythingIsAsked() throws Exception {
+    elements.add(placed("east", new LanguageServer.Box(0, 0, 0, 1, 1, 1)));
+    elements.add(placed("nowhere", null));
+    var selected = new ArrayList<String>();
+    openOnSelection(selected);
+    var request = survey(Jobs.SurveyArea.SELECTION, Map.of("width", "3"));
+    ui(() -> {
+      var empty = assertThrows(ExtensionCalls.Refusal.class, () -> jobs.startSurvey(request));
+      assertEquals("Select what the survey should cover, then run it again.", empty.getMessage());
+      selected.add("east");
+      selected.add("nowhere");
+      var unplaced = assertThrows(ExtensionCalls.Refusal.class, () -> jobs.startSurvey(request));
+      assertEquals(
+          "Studio can’t tell where nowhere is, so a survey can’t cover the selection.",
+          unplaced.getMessage());
+      assertEquals(unplaced.getMessage(), currentProblem.message());
+      selected.remove("nowhere");
+      outdated.set(true);
+      var unchecked = assertThrows(ExtensionCalls.Refusal.class, () -> jobs.startSurvey(request));
+      assertEquals(
+          "Studio can’t tell where the selection is until the design is checked.",
+          unchecked.getMessage());
+      assertFalse(jobs.busy());
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  // Plant: a survey that reaches the drawing or the engine with a setting the engine refuses.
+  @Test
+  void aSettingTheSurveyCannotTakeFailsItInWordsBeforeTheBoxIsDrawn() throws Exception {
+    open(new JobClient(channel));
+    var window = askedBy();
+    startSurvey(survey(Jobs.SurveyArea.DRAWN_BOX, Map.of("width", "12")));
+    answerSurveyList();
+
+    var failed = await(update -> update.state().equals("failed"));
+
+    assertEquals("Ridge width must be from 1 to 9.", failed.message());
+    ui(() -> {
+      assertEquals(failed.message(), currentProblem.message());
+      assertNull(window.drawn);
+      assertFalse(jobs.busy());
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  // Plant: drawing tools kept closed while the job waits for a box leave the builder unable to
+  // draw it.
+  @Test
+  void aDrawnSurveyOpensTheToolsForItsBoxThenAsksBeforeItStarts() throws Exception {
+    open(new JobClient(channel));
+    var window = askedBy();
+    startSurvey(survey(Jobs.SurveyArea.DRAWN_BOX, Map.of("width", "3")));
+    answerSurveyList();
+    var waiting = await(update -> update.message().startsWith("Draw the box"));
+    assertEquals("Draw the box for Ridge.", waiting.message());
+    var box = new Jobs.Box(new Jobs.Cell(1, 2, 3), new Jobs.Cell(4, 5, 6));
+    ui(() -> {
+      assertEquals("Ridge box", window.drawingTitle);
+      assertFalse(jobs.blocksTools());
+      assertTrue(jobs.busy());
+      assertEquals("Waiting for you to draw the Ridge box", jobs.activeJob());
+      assertEquals(Optional.empty(), handle.surveyedBox());
+      window.drawn.accept(box);
+      assertTrue(jobs.blocksTools());
+      assertEquals(Optional.of(box), handle.surveyedBox());
+      assertEquals(
+          new ExtensionJobs.Survey("Ridge", box, Map.of("Ridge width", "3"), "surveyed.ae", null),
+          window.survey);
+      return null;
+    });
+    await(update -> update.message().equals("Waiting for you to start the survey."));
+    assertTrue(channel.calls.isEmpty());
+
+    ui(() -> {
+      window.start.run();
+      return null;
+    });
+
+    var start = channel.next("ae/job/start");
+    assertEquals(
+        List.of(Map.of("min", List.of(1L, 2L, 3L), "max", List.of(4L, 5L, 6L))),
+        start.params().get("boxes"));
+    start.answer(Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/"));
+    channel.next("ae/job/result");
+  }
+
+  // Plant: a drawing closed by the builder leaves the job waiting for good.
+  @Test
+  void closingTheDrawingCancelsTheSurvey() throws Exception {
+    open(new JobClient(channel));
+    var window = askedBy();
+    startSurvey(survey(Jobs.SurveyArea.DRAWN_BOX, Map.of("width", "3")));
+    answerSurveyList();
+    await(update -> update.message().startsWith("Draw the box"));
+
+    ui(() -> {
+      window.abandoned.run();
+      return null;
+    });
+
+    var cancelled = await(update -> update.state().equals("cancelled"));
+    assertEquals("Survey cancelled.", cancelled.message());
+    ui(() -> {
+      assertFalse(jobs.busy());
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  // Plant: a survey its module cancels leaves the drawing open over the workspace.
+  @Test
+  void cancellingASurveyThatWaitsForItsBoxTakesTheDrawingDown() throws Exception {
+    open(new JobClient(channel));
+    var window = askedBy();
+    startSurvey(survey(Jobs.SurveyArea.DRAWN_BOX, Map.of("width", "3")));
+    answerSurveyList();
+    await(update -> update.message().startsWith("Draw the box"));
+
+    ui(() -> {
+      handle.cancel();
+      return null;
+    });
+
+    await(update -> update.state().equals("cancelled"));
+    ui(() -> {
+      assertEquals(1, window.takenDown);
+      assertFalse(jobs.busy());
+      // A box that arrives for a survey that is over starts nothing.
+      window.drawn.accept(new Jobs.Box(new Jobs.Cell(0, 0, 0), new Jobs.Cell(1, 1, 1)));
+      assertNull(window.survey);
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  @Test
+  void aDrawingThatCannotOpenFailsTheSurveyWithWhy() throws Exception {
+    open(new JobClient(channel));
+    startSurvey(survey(Jobs.SurveyArea.DRAWN_BOX, Map.of("width", "3")));
+    answerSurveyList();
+
+    var failed = await(update -> update.state().equals("failed"));
+
+    assertEquals("Studio has nowhere to draw a box.", failed.message());
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  // Plant: a solver of that name run as a survey, or reported as missing.
+  @Test
+  void aSolverIsNotStartedAsASurvey() throws Exception {
+    open(new JobClient(channel));
+    startSurvey(
+        new Jobs.SurveyRequest("profile", Jobs.SurveyArea.DRAWN_BOX, Map.of(), "surveyed.ae"));
+    answerSolverList(channel.next("ae/job/list"));
+
+    var failed = await(update -> update.state().equals("failed"));
+
+    assertEquals(
+        JobPreviews.name(COMPONENT) + " offers profile as a solver, not as a survey.",
+        failed.message());
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  @Test
+  void aRefusedPathForNewElementsIsNamed() throws Exception {
+    elements.add(placed("east", new LanguageServer.Box(0, 0, 0, 1, 1, 1)));
+    openOnSelection(List.of("east"));
+    startSurvey(survey(Jobs.SurveyArea.SELECTION, Map.of("width", "3")));
+    answerSurveyList();
+
+    channel
+        .next("ae/job/start")
+        .future()
+        .completeExceptionally(
+            ServeError.of(-32602, "Invalid path", Map.of("path", "surveyed.ae")));
+
+    var failed = await(update -> update.state().equals("failed"));
+    assertEquals("The engine can’t put new elements in surveyed.ae.", failed.message());
   }
 
   @Test
@@ -1365,6 +1655,31 @@ class ExtensionJobsTest {
     Runnable cancel;
     int dismissed;
     int outOfDate;
+    String drawingTitle;
+    Consumer<Jobs.Box> drawn;
+    Runnable abandoned;
+    ExtensionJobs.Survey survey;
+    int takenDown;
+
+    @Override
+    public Runnable askSurvey(
+        Supplier<ExtensionJobs.Survey> read,
+        Runnable start,
+        Runnable cancel,
+        BooleanSupplier typed) {
+      survey = read.get();
+      this.start = start;
+      this.cancel = cancel;
+      return () -> dismissed++;
+    }
+
+    @Override
+    public Runnable drawBox(String title, Consumer<Jobs.Box> drawn, Runnable abandoned) {
+      drawingTitle = title;
+      this.drawn = drawn;
+      this.abandoned = abandoned;
+      return () -> takenDown++;
+    }
 
     @Override
     public boolean waiting() {

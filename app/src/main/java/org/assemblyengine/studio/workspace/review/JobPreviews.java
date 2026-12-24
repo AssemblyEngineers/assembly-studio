@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -205,25 +206,58 @@ public final class JobPreviews {
 
     @Override
     public byte[] read(int maxBytes) throws IOException {
+      var offer = decode();
+      if (offer.solved().isEmpty()) throw new IOException("This survey proposes no solved file.");
+      return staged(offer.solved().getFirst().file(), maxBytes);
+    }
+
+    @Override
+    public List<String> files() throws IOException {
+      return proposedFiles().stream().map(artifact -> sitePath(artifact.to())).toList();
+    }
+
+    @Override
+    public byte[] read(String file, int maxBytes) throws IOException {
+      var proposed =
+          proposedFiles().stream()
+              .filter(artifact -> sitePath(artifact.to()).equals(file))
+              .findFirst()
+              .orElseThrow(() ->
+                  new IllegalArgumentException("This result proposes no file at " + file + "."));
+      return staged(proposed, maxBytes);
+    }
+
+    /// The data files of a survey's offer, checked as accepting it checks them. A solve has none.
+    private List<SolverOffer.Artifact> proposedFiles() throws IOException {
+      return decode().data();
+    }
+
+    private SolverOffer decode() throws IOException {
       if (EventQueue.isDispatchThread())
         throw new IllegalStateException("Read proposed data on a background thread.");
       requirePending();
-      var offer =
-          SolverOffer.decode(
-              site,
-              new SolverOffer.Request(job, component, origin.binding(), result, origin.survey()));
-      if (offer.solved().isEmpty()) throw new IOException("This survey proposes no solved file.");
+      return SolverOffer.decode(
+          site, new SolverOffer.Request(job, component, origin.binding(), result, origin.survey()));
+    }
+
+    private static String sitePath(Path file) {
+      var names = new ArrayList<String>();
+      file.forEach(name -> names.add(name.toString()));
+      return String.join("/", names);
+    }
+
+    /// The bytes of one staged file, as long as they are the ones the engine offered.
+    private byte[] staged(SolverOffer.Artifact artifact, int maxBytes) throws IOException {
       var root = site.toRealPath();
-      var solved = offer.solved().getFirst().file();
-      var staged = solved.from();
-      var observed = SitePath.observe(root, staged);
-      if (observed == null) throw new IOException("The proposed file is missing. Solve again.");
-      var bytes = ConfinedFiles.readBytes(root.resolve(staged), maxBytes);
+      var observed = SitePath.observe(root, artifact.from());
+      if (observed == null)
+        throw new IOException("The proposed file is missing. " + origin.again());
+      var bytes = ConfinedFiles.readBytes(root.resolve(artifact.from()), maxBytes);
       observed.verify();
       try {
         var actual = MessageDigest.getInstance("SHA-256").digest(bytes);
-        if (!solved.fingerprint().equals("sha256:" + HexFormat.of().formatHex(actual)))
-          throw new IOException("The proposed file changed. Solve again.");
+        if (!artifact.fingerprint().equals("sha256:" + HexFormat.of().formatHex(actual)))
+          throw new IOException("The proposed file changed. " + origin.again());
       } catch (NoSuchAlgorithmException impossible) {
         throw new AssertionError(impossible);
       }

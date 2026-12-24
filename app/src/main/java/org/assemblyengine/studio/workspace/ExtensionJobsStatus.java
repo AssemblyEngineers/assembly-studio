@@ -13,6 +13,11 @@ interface ExtensionJobsStatus {
   /// What the first active module job is doing, such as "Solving grade", or null when none runs.
   String activeJob();
 
+  /// Whether that job is a survey, which the controls that stop it name.
+  default boolean surveying() {
+    return false;
+  }
+
   /// Stops every module's running solve.
   void cancelRunning();
 
