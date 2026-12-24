@@ -226,13 +226,13 @@ class FakeDrawingTest {
   }
 
   @Test
-  void aSourceRegisteredOffTheEdtIsFirstReadWhenAsked() {
+  void aSelectionSetOffTheEdtReadsNoModuleCode() {
     var context = new FakeStudioContext();
     var source = line("Deck");
-    context.profile("section", source);
-    assertEquals(List.of("listen"), source.reads);
+    Edt.call(() -> context.profile("section", source));
+    var before = List.copyOf(source.reads);
     context.select(selected("bridge"));
-    assertEquals(List.of("listen"), source.reads);
+    assertEquals(before, source.reads);
     assertThrows(IllegalStateException.class, () -> context.readProfile("section"));
     assertThrows(IllegalStateException.class, () -> context.readOverlay("section"));
     assertThrows(IllegalStateException.class, context::shownProfileIds);

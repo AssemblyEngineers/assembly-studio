@@ -111,38 +111,43 @@ class DrawingScreenshotsTest {
   @Test
   void topPutsZDownwardAndSidePutsYUpward(@TempDir Path dir) throws Exception {
     var context = new FakeStudioContext();
-    context.overlay(
-        "flat", () -> overlay(square(0, 0, 0, "cad-selection"), square(8, 0, 8, "warning-text")));
-    context.overlay(
-        "walls", () -> overlay(wall(0, 0, 0, "cad-selection"), wall(8, 8, 0, "warning-text")));
+    Edt.call(() ->
+        context.overlay(
+            "flat",
+            () -> overlay(square(0, 0, 0, "cad-selection"), square(8, 0, 8, "warning-text"))));
+    Edt.call(() ->
+        context.overlay(
+            "walls", () -> overlay(wall(0, 0, 0, "cad-selection"), wall(8, 8, 0, "warning-text"))));
     var top = DrawingScreenshots.paintTop(context, "flat", 0, dir).getFirst();
     assertTrue(dark(top, "cad-selection")[0] < dark(top, "warning-text")[0]);
     assertTrue(dark(top, "cad-selection")[1] < dark(top, "warning-text")[1]);
     var side = DrawingScreenshots.paintSide(context, "walls", 0, dir).getFirst();
     assertTrue(dark(side, "cad-selection")[0] < dark(side, "warning-text")[0]);
     assertTrue(dark(side, "cad-selection")[1] > dark(side, "warning-text")[1]);
-    context.close();
+    DrawnContributions.close(context);
   }
 
   @Test
   void aSliceShowsWhatItsBlockHolds() throws Exception {
     var dir = SHOTS.resolve("slices");
     var context = new FakeStudioContext();
-    context.overlay(
-        "guide",
-        () ->
-            overlay(
-                // Flat at 4, so it belongs to layer 4.
-                square(0, 4, 0, "cad-selection"),
-                new Viewport.Line(at(0, 0, 6), at(10, 4, 6), "warning-text", "stroke-selection"),
-                new Viewport.Outline(
-                    at(4, 2, 8),
-                    at(8, 4, 10),
-                    "cad-protection",
-                    "stroke-selection",
-                    Viewport.LineStyle.SOLID),
-                new Viewport.ShadedColumn(at(0, 3, 0), at(10, 3.4, 10), "earth-fill"),
-                new Viewport.Label(at(5, 5, 5), "Clear", "cad-dimension", "ui-caption")));
+    Edt.call(() ->
+        context.overlay(
+            "guide",
+            () ->
+                overlay(
+                    // Flat at 4, so it belongs to layer 4.
+                    square(0, 4, 0, "cad-selection"),
+                    new Viewport.Line(
+                        at(0, 0, 6), at(10, 4, 6), "warning-text", "stroke-selection"),
+                    new Viewport.Outline(
+                        at(4, 2, 8),
+                        at(8, 4, 10),
+                        "cad-protection",
+                        "stroke-selection",
+                        Viewport.LineStyle.SOLID),
+                    new Viewport.ShadedColumn(at(0, 3, 0), at(10, 3.4, 10), "earth-fill"),
+                    new Viewport.Label(at(5, 5, 5), "Clear", "cad-dimension", "ui-caption"))));
     var fourth = DrawingScreenshots.paintTop(context, "guide", 4, dir).getFirst();
     var third = DrawingScreenshots.paintTop(context, "guide", 3, dir).getFirst();
     var fifth = DrawingScreenshots.paintTop(context, "guide", 5, dir).getFirst();
@@ -163,21 +168,22 @@ class DrawingScreenshotsTest {
     // A column that does not cover the middle of a block shows in no layer.
     var canvas = rgb("dark", "surface-canvas");
     assertEquals(canvas, read(empty).getRGB(320, 300));
-    context.close();
+    DrawnContributions.close(context);
   }
 
   @Test
   void aColumnShowsWhereItCoversTheMiddleOfABlock(@TempDir Path dir) throws Exception {
     var context = new FakeStudioContext();
-    context.overlay(
-        "fill",
-        () -> overlay(new Viewport.ShadedColumn(at(0, 3, 0), at(10, 4.5, 10), "earth-fill")));
+    Edt.call(() ->
+        context.overlay(
+            "fill",
+            () -> overlay(new Viewport.ShadedColumn(at(0, 3, 0), at(10, 4.5, 10), "earth-fill"))));
     var canvas = rgb("dark", "surface-canvas");
     var third = read(DrawingScreenshots.paintTop(context, "fill", 3, dir).getFirst());
     var fourth = read(DrawingScreenshots.paintTop(context, "fill", 4, dir).getFirst());
     assertNotEquals(canvas, third.getRGB(250, 241));
     assertEquals(canvas, fourth.getRGB(250, 241));
-    context.close();
+    DrawnContributions.close(context);
   }
 
   @Test
@@ -209,7 +215,7 @@ class DrawingScreenshotsTest {
     var marked = DrawingScreenshots.paintProfile(context, dir).getFirst();
     var at = dark(marked, "cad-selection");
     assertTrue(at[0] > dark(marked, "cad-role-2")[0] && at[0] < dark(marked, "warning-text")[0]);
-    context.close();
+    DrawnContributions.close(context);
   }
 
   @Test
@@ -244,7 +250,7 @@ class DrawingScreenshotsTest {
     });
     var one = bounds(context, "side-on", "warning-text");
     assertEquals(one[0], one[1], 3);
-    context.close();
+    DrawnContributions.close(context);
   }
 
   // How wide and tall the pixels of one color reach in the dark chart, below the legend.
@@ -272,20 +278,22 @@ class DrawingScreenshotsTest {
         new Contributions.Picture.Stroke(
             List.of(point(6, 7), point(10, 7), point(10, 10), point(6, 10)), true, "warning-text");
     var ink = new Contributions.Picture.Stroke(List.of(point(0, 5), point(10, 5)));
-    context.pictures(
-        new Contributions.ElementPictures() {
-          @Override
-          public boolean pictures(String kind, String member) {
-            return true;
-          }
+    Edt.call(() ->
+        context.pictures(
+            new Contributions.ElementPictures() {
+              @Override
+              public boolean pictures(String kind, String member) {
+                return true;
+              }
 
-          @Override
-          public java.util.Optional<Contributions.Picture> picture(String element) {
-            return element.equals("pier")
-                ? java.util.Optional.of(new Contributions.Picture(10, 10, List.of(low, high, ink)))
-                : java.util.Optional.empty();
-          }
-        });
+              @Override
+              public java.util.Optional<Contributions.Picture> picture(String element) {
+                return element.equals("pier")
+                    ? java.util.Optional.of(
+                        new Contributions.Picture(10, 10, List.of(low, high, ink)))
+                    : java.util.Optional.empty();
+              }
+            }));
     var paths = DrawingScreenshots.paintPicture(context, "pier", dir);
     assertEquals("picture-pier-dark.png", paths.getFirst().getFileName().toString());
     var image = read(paths.getFirst());
@@ -301,7 +309,7 @@ class DrawingScreenshotsTest {
             IllegalArgumentException.class,
             () -> DrawingScreenshots.paintPicture(context, "beam", dir));
     assertEquals("No picture for element: beam", missing.getMessage());
-    context.close();
+    DrawnContributions.close(context);
   }
 
   private static Contributions.Picture.Point point(double x, double y) {
@@ -311,8 +319,9 @@ class DrawingScreenshotsTest {
   @Test
   void refusesUnsafeNamesBadSizesAndWhatStudioCannotDraw(@TempDir Path dir) throws Exception {
     var context = new FakeStudioContext("hc", java.util.Map.of());
-    context.overlay(
-        "bad", () -> overlay(new Viewport.Label(at(0, 0, 0), "A", "nope", "ui-caption")));
+    Edt.call(() ->
+        context.overlay(
+            "bad", () -> overlay(new Viewport.Label(at(0, 0, 0), "A", "nope", "ui-caption"))));
     assertThrows(
         IllegalArgumentException.class, () -> DrawingScreenshots.paintTop(context, "bad", 0, dir));
     Edt.call(() -> {
@@ -333,7 +342,7 @@ class DrawingScreenshotsTest {
     var blocked = dir.resolve("blocked");
     Files.createDirectories(blocked.resolve("profile-dark.png/kept"));
     assertThrows(IOException.class, () -> DrawingScreenshots.paintProfile(context, blocked));
-    context.close();
+    DrawnContributions.close(context);
   }
 
   // Also the images to look at.
