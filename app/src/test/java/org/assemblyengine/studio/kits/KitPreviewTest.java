@@ -585,6 +585,43 @@ class KitPreviewTest {
         note(states));
   }
 
+  /// A paint request that throws at once leaves no reply to end the question.
+  @Test
+  void aQuestionThatCannotBePutIsNotWaitedFor() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    var grids = grids(engine);
+    var asked = new AtomicInteger();
+    var states =
+        new KitStates(
+            engine.server(),
+            (original, painted) -> {
+              asked.incrementAndGet();
+              throw new OutOfMemoryError("Java heap space");
+            },
+            () -> {});
+
+    // Caught here, since JUnit gives up the whole run for an OutOfMemoryError that reaches it.
+    Callable<String> ask =
+        () -> {
+          try {
+            states.follow(new KitStates.Question(KIT, true, paint(grids, 0, 1, "wood"), 0));
+            return states.note();
+          } catch (Error thrown) {
+            return "the question threw it";
+          }
+        };
+
+    assertEquals(
+        "Studio ran out of memory asking the engine how these blocks connect, so they’re drawn as"
+            + " written.",
+        onEdt(ask));
+    follow(states, question(grids, 0));
+    assertEquals(1, asked.get());
+    assertNull(note(states));
+    assertNotNull(block(states, "wall", 0, "stone"));
+  }
+
   @Test
   void aKitStudioRunsOutOfMemoryReadingSaysSo() throws Exception {
     var engine = new FakeKitEngine();
