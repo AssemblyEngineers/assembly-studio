@@ -2,6 +2,7 @@ package org.assemblyengine.studio.testkit;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.LiteralTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -19,8 +20,10 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
 import javax.tools.JavaFileObject;
@@ -30,10 +33,32 @@ import javax.tools.ToolProvider;
 /// Checks Java source for recognized uses of literal colors, sizes and font sizes, and checks
 /// literal token names against the bundled Studio catalog. Requires a full JDK. The check parses
 /// source without type resolution, so aliases, constants and computed values need separate review.
+///
+/// Token names written as literals are also checked in `new` expressions of
+/// [org.assemblyengine.studio.api.Viewport.Label],
+/// [org.assemblyengine.studio.api.Viewport.Outline], the styled
+/// [org.assemblyengine.studio.api.Viewport.Line] and
+/// [org.assemblyengine.studio.api.ProfileSource.Band]. The records that predate these are not, so
+/// that source which passed before still passes.
 public final class TokenLint {
   private static final ThemeTokens CATALOG = new ThemeTokens("dark", ignored -> () -> {});
 
   private TokenLint() {}
+
+  /// A `studio-api` record whose constructor takes token names, and the kind of token at each
+  /// position that does.
+  private record TokenRecord(
+      String owner, String name, int arguments, Map<Integer, TokenKind> tokens) {}
+
+  private static final String API = "org.assemblyengine.studio.api.";
+
+  private static final List<TokenRecord> RECORDS =
+      List.of(
+          new TokenRecord("Viewport", "Label", 4, Map.of(2, TokenKind.COLOR, 3, TokenKind.TYPE)),
+          new TokenRecord("Viewport", "Outline", 5, Map.of(2, TokenKind.COLOR, 3, TokenKind.PIXEL)),
+          // Five arguments, so that the four of the older constructor do not match.
+          new TokenRecord("Viewport", "Line", 5, Map.of(2, TokenKind.COLOR, 3, TokenKind.PIXEL)),
+          new TokenRecord("ProfileSource", "Band", 4, Map.of(3, TokenKind.COLOR)));
 
   /// Fails a test with the diagnostics from [#scan(Path...)].
   ///
@@ -154,6 +179,26 @@ public final class TokenLint {
     return names;
   }
 
+  // A class that implements ProfileSource names its member records without an import. A type the
+  // unit declares itself under that name hides them.
+  private static boolean inheritsBand(CompilationUnitTree unit, Set<String> imports) {
+    var sources = new HashSet<String>();
+    sources.add(API + "ProfileSource");
+    if (imports.contains(API + "ProfileSource") || imports.contains(API + "*"))
+      sources.add("ProfileSource");
+    var implemented = new HashSet<String>();
+    var declared = new HashSet<String>();
+    new TreePathScanner<Void, Void>() {
+      @Override
+      public Void visitClass(ClassTree node, Void unused) {
+        declared.add(node.getSimpleName().toString());
+        node.getImplementsClause().forEach(type -> implemented.add(type.toString()));
+        return super.visitClass(node, unused);
+      }
+    }.scan(unit, null);
+    return !declared.contains("Band") && implemented.stream().anyMatch(sources::contains);
+  }
+
   private static final class TokenScanner extends TreePathScanner<Void, Void> {
     private static final String THEME_PACKAGE = "org.assemblyengine.studio.theme.";
 
@@ -164,6 +209,8 @@ public final class TokenLint {
     private final boolean awtColor;
     private final boolean staticTheme;
     private final Set<String> tokenReceivers;
+    private final Set<String> imports;
+    private final boolean inheritsBand;
 
     private TokenScanner(String name, CompilationUnitTree unit, Trees trees, List<String> errors) {
       this.name = name;
@@ -182,6 +229,11 @@ public final class TokenLint {
                           .toString()
                           .startsWith(THEME_PACKAGE + "StudioTheme."));
       tokenReceivers = tokenReceivers(unit);
+      imports =
+          unit.getImports().stream()
+              .map(i -> i.getQualifiedIdentifier().toString())
+              .collect(Collectors.toSet());
+      inheritsBand = inheritsBand(unit, imports);
     }
 
     @Override
@@ -190,7 +242,36 @@ public final class TokenLint {
       if ((type.equals("java.awt.Color") || awtColor && type.equals("Color"))
           && node.getArguments().stream().anyMatch(arg -> arg instanceof LiteralTree))
         error(node, "literal color: use a color token");
+      for (var record : RECORDS)
+        if (record.arguments() == node.getArguments().size() && names(type, record))
+          recordTokens(node, record);
       return super.visitNewClass(node, unused);
+    }
+
+    private boolean names(String type, TokenRecord record) {
+      String owner = API + record.owner();
+      String qualified = owner + "." + record.name();
+      if (type.equals(qualified)) return true;
+      if (type.equals(record.owner() + "." + record.name()))
+        return imports.contains(owner) || imports.contains(API + "*");
+      if (!type.equals(record.name())) return false;
+      return imports.contains(qualified)
+          || imports.contains(owner + ".*")
+          || inheritsBand && record.name().equals("Band");
+    }
+
+    private void recordTokens(NewClassTree node, TokenRecord record) {
+      var arguments = node.getArguments();
+      for (int i = 0; i < arguments.size(); i++) {
+        var kind = record.tokens().get(i);
+        if (kind == null
+            || !(arguments.get(i) instanceof LiteralTree literal)
+            || !(literal.getValue() instanceof String token)) continue;
+        // An empty band color asks for the chart's own palette.
+        if (token.isEmpty() && record.name().equals("Band")) continue;
+        String problem = kind.problem(token);
+        if (problem != null) error(node, problem);
+      }
     }
 
     @Override
