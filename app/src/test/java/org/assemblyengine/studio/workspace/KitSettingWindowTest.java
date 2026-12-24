@@ -139,8 +139,7 @@ class KitSettingWindowTest {
   private static void changeTheSavedPathAndUndo(ExtensionUiFixture.Open open, String written)
       throws Exception {
     var view = open.view();
-    type(view, "kits/other.aekit");
-    until("the design to take the typed path", () -> text(open).contains("kits/other.aekit"));
+    typeUntilTaken(open, "kits/other.aekit");
     until("the new kit's name", () -> note(view).equals("Kit other"));
     edt(() -> {
       ((AbstractButton) named(view, "open-field-kit")).doClick(0);
@@ -234,6 +233,24 @@ class KitSettingWindowTest {
       field.postActionEvent();
       return null;
     });
+  }
+
+  /// An edit is turned down while the Engine checks the design, as it does for a moment once a kit
+  /// is opened, so the path is typed again until the design has it.
+  private static void typeUntilTaken(ExtensionUiFixture.Open open, String path) throws Exception {
+    var typed = new long[] {System.nanoTime() - TimeUnit.SECONDS.toNanos(1)};
+    until(
+        "the design to take " + path,
+        () -> {
+          if (text(open).contains(path)) return true;
+          if (System.nanoTime() - typed[0] >= TimeUnit.SECONDS.toNanos(1)) {
+            typed[0] = System.nanoTime();
+            var field = (JTextField) named(open.view(), "field-kit");
+            field.setText(path);
+            field.postActionEvent();
+          }
+          return false;
+        });
   }
 
   private static boolean paneOpen(WorkspaceView view, String title) {
