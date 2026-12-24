@@ -1,9 +1,13 @@
 package org.assemblyengine.studio.workspace.review;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
@@ -261,10 +265,42 @@ final class SolveAcceptPress {
     // Closing the review clears the solve view's notice, so it runs before Solve accepted is said.
     open.end();
     if (open.closed()) return;
-    solveView.accepted(decision, editor.designEditGeneration(), single != null && single.survey());
+    solveView.accepted(
+        decision,
+        editor.designEditGeneration(),
+        single != null && single.survey(),
+        unchangedSince(accepted));
     open.refreshActions();
     open.changed();
     if (single != null) reportDiscardFailure(single.offer().job(), decision, discard);
+  }
+
+  /// Whether the design and kit files the accept wrote are still as it left them, with nothing
+  /// unsaved over them. An open tab reloading one, and the watcher seeing the write, come after the
+  /// accept is said and aren't changes since it. Never true when it wrote no such file.
+  private BooleanSupplier unchangedSince(List<SolverOffer> accepted) {
+    var written = new LinkedHashMap<Path, byte[]>();
+    for (var offer : accepted) {
+      for (var file : offer.destinations()) {
+        var name = file.toString();
+        if (name.endsWith(".ae") || name.endsWith(".aekit"))
+          written.put(results.site().resolve(file), bytes(results.site().resolve(file)));
+      }
+    }
+    return () ->
+        !written.isEmpty()
+            && !editor.hasUnsavedDesignFiles()
+            && written.entrySet().stream()
+                .allMatch(file -> Arrays.equals(file.getValue(), bytes(file.getKey())));
+  }
+
+  // Null for a file that can't be read, which then counts as changed once it can.
+  private static byte[] bytes(Path file) {
+    try {
+      return Files.readAllBytes(file);
+    } catch (IOException unreadable) {
+      return null;
+    }
   }
 
   private void reportDiscardFailure(
