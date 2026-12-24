@@ -38,8 +38,13 @@ final class DataValues {
   /// @param root the site's folder
   /// @param design the design file whose settings are read, relative to the site
   DataValues(Path root, Path design) {
+    this(root, design, LibraryStore.folders(root));
+  }
+
+  /// @param libraries each locked library's id and folder, as [LibraryStore#folders] read them
+  DataValues(Path root, Path design, Map<String, Path> libraries) {
     this.root = root;
-    libraries = LibraryStore.folders(root);
+    this.libraries = libraries;
     holder = holder(design);
   }
 
@@ -80,6 +85,17 @@ final class DataValues {
             if (attributes.isRegularFile()
                 && PATH.matcher(path).matches()
                 && (!kits || path.endsWith(".aekit"))) found.add(prefix + path);
+            return FileVisitResult.CONTINUE;
+          }
+
+          // A file or folder that can't be read, or has gone, leaves out only itself.
+          @Override
+          public FileVisitResult visitFileFailed(Path file, IOException unreadable) {
+            return FileVisitResult.CONTINUE;
+          }
+
+          @Override
+          public FileVisitResult postVisitDirectory(Path dir, IOException unreadable) {
             return FileVisitResult.CONTINUE;
           }
         });

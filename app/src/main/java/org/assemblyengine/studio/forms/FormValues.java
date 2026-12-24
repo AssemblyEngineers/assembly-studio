@@ -186,7 +186,7 @@ final class FormValues {
 
   /// An element setting that takes a kit is shown before it is written, so the kit the element will
   /// take, and what is wrong with it, are in sight.
-  private boolean namesKitByDefault(Member m) {
+  boolean namesKitByDefault(Member m) {
     return !siteSettings() && m.type() == MemberType.DATA_FILE && takesKit(p(m), null);
   }
 

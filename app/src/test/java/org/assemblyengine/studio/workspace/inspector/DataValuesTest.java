@@ -2,12 +2,15 @@ package org.assemblyengine.studio.workspace.inspector;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -65,6 +68,24 @@ class DataValuesTest {
             "fixture.halls:kits/deck.aekit",
             "fixture.halls:notes.txt"),
         values().list(false));
+  }
+
+  // Plant: a walk that gives up whole when one folder can't be read, and lists nothing.
+  @Test
+  void aFolderThatCannotBeReadLeavesOutOnlyItself() throws Exception {
+    var closed = Files.createDirectories(site.resolve("data/private"));
+    write(site, "data/private/held.aekit");
+    assumeTrue(closed.getFileSystem().supportedFileAttributeViews().contains("posix"));
+    var before = Files.getPosixFilePermissions(closed);
+    Files.setPosixFilePermissions(closed, Set.of());
+    try {
+      assumeFalse(Files.isReadable(closed), "this user reads every folder");
+      assertEquals(
+          List.of("kits/arch.aekit", "kits/wall.aekit", "fixture.halls:kits/deck.aekit"),
+          values().list(true));
+    } finally {
+      Files.setPosixFilePermissions(closed, before);
+    }
   }
 
   // Plant: a design file of a library that reads a path with no library from the site's data.

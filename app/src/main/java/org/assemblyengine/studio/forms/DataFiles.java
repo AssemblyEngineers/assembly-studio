@@ -40,6 +40,10 @@ public interface DataFiles {
   /// registration is closed. Asking again is how a caller says the disk may have changed.
   Watch watch(String value, boolean kit, Consumer<State> shown);
 
+  /// Why a typed `value` must not be written, in the words Browse refuses a file with, or empty.
+  /// Asked as the field is committed, before the engine is asked for the edit.
+  Optional<String> refusal(String value, boolean kit);
+
   /// Opens the file `value` names.
   void open(String value);
 

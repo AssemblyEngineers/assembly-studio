@@ -8,12 +8,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.contracts.LibraryStore;
 import org.assemblyengine.studio.forms.DataFiles;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.kits.EngineKits;
@@ -21,12 +23,13 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnreadReply;
 import org.assemblyengine.studio.ui.FilePickers;
 
-/// The data files of a local site, for the settings of one design file. Files are read off the
-/// event thread. A kit's name comes from the engine, since Studio reads no kit, and its findings
-/// are the ones the engine gives its text or the language server holds for it.
+/// The data files of a local site, for the settings of one design file. Files and the lock are read
+/// off the event thread. A kit's name comes from the engine, since Studio reads no kit, and its
+/// findings are the ones the engine gives its text or the language server holds for it.
 public final class SiteDataFiles implements DataFiles {
   private static final String READ = "ae/workspace/kit";
   private static final long MAX_BYTES = 1 << 20;
+  private static final Path STORE = Path.of(".ae", "libraries");
 
   /// What the engine reads in a kit's text: its name, or how many findings stop it reading.
   private record Read(Optional<String> name, int findings) {}
@@ -37,6 +40,9 @@ public final class SiteDataFiles implements DataFiles {
   private final Consumer<Path> opening;
   private final Executor files;
   private final BiFunction<Component, Boolean, Optional<Path>> chooser;
+  // The lock as it was last read, or null before the first read. What runs on the event thread uses
+  // this, and each listing and look reads the lock again.
+  private volatile Map<String, Path> libraries;
 
   /// @param root the site's folder
   /// @param design the design file whose settings are shown, relative to the site
@@ -70,12 +76,26 @@ public final class SiteDataFiles implements DataFiles {
     this.opening = opening;
     this.files = files;
     this.chooser = chooser;
+    files.execute(this::read);
+  }
+
+  /// The rules for this design, from the lock as it is now. Not for the event thread.
+  private DataValues read() {
+    var locked = LibraryStore.folders(root);
+    libraries = locked;
+    return new DataValues(root, design, locked);
+  }
+
+  /// The rules for this design, from the lock as last read.
+  private DataValues known() {
+    var locked = libraries;
+    return new DataValues(root, design, locked == null ? Map.of() : locked);
   }
 
   @Override
   public void list(boolean kits, Consumer<List<Listed>> shown) {
     files.execute(() -> {
-      var values = new DataValues(root, design);
+      var values = read();
       List<String> found;
       try {
         found = values.list(kits);
@@ -161,8 +181,15 @@ public final class SiteDataFiles implements DataFiles {
   }
 
   @Override
+  public Optional<String> refusal(String value, boolean kit) {
+    // Until the lock is read, a library's file is left to the engine.
+    if (libraries == null && value.indexOf(':') >= 0) return Optional.empty();
+    return known().resolve(value, kit).problem();
+  }
+
+  @Override
   public void open(String value) {
-    new DataValues(root, design).resolve(value, false).file().ifPresent(opening);
+    known().resolve(value, false).file().ifPresent(opening);
   }
 
   @Override
@@ -170,7 +197,7 @@ public final class SiteDataFiles implements DataFiles {
     return chooser
         .apply(parent, kit)
         .map(chosen -> {
-          var named = new DataValues(root, design).name(chosen, kit);
+          var named = known().name(chosen, kit);
           return named
               .value()
               .<Browsed>map(Browsed.Value::new)
@@ -214,9 +241,8 @@ public final class SiteDataFiles implements DataFiles {
       if (closed) return;
       int look = ++looks;
       var state = lsp.state();
-      var values = new DataValues(root, design);
       files.execute(() -> {
-        var target = values.resolve(value, kit);
+        var target = read().resolve(value, kit);
         SwingUtilities.invokeLater(() -> found(look, target, state));
       });
     }
@@ -266,10 +292,11 @@ public final class SiteDataFiles implements DataFiles {
       int findings =
           (int) lsp.diagnostics().stream().filter(finding -> finding.file().equals(path)).count();
       if (answer != null) findings = Math.max(findings, answer.findings());
+      var counted = findings == 0 ? Optional.<String>empty() : Optional.of(counted(findings));
       shown.accept(
           new State(
               answer == null ? Optional.empty() : answer.name(),
-              findings == 0 ? Optional.empty() : Optional.of(counted(findings)),
+              libraryProblem(file).or(() -> counted),
               true));
     }
 
@@ -279,6 +306,31 @@ public final class SiteDataFiles implements DataFiles {
       closed = true;
       stop.run();
     }
+  }
+
+  /// What the engine holds against the locked library of `file`, which it places on the library's
+  /// folder and not on any file in it.
+  private Optional<String> libraryProblem(Path file) {
+    if (!file.startsWith(STORE) || file.getNameCount() <= STORE.getNameCount() + 1)
+      return Optional.empty();
+    var folder = file.subpath(0, STORE.getNameCount() + 1);
+    var placed = folder.toString().replace('\\', '/');
+    var finding =
+        lsp.diagnostics().stream()
+            .filter(one -> "AE8007".equals(one.code()) && one.file().equals(placed))
+            .findFirst()
+            .orElse(null);
+    if (finding == null) return Optional.empty();
+    var id =
+        Objects.requireNonNullElse(libraries, Map.<String, Path>of()).entrySet().stream()
+            .filter(library -> library.getValue().equals(root.resolve(folder)))
+            .map(Map.Entry::getKey)
+            .findFirst()
+            .orElse("of this file");
+    return Optional.of(
+        "fingerprint_mismatch".equals(finding.cause())
+            ? "The library " + id + " has changed since the site locked it."
+            : "The engine can’t use the library " + id + ". Findings says why.");
   }
 
   private static String counted(int findings) {
