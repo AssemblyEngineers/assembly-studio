@@ -50,6 +50,26 @@ class EngineLocatorTest {
   }
 
   @Test
+  void prefersTheEngineOfTheAppToAnyButTheChosenOne() throws IOException {
+    var remembered = executable(directory.resolve("chosen engine"));
+    var bundled = executable(directory.resolve("Assembly Studio.app/Contents/app/engine"));
+    var runtimes = Files.createDirectory(directory.resolve("runtimes"));
+    installed(runtimes, "newer", 2000);
+    var onPath = executable(directory.resolve("on-path")).getParent().toString();
+
+    assertEquals(
+        remembered.toRealPath(),
+        EngineLocator.locate(remembered, bundled.getParent(), runtimes, onPath)
+            .orElseThrow()
+            .executable());
+    assertEquals(
+        bundled.toRealPath(),
+        EngineLocator.locate(directory.resolve("missing"), bundled.getParent(), runtimes, onPath)
+            .orElseThrow()
+            .executable());
+  }
+
+  @Test
   void breaksEqualFolderTimesByName() throws IOException {
     var runtimes = Files.createDirectory(directory.resolve("runtimes"));
     installed(runtimes, "z-engine", 1000);

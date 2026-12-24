@@ -8,9 +8,11 @@ import java.awt.EventQueue;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.assemblyengine.studio.lifecycle.MacApp;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -126,14 +128,26 @@ class WelcomeReturnTest {
 
   @Test
   @EnabledOnOs({OS.MAC, OS.LINUX})
-  void helperWaitsForTheExactPidBeforeOpeningTheStudioBundle(@TempDir Path temp) throws Exception {
+  void helperWaitsForTheExactPidBeforeOpeningTheLocalBundle(@TempDir Path temp) throws Exception {
+    helperOpens(temp, Optional.empty(), List.of("-b", "io.assemblyengine.studio.local"));
+  }
+
+  @Test
+  @EnabledOnOs({OS.MAC, OS.LINUX})
+  void helperOpensTheDownloadedAppWhereItIs(@TempDir Path temp) throws Exception {
+    var bundle = Path.of("/Applications/Assembly Studio.app");
+    helperOpens(temp, Optional.of(new MacApp(bundle)), List.of(bundle.toString()));
+  }
+
+  private static void helperOpens(Path temp, Optional<MacApp> app, List<String> expected)
+      throws Exception {
     var open = temp.resolve("record open");
     Files.writeString(open, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\n");
     assertTrue(open.toFile().setExecutable(true));
     var arguments = temp.resolve("record open.args");
     var old = new ProcessBuilder("/bin/cat").start();
     try {
-      var helper = ReopenAfterQuit.waitAndOpen(old.pid(), open.toString()).start();
+      var helper = ReopenAfterQuit.waitAndOpen(old.pid(), open.toString(), app).start();
       try {
         assertFalse(helper.waitFor(300, TimeUnit.MILLISECONDS), "helper did not wait");
         assertFalse(Files.exists(arguments), "open ran before the tracked process exited");
@@ -142,8 +156,7 @@ class WelcomeReturnTest {
         assertTrue(old.waitFor(5, TimeUnit.SECONDS));
         assertTrue(helper.waitFor(5, TimeUnit.SECONDS));
         assertEquals(0, helper.exitValue());
-        assertEquals(
-            List.of("-b", "io.assemblyengine.studio.local"), Files.readAllLines(arguments));
+        assertEquals(expected, Files.readAllLines(arguments));
       } finally {
         helper.destroyForcibly();
       }

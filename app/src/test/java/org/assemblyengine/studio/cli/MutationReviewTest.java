@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
@@ -214,6 +215,33 @@ class MutationReviewTest {
     assertFalse(runtime.matches(target));
     assertEquals(MutationReview.Part.OUTSIDE, review.changed());
     assertThrows(MutationReview.ReviewException.class, review::revalidate);
+  }
+
+  @Test
+  void releasedEngineTracksItsLibrariesItsJavaAndItsSecondLauncher() throws Exception {
+    var runtime =
+        runtimeFixture(
+            """
+            #!/bin/sh
+            exec "$root/libexec/ae-java" "$root/jdk/bin/java" "$root/lib" "$@"
+            """);
+    var second = Files.createDirectory(runtime.root().resolve("libexec")).resolve("ae-java");
+    Files.writeString(second, "second launcher");
+    for (var changed :
+        List.of(
+            second,
+            runtime.root().resolve("lib/cli.jar"),
+            runtime.root().resolve("jdk/lib/modules"))) {
+      var review = runtime.review();
+      var target = review.readTarget();
+      assertTrue(runtime.matches(target));
+      assertDoesNotThrow(review::revalidate);
+
+      Files.writeString(changed, "another version");
+
+      assertFalse(runtime.matches(target), changed.toString());
+      assertEquals(MutationReview.Part.OUTSIDE, review.changed());
+    }
   }
 
   @Test

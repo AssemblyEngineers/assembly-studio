@@ -10,8 +10,9 @@ import org.assemblyengine.studio.json.Json;
 /// Asks an engine whether it runs, without touching a site or a world.
 ///
 /// `ae --help` prints its usage and runs nothing, so it proves the launcher starts, its runtime is
-/// in place and the program is the engine, which is all Studio needs to know before it uses one.
-/// The engine has no version command, so the version is read from the files beside the program.
+/// in place and the program is the engine, which is all Studio needs to know before it uses one. A
+/// build of a checkout says its version in the files beside the program, and a released engine
+/// answers `ae --version`.
 public final class EngineCheck {
   private EngineCheck() {}
 
@@ -34,10 +35,59 @@ public final class EngineCheck {
 
   static Result run(Engine engine, Duration limit) {
     var version = version(engine);
+    return switch (ask(engine, limit, "--help")) {
+      case ProcessRunner.Completed done ->
+          done.stdout().contains("Usage: ae")
+              ? new Result(
+                  true, version == null ? stated(engine, limit) : version, null, null, null)
+              : problem(
+                  version,
+                  "This program is not the Assembly engine. It did not describe itself as ae.",
+                  done.stdout());
+      case ProcessRunner.Nonzero failed ->
+          problem(
+              version,
+              "The program stopped with an error when Studio asked it for help.",
+              CommandSupport.exitDetails(failed.exitCode(), failed.stderr()));
+      case ProcessRunner.StartupFailure refused ->
+          problem(
+              version,
+              "Studio can’t run " + engine.executable() + ".",
+              String.valueOf(refused.cause()));
+      case ProcessRunner.Cancelled slow ->
+          problem(
+              version,
+              "The program did not answer within "
+                  + Math.max(1, limit.toSeconds())
+                  + (Math.max(1, limit.toSeconds()) == 1 ? " second." : " seconds."),
+              null);
+      case ProcessRunner.IoFailure failed ->
+          problem(version, "Studio couldn’t read the program’s answer.", failed.cause().toString());
+      case ProcessRunner.LimitExceeded ignored ->
+          problem(version, "The program printed far more than a help text.", null);
+      case ProcessRunner.InvalidUtf8 ignored ->
+          problem(version, "The program’s answer is not text.", null);
+      case ProcessRunner.DrainTimeout ignored ->
+          problem(version, "The program kept running after it answered.", null);
+      case ProcessRunner.TooManyProcesses ignored ->
+          problem(
+              version, "Studio stopped the program because it started too many processes.", null);
+    };
+  }
+
+  /// The version a released engine gives, or null for an engine too old to have the option.
+  private static String stated(Engine engine, Duration limit) {
+    return ask(engine, limit, "--version") instanceof ProcessRunner.Completed done
+            && done.stdout().strip().matches("ae \\S+")
+        ? done.stdout().strip().substring("ae ".length())
+        : null;
+  }
+
+  private static ProcessRunner.Result ask(Engine engine, Duration limit, String option) {
     var runner = new ProcessRunner(64 * 1024);
     var invocation =
         new Invocation(
-            engine.executable(), engine.executable().getParent(), List.of("--help"), engine);
+            engine.executable(), engine.executable().getParent(), List.of(option), engine);
     var watchdog =
         Thread.ofVirtual()
             .name("studio-check-engine-deadline")
@@ -50,44 +100,7 @@ public final class EngineCheck {
               }
             });
     try {
-      return switch (runner.run(invocation)) {
-        case ProcessRunner.Completed done ->
-            done.stdout().contains("Usage: ae")
-                ? new Result(true, version, null, null, null)
-                : problem(
-                    version,
-                    "This program is not the Assembly engine. It did not describe itself as ae.",
-                    done.stdout());
-        case ProcessRunner.Nonzero failed ->
-            problem(
-                version,
-                "The program stopped with an error when Studio asked it for help.",
-                CommandSupport.exitDetails(failed.exitCode(), failed.stderr()));
-        case ProcessRunner.StartupFailure refused ->
-            problem(
-                version,
-                "Studio can’t run " + engine.executable() + ".",
-                String.valueOf(refused.cause()));
-        case ProcessRunner.Cancelled slow ->
-            problem(
-                version,
-                "The program did not answer within "
-                    + Math.max(1, limit.toSeconds())
-                    + (Math.max(1, limit.toSeconds()) == 1 ? " second." : " seconds."),
-                null);
-        case ProcessRunner.IoFailure failed ->
-            problem(
-                version, "Studio couldn’t read the program’s answer.", failed.cause().toString());
-        case ProcessRunner.LimitExceeded ignored ->
-            problem(version, "The program printed far more than a help text.", null);
-        case ProcessRunner.InvalidUtf8 ignored ->
-            problem(version, "The program’s answer is not text.", null);
-        case ProcessRunner.DrainTimeout ignored ->
-            problem(version, "The program kept running after it answered.", null);
-        case ProcessRunner.TooManyProcesses ignored ->
-            problem(
-                version, "Studio stopped the program because it started too many processes.", null);
-      };
+      return runner.run(invocation);
     } finally {
       watchdog.interrupt();
     }

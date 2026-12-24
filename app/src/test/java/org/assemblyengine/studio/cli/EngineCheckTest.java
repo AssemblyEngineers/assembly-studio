@@ -55,6 +55,16 @@ class EngineCheckTest {
   }
 
   @Test
+  void aReleasedEngineIsAskedForItsVersion() throws Exception {
+    var body = "if [ \"$1\" = --version ]; then echo 'ae 0.5.0'; else echo 'Usage: ae COMMAND'; fi";
+
+    var result = EngineCheck.run(engine(directory.resolve("released"), body));
+
+    assertTrue(result.ready());
+    assertEquals("0.5.0", result.version());
+  }
+
+  @Test
   void anEngineThatSaysNothingOfItsVersionIsStillReady() throws Exception {
     var result = EngineCheck.run(engine(directory.resolve("plain"), "echo 'Usage: ae COMMAND'"));
 
