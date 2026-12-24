@@ -450,7 +450,8 @@ public final class ExtensionJobs implements Jobs, AutoCloseable {
                   refuse(
                       "Studio can’t tell where "
                           + name
-                          + " is, so a survey can’t cover the selection.",
+                          + " is, so a survey can’t cover the selection. Fetch the world first if"
+                          + " this site has none.",
                       null));
       bounds = around(bounds, box);
     }

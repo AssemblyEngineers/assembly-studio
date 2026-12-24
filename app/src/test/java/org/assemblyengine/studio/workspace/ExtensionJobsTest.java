@@ -1038,7 +1038,8 @@ class ExtensionJobsTest {
       selected.add("nowhere");
       var unplaced = assertThrows(ExtensionCalls.Refusal.class, () -> jobs.startSurvey(request));
       assertEquals(
-          "Studio can’t tell where nowhere is, so a survey can’t cover the selection.",
+          "Studio can’t tell where nowhere is, so a survey can’t cover the selection. Fetch the world"
+              + " first if this site has none.",
           unplaced.getMessage());
       assertEquals(unplaced.getMessage(), currentProblem.message());
       selected.remove("nowhere");

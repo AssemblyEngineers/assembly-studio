@@ -3,11 +3,13 @@ package fixture.test.authoring;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import org.assemblyengine.authoring.api.Authoring;
 import org.assemblyengine.authoring.api.AuthoringRegistry;
 import org.assemblyengine.authoring.api.Axis;
+import org.assemblyengine.authoring.api.DataFile;
 import org.assemblyengine.authoring.api.DesignEdit;
 import org.assemblyengine.authoring.api.Edit;
 import org.assemblyengine.authoring.api.Handle;
@@ -29,12 +31,19 @@ import org.assemblyengine.authoring.api.Solution;
 import org.assemblyengine.authoring.api.Solver;
 import org.assemblyengine.authoring.api.SolverDeclaration;
 import org.assemblyengine.authoring.api.State;
+import org.assemblyengine.authoring.api.Stop;
 import org.assemblyengine.authoring.api.Stopped;
+import org.assemblyengine.authoring.api.SurveyDeclaration;
+import org.assemblyengine.authoring.api.SurveyOutcome;
+import org.assemblyengine.authoring.api.SurveyProblem;
+import org.assemblyengine.authoring.api.SurveyProposal;
 import org.assemblyengine.authoring.api.Tool;
 import org.assemblyengine.authoring.api.ToolDeclaration;
 import org.assemblyengine.authoring.api.ToolInputRefused;
 import org.assemblyengine.authoring.api.ToolRange;
 import org.assemblyengine.extension.api.Element;
+import org.assemblyengine.extension.api.Member;
+import org.assemblyengine.extension.api.MemberPresentation;
 import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.Rational;
 import org.assemblyengine.extension.api.space.Box;
@@ -49,6 +58,9 @@ public final class Tools implements Authoring {
   private static final Name ROAD = new Name("road");
   private static final Name DECK = new Name("deck");
   private static final List<Name> KINDS = List.of(new Name("test_piece"));
+  private static final Member STYLE_NAME = Member.openName(new Name("name"), new Name("style"));
+  private static final Member DEPTH = Member.optional(new Name("depth"), Member.Type.INTEGER);
+  private static final Member BLOCK = Member.optional(new Name("block"), Member.Type.RESOURCE_ID);
 
   @Override
   public void register(AuthoringRegistry registry) {
@@ -78,6 +90,69 @@ public final class Tools implements Authoring {
     registry.solver(new SolverDeclaration(new Name("trace"), KINDS, new Trace()));
     registry.solver(
         new SolverDeclaration(new Name("link"), List.of(new Name("test_link")), new Link()));
+    // A survey that proposes a new kit and a new deck that uses it, so that a review has a data
+    // file and an element to show.
+    registry.survey(
+        new SurveyDeclaration(
+            new Name("copy_style"),
+            List.of(STYLE_NAME, DEPTH, BLOCK),
+            List.of(
+                STYLE_NAME.withPresentation(MemberPresentation.builder().label("Name").build()),
+                DEPTH.withPresentation(
+                    MemberPresentation.builder()
+                        .label("Depth")
+                        .unit("rows")
+                        .defaultValue(2)
+                        .minimum(1)
+                        .maximum(4)
+                        .build()),
+                BLOCK.withPresentation(MemberPresentation.builder().label("Deck block").build())),
+            Tools::copyStyle));
+  }
+
+  /// A walk as wide as the box, up to one chunk, of the given block.
+  private static SurveyOutcome copyStyle(SurveyProblem problem, Job job) {
+    var box = problem.boxes().getFirst();
+    var settings = problem.settings();
+    var name = settings.name(STYLE_NAME.name());
+    var path = "kits/" + name.text() + ".aekit";
+    if (problem.hasElement(name) || problem.hasDataFile(path))
+      return new Stopped(
+          name.text() + " is already taken",
+          List.of(new Stop("Choose another name", box, Optional.empty())));
+    var block = settings.has(BLOCK.name()) ? settings.resourceId(BLOCK.name()) : "minecraft:stone";
+    int width = (int) Math.min(16, box.max().x() - box.min().x() + 1);
+    var row = "\"" + "d".repeat(width) + "\"";
+    var rows =
+        String.join(",\n    ", Collections.nCopies((int) settings.integerOrDefault(DEPTH), row));
+    var kit =
+        """
+        kit %s {
+          version = 1
+          roles = { deck = "%s" }
+          legend = { d = deck }
+        }
+
+        section walk {
+          bay = 1
+          at = [0, 0]
+          rows = [
+            %s
+          ]
+        }
+        """
+            .formatted(name.text(), block, rows);
+    var deck =
+        new DesignEdit.NewElement(
+            "fixture.test",
+            new Name("test_deck"),
+            name,
+            List.of(new Edit(new Name("kit"), "\"" + path + "\"")));
+    return new SurveyProposal(
+        List.of(new DataFile(path, ByteBuffer.wrap(kit.getBytes(StandardCharsets.UTF_8)))),
+        List.of(deck),
+        "Copied a style " + width + " blocks wide",
+        List.of());
   }
 
   public static final class Reshape implements Tool {
