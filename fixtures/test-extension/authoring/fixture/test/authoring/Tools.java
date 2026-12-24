@@ -8,6 +8,7 @@ import java.util.Optional;
 import org.assemblyengine.authoring.api.Authoring;
 import org.assemblyengine.authoring.api.AuthoringRegistry;
 import org.assemblyengine.authoring.api.Axis;
+import org.assemblyengine.authoring.api.DesignEdit;
 import org.assemblyengine.authoring.api.Edit;
 import org.assemblyengine.authoring.api.Handle;
 import org.assemblyengine.authoring.api.HandlePoint;
@@ -320,6 +321,7 @@ public final class Tools implements Authoring {
   public static final class Link implements Solver {
     private static final Name FROM = new Name("from");
     private static final Name HOLD = new Name("hold");
+    private static final Name GUARD = new Name("guard");
 
     @Override
     public Outcome solve(Problem problem, Job job) {
@@ -340,11 +342,19 @@ public final class Tools implements Authoring {
       var payload = new java.io.ByteArrayOutputStream();
       payload.writeBytes(bytes(element.digest()));
       if (element.has(FROM)) payload.writeBytes(bytes(element.digestOf(FROM)));
+      var edits =
+          element.has(GUARD)
+              ? List.<DesignEdit>of(
+                  new DesignEdit.GuardBox(
+                      new Name(element.name().text() + "_guard"), element.box(GUARD)))
+              : List.<DesignEdit>of();
       return new Solution(
           new Name("solution"),
           ByteBuffer.wrap(payload.toByteArray()),
           "Linked " + element.name().text(),
-          List.of());
+          List.of(),
+          List.of(),
+          edits);
     }
 
     private static byte[] bytes(ByteBuffer buffer) {
