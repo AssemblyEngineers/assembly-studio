@@ -25,6 +25,12 @@ final class SolveOrder {
     /// or it has never bound.
     record NotCurrent() implements Answer {}
 
+    /// Studio's engine stopped the check of the design as it is now, so whether it binds is not
+    /// known.
+    ///
+    /// @param why the stop's own sentence
+    record Stopped(String why) implements Answer {}
+
     record Listed(JobClient.Pending pending) implements Answer {}
 
     /// The engine is older than the question.
@@ -64,6 +70,12 @@ final class SolveOrder {
     if (language.checkingDesign() || !language.checkedWithChosenInputs()) {
       forget();
       return older ? new Answer.Unsupported() : new Answer.Checking();
+    }
+    // A stop leaves the status of the check before it, which says nothing about this one.
+    var stop = language.checkStop();
+    if (stop.isPresent()) {
+      forget();
+      return new Answer.Stopped(stop.get().sentence());
     }
     // After a check that did not bind, it answers from the last design that did.
     if (!language.designCurrent()) {

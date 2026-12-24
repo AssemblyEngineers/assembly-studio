@@ -36,6 +36,7 @@ class SolveOrderTest {
   private boolean checking;
   private boolean chosenInputs = true;
   private boolean bound = true;
+  private LanguageServer.CheckStop stopped;
   private final SolveOrder order = new SolveOrder(language(), answered::incrementAndGet);
 
   @Test
@@ -130,6 +131,24 @@ class SolveOrderTest {
     assertEquals(2, asked.size());
   }
 
+  // Plant: a stopped check leaves the status of the one before it, and is read as a design that did
+  // or did not bind.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aStoppedCheckIsSaidAsItselfAndNothingIsAsked(boolean boundBefore) throws Exception {
+    current();
+    reply(0, listing("old"));
+    bound = boundBefore;
+    stopped = stop("Design checks stopped because they took too long.");
+    var said = assertInstanceOf(SolveOrder.Answer.Stopped.class, current());
+    assertEquals("Design checks stopped because they took too long.", said.why());
+    assertEquals(1, asked.size());
+    stopped = null;
+    bound = true;
+    assertInstanceOf(SolveOrder.Answer.Asking.class, current());
+    assertEquals(2, asked.size());
+  }
+
   @Test
   void anOlderEnginesDesignThatDidNotBindIsNotCurrentEither() throws Exception {
     current();
@@ -140,6 +159,10 @@ class SolveOrderTest {
     checking = false;
     assertInstanceOf(SolveOrder.Answer.NotCurrent.class, current());
     bound = true;
+    assertInstanceOf(SolveOrder.Answer.Unsupported.class, current());
+    stopped = stop("Design checks stopped because they took too long.");
+    assertInstanceOf(SolveOrder.Answer.Stopped.class, current());
+    stopped = null;
     assertInstanceOf(SolveOrder.Answer.Unsupported.class, current());
     assertEquals(1, asked.size());
   }
@@ -202,6 +225,10 @@ class SolveOrderTest {
         assertInstanceOf(SolveOrder.Answer.Failed.class, current()).why());
   }
 
+  private static LanguageServer.CheckStop stop(String sentence) {
+    return new LanguageServer.CheckStop(sentence, "time_limit", false);
+  }
+
   private static String listing(String element) {
     return """
     {"snapshot": "%%s", "refused": [],
@@ -251,7 +278,10 @@ class SolveOrderTest {
               case "checkingDesign" -> checking;
               case "checkedWithChosenInputs" -> chosenInputs;
               case "designCurrent" -> bound;
+              case "checkStop" -> Optional.ofNullable(stopped);
               case "request" -> {
+                assertEquals(3, args.length, "the question is tied to a connection");
+                assertEquals(connection, args[2], "the one the design was read on");
                 assertEquals("ae/job/pending", args[0]);
                 assertEquals(null, args[1], "the request has no parameters");
                 var reply = new CompletableFuture<>();

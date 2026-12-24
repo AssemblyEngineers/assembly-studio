@@ -60,7 +60,9 @@ record SolveContent(
   /// The solve of everything out of date. The elements are the ones the engine says a run would
   /// solve, in its order. An engine too old to say so leaves the order of its findings. Without a
   /// connected engine there is nothing to ask, and the solve waits. It waits too for a design the
-  /// engine could not bind, which shows the errors instead of any elements.
+  /// engine could not bind, which shows the errors instead of any elements, and for a world
+  /// snapshot or block list the engine named as one it can't use. A stopped check shows no elements
+  /// and blocks nothing, since the command line sets the check no time limit.
   ///
   /// @param order the engine's answer, read only while it is connected
   static SolveContent outOfDate(
@@ -70,16 +72,28 @@ record SolveContent(
           "Studio can’t list the elements until the engine is connected.",
           command,
           "The engine isn’t connected.");
+    var rejected = lsp.savedInputFailure().map(SavedInputFailure::decode);
+    // A run can't load an input the engine named. The same field also holds a timeout, after which
+    // it may.
+    var blocked =
+        unavailable != null
+            ? unavailable
+            : rejected
+                .filter(failure -> failure.input() != null)
+                .map(SavedInputFailure::savedHeadline)
+                .orElse(null);
     return switch (order.get()) {
       case SolveOrder.Answer.Checking() ->
-          unlisted("Waiting for the engine to check the design…", command, unavailable);
+          unlisted("Waiting for the engine to check the design…", command, blocked);
       case SolveOrder.Answer.Asking() ->
-          unlisted("Asking the engine for the solve order…", command, unavailable);
-      case SolveOrder.Answer.NotCurrent() -> notCurrent(lsp, command, unavailable);
-      case SolveOrder.Answer.Failed(var why) -> unlisted(why, command, unavailable);
-      case SolveOrder.Answer.Unsupported() -> fromFindings(lsp, command, unavailable);
+          unlisted("Asking the engine for the solve order…", command, blocked);
+      case SolveOrder.Answer.NotCurrent() -> notCurrent(lsp, command, blocked);
+      case SolveOrder.Answer.Stopped(var why) ->
+          unlisted(why + " Studio can’t list the elements until then.", command, blocked);
+      case SolveOrder.Answer.Failed(var why) -> unlisted(why, command, blocked);
+      case SolveOrder.Answer.Unsupported() -> fromFindings(lsp, command, blocked);
       case SolveOrder.Answer.Listed(var pending) ->
-          listed(pending, lsp.savedInputFailure(), command, unavailable);
+          listed(pending, rejected.map(SavedInputFailure::savedHeadline), command, blocked);
     };
   }
 
@@ -121,9 +135,10 @@ record SolveContent(
   /// and its findings stand where the list would.
   ///
   /// @param rejected why the engine does not have the chosen world snapshot or block list, which
-  ///   leaves it unable to list elements that need them
+  ///   leaves it unable to list elements that need them. It is not repeated when it is also why
+  ///   Solve is blocked.
   private static SolveContent listed(
-      Pending pending, Optional<Throwable> rejected, String command, String unavailable) {
+      Pending pending, Optional<String> rejected, String command, String unavailable) {
     var refused = pending.refused();
     var solves = pending.solves().orElse(List.of());
     boolean perElement = !solves.isEmpty() && refused.stream().allMatch(SolveContent::noSolver);
@@ -136,7 +151,7 @@ record SolveContent(
         pending.solves().isPresent()
             ? NONE_PENDING
             : rejected
-                .map(failure -> SavedInputFailure.decode(failure).savedHeadline())
+                .filter(headline -> !headline.equals(why))
                 .orElse("The engine can’t list the elements for this design."),
         command,
         why);
