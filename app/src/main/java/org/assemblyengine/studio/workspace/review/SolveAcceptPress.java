@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Stream;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.proposal.SolverAcceptance;
@@ -231,7 +232,13 @@ final class SolveAcceptPress {
     history.remember(
         proposal,
         proposal.keepAcceptedSolve(),
-        accepted.stream().map(SolverOffer::design).distinct().toList());
+        accepted.stream()
+            .flatMap(offer ->
+                Stream.concat(
+                    Stream.ofNullable(offer.design()),
+                    offer.edits().stream().map(SolverOffer.DesignEdit::file)))
+            .distinct()
+            .toList());
     var decision = history.last();
     var single = review instanceof SolveReviews.Single solve ? solve : null;
     // Dispatch while the binding still belongs to this solve. Observe failure after publication

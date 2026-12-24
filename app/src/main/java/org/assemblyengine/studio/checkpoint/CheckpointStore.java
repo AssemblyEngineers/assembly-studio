@@ -522,10 +522,16 @@ public final class CheckpointStore {
   /// @throws IllegalStateException if there is no checkpoint
   /// @throws IOException as for [#create]
   public synchronized Checkpoint accept(Optional<String> designCells) throws IOException {
+    return accept(designCells, List.of());
+  }
+
+  /// [#accept], holding the data files at `scoped` too, which no design may name yet.
+  public synchronized Checkpoint accept(Optional<String> designCells, List<String> scoped)
+      throws IOException {
     var current = state.current();
     if (current == null) throw new IllegalStateException("There is no checkpoint to accept from.");
     requireNoUnfinishedRestore();
-    var taken = snapshot(designCells);
+    var taken = snapshot(designCells, scoped);
     commit(taken, current);
     return taken;
   }
@@ -879,7 +885,8 @@ public final class CheckpointStore {
     return scope;
   }
 
-  /// Undo just the accepted solve. Later design edits and files from other solves stay in place.
+  /// Undo just the accepted result, whose files are at `paths`. A file the result did not write
+  /// stays in place, and nothing is restored if one it wrote has changed since.
   public synchronized void restorePreviousSolve(List<String> paths) throws IOException {
     var current = state.current();
     var previous = state.previous();
@@ -889,7 +896,9 @@ public final class CheckpointStore {
     var write = new ArrayList<String>();
     var delete = new ArrayList<String>();
     for (var path : paths) {
-      if (!SiteFiles.solveData(path) || !current.contains(path))
+      boolean resultFile =
+          SiteFiles.solveData(path) || SiteFiles.designPath(path) || SiteFiles.namedDataPath(path);
+      if (!resultFile || !current.contains(path))
         throw new IOException("Not a saved solve result: " + path);
       var file = SiteFiles.inside(site, path);
       if (!SiteFiles.regularFile(site, file)
@@ -1583,12 +1592,17 @@ public final class CheckpointStore {
 
   /// Takes a checkpoint of the site under the next number, with the active store declarations.
   private Checkpoint snapshot(Optional<String> designCells) throws IOException {
+    return snapshot(designCells, List.of());
+  }
+
+  private Checkpoint snapshot(Optional<String> designCells, List<String> scoped)
+      throws IOException {
     var current = state.current();
     return snapshots.take(
         state.next(),
         designCells,
         storePaths,
-        List.of(),
+        scoped,
         current == null ? List.of() : current.dataFiles(),
         Optional.empty());
   }

@@ -25,22 +25,26 @@ final class SolveAcceptanceRun {
   private final LanguageServer lsp;
   private final Consumer<Runnable> answers;
   private final Runnable release;
+  private final Runnable followDisk;
 
   /// @param answers posts the answer to the event thread
   /// @param release ends the editor's reservation, on the event thread, after the answer
+  /// @param followDisk has the open tabs take up the design files an acceptance rewrote
   SolveAcceptanceRun(
       Path siteRoot,
       EditorFileQueue queue,
       DiskActivity disk,
       LanguageServer lsp,
       Consumer<Runnable> answers,
-      Runnable release) {
+      Runnable release,
+      Runnable followDisk) {
     this.siteRoot = siteRoot;
     this.queue = queue;
     this.disk = disk;
     this.lsp = lsp;
     this.answers = answers;
     this.release = release;
+    this.followDisk = followDisk;
   }
 
   /// Accepts `requests` on the file thread, then answers `done` with what was accepted, or why
@@ -95,21 +99,34 @@ final class SolveAcceptanceRun {
     } finally {
       release.run();
     }
-    if (failed == null)
-      for (var offer : offers)
-        lsp.watchedFileChanged(
-            offer.solved().to(),
-            offer.previousFingerprint() == null
-                ? LanguageServer.FileEvent.CREATED
-                : LanguageServer.FileEvent.CHANGED);
+    if (failed == null) announce(offers);
+  }
+
+  /// Tells the engine of the files it reads, lists new ones and reloads rewritten design files. A
+  /// tab with unsaved text keeps it and says its file changed, as after an agent's edit.
+  private void announce(List<SolverOffer> offers) {
+    boolean rewrote = false, created = false;
+    for (var offer : offers) {
+      for (var file : offer.solved()) tell(file.file().to(), file.previousFingerprint() == null);
+      for (var file : offer.data()) tell(file.to(), true);
+      for (var edit : offer.edits()) tell(edit.file(), edit.creates());
+      rewrote |= !offer.edits().isEmpty();
+      created |=
+          !offer.data().isEmpty()
+              || offer.edits().stream().anyMatch(SolverOffer.DesignEdit::creates);
+    }
+    if (rewrote) followDisk.run();
+    if (created) disk.filesChanged();
+  }
+
+  private void tell(Path file, boolean created) {
+    lsp.watchedFileChanged(
+        file, created ? LanguageServer.FileEvent.CREATED : LanguageServer.FileEvent.CHANGED);
   }
 
   private static List<Path> destinations(List<SolverOffer> offers) {
     var paths = new LinkedHashSet<Path>();
-    for (var offer : offers) {
-      paths.add(offer.solved().to());
-      for (var companion : offer.companions()) paths.add(companion.to());
-    }
+    offers.forEach(offer -> paths.addAll(offer.destinations()));
     return List.copyOf(paths);
   }
 }

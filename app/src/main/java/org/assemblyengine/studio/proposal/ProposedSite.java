@@ -1,0 +1,247 @@
+package org.assemblyengine.studio.proposal;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.file.Path;
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.documents.WorkspaceEditApplier;
+import org.assemblyengine.studio.proposal.SolverAcceptance.Buffer;
+import org.assemblyengine.studio.proposal.SolverAcceptance.Check;
+import org.assemblyengine.studio.proposal.SolverAcceptance.Told;
+
+/// The design files and new files of a site as the offers of one transaction leave them. Offers are
+/// applied in solve order, and each is checked against the text the earlier ones leave. Nothing is
+/// written.
+final class ProposedSite {
+  private static final int MAX_DESIGN = 67_108_864;
+
+  private record Text(byte[] original, byte[] proposed) {}
+
+  private final StoreDisk disk;
+  private final Map<Path, Text> designs = new LinkedHashMap<>();
+  // New files and their folders, by the name a case-insensitive volume knows them by.
+  private final Map<String, String> files = new HashMap<>();
+  private final Map<String, String> folders = new HashMap<>();
+
+  ProposedSite(StoreDisk disk) {
+    this.disk = disk;
+  }
+
+  /// Checks every guard of one offer, then applies its design edits.
+  void apply(SolverOffer offer, SolverAcceptance.Host host) throws IOException {
+    var again = offer.solved().isEmpty() ? "run the survey again" : "solve again";
+    if (offer.design() != null) checkSolved(offer, host);
+    for (var file : offer.data()) claim(file.to(), host, again);
+    for (var edit : offer.edits()) applyEdit(edit, host, again);
+  }
+
+  /// The design files the offers change, in the order they were first named.
+  List<Path> changed() {
+    var changed = new ArrayList<Path>();
+    designs.forEach((path, text) -> {
+      if (text.proposed() != text.original()) changed.add(path);
+    });
+    return changed;
+  }
+
+  /// The text on disk now, or null for a file the offers create.
+  byte[] original(Path path) {
+    return designs.get(path).original();
+  }
+
+  byte[] proposed(Path path) {
+    return designs.get(path).proposed();
+  }
+
+  private void checkSolved(SolverOffer offer, SolverAcceptance.Host host) throws IOException {
+    var path = offer.design();
+    var buffer = buffer(host, path);
+    Check.VERSION_MODIFIED.require(
+        buffer == null
+            ? offer.version() == null
+            : buffer.version() != null && buffer.version().equals(offer.version()));
+    var text =
+        Check.DESIGN_MODIFIED.reading(
+            path,
+            false,
+            () -> {
+              var held = designs.get(path);
+              return held != null ? held : remember(path, disk.read(path, MAX_DESIGN));
+            });
+    Check.DESIGN_MODIFIED.require(
+        text.proposed() != null
+            && StoreDisk.hash(text.proposed()).equals(offer.designFingerprint()));
+    Check.BUFFER_MODIFIED.require(buffer == null || holds(buffer, text.original()));
+  }
+
+  private void applyEdit(SolverOffer.DesignEdit edit, SolverAcceptance.Host host, String again)
+      throws IOException {
+    var path = edit.file();
+    var name = SitePath.slashed(path);
+    var held = designs.get(path);
+    if (edit.creates()) {
+      if (held != null) throw told("The results create " + name + " twice. No files changed.");
+      claim(path, host, again);
+      held = remember(path, null);
+    } else {
+      if (held == null)
+        held =
+            remember(
+                path,
+                Check.DESIGN_MODIFIED.reading(path, false, () -> disk.read(path, MAX_DESIGN)));
+      guard(edit, held, buffer(host, path), again);
+    }
+    var before = held.proposed() == null ? "" : decoded(name, held.proposed());
+    String after;
+    try {
+      after = WorkspaceEditApplier.proposedText(path, before, edit.edits());
+    } catch (IOException doesNotFit) {
+      throw told("The result’s edits don’t fit " + name + ". Studio changed no files.");
+    }
+    designs.put(path, new Text(held.original(), after.getBytes(UTF_8)));
+  }
+
+  /// A tab whose text is saved must still be at the version the result was made for. One with
+  /// unsaved text is treated as an agent's edit treats it: the file is written, the tab keeps its
+  /// text and offers both.
+  private static void guard(SolverOffer.DesignEdit edit, Text held, Buffer buffer, String again)
+      throws IOException {
+    var name = SitePath.slashed(edit.file());
+    if (held.proposed() == null || !StoreDisk.hash(held.proposed()).equals(edit.fingerprint())) {
+      if (buffer != null
+          && StoreDisk.hash(buffer.text().getBytes(UTF_8)).equals(edit.fingerprint()))
+        throw told(
+            name + " has unsaved text that the result was made from. Save it, then " + again + ".");
+      throw told(
+          name
+              + " changed since the result was made, so its edit no longer fits. "
+              + capitalized(again)
+              + ".");
+    }
+    boolean unsaved = buffer != null && !holds(buffer, held.original());
+    if (unsaved) return;
+    if (buffer == null ? edit.version() != null : !Objects.equals(buffer.version(), edit.version()))
+      throw told(
+          name
+              + " was opened, closed or edited after the result was made. "
+              + capitalized(again)
+              + ".");
+  }
+
+  /// A new file never replaces one, also when only the case or the composition of a name differs,
+  /// and a document that is open counts as a file.
+  private void claim(Path path, SolverAcceptance.Host host, String again) throws IOException {
+    var name = SitePath.slashed(path);
+    Path folder = StoreDisk.ROOT;
+    for (int i = 0; i < path.getNameCount(); i++) {
+      var wanted = path.getName(i).toString();
+      var found = entry(folder, wanted);
+      if (found == null) break;
+      var here = folder.resolve(found);
+      var shown = SitePath.slashed(here);
+      boolean last = i == path.getNameCount() - 1;
+      if (last)
+        throw told(
+            shown
+                + " already exists, so "
+                + name
+                + " can’t be created. Move or rename "
+                + shown
+                + ", then "
+                + again
+                + ".");
+      var attributes = disk.stat(here);
+      if (!found.equals(wanted) || attributes == null || !attributes.isDirectory())
+        throw told(
+            shown + " is in the way of " + name + ". Move or rename it, then " + again + ".");
+      folder = here;
+    }
+    if (buffer(host, path) != null)
+      throw told(
+          name
+              + " is open and not saved yet, so it can’t be created. Close it, then "
+              + again
+              + ".");
+    reserve(path);
+  }
+
+  private void reserve(Path path) throws IOException {
+    var name = SitePath.slashed(path);
+    Path prefix = StoreDisk.ROOT;
+    for (int i = 0; i < path.getNameCount(); i++) {
+      prefix = prefix.resolve(path.getName(i));
+      var spelled = SitePath.slashed(prefix);
+      var key = folded(spelled);
+      boolean last = i == path.getNameCount() - 1;
+      var clash = files.get(key);
+      var folder = folders.get(key);
+      if (clash != null || folder != null && (last || !folder.equals(spelled)))
+        throw told(
+            "The results create two files that can’t both exist, one of them "
+                + name
+                + ". No files changed.");
+      (last ? files : folders).put(key, spelled);
+    }
+  }
+
+  private String entry(Path folder, String wanted) throws IOException {
+    var key = folded(wanted);
+    String found = null;
+    try (var entries = disk.directory(folder)) {
+      for (var child : entries) {
+        var name = child.getFileName().toString();
+        if (name.equals(wanted)) return name;
+        if (folded(name).equals(key)) found = name;
+      }
+    }
+    return found;
+  }
+
+  private static String folded(String name) {
+    return Normalizer.normalize(name, Normalizer.Form.NFC)
+        .toUpperCase(Locale.ROOT)
+        .toLowerCase(Locale.ROOT);
+  }
+
+  private Text remember(Path path, byte[] bytes) {
+    var text = new Text(bytes, bytes);
+    designs.put(path, text);
+    return text;
+  }
+
+  private static Buffer buffer(SolverAcceptance.Host host, Path path) throws IOException {
+    return Check.BUFFER_MODIFIED.reading(path, false, () -> host.buffer(path));
+  }
+
+  private static boolean holds(Buffer buffer, byte[] saved) {
+    return saved != null
+        && StoreDisk.hash(buffer.text().getBytes(UTF_8)).equals(StoreDisk.hash(saved));
+  }
+
+  private static String decoded(String name, byte[] bytes) throws IOException {
+    try {
+      return UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+    } catch (CharacterCodingException notText) {
+      throw told(name + " isn’t readable text, so Studio changed no files.");
+    }
+  }
+
+  private static String capitalized(String text) {
+    return Character.toUpperCase(text.charAt(0)) + text.substring(1);
+  }
+
+  private static SolverAcceptance.Refusal told(String sentence) {
+    return new SolverAcceptance.Refusal(Check.CONFLICT, new Told(sentence));
+  }
+}

@@ -120,19 +120,22 @@ class SolveSetWorkspaceTest {
     assertTrue(statusText().contains("Nothing is out of date. No files changed."), statusText());
   }
 
-  // Plant: keeping the run's own headline says only that Studio couldn't open these solves.
+  // Plant: a checkpoint of the solved files alone leaves the design edit in place after the undo.
   @Test
-  void aSetThatEditsADesignFileIsRefusedByNameAndWritesNothing() throws Exception {
+  void aSetThatEditsADesignFileIsAcceptedAndUndoneWhole() throws Exception {
     var before = files();
     solve(StaleSolveEvents.parse(editingTheDesign(set.stdout()), 0));
+    assertTrue(ui(() -> view.proposals().isOpen()), statusText());
+    assertEquals(before, files(), "a review writes nothing");
 
-    assertFalse(ui(() -> view.proposals().isOpen()));
-    assertTrue(
-        statusText()
-            .contains(
-                "Studio can’t accept design file changes (designFile: design.ae) yet, so it"
-                    + " refused the whole result. No files changed."),
-        statusText());
+    runWhenAvailable("proposal.accept");
+    until("show Solve accepted", () -> statusText().contains("Solve accepted."));
+    until("settle", this::settled);
+    assertEquals("\n" + StaleSetSite.DESIGN, Files.readString(site.resolve("design.ae")));
+
+    runWhenAvailable(ReviewTestHooks.UNDO_ACCEPT);
+    until("say the solve is undone", () -> statusText().contains("Solve undone."));
+    until("settle", this::settled);
     assertEquals(before, files());
   }
 

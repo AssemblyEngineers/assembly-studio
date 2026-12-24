@@ -12,8 +12,7 @@ import org.assemblyengine.studio.json.Json;
 /// tool session or an accepted job. Studio shows it and applies it as a local document change; it
 /// never reaches a world.
 ///
-/// @param changes the changes in contract order; a solve has no [FileEdit], and a design file it
-///   would edit is [Unsupported]
+/// @param changes the changes in contract order; a solve or a survey has no [FileEdit]
 public record WorkspaceEdit(List<Change> changes) {
   /// How many files of one kind a refusal names before it counts the rest, since a survey can offer
   /// hundreds.
@@ -43,7 +42,7 @@ public record WorkspaceEdit(List<Change> changes) {
 
   /// One change of an edit.
   public sealed interface Change
-      permits FileEdit, SolvedFile, SolverStore, LocalFile, Unsupported {}
+      permits FileEdit, SolvedFile, SolverStore, DesignFile, DataFile, LocalFile, Unsupported {}
 
   public record SolvedFile(
       String oldUri,
@@ -80,9 +79,24 @@ public record WorkspaceEdit(List<Change> changes) {
     }
   }
 
-  /// A change of a kind the Engine offers and Studio cannot apply yet: a `designFile`, which edits
-  /// or creates a design file, or a `dataFile`, a new data file of a survey. It is read, and kept,
-  /// so that whoever would apply the edit refuses all of it by name.
+  /// The text edits of one design file, which a solve or a survey proposes.
+  ///
+  /// @param uri the file's `file:` URI
+  /// @param version the version of the open buffer, or null when the file was not open
+  /// @param fingerprint the digest of the text the edits apply to, or null for a file to create,
+  ///   whose one edit then inserts the whole text
+  public record DesignFile(String uri, Long version, String fingerprint, List<TextEdit> edits)
+      implements Change {
+    public DesignFile {
+      edits = List.copyOf(edits);
+    }
+  }
+
+  /// A new data file of a survey, staged in the job's directory until it is accepted.
+  public record DataFile(String oldUri, String newUri, String fingerprint) implements Change {}
+
+  /// A change that whoever holds the edit cannot apply, so that all of it is refused by name. The
+  /// wire reader makes none: a kind it does not know makes the whole reply unreadable.
   ///
   /// @param uri the file the change would write
   public record Unsupported(String kind, String uri) implements Change {
@@ -140,10 +154,30 @@ public record WorkspaceEdit(List<Change> changes) {
     return switch (Wire.string(change, "kind")) {
       case "solvedFile" -> solvedFile(change);
       case "solverStore" -> solverStore(change);
-      case "designFile" -> new Unsupported("designFile", Wire.string(change, "uri"));
-      case "dataFile" -> new Unsupported("dataFile", Wire.string(change, "newUri"));
+      case "designFile" -> designFile(change);
+      case "dataFile" ->
+          new DataFile(
+              Wire.string(change, "oldUri"),
+              Wire.string(change, "newUri"),
+              Wire.string(change, "fingerprint"));
       default -> throw new IllegalArgumentException("Studio can’t apply this kind of file change.");
     };
+  }
+
+  private static DesignFile designFile(Map<String, Object> change) {
+    return new DesignFile(
+        Wire.string(change, "uri"),
+        (Long) change.get("version"),
+        (String) change.get("fingerprint"),
+        textEdits(change));
+  }
+
+  private static List<TextEdit> textEdits(Map<String, Object> change) {
+    var edits = new ArrayList<TextEdit>();
+    for (Object edit : Wire.array(change, "edits"))
+      edits.add(
+          new TextEdit(Range.of(Json.object(edit).get("range")), Wire.string(edit, "newText")));
+    return edits;
   }
 
   private static SolvedFile solvedFile(Map<String, Object> change) {
@@ -174,11 +208,8 @@ public record WorkspaceEdit(List<Change> changes) {
   }
 
   private static FileEdit fileEdit(Map<String, Object> change) {
-    var edits = new ArrayList<TextEdit>();
-    for (Object edit : Wire.array(change, "edits"))
-      edits.add(
-          new TextEdit(Range.of(Json.object(edit).get("range")), Wire.string(edit, "newText")));
     var document = Wire.object(change, "textDocument");
-    return new FileEdit(Wire.string(document, "uri"), (Long) document.get("version"), edits);
+    return new FileEdit(
+        Wire.string(document, "uri"), (Long) document.get("version"), textEdits(change));
   }
 }
