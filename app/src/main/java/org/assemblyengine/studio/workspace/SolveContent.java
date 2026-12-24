@@ -3,54 +3,146 @@ package org.assemblyengine.studio.workspace;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
+import org.assemblyengine.studio.serve.JobClient.Pending;
+import org.assemblyengine.studio.serve.JobClient.PendingSolve;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 
-/// What the solve preview says about one solve, read from the engine's findings as they stand.
+/// What the solve preview says about one solve, read from the engine as it stands.
 ///
 /// @param title the heading, such as "Solve grade"
 /// @param note what starting the solve does
-/// @param rows the elements, in the order the engine's findings name them
-/// @param empty what stands in for the elements when there are none
+/// @param rows the elements, in the order shown
+/// @param findings what the engine would refuse the solve with, shown after the elements
+/// @param empty what stands in for the elements when there are none and no findings
 /// @param command the command line form of the solve, or blank when the element has no name yet
 /// @param unavailable why the solve can't start now, or null
 record SolveContent(
-    String title, String note, List<Row> rows, String empty, String command, String unavailable) {
+    String title,
+    String note,
+    List<Row> rows,
+    List<EngineFinding> findings,
+    String empty,
+    String command,
+    String unavailable) {
   /// One element and why it waits for a solve.
   ///
   /// @param element the element's name
   /// @param reason why it waits, or null when the engine gives no reason
   /// @param detail the engine's own message, or null
   /// @param waiting whether it waits only because another element does
-  record Row(String element, String reason, String detail, boolean waiting) {}
+  /// @param problem what keeps a run from solving it, or null
+  record Row(String element, String reason, String detail, boolean waiting, String problem) {}
+
+  private static final String EVERYTHING = "Solve everything out of date";
+  private static final String REVIEW =
+      "Nothing in the site changes until you accept the results in Review.";
+  private static final String NONE_PENDING = "The engine names no element that needs a solve.";
+  private static final String REFUSED = "The engine would refuse this solve.";
 
   SolveContent {
     rows = List.copyOf(rows);
+    findings = List.copyOf(findings);
   }
 
-  /// The solve of everything out of date. The engine gives no solve order before it runs, so the
-  /// elements stand in the order of its findings and the note says the order is the engine's.
-  /// Without a connected engine there are no findings to go by, and the solve waits.
-  static SolveContent outOfDate(LanguageServer lsp, String command, String unavailable) {
-    boolean connected = EngineReadiness.accepts(lsp.state());
-    var rows = connected ? pending(lsp) : List.<Row>of();
-    var note =
-        "The engine decides the solve order. Nothing in the site changes until you accept the"
-            + " results in Review.";
+  /// The solve of everything out of date. The elements are the ones the engine says a run would
+  /// solve, in its order. An engine too old to say so leaves the order of its findings. Without a
+  /// connected engine there is nothing to ask, and the solve waits.
+  ///
+  /// @param order the engine's answer, read only while it is connected
+  static SolveContent outOfDate(
+      LanguageServer lsp, Supplier<SolveOrder.Answer> order, String command, String unavailable) {
+    if (!EngineReadiness.accepts(lsp.state()))
+      return unlisted(
+          "Studio can’t list the elements until the engine is connected.",
+          command,
+          "The engine isn’t connected.");
+    return switch (order.get()) {
+      case SolveOrder.Answer.Checking() ->
+          unlisted("Waiting for the engine to check the design…", command, unavailable);
+      case SolveOrder.Answer.Asking() ->
+          unlisted("Asking the engine for the solve order…", command, unavailable);
+      case SolveOrder.Answer.Failed(var why) -> unlisted(why, command, unavailable);
+      case SolveOrder.Answer.Unsupported() -> fromFindings(lsp, command, unavailable);
+      case SolveOrder.Answer.Listed(var pending) -> listed(pending, command, unavailable);
+    };
+  }
+
+  private static SolveContent unlisted(String why, String command, String unavailable) {
+    return new SolveContent(EVERYTHING, REVIEW, List.of(), List.of(), why, command, unavailable);
+  }
+
+  /// A run refuses before its first job, so anything refused blocks Solve. A missing solver is
+  /// about one element, so the list stays to show which; any other refusal is about the whole run,
+  /// and its findings stand where the list would.
+  private static SolveContent listed(Pending pending, String command, String unavailable) {
+    var refused = pending.refused();
+    var solves = pending.solves().orElse(List.of());
+    boolean perElement = !solves.isEmpty() && refused.stream().allMatch(SolveContent::noSolver);
+    var why = unavailable == null && !refused.isEmpty() ? REFUSED : unavailable;
+    return new SolveContent(
+        EVERYTHING,
+        REVIEW,
+        refused.isEmpty() || perElement ? rows(solves, refused) : List.of(),
+        refused,
+        pending.solves().isPresent()
+            ? NONE_PENDING
+            : "The engine can’t list the elements for this design.",
+        command,
+        why);
+  }
+
+  private static boolean noSolver(EngineFinding finding) {
+    return finding.code().equals("AE8029") && finding.cause().equals("no_solver");
+  }
+
+  /// @param refused empty, or the findings that name an element with no solver
+  private static List<Row> rows(List<PendingSolve> solves, List<EngineFinding> refused) {
+    var named = refused.stream().map(EngineFinding::name).collect(Collectors.toSet());
+    // The engine names only the first element it stops at. One of the same kind has no solver
+    // either, while one of another kind may have none or several.
+    Set<String> without =
+        solves.stream()
+            .filter(solve -> named.contains(solve.element()))
+            .map(PendingSolve::kind)
+            .collect(Collectors.toSet());
+    var rows = new ArrayList<Row>();
+    for (var solve : solves) {
+      var finding = solve.finding();
+      var standing = SolveStanding.of(finding.code(), finding.cause());
+      if (!standing.needed()) standing = SolveStanding.DEPENDENCY;
+      String problem = null;
+      if (!refused.isEmpty() && solve.solver().isEmpty())
+        problem =
+            without.contains(solve.kind())
+                ? "No solver for this kind"
+                : "No single solver for this kind";
+      rows.add(
+          new Row(
+              solve.element(),
+              FindingCopy.solveTitle(standing),
+              finding.message(),
+              standing == SolveStanding.DEPENDENCY,
+              problem));
+    }
+    return rows;
+  }
+
+  /// The list for an engine that cannot say what a run would solve: the elements its findings say
+  /// wait for a solve. It blocks nothing, since a run refuses what it cannot solve.
+  private static SolveContent fromFindings(LanguageServer lsp, String command, String unavailable) {
+    var rows = pending(lsp);
+    var note = "The engine decides the solve order. " + REVIEW;
     if (rows.stream().anyMatch(Row::waiting))
       note += " Waiting elements run only if the engine has a solver for them.";
-    return new SolveContent(
-        "Solve everything out of date",
-        note,
-        rows,
-        connected
-            ? "The engine names no element that needs a solve."
-            : "Studio can’t list the elements until the engine is connected.",
-        command,
-        connected ? unavailable : "The engine isn’t connected.");
+    return new SolveContent(EVERYTHING, note, rows, List.of(), NONE_PENDING, command, unavailable);
   }
 
   /// The solve of one element.
@@ -65,12 +157,13 @@ record SolveContent(
           pending(lsp).stream()
               .filter(row -> row.element().equals(element))
               .findFirst()
-              .orElse(new Row(element, null, null, false)));
+              .orElse(new Row(element, null, null, false, null)));
     return new SolveContent(
         element == null ? "Solve" : "Solve " + element,
         "Studio saves changed design files first. Nothing else changes until you accept the"
             + " result.",
         rows,
+        List.of(),
         "The engine hasn’t named the element yet.",
         command,
         unavailable);
@@ -89,7 +182,8 @@ record SolveContent(
               name,
               FindingCopy.solveTitle(standing),
               finding.message(),
-              standing == SolveStanding.DEPENDENCY);
+              standing == SolveStanding.DEPENDENCY,
+              null);
       rows.merge(name, row, (first, next) -> first.waiting() && !next.waiting() ? next : first);
     }
     return List.copyOf(rows.values());

@@ -172,6 +172,9 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `pavilion` | The sample as Welcome opens it |
 | `pavilion-selected` | The sample's roof ridge selected |
 | `solve-preview` | What a solve of everything out of date will run, before it runs |
+| `solve-preview-no-solver` | The same with an element that no solver works on |
+| `solve-preview-cycle` | The same with elements that wait for one another |
+| `solve-preview-older-engine` | The same on an engine that cannot list the solve order |
 | `solve-preview-one` | What the solve of one element will run, before it runs |
 | `empty-site` | A new site with no design and no engine |
 | `deep-site` | Long names and deep folders |

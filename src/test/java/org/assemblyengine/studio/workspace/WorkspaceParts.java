@@ -4,8 +4,11 @@ import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import org.assemblyengine.studio.actions.SiteActions;
+import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.drawing.ExtensionCommand;
 import org.assemblyengine.studio.workspace.worldchange.MutationPanel;
@@ -39,8 +42,9 @@ public final class WorkspaceParts {
     view.mutationFormForTest(panel);
   }
 
-  /// Shows the solve preview over the window as a local site with these findings would. The capture
-  /// run's site is a recording, which solves nothing, and starting the solve does nothing here.
+  /// Shows the solve preview over the window as a local site with these findings would, on an
+  /// engine that cannot list a solve order. The capture run's site is a recording, which solves
+  /// nothing, and starting the solve does nothing here.
   ///
   /// @param element the one element of a single solve, or null for everything out of date
   public static void solvePreview(
@@ -74,8 +78,67 @@ public final class WorkspaceParts {
                     method.getName().equals("state") ? LanguageServer.State.READY : findings);
     var content =
         element == null
-            ? SolveContent.outOfDate(engine, command, null)
+            ? SolveContent.outOfDate(engine, SolveOrder.Answer.Unsupported::new, command, null)
             : SolveContent.element(engine, element, command, null);
+    show(view, content);
+  }
+
+  /// One element as the engine lists it for a solve.
+  ///
+  /// @param cause `stale`, `absent`, or `dependency` for one that waits on another
+  /// @param solved whether a solver works on its kind
+  public record Listed(String element, String cause, boolean solved) {}
+
+  /// Shows the solve preview as an engine that lists its solve order would have it filled.
+  ///
+  /// @param refusal the cause and name of the `AE8029` finding the run would refuse with, or empty
+  public static void solveOrder(
+      WorkspaceView view, List<Listed> listed, List<String> refusal, String command) {
+    var solves =
+        listed.stream()
+            .map(item ->
+                new JobClient.PendingSolve(
+                    item.element(),
+                    "earthwork",
+                    Optional.of("earthworks").filter(component -> item.solved()),
+                    Optional.of("earthwork").filter(solver -> item.solved()),
+                    new EngineFinding(
+                        item.cause().equals("dependency") ? "AE3003" : "AE3005",
+                        item.cause(),
+                        "The solved data for " + item.element() + " is out of date.",
+                        null,
+                        null,
+                        null,
+                        item.element())))
+            .toList();
+    var refused =
+        refusal.isEmpty()
+            ? List.<EngineFinding>of()
+            : List.of(
+                new EngineFinding(
+                    "AE8029",
+                    refusal.get(0),
+                    "The pending solves cannot run: "
+                        + refusal.get(0)
+                        + " for "
+                        + refusal.get(1)
+                        + ".",
+                    null,
+                    null,
+                    null,
+                    refusal.get(1)));
+    var answer =
+        new SolveOrder.Answer.Listed(new JobClient.Pending("", Optional.of(solves), refused));
+    var ready =
+        (LanguageServer)
+            Proxy.newProxyInstance(
+                LanguageServer.class.getClassLoader(),
+                new Class<?>[] {LanguageServer.class},
+                (proxy, method, args) -> LanguageServer.State.READY);
+    show(view, SolveContent.outOfDate(ready, () -> answer, command, null));
+  }
+
+  private static void show(WorkspaceView view, SolveContent content) {
     for (var child : view.getComponents())
       if (child instanceof SolvePreview preview) preview.ask(() -> content, () -> {}, () -> {});
   }

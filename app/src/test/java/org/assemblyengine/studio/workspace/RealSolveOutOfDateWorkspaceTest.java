@@ -87,7 +87,7 @@ class RealSolveOutOfDateWorkspaceTest {
                 == 2);
 
     runWhenAvailable(SOLVE);
-    var preview = preview();
+    var preview = listed(2);
     assertEquals(List.of("grade", "upper"), preview.elements().stream().sorted().toList());
     assertEquals(2, preview.reasons().size(), preview.toString());
     assertTrue(
@@ -100,6 +100,10 @@ class RealSolveOutOfDateWorkspaceTest {
     var review = paneText();
     assertTrue(review.contains("Solves of 2 elements"), review);
     assertEquals(List.of("1. grade", "2. upper"), setElements(), review);
+    assertEquals(
+        setElements().stream().map(row -> row.substring(row.indexOf(' ') + 1)).toList(),
+        preview.elements(),
+        "the preview showed the order the run reports");
     assertArrayEquals(grade, Files.readAllBytes(site.resolve("data/solved/grade.solved")));
     assertArrayEquals(upper, Files.readAllBytes(site.resolve("data/solved/upper.solved")));
 
@@ -127,8 +131,9 @@ class RealSolveOutOfDateWorkspaceTest {
     assertEquals(accepted, files(site));
   }
 
-  // Plant: a binding that reads its solved member names from the kind rather than ae serve
-  // binds solution under the wrong name, and Accept refuses the set.
+  // Plants: a binding that reads its solved member names from the kind rather than ae serve
+  // binds solution under the wrong name, and Accept refuses the set; a preview in the order of the
+  // engine's findings, which names c first.
   @Test
   void aChainOfLinksIsSolvedThroughTheWorkspaceInOrder() throws Exception {
     var site =
@@ -143,8 +148,7 @@ class RealSolveOutOfDateWorkspaceTest {
                     .count()
                 == 3);
     runWhenAvailable(SOLVE);
-    var preview = preview();
-    assertEquals(List.of("a", "b", "c"), preview.elements().stream().sorted().toList());
+    assertEquals(List.of("a", "b", "c"), listed(3).elements());
     SolvePreviewSteps.start(view);
     until("open the set for review", () -> reason(ACCEPT) == null && !busy());
     var review = paneText();
@@ -160,6 +164,64 @@ class RealSolveOutOfDateWorkspaceTest {
     until(
         "find nothing out of date",
         () -> statusText().contains("Nothing is out of date. No files changed."));
+  }
+
+  // Plants: the preview keeps the order it was opened with while the design moves under it; one
+  // opened again shows the last answer instead of asking.
+  @Test
+  void aDesignChangedUnderThePreviewIsAskedAboutAgain() throws Exception {
+    var site = openLinks("test_link b {\n  from = a\n}\n\ntest_link a {}\n", "b");
+    runWhenAvailable(SOLVE);
+    assertEquals(List.of("a", "b"), listed(2).elements());
+    Files.writeString(
+        site.resolve("links.ae"),
+        "test_link c {\n  from = b\n}\n\ntest_link b {\n  from = a\n}\n\ntest_link a {}\n");
+    assertEquals(List.of("a", "b", "c"), listed(3).elements());
+
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("links.ae"), 1, 1));
+    until(
+        "open links.ae",
+        () -> ui(() -> ExtensionUiFixture.currentEditor(view.editorPanel()) != null));
+    SwingUtilities.invokeAndWait(() ->
+        ExtensionUiFixture.currentEditor(view.editorPanel())
+            .insert("test_link d {\n  from = c\n}\n\n", 0));
+    assertEquals(List.of("a", "b", "c", "d"), listed(4).elements());
+
+    SolvePreviewSteps.close(view);
+    SwingUtilities.invokeAndWait(() -> view.run("file.save"));
+    until("save", () -> !ui(() -> view.editorPanel().dirty()));
+    until("see the saved file", () -> reason(SOLVE) == null);
+    runWhenAvailable(SOLVE);
+    assertEquals(List.of("a", "b", "c", "d"), listed(4).elements());
+    SolvePreviewSteps.close(view);
+    // Read on the event thread before any reply can reach it, so only a kept answer could show.
+    var reopened =
+        ui(() -> {
+          view.run(SOLVE);
+          var card = SolvePreviewSteps.showing(view).orElseThrow();
+          return SolvePreviewSteps.labels(card, "solvePreviewElement");
+        });
+    assertEquals(List.of(), reopened, "a preview opened again asks again");
+    assertEquals(List.of("a", "b", "c", "d"), listed(4).elements());
+    SolvePreviewSteps.close(view);
+  }
+
+  // Plant: a cycle is listed as a run that can start.
+  @Test
+  void aCycleShowsTheEnginesFindingAndTheSolveCannotStart() throws Exception {
+    openLinks("test_link a {\n  from = b\n}\n\ntest_link b {\n  from = a\n}\n", "b");
+    runWhenAvailable(SOLVE);
+    until(
+        "show what stops the run",
+        () ->
+            ui(() ->
+                !SolvePreviewSteps.showing(view).map(card -> said(card)).orElse("").isEmpty()));
+    assertEquals(List.of(), preview().elements());
+    var shown = ui(() -> said(SolvePreviewSteps.showing(view).orElseThrow()));
+    assertTrue(shown.contains("cycle"), shown);
+    SolvePreviewSteps.start(view);
+    assertTrue(ui(() -> SolvePreviewSteps.showing(view).isPresent()), "Solve is blocked");
+    assertNull(staleCommand(), "nothing runs");
   }
 
   // Plants: a module solve that reaches the engine before the builder answers, and a shown
@@ -308,6 +370,18 @@ class RealSolveOutOfDateWorkspaceTest {
   private void startSolve() throws Exception {
     runWhenAvailable(SOLVE);
     SolvePreviewSteps.start(view);
+  }
+
+  /// The preview once the engine has listed `count` elements in it.
+  private Preview listed(int count) throws Exception {
+    until("list " + count + " elements", () -> preview().elements().size() == count);
+    return preview();
+  }
+
+  /// What the card says the engine would refuse with.
+  private static String said(Component card) {
+    var finding = SolvePreviewSteps.find(card, "solvePreviewFinding");
+    return finding instanceof javax.swing.text.JTextComponent text ? text.getText() : "";
   }
 
   private record Preview(List<String> elements, List<String> reasons, String command) {}
