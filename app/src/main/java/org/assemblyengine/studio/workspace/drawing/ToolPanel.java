@@ -1066,11 +1066,17 @@ public final class ToolPanel {
       case "tools.open-design-file" -> fileToOpen() == null ? "No design file to open." : null;
       case "tools.draw", "tools.draw-add", "tools.draw-height" -> drawingUnavailableReason(id);
       case "tools.draw-remove" ->
-          gestures.picking() ? gestures.pickBackReason() : session.backReason();
+          gestures.picking()
+              ? gestures.pickBackReason()
+              : gestures.pointing() ? null : session.backReason();
       case "tools.pick",
           "tools.pick-selected",
           "tools.pick-remove",
           "tools.range",
+          "tools.stations",
+          "tools.station-next",
+          "tools.station-previous",
+          "tools.station-set",
           "tools.insert",
           "tools.remove",
           "tools.coordinates",
@@ -1139,6 +1145,8 @@ public final class ToolPanel {
       case "tools.draw-remove" -> {
         if (gestures.picking()) {
           gestures.pickBack();
+        } else if (gestures.pointing()) {
+          gestures.stationBack();
         } else {
           drawingEditor.close();
           session.removeCell();
@@ -1150,6 +1158,10 @@ public final class ToolPanel {
           "tools.pick-selected",
           "tools.pick-remove",
           "tools.range",
+          "tools.stations",
+          "tools.station-next",
+          "tools.station-previous",
+          "tools.station-set",
           "tools.insert",
           "tools.coordinates",
           "tools.remove",

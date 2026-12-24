@@ -6,6 +6,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
@@ -243,6 +244,21 @@ final class PreviewPointer implements AutoCloseable {
 
   void restNow() {
     pick(Runnable::run);
+  }
+
+  /// Reads what the pointer would read at `pixel`, without moving its own reading. The answer
+  /// arrives on the event thread.
+  void read(Pixel pixel, Consumer<Optional<Pointed>> answer) {
+    if (!sceneActive() || sceneCells == null || !pixel.inside(projection.get())) return;
+    var request = new Request(pixel, projection.get(), publication.get());
+    var search = sceneCells.apply(request.ray()).orElse(null);
+    if (search == null) return;
+    worker.execute(() -> {
+      var found = search.find(() -> false);
+      SwingUtilities.invokeLater(() -> {
+        if (sceneActive()) answer.accept(found);
+      });
+    });
   }
 
   private void pick(Executor executor) {

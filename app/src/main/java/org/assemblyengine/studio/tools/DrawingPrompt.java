@@ -88,6 +88,7 @@ public final class DrawingPrompt extends StudioPanel {
   private String title;
   private boolean standaloneLevelPick;
   private JComponent pickEditor;
+  private StationGesture stations;
   private JComponent coordinateField;
   private MeasurementModel.State measurementState =
       new MeasurementModel.State(false, MeasurementModel.Dimension.NONE, "", 0, null, null);
@@ -289,6 +290,11 @@ public final class DrawingPrompt extends StudioPanel {
     if (editor != null && editor.isVisible()) editor.setSize(width, editor.getHeight());
   }
 
+  /// The station pointing whose steps the prompt shows while it runs.
+  public void stations(StationGesture gesture) {
+    stations = gesture;
+  }
+
   public void title(String value) {
     title = value;
   }
@@ -325,7 +331,9 @@ public final class DrawingPrompt extends StudioPanel {
               @Override
               public void actionPerformed(java.awt.event.ActionEvent event) {
                 boolean canCancel = cancel.isVisible() && unavailable(cancel) == null;
-                if (drawing && canCancel) cancel.doClick(0);
+                // While stations are pointed at, Escape walks back a step, as it does in the view.
+                if (stations != null && stations.pointing()) click(back).actionPerformed(event);
+                else if (drawing && canCancel) cancel.doClick(0);
                 else if (dismiss.isVisible() && dismiss.isEnabled()) dismiss.doClick(0);
                 else if (canCancel) cancel.doClick(0);
               }
@@ -530,6 +538,7 @@ public final class DrawingPrompt extends StudioPanel {
       case "tools.retry-drawing", "tools.retry-list" -> "Retry";
       case "tools.coordinates" -> "Move tool point with coordinates…";
       case "tools.open-design-file" -> "Open design file";
+      case "tools.range" -> "Edit range…";
       case "tools.cancel-job" -> "Cancel tool job";
       case "go.element" -> "Go to element…";
       default -> null;
@@ -622,10 +631,7 @@ public final class DrawingPrompt extends StudioPanel {
     if (!drawing) throughPointer(null);
     instruction.setVisible(false);
     standaloneLevelPick = false;
-    if (pickEditor != null) {
-      updatePickEditor(session, notice);
-      return;
-    }
+    if (tookPrompt(session, notice)) return;
     var placement = session.placement();
     var draft = session.hostDraft();
     boolean pickLevel = draft != null && draft.pickLevel();
@@ -818,6 +824,81 @@ public final class DrawingPrompt extends StudioPanel {
         "Pick elements for this tool.",
         "Select an element in the preview or Site, then add it.",
         notice == null ? null : notice.text());
+  }
+
+  /// The pick editor and station pointing each take the whole prompt while they run.
+  private boolean tookPrompt(ToolSession session, ToolSession.Notice notice) {
+    if (pickEditor != null) updatePickEditor(session, notice);
+    else if (stations != null
+        && stations.phase() != StationGesture.Phase.IDLE
+        && session.tool() != null
+        && session.placement() == null) updateStations(session, notice);
+    else return false;
+    return true;
+  }
+
+  /// The steps of pointing at stations: the element where the tool asks for one, then From and To.
+  /// Back and Escape walk them in reverse, so neither Finish nor Cancel claims a key they use.
+  private void updateStations(ToolSession session, ToolSession.Notice notice) {
+    var phase = stations.phase();
+    compact(true);
+    setVisible(true);
+    trailing.setVisible(false);
+    changeHeight.setVisible(false);
+    footer.setVisible(true);
+    buttons.setVisible(true);
+    cancel.setVisible(true);
+    finish.setVisible(false);
+    back.setVisible(stations.pointing());
+    backWhy.setVisible(false);
+    finishWhy.setVisible(false);
+    buttonState(back, "tools.draw-remove", "Backspace", null);
+    buttonState(cancel, "tools.cancel", "Esc", session.unavailableReason("cancel"));
+    if (phase != StationGesture.Phase.ELEMENT) cancel.setToolTipText(cancel.getText());
+    noticeControls(session, notice);
+    int total = session.picks().isEmpty() ? 2 : 3;
+    String heading =
+        switch (phase) {
+          case ELEMENT -> step(1, total, "Pick an element");
+          case FROM -> step(total - 1, total, "From station");
+          default -> step(total, total, "To station");
+        };
+    compactCopy(
+        heading, name(session), stationText(session), notice == null ? null : notice.text());
+    if (phase != StationGesture.Phase.ELEMENT) cancelKey.setVisible(false);
+  }
+
+  /// The step in words, with the stations by number.
+  private String stationText(ToolSession session) {
+    var at = stations.at();
+    var from = stations.from();
+    String keys = "Click the line, or use the arrow keys and press Enter.";
+    String range =
+        session.ranges().size() > 1 && stations.line().isPresent()
+            ? "Range " + stations.line().get().range() + "."
+            : "";
+    return switch (stations.phase()) {
+      case IDLE -> "";
+      case ELEMENT ->
+          "Click a "
+              + String.join(" or ", session.tool().picks().getFirst().kinds())
+              + " in the view, or select it in Site and use Pick elements.\nEsc cancels";
+      case FROM ->
+          join(
+              range,
+              at.isPresent() ? "Station " + at.getAsLong() + "." : "",
+              keys + (session.picks().isEmpty() ? "" : " Esc goes back."));
+      case TO ->
+          join(
+              range,
+              "From station "
+                  + from.getAsLong()
+                  + (at.isPresent() && !at.equals(from) ? " to " + at.getAsLong() : "")
+                  + ".",
+              keys + " Esc goes back.");
+      case SENDING ->
+          join(range, "Stations " + from.getAsLong() + " and " + stations.to().getAsLong() + ".");
+    };
   }
 
   private static String sidePickInstruction(String level) {

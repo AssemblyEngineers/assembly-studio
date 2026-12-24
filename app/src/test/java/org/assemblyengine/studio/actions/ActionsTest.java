@@ -58,7 +58,14 @@ class ActionsTest {
       assertEquals(NONE, action.worldEffect());
       assertTrue(action.mac() != null && action.other() != null);
     }
-    for (String id : java.util.List.of("tools.pick-selected", "tools.pick-remove")) {
+    for (String id :
+        java.util.List.of(
+            "tools.pick-selected",
+            "tools.pick-remove",
+            "tools.stations",
+            "tools.station-next",
+            "tools.station-previous",
+            "tools.station-set")) {
       assertEquals(NONE, Actions.get(id).worldEffect());
     }
   }

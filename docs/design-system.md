@@ -211,6 +211,15 @@ counts a layer as changed when what it shows there differs, labels and tints asi
   keeps its row and stays off for the site, in Studio's own state and never in the site folder. A
   layer's caption is in `text-secondary`, so it reads as a note under the name.
 
+A tool that asks for one element and stations along it is pointed at in 3D, Top and Side. The
+walk the Engine sends for the range is a hairline in `cad-snap` over an `overlay-halo`, and the pointer takes the station
+whose cell is nearest on screen, within `cad-handle-hit`, the lower one on a tie. The span being
+dragged out is `cad-selection`: a thick line through its cells, and a square on each cell that is
+at least 8 px wide, so a long walk seen from far off stays quick to paint. The ends are grips with
+readouts that say "From 103", "To 108" or "Station 108", and the prompt says the same in words.
+The walk and the span are drawn over terrain, as other tool marks are. Escape takes back To, then
+From, then the element.
+
 A recorded sample has no outlines to fit, so its home is the recorded camera. When the palette
 covers that framing, or the pane is too narrow to hold the recorded subject,
 `SceneProjection.frameRecorded` fits the subject into the clear part of the canvas, and the

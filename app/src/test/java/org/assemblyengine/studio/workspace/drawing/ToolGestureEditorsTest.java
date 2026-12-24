@@ -329,10 +329,10 @@ class ToolGestureEditorsTest {
     ReviewScreenshotTest.shoot("tool-range-editor", theme, editor[0], editor[0].getPreferredSize());
   }
 
-  // Plant: leaving the note hidden says nothing about a line Studio cannot show.
+  // Plant: leaving the note hidden says nothing about a line that can be pointed at.
   @ParameterizedTest
   @EnumSource(Theme.class)
-  void rangeEditorSaysThatItCannotShowARangeLine(Theme theme) throws Exception {
+  void rangeEditorSaysWhichRangeLinesCanBePointedAt(Theme theme) throws Exception {
     var state = state("ranges", "range-fraction-decimal");
     var editor = new ToolRangeEditor[1];
     SwingUtilities.invokeAndWait(() -> {
@@ -353,13 +353,11 @@ class ToolGestureEditorsTest {
       assertFalse(note.isVisible());
       editor[0].states(state.ranges(), List.of("height", "cant"));
       assertEquals(
-          "Studio can’t show this tool’s range lines for height and cant yet. Enter their"
-              + " stations as numbers.",
+          "To point at the stations of height and cant in the view, use Pick stations in view.",
           note.getText());
       editor[0].states(state.ranges(), List.of("height"));
       assertEquals(
-          "Studio can’t show this tool’s range line for height yet. Enter its stations as"
-              + " numbers.",
+          "To point at the stations of height in the view, use Pick stations in view.",
           note.getText());
       assertTrue(note.isVisible());
     });

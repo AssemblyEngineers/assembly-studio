@@ -33,6 +33,7 @@ import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.tools.MeasurementModel;
+import org.assemblyengine.studio.tools.StationGesture;
 import org.assemblyengine.studio.tools.ToolSession;
 
 /// Worker overlays use cell coordinates; the independently editable handle points use thousandths.
@@ -63,6 +64,9 @@ public final class ToolLayer {
   private final DrawingPrompt prompt = new DrawingPrompt();
   private final DrawingMeasurements.HeightInset heightInset;
   private final MeasurementModel measurement;
+  private final StationGesture stations;
+  // The pick editor takes the view's clicks and keys while it is open.
+  private boolean pickOpen;
   private Runnable changeHeight;
   private ToolSession.HostDraft appendDraft;
   private boolean appendClosed;
@@ -100,6 +104,8 @@ public final class ToolLayer {
     this.pane = pane;
     this.session = session;
     measurement = new MeasurementModel(session, this::measurementChanged);
+    stations = new StationGesture(session, this::stationsChanged);
+    prompt.stations(stations);
     session.footprintGroundAt((a, b) -> topSolid(groundAtFootprintCenter(a, b)));
     changeHeight = session::changeHeight;
     heightInset = new DrawingMeasurements.HeightInset(session, this::focusCanvas);
@@ -134,11 +140,8 @@ public final class ToolLayer {
   private void bindCanvasDrawing(SchematicView top) {
     bindMeasurementKeys(top);
     top.placement(
-        e ->
-            !pane.elementPickOwnsPointer(e)
-                && (pane.mode() == ViewMode.PLAN || pane.mode() == ViewMode.ELEVATION)
-                && placementMouse(e, true),
-        g -> paintDrawing(g, top::placementPixel));
+        e -> !pane.elementPickOwnsPointer(e) && sliceMouse(top, e), g -> paintSlice(g, top));
+    top.toolClick(e -> sliceClick(top, e));
     pane.onModeChange(() -> {
       trackingHeight = false;
       heightInset.endDrag();
@@ -185,6 +188,7 @@ public final class ToolLayer {
     if (session.session() == null) dragging = -1;
     if (appendDraft != session.hostDraft()) appendDraft = null;
     updatePathDraft();
+    stations.sync();
     if (!session.adjustableHeight()) trackingHeight = false;
     if (session.placement() == null || session.drawing().isEmpty() && session.busy()) {
       sampledCorner = sampledOpposite = terrainLevel = null;
@@ -518,6 +522,7 @@ public final class ToolLayer {
   }
 
   public void pickEditor(JComponent editor) {
+    pickOpen = editor != null;
     prompt.picking(editor);
     drawingInputChanged();
   }
@@ -1411,16 +1416,99 @@ public final class ToolLayer {
     if (session.placement() != null) return placementMouse(event, false);
     if (event.getID() == MouseEvent.MOUSE_EXITED) {
       showHoveredHandle(-1);
+      if (answersClicks()) stations.pointAt(OptionalLong.empty());
       return false;
     }
     if (event.getID() == MouseEvent.MOUSE_MOVED) {
-      showHoveredHandle(hit(event.getX(), event.getY()));
+      int handle = hit(event.getX(), event.getY());
+      showHoveredHandle(handle);
+      if (answersClicks() && stations.pointing())
+        // A handle under the pointer is in front of the line.
+        stations.pointAt(
+            handle >= 0
+                ? OptionalLong.empty()
+                : stationAt(event.getX(), event.getY(), sceneView()));
       return false;
     }
     return event.getID() == MouseEvent.MOUSE_PRESSED
         && SwingUtilities.isLeftMouseButton(event)
         && !event.isAltDown()
         && pressHandle(event);
+  }
+
+  // The pick editor and an element pick for a setting own the pointer while they are open.
+  private boolean answersClicks() {
+    return !pickOpen && !pane.isPickingElement() && session.placement() == null;
+  }
+
+  /// Takes a click in the 3D view that sets a station or picks the tool's element, before it
+  /// selects anything. A click away from the line selects as usual.
+  boolean click(int x, int y) {
+    if (pane.mode() != ViewMode.SCENE || !answersClicks()) return false;
+    if (stations.pointing()) return setStation(stationAt(x, y, sceneView()));
+    if (stations.phase() != StationGesture.Phase.ELEMENT) return false;
+    pane.elementAt(
+        x,
+        y,
+        name -> {
+          if (name != null) stations.choose(name);
+        });
+    return true;
+  }
+
+  // Hovering only watches, so the view still reads the cell under the pointer and pans.
+  private boolean sliceMouse(SchematicView top, MouseEvent e) {
+    if (pane.mode() != ViewMode.PLAN && pane.mode() != ViewMode.ELEVATION) return false;
+    if (answersClicks() && stations.pointing()) {
+      if (e.getID() == MouseEvent.MOUSE_MOVED)
+        stations.pointAt(stationAt(e.getX(), e.getY(), top::shapePixel));
+      else if (e.getID() == MouseEvent.MOUSE_EXITED) stations.pointAt(OptionalLong.empty());
+    }
+    return placementMouse(e, true);
+  }
+
+  private boolean sliceClick(SchematicView top, MouseEvent e) {
+    if (!answersClicks()) return false;
+    if (stations.pointing()) return setStation(stationAt(e.getX(), e.getY(), top::shapePixel));
+    if (stations.phase() != StationGesture.Phase.ELEMENT) return false;
+    var name = top.elementAt(e.getX(), e.getY());
+    if (name != null) stations.choose(name);
+    return true;
+  }
+
+  private boolean setStation(OptionalLong station) {
+    if (station.isEmpty()) return false;
+    stations.pointAt(station);
+    stations.set();
+    return true;
+  }
+
+  private OptionalLong stationAt(int x, int y, StationMarks.View view) {
+    return stations
+        .line()
+        .map(line -> StationMarks.nearest(line, view, x, y, StudioTheme.px("cad-handle-hit")))
+        .orElseGet(OptionalLong::empty);
+  }
+
+  private StationMarks.View sceneView() {
+    var matrix = pane.viewProjection();
+    return (x, y, z) -> screen(matrix, x, y, z);
+  }
+
+  private void paintSlice(Graphics2D g, SchematicView top) {
+    paintDrawing(g, top::placementPixel);
+    if (!pickOpen) StationMarks.paint(g, stations, top::shapePixel, top.drawingBounds());
+  }
+
+  private void stationsChanged() {
+    drawingInputChanged();
+    pane.repaint();
+    pane.sliceView().repaint();
+  }
+
+  /// The station pointing of the active tool, which keys and actions drive too.
+  public StationGesture stations() {
+    return stations;
   }
 
   private boolean updateOwnedHandleGesture(MouseEvent event) {
@@ -1557,6 +1645,8 @@ public final class ToolLayer {
     var matrix = pane.viewProjection();
     paintOverlay(g, matrix);
     paintDrawing(g, (x, y, z) -> screen(matrix, x, y, z));
+    if (!pickOpen)
+      StationMarks.paint(g, stations, (x, y, z) -> screen(matrix, x, y, z), pane.editBounds());
     paintToolHandles(g, matrix);
     g.dispose();
   }

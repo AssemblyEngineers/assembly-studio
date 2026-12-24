@@ -225,6 +225,7 @@ class WorkspaceAvailabilityTest {
           handles.next handles.previous handles.left handles.right handles.forward handles.back handles.up handles.down handles.cancel
           tools.scratch tools.coordinates tools.insert tools.remove tools.box tools.commit tools.cancel tools.cancel-job
           tools.pick tools.pick-selected tools.pick-remove tools.range
+          tools.stations tools.station-next tools.station-previous tools.station-set
           tools.draw tools.draw-add tools.draw-height tools.draw-remove
           tools.raise-box-top tools.lower-box-top tools.raise-box-bottom tools.lower-box-bottom
           annotations.copy annotations.edit annotations.relink annotations.remove annotations.mark-done annotations.reopen
@@ -329,6 +330,7 @@ class WorkspaceAvailabilityTest {
           handles.next handles.previous handles.left handles.right handles.forward handles.back handles.up handles.down handles.cancel
           tools.coordinates tools.insert tools.remove tools.box tools.commit tools.cancel tools.cancel-job
           tools.pick tools.pick-selected tools.pick-remove tools.range
+          tools.stations tools.station-next tools.station-previous tools.station-set
           tools.draw tools.draw-add tools.draw-height tools.draw-remove
           tools.raise-box-top tools.lower-box-top tools.raise-box-bottom tools.lower-box-bottom
           annotations.add-at annotations.add-by-click annotations.add-box annotations.copy annotations.edit annotations.relink annotations.remove annotations.mark-done annotations.reopen

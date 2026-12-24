@@ -63,6 +63,7 @@ public final class SchematicView extends JComponent {
   private java.util.function.Predicate<java.awt.event.MouseEvent> shapeMouse = e -> false;
   private java.util.function.Predicate<java.awt.event.MouseEvent> keepShapeSelection = e -> false;
   private java.util.function.Predicate<java.awt.event.MouseEvent> overlayClick = e -> false;
+  private java.util.function.Predicate<java.awt.event.MouseEvent> toolClick = e -> false;
 
   public void shapeMouse(java.util.function.Predicate<java.awt.event.MouseEvent> mouse) {
     shapeMouse = mouse;
@@ -77,8 +78,19 @@ public final class SchematicView extends JComponent {
     overlayClick = click;
   }
 
+  /// Answers a click that the active tool takes, before it chooses anything.
+  public void toolClick(java.util.function.Predicate<java.awt.event.MouseEvent> click) {
+    toolClick = click;
+  }
+
+  /// The element drawn at a point, or null over an empty cell or the labels.
+  public String elementAt(int px, int py) {
+    var mark = markAt(px, py);
+    return mark == null ? null : mark.element();
+  }
+
   void chooseAt(java.awt.event.MouseEvent event) {
-    if (overlayClick.test(event)) return;
+    if (toolClick.test(event) || overlayClick.test(event)) return;
     var mark = markAt(event.getX(), event.getY());
     if ((mark == null || Objects.equals(selected(), mark.element()))
         && keepShapeSelection.test(event)) return;

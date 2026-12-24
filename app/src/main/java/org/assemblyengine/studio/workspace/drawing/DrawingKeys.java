@@ -87,6 +87,7 @@ final class DrawingKeys {
     if (view.isPickingElement()
         || hasCommandModifier(event)
         || dispatchPickKey(event)
+        || dispatchStationKey(event)
         || dispatchPlacementKey(event)) return;
 
     int key = event.getKeyCode();
@@ -110,6 +111,24 @@ final class DrawingKeys {
           case KeyEvent.VK_ENTER -> "tools.pick";
           case KeyEvent.VK_BACK_SPACE -> "tools.draw-remove";
           case KeyEvent.VK_ESCAPE -> "tools.cancel";
+          default -> null;
+        };
+    if (action == null) return false;
+    event.consume();
+    MenuBars.dispatch(context, action);
+    return true;
+  }
+
+  /// While a station is waited for, the arrows move it by one, Return takes it and Escape or
+  /// Backspace steps back.
+  private boolean dispatchStationKey(KeyEvent event) {
+    if (!layer.stations().pointing() || event.isShiftDown()) return false;
+    String action =
+        switch (event.getKeyCode()) {
+          case KeyEvent.VK_RIGHT, KeyEvent.VK_UP -> "tools.station-next";
+          case KeyEvent.VK_LEFT, KeyEvent.VK_DOWN -> "tools.station-previous";
+          case KeyEvent.VK_ENTER -> "tools.station-set";
+          case KeyEvent.VK_ESCAPE, KeyEvent.VK_BACK_SPACE -> "tools.draw-remove";
           default -> null;
         };
     if (action == null) return false;

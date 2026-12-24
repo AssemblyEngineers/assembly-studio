@@ -3272,6 +3272,15 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     retireScenePointer();
   }
 
+  /// Reads the element at a pixel of the 3D view as the pointer reads it, a buried design cell
+  /// behind dimmed ground included. The answer arrives on the event thread, with null for none.
+  void elementAt(int x, int y, Consumer<String> answer) {
+    requirePickEdt();
+    pointer.read(
+        new PreviewPointer.Pixel(x, y),
+        found -> answer.accept(found.map(Pointed::element).orElse(null)));
+  }
+
   /// The cell the pointer was last over in 3D, Top or Side, which Copy position copies.
   public Optional<org.assemblyengine.studio.serve.Point> pointedCell() {
     return Optional.ofNullable(pointer.lastPointed()).filter(Pointed::exact).map(Pointed::cell);
@@ -4130,6 +4139,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// calling this method. A direct caller must supply a point on the canvas.
   @Override
   public void click(int x, int y) {
+    if (hasToolSession() && toolLayer.click(x, y)) return;
     var item = sceneOverlayAt(x, y);
     if (annotationClicked(x, y)) return;
     // A pickable answers the click alone, so the cell behind it stays unselected.
