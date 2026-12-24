@@ -862,7 +862,15 @@ public final class CommandPaletteTest {
     }
   }
 
-  /// Proves an action without a key is discoverable and uses the real palette commit path.
+  /// Proves an action without a key is discoverable and uses the real palette commit path. The
+  /// command the palette offers first for `query`, or null when it offers none.
+  public static String firstOffered(ActionContext context, String query) {
+    var picker = CommandPalette.createPicker(context, new QuickPicker.Recents(5));
+    picker.search().setText(query);
+    var item = picker.results().getSelectedValue();
+    return item == null ? null : item.id();
+  }
+
   public static void chooseWithoutShortcut(ActionContext context, String id) {
     var picker = CommandPalette.createPicker(context, new QuickPicker.Recents(5));
     picker.search().setText(id);
