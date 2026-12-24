@@ -280,7 +280,7 @@ public final class KitView extends StudioPanel {
     int paints = grids.kit().fills().size();
     var held =
         switch (paints) {
-          case 0 -> "It has no role yet either.";
+          case 0 -> "This kit has no roles yet either.";
           case 1 -> "It has 1 role or brace.";
           default -> "It has " + paints + " roles and braces.";
         };
