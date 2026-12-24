@@ -359,6 +359,28 @@ class KitReviewTest {
     }
   }
 
+  @Test
+  void anUndoOverARenamedDataFolderSaysWhyInTheStatus() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var review =
+          turn(
+              site,
+              () -> {
+                Files.writeString(site.root.resolve(KitSite.KIT), FORMATTED);
+                var aside = Files.move(site.root.resolve("data"), site.root.resolve("aside"));
+                Files.move(aside, site.root.resolve("Data"));
+              });
+      answer(review, true);
+
+      run(site, "proposal.reject");
+      awaitState(() -> !review.busy() && shownStatus(site).contains("spelled"), "the refusal");
+
+      assertTrue(
+          site.status().contains("Data must be spelled data. Rename it, then try again."),
+          site.status());
+    }
+  }
+
   /// The words of the held kits the review named `name` shows, or empty while it shows none.
   private static String held(KitSite site, String name) {
     var panel = ExtensionUiFixture.named(site.view, name);
