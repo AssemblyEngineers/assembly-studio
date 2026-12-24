@@ -166,8 +166,10 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
     expiry.setRepeats(false);
     addHierarchyListener(event -> {
       if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) == 0) return;
+      // Showing or hiding anything around a hidden preview tells it again, which must not start
+      // its time over.
       if (isShowing()) expiry.stop();
-      else if (renderer != null) expiry.restart();
+      else if (renderer != null && !expiry.isRunning()) expiry.start();
     });
     world.onChange(worldListener);
   }
@@ -522,6 +524,11 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
     if (shown != asked || getWidth() <= 0 || getHeight() <= 0) return false;
     update();
     return renderer.awaitRest(1) && frame != null;
+  }
+
+  /// How long a hidden preview keeps its renderer, for tests.
+  int keptHiddenForTest() {
+    return expiry.getInitialDelay();
   }
 
   /// Keeps a hidden renderer for this long, from the next time it is hidden, for tests.
