@@ -183,7 +183,8 @@ public final class JobSite {
       return DATA;
     }
 
-    /// Adds a design file edit to the finished job's offer, which Studio cannot accept yet.
+    /// Adds an edit of the solved element's design file to the finished job's offer, as a solve
+    /// that proposes a design edit does.
     void offerDesignEdit(Path site) throws Exception {
       var reply =
           org.assemblyengine.studio.json.Json.object(
@@ -192,19 +193,16 @@ public final class JobSite {
           org.assemblyengine.studio.json.Json.array(
               org.assemblyengine.studio.json.Json.object(reply.get("edit")).get("documentChanges"));
       var design = site.resolve("decks.ae");
+      var version = org.assemblyengine.studio.json.Json.object(changes.getFirst()).get("version");
       var start = Map.of("line", 0L, "character", 0L);
-      changes.add(
-          Map.of(
-              "kind",
-              "designFile",
-              "uri",
-              design.toUri().toString(),
-              "version",
-              1L,
-              "fingerprint",
-              hash(Files.readAllBytes(design)),
-              "edits",
-              List.of(Map.of("range", Map.of("start", start, "end", start), "newText", "\n"))));
+      var edit = new java.util.LinkedHashMap<String, Object>();
+      edit.put("kind", "designFile");
+      edit.put("uri", design.toUri().toString());
+      edit.put("version", version);
+      edit.put("fingerprint", hash(Files.readAllBytes(design)));
+      edit.put(
+          "edits", List.of(Map.of("range", Map.of("start", start, "end", start), "newText", "\n")));
+      changes.add(edit);
       storeResult = reply;
     }
 

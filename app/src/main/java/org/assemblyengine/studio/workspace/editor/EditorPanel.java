@@ -1731,7 +1731,8 @@ public final class EditorPanel extends ToolWindow
           workspaceEditing.tabsEditable(true);
           gate.changed();
         };
-    new SolveAcceptanceRun(site.root(), fileQueue, disk, lsp, solveAcceptanceDelivery, release)
+    new SolveAcceptanceRun(
+            site.root(), fileQueue, disk, lsp, solveAcceptanceDelivery, release, this::followDisk)
         .start(requests, host, done);
     return SolveAdmission.READY;
   }

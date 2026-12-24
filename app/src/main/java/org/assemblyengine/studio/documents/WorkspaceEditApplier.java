@@ -466,6 +466,14 @@ public final class WorkspaceEditApplier {
         case WorkspaceEdit.SolverStore ignored ->
             throw new Refusal(
                 "The full solve result must be reviewed before its files can be saved.");
+        case WorkspaceEdit.DesignFile design ->
+            throw new Refusal(
+                WorkspaceEdit.refusal(
+                    List.of(new WorkspaceEdit.Unsupported("designFile", design.uri()))));
+        case WorkspaceEdit.DataFile data ->
+            throw new Refusal(
+                WorkspaceEdit.refusal(
+                    List.of(new WorkspaceEdit.Unsupported("dataFile", data.newUri()))));
         case WorkspaceEdit.LocalFile file -> collectLocal(file);
         case WorkspaceEdit.FileEdit file -> collectText(file);
         case WorkspaceEdit.Unsupported entry ->

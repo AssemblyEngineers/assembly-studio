@@ -16,6 +16,7 @@ import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.SecureDirectoryStream;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HashSet;
@@ -165,6 +166,15 @@ final class StoreDisk {
       while (buf.hasRemaining()) ch.write(buf);
       ch.force(true);
     }
+  }
+
+  /// Gives a staged copy the permissions of the file it is to replace, so that accepting a result
+  /// does not widen or narrow who may read it.
+  void keepPermissions(Path of, Path copy) throws IOException {
+    var view = Files.getFileAttributeView(site.resolve(of), PosixFileAttributeView.class);
+    if (view == null) return;
+    var permissions = view.readAttributes().permissions();
+    Files.setPosixFilePermissions(site.resolve(copy), permissions);
   }
 
   void sync(Path dir) throws IOException {

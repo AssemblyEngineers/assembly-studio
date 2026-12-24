@@ -188,14 +188,15 @@ public final class JobPreviews {
           org.assemblyengine.studio.proposal.SolverOffer.decode(
               site, job, component, origin.binding(), result);
       var root = site.toRealPath();
-      var staged = offer.solved().from();
+      var solved = offer.solved().getFirst().file();
+      var staged = solved.from();
       var observed = SitePath.observe(root, staged);
       if (observed == null) throw new IOException("The proposed file is missing. Solve again.");
       var bytes = ConfinedFiles.readBytes(root.resolve(staged), maxBytes);
       observed.verify();
       try {
         var actual = MessageDigest.getInstance("SHA-256").digest(bytes);
-        if (!offer.solved().fingerprint().equals("sha256:" + HexFormat.of().formatHex(actual)))
+        if (!solved.fingerprint().equals("sha256:" + HexFormat.of().formatHex(actual)))
           throw new IOException("The proposed file changed. Solve again.");
       } catch (NoSuchAlgorithmException impossible) {
         throw new AssertionError(impossible);

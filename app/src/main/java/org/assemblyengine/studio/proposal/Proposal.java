@@ -42,6 +42,7 @@ import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.checkpoint.SavedKits;
 import org.assemblyengine.studio.checkpoint.SiteFiles;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.proposal.ProposalState.Decision;
 import org.assemblyengine.studio.proposal.ProposalState.Prior;
 import org.assemblyengine.studio.proposal.Review.FileDiff;
@@ -204,14 +205,15 @@ public final class Proposal {
   }
 
   /// Records the checkpoint after one acceptance, of one solve or of a whole review set, so one
-  /// undo restores every file it replaced. The first path is the first solved file.
+  /// undo restores every file it replaced. The first path is the first file of the first offer.
   public synchronized void checkpointAcceptedSolve(List<SolverOffer> offers) throws IOException {
-    store.accept(Optional.empty());
     var paths = new LinkedHashSet<String>();
+    var data = new ArrayList<String>();
     for (var offer : offers) {
-      paths.add(offer.solved().to().toString());
-      offer.companions().forEach(file -> paths.add(file.to().toString()));
+      offer.destinations().forEach(file -> paths.add(SitePath.slashed(file)));
+      offer.data().forEach(file -> data.add(SitePath.slashed(file.to())));
     }
+    store.accept(Optional.empty(), data);
     acceptedSolve = List.copyOf(paths);
     manualCheckpoint = true;
     undoable = true;
@@ -223,9 +225,11 @@ public final class Proposal {
   }
 
   public record AcceptedSolve(Path file, boolean replaced, Instant time) {
+    /// The solved element, or the file's name when the result solved none.
     public String element() {
       String name = file.getFileName().toString();
-      return name.substring(0, name.indexOf('.'));
+      var solved = SolverOffer.DATA.matcher(SitePath.slashed(file));
+      return solved.matches() ? solved.group(1) : name;
     }
   }
 

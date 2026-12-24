@@ -158,6 +158,17 @@ class SolveReviewsTest {
 
   private static SolverOffer offer(String name) {
     return new SolverOffer(
-        name, null, null, null, List.of(), Path.of(name + ".ae"), null, null, null, null, null);
+        name,
+        null,
+        null,
+        List.of(),
+        List.of(),
+        List.of(),
+        List.of(),
+        Path.of(name + ".ae"),
+        null,
+        null,
+        null,
+        null);
   }
 }

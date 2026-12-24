@@ -693,17 +693,19 @@ class JobResultWorkspaceTest {
     assertEquals(JobSite.BEFORE, read("decks.ae"));
   }
 
-  // Plant: letting Review keep its own headline says only that the result could not be opened.
+  // Plant: a checkpoint of the solved files alone leaves the design edit in place after the undo.
   @Test
-  void anOfferThatEditsADesignFileIsRefusedByNameAndWritesNothing() throws Exception {
+  void anOfferThatEditsADesignFileIsAcceptedWithItAndUndoneWithIt() throws Exception {
     channel.offerDesignEdit(site);
-    step("job.preview-result");
-    awaitStatus(
-        "Studio can’t accept design file changes (designFile: decks.ae) yet, so it refused the"
-            + " whole result. No files changed.");
+    preview(JobSite.DONE);
+    assertEquals(JobSite.BEFORE, read("decks.ae"), "a review writes nothing");
 
-    assertFalse(ui(() -> view.proposals().isOpen()));
-    assertFalse(Files.exists(site.resolve(JobSite.DATA)));
+    acceptSolve();
+
+    assertEquals("\n" + JobSite.BEFORE, read("decks.ae"));
+    assertTrue(Files.exists(site.resolve(JobSite.DATA)));
+    runWhenAvailable(ReviewTestHooks.UNDO_ACCEPT);
+    until(() -> !Files.exists(site.resolve(JobSite.DATA)) && settled());
     assertEquals(JobSite.BEFORE, read("decks.ae"));
   }
 
