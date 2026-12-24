@@ -24,6 +24,7 @@ import javax.swing.AbstractButton;
 import javax.swing.JLabel;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.junit.jupiter.api.Test;
@@ -237,6 +238,60 @@ class KitReviewTest {
         () -> review.isOpen() && !review.busy() && !Files.exists(site.root.resolve(NEW)),
         "the Keep to be undone");
     awaitState(() -> site.view.unavailableReason("proposal.reject") == null, "Undo changes");
+  }
+
+  @Test
+  void aKitTabThatUndoParkedIsADocumentAgainWhenRedoBringsItBack() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var design = site.root.resolve("site.ae");
+      var review =
+          turn(
+              site,
+              () -> {
+                Files.writeString(site.root.resolve(NEW), KitSite.TEXT);
+                Files.writeString(design, "# wider\n" + Files.readString(design));
+              });
+      run(site, "proposal.accept");
+      awaitState(() -> !review.isOpen() && !review.busy(), "the kept changes");
+      var panel = site.view.editorPanel();
+      edt(() -> {
+        panel.open(NEW);
+        return null;
+      });
+      awaitState(() -> NEW.equals(panel.currentFile()), "the new kit's text");
+      edt(() -> {
+        panel.current().editor.area().append("# a draft\n");
+        return null;
+      });
+      var opened = "openDocument " + NEW;
+      var closed = "closeDocument " + NEW;
+
+      // Undoing takes back the typing too, so it asks first.
+      var sheet = new CompletableFuture<DialogScaffold>();
+      edt(() -> {
+        panel.onHistoryConfirmation(sheet::complete);
+        return null;
+      });
+      var undone = edt(site.view::undoDesignEdit);
+      var confirm = sheet.get(10, TimeUnit.SECONDS).primaryButton();
+      edt(() -> {
+        confirm.doClick(0);
+        return null;
+      });
+      assertEquals(Optional.empty(), undone.get(10, TimeUnit.SECONDS), "undo");
+      awaitState(() -> !panel.isBusy(), "the undo to end");
+      assertEquals(List.of(opened, closed), documentsOf(site, NEW));
+
+      assertEquals(
+          Optional.empty(), edt(site.view::redoDesignEdit).get(10, TimeUnit.SECONDS), "redo");
+      awaitState(() -> !panel.isBusy() && panel.selectPath(NEW), "the tab to come back");
+
+      assertEquals(List.of(opened, closed, opened), documentsOf(site, NEW));
+    }
+  }
+
+  private static List<String> documentsOf(KitSite site, Path file) {
+    return site.engine.documents().stream().filter(event -> event.endsWith(" " + file)).toList();
   }
 
   @Test

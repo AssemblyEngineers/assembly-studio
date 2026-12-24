@@ -1832,12 +1832,14 @@ public final class EditorPanel extends ToolWindow
 
   /// Has the open tabs, and what holds files beside them, follow the disk.
   public void followDisk() {
+    followLock();
     beside.reread();
     fileOperations.followDisk(operations);
   }
 
   /// Follows the disk as [#followDisk] does, and then has the engine check again.
   public void refreshOpenFilesFromDisk() {
+    followLock();
     beside.reread();
     fileOperations.refreshOpenFilesFromDisk(operations);
   }
@@ -2443,38 +2445,68 @@ public final class EditorPanel extends ToolWindow
 
   /// Registers the server buffer before attaching listeners that forward edits or caret changes.
   private Tab createLocationTab(Path file, StudioDocument loaded) {
-    // The engine serves a kit as it does a design file, so its tab is one in all that follows.
-    boolean design =
-        DesignFiles.isKit(site.root(), file)
-            || file.toString().endsWith(".ae")
-                && (site.designFiles().contains(file) || !site.editorFiles().contains(file));
+    boolean taken = engineTakes(file);
+    // A library's file can come to be a document while its tab is open, so it is built as one.
+    boolean follows = !site.isDemo() && DesignFiles.inLibraryStore(insideSite(file));
     var tab =
         new Tab(
-            design
+            taken || follows
                 ? new AeEditor(file, loaded.text(), lsp)
                 : AeEditor.plainText(file, loaded.text()),
             loaded,
             () -> MenuBars.dispatch(actionContext, "go.source-change"),
             () -> MenuBars.dispatch(actionContext, "view.soft-wrap-source"));
+    if (!taken) tab.editor.served(false);
     var locked = loaded.readOnlyReason();
     if (locked != null) tab.lockReadOnly(locked);
     tab.editor.area().setLineWrap(softWrap);
     designHistory.attach(tab.editor);
     tab.editor.onTypingRecorded(() -> {
-      if (design) StudioDiagnostics.interaction(Interaction.DESIGN_TYPING);
+      if (tab.editor.isDesignFile()) StudioDiagnostics.interaction(Interaction.DESIGN_TYPING);
       designHistory.invalidateRedo(List.of(tab.editor.file()));
     });
-    if (design) {
+    if (tab.editor.isDesignFile()) {
       lsp.openDocument(file, loaded.text());
       tab.editor.setAutomaticCompletion(site.isDemo());
     }
     installActionBindings(tab.editor);
-    observeLocationTab(tab, design);
+    observeLocationTab(tab);
     return tab;
   }
 
+  private Path insideSite(Path file) {
+    var root = site.root();
+    return file.isAbsolute() && file.startsWith(root) ? root.relativize(file) : file;
+  }
+
+  /// Whether the file is one the language server takes as a document. It serves a kit as it does a
+  /// design file, so a kit's tab is a document in all that follows.
+  private boolean engineTakes(Path file) {
+    var inside = insideSite(file);
+    if (DesignFiles.isKit(site.root(), inside)) return true;
+    return file.toString().endsWith(".ae")
+        && (site.designFiles().contains(file) || !site.editorFiles().contains(file))
+        && (site.isDemo() || DesignFiles.isDesign(site.root(), inside));
+  }
+
+  /// The server refuses a library's file once `ae.lock` no longer names its library, and a refused
+  /// document would hold every design check back. So this is asked again when the lock can have
+  /// changed and when a server starts.
+  private void followLock() {
+    if (site.isDemo()) return;
+    for (var tab : openTabs) {
+      var file = tab.editor.file();
+      if (!DesignFiles.inLibraryStore(insideSite(file))) continue;
+      boolean taken = engineTakes(file);
+      if (taken == tab.editor.isDesignFile()) continue;
+      tab.editor.served(taken);
+      if (tab.editor.isDesignFile()) lsp.openDocument(file, tab.buffer.liveText());
+      else if (!taken) lsp.closeDocument(file);
+    }
+  }
+
   /// Caret movement or a design edit supersedes replies for the old position or overlay.
-  private void observeLocationTab(Tab tab, boolean design) {
+  private void observeLocationTab(Tab tab) {
     tab.editor
         .area()
         .addMouseListener(
@@ -2484,7 +2516,7 @@ public final class EditorPanel extends ToolWindow
                 // Selecting the character already under the caret produces no caret event.
                 if (current() != tab || !SwingUtilities.isLeftMouseButton(event)) return;
                 navigation.authoringCaretMoved();
-                if (design) language.sourceChanged();
+                if (tab.editor.isDesignFile()) language.sourceChanged();
               }
             });
     tab.editor
@@ -2519,7 +2551,7 @@ public final class EditorPanel extends ToolWindow
               private void changed() {
                 tab.buffer.edited();
                 refreshTab(tab);
-                if (design) {
+                if (tab.editor.isDesignFile()) {
                   editing.designEdited();
                   language.sourceChanged();
                   lsp.changeDocument(tab.editor.file(), tab.buffer.text());
@@ -2789,6 +2821,7 @@ public final class EditorPanel extends ToolWindow
 
   /// Refreshes diagnostics, banners and tab marks without replacing document text.
   public void refresh(boolean selectionMissing) {
+    followLock();
     markSelectedElement();
     for (var tab : openTabs) {
       tab.editor.refresh();

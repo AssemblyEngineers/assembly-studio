@@ -27,6 +27,7 @@ import org.fife.ui.autocomplete.DescWindowVisibility;
 import org.fife.ui.rsyntaxtextarea.AbstractTokenMakerFactory;
 import org.fife.ui.rsyntaxtextarea.RSyntaxDocument;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import org.fife.ui.rsyntaxtextarea.SyntaxConstants;
 import org.fife.ui.rsyntaxtextarea.SyntaxScheme;
 import org.fife.ui.rsyntaxtextarea.Token;
 import org.fife.ui.rsyntaxtextarea.TokenMakerFactory;
@@ -65,6 +66,8 @@ public final class AeEditor {
   private AutoCompletion completion;
   private AeCompletionProvider completionProvider;
   private ServerParser parser;
+  // Whether the server is to hold the buffer of an editor built to work with one.
+  private boolean served = true;
 
   /// Opens an editor on a file.
   ///
@@ -109,7 +112,34 @@ public final class AeEditor {
 
   /// Whether the language server holds this buffer: a design file's, or a kit's.
   public boolean isDesignFile() {
-    return documentation != null;
+    return documentation != null && served;
+  }
+
+  /// Takes an editor built to work with the server out of its hands, or gives it back: a library's
+  /// file is a document only while the lock names its library. Out of them it reads as plain text.
+  /// The caller tells the server. Does nothing to a plain text editor.
+  public void served(boolean taken) {
+    if (documentation == null || taken == served) return;
+    // A change of style reaches the document's listeners as an edit does, and they must not tell
+    // the server of a buffer it does not hold.
+    served = false;
+    area.setSyntaxEditingStyle(taken ? AeTokenMaker.STYLE : SyntaxConstants.SYNTAX_STYLE_NONE);
+    served = taken;
+    area.getAccessibleContext().setAccessibleName(kind(file, taken) + file);
+    scroll.setIconRowHeaderEnabled(taken);
+    completion.setAutoCompleteEnabled(taken);
+    if (taken) area.addParser(parser);
+    else {
+      documentation.dismiss();
+      completion.hideChildWindows();
+      hideCard();
+      findingMarks(Map.of());
+      area.removeParser(parser);
+      area.removeAllLineHighlights();
+      scroll.getGutter().removeAllTrackingIcons();
+      errorLines.clear();
+    }
+    restyle();
   }
 
   private static String kind(Path file, boolean designFile) {
@@ -347,7 +377,7 @@ public final class AeEditor {
   public void dispose() {
     scroll.dispose();
     removeThemeListener.run();
-    if (isDesignFile()) {
+    if (documentation != null) {
       documentation.dispose();
       completion.uninstall();
       area.removeParser(parser);

@@ -82,6 +82,32 @@ class FormatSessionTest {
   }
 
   @Test
+  void anOpenKitTabIsReadAgainAfterFormatting() throws Exception {
+    var site = Files.createDirectory(root.resolve("site"));
+    Files.writeString(site.resolve("site.ae"), "original");
+    var file = Path.of("data/kits/wall.aekit");
+    Files.createDirectories(site.resolve(file).getParent());
+    Files.writeString(site.resolve(file), "kit wall {}\n");
+    var operations = new SessionOperations();
+    var session = new FormatSession(new SiteCommandOwnership(), operations);
+    var editor = open(session, operations, site);
+    SwingUtilities.invokeAndWait(() -> editor.open(file));
+    SwingTestSignals.awaitState(() -> file.equals(editor.currentFile()), "the kit's text");
+    var reservation = reserve(session, site).reservation();
+    assertNotNull(reservation);
+    Files.writeString(site.resolve(file), "kit wall {\n}\n");
+    var done = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(
+        () -> reservation.reconcileAfterTermination(result -> done.countDown()));
+    assertTrue(done.await(5, TimeUnit.SECONDS));
+
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("kit wall {\n}\n", editor.selectedEditor().area().getText());
+      editor.dispose();
+    });
+  }
+
+  @Test
   void staleAndUnreadableTabsPreserveBuffersAndBaselines() throws Exception {
     var site = Files.createDirectory(root.resolve("site"));
     Files.writeString(site.resolve("site.ae"), "original");

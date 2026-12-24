@@ -43,6 +43,7 @@ public final class FakeKitEngine {
   private final List<Runnable> held = new ArrayList<>();
   private final List<Map<String, Object>> paints = new CopyOnWriteArrayList<>();
   private final List<String> saves = new CopyOnWriteArrayList<>();
+  private final List<String> documents = new CopyOnWriteArrayList<>();
   private final LanguageServer server = proxy();
   private volatile LanguageServer.State state = LanguageServer.State.READY;
   private volatile long generation = 1;
@@ -64,6 +65,11 @@ public final class FakeKitEngine {
 
   public LanguageServer server() {
     return server;
+  }
+
+  /// Each document opened and closed, as `openDocument data/kits/wall.aekit`.
+  public List<String> documents() {
+    return documents;
   }
 
   /// The parameters of each paint asked.
@@ -461,6 +467,10 @@ public final class FakeKitEngine {
                           : Optional.empty();
                   case "context", "chosenContext" -> Optional.ofNullable(context);
                   case "onChange" -> listen((Runnable) args[0]);
+                  case "openDocument", "closeDocument" -> {
+                    documents.add(method.getName() + " " + args[0]);
+                    yield null;
+                  }
                   case "publishDocumentSave" -> {
                     saves.add((String) args[1]);
                     yield null;

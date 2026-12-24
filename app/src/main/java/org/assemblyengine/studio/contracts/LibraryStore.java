@@ -58,6 +58,14 @@ public final class LibraryStore {
     return null;
   }
 
+  /// The folder that holds `file`, a path relative to the site in its store, when the lock names
+  /// that library, or null.
+  static Path libraryFolderOf(Path root, Path file) {
+    var relative = FOLDER.relativize(file);
+    var digest = relative.getName(0).toString();
+    return libraries(root).containsValue(digest) ? FOLDER.resolve(digest) : null;
+  }
+
   /// Each locked library's id and the folder its files are in.
   public static Map<String, Path> folders(Path root) {
     var folders = new TreeMap<String, Path>();

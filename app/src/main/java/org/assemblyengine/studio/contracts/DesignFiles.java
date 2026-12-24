@@ -12,6 +12,8 @@ import java.util.concurrent.ThreadLocalRandom;
 /// The move keeps the temporary file's mode. `Files.createTempFile` makes a file readable by its
 /// owner only, so a design file written through one would end up unlike the rest of the site.
 public final class DesignFiles {
+  private static final Path LIBRARIES = Path.of(".ae", "libraries");
+
   private DesignFiles() {}
 
   /// The site block and locked libraries cannot hold a new site element.
@@ -24,13 +26,64 @@ public final class DesignFiles {
         && !normalized.startsWith(Path.of(".ae", "libraries"));
   }
 
-  /// Whether the engine reads the file at `file`, a path inside `site`, as a kit (R-LSP-178): an
-  /// `.aekit` in the data folder of the site or of a locked library. Such a file is opened with the
-  /// language server as a design file is. Any other file would be read as a design file.
+  /// Whether the engine reads the file at `file`, a path relative to `site`, as a kit (R-LSP-178):
+  /// an `.aekit` among the data files of the site or of a locked library, outside the solver's
+  /// stores and the solved files. Such a file is opened with the language server as a design file
+  /// is. The server refuses any other, and a document it refused never gets the version a design
+  /// check waits for.
   public static boolean isKit(Path site, Path file) {
     var path = file.normalize();
-    if (path.isAbsolute() || !path.toString().endsWith(".aekit")) return false;
-    return path.startsWith("data") || LibraryStore.libraryOf(site, site.resolve(path)) != null;
+    if (!path.toString().endsWith(".aekit")) return false;
+    var below = below(site, path);
+    if (below == null || below.getNameCount() < 2 || !below.startsWith("data")) return false;
+    // Another spelling of a reserved folder is refused as the folder itself is.
+    var folder = below.getName(1).toString();
+    boolean reserved =
+        below.getNameCount() > 2
+            && (folder.equalsIgnoreCase("solved")
+                || below.equals(path) && folder.equalsIgnoreCase("stores"));
+    return !reserved;
+  }
+
+  /// Whether the engine takes the text of the file at `file`, a path relative to `site`, as a
+  /// design file: `site.ae`, or an `.ae` with no folder above it that starts with a dot and, at the
+  /// top, no `data`. In a locked library the same holds below the library's folder.
+  public static boolean isDesign(Path site, Path file) {
+    var path = file.normalize();
+    if (!path.toString().endsWith(".ae")) return false;
+    var below = below(site, path);
+    if (below == null) return false;
+    if (below.getNameCount() == 1) return true;
+    if (below.getName(0).toString().equalsIgnoreCase("data")) return false;
+    for (int i = 0; i < below.getNameCount() - 1; i++)
+      if (below.getName(i).toString().startsWith(".")) return false;
+    return true;
+  }
+
+  /// Whether `file`, relative to a site, is in its store of libraries, where what the engine takes
+  /// follows `ae.lock`.
+  public static boolean inLibraryStore(Path file) {
+    return file.normalize().startsWith(LIBRARIES);
+  }
+
+  /// `path` below the site, or below the folder of the locked library that holds it. Null when the
+  /// engine takes no such path: outside the site, through a link, or in the store of libraries and
+  /// in none that the lock names.
+  private static Path below(Path site, Path path) {
+    if (path.isAbsolute() || path.startsWith("..") || path.toString().isEmpty()) return null;
+    Path library = null;
+    if (path.startsWith(LIBRARIES)) {
+      if (path.getNameCount() < 4 || LibraryStore.libraryFolderOf(site, path) == null) return null;
+      library = path.subpath(0, 3);
+    }
+    var walked = site;
+    for (int i = 0; i < path.getNameCount(); i++) {
+      walked = walked.resolve(path.getName(i));
+      // A library's own folder may be a link, as the engine allows.
+      boolean libraryFolder = library != null && i == 2;
+      if (!libraryFolder && Files.isSymbolicLink(walked)) return null;
+    }
+    return library == null ? path : library.relativize(path);
   }
 
   /// Creates an empty temporary file beside `target` with the mode any new file gets.
