@@ -41,7 +41,6 @@ import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.beans.PropertyChangeListener;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -1718,13 +1717,9 @@ public final class DockingHost extends StudioPanel implements DockHost {
   public LayoutStore.Layout captureLayout() throws IOException {
     if (!usable()) throw new IOException(arrangeUnavailable());
     try {
-      var bytes = new ByteArrayOutputStream();
       var docking = Docking.getSingleInstance();
       var arrangement = docking.getDockingState().getApplicationLayout();
-      // The library records where the dividers stand, which for the editor may be a limit.
-      ArrangedShare.write(docking, arrangement, this.layout, editorShare);
-      docking.getLayoutPersistence().saveLayoutToOutputStream(bytes, arrangement);
-      return new LayoutStore.Layout(bytes.toByteArray());
+      return ArrangedShare.save(docking, arrangement, this.layout, editorShare);
     } catch (XMLStreamException | RuntimeException failure) {
       throw new IOException("Studio couldn’t capture this site’s layout.", failure);
     }
@@ -1738,15 +1733,15 @@ public final class DockingHost extends StudioPanel implements DockHost {
       var saved =
           docking.getLayoutPersistence().loadApplicationLayoutFromInputStream(layout.input());
       saved = DockingKitPlacements.retainUnambiguousPlacements(saved, docking);
-      double arrangedShare = ArrangedShare.read(saved, this.layout);
+      var arrangedShare = ArrangedShare.toApply(layout, saved, this.layout);
       overlay.dismiss();
       restoreMaximized();
       docking.getDockingState().restoreApplicationLayout(saved);
       bottomDormant = false;
-      if (!Double.isNaN(arrangedShare)) {
-        editorShare = arrangedShare;
+      arrangedShare.ifPresent(share -> {
+        editorShare = share;
         chosen.add(PaneLayout.Size.EDITOR);
-      }
+      });
       layOutRestoredWindow();
       compact = compactColumn();
       var pair = previewPair();
