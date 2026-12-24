@@ -144,7 +144,8 @@ final class SolvePresentation {
 
   void saving(SolveReviews.Offer owner) {
     pane.solveAcceptanceButton(ProposalController.ACCEPT, "Saving");
-    showProgress(owner, "Saving solve files.");
+    boolean survey = owner instanceof SolveReviews.Single single && single.survey();
+    showProgress(owner, survey ? "Saving survey files." : "Saving solve files.");
   }
 
   private void showProgress(SolveReviews.Offer owner, String message) {
@@ -166,10 +167,11 @@ final class SolvePresentation {
     if (waiting != null) endProgress(waiting.review());
   }
 
-  void accepted(DesignHistory.Step step, long designGeneration) {
-    var saved = Ui.small("Solve accepted.", "text-secondary");
+  void accepted(DesignHistory.Step step, long designGeneration, boolean survey) {
+    var saved = Ui.small(survey ? "Survey accepted." : "Solve accepted.", "text-secondary");
     saved.setName("solveAcceptanceComplete");
-    var undo = Buttons.link("Undo Accept solve", Buttons.Height.COMPACT);
+    var undo =
+        Buttons.link(survey ? "Undo Accept survey" : "Undo Accept solve", Buttons.Height.COMPACT);
     undo.setName("statusUndoSolve");
     undo.putClientProperty("studio.actionId", ProposalController.UNDO_ACCEPT);
     var accepted = new Accepted(step, designGeneration, System.nanoTime(), undo);

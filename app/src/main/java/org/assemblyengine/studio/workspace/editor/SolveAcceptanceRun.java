@@ -76,15 +76,17 @@ final class SolveAcceptanceRun {
     String reason = SolverAcceptance.refusalMessage(e);
     var details = new StringWriter();
     e.printStackTrace(new PrintWriter(details));
-    var binding = requests.getFirst().binding();
-    String headline =
-        requests.size() > 1
-            ? setHeadline(e)
-            : binding == null
-                ? "Studio couldn’t accept the solve."
-                : "Studio couldn’t accept the solve for " + binding.element() + ".";
+    String headline = requests.size() > 1 ? setHeadline(e) : singleHeadline(requests.getFirst());
     return new WorkspaceEditApplier.Refused(
         reason == null ? headline : headline + " " + reason, details.toString());
+  }
+
+  private static String singleHeadline(SolverOffer.Request request) {
+    if (request.survey() != null) return "Studio couldn’t accept the survey.";
+    var binding = request.binding();
+    return binding == null
+        ? "Studio couldn’t accept the solve."
+        : "Studio couldn’t accept the solve for " + binding.element() + ".";
   }
 
   private static String setHeadline(Exception e) {

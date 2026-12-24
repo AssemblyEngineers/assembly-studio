@@ -30,6 +30,11 @@ final class SolveReviews {
       return List.of(request);
     }
 
+    /// A survey answers for no element, so it has no solved design file of its own.
+    boolean survey() {
+      return offer.design() == null;
+    }
+
     boolean designChanged(Long openVersion) {
       return !Objects.equals(openVersion, offer.version());
     }

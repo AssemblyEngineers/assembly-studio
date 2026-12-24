@@ -759,6 +759,7 @@ final class ReviewPane extends ToolWindow {
       solveSummary.setVisible(!result.isBlank());
     }
     var title = sourceTitle(source.title());
+    title.setName("reviewResultTitle");
     if (solveSummary.isVisible()) {
       title.setFont(StudioTheme.font("ui-small"));
       StudioTheme.fg(title, "text-secondary");

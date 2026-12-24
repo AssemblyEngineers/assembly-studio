@@ -124,6 +124,17 @@ class JobResultWorkspaceTest {
   private final AtomicReference<String> cellsPath = new AtomicReference<>(BEFORE_CELLS);
   private final AtomicReference<String> chosen = new AtomicReference<>(JobSite.DONE);
 
+  private static final byte[] KIT =
+      "# a wall\nstone=s wood=w\n[wall]\nleft |s.| right\n".getBytes(StandardCharsets.UTF_8);
+  private static final byte[] NOTE = "what was read\n".getBytes(StandardCharsets.UTF_8);
+  private static final String GUARD =
+      """
+
+      protection copied {
+        box = { min = [10, 4, 2] max = [14, 6, 5] }
+      }
+      """;
+
   @BeforeEach
   void open() throws Exception {
     site = JobSite.create(temp);
@@ -707,6 +718,31 @@ class JobResultWorkspaceTest {
     assertTrue(Files.exists(site.resolve(JobSite.DATA)));
     runWhenAvailable(ReviewTestHooks.UNDO_ACCEPT);
     until(() -> !Files.exists(site.resolve(JobSite.DATA)) && settled());
+    assertEquals(JobSite.BEFORE, read("decks.ae"));
+  }
+
+  // Plant: a result with no solved file is taken for a broken solve.
+  @Test
+  void aSurveyIsReviewedAcceptedAndUndone() throws Exception {
+    var files = Map.of("data/kits/stone.aekit", KIT, "data/notes/read.txt", NOTE);
+    channel.offerSurvey(site, files, GUARD);
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().surveyStarted(JobSite.DONE, "org.example.solver", "copy_style"));
+    preview(JobSite.DONE);
+    assertEquals("Survey Copy Style", paneText("reviewResultTitle"));
+    assertEquals("New\nNew\nEdits design", paneText("solveFileStatus"));
+    assertEquals(JobSite.BEFORE, read("decks.ae"), "a review writes nothing");
+    assertFalse(Files.exists(site.resolve("data/kits/stone.aekit")));
+
+    acceptSolve();
+
+    assertEquals(JobSite.BEFORE + GUARD, read("decks.ae"));
+    assertArrayEquals(KIT, Files.readAllBytes(site.resolve("data/kits/stone.aekit")));
+    assertArrayEquals(NOTE, Files.readAllBytes(site.resolve("data/notes/read.txt")));
+    assertTrue(statusText().contains("Survey accepted."), statusText());
+    runWhenAvailable(ReviewTestHooks.UNDO_ACCEPT);
+    until(() -> !Files.exists(site.resolve("data/kits/stone.aekit")) && settled());
+    assertFalse(Files.exists(site.resolve("data/notes/read.txt")));
     assertEquals(JobSite.BEFORE, read("decks.ae"));
   }
 
