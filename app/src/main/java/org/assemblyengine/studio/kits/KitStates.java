@@ -118,6 +118,11 @@ final class KitStates {
     return answer.shown().blocks().get(at);
   }
 
+  /// Whether the blocks of the last answer come from a checked compile, rather than as written.
+  boolean compiled() {
+    return answer != null && answer.shown().snapshot() != null;
+  }
+
   /// Why blocks on the screen may not be connected as the engine would place them, and what is
   /// drawn in their place, or null while there is nothing to say.
   String note() {

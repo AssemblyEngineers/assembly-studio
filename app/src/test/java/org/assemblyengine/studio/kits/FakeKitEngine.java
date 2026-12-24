@@ -54,6 +54,8 @@ public final class FakeKitEngine {
   private volatile ServeRefusal refusal;
   private volatile String fault = "";
   private final Map<String, Error> unreadable = new ConcurrentHashMap<>();
+  private final Set<String> unknown = ConcurrentHashMap.newKeySet();
+  private final Map<String, Map<String, String>> written = new ConcurrentHashMap<>();
   private volatile boolean holding;
   private volatile boolean paintsSomethingElse;
   private volatile boolean reletters;
@@ -133,6 +135,17 @@ public final class FakeKitEngine {
             new LanguageContext.Input("0".repeat(64), "client"),
             new LanguageContext.Input(list, "client"));
     listeners.forEach(Runnable::run);
+  }
+
+  /// Leaves these blocks as the kit writes them from now on, as the engine does for a block that
+  /// the list of its compile lacks.
+  public void doesNotKnow(String... blocks) {
+    unknown.addAll(List.of(blocks));
+  }
+
+  /// Has the kit write `properties` for the paint `name` from now on.
+  public void writes(String name, Map<String, String> properties) {
+    written.put("fake:" + name, properties);
   }
 
   /// Answers for how a section connects with one row too few from now on.
@@ -272,21 +285,24 @@ public final class FakeKitEngine {
     var names = new LinkedHashMap<Character, String>();
     sheet.letters().forEach((name, letter) -> names.put(letter.charAt(0), name));
     var from = compile;
-    var properties = from == null ? Map.of() : Map.of("joined", "true");
     var rows = new ArrayList<>();
     for (var line : sheet.rows().get(section)) {
       var row = new ArrayList<>();
       for (var letter : sheet.cells(line).toCharArray())
-        row.add(
-            names.containsKey(letter)
-                ? Map.of("block", "fake:" + names.get(letter), "properties", properties)
-                : null);
+        row.add(names.containsKey(letter) ? answered("fake:" + names.get(letter), from) : null);
       rows.add(row);
     }
     var result = new LinkedHashMap<String, Object>();
     result.put("snapshot", from);
     result.put("rows", cutShort ? rows.subList(1, rows.size()) : rows);
     return result;
+  }
+
+  /// The block as written, joined too when the compile `from` knows it.
+  private Map<String, Object> answered(String id, String from) {
+    var properties = new LinkedHashMap<String, String>(written.getOrDefault(id, Map.of()));
+    if (from != null && !unknown.contains(id)) properties.put("joined", "true");
+    return Map.of("block", id, "properties", properties);
   }
 
   private record Sheet(
@@ -393,18 +409,18 @@ public final class FakeKitEngine {
         "roles",
         sheet.roles().stream().map(name -> Map.of("name", name, "block", block(name))).toList(),
         "braces",
-        sheet.braces().stream().map(FakeKitEngine::brace).toList(),
+        sheet.braces().stream().map(this::brace).toList(),
         "legend",
         legend,
         "sections",
         sections);
   }
 
-  private static Map<String, Object> block(String id) {
-    return Map.of("id", "fake:" + id, "properties", Map.of());
+  private Map<String, Object> block(String id) {
+    return Map.of("id", "fake:" + id, "properties", written.getOrDefault("fake:" + id, Map.of()));
   }
 
-  private static Map<String, Object> brace(String name) {
+  private Map<String, Object> brace(String name) {
     return Map.of(
         "name", name,
         "flat", block(name + "_flat"),

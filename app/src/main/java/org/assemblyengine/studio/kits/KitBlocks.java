@@ -4,8 +4,10 @@ import java.awt.BorderLayout;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import javax.swing.JComponent;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -137,8 +139,10 @@ final class KitBlocks extends StudioPanel {
       if (id.isEmpty()) continue;
       int paint = ids.indexOf(id);
       var block = states.block(section.name(), at, id);
+      var blocks = paints.get(paint).blocks();
+      var written = block != null && states.compiled() ? written(blocks, block.id()) : null;
       // A brace's blocks start with its flat one.
-      if (block == null) block = EngineKits.Block.written(paints.get(paint).blocks().getFirst());
+      if (block == null) block = EngineKits.Block.written(blocks.getFirst());
       var color = StudioTheme.color(fills.get(paint).colorToken());
       cells.add(
           new KitPreviewCanvas.Cell(
@@ -146,7 +150,8 @@ final class KitBlocks extends StudioPanel {
               at / section.width(),
               block.id(),
               block.properties(),
-              color.getRed() << 16 | color.getGreen() << 8 | color.getBlue()));
+              color.getRed() << 16 | color.getGreen() << 8 | color.getBlue(),
+              written));
     }
     canvas.show(
         new KitPreviewCanvas.Bay(
@@ -155,6 +160,16 @@ final class KitBlocks extends StudioPanel {
             KitEditor.repeatsDrawn(section),
             cells,
             blockList.get()));
+  }
+
+  /// The names of the properties the paint writes for the block `id`, which for a brace is one of
+  /// its slopes.
+  private static Set<String> written(List<String> blocks, String id) {
+    return blocks.stream()
+        .map(EngineKits.Block::written)
+        .filter(block -> block.id().equals(id))
+        .flatMap(block -> block.properties().keySet().stream())
+        .collect(Collectors.toUnmodifiableSet());
   }
 
   private void say() {
@@ -166,6 +181,8 @@ final class KitBlocks extends StudioPanel {
       if (!canvas.textured()) lines.add("Paint colors: no block textures yet.");
       else {
         lines.addAll(blockNotes(canvas.plain(), canvas.unlisted()));
+        var without = names(canvas.answeredWithout());
+        if (!without.isEmpty()) lines.add(checkedWithout(without));
         if (states != null && states.note() != null) lines.add(states.note());
       }
     }
@@ -193,6 +210,13 @@ final class KitBlocks extends StudioPanel {
       lines.add("The block list doesn’t have " + listed(lacked) + ", so " + effect);
     }
     return lines;
+  }
+
+  private static String checkedWithout(List<String> names) {
+    return "The site was last checked with another block list, so "
+        + listed(names)
+        + (names.size() == 1 ? " is" : " are")
+        + " drawn as written.";
   }
 
   private static String paintColor(List<String> names) {

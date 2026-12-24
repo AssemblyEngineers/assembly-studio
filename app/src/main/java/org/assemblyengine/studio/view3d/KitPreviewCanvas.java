@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
@@ -43,8 +44,20 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
   /// @param column from 0 at the left, looking along the path
   /// @param row from 0 at the top
   /// @param paint the color, as `0xRRGGBB`, that stands for the block where it has no model
+  /// @param written the names of the properties the kit writes for the block, where `properties`
+  ///   are the engine's from a checked compile, or null where they are only the kit's own
   public record Cell(
-      int column, int row, String block, Map<String, String> properties, int paint) {}
+      int column,
+      int row,
+      String block,
+      Map<String, String> properties,
+      int paint,
+      Set<String> written) {
+    /// A cell as the kit writes it.
+    public Cell(int column, int row, String block, Map<String, String> properties, int paint) {
+      this(column, row, block, properties, paint, null);
+    }
+  }
 
   /// A section and how many cells of its bay to draw.
   ///
@@ -72,9 +85,11 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
       BlockMeshes blocks,
       Bay bay,
       List<String> plain,
-      List<String> unlisted) {}
+      List<String> unlisted,
+      List<String> answeredWithout) {}
 
-  private static final Built NOTHING = new Built(List.of(), null, null, List.of(), List.of());
+  private static final Built NOTHING =
+      new Built(List.of(), null, null, List.of(), List.of(), List.of());
 
   private final SceneSource world;
   private final Executor builds;
@@ -171,9 +186,16 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
     return drawn.plain();
   }
 
-  /// The blocks shown that the block list doesn't have, so nothing completed their properties.
+  /// The blocks shown that the block list doesn't have, so nothing completed their properties,
+  /// short of those the engine knew from the list it connected them with.
   public List<String> unlisted() {
     return drawn.unlisted();
+  }
+
+  /// The blocks shown that the engine connected without knowing them, since the list of its last
+  /// checked compile is not the one Studio reads.
+  public List<String> answeredWithout() {
+    return drawn.answeredWithout();
   }
 
   private void texturesChanged() {
@@ -222,11 +244,17 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
     var runs = new ArrayList<Run>();
     var paints = new HashMap<Run, Integer>();
     var unlisted = new LinkedHashSet<String>();
+    var answeredWithout = new LinkedHashSet<String>();
     for (var cell : bay.cells()) {
       // Air is a block with nothing to draw, not one that lacks a model.
       if (PlanCellFiles.isAir(new PlanCells.Content(cell.block(), cell.properties(), null)))
         continue;
-      if (list.lacks(cell.block())) unlisted.add(cell.block());
+      // The answer, not the list chosen now, says what the engine knew when it connected.
+      if (list.lacks(cell.block())) {
+        if (!gained(cell)) unlisted.add(cell.block());
+      } else if (cell.written() != null && lacksDefault(cell, list)) {
+        answeredWithout.add(cell.block());
+      }
       var run =
           new Run(
               0,
@@ -243,7 +271,25 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
       paints.put(run, cell.paint());
     }
     var painted = blocks.paint("kit", runs, paints::get);
-    return new Built(painted.meshes(), blocks, bay, painted.plain(), List.copyOf(unlisted));
+    return new Built(
+        painted.meshes(),
+        blocks,
+        bay,
+        painted.plain(),
+        List.copyOf(unlisted),
+        List.copyOf(answeredWithout));
+  }
+
+  /// Whether the engine gave the block a property the kit doesn't write, which it can only take
+  /// from a block list that has the block.
+  private static boolean gained(Cell cell) {
+    return cell.written() != null && !cell.written().containsAll(cell.properties().keySet());
+  }
+
+  /// Whether the block lacks a property this list gives it, which an engine that knows the block
+  /// fills in.
+  private static boolean lacksDefault(Cell cell, BlockList list) {
+    return list.complete(cell.block(), cell.properties()).size() > cell.properties().size();
   }
 
   private void publish(long number, Built built) {
