@@ -772,7 +772,8 @@ public final class ProposalController
     if (solves.open() || shown == null || shown.compared().unrestored().isEmpty())
       return "No kit is holding this review open.";
     if (agentOwnsDisk()) return "Wait for Studio to finish opening the agent’s changes.";
-    return saveCopiesAdmission() instanceof Block block ? block.reason() : editorReason(false);
+    // It takes a checkpoint, as keeping a whole one does, so it needs the files saved.
+    return saveCopiesAdmission() instanceof Block block ? block.reason() : editorReason(true);
   }
 
   private String agentFinishReason() {
