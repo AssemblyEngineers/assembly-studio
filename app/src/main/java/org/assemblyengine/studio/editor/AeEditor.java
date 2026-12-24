@@ -289,7 +289,10 @@ public final class AeEditor {
   /// The guard is checked when the reply is about to be shown, on the event thread.
   public record HoverRequest(CompletableFuture<Object> reply, BooleanSupplier current) {}
 
+  /// Takes what answers a hover. An editor built as plain text has none. One built for the server
+  /// keeps it while the server does not hold its buffer, and is then given no request to make.
   public void guardedHoverRequests(IntFunction<HoverRequest> request) {
+    if (documentation == null) return;
     documentation.guardedRequests(
         request == null
             ? null
