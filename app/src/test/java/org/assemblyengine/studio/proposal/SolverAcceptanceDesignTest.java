@@ -664,6 +664,47 @@ class SolverAcceptanceDesignTest {
     assertEquals(DESIGN, read("design.ae"));
   }
 
+  // Plant: comparing each edit with the saved file shows a later solve of a set as if the earlier
+  // ones had not proposed anything.
+  @Test
+  void aReviewShowsEachEditAgainstTheTextTheEarlierOnesLeave() throws Exception {
+    var other = "c".repeat(64);
+    put(job(other, "solution"), "other answer");
+    var first =
+        solve(
+            List.of(
+                solved("answer", "solution", "new answer", DESIGN),
+                append("design.ae", DESIGN, PROTECTION, null)));
+    var acceptance = new SolverAcceptance(site);
+    var offers =
+        List.of(
+            SolverOffer.decode(site, first),
+            SolverOffer.decode(site, second(other, DESIGN + PROTECTION)));
+
+    var shown = acceptance.designTexts(offers).get(1).getFirst();
+
+    assertEquals(DESIGN + PROTECTION, shown.before());
+    assertEquals(DESIGN + PROTECTION + POSTS, shown.after());
+  }
+
+  // Plant: reading a proposed file without its fingerprint shows bytes that Accept would refuse.
+  @Test
+  void aProposedFileThatChangedIsNotShown() throws Exception {
+    var kit =
+        SolverOffer.decode(site, survey()).data().stream()
+            .filter(file -> file.to().endsWith("stone.aekit"))
+            .findFirst()
+            .orElseThrow();
+    var acceptance = new SolverAcceptance(site);
+    assertEquals(KIT, acceptance.proposedText(kit));
+
+    put(job(SURVEY, "0-stone.aekit"), "another kit");
+
+    var refused = assertThrows(IOException.class, () -> acceptance.proposedText(kit));
+    assertEquals(
+        "The proposed data/kits/stone.aekit changed since the job made it.", refused.getMessage());
+  }
+
   // Plant: applying each offer to the file on disk lets the second overwrite the first's edit.
   @Test
   void anOfferThatDoesNotFollowTheEarlierOneRefusesTheWholeSet() throws Exception {

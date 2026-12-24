@@ -186,6 +186,11 @@ public final class JobSite {
     /// Adds an edit of the solved element's design file to the finished job's offer, as a solve
     /// that proposes a design edit does.
     public void offerDesignEdit(Path site) throws Exception {
+      offerDesignEdit(site, "\n");
+    }
+
+    /// The same, with `text` as what the edit puts at the start of the file.
+    public void offerDesignEdit(Path site, String text) throws Exception {
       var reply =
           org.assemblyengine.studio.json.Json.object(
               here(recorded.request("ae/job/result", Map.of("job", DONE)).join()));
@@ -201,7 +206,7 @@ public final class JobSite {
       edit.put("version", version);
       edit.put("fingerprint", hash(Files.readAllBytes(design)));
       edit.put(
-          "edits", List.of(Map.of("range", Map.of("start", start, "end", start), "newText", "\n")));
+          "edits", List.of(Map.of("range", Map.of("start", start, "end", start), "newText", text)));
       changes.add(edit);
       storeResult = reply;
     }
