@@ -60,20 +60,56 @@ public final class KitChanges {
     };
   }
 
+  /// A copy of the section `source`, `width` by `height`, after it. Each cell keeps its place from
+  /// the cell on the path: added columns go half to each side, the odd one to the right, and added
+  /// rows to the bottom, all empty. A smaller size drops cells from the same sides.
   public static Function<KitDocument.InText, KitDocument.Rewrite> duplicateSection(
-      String source, String name) {
+      String source, String name, int width, int height) {
     return before -> {
       int from = index(before, source);
       if (from < 0) return missing(source);
       if (index(before, name) >= 0) return taken(name);
+      var section = before.grids().kit().sections().get(from);
+      var at = before.grids().details().spots().get(from);
+      var moved = moved(section, at, width, height);
+      if (moved.isEmpty()) return KitDocument.Rewrite.refused(cutOff(source, at));
+      int left = left(section.width(), width);
       return rewrite(
           before,
-          KitSource.duplicate(before.text(), source, name),
+          KitSource.duplicate(before.text(), source, name, width, height, left),
           (sections, spots) -> {
-            sections.add(from + 1, renamed(sections.get(from), name));
-            spots.add(from + 1, spots.get(from));
+            sections.add(from + 1, resized(section, name, width, height));
+            spots.add(from + 1, moved.get());
           });
     };
+  }
+
+  /// Where the cell on the path stands in a copy of `section` of another size, or empty when that
+  /// size cuts it off.
+  public static Optional<KitDetails.Spot> moved(
+      Contributions.Section section, KitDetails.Spot at, int width, int height) {
+    int column = at.column() + left(section.width(), width);
+    return column >= 0 && column < width && at.row() < height
+        ? Optional.of(new KitDetails.Spot(column, at.row()))
+        : Optional.empty();
+  }
+
+  /// Why a copy of `section` can't be a size that cuts off the cell on its path.
+  ///
+  /// @param at that cell, counted from 0 at the top left
+  public static String cutOff(String section, KitDetails.Spot at) {
+    return "This size cuts off the cell the path runs through, in column "
+        + (at.column() + 1)
+        + ", row "
+        + (at.row() + 1)
+        + " of "
+        + section
+        + ".";
+  }
+
+  /// The painted cells of `section` that a copy of this size leaves out.
+  public static long lost(Contributions.Section section, int width, int height) {
+    return painted(section) - painted(resized(section, section.name(), width, height));
   }
 
   public static Function<KitDocument.InText, KitDocument.Rewrite> renameSection(
@@ -159,6 +195,28 @@ public final class KitChanges {
     for (int at = 0; at < sections.size(); at++)
       if (sections.get(at).name().equals(section)) return at;
     return -1;
+  }
+
+  /// The columns a copy gains before the first one, or loses there when negative.
+  static int left(int from, int to) {
+    return (to - from) / 2;
+  }
+
+  private static Contributions.Section resized(
+      Contributions.Section section, String name, int width, int height) {
+    int left = left(section.width(), width);
+    var cells = new ArrayList<String>(width * height);
+    for (int row = 0; row < height; row++)
+      for (int column = 0; column < width; column++) {
+        int from = column - left;
+        boolean had = from >= 0 && from < section.width() && row < section.height();
+        cells.add(had ? section.cell(from, row) : "");
+      }
+    return new Contributions.Section(name, width, height, section.bay(), cells);
+  }
+
+  private static long painted(Contributions.Section section) {
+    return section.cells().stream().filter(cell -> !cell.isEmpty()).count();
   }
 
   private static Contributions.Section renamed(Contributions.Section section, String name) {

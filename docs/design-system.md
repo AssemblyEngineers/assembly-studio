@@ -40,13 +40,15 @@ naming a role.
 
 A kit is made and given its sections and roles from Studio. Each of those commands asks in a
 `compact` dialog and makes one step of the kit's text, which Undo takes back. New section and Add
-role also sit at the end of the grid's Sections and Paints headings as quiet buttons with a plus, and
-the section list's menu, F2 and Delete reach Duplicate, Rename and Delete. A kit with no section
-shows the empty state in place of the grid, with New section and Add role. Its actions are secondary
-buttons, since the toolbar offers no next step for a kit, and Save kit joins the header while there
-is something to save. Delete section is the one destructive dialog, so Cancel is its default. Both it
-and Rename section list the elements whose design files name the section before their button works,
-and say what Studio can't see from the text.
+role also sit at the end of the grid's Sections and Paints headings as quiet buttons with a plus,
+and the section list's menu, F2 and Delete reach Duplicate, Rename and Delete. Duplicate section
+asks for the copy's name, width and height, and says in `warning-text` how many painted cells a
+smaller size leaves out before the copy is made. A kit with no section shows the empty state in
+place of the grid, with New section and Add role. Its actions are secondary buttons, since the
+toolbar offers no next step for a kit, and Save kit joins the header while there is something to
+save. Delete section is the one destructive dialog, so Cancel is its default. Both it and Rename
+section list the elements whose design files name the section before their button works, and say
+what Studio can't see from the text.
 
 The grid of a `.aekit` kit paints with `kit-paint-1` to `kit-paint-26`, one for each letter a legend
 can give. A paint takes the color of its place in the file, roles first and then braces, so a file

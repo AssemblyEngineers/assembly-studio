@@ -1,11 +1,18 @@
 package org.assemblyengine.studio.kits;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import org.assemblyengine.studio.kits.KitPainting.Edit;
 import org.assemblyengine.studio.kits.SourceBlocks.Block;
 import org.assemblyengine.studio.kits.SourceBlocks.Fields;
+import org.assemblyengine.studio.kits.SourceBlocks.Items;
 import org.assemblyengine.studio.kits.SourceBlocks.Member;
+import org.assemblyengine.studio.kits.SourceBlocks.Quoted;
+import org.assemblyengine.studio.kits.SourceBlocks.Scalar;
+import org.assemblyengine.studio.kits.SourceBlocks.Value;
 
 /// The edits of a kit's text that the engine has no request for: a section added, copied, renamed
 /// or removed, and a role added. Each touches only what it changes, so comments, order and layout
@@ -60,6 +67,93 @@ final class KitSource {
                   + text.substring(block.nameEnd(), block.end());
           return List.of(after(text, block, copy));
         });
+  }
+
+  /// Such a copy with a grid of another size.
+  ///
+  /// @param width the cells across the copy, and `height` the rows down it
+  /// @param left the columns it gains before each row, or loses there when negative. The rest of
+  ///   the change in width is at the right, and the change in height at the bottom.
+  static Optional<List<Edit>> duplicate(
+      String text, String source, String name, int width, int height, int left) {
+    return duplicate(text, source, name)
+        .flatMap(copy -> {
+          var added = copy.getFirst();
+          return resized(added.text(), width, height, left)
+              .map(sized -> List.of(new Edit(added.start(), added.end(), sized)));
+        });
+  }
+
+  /// `section`, the text of one section, with its grid and its `at` changed to another size.
+  private static Optional<String> resized(String section, int width, int height, int left) {
+    var blocks = SourceBlocks.parse(section);
+    if (blocks.isEmpty()) return Optional.empty();
+    var block = blocks.get().getFirst();
+    var rows = items(block, "rows");
+    var column = items(block, "at").stream().findFirst();
+    if (rows.isEmpty() || !rows.stream().allMatch(row -> row instanceof Quoted))
+      return Optional.empty();
+    if (column.isEmpty() || !(column.get() instanceof Scalar at)) return Optional.empty();
+    var edits = new ArrayList<Edit>();
+    for (var value : rows.subList(0, Math.min(height, rows.size()))) {
+      var row = (Quoted) value;
+      var sized = row(row.text(), width, left);
+      if (!sized.equals(row.text())) edits.add(new Edit(row.start(), row.end(), '"' + sized + '"'));
+    }
+    if (height < rows.size()) edits.add(dropped(section, rows.get(height - 1), rows.getLast()));
+    if (height > rows.size())
+      edits.add(added(section, rows.getLast(), height - rows.size(), width));
+    if (left != 0)
+      edits.add(new Edit(at.start(), at.end(), String.valueOf(Integer.parseInt(at.text()) + left)));
+    edits.sort(Comparator.comparingInt(Edit::start));
+    return Optional.of(EngineKits.edited(section, edits));
+  }
+
+  private static List<Value> items(Block block, String member) {
+    return block.member(member).map(Member::value).orElse(null) instanceof Items items
+        ? items.values()
+        : List.of();
+  }
+
+  private static String row(String row, int width, int left) {
+    var cells = ".".repeat(Math.max(left, 0)) + row.substring(Math.max(-left, 0));
+    return cells.length() >= width
+        ? cells.substring(0, width)
+        : cells + ".".repeat(width - cells.length());
+  }
+
+  /// The rows after `kept` up to `last`, removed with their commas. Comments among them stay.
+  private static Edit dropped(String text, Value kept, Value last) {
+    int end = pastComma(text, last.end());
+    // The last row's own comment goes with the others.
+    if (restIsBlank(text, end)) end = lineEnd(text, end);
+    var line = newline(text) + indent(text, kept.start());
+    var comments = new StringBuilder();
+    for (var comment : SourceBlocks.comments(text, kept.end(), end))
+      comments.append(line).append(comment);
+    // A comment runs to the end of its line, so what follows the rows can't share it.
+    if (!comments.isEmpty() && !restIsBlank(text, end)) comments.append(line);
+    return new Edit(kept.end(), end, comments.toString());
+  }
+
+  /// `count` empty rows after `last`, each on its own line where `last` ends one.
+  private static Edit added(String text, Value last, int count, int width) {
+    var empty = '"' + ".".repeat(width) + '"';
+    int comma = pastComma(text, last.end());
+    if (!startsLine(text, last.start()) || !restIsBlank(text, comma))
+      return new Edit(last.end(), last.end(), (", " + empty).repeat(count));
+    var line = newline(text) + indent(text, last.start()) + empty;
+    int end = lineEnd(text, comma);
+    var ending =
+        comma > last.end() ? text.substring(last.end(), end) : "," + text.substring(comma, end);
+    return new Edit(last.end(), end, ending + String.join(",", Collections.nCopies(count, line)));
+  }
+
+  /// Past the comma that follows `at` on its line, or `at` when none does.
+  private static int pastComma(String text, int at) {
+    int next = at;
+    while (next < text.length() && (text.charAt(next) == ' ' || text.charAt(next) == '\t')) next++;
+    return text.startsWith(",", next) ? next + 1 : at;
   }
 
   static Optional<List<Edit>> rename(String text, String section, String name) {

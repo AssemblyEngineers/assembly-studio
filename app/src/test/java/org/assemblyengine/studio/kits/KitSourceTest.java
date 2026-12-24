@@ -125,6 +125,115 @@ class KitSourceTest {
         applied(THREE, KitSource.duplicate(THREE, "b", "wide")));
   }
 
+  private static final String SIZED =
+      """
+      section a {
+        bay = 2
+        at = [1, 1]
+        rows = [
+          "abc", # top
+          # the middle
+          "d.f",
+          "ghi" # floor
+        ]
+      } # end
+      """;
+
+  @Test
+  void aWiderCopyGainsHalfOnEachSideAndTheOddColumnOnTheRight() {
+    assertEquals(
+        SIZED
+            + """
+
+            section b {
+              bay = 2
+              at = [2, 1]
+              rows = [
+                ".abc.", # top
+                # the middle
+                ".d.f.",
+                ".ghi." # floor
+              ]
+            }
+            """,
+        applied(SIZED, KitSource.duplicate(SIZED, "a", "b", 5, 3, 1)));
+    // Three more columns: one on the left and two on the right. The path cell moves by the one.
+    var odd = applied(SIZED, KitSource.duplicate(SIZED, "a", "b", 6, 3, KitChanges.left(3, 6)));
+    assertTrue(odd.contains("at = [2, 1]"), odd);
+    assertTrue(odd.contains("\".abc..\", # top"), odd);
+    // One more column goes to the right and nothing moves.
+    var one = applied(SIZED, KitSource.duplicate(SIZED, "a", "b", 4, 3, KitChanges.left(3, 4)));
+    assertEquals(SIZED + "\n" + one.substring(SIZED.length() + 1), one);
+    assertTrue(one.substring(SIZED.length()).contains("at = [1, 1]"), one);
+    assertTrue(one.contains("\"abc.\", # top"), one);
+  }
+
+  @Test
+  void aNarrowerCopyDropsColumnsFromTheSidesAColumnIsAddedTo() {
+    var text = "section a {\n  at = [1, 0]\n  rows = [ \"abcd\" ]\n}\n";
+
+    var copy = applied(text, KitSource.duplicate(text, "a", "b", 1, 1, KitChanges.left(4, 1)));
+    assertEquals(
+        text + "\nsection b {\n  at = [0, 0]\n  rows = [ \"b\" ]\n}\n",
+        copy,
+        "one column off the left and two off the right");
+  }
+
+  @Test
+  void rowsAreAddedAndDroppedAtTheBottomWithTheCommentsKept() {
+    assertEquals(
+        SIZED
+            + """
+
+            section b {
+              bay = 2
+              at = [1, 1]
+              rows = [
+                "abc", # top
+                # the middle
+                "d.f",
+                "ghi", # floor
+                "...",
+                "..."
+              ]
+            }
+            """,
+        applied(SIZED, KitSource.duplicate(SIZED, "a", "b", 3, 5, 0)));
+    var shorter = applied(SIZED, KitSource.duplicate(SIZED, "a", "b", 3, 1, 0));
+    assertEquals(
+        SIZED
+            + """
+
+            section b {
+              bay = 2
+              at = [1, 1]
+              rows = [
+                "abc"
+                # top
+                # the middle
+                # floor
+              ]
+            }
+            """,
+        shorter);
+  }
+
+  @Test
+  void rowsOnOneLineStayOnIt() {
+    var text = "section a {\r\n  rows = [ \"ab\", \"cd\" ]\r\n  at = [0, 0]\r\n}\r\n";
+
+    assertTrue(
+        applied(text, KitSource.duplicate(text, "a", "b", 2, 4, 0))
+            .endsWith("rows = [ \"ab\", \"cd\", \"..\", \"..\" ]\r\n  at = [0, 0]\r\n}\r\n"));
+    assertTrue(
+        applied(text, KitSource.duplicate(text, "a", "b", 3, 1, 0))
+            .endsWith("rows = [ \"ab.\" ]\r\n  at = [0, 0]\r\n}\r\n"));
+    var trailing = "section a {\n  at = [0, 0]\n  rows = [\n    \"a\",\n  ]\n}\n";
+    assertTrue(
+        applied(trailing, KitSource.duplicate(trailing, "a", "b", 1, 2, 0))
+            .endsWith("  rows = [\n    \"a\",\n    \".\"\n  ]\n}\n"));
+  }
+
   @Test
   void renamingChangesTheNameOfTheSectionAndNothingElse() {
     var text = THREE + "part b { cells = [] }\n";

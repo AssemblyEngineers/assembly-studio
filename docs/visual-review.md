@@ -165,7 +165,8 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `kit-empty` | A kit with no section yet, offering its first |
 | `kit-empty-unsaved` | A kit with a role and no section, not yet saved |
 | `kit-section-new` | New section on a kit's grid |
-| `kit-section-duplicate` | Duplicate section, which asks for the copy's name |
+| `kit-section-duplicate` | Duplicate section, which asks for the copy's name and size |
+| `kit-section-duplicate-smaller` | Duplicate section at a smaller size, saying how many painted cells it leaves out |
 | `kit-section-rename` | Rename section, with the element that names it |
 | `kit-section-delete` | Delete section, warning of the element that names it |
 | `kit-section-menu` | The section list's menu |

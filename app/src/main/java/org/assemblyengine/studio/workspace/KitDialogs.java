@@ -18,6 +18,7 @@ import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.documents.NewKitFile;
 import org.assemblyengine.studio.kits.KitChanges;
 import org.assemblyengine.studio.kits.KitDetails;
@@ -44,6 +45,9 @@ final class KitDialogs {
 
   /// A section as its dialog asks for it.
   record NewSection(String name, int width, int height, KitDetails.Spot at, int bay) {}
+
+  /// A copy of a section as its dialog asks for it.
+  record Copy(String name, int width, int height) {}
 
   /// A kit as its dialog asks for it.
   ///
@@ -114,20 +118,69 @@ final class KitDialogs {
     return dialog;
   }
 
+  /// @param at the cell of `section` on the path
   static KitForm duplicate(
-      String section, Set<String> names, Function<String, KitForm.Change> change, Runnable made) {
-    var name = field(NAME, unused(section + "_2", names));
+      Contributions.Section section,
+      KitDetails.Spot at,
+      Set<String> names,
+      Function<Copy, KitForm.Change> change,
+      Runnable made) {
+    var name = field(NAME, unused(section.name() + "_2", names));
+    var width = field("kitWidth", String.valueOf(section.width()));
+    var height = field("kitHeight", String.valueOf(section.height()));
+    var lost = Prose.small("", "warning-text");
+    lost.setName("kitLost");
+    lost.setVisible(false);
     var form =
         FormLayout.form()
-            .field("Name", name, "The copy has the size and the cells of " + section + ".");
+            .field("Name", name)
+            .pair("Width", width, "Height", height)
+            .full(
+                Prose.small(
+                    "Added columns go half to each side, the odd one to the right, and added rows"
+                        + " go to the bottom. A smaller size drops cells from the same sides.",
+                    "text-muted"))
+            .full(lost);
     var dialog =
-        new KitForm("Copy the section " + section, "Duplicate", DialogScaffold.Risk.ORDINARY, form);
+        new KitForm(
+            "Copy the section " + section.name(), "Duplicate", DialogScaffold.Risk.ORDINARY, form);
     dialog.dialog().initialFocus(name);
+    Runnable say =
+        () -> {
+          var said = lostCells(section, at, number(width), number(height));
+          lost.setText(said);
+          lost.getAccessibleContext().setAccessibleName(said);
+          lost.setVisible(!said.isEmpty());
+          dialog.dialog().fit();
+        };
+    onEdit(width, say);
+    onEdit(height, say);
     dialog.onSubmit(
-        () -> nameProblem(name.getText(), names, "section"),
-        () -> change.apply(name.getText().strip()),
+        () -> {
+          var wrong = nameProblem(name.getText(), names, "section");
+          if (wrong == null) wrong = numberProblem("Width", width, 1, MAX_SIDE);
+          if (wrong == null) wrong = numberProblem("Height", height, 1, MAX_SIDE);
+          if (wrong != null) return wrong;
+          return KitChanges.moved(section, at, number(width), number(height)).isEmpty()
+              ? KitChanges.cutOff(section.name(), at)
+              : null;
+        },
+        () -> change.apply(new Copy(name.getText().strip(), number(width), number(height))),
         made);
     return dialog;
+  }
+
+  /// What a copy of this size leaves out, or nothing when it keeps every painted cell or can't be
+  /// made.
+  private static String lostCells(
+      Contributions.Section section, KitDetails.Spot at, int width, int height) {
+    if (width < 1 || width > MAX_SIDE || height < 1 || height > MAX_SIDE) return "";
+    if (KitChanges.moved(section, at, width, height).isEmpty()) return "";
+    long lost = KitChanges.lost(section, width, height);
+    if (lost == 0) return "";
+    var cells = lost == 1 ? "1 painted cell of " : lost + " painted cells of ";
+    var are = lost == 1 ? " is" : " are";
+    return cells + section.name() + are + " outside this size and won’t be in the copy.";
   }
 
   static KitForm rename(
