@@ -1,0 +1,18 @@
+# The kit a test deck takes when its design names none.
+kit plain {
+  version = 1
+  roles = {
+    deck = "minecraft:stone"
+    edge = "minecraft:polished_andesite"
+  }
+  legend = { d = deck e = edge }
+}
+
+section walk {
+  bay = 1
+  at = [0, 0]
+  rows = [
+    "e...e",
+    "eddde"
+  ]
+}

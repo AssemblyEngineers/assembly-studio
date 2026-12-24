@@ -106,6 +106,11 @@ def main():
         entries["component.json"] = (HERE / "component.json").read_bytes()
         entries["META-INF/assembly/authoring.jar"] = archive(classes(work / "authoring"))
         entries["META-INF/assembly/studio.jar"] = archive(classes(work / "studio"))
+        # A component's library is what it packs below META-INF/assembly/library/.
+        for source in sorted((HERE / "library").rglob("*")):
+            if source.is_file():
+                name = source.relative_to(HERE / "library").as_posix()
+                entries["META-INF/assembly/library/" + name] = source.read_bytes()
         component = work / "test-extension.jar"
         component.write_bytes(archive(entries))
         locked = work / "site"
@@ -132,7 +137,12 @@ def main():
         components = site / ".ae/components"
         components.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(stored, components / stored.name)
+        # ae stores the component's library in a folder named by its fingerprint.
+        shutil.copytree(locked / ".ae/libraries", site / ".ae/libraries", dirs_exist_ok=True)
         shutil.copyfile(locked / "ae.lock", old_lock)
+        stale = previous.get("libraries", {}).get("fixture.test")
+        if stale and stale != lock["libraries"]["fixture.test"]:
+            shutil.rmtree(site / ".ae/libraries" / stale.removeprefix("sha256:"), ignore_errors=True)
         old = previous["components"].get("fixture.test")
         if old and old != "sha256:" + digest:
             # Only the previous fixture jar is obsolete, not other site components.
