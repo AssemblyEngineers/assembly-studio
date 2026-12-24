@@ -108,6 +108,15 @@ final class FakeDesignEngine {
     element(name, member);
   }
 
+  /// As [#element(String, String, String)] with no default, in the design file `design`.
+  void elementIn(String design, String name, String written) {
+    element(name, written, null);
+    var made = elements.removeLast();
+    elements.add(
+        new LanguageServer.Element(
+            made.name(), made.kind(), "example", design, made.first(), made.last(), null, 0, 20));
+  }
+
   private void element(String name, Map<String, Object> member) {
     int line = elements.size();
     elements.add(
@@ -175,11 +184,10 @@ final class FakeDesignEngine {
     }
   }
 
-  /// A complete answer for a design with an error in `file`, under which the engine calls nothing
-  /// to solve.
-  void broken(long compile, String file) {
-    answered = OptionalLong.of(compile);
-    diagnostics.clear();
+  /// A complete answer for a design with an error in `file`. The pinned engine calls nothing to
+  /// solve under one, so `solves` is for an answer that does all the same.
+  void broken(long compile, String file, String... solves) {
+    answer(compile, solves);
     diagnostics.add(
         new LanguageServer.Diagnostic(
             file,

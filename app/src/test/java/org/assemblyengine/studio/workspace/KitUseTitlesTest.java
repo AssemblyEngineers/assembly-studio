@@ -190,6 +190,33 @@ class KitUseTitlesTest {
   }
 
   @Test
+  void theSameValueReadFromALibrarysDesignFileIsTheLibrarysKit() throws Exception {
+    var library = engine.libraryKit().getParent().getParent().getParent();
+    engine.element("north", "kits/wall.aekit", null);
+    Files.writeString(engine.libraryKit().resolveSibling("wall.aekit"), "kit wall\n");
+    engine.elementIn(
+        engine.root.relativize(library.resolve("parts.ae")).toString(), "part", "kits/wall.aekit");
+
+    refresh();
+
+    assertEquals(" · 1 element", suffix("wall"));
+  }
+
+  @Test
+  void anEditToOneDesignFileAsksAgainForItsElementsAlone() throws Exception {
+    engine.element("north", "kits/wall.aekit", null);
+    engine.elementIn("yard.ae", "yard", "kits/wall.aekit");
+    engine.sent.put(Path.of("panels.ae"), "panel north {}\n");
+    engine.sent.put(Path.of("yard.ae"), "panel yard {}\n");
+    refresh();
+
+    engine.sent.put(Path.of("yard.ae"), "panel yard {\n}\n");
+    refresh();
+
+    assertEquals(3, engine.asked);
+  }
+
+  @Test
   void whatAnElementNamedIsForgottenOnceTheDesignNoLongerHasIt() throws Exception {
     engine.element("north", "kits/wall.aekit", null);
     engine.element("south", "kits/wall.aekit", null);
