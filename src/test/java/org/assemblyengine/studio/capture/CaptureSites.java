@@ -124,6 +124,20 @@ final class CaptureSites {
     return site;
   }
 
+  /// The test extension's site with a link that has not been solved, and whose solve asks for a box
+  /// beside the piece to be kept clear.
+  static Path link(Path root, Path state) throws IOException {
+    var site = extension(root, state);
+    Files.writeString(
+        site.resolve("links.ae"),
+        """
+        test_link a {
+          guard = { min = [10, 4, 2] max = [14, 6, 5] }
+        }
+        """);
+    return site;
+  }
+
   /// A run of cells 200 blocks long whose top is 25 blocks under flat ground. No recorded site
   /// buries anything so long, and a new one would change every capture of a site that did.
   static Path tunnel(Path root, Path folder) throws IOException {

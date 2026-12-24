@@ -811,14 +811,15 @@ class JobResultWorkspaceTest {
 
   // Plants: a kit read from where it would be written, a grid that takes paint, a way to a text
   // that isn't there, or a pane that outlives its review.
-  @Test
-  void aProposedKitOpensReadOnlyFromItsStagedText() throws Exception {
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void aProposedKitOpensReadOnlyFromItsStagedText(Theme theme) throws Exception {
     var engine = new FakeKitEngine();
     SwingUtilities.invokeAndWait(view::dispose);
     models =
         () ->
             DemoSiteFixture.localWithFakeLanguage(site, engine.server(), DemoSite.scanFiles(site));
-    openWindow(false);
+    openWindow(false, theme);
     channel.offerSurvey(site, Map.of("data/kits/stone.aekit", KIT), GUARD);
     SwingUtilities.invokeAndWait(
         () -> view.proposals().surveyStarted(JobSite.DONE, "org.example.solver", "copy_style"));
@@ -841,6 +842,14 @@ class JobResultWorkspaceTest {
           .doClick();
     });
     until("keep the one pane", () -> settled() && kitPanes().size() == 1);
+    var shown =
+        ui(() ->
+            view.extensionPanes().panes().stream()
+                .filter(spec -> spec.title().startsWith("Proposed kit "))
+                .findFirst()
+                .orElseThrow()
+                .component());
+    ReviewScreenshotTest.shoot("review-proposed-kit", theme, shown, new Dimension(900, 520));
     assertFalse(Files.exists(site.resolve("data/kits/stone.aekit")), "opening writes nothing");
 
     runWhenAvailable("proposal.reject");

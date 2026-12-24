@@ -194,6 +194,7 @@ public final class WorkspaceCapture {
       case SPAN -> withEngine(CaptureSites.span(root, preferences.directory()), preferences);
       case KIT_SETTINGS ->
           withEngine(CaptureSites.kitSettings(root, preferences.directory()), preferences);
+      case LINK -> withEngine(CaptureSites.link(root, preferences.directory()), preferences);
       case TUNNEL -> withEngine(CaptureSites.tunnel(root, preferences.directory()), preferences);
       case KITS -> withEngine(CaptureSites.kits(preferences.directory()), preferences);
       case KIT_PAINTS -> withEngine(CaptureSites.kitPaints(preferences.directory()), preferences);
