@@ -39,6 +39,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.swing.JDialog;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.CommandPalette;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.api.Contributions;
@@ -330,7 +331,7 @@ final class KitPanes implements AutoCloseable {
 
       @Override
       public void openAsText(int line, int column) {
-        places.tabs().show(relative, line, column);
+        places.tabs().show(document, line, column);
       }
 
       @Override
@@ -340,8 +341,8 @@ final class KitPanes implements AutoCloseable {
             .whenComplete((offset, failure) -> {
               if (closed) return;
               // A cell the engine can't place still leaves the text to show.
-              if (failure != null || offset.isEmpty()) places.tabs().show(relative, 1, 1);
-              else places.tabs().show(relative, painted.text(), offset.get());
+              if (failure != null || offset.isEmpty()) places.tabs().show(document, 1, 1);
+              else places.tabs().show(document, painted.text(), offset.get());
             });
       }
 
@@ -398,20 +399,57 @@ final class KitPanes implements AutoCloseable {
       if (kit.view() != null && inSite(kit.file()).equals(relative)) kit.view().goTo(cell);
   }
 
-  /// Opens the text where the cursor of the grid with the keyboard, or else the grid last used on
-  /// screen, is.
+  /// Opens the text where the cursor of `view` is.
   ///
-  /// @return false when there is no such grid
-  boolean showText(KitEditor editor) {
-    var kit = editor == null ? null : opened(editor);
-    if (kit == null || kit.view() == null) return false;
-    kit.view().showText();
+  /// @return false when there is no view
+  boolean showText(KitView view) {
+    if (view == null) return false;
+    view.showText();
     return true;
   }
 
-  /// The grid last used, while it is on screen, or null.
-  KitEditor lastShown() {
-    return last != null && onScreen(last) ? last : null;
+  /// Opens the text of the `.aekit` kit whose grid side has the keyboard.
+  ///
+  /// @return false when none has
+  boolean showTextFromKeys() {
+    var kit = gridSideOf(keys());
+    return kit != null && showText(kit.view());
+  }
+
+  boolean keysOnGridSide() {
+    return gridSideOf(keys()) != null;
+  }
+
+  /// Whether the keyboard is on an extension's kit, which has no text view.
+  boolean keysOnExtensionKit() {
+    var editor = focused();
+    var kit = editor == null ? null : opened(editor);
+    return kit != null && kit.view() == null;
+  }
+
+  /// The view of a `.aekit` kit on screen, that of the grid last used first, or null. A pane that
+  /// shows findings in place of a grid counts.
+  KitView shownView() {
+    KitView shown = null;
+    for (var kit : open.values()) {
+      if (kit.view() == null || !onScreen(kit.view())) continue;
+      if (kit.editor() != null && kit.editor() == last) return kit.view();
+      shown = kit.view();
+    }
+    return shown;
+  }
+
+  /// The canonical path of the `.aekit` kit whose pane holds `component`, or null.
+  Path documentAt(Component component) {
+    var kit = gridSideOf(component);
+    return kit == null ? null : kit.file();
+  }
+
+  private OpenKit gridSideOf(Component component) {
+    if (component == null) return null;
+    for (var kit : open.values())
+      if (kit.view() != null && SwingUtilities.isDescendingFrom(component, kit.view())) return kit;
+    return null;
   }
 
   /// Shows the place of a finding in a `.aekit` file: the grid when the engine reads the kit, and
@@ -762,7 +800,7 @@ final class KitPanes implements AutoCloseable {
     if (kit == null || kit.view() == null) return save(editor, KitEditor::save);
     return places
         .tabs()
-        .save(inSite(kit.file()))
+        .save(kit.file())
         .whenComplete((outcome, failure) -> {
           if (outcome != null && outcome.isEmpty())
             places.commands().status("Saved " + editor.shownPath() + ".");
@@ -794,12 +832,17 @@ final class KitPanes implements AutoCloseable {
     return reported;
   }
 
+  /// Where the keys are, or were before the command palette took them to run a command.
+  private Component keys() {
+    return CommandPalette.focusBeforePalette(focusOwner.get());
+  }
+
   private Supplier<Component> focusOwner =
       () -> KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
 
   /// The kit whose pane holds the keyboard focus, which Save then saves, or null.
   KitEditor focused() {
-    var owner = focusOwner.get();
+    var owner = keys();
     if (owner == null) return null;
     for (var editor : editors())
       if (editor == owner || SwingUtilities.isDescendingFrom(owner, editor)) return editor;

@@ -3433,7 +3433,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private boolean designHistoryAt(Component focused, boolean redo) {
-    if (focused == null) return false;
+    if (focused == null || kitTabAt(focused) != null) return false;
     if (focused instanceof JTextComponent) {
       var history = FieldHistory.at(focused);
       return history != null && history.usesDesignHistory(redo);
@@ -3444,8 +3444,35 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return window == null || SwingUtilities.getWindowAncestor(focused) == window;
   }
 
+  /// The tab of the `.aekit` kit whose grid side holds `focused`, or null.
+  private EditorPanel.Tab kitTabAt(Component focused) {
+    var document = kitPanes == null ? null : kitPanes.documentAt(focused);
+    return document == null ? null : editor.tabOfDocument(document);
+  }
+
+  @Override
+  public OwnHistory ownHistoryAt(Component focused) {
+    var tab = kitTabAt(focused);
+    if (tab == null) return null;
+    var text = editor.textCommands();
+    return new OwnHistory() {
+      @Override
+      public String unavailableReason(boolean redo) {
+        if (text.canStep(tab, redo)) return null;
+        return redo ? "This kit has no edit to redo." : "This kit has no edit to undo.";
+      }
+
+      @Override
+      public void step(boolean redo) {
+        text.step(tab, redo);
+      }
+    };
+  }
+
   @Override
   public String historyActionName(boolean redo, Component focus) {
+    var kit = kitTabAt(focus);
+    if (kit != null) return editor.historyName(redo, kit);
     if (designHistoryAt(focus, redo)) return editor.historyName(redo, true);
     var source = editor.selectedEditor();
     return source != null && source.area() == focus
@@ -3742,18 +3769,18 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// From the grid with the keyboard to its text, from a kit's text to its grid, and otherwise from
   /// the grid on screen to its text. Each keeps the place where the engine can name it.
   private void switchKitView() {
-    var grid = focusedKit();
-    if (grid != null && kitPanes.showText(grid)) return;
+    if (kitPanes != null && kitPanes.showTextFromKeys()) return;
     var tab = editor.current();
     var file = editor.currentFile();
     if (tab != null && isSiteKit(file)) {
       var area = tab.editor.area();
       kitPanes().showGrid(file, area.getText(), area.getCaretPosition());
-    } else if (kitPanes != null) kitPanes.showText(kitPanes.lastShown());
+    } else if (kitPanes != null) kitPanes.showText(kitPanes.shownView());
   }
 
   private String switchKitViewReason() {
-    var shown = focusedKit() != null || kitPanes != null && kitPanes.lastShown() != null;
+    if (kitPanes != null && kitPanes.keysOnExtensionKit()) return "This kit has no text to show.";
+    var shown = kitPanes != null && (kitPanes.keysOnGridSide() || kitPanes.shownView() != null);
     return shown || isSiteKit(editor.currentFile()) ? null : "Open a kit first.";
   }
 
@@ -4376,7 +4403,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public void show(Path file, int line, int column) {
+    public void show(Path document, int line, int column) {
+      var tab = editor.tabOfDocument(document);
+      if (tab == null) return;
+      var file = tab.editor.file();
       // The grid's pane can be the one maximized, with no editor on screen to show the text in.
       dock.revealEditor();
       // The grid's tab is open, so it can come to the front while a save or a format runs. Only
@@ -4386,7 +4416,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public void show(Path file, String text, int offset) {
+    public void show(Path document, String text, int offset) {
       int at = Math.clamp(offset, 0, text.length());
       int line = 1;
       int start = 0;
@@ -4395,17 +4425,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           line++;
           start = i + 1;
         }
-      show(file, line, at - start + 1);
+      show(document, line, at - start + 1);
     }
 
     @Override
     public boolean holds(Path document) {
-      return editor.hasDocument(document);
+      return editor.tabOfDocument(document) != null;
     }
 
     @Override
-    public CompletableFuture<Optional<String>> save(Path file) {
-      var tab = editor.tabOfFile(file);
+    public CompletableFuture<Optional<String>> save(Path document) {
+      var tab = editor.tabOfDocument(document);
       if (tab == null) return CompletableFuture.completedFuture(Optional.of("The kit is closed."));
       return documents.save(tab);
     }

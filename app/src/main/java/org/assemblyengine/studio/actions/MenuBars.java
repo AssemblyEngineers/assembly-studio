@@ -1615,6 +1615,9 @@ public final class MenuBars {
 
   static String actionReasonAtFocus(
       ActionContext context, String id, Component focus, boolean focusedEdit) {
+    var direction = Direction.forAction(id);
+    var own = direction == null ? null : context.ownHistoryAt(focus);
+    if (own != null) return own.unavailableReason(direction == Direction.REDO);
     if (focusedEdit) {
       var designEdit = contextualDesignEdit(id, context, focus);
       return designEdit == null
@@ -1626,6 +1629,12 @@ public final class MenuBars {
   }
 
   static void dispatchMenu(ActionContext context, String id, Component focusOwner) {
+    var direction = Direction.forAction(id);
+    var own = direction == null ? null : context.ownHistoryAt(focusOwner);
+    if (own != null) {
+      step(context, own, direction == Direction.REDO);
+      return;
+    }
     var designEdit = contextualDesignEdit(id, context, focusOwner);
     if (designEdit != null) {
       dispatch(context, designEdit);
@@ -1643,6 +1652,12 @@ public final class MenuBars {
       return;
     }
     dispatch(context, id);
+  }
+
+  private static void step(ActionContext context, ActionContext.OwnHistory own, boolean redo) {
+    var reason = own.unavailableReason(redo);
+    if (reason == null) own.step(redo);
+    else context.status(reason);
   }
 
   static String contextualDesignEdit(String id, ActionContext context, Component focus) {

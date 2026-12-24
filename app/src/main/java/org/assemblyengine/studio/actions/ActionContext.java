@@ -104,6 +104,19 @@ public interface ActionContext {
     return false;
   }
 
+  /// The history of its own that `focused` works on without being text, as a kit's grid works on
+  /// its text, or null. Undo and Redo there act on it and never on the site's design.
+  default OwnHistory ownHistoryAt(java.awt.Component focused) {
+    return null;
+  }
+
+  interface OwnHistory {
+    /// Why Undo, or Redo, has no step to take now, or null when it has one.
+    String unavailableReason(boolean redo);
+
+    void step(boolean redo);
+  }
+
   /// Names the next focused history step, if any, for the Edit menu.
   default String historyActionName(boolean redo, java.awt.Component focused) {
     return redo ? "Redo" : "Undo";

@@ -39,31 +39,34 @@ public final class EditorTextCommands {
   }
 
   public boolean undo() {
-    if (!canUndo()) return false;
-    var tab = files.current();
-    tab.editor.area().undoLastAction();
-    return true;
+    return step(files.current(), false);
   }
 
   public boolean redo() {
-    if (!canRedo()) return false;
-    var tab = files.current();
-    tab.editor.area().redoLastAction();
+    return step(files.current(), true);
+  }
+
+  /// Undoes or redoes in the text of one tab, the one in front or not.
+  public boolean step(EditorPanel.Tab tab, boolean redo) {
+    if (!canStep(tab, redo)) return false;
+    var area = tab.editor.area();
+    if (redo) area.redoLastAction();
+    else area.undoLastAction();
     return true;
   }
 
   public boolean canUndo() {
-    var tab = files.current();
-    return !history.replaying()
-        && gate.canEdit(tab)
-        && (tab.editor.area().canUndo() || painting(tab));
+    return canStep(files.current(), false);
   }
 
   public boolean canRedo() {
-    var tab = files.current();
+    return canStep(files.current(), true);
+  }
+
+  public boolean canStep(EditorPanel.Tab tab, boolean redo) {
     return !history.replaying()
         && gate.canEdit(tab)
-        && (tab.editor.area().canRedo() || painting(tab));
+        && ((redo ? tab.editor.area().canRedo() : tab.editor.area().canUndo()) || painting(tab));
   }
 
   // Painted cells on their way are a step that the text's history does not hold yet.
