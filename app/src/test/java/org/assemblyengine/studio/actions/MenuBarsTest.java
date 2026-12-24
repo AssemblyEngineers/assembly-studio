@@ -620,6 +620,7 @@ final class MenuBarsTest {
             "› Preview",
             "› Layout",
             "-",
+            "kit.switch-view",
             "view.soft-wrap-source",
             "view.show-commands",
             "› Theme",
