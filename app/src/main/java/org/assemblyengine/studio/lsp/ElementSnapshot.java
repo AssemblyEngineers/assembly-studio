@@ -119,6 +119,12 @@ final class ElementSnapshot {
     return new ElementCells(declaration.element().name(), binding.versions, response.runs());
   }
 
+  /// Reads a reply to `ae/elementCells` for `key`, as [CellResponse#decode] does.
+  @FunctionalInterface
+  interface CellDecoding {
+    CellResponse decode(ElementKey key, Object value) throws ServeRefusal;
+  }
+
   /// The result names its binding by digest. The requested path and start identify the declaration,
   /// so the name for the resulting cells comes from the view that accepts them.
   record CellResponse(

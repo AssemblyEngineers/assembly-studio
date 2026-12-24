@@ -59,11 +59,74 @@ class ReaderErrorTest {
     var asked = server.request("ae/test", Map.of());
     serve.next("ae/test");
 
-    serve.failRead(new OutOfMemoryError(THROWN));
+    try (var diagnostics = new CapturedDiagnostics()) {
+      serve.failRead(new OutOfMemoryError(THROWN));
 
-    assertEnded(asked, MEMORY);
+      assertEnded(asked, MEMORY);
+      diagnostics.await(
+          "engine read failed generation="
+              + server.connectionGeneration()
+              + " error=OutOfMemoryError");
+    }
     assertTrue(
         server.exit().orElseThrow().stderr().stream().anyMatch(line -> line.contains(THROWN)));
+  }
+
+  /// The connection a restart replaced is read until its process ends, and what is thrown there is
+  /// no reason to give up the one that replaced it.
+  @Test
+  void anErrorOnAReplacedConnectionLeavesTheNewOne() throws Exception {
+    ready();
+    var old = serve;
+    long replaced = server.connectionGeneration();
+    server.restart();
+    old.next("shutdown");
+
+    try (var diagnostics = new CapturedDiagnostics()) {
+      old.failRead(new OutOfMemoryError(THROWN));
+      // Still Studio's own error, so it is recorded though the connection was given up already.
+      diagnostics.await("engine read failed generation=" + replaced + " error=OutOfMemoryError");
+    }
+    old.exit(0);
+    connect();
+
+    assertEquals(Optional.empty(), server.notice());
+    var asked = server.request("ae/test", Map.of());
+    serve.reply(serve.next("ae/test"), "taken");
+    assertEquals("taken", asked.get(WAIT.toNanos(), TimeUnit.NANOSECONDS));
+  }
+
+  @Test
+  void anErrorOverACellsReplyEndsTheConnection() throws Exception {
+    published();
+    server.cellDecoding =
+        (key, value) -> {
+          throw new AssertionError(THROWN);
+        };
+    var asked = server.request("ae/test", Map.of());
+    var cells = server.elementCells(new LanguageServer.ElementKey("pad.ae", 0, 0, SNAPSHOT));
+
+    serve.reply(serve.next("ae/elementCells"), Map.of());
+
+    assertEnded(asked, FAILED);
+    assertTrue(cells.isDone());
+  }
+
+  /// Background readers have their own path for the same reply.
+  @Test
+  void anErrorOverABackgroundCellsReplyEndsTheConnection() throws Exception {
+    published();
+    server.cellDecoding =
+        (key, value) -> {
+          throw new AssertionError(THROWN);
+        };
+    var asked = server.request("ae/test", Map.of());
+    var cells = server.boundElementCells().orElseThrow().read("pad");
+
+    serve.reply(serve.next("ae/elementCells"), Map.of());
+
+    assertEnded(asked, FAILED);
+    assertTrue(cells.isDone());
   }
 
   /// The engine is asked for its elements as soon as it is ready, so a reply to that which Studio
@@ -203,6 +266,13 @@ class ReaderErrorTest {
     start();
     serve.initialize();
     EngineWaits.awaitReady(server);
+  }
+
+  /// Ready, with the one element listed.
+  private void published() throws Exception {
+    ready();
+    serve.reply(EngineWaits.elementsRequests(server, serve).getLast(), elements());
+    EngineWaits.await(server, () -> server.elementsSnapshot().isPresent(), "the elements");
   }
 
   private void connect() throws Exception {
