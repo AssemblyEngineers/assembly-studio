@@ -8,13 +8,17 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import javax.swing.JTree;
+import javax.swing.SwingUtilities;
 import javax.swing.tree.DefaultMutableTreeNode;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -54,10 +58,99 @@ class KitEngineTest {
       }
       """;
 
+  private static final String PAINTED = TEXT.replace("\"s.s\"", "\"sms\"");
+
   @TempDir Path temporary;
 
   @Test
   void aKitOpensFromTheTreeAndAPaintedCellIsSavedKeepingEveryOtherByte() throws Exception {
+    try (var opened = openGrid()) {
+      var view = opened.view();
+      var editor = edt(() -> view.kitPanes().editors().getFirst());
+      var saved =
+          edt(() -> {
+            paintMossBesideStone(editor);
+            return view.kitPanes().save(editor);
+          });
+      assertEquals(
+          java.util.Optional.empty(), saved.get(30, java.util.concurrent.TimeUnit.SECONDS));
+      assertEquals(PAINTED, Files.readString(opened.root().resolve(KIT)));
+      edt(() -> {
+        assertFalse(editor.changed());
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void aPaintedCellAndAPartEditedAsTextAreSavedInOneFile() throws Exception {
+    try (var opened = openGrid()) {
+      var view = opened.view();
+      var editor = edt(() -> view.kitPanes().editors().getFirst());
+      edt(() -> {
+        paintMossBesideStone(editor);
+        view.kitPanes().focusOwnerForTest(() -> editor);
+        view.run("kit.switch-view");
+        return null;
+      });
+      awaitState(
+          () -> {
+            var area = view.editorPanel().selectedEditor();
+            return KIT.equals(view.editorPanel().currentFile())
+                && PAINTED.equals(area.area().getText())
+                && area.area().getCaretPosition() > 0;
+          },
+          "the painted cell's place in the text",
+          30);
+      edt(() -> {
+        view.kitPanes().focusOwnerForTest(() -> null);
+        var area = view.editorPanel().selectedEditor().area();
+        assertEquals(PAINTED.indexOf("\"sms\"") + 2, area.getCaretPosition());
+        int part = PAINTED.indexOf("role = moss") + "role = ".length();
+        area.replaceRange("stone", part, part + "moss".length());
+        view.run("file.save");
+        return null;
+      });
+
+      var both = PAINTED.replace("role = moss", "role = stone");
+      awaitState(() -> both.equals(read(opened.root())), "one file with both changes", 30);
+      awaitState(
+          () -> !editor.changed() && both.equals(editor.text()), "the grid of the saved text", 30);
+    }
+  }
+
+  private static void paintMossBesideStone(KitEditor editor) {
+    assertEquals("low", editor.kit().sections().getFirst().name());
+    editor.chooseFill("moss");
+    editor.moveTo(1, 0);
+    editor.paintCell();
+  }
+
+  private static String read(Path root) {
+    try {
+      return Files.readString(root.resolve(KIT));
+    } catch (IOException failure) {
+      // A file caught while it is replaced. The wait looks again.
+      return null;
+    }
+  }
+
+  private record Opened(WorkspaceView view, Path root) implements AutoCloseable {
+    @Override
+    public void close() {
+      try {
+        SwingUtilities.invokeAndWait(view::dispose);
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+        throw new IllegalStateException(interrupted);
+      } catch (InvocationTargetException failure) {
+        throw new IllegalStateException(failure.getCause());
+      }
+    }
+  }
+
+  /// A window on the kit with its grid open from the Site tree.
+  private Opened openGrid() throws Exception {
     var ae = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(ae), "pinned runtime not present at " + ae);
     var root = Files.createDirectories(temporary.resolve("site")).toRealPath();
@@ -85,6 +178,7 @@ class KitEngineTest {
               .mutationRuns(new MutationRuns())
               .build();
         });
+    var opened = new Opened(view, root);
     try {
       awaitState(() -> site.lsp().state() == LanguageServer.State.READY, "the engine", 60);
       awaitState(() -> selectKit(siteTree(view)), "the kit's row in the Site tree", 30);
@@ -93,27 +187,10 @@ class KitEngineTest {
         return null;
       });
       awaitState(() -> !view.kitPanes().editors().isEmpty(), "the kit's grid", 30);
-      var editor = edt(() -> view.kitPanes().editors().getFirst());
-      var saved =
-          edt(() -> {
-            assertEquals("low", editor.kit().sections().getFirst().name());
-            editor.chooseFill("moss");
-            editor.moveTo(1, 0);
-            editor.paintCell();
-            return view.kitPanes().save(editor);
-          });
-      assertEquals(
-          java.util.Optional.empty(), saved.get(30, java.util.concurrent.TimeUnit.SECONDS));
-      assertEquals(TEXT.replace("\"s.s\"", "\"sms\""), Files.readString(root.resolve(KIT)));
-      edt(() -> {
-        assertFalse(editor.changed());
-        return null;
-      });
-    } finally {
-      edt(() -> {
-        view.dispose();
-        return null;
-      });
+      return opened;
+    } catch (Exception | Error failure) {
+      opened.close();
+      throw failure;
     }
   }
 
