@@ -303,6 +303,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private Consumer<List<Path>> siteFilesHeard = paths -> {};
   private KitPanes kitPanes;
   private ElementKits elementKits;
+  private KitSaveNotice kitSaves;
   // Counts the findings asked for, so a kit finding still being read gives way to a later one.
   private long findingsAsked;
   private final ExtensionHost extensionHost = new HostedExtensions();
@@ -1194,12 +1195,24 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // An initial caret follows the same path as later source navigation.
     linkSelection();
     openAndObserveEditorFiles();
+    observeKitSaves();
     var stopServerUpdates = lsp.onChange(this::serverChanged);
     var stopEngineUpdates = engines.onChange(this::engineChanged);
     return () -> {
       stopServerUpdates.run();
       stopEngineUpdates.run();
     };
+  }
+
+  private void observeKitSaves() {
+    kitSaves =
+        new KitSaveNotice(
+            lsp,
+            elementKits(),
+            status,
+            editor::unsavedKit,
+            () -> MenuBars.dispatch(this, KitSaveNotice.SOLVE));
+    editor.onKitSaved(kitSaves::saved);
   }
 
   private ElementKits elementKits() {
@@ -2437,6 +2450,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     syncNeedsSolve();
     messages.refresh();
     fillStatus();
+    kitSaves.languageChanged();
     if (kitPanes != null) kitPanes.elementsChanged();
     // A fetch's status line says whether the site uses the snapshot it saved.
     forms.local().refreshFetchSummary();

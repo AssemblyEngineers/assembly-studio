@@ -68,6 +68,7 @@ final class EditorFileOperations {
   private volatile SaveWrite saveWrite = SaveWrite.DISK;
   private Consumer<Runnable> reloadDelivery = SwingUtilities::invokeLater;
   private BiConsumer<Path, String> externalReload = (file, text) -> {};
+  private Consumer<Path> saved = file -> {};
   private DiskRequest pendingDisk;
   private boolean readingDisk;
   private DiskWait diskWait;
@@ -126,6 +127,12 @@ final class EditorFileOperations {
 
   void onExternalReload(BiConsumer<Path, String> listener) {
     externalReload = listener;
+  }
+
+  /// Calls `told` with each file whose text reached the disk, on the event thread and before the
+  /// language service hears of it.
+  void onSaved(Consumer<Path> told) {
+    saved = told;
   }
 
   record OpenResult(StudioDocument document, IOException error) {}
@@ -209,6 +216,7 @@ final class EditorFileOperations {
     tab.saving(false);
     if (outcome.result() == SaveResult.SAVED) {
       tab.buffer.saved(outcome.snapshot());
+      saved.accept(outcome.path());
       lsp.publishDocumentSave(outcome.path(), outcome.snapshot());
     }
     // Save acknowledges the text that reached disk. Typing can continue during the write.

@@ -596,6 +596,19 @@ public final class EditorPanel extends ToolWindow
     fileOperations.onExternalReload(listener);
   }
 
+  /// Calls `told` with the path of each kit file a tab saved, before the engine hears of the save.
+  public void onKitSaved(Consumer<Path> told) {
+    fileOperations.onSaved(file -> {
+      if (DesignFiles.isKit(site.root(), file)) told.accept(site.root().resolve(file));
+    });
+  }
+
+  /// Whether any open kit holds changes its file does not.
+  public boolean unsavedKit() {
+    return openTabs.stream()
+        .anyMatch(tab -> tab.buffer.dirty() && DesignFiles.isKit(site.root(), tab.editor.file()));
+  }
+
   /// Calls `listener` whenever the files open, the selected tab or a caret may have changed, which
   /// is more often than they do. A later call replaces the listener.
   public void onPlaceChanged(Runnable listener) {
