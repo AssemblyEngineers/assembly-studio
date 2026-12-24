@@ -15,6 +15,7 @@ import java.awt.Container;
 import java.awt.event.KeyEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -224,6 +225,49 @@ class RealSolveOutOfDateWorkspaceTest {
     assertNull(staleCommand(), "nothing runs");
   }
 
+  // Plants: an edit that keeps the design from binding leaves the older design's elements listed
+  // with Solve on, under the open card or once it is opened again; the card keeps the errors after
+  // they are fixed.
+  @Test
+  void aDesignThatStopsBindingShowsItsErrorsUntilItBindsAgain() throws Exception {
+    var links = "test_link b {\n  from = a\n}\n\ntest_link a {}\n";
+    var site = openLinks(links, "b");
+    runWhenAvailable(SOLVE);
+    assertEquals(List.of("a", "b"), listed(2).elements());
+
+    Files.writeString(site.resolve("links.ae"), links + "\ntest_link b {}\n");
+    assertEquals(List.of(), showsErrors("More than one block is named").elements());
+    assertTrue(enterLeavesTheCard(), "Solve is blocked");
+    assertNull(staleCommand(), "nothing runs");
+
+    Files.writeString(site.resolve("links.ae"), links);
+    assertEquals(List.of("a", "b"), listed(2).elements());
+    SolvePreviewSteps.close(view);
+
+    // A saved edit with a new element and a brace left open.
+    Files.writeString(site.resolve("links.ae"), links + "\ntest_link c {\n  from = b\n");
+    until(
+        "see the file fail to bind",
+        () ->
+            engine.completedDesignCheck().isPresent()
+                && !engine.completedDesignCheck().orElseThrow().bound()
+                && reason(SOLVE) == null);
+    runWhenAvailable(SOLVE);
+    assertEquals(List.of(), showsErrors("AE1001").elements());
+    assertTrue(enterLeavesTheCard(), "Solve is blocked");
+  }
+
+  // Plant: a site that never bound is asked for its order, which the engine refuses as if the site
+  // had changed under the question.
+  @Test
+  void aSiteThatHasNeverBoundShowsItsErrorsAndTheSolveCannotStart() throws Exception {
+    openLinks("test_link b {\n  from = a\n", null);
+    runWhenAvailable(SOLVE);
+    assertEquals(List.of(), showsErrors("AE1001").elements());
+    assertTrue(enterLeavesTheCard(), "Solve is blocked");
+    assertNull(staleCommand(), "nothing runs");
+  }
+
   // Plants: a module solve that reaches the engine before the builder answers, and a shown
   // command the engine's own command line would refuse.
   @Test
@@ -341,9 +385,14 @@ class RealSolveOutOfDateWorkspaceTest {
             LanguageContext.Change.select(LinkSite.SNAPSHOT.substring(0, 12)),
             LanguageContext.Change.select(LinkSite.REGISTRY.substring(0, 12)))
         .get(60, TimeUnit.SECONDS);
-    until(
-        "publish " + element,
-        () -> engine.elements().stream().anyMatch(e -> e.name().equals(element)));
+    if (element == null)
+      until(
+          "finish the first check",
+          () -> engine.completedDesignCheck().isPresent() && !engine.checkingDesign());
+    else
+      until(
+          "publish " + element,
+          () -> engine.elements().stream().anyMatch(e -> e.name().equals(element)));
   }
 
   /// The solve jobs the engine has written for the site. `ae serve` keeps a directory of its own
@@ -382,6 +431,29 @@ class RealSolveOutOfDateWorkspaceTest {
           shown.set(preview());
           return shown.get().elements().size() == count;
         });
+    return shown.get();
+  }
+
+  /// The preview once it shows errors of the design that include `said`, with Solve blocked for
+  /// them.
+  private Preview showsErrors(String said) throws Exception {
+    var shown = new AtomicReference<Preview>();
+    until(
+        "show the errors saying " + said,
+        () ->
+            ui(() -> {
+              var card = SolvePreviewSteps.showing(view).orElse(null);
+              if (card == null) return false;
+              var reason = SolvePreviewSteps.find(card, "solvePreviewReason");
+              var words = new ArrayList<String>(SolvePreviewSteps.labels(card, null));
+              words.add(said(card));
+              if (!((javax.swing.text.JTextComponent) reason)
+                      .getText()
+                      .equals("The design has errors to fix.")
+                  || words.stream().noneMatch(w -> w.contains(said))) return false;
+              shown.set(read(card));
+              return true;
+            }));
     return shown.get();
   }
 

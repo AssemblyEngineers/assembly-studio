@@ -285,6 +285,45 @@ class SolvePreviewTest {
     assertEquals("The engine names no element that needs a solve.", content(none, null).empty());
   }
 
+  // Plants: a design that did not bind lists the elements of the one before; an error of a kit that
+  // no member names, or an element waiting for a solve, is listed as an error to fix.
+  @Test
+  void aDesignThatDidNotBindShowsItsErrorsInPlaceOfTheElements() throws Exception {
+    findings.add(finding("trunk", "AE3005", "stale", "pending"));
+    findings.add(error("kits/spare.aekit", 0, "AE2002", "A kit nobody names."));
+    findings.add(error("links.ae", 2, "AE2005", "Another block is also named b."));
+    answer = new SolveOrder.Answer.NotCurrent();
+    SwingUtilities.invokeAndWait(() -> {
+      preview.ask(this::current, () -> answers.add("start"), () -> answers.add("cancel"));
+      var card = card();
+      assertEquals(List.of(), labels(card, "solvePreviewElement"));
+      assertEquals("Another block is also named b.", text(card, "solvePreviewFinding"));
+      assertEquals(List.of("AE2005 · links.ae:3"), labels(card, "solvePreviewFindingCode"));
+      assertEquals("The design has errors to fix.", text(card, "solvePreviewReason"));
+      press(card, KeyEvent.VK_ENTER);
+      assertTrue(preview.waiting(), "Solve is blocked");
+    });
+    assertEquals(List.of(), answers);
+  }
+
+  @Test
+  void aDesignThatDidNotBindWithNoKnownErrorSaysItCouldNotBeChecked() throws Exception {
+    findings.add(error("kits/spare.aekit", 0, "AE2002", "A kit nobody names."));
+    answer = new SolveOrder.Answer.NotCurrent();
+    SwingUtilities.invokeAndWait(() -> {
+      preview.ask(this::current, () -> answers.add("start"), () -> answers.add("cancel"));
+      var card = card();
+      assertNull(find(card, "solvePreviewFinding"));
+      assertEquals(
+          "Studio can’t list the elements until the design is checked.",
+          text(card, "solvePreviewEmpty"));
+      assertEquals("The design could not be checked.", text(card, "solvePreviewReason"));
+      press(card, KeyEvent.VK_ENTER);
+      assertTrue(preview.waiting(), "Solve is blocked");
+    });
+    assertEquals(List.of(), answers);
+  }
+
   // Plant: a refusal of the run hides why Studio itself can't start it, which comes first.
   @Test
   void studiosOwnReasonOutranksTheEnginesRefusal() {
@@ -507,6 +546,12 @@ class SolvePreviewTest {
         element,
         true,
         standing);
+  }
+
+  private static LanguageServer.Diagnostic error(
+      String file, int line, String code, String message) {
+    return new LanguageServer.Diagnostic(
+        file, line, 0, 1, 1, code, "", "cause", message, null, "", "", null, true, null);
   }
 
   private LanguageServer language() {
