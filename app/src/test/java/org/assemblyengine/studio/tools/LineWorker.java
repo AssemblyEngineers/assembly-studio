@@ -58,6 +58,9 @@ public final class LineWorker implements ServeChannel {
   /// Gives every range a line before anything is picked.
   public boolean lineAtBegin;
 
+  /// Leaves the lines out of a reply to a pick, as a tool does while they have not changed.
+  public boolean omitLines;
+
   /// The station of the first cell of each line.
   public long start = START;
 
@@ -167,7 +170,9 @@ public final class LineWorker implements ServeChannel {
                 -32602, "Wrong kind", Map.of("element", element, "kind", others.get(element))));
     picked = asked;
     if (pickFailure != null) return CompletableFuture.failedFuture(pickFailure);
-    return CompletableFuture.completedFuture(state());
+    var reply = state();
+    if (omitLines) reply.remove("lines");
+    return CompletableFuture.completedFuture(reply);
   }
 
   private CompletableFuture<Object> range(Map<String, Object> params) {
