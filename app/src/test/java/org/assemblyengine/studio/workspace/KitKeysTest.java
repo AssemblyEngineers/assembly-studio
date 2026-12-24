@@ -14,10 +14,12 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import javax.swing.AbstractButton;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.extensions.TestKitFormat;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.workspace.dock.ToolWindow;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -85,6 +87,32 @@ class KitKeysTest {
       site.painted();
 
       awaitState(() -> KitSite.TEXT.equals(textOf(site)), "the undone cell");
+      assertEquals(design, Files.readString(site.root.resolve("site.ae")));
+    }
+  }
+
+  @Test
+  void theKeysOnAKitsPaneAreTheKitsToo() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var design = renameTheSite(site);
+      var editor = site.openGrid();
+      openText(site, KitSite.KIT);
+      KitSite.paint(editor);
+      awaitState(() -> PAINTED.equals(textOf(site)), "the painted cell");
+      openText(site, Path.of("site.ae"));
+
+      // Where the dock leaves them when it maximizes the pane.
+      var pane =
+          edt(() -> SwingUtilities.getAncestorOfClass(ToolWindow.class, site.inPane("kitView")));
+      edt(() -> {
+        site.view.ownHistoryAt(pane).step(false);
+        assertEquals(KitSite.TEXT, textOf(site));
+        site.view.kitPanes().focusOwnerForTest(() -> pane);
+        site.view.run(SWITCH);
+        return null;
+      });
+
+      awaitState(() -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text");
       assertEquals(design, Files.readString(site.root.resolve("site.ae")));
     }
   }
