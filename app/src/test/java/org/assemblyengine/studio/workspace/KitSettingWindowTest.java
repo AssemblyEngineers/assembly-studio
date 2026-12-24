@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.awt.Component;
 import java.awt.Container;
 import java.awt.GraphicsEnvironment;
 import java.awt.Window;
@@ -139,7 +140,7 @@ class KitSettingWindowTest {
   private static void changeTheSavedPathAndUndo(ExtensionUiFixture.Open open, String written)
       throws Exception {
     var view = open.view();
-    typeUntilTaken(open, "kits/other.aekit");
+    typeAndWait(open, "kits/other.aekit");
     until("the new kit's name", () -> note(view).equals("Kit other"));
     edt(() -> {
       ((AbstractButton) named(view, "open-field-kit")).doClick(0);
@@ -235,22 +236,39 @@ class KitSettingWindowTest {
     });
   }
 
-  /// An edit is turned down while the Engine checks the design, as it does for a moment once a kit
-  /// is opened, so the path is typed again until the design has it.
-  private static void typeUntilTaken(ExtensionUiFixture.Open open, String path) throws Exception {
-    var typed = new long[] {System.nanoTime() - TimeUnit.SECONDS.toNanos(1)};
+  /// Types `path` and waits for the design to take it. Opening a kit makes the Engine check the
+  /// design again, and an edit offered meanwhile is turned down with the text left in the field.
+  /// Enter is pressed again for that answer, and any other answer fails the test.
+  private static void typeAndWait(ExtensionUiFixture.Open open, String path) throws Exception {
+    var view = open.view();
+    type(view, path);
     until(
         "the design to take " + path,
         () -> {
           if (text(open).contains(path)) return true;
-          if (System.nanoTime() - typed[0] >= TimeUnit.SECONDS.toNanos(1)) {
-            typed[0] = System.nanoTime();
-            var field = (JTextField) named(open.view(), "field-kit");
-            field.setText(path);
+          var answer = answer(view);
+          if (!answer.isEmpty()) {
+            assertEquals("Kit wasn’t updated because the design changed.", answer);
+            var field = (JTextField) named(view, "field-kit");
+            assertEquals(path, field.getText(), "the typed text stays after that answer");
             field.postActionEvent();
           }
           return false;
         });
+  }
+
+  /// What the Inspector says of an edit it turned down, or an empty string.
+  private static String answer(Component component) {
+    if (component.getClass().getSimpleName().equals("EditNotice"))
+      return named(component, "designMessageText") instanceof Prose message
+          ? message.getText()
+          : "";
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = answer(child);
+        if (!found.isEmpty()) return found;
+      }
+    return "";
   }
 
   private static boolean paneOpen(WorkspaceView view, String title) {
