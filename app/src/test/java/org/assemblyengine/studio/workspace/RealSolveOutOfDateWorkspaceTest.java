@@ -181,12 +181,18 @@ class RealSolveOutOfDateWorkspaceTest {
     assertEquals(List.of("a", "b", "c"), listed(3).elements());
 
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("links.ae"), 1, 1));
+    // Another file's tab may be there first, and the edit must not go into it.
     until(
-        "open links.ae",
-        () -> ui(() -> ExtensionUiFixture.currentEditor(view.editorPanel()) != null));
-    SwingUtilities.invokeAndWait(() ->
-        ExtensionUiFixture.currentEditor(view.editorPanel())
-            .insert("test_link d {\n  from = c\n}\n\n", 0));
+        "type a link into links.ae",
+        () ->
+            ui(() -> {
+              var source = ExtensionUiFixture.currentEditor(view.editorPanel());
+              if (source == null
+                  || !view.editorPanel().hasTab(Path.of("links.ae"))
+                  || !source.getText().contains("test_link c {")) return false;
+              source.insert("test_link d {\n  from = c\n}\n\n", 0);
+              return true;
+            }));
     assertEquals(List.of("a", "b", "c", "d"), listed(4).elements());
 
     SolvePreviewSteps.close(view);
