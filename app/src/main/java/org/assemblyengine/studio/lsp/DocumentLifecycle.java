@@ -118,6 +118,13 @@ final class DocumentLifecycle {
     return snapshots;
   }
 
+  /// The same text under a version the server has not seen, to send a document again.
+  Buffer reissue(Path file) {
+    var document = open.get(file);
+    document.buffer = issue(file, document.buffer.text());
+    return document.buffer;
+  }
+
   Map<Path, Buffer> resync() {
     // The replacement advances the wire version without introducing an edit to the text.
     open.forEach((file, document) -> document.buffer = issue(file, document.buffer.text()));
