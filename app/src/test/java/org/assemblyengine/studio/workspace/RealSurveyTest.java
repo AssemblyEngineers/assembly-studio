@@ -12,17 +12,20 @@ import java.awt.Component;
 import java.awt.Container;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import javax.swing.AbstractButton;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.LinkSite;
-import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
@@ -57,14 +60,13 @@ class RealSurveyTest {
 
       run(view, "survey-box");
       awaitState(() -> view.toolsForTest().session().hostDraft() != null, "the box drawing", 90);
-      SwingUtilities.invokeAndWait(() -> {
-        var drawing = view.toolsForTest().session();
-        drawing.addCell(new Point(2, 4, 4));
-        drawing.oppositeCorner(new Point(8, 4, 8));
-        drawing.setHeight(6, true);
-        drawing.commit();
-      });
-      start(view, "Run Copy Style", "7 × 7 × 5 blocks");
+      // By the keyboard: each corner and the height typed, then Enter on the finished box.
+      type(view, "2, 4, 4");
+      type(view, "8, 4, 8");
+      type(view, "7");
+      awaitState(() -> view.unavailableReason("tools.commit") == null, "the finished box", 90);
+      SwingUtilities.invokeAndWait(() -> view.run("tools.commit"));
+      start(view, "Run Copy Style", "7 × 4 × 5 blocks");
       awaitState(() -> view.unavailableReason("proposal.accept") == null, "the review", 90);
       assertEquals(before, files(open), "a review writes nothing");
       var shown = onEdt(() -> text(view));
@@ -111,6 +113,32 @@ class RealSurveyTest {
     SwingUtilities.invokeAndWait(() -> view.run(id));
   }
 
+  /// Opens the drawing's coordinate field and presses Enter in it on `text`.
+  private static void type(WorkspaceView view, String text) throws Exception {
+    awaitState(() -> view.unavailableReason("tools.draw") == null, "the coordinate field", 90);
+    SwingUtilities.invokeAndWait(() -> {
+      view.run("tools.draw");
+      var field = coordinateField(view);
+      assertNotNull(field);
+      field.setText(text);
+      field.postActionEvent();
+    });
+  }
+
+  private static JTextField coordinateField(Component root) {
+    if (root instanceof JTextField field) {
+      var name = field.getAccessibleContext().getAccessibleName();
+      if (name != null && (name.startsWith("Drawing point") || name.equals("Y in blocks")))
+        return field;
+    }
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = coordinateField(child);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
   /// Presses the preview card's button once it shows this survey.
   private static void start(WorkspaceView view, String title, String size) throws Exception {
     awaitState(() -> text(view).contains(title) && text(view).contains(size), title, 90);
@@ -141,12 +169,26 @@ class RealSurveyTest {
   private static Map<String, String> files(ExtensionUiFixture.Open open) {
     var root = open.site().root();
     var held = new TreeMap<String, String>();
-    try (var walk = Files.walk(root)) {
-      for (var file : walk.filter(Files::isRegularFile).toList()) {
-        var path = root.relativize(file);
-        if (!path.startsWith(".ae"))
-          held.put(path.toString(), HexFormat.of().formatHex(Files.readAllBytes(file)));
-      }
+    var visitor =
+        new SimpleFileVisitor<Path>() {
+          // The scene keeps scratch files under .ae, which may go while they are being walked.
+          @Override
+          public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes facts) {
+            return directory.equals(root.resolve(".ae"))
+                ? FileVisitResult.SKIP_SUBTREE
+                : FileVisitResult.CONTINUE;
+          }
+
+          @Override
+          public FileVisitResult visitFile(Path file, BasicFileAttributes facts)
+              throws IOException {
+            var bytes = Files.readAllBytes(file);
+            held.put(root.relativize(file).toString(), HexFormat.of().formatHex(bytes));
+            return FileVisitResult.CONTINUE;
+          }
+        };
+    try {
+      Files.walkFileTree(root, visitor);
     } catch (IOException failure) {
       throw new UncheckedIOException(failure);
     }

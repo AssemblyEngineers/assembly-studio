@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.AWTEvent;
@@ -897,6 +898,30 @@ class JobResultWorkspaceTest {
     until(() -> !Files.exists(site.resolve("data/kits/stone.aekit")) && settled());
     assertFalse(Files.exists(site.resolve("data/notes/read.txt")));
     assertEquals(JobSite.BEFORE, read("decks.ae"));
+  }
+
+  // Plant: a module is given a survey's files under other names, past its own limit, or after
+  // another writer changed one.
+  @Test
+  void aModuleReadsTheFilesASurveyProposes() throws Exception {
+    var files = Map.of("data/kits/stone.aekit", KIT, "data/notes/read.txt", NOTE);
+    channel.offerSurvey(site, files, GUARD);
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().surveyStarted(JobSite.DONE, "org.example.solver", "copy_style"));
+    var result = new JobClient(channel).result(JobSite.DONE).get(5, TimeUnit.SECONDS);
+    var data = ui(() -> offerComparison(result));
+
+    assertEquals(List.of("data/kits/stone.aekit", "data/notes/read.txt"), data.files());
+    assertArrayEquals(NOTE, data.read("data/notes/read.txt", NOTE.length));
+    assertThrows(IOException.class, () -> data.read("data/notes/read.txt", NOTE.length - 1));
+    var unknown = assertThrows(IllegalArgumentException.class, () -> data.read("decks.ae", 1024));
+    assertEquals("This result proposes no file at decks.ae.", unknown.getMessage());
+    assertThrows(IOException.class, () -> data.read(1024), "a survey proposes no solved file");
+
+    var staged = site.resolve(JobSite.SOLUTION).resolveSibling("1-read.txt");
+    Files.writeString(staged, "changed");
+    var changed = assertThrows(IOException.class, () -> data.read("data/notes/read.txt", 1024));
+    assertEquals("The proposed file changed. Run the survey again.", changed.getMessage());
   }
 
   // Plant: an error while the edit is read leaves "Nothing to review" over an Accept that writes
