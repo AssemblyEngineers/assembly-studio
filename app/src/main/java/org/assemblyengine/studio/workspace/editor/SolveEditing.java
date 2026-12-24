@@ -14,6 +14,9 @@ public interface SolveEditing {
   /// Counts the edits made to design files, so a solve can tell whether they changed since.
   long designEditGeneration();
 
+  /// Whether an open design file has text that isn't saved.
+  boolean hasUnsavedDesignFiles();
+
   /// The service version of an open document, or null when the file is not open or the engine has
   /// no version of it.
   Long openVersion(Path file);

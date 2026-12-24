@@ -75,6 +75,10 @@ final class SolveResults {
   private Function<Invocation, StaleSolveEvents.Outcome> staleRunner;
   private Function<String, JobClient.Binding> setBindings;
 
+  Path site() {
+    return site;
+  }
+
   SolveResults(Path site, LanguageServer lsp) {
     this.site = site;
     this.lsp = lsp;

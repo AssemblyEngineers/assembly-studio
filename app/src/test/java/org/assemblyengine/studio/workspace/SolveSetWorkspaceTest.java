@@ -160,7 +160,8 @@ class SolveSetWorkspaceTest {
     assertEquals(before, files());
   }
 
-  // Plant: accepting without having the tabs follow the disk leaves the old text on screen.
+  // Plants: accepting without having the tabs follow the disk leaves the old text on screen, and
+  // taking Studio's own reload or write for a later change drops the confirmation and its Undo.
   @Test
   void anOpenDesignFileTheSetEditsShowsTheNewText() throws Exception {
     var file = Path.of("extra.ae");
@@ -177,11 +178,19 @@ class SolveSetWorkspaceTest {
                 file.equals(view.editorPanel().currentFile()) && !view.editorPanel().isBusy()));
 
     runWhenAvailable("proposal.accept");
-    until("show Solve accepted", () -> statusText().contains("Solve accepted."));
-
     until(
         "reload the tab",
         () -> ui(() -> view.editorPanel().selectedEditor().area().getText().equals("\n# extra\n")));
+    until("settle", this::settled);
+    assertTrue(statusText().contains("Solve accepted."), statusText());
+
+    // The watcher sees the accept's own write after the accept is said.
+    SwingUtilities.invokeAndWait(() -> view.proposals().designFileChanged(System.nanoTime()));
+    assertTrue(statusText().contains("Solve accepted."), statusText());
+
+    Files.writeString(site.resolve(file), "# somebody else's\n");
+    SwingUtilities.invokeAndWait(() -> view.proposals().designFileChanged(System.nanoTime()));
+    assertFalse(statusText().contains("Solve accepted."), statusText());
   }
 
   /// The run's output with a design file edit added to the last job's offer.

@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.review;
 
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.JButton;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -53,8 +54,13 @@ final class SolvePresentation {
 
   private record Progress(SolveReviews.Offer owner) implements Notice {}
 
+  /// @param unchanged whether what was accepted is still what the files hold
   private record Accepted(
-      DesignHistory.Step step, long designGeneration, long publishedAt, JButton undo)
+      DesignHistory.Step step,
+      long designGeneration,
+      long publishedAt,
+      JButton undo,
+      BooleanSupplier unchanged)
       implements Notice {}
 
   private final SolveReviews reviews;
@@ -190,16 +196,17 @@ final class SolvePresentation {
     if (waiting != null) endProgress(waiting.review());
   }
 
-  void accepted(DesignHistory.Step step, long designGeneration, boolean survey) {
+  void accepted(
+      DesignHistory.Step step, long designGeneration, boolean survey, BooleanSupplier unchanged) {
     var saved = Ui.small(survey ? "Survey accepted." : "Solve accepted.", "text-secondary");
     saved.setName("solveAcceptanceComplete");
     var undo =
         Buttons.link(survey ? "Undo Accept survey" : "Undo Accept solve", Buttons.Height.COMPACT);
     undo.setName("statusUndoSolve");
     undo.putClientProperty("studio.actionId", ProposalController.UNDO_ACCEPT);
-    var accepted = new Accepted(step, designGeneration, System.nanoTime(), undo);
+    var accepted = new Accepted(step, designGeneration, System.nanoTime(), undo, unchanged);
     undo.addActionListener(event -> {
-      if (notice == accepted && undo.isVisible())
+      if (notice instanceof Accepted now && now.undo() == undo && undo.isVisible())
         surface.actions().run(ProposalController.UNDO_ACCEPT);
     });
     notice = accepted;
@@ -222,13 +229,22 @@ final class SolvePresentation {
   }
 
   void designEdited(long generation) {
-    if (notice instanceof Accepted accepted && accepted.designGeneration() != generation)
-      clearNotice();
+    if (!(notice instanceof Accepted accepted) || accepted.designGeneration() == generation) return;
+    if (accepted.unchanged().getAsBoolean())
+      notice =
+          new Accepted(
+              accepted.step(),
+              generation,
+              accepted.publishedAt(),
+              accepted.undo(),
+              accepted.unchanged());
+    else clearNotice();
   }
 
   void designFileChanged(long observedAt) {
-    if (notice instanceof Accepted accepted && observedAt - accepted.publishedAt() >= 0)
-      clearNotice();
+    if (notice instanceof Accepted accepted
+        && observedAt - accepted.publishedAt() >= 0
+        && !accepted.unchanged().getAsBoolean()) clearNotice();
   }
 
   void clearAccepted() {
