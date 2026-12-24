@@ -634,6 +634,8 @@ class KitPreviewTest {
   void theNoteNamesTheBlocksTheBlockListDoesNotHave() throws Exception {
     var engine = new FakeKitEngine();
     engine.connects();
+    // As the engine answers when the list it compiled with lacks them too.
+    engine.doesNotKnow("fake:tie", "fake:wood");
     var list = new AtomicReference<>(blockList("stone", "wood", "tie"));
     var editor = opened(engine, list);
     assertNull(unconnected(editor));
@@ -672,6 +674,7 @@ class KitPreviewTest {
   void theNoteNamesThreeBlocksOrTwoAndHowManyMore() throws Exception {
     var engine = new FakeKitEngine();
     engine.connects();
+    engine.doesNotKnow("fake:one", "fake:two", "fake:three", "fake:four", "fake:five");
     var kit = "one=a two=b three=c four=d five=e\n[wall]\nleft |abcdeab| right\n";
     var list = new AtomicReference<>(blockList("four", "five"));
     var editor = opened(engine, kit, list);
@@ -692,6 +695,7 @@ class KitPreviewTest {
   void aBlockWithAModelThatTheBlockListLacksIsDrawnAsWritten() throws Exception {
     var engine = new FakeKitEngine();
     engine.connects();
+    engine.doesNotKnow("fake:stone", "fake:wood");
     var archive = KitPreviewFixtures.archive(temporary);
     try (var zip = FileSystems.newFileSystem(archive)) {
       var states = Files.createDirectories(zip.getPath("assets", "fake", "blockstates"));
@@ -711,6 +715,59 @@ class KitPreviewTest {
     assertEquals(
         bare + "The block list doesn’t have fake:stone and fake:wood, so they’re drawn as written.",
         note(editor));
+  }
+
+  /// A finding keeps the engine on the compile it had, with that compile's block list, so a list
+  /// chosen since can have a block the engine connected without knowing.
+  @Test
+  void aBlockTheAnswerCameWithoutIsSaidToBeFromAnotherList() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    engine.doesNotKnow("fake:wood");
+    var list = new AtomicReference<>(listWhereWoodStands());
+    var editor = opened(engine, list);
+
+    assertEquals(
+        "The site was last checked with another block list, so fake:wood is drawn as written.",
+        unconnected(editor));
+  }
+
+  /// The other way round: the engine knew the block, so the list chosen now says nothing of it.
+  @Test
+  void aBlockTheEngineKnewIsNotSaidToBeMissingFromTheList() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    var list = new AtomicReference<>(blockList("stone", "tie"));
+    var editor = opened(engine, list);
+
+    assertNull(unconnected(editor));
+  }
+
+  @Test
+  void aPropertyTheKitWritesIsNotTakenForOneTheEngineKnew() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    engine.writes("wood", Map.of("axis", "x"));
+    engine.doesNotKnow("fake:wood");
+    var list = new AtomicReference<>(blockList("stone", "tie"));
+    var editor = opened(engine, list);
+
+    assertEquals(
+        "The block list doesn’t have fake:wood, so it shows its paint color.", unconnected(editor));
+  }
+
+  /// With no checked compile the engine gives the kit's own blocks, which say nothing of any list.
+  @Test
+  void withoutACheckedCompileNoBlockIsSaidToBeFromAnotherList() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    engine.compiled(null);
+    var list = new AtomicReference<>(listWhereWoodStands());
+    var editor = opened(engine, list);
+
+    var note = note(editor);
+
+    assertFalse(note.contains("last checked with another block list"), note);
   }
 
   // With no textures every cell is its paint color, so how a block is written can't be seen.
@@ -886,6 +943,17 @@ class KitPreviewTest {
     // A stored list is named by its contents, so each has a file of its own.
     return Files.writeString(
         temporary.resolve("list-" + String.join("-", names) + ".json"), blocks);
+  }
+
+  /// A list with every block of [#SHAPE], where wood takes a property nothing writes.
+  private Path listWhereWoodStands() throws IOException {
+    return Files.writeString(
+        temporary.resolve("list-standing.json"),
+        """
+        {"blocks":{"fake:stone":{"states":{"default":{}}},\
+        "fake:wood":{"states":{"default":{"up":"true"}}},\
+        "fake:tie":{"states":{"default":{}}}}}
+        """);
   }
 
   private static void chooseAgain(FakeKitEngine engine, String digit) throws Exception {

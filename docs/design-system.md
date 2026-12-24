@@ -72,6 +72,12 @@ A block the block list doesn't have is drawn as written. That is no error of the
 may be older than it. When every one of those blocks also has no model, one line names them and says
 they show their paint colors. A line that names blocks names at most three, or two and how many more.
 
+The engine connects blocks with the list of its last checked compile, which a finding keeps in place
+after another list is chosen, so the note judges by the answer. A block the answer left without a
+property the chosen list gives it was unknown to that compile, and a line of its own says the site
+was last checked with another block list. A block the chosen list lacks but the answer gave more
+properties than the kit writes is not named.
+
 A palette row there is one line: the name, then the block in `code-small` and `text-muted`, cut off
 with an ellipsis, then the digit. The row leaves out the `minecraft:` namespace, and its tooltip and
 accessible description keep the whole id. Only a paint with something to say of its letter takes a
