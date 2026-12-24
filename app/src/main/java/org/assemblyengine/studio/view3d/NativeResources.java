@@ -42,6 +42,10 @@ final class NativeResources {
     void made(Kind kind, long handle);
 
     void freed(Kind kind, long handle);
+
+    /// [Start#rollback] freed what no owner of a failed start held. After a start that succeeded
+    /// there is none, so one then is an owner that forgot.
+    default void rolledBack(Kind kind, long handle) {}
   }
 
   /// Set by a test, and null in the app.
@@ -69,11 +73,14 @@ final class NativeResources {
     /// Does nothing after [#keep].
     void rollback() {
       RECORDING.remove();
-      for (var one : held.toArray(Held[]::new)) delete(one);
+      var listening = watcher;
+      for (var one : held.toArray(Held[]::new))
+        if (delete(one) && listening != null) listening.rolledBack(one.kind(), one.handle());
       held.clear();
     }
 
-    private void delete(Held one) {
+    /// Deletes a GL object, and says whether it was one.
+    private boolean delete(Held one) {
       int name = (int) one.handle();
       switch (one.kind()) {
         case BUFFER -> deleteBuffer(name);
@@ -86,8 +93,11 @@ final class NativeResources {
         case QUERY -> deleteQuery(name);
         case SYNC -> deleteSync(one.handle());
         // The context's owner closes it, and every off-heap block is freed where it is taken.
-        case CONTEXT, PIXEL_FORMAT, MEMORY -> {}
+        case CONTEXT, PIXEL_FORMAT, MEMORY -> {
+          return false;
+        }
       }
+      return true;
     }
   }
 

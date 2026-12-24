@@ -3,7 +3,9 @@ package org.assemblyengine.studio.view3d;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.lwjgl.opengl.GL11C.glFinish;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -37,6 +39,8 @@ class RendererAllocationsTest {
   private static final class Tally implements NativeResources.Watcher {
     private final Map<Kind, Set<Long>> live = new EnumMap<>(Kind.class);
     private final Map<Kind, Integer> made = new EnumMap<>(Kind.class);
+    private final Map<Kind, Integer> freed = new EnumMap<>(Kind.class);
+    private final List<String> rolledBack = new ArrayList<>();
     private final List<String> strays = new ArrayList<>();
     private Thread thread;
     private int attempts;
@@ -67,8 +71,14 @@ class RendererAllocationsTest {
     @Override
     public synchronized void freed(Kind kind, long handle) {
       if (Thread.currentThread() != thread) return;
+      freed.merge(kind, 1, Integer::sum);
       if (!live.getOrDefault(kind, new HashSet<>()).remove(handle))
         strays.add(kind + " " + handle + " freed and not held");
+    }
+
+    @Override
+    public synchronized void rolledBack(Kind kind, long handle) {
+      if (Thread.currentThread() == thread) rolledBack.add(kind + " " + handle);
     }
 
     synchronized int attempts() {
@@ -79,8 +89,23 @@ class RendererAllocationsTest {
       return made.getOrDefault(kind, 0);
     }
 
-    /// Fails when the renderer left anything, or freed what it did not hold.
+    synchronized boolean rolledBackAny() {
+      return !rolledBack.isEmpty();
+    }
+
+    synchronized int freed(Kind kind) {
+      return freed.getOrDefault(kind, 0);
+    }
+
+    /// Fails when a renderer that started left anything to its context or to the rollback of its
+    /// start, or freed what it did not hold.
     synchronized void assertNothingLeft(String when) {
+      assertNothingHeld(when);
+      assertEquals(List.of(), rolledBack, "freed by no owner " + when);
+    }
+
+    /// Fails when anything is still held, as for a start that failed and was rolled back.
+    synchronized void assertNothingHeld(String when) {
       var left = new EnumMap<Kind, Integer>(Kind.class);
       live.forEach((kind, handles) -> {
         if (!handles.isEmpty()) left.put(kind, handles.size());
@@ -268,6 +293,61 @@ class RendererAllocationsTest {
 
   @Test
   @EnabledOnOs(OS.MAC)
+  void aFramePassedOverForANewerOneLeavesNothing() {
+    var tally = listen();
+    try (var context = GlContext.create()) {
+      assertNotNull(context.description());
+      var surface = new FrameBuffer();
+      surface.resize(64, 64);
+      surface.bind();
+      surface.issue(false, 0);
+      surface.issue(false, 0);
+      glFinish();
+      assertNotNull(surface.newest());
+      surface.release();
+    }
+    assertEquals(2, tally.made(Kind.SYNC));
+    tally.assertNothingLeft("after a frame passed over for a newer one");
+  }
+
+  @Test
+  @EnabledOnOs(OS.MAC)
+  void aRendererWhoseSkinBufferGrewLeavesNothing() throws Exception {
+    var tally = listen();
+    var source = new Source();
+    // A little skin, and one that fills a whole step of the buffer the two share.
+    source.world =
+        List.of(
+            tile("skin", TilePlan.SKIN, 0, 4, 0),
+            tile("large", TilePlan.SKIN, 1, SkinArena.GROWTH_VERTICES / 4, 0));
+    var thread = new RenderThread(source, params(64, List.of()), new Failures());
+    rest(thread);
+    assertTrue(tally.freed(Kind.BUFFER) > 0, "the buffer grew");
+    end(thread);
+    tally.assertNothingLeft("after a renderer whose skin buffer grew");
+  }
+
+  @Test
+  @EnabledOnOs(OS.MAC)
+  void aProgramThatCannotBeMadeLeavesNothing() {
+    var tally = listen();
+    var vertex = "#version 410 core\nvoid main() { gl_Position = vec4(0); }";
+    // It compiles, and calls what no stage defines, so it does not link.
+    var fragment =
+        "#version 410 core\nout vec4 color; void missing(); void main() { missing(); color = vec4(1); }";
+    try (var context = GlContext.create()) {
+      assertNotNull(context.description());
+      var compile =
+          assertThrows(IllegalStateException.class, () -> GlScene.link("no shader", fragment));
+      assertTrue(compile.getMessage().contains("compilation failed"), compile.getMessage());
+      var link = assertThrows(IllegalStateException.class, () -> GlScene.link(vertex, fragment));
+      assertTrue(link.getMessage().contains("link failed"), link.getMessage());
+    }
+    tally.assertNothingLeft("after programs that could not be made");
+  }
+
+  @Test
+  @EnabledOnOs(OS.MAC)
   void aRendererThatEndsWithATilePartlySentLeavesNothing() throws Exception {
     var tally = listen();
     var source = new Source();
@@ -322,6 +402,7 @@ class RendererAllocationsTest {
     end(first);
     clean.assertNothingLeft("after the start that succeeded");
 
+    boolean rolledBack = false;
     for (int failing = 0; failing < count; failing++) {
       var tally = listen();
       tally.failing = failing;
@@ -330,25 +411,48 @@ class RendererAllocationsTest {
       var when = "after allocation " + failing + " of " + count + " failed";
       assertNotNull(failures.cause.get(30, TimeUnit.SECONDS), when);
       end(thread);
-      tally.assertNothingLeft(when);
+      tally.assertNothingHeld(when);
+      rolledBack |= tally.rolledBackAny();
     }
+    // Some start fails with an object that no owner holds yet, and the other tests rely on the
+    // rollback telling of it.
+    assertTrue(rolledBack, "a rollback told what it freed");
   }
+
+  // Each makes or frees something outside the Java heap, so only NativeResources may name one.
+  private static final Pattern ALLOCATORS =
+      Pattern.compile(
+          "\\b(?:glGen[A-Z]\\w*|glCreate[A-Z]\\w*|glDelete[A-Z]\\w*|glFenceSync"
+              + "|memAlloc\\w*|memCalloc\\w*|memRealloc\\w*|memAlignedAlloc\\w*|memAlignedFree|memFree"
+              + "|nmem\\w*(?:[Aa]lloc|Free)\\w*|mem(?:ASCII|UTF8|UTF16)(?:Safe)?)\\b");
+  // GlContext makes the context and the pixel format, and tells NativeResources of them itself.
+  private static final Pattern CONTEXT_CALLS =
+      Pattern.compile(
+          "\\bCGL(?:ChoosePixelFormat|(?:Create|Destroy|Retain|Release)(?:Context|PBuffer|PixelFormat))\\b");
+  // Looked for in the renderer's package only: other parts of the app hold memory of their own.
+  private static final Pattern ARENAS = Pattern.compile("\\bArena\\.(?:of\\w+|global)\\b");
 
   /// What the tally is told is only what goes through [NativeResources], so nothing else in the app
   /// may make or free these.
   @Test
   void onlyNativeResourcesAllocatesAndFrees() throws IOException {
-    var calls =
-        Pattern.compile(
-            "\\b(glGen[A-Z]\\w*|glCreate[A-Z]\\w*|glDelete[A-Z]\\w*|glFenceSync|memAlloc\\w*"
-                + "|memCalloc|memRealloc|memAlignedAlloc\\w*|memFree|nmem\\w*alloc\\w*)\\b");
+    for (var call :
+        List.of("memCallocInt", "nmemAlloc", "nmemAllocChecked", "nmemCalloc", "memUTF8"))
+      assertTrue(ALLOCATORS.matcher(call + "(").find(), call);
     var sources = Path.of(System.getProperty("studio.root"), "app/src/main/java");
     var found = new ArrayList<String>();
     try (var files = Files.walk(sources)) {
       for (var file : files.filter(f -> f.toString().endsWith(".java")).toList()) {
-        if (file.getFileName().toString().equals("NativeResources.java")) continue;
-        var matcher = calls.matcher(Files.readString(file));
-        while (matcher.find()) found.add(sources.relativize(file) + ": " + matcher.group());
+        var name = file.getFileName().toString();
+        if (name.equals("NativeResources.java")) continue;
+        var text = Files.readString(file);
+        var patterns = new ArrayList<>(List.of(ALLOCATORS));
+        if (!name.equals("GlContext.java")) patterns.add(CONTEXT_CALLS);
+        if (sources.relativize(file).toString().contains("view3d")) patterns.add(ARENAS);
+        for (var pattern : patterns) {
+          var matcher = pattern.matcher(text);
+          while (matcher.find()) found.add(sources.relativize(file) + ": " + matcher.group());
+        }
       }
     }
     assertEquals(List.of(), found);
