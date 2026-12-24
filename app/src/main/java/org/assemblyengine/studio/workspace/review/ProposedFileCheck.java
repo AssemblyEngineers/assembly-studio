@@ -249,7 +249,7 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
   /// caused them all the same: a name it removed in one file is still read in another.
   static long stoppingElsewhere(List<Finding> all, List<Finding> inChangedFiles) {
     return all.stream()
-        .filter(Finding::isError)
+        .filter(Finding::stopsPlan)
         .filter(finding -> !inChangedFiles.contains(finding))
         .count();
   }

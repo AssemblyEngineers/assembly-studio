@@ -223,6 +223,12 @@ class ReviewCellsReasonTest {
     assertEquals(4, ProposedFileCheck.stoppingElsewhere(all, List.of()));
   }
 
+  @Test
+  void aKitsErrorOutsideTheChangedFilesStopsNoPlan() {
+    var kit = finding("data/kits/wall.aekit", "error");
+    assertEquals(0, ProposedFileCheck.stoppingElsewhere(List.of(kit), List.of()));
+  }
+
   private static Findings.Finding finding(String file, String severity) {
     var diagnostic =
         new LanguageServer.Diagnostic(

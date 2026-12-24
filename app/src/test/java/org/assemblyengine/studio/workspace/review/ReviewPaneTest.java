@@ -33,7 +33,9 @@ import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.demo.DemoChanges;
+import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.review.ChangeTree;
 import org.assemblyengine.studio.shapes.AddressChanges;
@@ -186,6 +188,25 @@ public class ReviewPaneTest {
   private static Finding finding(String severity, String code, String message, int line) {
     return new Finding(
         "plots/east.ae", severity, code, null, null, message, "plots/east.ae:" + line + ":3", null);
+  }
+
+  @Test
+  void aKitsErrorInTheChangedFilesLeavesKeepAsTheStep() throws Exception {
+    var review = demoReview();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new ReviewPane(new Context(), new Heard());
+      pane.showAgent(review, 2, Map.of(), "1 finding in the changed files.", null, false, false);
+      var kit =
+          Findings.fromDiagnostic(
+              new LanguageServer.Diagnostic(
+                  "data/kits/wall.aekit", 0, 0, 1, 1, "AE2602", "", "", "An undeclared role."));
+
+      pane.proposalFiles.setFindings(List.of(kit), 0, ProposedFileCheck.Standing.CURRENT);
+
+      assertEquals(Buttons.Role.PRIMARY, role((JButton) action(pane, "proposal.accept")));
+      assertFalse(find(pane, "agentKeepMeaning").isVisible());
+    });
   }
 
   /// An agent's review lists each finding of its files with its code, message and place, and a

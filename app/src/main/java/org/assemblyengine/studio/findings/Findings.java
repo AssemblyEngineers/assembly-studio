@@ -23,7 +23,7 @@ import org.assemblyengine.studio.lsp.SolveStanding;
 /// Messages stay the engine's, word for word; nothing here rewrites one. Every method is a pure
 /// function of the site it is given.
 public final class Findings {
-  /// The severity of a finding that stops a plan.
+  /// The severity of an error.
   public static final String ERROR = "error";
 
   /// The severity of a finding that leaves the plan valid.
@@ -125,9 +125,15 @@ public final class Findings {
       return SourceLocation.from(engineFinding);
     }
 
-    /// Whether this finding stops a plan.
+    /// Whether this finding is an error.
     public boolean isError() {
       return severity.equals(ERROR);
+    }
+
+    /// Whether this finding stops a plan. An error in a kit file does not: a kit no member names
+    /// refuses nothing, and one a member names puts its own error in the design file.
+    public boolean stopsPlan() {
+      return isError() && (diagnostic == null || !SolveStanding.inKit(diagnostic));
     }
   }
 
