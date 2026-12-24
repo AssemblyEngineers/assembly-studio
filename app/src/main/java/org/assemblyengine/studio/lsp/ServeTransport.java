@@ -44,7 +44,6 @@ final class ServeTransport implements SiteSuccession.Member {
     void ended(List<CompletableFuture<Object>> left, ConnectionEnding ending);
   }
 
-  private static final int MAX_BODY = 8 * 1024 * 1024;
   private static final int OUTBOX_LIMIT = 1024;
 
   /// A request that needs a compile may wait for one, so it outlives the compile limit Studio asks
@@ -387,8 +386,8 @@ final class ServeTransport implements SiteSuccession.Member {
 
   private static byte[] encode(Map<String, Object> message) {
     byte[] body = Json.encode(message).getBytes(StandardCharsets.UTF_8);
-    if (body.length > MAX_BODY)
-      throw new IllegalArgumentException("Language server message exceeds the 8 MiB limit");
+    if (body.length > LspFrames.MAX_BODY)
+      throw new IllegalArgumentException("Language server message exceeds the 64 MiB limit");
     return body;
   }
 

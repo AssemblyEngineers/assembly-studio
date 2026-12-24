@@ -101,10 +101,10 @@ class LiveLanguageServerTest {
       server.restart();
       await(() -> server.state() == LanguageServer.State.READY);
       assertDoesNotThrow(
-          () -> server.changeDocument(Path.of("test.ae"), "x".repeat(8 * 1024 * 1024)));
+          () -> server.changeDocument(Path.of("test.ae"), "x".repeat(LspFrames.MAX_BODY)));
       await(() -> server.state() == LanguageServer.State.STOPPED);
       assertTrue(
-          server.exit().orElseThrow().stderr().stream().anyMatch(line -> line.contains("8 MiB")));
+          server.exit().orElseThrow().stderr().stream().anyMatch(line -> line.contains("64 MiB")));
     }
   }
 

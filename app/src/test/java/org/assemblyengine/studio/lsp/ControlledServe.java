@@ -183,6 +183,11 @@ final class ControlledServe extends Process {
     toStudio.write(frame.toByteArray());
   }
 
+  /// Writes bytes to Studio as they are, for a frame that claims what it does not send.
+  void write(String text) {
+    toStudio.write(text.getBytes(StandardCharsets.US_ASCII));
+  }
+
   void stderr(String line) {
     errors.write((line + "\n").getBytes(StandardCharsets.UTF_8));
   }
@@ -344,7 +349,7 @@ final class ControlledServe extends Process {
 
   /// A byte pipe that never depends on which thread wrote last, unlike the JDK's piped streams.
   private static final class Pipe {
-    private final ByteArrayOutputStream pending = new ByteArrayOutputStream();
+    private final Pending pending = new Pending();
     private int offset;
     private boolean closed;
 
@@ -386,9 +391,8 @@ final class ControlledServe extends Process {
                 }
               }
               if (offset == pending.size()) return -1;
-              byte[] all = pending.toByteArray();
-              int count = Math.min(length, all.length - offset);
-              System.arraycopy(all, offset, into, from, count);
+              int count = Math.min(length, pending.size() - offset);
+              pending.copy(offset, into, from, count);
               offset += count;
               Pipe.this.notifyAll();
               return count;
@@ -416,6 +420,14 @@ final class ControlledServe extends Process {
     synchronized void close() {
       closed = true;
       notifyAll();
+    }
+  }
+
+  /// The bytes of a pipe, copied out a part at a time. Copying all of them for each read would take
+  /// minutes on a frame at the size limit.
+  private static final class Pending extends ByteArrayOutputStream {
+    void copy(int from, byte[] into, int at, int count) {
+      System.arraycopy(buf, from, into, at, count);
     }
   }
 }
