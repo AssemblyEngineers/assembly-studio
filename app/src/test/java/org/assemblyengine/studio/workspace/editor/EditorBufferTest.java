@@ -98,6 +98,27 @@ class EditorBufferTest {
   }
 
   @Test
+  void aKeptTextIsUnsavedAgainstTheLatestTextSeenOnDisk() throws IOException {
+    var file = fixture();
+    var buffer = file.buffer();
+    buffer.keepOver("kept over");
+    assertTrue(buffer.dirty(), "the text is what was saved, and the file holds another");
+
+    buffer.showDiskChange("written since");
+    file.edit("kept over");
+    assertTrue(buffer.dirty(), "the file no longer holds the version kept over");
+
+    file.edit("written since");
+    var clean = buffer.snapshot();
+    assertFalse(buffer.dirty());
+    assertTrue(buffer.stillClean(clean.revision(), clean.text(), clean.savedText()));
+
+    file.edit("original");
+    var saved = buffer.snapshot();
+    assertFalse(buffer.stillClean(saved.revision(), saved.text(), saved.savedText()));
+  }
+
+  @Test
   void undoOfDiscardRestoresThePreviousConflictBaseline() throws IOException {
     var file = fixture();
     var buffer = file.buffer();
