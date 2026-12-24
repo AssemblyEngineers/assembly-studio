@@ -208,8 +208,9 @@ public final class SiteWatcher implements AutoCloseable {
     Path lock = cwd.resolve("ae.lock");
     if (!Files.isRegularFile(lock) || Files.size(lock) > 8 * 1024 * 1024) return;
     try {
-      var components =
-          Json.object(Json.object(Json.parse(Files.readString(lock))).get("components"));
+      // A lock without components is refused by the language server, which says so.
+      if (!(Json.parse(Files.readString(lock)) instanceof Map<?, ?> site)
+          || !(site.get("components") instanceof Map<?, ?> components)) return;
       for (Object value : components.values()) {
         if (!(value instanceof String digest) || !digest.matches("sha256:[0-9a-f]{64}")) continue;
         Path jar = cwd.resolve(".ae/components").resolve(digest.substring(7) + ".jar");
