@@ -88,6 +88,44 @@ class KitUseTitlesTest {
   }
 
   @Test
+  void aChangedLockOrANewConnectionAsksAgain() throws Exception {
+    engine.element("north", "kits/wall.aekit", null);
+    refresh();
+
+    Files.writeString(engine.root.resolve("ae.lock"), "{\"libraries\":{}}");
+    refresh();
+    assertEquals(2, engine.asked);
+
+    engine.connection = 2;
+    refresh();
+    assertEquals(3, engine.asked);
+  }
+
+  @Test
+  void aReplyForTextTypedOverIsNotKeptForTheTextBeforeIt() throws Exception {
+    engine.element("north", "kits/wall.aekit", null);
+    var design = Path.of("panels.ae");
+    engine.sent.put(design, "first");
+    edt(() -> {
+      engine.hold();
+      titles.refresh();
+      return null;
+    });
+    FakeDesignEngine.settle();
+    edt(() -> {
+      engine.sent.put(design, "second");
+      engine.release();
+      return null;
+    });
+    FakeDesignEngine.settle();
+
+    engine.sent.put(design, "first");
+    refresh();
+
+    assertEquals(2, engine.asked);
+  }
+
+  @Test
   void theCountsStayUntilTheEngineHasAnsweredForTheTextNowOpen() throws Exception {
     engine.element("north", "kits/wall.aekit", null);
     refresh();
