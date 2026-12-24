@@ -212,6 +212,7 @@ class KitUseTitlesTest {
 
     engine.sent.put(Path.of("yard.ae"), "panel yard {\n}\n");
     refresh();
+    refresh();
 
     assertEquals(3, engine.asked);
   }
