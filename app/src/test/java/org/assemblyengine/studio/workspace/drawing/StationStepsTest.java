@@ -122,10 +122,15 @@ class StationStepsTest {
       var at = OptionalLong.of(101);
       bench.edt(() -> bench.ui.run("tools.pick"));
 
-      // The arrows are not the stations' while the editor is open.
+      // The arrows are not the stations' while the editor is open: they reach no station command,
+      // which would have to refuse them.
+      bench.edt(bench.ui.messages::clear);
       send(bench, prompt, KeyEvent.VK_RIGHT);
       send(bench, prompt, KeyEvent.VK_LEFT);
       assertEquals(at, bench.at());
+      assertFalse(
+          bench.ui.messages.contains("Finish picking elements first."),
+          () -> "" + bench.ui.messages);
       // Escape closes the editor and takes nothing out of the selection.
       send(bench, prompt, KeyEvent.VK_ESCAPE);
       assertNull(onEdt(() -> editorList(bench)), "the editor is closed");
@@ -424,6 +429,21 @@ class StationStepsTest {
     }
   }
 
+  @Test
+  void aLaterPickThatSendsNoLinesLeavesTheStationsToBeTyped() throws Exception {
+    try (var bench = open(ViewMode.PLAN)) {
+      pick(bench, "road_a");
+      bench.press(KeyEvent.VK_ESCAPE);
+      loseThePick(bench, "road_b");
+      assertEquals(Phase.NUMBERS, bench.phase());
+      bench.worker.omitLines = true;
+      bench.edt(() -> bench.ui.run("tools.pick"));
+      bench.edt(() -> bench.ui.run("tools.pick"));
+      assertEquals(3, bench.worker.count("ae/tool/pick"));
+      assertEquals(Phase.NUMBERS, bench.phase());
+    }
+  }
+
   private static void span(
       StationBench bench, List<org.assemblyengine.studio.serve.Point> road, int from, int to)
       throws Exception {
@@ -507,6 +527,13 @@ class StationStepsTest {
       assertEquals(Phase.FROM, bench.phase());
       span(bench, ROAD_A, 3, 6);
       assertEquals(List.of(List.of("103", "106")), bench.worker.spans);
+      assertEquals(0, bench.commits());
+
+      // Nor with its pick given: its handles may still be to move.
+      bench.edt(() -> bench.ui.panel.session().pick("road", List.of("road_a")));
+      bench.edt(() -> bench.ui.run("tools.stations"));
+      span(bench, ROAD_A, 2, 5);
+      assertEquals(2, bench.worker.spans.size());
       assertEquals(0, bench.commits());
     }
   }
@@ -596,17 +623,28 @@ class StationStepsTest {
   void theMarksFollowTheView(ViewMode mode) throws Exception {
     try (var bench = open(mode)) {
       pick(bench, "road_a");
-      bench.press(KeyEvent.VK_RIGHT, KeyEvent.VK_RIGHT, KeyEvent.VK_RIGHT);
-      int grip = onEdt(() -> StudioTheme.color("cad-snap").getRGB());
-      var before = bench.pixel(ROAD_A.get(2));
-      assertEquals(grip, painted(bench, mode, before));
+      bench.press(KeyEvent.VK_RIGHT, KeyEvent.VK_ENTER);
+      for (int i = 0; i < 8; i++) bench.press(KeyEvent.VK_RIGHT);
+      int span = onEdt(() -> StudioTheme.color("cad-selection").getRGB());
+      // The span, clear of the ends and their labels, is drawn from shapes kept between paints.
+      var before = bench.pixel(ROAD_A.get(7));
+      assertTrue(shows(bench, mode, before, span), "the span");
       if (mode == ViewMode.SCENE)
         bench.edt(() -> bench.ui.view.moveTo(new Camera(4, 4, 6, 0.3, 1.2, 20)));
       else bench.drag(60);
-      var after = bench.pixel(ROAD_A.get(2));
+      var after = bench.pixel(ROAD_A.get(7));
       assertTrue(Math.abs(after[0] - before[0]) > 8, "the view moved");
-      assertEquals(grip, painted(bench, mode, after));
+      assertTrue(shows(bench, mode, after, span), "the span, moved with the view");
     }
+  }
+
+  // Within a pixel of where the cell lands, since a thick line is antialiased at its edges.
+  private static boolean shows(StationBench bench, ViewMode mode, int[] at, int color)
+      throws Exception {
+    for (int dx = -1; dx <= 1; dx++)
+      for (int dy = -1; dy <= 1; dy++)
+        if (painted(bench, mode, new int[] {at[0] + dx, at[1] + dy}) == color) return true;
+    return false;
   }
 
   private static int painted(StationBench bench, ViewMode mode, int[] at) throws Exception {
