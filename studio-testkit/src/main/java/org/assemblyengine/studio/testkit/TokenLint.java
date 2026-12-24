@@ -17,6 +17,7 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -179,24 +180,16 @@ public final class TokenLint {
     return names;
   }
 
-  // A class that implements ProfileSource names its member records without an import. A type the
-  // unit declares itself under that name hides them.
-  private static boolean inheritsBand(CompilationUnitTree unit, Set<String> imports) {
-    var sources = new HashSet<String>();
-    sources.add(API + "ProfileSource");
-    if (imports.contains(API + "ProfileSource") || imports.contains(API + "*"))
-      sources.add("ProfileSource");
-    var implemented = new HashSet<String>();
-    var declared = new HashSet<String>();
+  private static Set<String> declaredTypes(CompilationUnitTree unit) {
+    var names = new HashSet<String>();
     new TreePathScanner<Void, Void>() {
       @Override
       public Void visitClass(ClassTree node, Void unused) {
-        declared.add(node.getSimpleName().toString());
-        node.getImplementsClause().forEach(type -> implemented.add(type.toString()));
+        names.add(node.getSimpleName().toString());
         return super.visitClass(node, unused);
       }
     }.scan(unit, null);
-    return !declared.contains("Band") && implemented.stream().anyMatch(sources::contains);
+    return names;
   }
 
   private static final class TokenScanner extends TreePathScanner<Void, Void> {
@@ -210,7 +203,9 @@ public final class TokenLint {
     private final boolean staticTheme;
     private final Set<String> tokenReceivers;
     private final Set<String> imports;
-    private final boolean inheritsBand;
+    private final Set<String> declaredTypes;
+    // The types imported by name, keyed by simple name.
+    private final Map<String, String> namedImports = new HashMap<>();
 
     private TokenScanner(String name, CompilationUnitTree unit, Trees trees, List<String> errors) {
       this.name = name;
@@ -233,7 +228,9 @@ public final class TokenLint {
           unit.getImports().stream()
               .map(i -> i.getQualifiedIdentifier().toString())
               .collect(Collectors.toSet());
-      inheritsBand = inheritsBand(unit, imports);
+      declaredTypes = declaredTypes(unit);
+      for (var imported : imports)
+        namedImports.put(imported.substring(imported.lastIndexOf('.') + 1), imported);
     }
 
     @Override
@@ -253,11 +250,38 @@ public final class TokenLint {
       String qualified = owner + "." + record.name();
       if (type.equals(qualified)) return true;
       if (type.equals(record.owner() + "." + record.name()))
-        return imports.contains(owner) || imports.contains(API + "*");
+        return resolves(record.owner(), owner, API + "*");
       if (!type.equals(record.name())) return false;
-      return imports.contains(qualified)
-          || imports.contains(owner + ".*")
-          || inheritsBand && record.name().equals("Band");
+      // An inherited member type hides an import.
+      if (record.name().equals("Band") && !declaredTypes.contains("Band") && inProfileSource())
+        return true;
+      return resolves(record.name(), qualified, owner + ".*");
+    }
+
+    // Java takes what a unit declares or imports by name before anything a wildcard brings.
+    private boolean resolves(String simple, String qualified, String wildcard) {
+      if (declaredTypes.contains(simple)) return false;
+      var named = namedImports.get(simple);
+      return named == null ? imports.contains(wildcard) : named.equals(qualified);
+    }
+
+    // A type that implements ProfileSource, named or anonymous, has its member records by name.
+    private boolean inProfileSource() {
+      for (var tree : getCurrentPath()) {
+        if (tree instanceof ClassTree type
+            && type.getImplementsClause().stream().anyMatch(this::namesProfileSource)) return true;
+        if (tree instanceof NewClassTree made
+            && made.getClassBody() != null
+            && namesProfileSource(made.getIdentifier())) return true;
+      }
+      return false;
+    }
+
+    private boolean namesProfileSource(Tree type) {
+      var written = type.toString();
+      if (written.equals(API + "ProfileSource")) return true;
+      return written.equals("ProfileSource")
+          && resolves("ProfileSource", API + "ProfileSource", API + "*");
     }
 
     private void recordTokens(NewClassTree node, TokenRecord record) {

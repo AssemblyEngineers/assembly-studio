@@ -95,4 +95,59 @@ class TokenLintTest {
             "  }",
             "}"));
   }
+
+  @Test
+  void whatAUnitDeclaresOrImportsByNameComesBeforeAWildcard() throws Exception {
+    var api = "import org.assemblyengine.studio.api.";
+    var label = "Object label = new Label(at, \"A\", \"ink\", \"ui-caption\");";
+    var own = "record Label(Object a, String b, String c, String d) {}";
+    assertEquals(List.of(), inspect(api + "Viewport.*;", "class Marks {", own, label, "}"));
+    assertEquals(
+        List.of(),
+        inspect(api + "Viewport.*;", "import other.Label;", "class Marks {", label, "}"));
+    assertEquals(
+        List.of(),
+        inspect(
+            api + "Viewport.*;",
+            "class Marks {",
+            "  record Line(Object a, Object b, String c, String d, Object e) {}",
+            "  Object line = new Line(from, to, \"ink\", \"stroke-huge\", style);",
+            "}"));
+    var band = "Object band = new Band(\"G\", up, low, \"soil\");";
+    var ownBand = "record Band(String a, Object b, Object c, String d) {}";
+    assertEquals(List.of(), inspect(api + "ProfileSource.*;", "class Marks {", ownBand, band, "}"));
+    assertEquals(
+        List.of(),
+        inspect(
+            api + "*;",
+            "class Marks {",
+            "  static class Viewport {",
+            "    record Label(Object a, String b, String c, String d) {}",
+            "  }",
+            "  Object label = new Viewport.Label(at, \"A\", \"ink\", \"ui-caption\");",
+            "}"));
+    assertEquals(
+        List.of(),
+        inspect(
+            api + "ProfileSource;",
+            "import other.Band;",
+            "class Source implements ProfileSource {}",
+            "class Marks {",
+            band,
+            "}"));
+  }
+
+  @Test
+  void readsTheBandsOfAnAnonymousSource() throws Exception {
+    assertEquals(
+        List.of("Marks.java:4: unknown color token: soil"),
+        inspect(
+            "import org.assemblyengine.studio.api.ProfileSource;",
+            "class Marks {",
+            "  Object source = new ProfileSource() {",
+            "    Object band = new Band(\"Ground\", upper, lower, \"soil\");",
+            "  };",
+            "  Object outside = new Band(\"Ground\", upper, lower, \"sand\");",
+            "}"));
+  }
 }
