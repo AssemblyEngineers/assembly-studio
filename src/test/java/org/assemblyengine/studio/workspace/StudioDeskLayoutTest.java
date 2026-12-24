@@ -270,6 +270,57 @@ class StudioDeskLayoutTest {
     }
   }
 
+  /// Swing puts a released divider back at the pixel the pointer left it, which after a window
+  /// resize is another share. A press and release chooses nothing.
+  @Test
+  @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
+  void aClickThatSpansAWindowResizeChoosesNothing() throws Exception {
+    var frame =
+        onEdt(() -> {
+          owner = open(Theme.DARK);
+          var window = new JFrame("Pane click test");
+          window.setAutoRequestFocus(false);
+          window.setContentPane(owner);
+          window.setSize(1440, 900);
+          window.setVisible(true);
+          return window;
+        });
+    try {
+      await("demo site is loaded", () -> !owner.loading());
+      var pair = new JSplitPane[1];
+      var saved = new PaneLayout.Sizes[1];
+      SwingUtilities.invokeAndWait(() -> {
+        var dock = owner.dockHost();
+        var defaults = dock.sizes();
+        dock.sizes(new PaneLayout.Sizes(defaults.left(), defaults.right(), .5, defaults.bottom()));
+        frame.validate();
+        var mode = PaneResize.start(dock, text -> {}, () -> {});
+        pair[0] = choosePair(mode);
+        mode.finish(false);
+        saved[0] = dock.sizes();
+        post(((BasicSplitPaneUI) pair[0].getUI()).getDivider(), MouseEvent.MOUSE_PRESSED, 3);
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        frame.setSize(1700, 900);
+        frame.validate();
+      });
+      await("the window is resized", () -> owner.dockHost().component().getWidth() > 1600);
+      SwingUtilities.invokeAndWait(() -> {
+        frame.validate();
+        post(((BasicSplitPaneUI) pair[0].getUI()).getDivider(), MouseEvent.MOUSE_RELEASED, 3);
+      });
+      // The release asks for layout, and the test leaves it to the event queue as the app does.
+      SwingUtilities.invokeAndWait(() -> {});
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(saved[0], owner.dockHost().sizes());
+        int extent = pair[0].getWidth() - pair[0].getDividerSize();
+        assertEquals(.5 * extent, pair[0].getDividerLocation(), 1, "back where the share puts it");
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(frame::dispose);
+    }
+  }
+
   private static void post(Component divider, int id, int x) {
     Toolkit.getDefaultToolkit()
         .getSystemEventQueue()
