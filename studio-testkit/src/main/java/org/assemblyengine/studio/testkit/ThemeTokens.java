@@ -24,9 +24,11 @@ final class ThemeTokens implements Tokens {
   private final Map<String, Font> types = new HashMap<>();
   private final Map<String, Integer> sizes = new HashMap<>();
   private final java.util.function.Function<Runnable, Registration> listeners;
+  final String theme;
 
   ThemeTokens(String theme, java.util.function.Function<Runnable, Registration> listeners) {
     if (!THEMES.contains(theme)) throw new IllegalArgumentException("Unknown theme: " + theme);
+    this.theme = theme;
     this.listeners = listeners;
     for (var item : array(object(ROOT.get("color")).get("tokens"))) {
       var token = object(item);

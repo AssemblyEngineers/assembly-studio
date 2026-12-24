@@ -154,7 +154,7 @@ The benchmark measures Swing event dispatch latency offscreen on a temporary cop
 ## Project layout
 
 - [Desktop application](src/main/java/org/assemblyengine/studio) and [shared Studio library](app) contain the workspace, editor, previews and command integration.
-- [Studio API](studio-api) defines extension contributions. [Studio testkit](studio-testkit) checks module cleanup, token use and pane rendering. Use matching versions of both. Run `./gradlew publishAllPublicationsToStagingRepository` to stage them in `build/api-repository/`.
+- [Studio API](studio-api) defines extension contributions. [Studio testkit](studio-testkit) checks module cleanup and token use, reads back overlays and profiles, and renders panes, profiles, overlays and pictures without a window. Use matching versions of both. Run `./gradlew publishAllPublicationsToStagingRepository` to stage them in `build/api-repository/`.
 - [Contracts](contracts) contains the annotations schema and the Engine schemas used by Studio.
 - [Design tokens](app/src/main/resources/org/assemblyengine/studio/theme/tokens.json) define colors, typography, spacing and sizes for all three themes. The [design system](docs/design-system.md) explains how to use them, and [visual review](docs/visual-review.md) covers the screenshot tasks.
 
