@@ -19,7 +19,9 @@ import java.util.function.Predicate;
 import javax.swing.Box;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Controls;
 import org.assemblyengine.studio.api.Jobs;
@@ -216,6 +218,7 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
               host::openReceipt,
               ExtensionWorkspace.this::pickElement,
               shapeServices(host, componentId, selected, language),
+              hostActions(host.commands()),
               () -> closeServices(componentId, job, edit));
       return new ModuleContext(site, selected, camera, services, ExtensionWorkspace.this::report);
     }
@@ -234,6 +237,20 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     public void loadNotices(List<Notice> notices) {
       showLoadNotices(notices);
     }
+  }
+
+  static ModuleContext.HostActions hostActions(ActionContext commands) {
+    return new ModuleContext.HostActions() {
+      @Override
+      public Optional<String> unavailableReason(String actionId) {
+        return Optional.ofNullable(commands.unavailableReason(actionId));
+      }
+
+      @Override
+      public void run(String actionId) {
+        MenuBars.dispatch(commands, actionId);
+      }
+    };
   }
 
   private Jobs moduleJobs(String componentId, ExtensionJobs job) {

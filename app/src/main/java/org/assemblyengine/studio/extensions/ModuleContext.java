@@ -37,6 +37,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Background;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Controls;
@@ -66,6 +67,15 @@ public final class ModuleContext implements StudioContext {
   private static final String TOOL = ".tool.";
   private static final String PANE = ".pane.";
   private static final String KIT_OPEN = ".kit-open";
+  // Each opens a dialog of Studio's that asks before it changes a local file. None changes a world.
+  private static final Set<String> HOST_ACTIONS =
+      Set.of(
+          "kit.new",
+          "kit.new-section",
+          "kit.duplicate-section",
+          "kit.rename-section",
+          "kit.delete-section",
+          "kit.add-role");
 
   private final Map<String, Contributions.Pane> panes = new LinkedHashMap<>();
   private final Map<String, Contributions.Action> actions = new LinkedHashMap<>();
@@ -442,6 +452,15 @@ public final class ModuleContext implements StudioContext {
     }
   }
 
+  /// Studio's own commands that a module may ask for, as the window has them.
+  public interface HostActions {
+    /// Why the command can't run now, or empty while it can.
+    Optional<String> unavailableReason(String actionId);
+
+    /// Runs the command as its menu item does.
+    void run(String actionId);
+  }
+
   /// Application services owned by this context, never shared between module identities.
   public record Services(
       String componentId,
@@ -455,6 +474,7 @@ public final class ModuleContext implements StudioContext {
       Predicate<String> openReceipt,
       Function<Controls.PickRequest, Registration> elementPicker,
       ShapeServices shapes,
+      HostActions hostActions,
       Registration owner) {
     public Services {
       Objects.requireNonNull(componentId);
@@ -468,6 +488,7 @@ public final class ModuleContext implements StudioContext {
       Objects.requireNonNull(openReceipt);
       Objects.requireNonNull(elementPicker);
       Objects.requireNonNull(shapes);
+      Objects.requireNonNull(hostActions);
       Objects.requireNonNull(owner);
     }
   }
@@ -586,6 +607,28 @@ public final class ModuleContext implements StudioContext {
   private Optional<String> shapeToolUnavailable(Contributions.ShapeTool tool) {
     requireActiveEdt();
     return Objects.requireNonNull(services.shapes().unavailable().apply(tool));
+  }
+
+  @Override
+  public void runHostAction(String actionId) {
+    requireActiveEdt();
+    requireHostAction(actionId);
+    // Later, so that a dialog the command opens is never inside the module's guarded callback.
+    SwingUtilities.invokeLater(() -> {
+      if (!closed) services.hostActions().run(actionId);
+    });
+  }
+
+  @Override
+  public Optional<String> hostActionUnavailableReason(String actionId) {
+    requireActiveEdt();
+    requireHostAction(actionId);
+    return services.hostActions().unavailableReason(actionId);
+  }
+
+  private static void requireHostAction(String actionId) {
+    if (!HOST_ACTIONS.contains(Objects.requireNonNull(actionId)))
+      throw new IllegalArgumentException("A module can’t run the command " + actionId);
   }
 
   @Override

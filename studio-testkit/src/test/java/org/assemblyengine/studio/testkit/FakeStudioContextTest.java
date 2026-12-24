@@ -35,6 +35,25 @@ import org.junit.jupiter.api.Test;
 
 class FakeStudioContextTest {
   @Test
+  void aCommandAModuleAsksForIsRecordedWithTheReasonTheTestSets() {
+    Edt.call(() -> {
+      var context = new FakeStudioContext();
+      context.runHostAction("kit.new");
+      context.runHostAction("kit.add-role");
+      assertEquals(List.of("kit.new", "kit.add-role"), context.hostActionRuns());
+
+      assertTrue(context.hostActionUnavailableReason("kit.add-role").isEmpty());
+      context.hostActionReason("kit.add-role", "Open a kit first.");
+      assertEquals(
+          "Open a kit first.", context.hostActionUnavailableReason("kit.add-role").orElseThrow());
+      context.hostActionReason("kit.add-role", null);
+      assertTrue(context.hostActionUnavailableReason("kit.add-role").isEmpty());
+      context.close();
+      return null;
+    });
+  }
+
+  @Test
   void aFormatPublicationRetiresThePreviousHandleEvenForTheSameObject() {
     Edt.call(() -> {
       var context = new FakeStudioContext();

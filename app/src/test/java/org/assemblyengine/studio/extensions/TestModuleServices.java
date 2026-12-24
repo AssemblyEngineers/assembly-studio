@@ -21,6 +21,8 @@ final class TestModuleServices implements Jobs, ProposedEdits, Registration {
   final List<Contributions.ShapeTool> shapeDrawings = new ArrayList<>();
   Optional<Contributions.LevelSettings> levelSettings = Optional.empty();
   Optional<String> shapeToolUnavailable = Optional.empty();
+  final List<String> hostRuns = new ArrayList<>();
+  String hostReason;
   boolean closed;
 
   ModuleContext.Services bindings() {
@@ -48,6 +50,17 @@ final class TestModuleServices implements Jobs, ProposedEdits, Registration {
         },
         new ModuleContext.ShapeServices(
             tool -> shapeToolUnavailable, shapeDrawings::add, address -> levelSettings),
+        new ModuleContext.HostActions() {
+          @Override
+          public Optional<String> unavailableReason(String actionId) {
+            return Optional.ofNullable(hostReason);
+          }
+
+          @Override
+          public void run(String actionId) {
+            hostRuns.add(actionId);
+          }
+        },
         this);
   }
 
