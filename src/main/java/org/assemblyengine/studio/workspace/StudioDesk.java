@@ -33,6 +33,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.concurrent.Executor;
+import java.util.function.Supplier;
 import javax.swing.AbstractAction;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
@@ -403,13 +404,16 @@ public final class StudioDesk extends StudioPanel
         JSplitPane.DIVIDER_LOCATION_PROPERTY,
         event -> {
           int by = dividerEvent(split);
-          if (by == MouseEvent.MOUSE_DRAGGED) remember(split);
+          if (by == MouseEvent.MOUSE_DRAGGED) {
+            split.putClientProperty(PaneResize.PENDING, null);
+            remember(split);
+          }
           // Swing puts a released divider back at the pixel the pointer left it, which after a
           // window resize is another share, so the divider is placed again.
           else if (by == MouseEvent.MOUSE_RELEASED) revalidate();
         });
     split.putClientProperty(Splitter.DEFAULT_LOCATION, (Runnable) () -> resetDivider(split));
-    split.putClientProperty(PaneResize.SAVE, (Runnable) () -> remember(split));
+    split.putClientProperty(PaneResize.READ, (Supplier<Runnable>) () -> read(split));
   }
 
   /// The id of the pointer event on the split's divider that is moving it, or 0. Swing also moves
@@ -1570,21 +1574,30 @@ public final class StudioDesk extends StudioPanel
   }
 
   private void remember(Splitter split) {
+    read(split).run();
+  }
+
+  /// Reads where the divider of `split` stands, and returns what records it.
+  private Runnable read(Splitter split) {
     int extent =
         (split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT
                 ? split.getWidth()
                 : split.getHeight())
             - split.getDividerSize();
     int value = split.getDividerLocation();
-    if (value <= 0 || value >= extent) return;
-    revision++;
+    if (value <= 0 || value >= extent) return () -> {};
     double share = (double) value / extent;
-    saved =
-        new PaneLayout.Sizes(
-            split == body ? value : saved.left(),
-            split == tools ? extent - value : saved.right(),
-            split == pair ? share : saved.editor(),
-            split == work ? 1 - share : saved.bottom());
+    // A stepped pair keeps its share while the room beside it changes.
+    if (split == pair) split.setResizeWeight(share);
+    return () -> {
+      revision++;
+      saved =
+          new PaneLayout.Sizes(
+              split == body ? value : saved.left(),
+              split == tools ? extent - value : saved.right(),
+              split == pair ? share : saved.editor(),
+              split == work ? 1 - share : saved.bottom());
+    };
   }
 
   @Override

@@ -34,6 +34,7 @@ public final class WorkspaceLayout {
   private boolean sizesLoaded;
   private boolean closed;
   private PaneResize resize;
+  private Runnable afterResize = () -> {};
   // A null choice lets the width decide. A narrow window suspends the pin without changing it.
   private Boolean inspectorPin;
   private Consumer<Boolean> pinChosen = choice -> {};
@@ -67,15 +68,31 @@ public final class WorkspaceLayout {
         .result()
         .whenCompleteAsync(
             (sizes, failure) -> {
-              if (closed || failure != null) return;
-              // A keyboard resize owns the dividers until it ends.
-              if (resize != null) return;
-              // Fitting the first window is provisional. What the builder chose while the read was
-              // out stands, and the rest is as remembered.
-              if (sizes != null) dock.sizes(sizes.with(dock.chosenSizes(), dock.sizes()));
-              sizesLoaded = true;
+              if (failure == null) takeRemembered(sizes);
             },
             SwingUtilities::invokeLater);
+  }
+
+  /// Takes the remembered sizes once no divider is being moved, by the pointer or the keyboard.
+  private void takeRemembered(PaneLayout.Sizes sizes) {
+    dock.whenDividersFree(() -> {
+      if (closed) return;
+      if (resize != null) {
+        afterResize = () -> takeRemembered(sizes);
+        return;
+      }
+      // Fitting the first window is provisional. What the builder chose while the read was out
+      // stands, and the rest is as remembered.
+      if (sizes != null) dock.sizes(sizes.with(dock.chosenSizes(), dock.sizes()));
+      sizesLoaded = true;
+    });
+  }
+
+  private void resizeEnded() {
+    resize = null;
+    var next = afterResize;
+    afterResize = () -> {};
+    next.run();
   }
 
   public void reset() {
@@ -85,7 +102,7 @@ public final class WorkspaceLayout {
 
   public void resizeWithKeyboard() {
     if (resize == null) {
-      resize = PaneResize.start(dock, status::message, () -> resize = null);
+      resize = PaneResize.start(dock, status::message, this::resizeEnded);
       if (resize != null) dock.paneResizeStarted();
     }
   }

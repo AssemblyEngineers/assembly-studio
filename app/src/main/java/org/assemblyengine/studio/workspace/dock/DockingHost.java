@@ -48,6 +48,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import javax.swing.BorderFactory;
 import javax.swing.Icon;
 import javax.swing.JButton;
@@ -129,8 +130,10 @@ public final class DockingHost extends StudioPanel implements DockHost {
   /// an applied arrangement and a layout reset change it.
   private double editorShare = Double.NaN;
 
-  /// The divider the pointer holds, or null.
-  private Component heldDivider;
+  private final DividerGrip grip = new DividerGrip(this::letGoOfDivider);
+
+  /// Whether the splits inside a moved divider are being placed, which leaves a stepped one alone.
+  private boolean placingInside;
 
   /// Whether a fit of the editor's share waits for the held divider to be released.
   private boolean fitWaiting;
@@ -472,12 +475,37 @@ public final class DockingHost extends StudioPanel implements DockHost {
         || !(panel.getLeft() instanceof DockedTabbedPanel tabs)
         || tabs.getDockables().stream()
             .noneMatch(wrapper -> wrapper.getDockable().getPersistentID().equals("site"))) return;
-    var minimum = tabs.getMinimumSize();
-    int width = DockOverlay.px("dock-navigation-min-width");
-    if (minimum.width != width) tabs.setMinimumSize(new Dimension(width, minimum.height));
+    int width = limitNavigation(tabs);
     split.setResizeWeight(0);
     if (!compact && split.getWidth() > width && split.getDividerLocation() < width)
       split.setDividerLocation(width);
+  }
+
+  /// Gives the task slot the least width its divider can leave it.
+  ///
+  /// @return that width
+  private int limitNavigation(Component slot) {
+    int width = Math.max(DockOverlay.px("dock-navigation-min-width"), navigationMinimum());
+    var minimum = slot.getMinimumSize();
+    if (slot instanceof JComponent part && minimum.width != width)
+      part.setMinimumSize(new Dimension(width, minimum.height));
+    return width;
+  }
+
+  /// The least width the pane in front of the task slot needs, whether or not the slot is folded,
+  /// so that folding it cannot change whether it folds.
+  private int navigationMinimum() {
+    for (var spec : layout.left()) {
+      var group = group(spec);
+      if (group != null && spec.id().equals(group.getSelectedTabID()))
+        return PaneLayout.taskMinimum(spec.id());
+    }
+    return 0;
+  }
+
+  /// The task slot's width: the one chosen, or more while the pane in front needs it.
+  private int navigationShown() {
+    return Math.max(navigationWidth, navigationMinimum());
   }
 
   private static void styleTabbedPanel(DockedTabbedPanel panel) {
@@ -843,7 +871,8 @@ public final class DockingHost extends StudioPanel implements DockHost {
   private double editorShare() {
     return Double.isNaN(editorShare)
         ? PaneLayout.freshEditorShare(
-            Math.max(0, getWidth() - DockOverlay.px("stripe-width") - navigationWidth), getWidth())
+            Math.max(0, getWidth() - DockOverlay.px("stripe-width") - navigationShown()),
+            getWidth())
         : editorShare;
   }
 
@@ -871,10 +900,14 @@ public final class DockingHost extends StudioPanel implements DockHost {
     trackDivider(
         pane,
         PaneLayout.Size.EDITOR,
-        () ->
-            editorShare =
-                DividerSizing.leadingShare(
-                    pane.getDividerLocation(), previewExtent(pane), editorShare));
+        () -> {
+          double kept =
+              DividerSizing.leadingShare(
+                  pane.getDividerLocation(), previewExtent(pane), editorShare);
+          // A stepped pair keeps its share while the room beside it changes.
+          if (kept > 0) pane.setResizeWeight(kept);
+          return () -> editorShare = kept;
+        });
   }
 
   /// The share of the pair the Plan pane hides, so the preview starts at its edge.
@@ -895,7 +928,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
   }
 
   private boolean compactColumn() {
-    return PaneLayout.compact(getWidth(), navigationWidth, rightColumn(), shapeSelected);
+    return PaneLayout.compact(getWidth(), navigationShown(), rightColumn(), shapeSelected);
   }
 
   private boolean stackedColumn() {
@@ -963,7 +996,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
   private void fit() {
     if (!usable()) return;
     // Placing them now would take a divider out from under the pointer.
-    if (heldDivider != null) {
+    if (grip.held()) {
       fitWaiting = true;
       return;
     }
@@ -972,86 +1005,83 @@ public final class DockingHost extends StudioPanel implements DockHost {
 
   /// Records the sizes a person gives `pane`'s divider, and places the splits inside it again
   /// whenever it moves.
-  private void trackDivider(JSplitPane pane, PaneLayout.Size size, Runnable save) {
+  ///
+  /// @param read reads where the divider stands and returns what records it
+  private void trackDivider(JSplitPane pane, PaneLayout.Size size, Supplier<Runnable> read) {
     if (pane.getClientProperty(SPLIT_TRACKER) != null) return;
     pane.putClientProperty(SPLIT_TRACKER, Boolean.TRUE);
-    // Keyboard resize commits through the same operation as a mouse release.
-    pane.putClientProperty(
-        PaneResize.SAVE,
-        (Runnable)
+    Supplier<Runnable> choice =
+        () -> {
+          var record = read.get();
+          return () -> {
+            chosen.add(size);
+            record.run();
+          };
+        };
+    pane.putClientProperty(PaneResize.READ, choice);
+    pane.putClientProperty(PaneResize.SAVE, (Runnable) () -> choice.get().run());
+    grip.watch(
+        pane,
+        new DividerGrip.Drag(
+            this::snapshot,
+            // The divider is the builder's from the first drag, so nothing remembered replaces it.
             () -> {
-              chosen.add(size);
-              save.run();
-            });
-    watchGrip(pane);
-    // A theme switch or a move of the split gives it a new divider.
-    pane.addPropertyChangeListener("UI", event -> watchGrip(pane));
+              pane.putClientProperty(PaneResize.PENDING, null);
+              choice.get().run();
+            },
+            () -> {
+              pane.putClientProperty(PaneResize.PENDING, null);
+              if (pane.getClientProperty(PaneResize.SAVE) instanceof Runnable commit) commit.run();
+            }));
     pane.addPropertyChangeListener(
         JSplitPane.DIVIDER_LOCATION_PROPERTY,
         event -> SwingUtilities.invokeLater(() -> placeInside(pane)));
   }
 
-  private void watchGrip(JSplitPane pane) {
-    if (!(pane.getUI() instanceof BasicSplitPaneUI ui) || ui.getDivider() == null) return;
-    var pointer =
-        new MouseAdapter() {
-          private int pressedAt;
-          private boolean dragged;
-
-          @Override
-          public void mousePressed(MouseEvent event) {
-            pressedAt = pane.getDividerLocation();
-            dragged = false;
-            heldDivider = event.getComponent();
-          }
-
-          @Override
-          public void mouseDragged(MouseEvent event) {
-            dragged = true;
-          }
-
-          // Where a limited divider stands is not a choice. A window resize under a click moves it
-          // too, so the pointer has to have moved it.
-          @Override
-          public void mouseReleased(MouseEvent event) {
-            if (dragged
-                && pane.getDividerLocation() != pressedAt
-                && pane.getClientProperty(PaneResize.SAVE) instanceof Runnable commit) commit.run();
-            letGoOfDivider();
-          }
-        };
-    var divider = ui.getDivider();
-    divider.addMouseListener(pointer);
-    divider.addMouseMotionListener(pointer);
-    // AWT drops the release of a divider removed under the pointer, so its removal lets go too. A
-    // new split removes one, and so does a theme switch or a move of the split, which both give the
-    // split a new divider.
-    divider.addHierarchyListener(event -> {
-      if (heldDivider == divider && !divider.isDisplayable()) letGoOfDivider();
-    });
-  }
-
   /// A divider changes the room of the splits inside it, such as the editor and preview beside the
-  /// Site pane. They are placed again from their chosen sizes. The one that moved stays where it
-  /// is, since a keyboard step is not recorded until it is kept.
+  /// Site pane. They are placed again from their chosen sizes, except those a keyboard resize has
+  /// stepped. The one that moved stays where it is, since a keyboard step is not recorded until it
+  /// is kept.
   private void placeInside(JSplitPane moved) {
     if (!usable() || !(moved.getParent() instanceof DockedSplitPanel panel)) return;
-    if (heldDivider != null && heldDivider.getParent() != moved) {
+    if (grip.held() && !grip.holds(moved)) {
       fitWaiting = true;
       return;
     }
     layoutTree(panel);
-    setShares(moved.getLeftComponent());
-    setShares(moved.getRightComponent());
+    placingInside = true;
+    try {
+      setShares(moved.getLeftComponent());
+      setShares(moved.getRightComponent());
+    } finally {
+      placingInside = false;
+    }
     layoutTree(panel);
   }
 
+  /// Returns what puts the sizes and the choices back as they are now.
+  private Runnable snapshot() {
+    var marked = Set.copyOf(chosen);
+    var sizes = sizes();
+    return () -> {
+      chosen.retainAll(marked);
+      navigationWidth = sizes.left();
+      propertiesWidth = sizes.right();
+      editorShare = sizes.editor();
+      bottomShare = sizes.bottom();
+    };
+  }
+
   private void letGoOfDivider() {
-    heldDivider = null;
     if (fitWaiting) {
       fitWaiting = false;
       fitLater();
     }
+  }
+
+  @Override
+  public void whenDividersFree(Runnable action) {
+    grip.whenFree(action);
   }
 
   private CollapsedColumn fold(CollapsedColumn current, DockedSplitPanel split, boolean first) {
@@ -1082,6 +1112,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
 
   private void placeSplit(DockedSplitPanel panel) {
     var split = panel.getSplitPane();
+    if (placingInside && split.getClientProperty(PaneResize.PENDING) != null) return;
     var role =
         SplitRole.of(
             regionsIn(split.getLeftComponent()),
@@ -1107,10 +1138,15 @@ public final class DockingHost extends StudioPanel implements DockHost {
 
   private double navigationShare(JSplitPane split) {
     int extent = Math.max(1, split.getWidth() - split.getDividerSize());
-    var task = selectedTaskPane();
-    if (task != null) navigationWidth = Math.max(navigationWidth, PaneLayout.taskMinimum(task));
-    double share = Math.min(0.9, navigationWidth / (double) extent);
-    trackDivider(split, PaneLayout.Size.LEFT, () -> navigationWidth = split.getDividerLocation());
+    limitNavigation(split.getLeftComponent());
+    double share = Math.min(0.9, navigationShown() / (double) extent);
+    trackDivider(
+        split,
+        PaneLayout.Size.LEFT,
+        () -> {
+          int width = split.getDividerLocation();
+          return () -> navigationWidth = width;
+        });
     return share;
   }
 
@@ -1120,7 +1156,17 @@ public final class DockingHost extends StudioPanel implements DockHost {
     tools.setMinimumSize(new Dimension(DockOverlay.px("dock-properties-min-width"), 0));
     split.setResizeWeight(1);
     double share = Math.max(0.1, 1 - propertiesWidth / (double) extent);
-    trackDivider(split, PaneLayout.Size.RIGHT, () -> propertiesWidth = tools.getWidth());
+    trackDivider(
+        split,
+        PaneLayout.Size.RIGHT,
+        // From the divider, since the column's own width waits for a layout.
+        () -> {
+          int width =
+              Math.max(
+                  tools.getMinimumSize().width,
+                  split.getWidth() - split.getDividerSize() - split.getDividerLocation());
+          return () -> propertiesWidth = width;
+        });
     return share;
   }
 
@@ -1129,12 +1175,14 @@ public final class DockingHost extends StudioPanel implements DockHost {
     trackDivider(
         split,
         PaneLayout.Size.BOTTOM,
-        () ->
-            bottomShare =
-                DividerSizing.trailingShare(
-                    split.getDividerLocation(),
-                    split.getHeight() - split.getDividerSize(),
-                    bottomShare));
+        () -> {
+          double kept =
+              DividerSizing.trailingShare(
+                  split.getDividerLocation(),
+                  split.getHeight() - split.getDividerSize(),
+                  bottomShare);
+          return () -> bottomShare = kept;
+        });
     return share;
   }
 
@@ -1240,9 +1288,9 @@ public final class DockingHost extends StudioPanel implements DockHost {
     // applies it again after the next layout, so measuring it against the host would bring the
     // column back narrower than the width placeDividers gives it.
     int room = root != null && root.getWidth() > 0 ? root.getWidth() - grab() : getWidth();
-    return navigationWidth
-        / (double)
-            Math.max(PaneLayout.compactWidth(navigationWidth, rightColumn(), shapeSelected), room);
+    int width = navigationShown();
+    return width
+        / (double) Math.max(PaneLayout.compactWidth(width, rightColumn(), shapeSelected), room);
   }
 
   private void dockLeft() {
@@ -1419,10 +1467,8 @@ public final class DockingHost extends StudioPanel implements DockHost {
     overlay.dismiss();
     nameTabsLater();
     Docking.display(dockable);
-    if (spec.region() == PaneRegion.LEFT && navigationWidth < PaneLayout.taskMinimum(id)) {
-      navigationWidth = PaneLayout.taskMinimum(id);
+    if (spec.region() == PaneRegion.LEFT && navigationWidth < PaneLayout.taskMinimum(id))
       placeDividers();
-    }
   }
 
   /// Docks a pane that is in no window into a region of the main window: back beside a pane of that

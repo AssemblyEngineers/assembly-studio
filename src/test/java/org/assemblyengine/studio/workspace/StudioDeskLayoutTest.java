@@ -30,6 +30,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.FutureTask;
@@ -211,6 +212,145 @@ class StudioDeskLayoutTest {
           dock.sizes().editor(),
           1e-9);
     });
+  }
+
+  /// A step on one divider changes the room of those inside it, which keeps the share or width each
+  /// was given.
+  @Test
+  void keyboardStepsOnEveryDividerAreAllKeptOrAllPutBack() throws Exception {
+    var root = mountDesk();
+    await("demo site is loaded", () -> !owner.loading());
+    SwingUtilities.invokeAndWait(() -> {
+      var dock = owner.dockHost();
+      resize(root, 1600, 900);
+      owner.run("view.pin-inspector");
+      dock.showPane("run");
+      layout(root);
+      var splits = PaneResize.dividers(owner);
+      assertEquals(4, splits.size(), "the task slot, pair, right column and drawer dividers");
+      var before = dock.sizes();
+      // Swing shares out new room by a split's weight only once the split has painted.
+      var image = new BufferedImage(1600, 900, BufferedImage.TYPE_INT_ARGB);
+      var graphics = image.createGraphics();
+      root.paint(graphics);
+      graphics.dispose();
+      layout(root);
+      for (int end : List.of(KeyEvent.VK_ESCAPE, KeyEvent.VK_ENTER)) {
+        var at = splits.stream().map(JSplitPane::getDividerLocation).toList();
+        var mode = PaneResize.start(dock, text -> {}, () -> {});
+        var given = new LinkedHashMap<JSplitPane, Double>();
+        // The pair first, so that every later step changes its room.
+        var pair = choosePair(mode);
+        given.put(pair, step(mode, pair));
+        for (int i = 0; i < splits.size(); i++) {
+          resizeKey(mode, KeyEvent.VK_TAB);
+          var split = mode.current();
+          if (split != pair) given.put(split, step(mode, split));
+        }
+        given.forEach((split, value) ->
+            assertEquals(value, shown(split), split == pair ? .01 : 1, "stays where stepped"));
+        resizeKey(mode, end);
+        layout(root);
+        if (end == KeyEvent.VK_ESCAPE) {
+          assertEquals(before, dock.sizes());
+          assertEquals(
+              at, splits.stream().map(JSplitPane::getDividerLocation).toList(), "put back");
+        } else {
+          given.forEach((split, value) -> {
+            assertNotEquals(sizeGiven(before, split), value, "stepped");
+            assertEquals(value, sizeGiven(dock.sizes(), split), 1e-9, "kept");
+          });
+        }
+      }
+    });
+  }
+
+  private double step(PaneResize mode, JSplitPane split) {
+    int key =
+        split.getOrientation() == JSplitPane.VERTICAL_SPLIT
+            ? KeyEvent.VK_UP
+            : isTaskSlot(split) ? KeyEvent.VK_RIGHT : KeyEvent.VK_LEFT;
+    int before = split.getDividerLocation();
+    for (int i = 0; i < 3; i++) {
+      resizeKey(mode, key);
+      // A window lays out what is inside a moved divider, and nothing above it.
+      layout(split);
+    }
+    assertNotEquals(before, split.getDividerLocation(), "moved");
+    return shown(split);
+  }
+
+  private double shown(JSplitPane split) {
+    int extent =
+        (split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT
+                ? split.getWidth()
+                : split.getHeight())
+            - split.getDividerSize();
+    int location = split.getDividerLocation();
+    if (split.getOrientation() == JSplitPane.VERTICAL_SPLIT) return 1 - location / (double) extent;
+    if (isPair(split)) return location / (double) extent;
+    return isTaskSlot(split) ? location : extent - location;
+  }
+
+  private double sizeGiven(PaneLayout.Sizes sizes, JSplitPane split) {
+    if (split.getOrientation() == JSplitPane.VERTICAL_SPLIT) return sizes.bottom();
+    if (isPair(split)) return sizes.editor();
+    return isTaskSlot(split) ? sizes.left() : sizes.right();
+  }
+
+  private boolean isPair(JSplitPane split) {
+    return split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT
+        && SwingUtilities.isDescendingFrom(owner.editorPanel(), split.getLeftComponent())
+        && SwingUtilities.isDescendingFrom(owner.view3dPane(), split.getRightComponent())
+        && !SwingUtilities.isDescendingFrom(owner.view3dPane(), split.getLeftComponent());
+  }
+
+  private boolean isTaskSlot(JSplitPane split) {
+    return SwingUtilities.isDescendingFrom(owner.editorPanel(), split.getRightComponent());
+  }
+
+  @Test
+  @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
+  void aDragDuringAKeyboardResizeStandsOverTheStep() throws Exception {
+    var frame =
+        onEdt(() -> {
+          owner = open(Theme.DARK);
+          var window = new JFrame("Pane drag and step test");
+          window.setAutoRequestFocus(false);
+          window.setContentPane(owner);
+          window.setSize(1440, 900);
+          window.setVisible(true);
+          return window;
+        });
+    try {
+      await("demo site is loaded", () -> !owner.loading());
+      var mode = new PaneResize[1];
+      var pair = new JSplitPane[1];
+      var dragged = new double[1];
+      SwingUtilities.invokeAndWait(() -> {
+        frame.validate();
+        mode[0] = PaneResize.start(owner.dockHost(), text -> {}, () -> {});
+        pair[0] = choosePair(mode[0]);
+        resizeKey(mode[0], KeyEvent.VK_LEFT);
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        pair[0].validate();
+        var divider = ((BasicSplitPaneUI) pair[0].getUI()).getDivider();
+        post(divider, MouseEvent.MOUSE_PRESSED, 3);
+        post(divider, MouseEvent.MOUSE_DRAGGED, -97);
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        pair[0].validate();
+        post(((BasicSplitPaneUI) pair[0].getUI()).getDivider(), MouseEvent.MOUSE_RELEASED, 3);
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        dragged[0] = owner.dockHost().sizes().editor();
+        resizeKey(mode[0], KeyEvent.VK_ENTER);
+        assertEquals(dragged[0], owner.dockHost().sizes().editor());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(frame::dispose);
+    }
   }
 
   /// The desk records a drag only while the pointer's own event is being dispatched, so the drag

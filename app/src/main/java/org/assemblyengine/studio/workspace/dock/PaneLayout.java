@@ -32,7 +32,8 @@ public record PaneLayout(
   }
 
   /// The narrowest a task pane in the left slot stays readable: Inspector's fields need more than
-  /// the Site tree. Switching the slot keeps its width unless the pane coming in needs more.
+  /// the Site tree. Switching the slot keeps its width unless the pane coming in needs more, and
+  /// the slot then shows at this width without the builder having chosen it.
   public static int taskMinimum(String id) {
     return id.equals("inspector") ? DockOverlay.px("dock-properties-min-width") : 0;
   }

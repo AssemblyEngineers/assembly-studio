@@ -1331,6 +1331,510 @@ class DockingHostTest {
     assertEquals(new PaneLayout.Sizes(300, 395, chosen[0], .39), store.readSizes());
   }
 
+  @Test
+  void aDragOfEachDividerChoosesItsOwnSize() throws Exception {
+    for (var size : PaneLayout.Size.values()) {
+      openEveryRegion();
+      var before = new PaneLayout.Sizes[1];
+      SwingUtilities.invokeAndWait(() -> {
+        before[0] = host.sizes();
+        drag(divider(size), toward(size));
+      });
+      drain();
+      SwingUtilities.invokeAndWait(() -> assertOnly(size, before[0]));
+    }
+  }
+
+  @Test
+  void aKeptStepOfEachDividerChoosesItsOwnSize() throws Exception {
+    for (var size : PaneLayout.Size.values()) {
+      openEveryRegion();
+      var before = new PaneLayout.Sizes[1];
+      SwingUtilities.invokeAndWait(() -> {
+        before[0] = host.sizes();
+        var mode = PaneResize.start(host, text -> {}, () -> {});
+        step(mode, size);
+        resizeKey(mode, KeyEvent.VK_ENTER);
+      });
+      drain();
+      SwingUtilities.invokeAndWait(() -> assertOnly(size, before[0]));
+    }
+  }
+
+  /// A step on one divider changes the room of those inside it, which keeps the share or width each
+  /// was given.
+  @Test
+  void stepsOnEveryDividerAreAllKeptOrAllPutBack() throws Exception {
+    var order =
+        List.of(
+            PaneLayout.Size.EDITOR,
+            PaneLayout.Size.LEFT,
+            PaneLayout.Size.BOTTOM,
+            PaneLayout.Size.RIGHT);
+    for (int end : List.of(KeyEvent.VK_ENTER, KeyEvent.VK_ESCAPE)) {
+      openEveryRegion();
+      var before = new PaneLayout.Sizes[1];
+      var at = new java.util.ArrayList<Integer>();
+      var given = new java.util.EnumMap<PaneLayout.Size, Double>(PaneLayout.Size.class);
+      var mode = new PaneResize[1];
+      SwingUtilities.invokeAndWait(() -> {
+        before[0] = host.sizes();
+        order.forEach(size -> at.add(divider(size).getDividerLocation()));
+        mode[0] = PaneResize.start(host, text -> {}, () -> {});
+      });
+      for (var size : order) {
+        SwingUtilities.invokeAndWait(() -> {
+          step(mode[0], size);
+          given.put(size, DockAreaTest.givenBy(divider(size), size));
+        });
+        drain();
+      }
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(
+            given.get(PaneLayout.Size.EDITOR),
+            DockAreaTest.givenBy(pair(), PaneLayout.Size.EDITOR),
+            .01,
+            "the stepped pair stays while the others move");
+        resizeKey(mode[0], end);
+      });
+      drain();
+      SwingUtilities.invokeAndWait(() -> {
+        if (end == KeyEvent.VK_ESCAPE) {
+          assertEquals(before[0], host.sizes());
+          assertEquals(java.util.Set.of(), host.chosenSizes());
+          assertEquals(
+              at,
+              order.stream().map(size -> divider(size).getDividerLocation()).toList(),
+              "put back");
+          return;
+        }
+        assertEquals(java.util.EnumSet.allOf(PaneLayout.Size.class), host.chosenSizes());
+        for (var size : order) {
+          assertEquals(
+              given.get(size),
+              DockAreaTest.sizeOf(host.sizes(), size),
+              tolerance(size),
+              "kept " + size);
+          assertEquals(
+              given.get(size),
+              DockAreaTest.givenBy(divider(size), size),
+              tolerance(size),
+              "shows " + size);
+        }
+      });
+    }
+  }
+
+  @Test
+  void aDragDuringAKeyboardResizeStandsOverTheSteps() throws Exception {
+    for (var size : PaneLayout.Size.values()) {
+      openEveryRegion();
+      var mode = new PaneResize[1];
+      var dragged = new double[1];
+      SwingUtilities.invokeAndWait(() -> {
+        mode[0] = PaneResize.start(host, text -> {}, () -> {});
+        step(mode[0], size);
+      });
+      drain();
+      SwingUtilities.invokeAndWait(() -> {
+        drag(divider(size), toward(size));
+        dragged[0] = DockAreaTest.givenBy(divider(size), size);
+      });
+      drain();
+      SwingUtilities.invokeAndWait(() -> {
+        resizeKey(mode[0], KeyEvent.VK_ENTER);
+        assertEquals(
+            dragged[0], DockAreaTest.sizeOf(host.sizes(), size), tolerance(size), size.toString());
+      });
+    }
+  }
+
+  /// A tab is chosen in the task slot by the builder, with no call to the host.
+  @Test
+  void theTaskSlotFollowsTheTabInFront() throws Exception {
+    var panes =
+        DockAreaTest.inspectorInTheTaskSlot(
+            DockAreaTest.registry(new ToolWindow("site", "Site", "folder")));
+    openSaved(1900, .5, panes);
+    SwingUtilities.invokeAndWait(
+        () -> host.sizes(new PaneLayout.Sizes(240, host.sizes().right(), .5, .3)));
+    drain();
+    for (var id : List.of("inspector", "site", "inspector", "site")) {
+      SwingUtilities.invokeAndWait(() -> {
+        var tabs = (JTabbedPane) SwingUtilities.getAncestorOfClass(JTabbedPane.class, pane("site"));
+        // The library wraps each pane, so the tab is the one that holds it.
+        for (int i = 0; i < tabs.getTabCount(); i++)
+          if (SwingUtilities.isDescendingFrom(pane(id), tabs.getComponentAt(i)))
+            tabs.setSelectedIndex(i);
+      });
+      drain();
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(
+            Math.max(240, PaneLayout.taskMinimum(id)),
+            splitAround(id).getDividerLocation(),
+            "with " + id + " in front");
+        assertEquals(240, host.sizes().left());
+      });
+    }
+  }
+
+  /// The split host watches its own tabs, which only a window lays out again by itself.
+  @Test
+  void theTaskSlotOfTheSplitHostFollowsTheTabInFront() throws Exception {
+    var area = new DockArea[1];
+    var split = new JSplitPane[1];
+    var other = new JFrame("Split host test");
+    var site = new javax.swing.JComponent[1];
+    var inspector = new Component[1];
+    SwingUtilities.invokeAndWait(() -> {
+      var panes =
+          DockAreaTest.inspectorInTheTaskSlot(
+              DockAreaTest.registry(new ToolWindow("site", "Site", "folder")));
+      area[0] =
+          new DockArea(
+              panes,
+              new ActionContext() {
+                public void run(String id) {}
+
+                public String commandLine(String id) {
+                  return null;
+                }
+
+                public void status(String text) {}
+              });
+      area[0].sizes(new PaneLayout.Sizes(240, area[0].sizes().right(), .5, .3));
+      other.setContentPane(area[0]);
+      other.setSize(1900, 700);
+      other.setVisible(true);
+      inspector[0] = panes.find("inspector").component();
+      site[0] = panes.find("site").component();
+    });
+    drain();
+    try {
+      for (boolean front : new boolean[] {true, false, true}) {
+        SwingUtilities.invokeAndWait(() -> {
+          var tabs = (JTabbedPane) SwingUtilities.getAncestorOfClass(JTabbedPane.class, site[0]);
+          tabs.setSelectedComponent(front ? inspector[0] : site[0]);
+          split[0] = (JSplitPane) SwingUtilities.getAncestorOfClass(JSplitPane.class, tabs);
+        });
+        drain();
+        SwingUtilities.invokeAndWait(() ->
+            assertEquals(
+                front ? PaneLayout.taskMinimum("inspector") : 240,
+                split[0].getDividerLocation(),
+                "Inspector in front " + front));
+      }
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        area[0].dispose();
+        other.dispose();
+      });
+    }
+  }
+
+  /// Stepped far from where it started, so that sharing new room out by its old weight would show.
+  @Test
+  void aSteppedPairKeepsItsShareWhileTheRoomBesideItChanges() throws Exception {
+    openSaved(1900, .6);
+    var mode = new PaneResize[1];
+    var given = new double[1];
+    SwingUtilities.invokeAndWait(() -> {
+      mode[0] = PaneResize.start(host, text -> {}, () -> {});
+      choosePair(mode[0]);
+      for (int i = 0; i < 24; i++) resizeKey(mode[0], KeyEvent.VK_LEFT);
+      given[0] = DockAreaTest.givenBy(pair(), PaneLayout.Size.EDITOR);
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> {
+      var site = divider(PaneLayout.Size.LEFT);
+      for (int i = 0; i < 8 && mode[0].current() != site; i++) resizeKey(mode[0], KeyEvent.VK_TAB);
+      for (int i = 0; i < 10; i++) resizeKey(mode[0], KeyEvent.VK_RIGHT);
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(given[0], DockAreaTest.givenBy(pair(), PaneLayout.Size.EDITOR), .012);
+      resizeKey(mode[0], KeyEvent.VK_ESCAPE);
+    });
+  }
+
+  /// A quick drag is released before anything is laid out again.
+  @Test
+  void aQuickDragRecordsWhereTheDividerWasLeft() throws Exception {
+    for (var size : PaneLayout.Size.values()) {
+      openEveryRegion();
+      var left = new int[1];
+      SwingUtilities.invokeAndWait(() -> {
+        var split = divider(size);
+        mouse(split, MouseEvent.MOUSE_PRESSED, 0);
+        mouse(split, MouseEvent.MOUSE_DRAGGED, toward(size));
+        mouse(split, MouseEvent.MOUSE_RELEASED, toward(size));
+        left[0] = split.getDividerLocation();
+      });
+      drain();
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(left[0], divider(size).getDividerLocation(), "stays, " + size);
+        assertEquals(
+            DockAreaTest.givenBy(divider(size), size),
+            DockAreaTest.sizeOf(host.sizes(), size),
+            tolerance(size),
+            size.toString());
+      });
+    }
+  }
+
+  @Test
+  void aResetChoosesEverySize() throws Exception {
+    openEveryRegion();
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(java.util.Set.of(), host.chosenSizes());
+      host.resetLayout();
+      assertEquals(java.util.EnumSet.allOf(PaneLayout.Size.class), host.chosenSizes());
+    });
+  }
+
+  @Test
+  void anAppliedArrangementChoosesItsShare() throws Exception {
+    openSaved(1900, .6);
+    var arranged = new LayoutStore.Layout[1];
+    SwingUtilities.invokeAndWait(() -> {
+      choosePairByDragging();
+      arranged[0] = capture();
+    });
+    openSaved(1900, Double.NaN);
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(java.util.Set.of(), host.chosenSizes());
+      apply(arranged[0]);
+    });
+    drain();
+    SwingUtilities.invokeAndWait(
+        () -> assertTrue(host.chosenSizes().contains(PaneLayout.Size.EDITOR)));
+  }
+
+  @Test
+  void aPanesMinimumWidensTheSiteColumnWithoutChoosingItsWidth() throws Exception {
+    var panes =
+        DockAreaTest.inspectorInTheTaskSlot(
+            DockAreaTest.registry(new ToolWindow("site", "Site", "folder")));
+    openSaved(1900, .5, panes);
+    SwingUtilities.invokeAndWait(
+        () -> host.sizes(new PaneLayout.Sizes(240, host.sizes().right(), .5, .3)));
+    drain();
+    int minimum = PaneLayout.taskMinimum("inspector");
+    for (int round = 0; round < 2; round++) {
+      SwingUtilities.invokeAndWait(() -> {
+        host.showPane("inspector");
+        frame.validate();
+      });
+      drain();
+      SwingUtilities.invokeAndWait(() -> {
+        var split = splitAround("inspector");
+        assertEquals(minimum, split.getDividerLocation(), "the Inspector's minimum");
+        mouse(split, MouseEvent.MOUSE_PRESSED, 0);
+        mouse(split, MouseEvent.MOUSE_DRAGGED, -100);
+        assertEquals(minimum, split.getDividerLocation(), "the drag stops at the minimum");
+        split.validate();
+        mouse(split, MouseEvent.MOUSE_RELEASED, 0);
+      });
+      drain();
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(240, host.sizes().left(), "not chosen");
+        assertEquals(java.util.Set.of(), host.chosenSizes());
+        host.showPane("site");
+        frame.validate();
+      });
+      drain();
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(240, splitAround("site").getDividerLocation(), "the Site pane's own width");
+        assertEquals(240, host.sizes().left());
+      });
+    }
+  }
+
+  /// The remembered sizes can arrive while a divider is held. Nothing moves until it is let go, and
+  /// what was dragged stands over what was remembered.
+  @Test
+  void aReadDuringADragIsAppliedOnceTheDividerIsLetGo() throws Exception {
+    var remembered = new PaneLayout.Sizes(300, 395, .62, .39);
+    var store = storeWithSizes(remembered);
+    for (var size : PaneLayout.Size.values())
+      for (boolean readFirst : List.of(false, true)) {
+        store.saveSizes(remembered).get(5, java.util.concurrent.TimeUnit.SECONDS);
+        openEveryRegion();
+        var reads = new java.util.ArrayDeque<Runnable>();
+        var owner = new WorkspaceLayout[1];
+        var at = new int[1];
+        var dragged = new double[1];
+        Runnable read =
+            () -> {
+              reads.forEach(Runnable::run);
+              reads.clear();
+            };
+        SwingUtilities.invokeAndWait(() -> {
+          owner[0] = new WorkspaceLayout(store, registry, host, new StatusBar(), reads::add);
+          owner[0].restore();
+          at[0] = divider(size).getDividerLocation();
+          mouse(divider(size), MouseEvent.MOUSE_PRESSED, 0);
+          if (readFirst) read.run();
+        });
+        drain();
+        SwingUtilities.invokeAndWait(() -> {
+          assertEquals(at[0], divider(size).getDividerLocation(), "held, " + size);
+          mouse(divider(size), MouseEvent.MOUSE_DRAGGED, toward(size));
+          divider(size).validate();
+          at[0] = divider(size).getDividerLocation();
+          assertTrue(host.chosenSizes().contains(size), "chosen while held");
+          if (!readFirst) read.run();
+        });
+        drain();
+        SwingUtilities.invokeAndWait(() -> {
+          assertEquals(at[0], divider(size).getDividerLocation(), "under the pointer, " + size);
+          mouse(divider(size), MouseEvent.MOUSE_RELEASED, 0);
+          dragged[0] = DockAreaTest.givenBy(divider(size), size);
+        });
+        drain();
+        SwingUtilities.invokeAndWait(() -> {
+          assertSizes(with(remembered, size, dragged[0]), host.sizes(), size + " " + readFirst);
+          owner[0].close();
+        });
+        assertSizes(with(remembered, size, dragged[0]), store.readSizes(), "saved, " + size);
+      }
+  }
+
+  @Test
+  void aReadDuringAKeyboardResizeIsAppliedWhenItEnds() throws Exception {
+    var remembered = new PaneLayout.Sizes(300, 395, .62, .39);
+    var store = storeWithSizes(remembered);
+    for (int end : List.of(KeyEvent.VK_ENTER, KeyEvent.VK_ESCAPE))
+      for (var size : PaneLayout.Size.values()) {
+        store.saveSizes(remembered).get(5, java.util.concurrent.TimeUnit.SECONDS);
+        openEveryRegion();
+        var reads = new java.util.ArrayDeque<Runnable>();
+        var owner = new WorkspaceLayout[1];
+        var given = new double[1];
+        var at = new int[1];
+        SwingUtilities.invokeAndWait(() -> {
+          var status = new StatusBar();
+          owner[0] = new WorkspaceLayout(store, registry, host, status, reads::add);
+          owner[0].restore();
+          owner[0].resizeWithKeyboard();
+          stepWithKeys(status, size);
+          given[0] = DockAreaTest.givenBy(divider(size), size);
+          at[0] = divider(size).getDividerLocation();
+          reads.forEach(Runnable::run);
+        });
+        drain();
+        SwingUtilities.invokeAndWait(() -> {
+          assertEquals(at[0], divider(size).getDividerLocation(), "the mode keeps its dividers");
+          globalKey(end);
+        });
+        drain();
+        var expected = end == KeyEvent.VK_ENTER ? with(remembered, size, given[0]) : remembered;
+        SwingUtilities.invokeAndWait(() -> {
+          assertSizes(expected, host.sizes(), size + " with key " + end);
+          owner[0].close();
+        });
+        assertSizes(expected, store.readSizes(), "saved, " + size);
+      }
+  }
+
+  private void openEveryRegion() throws Exception {
+    openSaved(1900, Double.NaN);
+    SwingUtilities.invokeAndWait(() -> {
+      host.showPane("run");
+      frame.validate();
+    });
+    drain();
+  }
+
+  private JSplitPane divider(PaneLayout.Size size) {
+    return switch (size) {
+      case LEFT -> splitAround("site");
+      case EDITOR -> pair();
+      case RIGHT -> splitAround("inspector");
+      case BOTTOM -> splitAround("run");
+    };
+  }
+
+  /// How far a test moves a divider, clear of every limit.
+  private static int toward(PaneLayout.Size size) {
+    return size == PaneLayout.Size.LEFT ? 60 : -60;
+  }
+
+  private static double tolerance(PaneLayout.Size size) {
+    return size == PaneLayout.Size.LEFT || size == PaneLayout.Size.RIGHT ? 1 : .002;
+  }
+
+  private static int[] keys(JSplitPane split, PaneLayout.Size size) {
+    boolean across = split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT;
+    int key =
+        toward(size) > 0
+            ? across ? KeyEvent.VK_RIGHT : KeyEvent.VK_DOWN
+            : across ? KeyEvent.VK_LEFT : KeyEvent.VK_UP;
+    return new int[] {key, key, key};
+  }
+
+  private void step(PaneResize mode, PaneLayout.Size size) {
+    var split = divider(size);
+    for (int i = 0; i < 8 && mode.current() != split; i++) resizeKey(mode, KeyEvent.VK_TAB);
+    assertEquals(split, mode.current());
+    for (int key : keys(split, size)) resizeKey(mode, key);
+  }
+
+  /// Steps the divider of `size` in the mode an owner started, which takes its keys from the
+  /// keyboard focus manager and says in the status bar which divider it moves.
+  private void stepWithKeys(StatusBar status, PaneLayout.Size size) {
+    var split = divider(size);
+    var dividers = PaneResize.dividers(host);
+    for (int i = 0; i < dividers.size(); i++)
+      if (dividers.get(DockAreaTest.resizing(status) - 1) != split) globalKey(KeyEvent.VK_TAB);
+    assertEquals(split, dividers.get(DockAreaTest.resizing(status) - 1));
+    int before = split.getDividerLocation();
+    for (int key : keys(split, size)) globalKey(key);
+    assertNotEquals(before, split.getDividerLocation(), "stepped " + size);
+  }
+
+  private void globalKey(int code) {
+    java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
+        .dispatchEvent(
+            new KeyEvent(host, KeyEvent.KEY_PRESSED, 0, 0, code, KeyEvent.CHAR_UNDEFINED));
+    frame.validate();
+  }
+
+  private void choosePairByDragging() {
+    drag(pair(), -40);
+  }
+
+  private void assertOnly(PaneLayout.Size size, PaneLayout.Sizes before) {
+    assertEquals(java.util.Set.of(size), host.chosenSizes(), "chosen by the " + size + " divider");
+    assertNotEquals(
+        DockAreaTest.sizeOf(before, size), DockAreaTest.sizeOf(host.sizes(), size), "moved");
+    for (var other : PaneLayout.Size.values())
+      assertEquals(
+          other == size
+              ? DockAreaTest.givenBy(divider(size), size)
+              : DockAreaTest.sizeOf(before, other),
+          DockAreaTest.sizeOf(host.sizes(), other),
+          other == size ? tolerance(size) : 1e-9,
+          other + " after the " + size + " divider");
+  }
+
+  private static PaneLayout.Sizes with(PaneLayout.Sizes sizes, PaneLayout.Size size, double value) {
+    return new PaneLayout.Sizes(
+        size == PaneLayout.Size.LEFT ? (int) value : sizes.left(),
+        size == PaneLayout.Size.RIGHT ? (int) value : sizes.right(),
+        size == PaneLayout.Size.EDITOR ? value : sizes.editor(),
+        size == PaneLayout.Size.BOTTOM ? value : sizes.bottom());
+  }
+
+  private static void assertSizes(PaneLayout.Sizes expected, PaneLayout.Sizes actual, String what) {
+    for (var size : PaneLayout.Size.values())
+      assertEquals(
+          DockAreaTest.sizeOf(expected, size),
+          DockAreaTest.sizeOf(actual, size),
+          tolerance(size),
+          size + " after " + what);
+  }
+
   private LayoutStore storeWithSizes(PaneLayout.Sizes sizes) throws Exception {
     var store =
         new LayoutStore(
@@ -1648,14 +2152,15 @@ class DockingHostTest {
 
   private static void mouse(JSplitPane split, int id, int dx) {
     var divider = ((BasicSplitPaneUI) split.getUI()).getDivider();
+    boolean across = split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT;
     divider.dispatchEvent(
         new MouseEvent(
             divider,
             id,
             System.currentTimeMillis(),
             InputEvent.BUTTON1_DOWN_MASK,
-            3 + dx,
-            50,
+            across ? 3 + dx : 50,
+            across ? 50 : 3 + dx,
             1,
             false,
             MouseEvent.BUTTON1));
