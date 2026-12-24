@@ -143,6 +143,49 @@ class KitCommandsTest {
   }
 
   @Test
+  void aCopyTakesAnotherSizeAndSaysWhatItLeavesOut() throws Exception {
+    try (var site = open(KIT, TEXT.replace("\"s.\"", "\"s.s\""))) {
+      site.openGrid();
+
+      var dialog = site.ask("kit.duplicate-section");
+      var lost = edt(() -> (JTextComponent) named(dialog, "kitLost"));
+      edt(() -> {
+        assertEquals("3", ((JTextField) named(dialog, "kitWidth")).getText());
+        assertEquals("1", ((JTextField) named(dialog, "kitHeight")).getText());
+        assertFalse(lost.isVisible());
+        return null;
+      });
+      site.type("kitWidth", "1");
+      edt(() -> {
+        // The path cell is the first of three, which a copy one wide drops with that column.
+        assertFalse(lost.isVisible());
+        dialog.primaryButton().doClick(0);
+        assertEquals(
+            "This size cuts off the cell the path runs through, in column 1, row 1 of low.",
+            ((JTextComponent) named(dialog, KitForm.PROBLEM)).getText());
+        assertFalse(dialog.dismissed());
+        return null;
+      });
+      site.type("kitWidth", "2");
+      edt(() -> {
+        assertTrue(lost.isVisible());
+        assertEquals(
+            "1 painted cell of low is outside this size and won’t be in the copy.", lost.getText());
+        return null;
+      });
+      site.type("kitWidth", "6");
+      site.type("kitHeight", "2");
+      edt(() -> {
+        assertFalse(lost.isVisible());
+        return null;
+      });
+      site.press();
+      site.awaitText(
+          text -> text.contains("section low_2") && text.contains("\".s.s..\""), "the copy");
+    }
+  }
+
+  @Test
   void eachSectionCommandIsOneStepThatUndoTakesBack() throws Exception {
     try (var site = open(KIT, TEXT)) {
       site.openGrid();

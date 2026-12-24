@@ -75,7 +75,7 @@ class KitChangeEngineTest {
     var tab = tab(PLAIN);
 
     change(tab, "New section", KitChanges.newSection("high", 3, 2, new KitDetails.Spot(1, 1), 1));
-    change(tab, "Duplicate section", KitChanges.duplicateSection("low", "wide"));
+    change(tab, "Duplicate section", KitChanges.duplicateSection("low", "wide", 2, 2));
     change(tab, "Rename section", KitChanges.renameSection("wide", "deck"));
     change(tab, "Add role", KitChanges.addRole("lamp", "minecraft:lantern[hanging=true]"));
     var kit = read(tab).kit();
@@ -122,7 +122,7 @@ class KitChangeEngineTest {
 
     change(tab, "New section", KitChanges.newSection("high", 2, 2, new KitDetails.Spot(0, 0), 1));
     change(tab, "Add role", KitChanges.addRole("lamp", "minecraft:lantern"));
-    change(tab, "Duplicate section", KitChanges.duplicateSection("low", "wide"));
+    change(tab, "Duplicate section", KitChanges.duplicateSection("low", "wide", 2, 2));
     change(tab, "Delete section", KitChanges.deleteSection("wide"));
 
     var changed = onEdt(tab::text);
@@ -165,6 +165,56 @@ class KitChangeEngineTest {
   }
 
   @Test
+  void aCopyOfAnotherSizeReadsWithItsCellsAboutTheCellOnThePath() throws Exception {
+    var tab =
+        tab(
+            """
+            kit k {
+              version = 1
+              roles = { stone = "minecraft:stone" }
+              legend = { s = stone }
+            }
+
+            section low {
+              bay = 1
+              at = [1, 1]
+              rows = [
+                "s..", # top
+                ".ss"
+              ]
+            }
+            """);
+
+    change(tab, "Duplicate section", KitChanges.duplicateSection("low", "wide", 6, 3));
+    change(tab, "Duplicate section", KitChanges.duplicateSection("low", "thin", 1, 2));
+
+    var read = read(tab);
+    var wide = read.kit().sections().get(2);
+    var s = "stone";
+    assertEquals("wide", wide.name());
+    assertEquals(
+        List.of("", s, "", "", "", "", "", "", s, s, "", "", "", "", "", "", "", ""), wide.cells());
+    assertEquals(new KitDetails.Spot(2, 1), read.details().spots().get(2));
+    var thin = read.kit().sections().get(1);
+    assertEquals(List.of("", s), thin.cells());
+    assertEquals(new KitDetails.Spot(0, 1), read.details().spots().get(1));
+
+    var low = read.kit().sections().getFirst();
+    var at = read.details().spots().getFirst();
+    assertEquals(0, KitChanges.lost(low, 6, 3));
+    assertEquals(2, KitChanges.lost(low, 1, 2));
+    assertEquals(2, KitChanges.lost(low, 3, 1));
+    var before = onEdt(tab::text);
+    for (var size : List.of(new int[] {3, 1}, new int[] {1, 1})) {
+      assertEquals(Optional.empty(), KitChanges.moved(low, at, size[0], size[1]));
+      assertEquals(
+          "This size cuts off the cell the path runs through, in column 2, row 2 of low.",
+          refused(tab, KitChanges.duplicateSection("low", "cut", size[0], size[1])));
+    }
+    assertEquals(before, onEdt(tab::text));
+  }
+
+  @Test
   void aChangeAsAStrokeIsPaintedWaitsForItAndIsPlannedOnItsText() throws Exception {
     var tab = tab(PLAIN);
     var done =
@@ -173,7 +223,7 @@ class KitChangeEngineTest {
               new KitDocument.Stroke(
                   "low", 2, 2, java.util.Map.of(1, new KitDocument.Change("", "stone"))));
           return tab.kit.change(
-              "Duplicate section", () -> true, KitChanges.duplicateSection("low", "wide"));
+              "Duplicate section", () -> true, KitChanges.duplicateSection("low", "wide", 2, 2));
         });
 
     assertEquals(Optional.empty(), done.get(30, TimeUnit.SECONDS));

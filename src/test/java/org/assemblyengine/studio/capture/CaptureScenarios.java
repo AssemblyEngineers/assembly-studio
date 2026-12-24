@@ -916,10 +916,19 @@ final class CaptureScenarios {
         stage -> askOfWall(stage, "kit.new-section"));
     add(
         "kit-section-duplicate",
-        "Duplicate section, which asks for the copy's name",
+        "Duplicate section, which asks for the copy's name and size",
         SiteKind.KITS,
         List.of(SMALL, LAPTOP),
         stage -> askOfWall(stage, "kit.duplicate-section"));
+    add(
+        "kit-section-duplicate-smaller",
+        "Duplicate section at a smaller size, saying how many painted cells it leaves out",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          askOfWall(stage, "kit.duplicate-section");
+          stage.edt(() -> inDialog(stage, JTextField.class, "kitHeight").setText("3"));
+        });
     add(
         "kit-section-rename",
         "Rename section, with the element that names it",

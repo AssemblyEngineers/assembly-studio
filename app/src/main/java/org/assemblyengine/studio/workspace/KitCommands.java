@@ -176,6 +176,14 @@ final class KitCommands {
           .collect(Collectors.toSet());
     }
 
+    /// The section the command acts on.
+    Contributions.Section chosen() {
+      return grids.kit().sections().stream()
+          .filter(each -> each.name().equals(section))
+          .findFirst()
+          .orElseThrow();
+    }
+
     Set<String> paints() {
       return grids.kit().fills().stream().map(Contributions.Fill::id).collect(Collectors.toSet());
     }
@@ -219,15 +227,20 @@ final class KitCommands {
   private void duplicate() {
     var asked = asked(true);
     if (asked == null) return;
+    var section = asked.chosen();
+    var at = asked.grids().details().spots().get(asked.grids().kit().sections().indexOf(section));
     var copy = new String[1];
     var form =
         KitDialogs.duplicate(
-            asked.section(),
+            section,
+            at,
             asked.sections(),
-            name -> {
-              copy[0] = name;
+            wanted -> {
+              copy[0] = wanted.name();
               return asked.change(
-                  "Duplicate section", KitChanges.duplicateSection(asked.section(), name));
+                  "Duplicate section",
+                  KitChanges.duplicateSection(
+                      asked.section(), wanted.name(), wanted.width(), wanted.height()));
             },
             () -> {
               window.say("Copied " + asked.section() + " as " + copy[0] + ".");
