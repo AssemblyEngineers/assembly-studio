@@ -16,6 +16,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.assemblyengine.studio.api.Background;
 import org.assemblyengine.studio.api.Contributions;
@@ -43,6 +44,12 @@ import org.assemblyengine.studio.api.Workspace;
 /// Overlays and profile sources are read with [#readOverlay] and [#readProfile], which refuse what
 /// Studio refuses when it draws them. Studio reports a failing module and goes on. The fake throws
 /// the failure to the test. It times no supplier, and it does not switch overlay layers off.
+///
+/// Actions are asked and run with [#actionUnavailableReason] and [#runAction]. The fake has no
+/// menus, toolbar, shortcuts, status line or notices. A shape member tool is one of Studio's
+/// actions too, but Studio decides whether it is available from the Engine's kind of the selected
+/// element and from what its drawing tools can draw, and running it starts a drawing. The fake has
+/// neither, so it neither asks nor runs them, and [#shapeTools()] returns their declarations.
 public final class FakeStudioContext implements StudioContext {
   private static final Set<String> HOST_ACTIONS =
       Set.of(
@@ -52,10 +59,14 @@ public final class FakeStudioContext implements StudioContext {
           "kit.rename-section",
           "kit.delete-section",
           "kit.add-role");
+  private static final Pattern CONTRIBUTION_ID =
+      Pattern.compile("[a-z][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)*");
 
   private final Map<Handle, String> live = new LinkedHashMap<>();
   private final Map<String, Contributions.Pane> panes = new LinkedHashMap<>();
   private final Map<String, Contributions.ShapeTool> shapeTools = new LinkedHashMap<>();
+  private final Map<String, DeclaredAction> actions = new LinkedHashMap<>();
+  private final List<Throwable> actionFailures = new ArrayList<>();
   private final Set<String> checkpointStores = new LinkedHashSet<>();
   private final Map<String, Supplier<Viewport.Overlay>> overlays = new LinkedHashMap<>();
   private final ProfileFeeds profiles = new ProfileFeeds(this::requireColorToken);
@@ -315,25 +326,128 @@ public final class FakeStudioContext implements StudioContext {
     return register("inspector " + section.id(), () -> {});
   }
 
-  /// Tracks action ownership without installing keyboard shortcuts or calling action handlers.
+  /// Keeps the declaration for [#actions()], [#actionUnavailableReason] and [#runAction]. Call on
+  /// the EDT. It refuses what Studio refuses, except that the fake has no icons and takes any icon
+  /// name. Studio also keeps one set of ids for every kind of contribution, while the fake compares
+  /// an action's id only with those of other actions and shape member tools.
   ///
-  /// @param action declaration whose ID appears in the ownership records
-  /// @return the handle for releasing the action record
+  /// @param action declaration with an ID unique among actions and shape member tools
+  /// @return the handle that removes the action when closed
+  /// @throws IllegalArgumentException if the ID is taken or is not lower-case dotted words
+  /// @throws NullPointerException if a part of the declaration is missing
   @Override
   public Registration action(Contributions.Action action) {
-    return register("action " + action.id(), () -> {});
+    requireUi();
+    Objects.requireNonNull(action);
+    Objects.requireNonNull(action.title());
+    Objects.requireNonNull(action.description());
+    Objects.requireNonNull(action.icon());
+    Objects.requireNonNull(action.shortcut());
+    Objects.requireNonNull(action.unavailableReason());
+    Objects.requireNonNull(action.run());
+    requireNewActionId(action.id());
+    var handle = register("action " + action.id(), () -> actions.remove(action.id()));
+    actions.put(action.id(), new DeclaredAction(action, handle));
+    return handle;
+  }
+
+  /// {@return the registered actions, in registration order} Shape member tools are not among them.
+  public List<Contributions.Action> actions() {
+    requireOpen();
+    return actions.values().stream().map(DeclaredAction::action).toList();
+  }
+
+  /// Asks why an action can't run now, as Studio does for its menu item and toolbar button. Call on
+  /// the EDT, after setting the selection and other state the action reads. A supplier that throws,
+  /// or returns null, gives "Studio couldn’t check whether this extension action is available." and
+  /// its failure is added to [#actionFailures()]. An action that closes its own registration while
+  /// asked gives "This action is no longer available."
+  ///
+  /// @param id module-local action ID
+  /// @return the reason, or empty if the action can run
+  /// @throws IllegalArgumentException if no action has that ID
+  public Optional<String> actionUnavailableReason(String id) {
+    requireUi();
+    return unavailableReason(declaredAction(id));
+  }
+
+  /// Runs an action as choosing it in Studio does. Call on the EDT. Studio asks for the reason
+  /// again first, and an action with a reason does not run. The action reads [#selection()] itself,
+  /// so it gets what [#select] last set.
+  ///
+  /// What the action throws does not reach the caller. Studio reports it and goes on, so check
+  /// [#actionFailures()] after a run. A virtual machine error is thrown to the caller. A refusal
+  /// from [Jobs#solveOutOfDate()] that the action lets through is not a failure, since Studio has
+  /// already shown it to the builder.
+  ///
+  /// @param id module-local action ID
+  /// @return the reason it did not run, which Studio puts on its status line, or empty if it ran,
+  ///   whether or not it threw
+  /// @throws IllegalArgumentException if no action has that ID
+  public Optional<String> runAction(String id) {
+    requireUi();
+    var declared = declaredAction(id);
+    var reason = unavailableReason(declared);
+    if (reason.isEmpty()) {
+      try {
+        declared.action().run().run();
+      } catch (Throwable failure) {
+        actionFailed(failure);
+      }
+    }
+    return reason;
+  }
+
+  /// {@return what actions and their availability suppliers have thrown, oldest first} For each,
+  /// Studio tells the builder that the extension couldn't finish the action, or couldn't update
+  /// Studio, and goes on.
+  public List<Throwable> actionFailures() {
+    return List.copyOf(actionFailures);
+  }
+
+  private DeclaredAction declaredAction(String id) {
+    var declared = actions.get(id);
+    if (declared == null) throw new IllegalArgumentException("No contributed action: " + id);
+    return declared;
+  }
+
+  private Optional<String> unavailableReason(DeclaredAction declared) {
+    Optional<String> reason;
+    try {
+      reason = Optional.ofNullable(declared.action().unavailableReason().get().orElse(null));
+    } catch (Throwable failure) {
+      actionFailed(failure);
+      reason = Optional.of("Studio couldn’t check whether this extension action is available.");
+    }
+    // Asking can close the registration, and Studio then drops the command.
+    return declared.handle().isLive() ? reason : Optional.of("This action is no longer available.");
+  }
+
+  private void actionFailed(Throwable failure) {
+    if (failure instanceof VirtualMachineError fatal) throw fatal;
+    // Studio has shown why it refused, so it does not report the module for it.
+    if (!(failure instanceof Refusal)) actionFailures.add(failure);
+  }
+
+  // A shape member tool is one of Studio's actions, so the two share their ids.
+  private void requireNewActionId(String id) {
+    Objects.requireNonNull(id);
+    if (!CONTRIBUTION_ID.matcher(id).matches())
+      throw new IllegalArgumentException("Contribution IDs use lower-case dotted words: " + id);
+    if (actions.containsKey(id) || shapeTools.containsKey(id))
+      throw new IllegalArgumentException("Duplicate module contribution ID: " + id);
   }
 
   /// Stores a shape member tool declaration on the EDT for inspection through [#shapeTools()].
   ///
-  /// @param tool declaration with an ID unique among the current shape member tools
+  /// @param tool declaration with an ID unique among actions and shape member tools
   /// @return the handle that removes the declaration when closed
-  /// @throws IllegalArgumentException if a shape member tool with that ID is already registered
+  /// @throws IllegalArgumentException if the ID is taken or is not lower-case dotted words
   @Override
   public Registration shapeTool(Contributions.ShapeTool tool) {
     requireUi();
-    if (shapeTools.putIfAbsent(tool.id(), tool) != null)
-      throw new IllegalArgumentException("Duplicate shape tool: " + tool.id());
+    requireNewActionId(tool.id());
+    shapeTools.put(tool.id(), tool);
     return register("shape tool " + tool.id(), () -> shapeTools.remove(tool.id(), tool));
   }
 
@@ -420,8 +534,8 @@ public final class FakeStudioContext implements StudioContext {
     cancelActivePick();
   }
 
-  /// {@return the number of availability refresh requests} The fake counts them without evaluating
-  /// actions.
+  /// {@return the number of availability refresh requests} The fake only counts them: it asks an
+  /// action when a test does.
   public int actionAvailabilityRefreshes() {
     return actionAvailabilityRefreshes;
   }
@@ -929,7 +1043,7 @@ public final class FakeStudioContext implements StudioContext {
       @Override
       public void solveOutOfDate() {
         requireUi();
-        if (outOfDateSolveRefusal != null) throw new IllegalStateException(outOfDateSolveRefusal);
+        if (outOfDateSolveRefusal != null) throw new Refusal(outOfDateSolveRefusal);
         outOfDateSolves++;
       }
     };
@@ -1096,6 +1210,17 @@ public final class FakeStudioContext implements StudioContext {
 
   private void cancelActivePick() {
     if (activePick != null) activePick.handle.close();
+  }
+
+  private record DeclaredAction(Contributions.Action action, Handle handle) {}
+
+  // A refusal Studio shows the builder itself and never reports as the module's failure.
+  private static final class Refusal extends IllegalStateException {
+    private static final long serialVersionUID = 1L;
+
+    Refusal(String reason) {
+      super(reason);
+    }
   }
 
   private final class ViewportPick {
