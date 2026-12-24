@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import javax.swing.AbstractButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.extensions.TestKitFormat;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
@@ -98,18 +99,19 @@ class KitKeysTest {
         var site = KitSite.open(temporary, KitSite.TEXT)) {
       renameTheSite(site);
       var editor = site.openGrid();
+      openText(site, KitSite.KIT);
+      var unpainted =
+          edt(() -> {
+            focus.grant(editor.grid());
+            return undoInThePalette(site);
+          });
       KitSite.paint(editor);
       awaitState(() -> PAINTED.equals(textOf(site)), "the painted cell");
 
-      var said =
-          edt(() -> {
-            focus.grant(editor.grid());
-            var palette = ActionSurfaceParityTest.palette(site.view);
-            palette.search().setText("edit.undo");
-            return palette.search().getToolTipText();
-          });
+      var painted = edt(() -> undoInThePalette(site));
 
-      assertEquals("Edit · Uses the history of the editor or text field that had focus.", said);
+      assertEquals("Edit · This kit has no edit to undo.", unpainted);
+      assertEquals("Edit · Uses the history of the editor or text field that had focus.", painted);
     }
   }
 
@@ -239,7 +241,18 @@ class KitKeysTest {
     }
   }
 
-  /// Gives the site's history a design edit to undo, and answers with the design it left.
+  /// Gives the site's history a design edit to undo, and answers with the design it left. What the
+  /// palette says under Undo, whose row follows the site's when it is unavailable.
+  private static String undoInThePalette(KitSite site) {
+    var palette = ActionSurfaceParityTest.palette(site.view);
+    palette.search().setText("edit.undo");
+    var rows = palette.results().getModel();
+    for (int row = 0; row < rows.getSize(); row++)
+      if (rows.getElementAt(row) instanceof StudioAction action && action.id().equals("edit.undo"))
+        palette.results().setSelectedIndex(row);
+    return palette.search().getToolTipText();
+  }
+
   private static String renameTheSite(KitSite site) throws Exception {
     var file = site.root.resolve("site.ae");
     var before = "site kit_yard {";
