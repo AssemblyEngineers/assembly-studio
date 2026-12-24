@@ -10,9 +10,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.io.IOException;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -20,6 +22,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.documents.StudioDocument;
@@ -538,6 +541,104 @@ class KitPreviewTest {
   }
 
   @Test
+  void theNoteNamesTheBlocksTheBlockListDoesNotHave() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    var list = new AtomicReference<>(blockList("stone", "wood", "tie"));
+    var editor = opened(engine, list);
+    assertNull(unconnected(editor));
+
+    // An older list, without two of the blocks the section sets.
+    list.set(blockList("stone"));
+    chooseAgain(engine, "1");
+    // No block here has a model, so one line says both of each block the list lacks.
+    assertEquals(
+        "Studio has no model for fake:stone, so it shows its paint color.\n"
+            + "The block list doesn’t have fake:tie and fake:wood, so they show their paint colors.",
+        note(editor));
+    onEdt(() -> {
+      var note = (Prose) named(editor, "kitPreviewNote");
+      assertTrue(note.isVisible());
+      assertEquals(note.getText(), note.getAccessibleContext().getAccessibleName());
+      return null;
+    });
+
+    list.set(blockList("stone", "tie"));
+    chooseAgain(engine, "2");
+    assertEquals(
+        "The block list doesn’t have fake:wood, so it shows its paint color.", unconnected(editor));
+
+    list.set(blockList("stone", "wood", "tie"));
+    chooseAgain(engine, "3");
+    assertNull(unconnected(editor));
+
+    // With no list, nothing says which blocks one would have.
+    list.set(null);
+    chooseAgain(engine, "4");
+    assertNull(unconnected(editor));
+  }
+
+  @Test
+  void theNoteNamesThreeBlocksOrTwoAndHowManyMore() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    var kit = "one=a two=b three=c four=d five=e\n[wall]\nleft |abcdeab| right\n";
+    var list = new AtomicReference<>(blockList("four", "five"));
+    var editor = opened(engine, kit, list);
+    assertEquals(
+        "The block list doesn’t have fake:one, fake:two and fake:three, so they show their paint"
+            + " colors.",
+        unconnected(editor));
+
+    list.set(blockList());
+    chooseAgain(engine, "1");
+    assertEquals(
+        "The block list doesn’t have fake:one, fake:two and 3 more blocks, so they show their paint"
+            + " colors.",
+        unconnected(editor));
+  }
+
+  @Test
+  void aBlockWithAModelThatTheBlockListLacksIsDrawnAsWritten() throws Exception {
+    var engine = new FakeKitEngine();
+    engine.connects();
+    var archive = KitPreviewFixtures.archive(temporary);
+    try (var zip = FileSystems.newFileSystem(archive)) {
+      var states = Files.createDirectories(zip.getPath("assets", "fake", "blockstates"));
+      Files.writeString(
+          states.resolve("stone.json"),
+          "{\"variants\":{\"\":{\"model\":\"minecraft:block/smooth_stone\"}}}");
+    }
+    var list = new AtomicReference<>(blockList("wood", "tie"));
+    var editor = opened(engine, SHAPE, list, archive);
+    var bare = "Studio has no model for fake:tie and fake:wood, so they show their paint colors.\n";
+    assertEquals(
+        bare + "The block list doesn’t have fake:stone, so it’s drawn as written.", note(editor));
+
+    // One of the two has no model, so the line about models still names it.
+    list.set(blockList("tie"));
+    chooseAgain(engine, "1");
+    assertEquals(
+        bare + "The block list doesn’t have fake:stone and fake:wood, so they’re drawn as written.",
+        note(editor));
+  }
+
+  // With no textures every cell is its paint color, so how a block is written can't be seen.
+  @Test
+  void theNoteSaysNothingOfTheBlockListWithoutTextures() throws Exception {
+    var engine = new FakeKitEngine();
+    var editor = editor(engine);
+    var list = blockList();
+    onEdt(() -> {
+      editor.previewWith(
+          new KitPreviewFixtures.Scene(null), () -> list, engine.server(), Runnable::run);
+      return null;
+    });
+    flush();
+    assertEquals("Paint colors: no block textures yet.", note(editor));
+  }
+
+  @Test
   void aSaveAsksAboutTheSavedKit() throws Exception {
     var engine = new FakeKitEngine();
     engine.connects();
@@ -686,12 +787,42 @@ class KitPreviewTest {
     return new KitPreviewCanvas.Cell(column, row, block, properties, color.getRGB() & 0xffffff);
   }
 
+  /// A block list with these blocks of the fake engine's and no others.
+  private Path blockList(String... names) throws IOException {
+    var blocks =
+        Arrays.stream(names)
+            .map(name -> "\"fake:" + name + "\":{\"states\":{\"default\":{}}}")
+            .collect(Collectors.joining(",", "{\"blocks\":{", "}}"));
+    // A stored list is named by its contents, so each has a file of its own.
+    return Files.writeString(
+        temporary.resolve("list-" + String.join("-", names) + ".json"), blocks);
+  }
+
+  private static void chooseAgain(FakeKitEngine engine, String digit) throws Exception {
+    onEdt(() -> {
+      engine.chooses(digit.repeat(64));
+      return null;
+    });
+    flush();
+  }
+
   /// The grid of [#SHAPE] in a pane as the workspace opens one, over textures, so that the note
   /// says more than that there are none.
   private KitEditor opened(FakeKitEngine engine, AtomicReference<Path> blockList) throws Exception {
-    Files.writeString(temporary.resolve("kit.aekit"), SHAPE);
+    return opened(engine, SHAPE, blockList);
+  }
+
+  private KitEditor opened(FakeKitEngine engine, String text, AtomicReference<Path> blockList)
+      throws Exception {
+    return opened(engine, text, blockList, KitPreviewFixtures.archive(temporary));
+  }
+
+  private KitEditor opened(
+      FakeKitEngine engine, String text, AtomicReference<Path> blockList, Path archive)
+      throws Exception {
+    Files.writeString(temporary.resolve("kit.aekit"), text);
     var document = StudioDocument.openInSite(temporary, Path.of("kit.aekit"));
-    var scene = new KitPreviewFixtures.Scene(KitPreviewFixtures.archive(temporary));
+    var scene = new KitPreviewFixtures.Scene(archive);
     var editor = new AtomicReference<KitEditor>();
     var host =
         new KitView.Host() {

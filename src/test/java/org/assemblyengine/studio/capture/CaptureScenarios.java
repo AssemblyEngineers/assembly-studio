@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import javax.swing.AbstractButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
@@ -893,19 +894,29 @@ final class CaptureScenarios {
         SiteKind.KIT_PAINTS,
         List.of(SMALL, LAPTOP),
         stage -> preview(stage, false));
+    add(
+        "kit-preview-old-list",
+        "The same bay with a block list that lacks the wall, which the note names",
+        SiteKind.KIT_PAINTS,
+        List.of(SMALL, LAPTOP),
+        stage -> preview(stage, writtenWalls(), KitPreviewFixtures::blockListWithoutWall));
   }
 
   /// Opens the lamps kit and gives its preview the textures of a small archive, with an engine that
   /// answers how its footway connects or one that doesn't know the question.
   private static void preview(CaptureStage stage, boolean connected) throws Exception {
+    preview(stage, connected ? footwayAnswer() : unknownMethod(), KitPreviewFixtures::blockList);
+  }
+
+  private static void preview(CaptureStage stage, LanguageServer engine, Function<Path, Path> list)
+      throws Exception {
     openKit(stage, "lamps");
     awaitKit(stage, "kitGrid");
     var folder = Files.createTempDirectory("studio-kit-preview");
     var scene = new KitPreviewFixtures.Scene(KitPreviewFixtures.archive(folder));
-    var blockList = KitPreviewFixtures.blockList(folder);
+    var blockList = list.apply(folder);
     var editor = shownKit(stage);
-    stage.edt(() ->
-        editor.previewWith(scene, () -> blockList, connected ? footwayAnswer() : unknownMethod()));
+    stage.edt(() -> editor.previewWith(scene, () -> blockList, engine));
     stage.await(
         "the blocks",
         () -> KitPreviewFixtures.settled(stage.named(JComponent.class, "kitPreviewCanvas")));
@@ -926,6 +937,15 @@ final class CaptureScenarios {
     }
     rows.add(Collections.nCopies(5, deck));
     return KitPreviewFixtures.answering(rows);
+  }
+
+  /// What the engine answers for the same footway when its block list has no wall: each wall as the
+  /// kit writes it, with no properties.
+  private static LanguageServer writtenWalls() {
+    var wall = block("minecraft:stone_brick_wall", Map.of());
+    var course = Arrays.asList(wall, null, null, null, wall);
+    var deck = block("minecraft:smooth_stone", Map.of());
+    return KitPreviewFixtures.answering(List.of(course, course, Collections.nCopies(5, deck)));
   }
 
   private static Map<String, Object> block(String id, Map<String, String> properties) {

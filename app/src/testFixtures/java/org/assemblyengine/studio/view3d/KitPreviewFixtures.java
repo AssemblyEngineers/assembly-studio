@@ -52,20 +52,32 @@ public final class KitPreviewFixtures {
     return archive;
   }
 
-  /// Writes a block list under `folder` that gives a wall the defaults of the game.
+  /// Writes a block list under `folder` with smooth stone and a wall with the defaults of the game.
   public static Path blockList(Path folder) {
-    var list = folder.resolve("blocks.json");
+    return write(
+        folder.resolve("blocks.json"),
+        """
+        {"blocks":{"minecraft:smooth_stone":{"states":{"default":{}}},\
+        "minecraft:stone_brick_wall":{"states":{"default":\
+        {"up":"true","north":"none","east":"none","south":"none","west":"none"}}}}}
+        """);
+  }
+
+  /// Writes a block list under `folder` made before the wall, with smooth stone only.
+  public static Path blockListWithoutWall(Path folder) {
+    return write(
+        folder.resolve("older-blocks.json"),
+        """
+        {"blocks":{"minecraft:smooth_stone":{"states":{"default":{}}}}}
+        """);
+  }
+
+  private static Path write(Path file, String text) {
     try {
-      Files.writeString(
-          list,
-          """
-          {"blocks":{"minecraft:stone_brick_wall":{"states":{"default":\
-          {"up":"true","north":"none","east":"none","south":"none","west":"none"}}}}}
-          """);
+      return Files.writeString(file, text);
     } catch (IOException failure) {
       throw new UncheckedIOException(failure);
     }
-    return list;
   }
 
   /// A scene that draws nothing and has the textures of an archive.

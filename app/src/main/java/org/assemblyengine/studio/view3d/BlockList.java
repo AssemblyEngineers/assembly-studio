@@ -32,6 +32,11 @@ final class BlockList {
     return new BlockList(null, Map.of());
   }
 
+  /// Whether a list was read and it has no `block`. With no list, nothing is known to be missing.
+  boolean lacks(String block) {
+    return file != null && !blocks.containsKey(block);
+  }
+
   /// `written` over the defaults of `block`.
   Map<String, String> complete(String block, Map<String, String> written) {
     if (!(blocks.get(block) instanceof Map<?, ?> listed)) return written;

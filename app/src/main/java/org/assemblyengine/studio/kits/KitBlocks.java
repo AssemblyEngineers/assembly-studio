@@ -165,7 +165,7 @@ final class KitBlocks extends StudioPanel {
       // With no textures every cell is its paint color, and how blocks connect can't be seen.
       if (!canvas.textured()) lines.add("Paint colors: no block textures yet.");
       else {
-        if (!canvas.plain().isEmpty()) lines.add(noModel(canvas.plain()));
+        lines.addAll(blockNotes(canvas.plain(), canvas.unlisted()));
         if (states != null && states.note() != null) lines.add(states.note());
       }
     }
@@ -177,17 +177,41 @@ final class KitBlocks extends StudioPanel {
     note.setVisible(!lines.isEmpty());
   }
 
-  private static String noModel(List<String> blocks) {
-    var names = blocks.stream().map(id -> id.replaceFirst("^minecraft:", "")).distinct().toList();
-    if (names.size() == 1)
-      return "Studio has no model for " + names.getFirst() + ", so it shows its paint color.";
-    var listed =
-        names.size() <= 3
-            ? String.join(", ", names.subList(0, names.size() - 1)) + " and " + names.getLast()
-            : String.join(", ", names.subList(0, 2))
-                + " and "
-                + (names.size() - 2)
-                + " more blocks";
-    return "Studio has no model for " + listed + ", so they show their paint colors.";
+  private static List<String> blockNotes(List<String> plain, List<String> unlisted) {
+    var bare = names(plain);
+    var lacked = names(unlisted);
+    // When every block the list lacks also has no model, one line says both. Naming a block twice
+    // leaves the preview no room in a small window.
+    boolean together = !lacked.isEmpty() && bare.containsAll(lacked);
+    var rest = together ? bare.stream().filter(name -> !lacked.contains(name)).toList() : bare;
+    var lines = new ArrayList<String>();
+    if (!rest.isEmpty())
+      lines.add("Studio has no model for " + listed(rest) + ", so " + paintColor(rest));
+    // Not an error of the kit, which may be right and the block list older than it.
+    if (!lacked.isEmpty()) {
+      var effect = together ? paintColor(lacked) : asWritten(lacked);
+      lines.add("The block list doesn’t have " + listed(lacked) + ", so " + effect);
+    }
+    return lines;
+  }
+
+  private static String paintColor(List<String> names) {
+    return names.size() == 1 ? "it shows its paint color." : "they show their paint colors.";
+  }
+
+  private static String asWritten(List<String> names) {
+    return names.size() == 1 ? "it’s drawn as written." : "they’re drawn as written.";
+  }
+
+  private static List<String> names(List<String> blocks) {
+    return blocks.stream().map(id -> id.replaceFirst("^minecraft:", "")).distinct().toList();
+  }
+
+  /// Up to three names, or the first two and how many more.
+  private static String listed(List<String> names) {
+    if (names.size() == 1) return names.getFirst();
+    return names.size() <= 3
+        ? String.join(", ", names.subList(0, names.size() - 1)) + " and " + names.getLast()
+        : String.join(", ", names.subList(0, 2)) + " and " + (names.size() - 2) + " more blocks";
   }
 }

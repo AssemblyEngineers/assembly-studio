@@ -376,6 +376,27 @@ class KitPreviewCanvasTest {
   }
 
   @Test
+  void theBlocksTheBlockListDoesNotHaveAreTold() throws Exception {
+    var scene = new KitPreviewFixtures.Scene(KitPreviewFixtures.archive(temporary));
+    var canvas = canvas(scene, Runnable::run, Runnable::run);
+    var list = KitPreviewFixtures.blockList(temporary);
+    var older = KitPreviewFixtures.blockListWithoutWall(temporary);
+    onEdt(() -> {
+      canvas.show(bay(WALL, 1, 1, older));
+      assertEquals(List.of(WALL), canvas.unlisted());
+      canvas.show(bay(WALL, 1, 1, list));
+      assertEquals(List.of(), canvas.unlisted());
+      canvas.show(bay("minecraft:air", 1, 1, older));
+      assertEquals(List.of(), canvas.unlisted(), "air is nothing to draw");
+      canvas.show(bay(WALL, 1, 1, null));
+      assertEquals(List.of(), canvas.unlisted(), "no list");
+      canvas.show(bay(WALL, 1, 1, temporary.resolve("gone.json")));
+      assertEquals(List.of(), canvas.unlisted(), "a list that can't be read");
+      canvas.close();
+    });
+  }
+
+  @Test
   void closingReleasesTheRendererAndLetsGoOfTheScene() throws Exception {
     var scene = new KitPreviewFixtures.Scene(null);
     var canvas = canvas(scene, Runnable::run, Runnable::run);
