@@ -78,7 +78,7 @@ class RealKitSaveSolveTest {
     edt(() -> view.kitPanes().save(grid)).get(30, TimeUnit.SECONDS);
     assertNotEquals(unpainted, Files.readString(site.resolve(KitSolveSite.KIT)));
     until("name the kit", () -> notice().equals("Saved plateau_stone.aekit · 2 elements to solve"));
-    assertEquals("Solve stale", edt(() -> status().actionLabel("solve.out-of-date")));
+    assertEquals("Solve all", edt(() -> status().actionLabel("solve.out-of-date")));
     var saved = Files.readString(site.resolve(KitSolveSite.KIT));
 
     edt(() -> {

@@ -30,7 +30,7 @@ final class KitSaveNotice {
   private final ElementKits kits;
   private final StatusBar status;
   private final BooleanSupplier unsavedKit;
-  private final Runnable solveStale;
+  private final Runnable solveAll;
 
   private Answer before;
   // The kit saved and not yet answered for, and the compile answered for when it was saved.
@@ -42,18 +42,18 @@ final class KitSaveNotice {
   private int shownCount;
 
   /// @param unsavedKit whether any open kit holds changes its file does not
-  /// @param solveStale what the message's action runs
+  /// @param solveAll what the message's action runs
   KitSaveNotice(
       LanguageServer lsp,
       ElementKits kits,
       StatusBar status,
       BooleanSupplier unsavedKit,
-      Runnable solveStale) {
+      Runnable solveAll) {
     this.lsp = lsp;
     this.kits = kits;
     this.status = status;
     this.unsavedKit = unsavedKit;
-    this.solveStale = solveStale;
+    this.solveAll = solveAll;
   }
 
   /// A kit's text reached its file. Call before the engine hears of the save, so that no answer
@@ -121,7 +121,7 @@ final class KitSaveNotice {
               if (used.stream().noneMatch(files -> files.contains(file))) return;
               shown = "Saved " + kit.getFileName() + " · " + DesignState.solveWords(now.count());
               shownCount = now.count();
-              status.message(shown, SOLVE, "Solve stale", solveStale);
+              status.message(shown, SOLVE, "Solve all", solveAll);
             }));
   }
 

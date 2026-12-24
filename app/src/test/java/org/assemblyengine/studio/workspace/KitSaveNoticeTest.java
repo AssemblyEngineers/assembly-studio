@@ -52,7 +52,7 @@ class KitSaveNoticeTest {
     paintAndSave("wall", "north", "south");
 
     assertEquals("Saved wall.aekit · 2 elements to solve", message());
-    assertEquals("Solve stale", edt(() -> status.actionLabel("solve.out-of-date")));
+    assertEquals("Solve all", edt(() -> status.actionLabel("solve.out-of-date")));
     edt(() -> {
       status.runAction("solve.out-of-date");
       return null;
