@@ -51,11 +51,13 @@ import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Registration;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.kits.EngineKits;
 import org.assemblyengine.studio.kits.KitDocument;
 import org.assemblyengine.studio.kits.KitEditor;
+import org.assemblyengine.studio.kits.KitPainting;
 import org.assemblyengine.studio.kits.KitView;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.Icons;
@@ -81,6 +83,7 @@ final class KitPanes implements AutoCloseable {
   static final String SAVE = "kit.save";
   static final String NO_PREVIEW = "Open a kit to orbit its preview.";
   static final String HIDDEN_PREVIEW = "Show a kit’s pane to orbit its preview.";
+  private static final String PROPOSED = "A proposed kit is read-only until you accept it.";
   private static final int MAX_DEPTH = 8;
   private static final int MAX_BYTES = 1 << 20;
   // A pane's title before the count, which names the file as it was asked for, not as it resolves.
@@ -350,6 +353,96 @@ final class KitPanes implements AutoCloseable {
     awaited = null;
   }
 
+  /// Opens a kit a review proposes, from the text accepting would write. It has no file yet, so it
+  /// has no tab, takes no painting and offers no text view.
+  ///
+  /// @param staged where the job keeps the proposed file, which names the pane
+  /// @param relative where accepting would write it
+  /// @return closes the pane
+  Registration openProposed(Path staged, Path relative, String text) {
+    var key = root.resolve(staged).normalize();
+    var existing = open.get(key);
+    if (existing != null) {
+      reveal(existing, true);
+      return () -> {};
+    }
+    var document = new KitDocument(fixed(text), places.language(), places.commands()::status);
+    var view =
+        new KitView(
+            document,
+            key,
+            SitePath.slashed(relative),
+            PROPOSED,
+            places.language(),
+            proposedHost(key, relative));
+    var target = new Target(key, relative, SitePath.slashed(relative), PROPOSED, document, view);
+    var kit = new OpenKit(null, paneId(key), key, null, view, target);
+    open.put(key, kit);
+    document.onClose(() -> closed(key, view));
+    try {
+      register(kit, "Proposed kit " + relative.getFileName(), view);
+      view.start();
+    } catch (RuntimeException | LinkageError failure) {
+      document.close();
+      throw failure;
+    }
+    reveal(kit, true);
+    return document::close;
+  }
+
+  private static KitDocument.Text fixed(String text) {
+    return new KitDocument.Text() {
+      @Override
+      public String text() {
+        return text;
+      }
+
+      @Override
+      public String locked() {
+        return PROPOSED;
+      }
+
+      @Override
+      public void paint(List<KitPainting.Edit> edits) {
+        throw new IllegalStateException(PROPOSED);
+      }
+    };
+  }
+
+  private KitView.Host proposedHost(Path key, Path relative) {
+    var tabbed = host(key, relative, null);
+    return new KitView.Host() {
+      @Override
+      public String unavailableReason(String actionId) {
+        return tabbed.unavailableReason(actionId);
+      }
+
+      @Override
+      public void run(String actionId) {
+        tabbed.run(actionId);
+      }
+
+      @Override
+      public void openAsText(int line, int column) {}
+
+      @Override
+      public void openAsText(KitDocument.InText painted, EngineKits.Cell cell) {}
+
+      @Override
+      public void opened(KitEditor editor) {
+        tabbed.opened(editor);
+      }
+
+      @Override
+      public boolean hasText() {
+        return false;
+      }
+
+      @Override
+      public void save() {}
+    };
+  }
+
   private void mountKit(Read read, KitDocument text, boolean focus) {
     var path = read.document().path();
     // Another open of the same file may have mounted it while the tab was read.
@@ -616,8 +709,10 @@ final class KitPanes implements AutoCloseable {
     return gridSideOf(keys()) != null;
   }
 
-  /// Whether the keyboard is on an extension's kit, which has no text view.
-  boolean keysOnExtensionKit() {
+  /// Whether the keyboard is on a kit with no text view: an extension's, or a proposed one.
+  boolean keysWithoutText() {
+    var side = gridSideOf(keys());
+    if (side != null) return !side.view().hasText();
     var editor = focused();
     var kit = editor == null ? null : opened(editor);
     return kit != null && kit.view() == null;
@@ -628,7 +723,7 @@ final class KitPanes implements AutoCloseable {
   KitView shownView() {
     KitView shown = null;
     for (var kit : open.values()) {
-      if (kit.view() == null || !onScreen(kit.view())) continue;
+      if (kit.view() == null || !kit.view().hasText() || !onScreen(kit.view())) continue;
       if (kit.editor() != null && kit.editor() == last) return kit.view();
       shown = kit.view();
     }
@@ -955,9 +1050,13 @@ final class KitPanes implements AutoCloseable {
   }
 
   private void register(OpenKit kit, Path relative, Component body) {
+    register(kit, "Kit " + relative.getFileName(), body);
+  }
+
+  private void register(OpenKit kit, String title, Component body) {
     var window = new ToolWindow(kit.paneId(), "Kit", "inspect");
     window.body().add(body, BorderLayout.CENTER);
-    window.putClientProperty(NAMED, "Kit " + relative.getFileName());
+    window.putClientProperty(NAMED, title);
     window.putClientProperty(PaneSpec.TITLE_PROPERTY, title(window, kit.file()));
     // A pane given up a moment ago may still be listed under this id.
     places.panes().remove(kit.paneId());

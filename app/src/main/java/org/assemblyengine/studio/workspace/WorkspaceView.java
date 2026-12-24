@@ -2630,6 +2630,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
+    public Registration showProposedKit(Path staged, Path destination, String text) {
+      return disposed ? () -> {} : kitPanes().openProposed(staged, destination, text);
+    }
+
+    @Override
     public ElementShapes.ShapeId currentAddress() {
       return disposed ? null : inspector.currentAddress();
     }
@@ -3908,7 +3913,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private String switchKitViewReason() {
-    if (kitPanes != null && kitPanes.keysOnExtensionKit()) return "This kit has no text to show.";
+    if (kitPanes != null && kitPanes.keysWithoutText()) return "This kit has no text to show.";
     var shown = kitPanes != null && (kitPanes.keysOnGridSide() || kitPanes.shownView() != null);
     return shown || isSiteKit(editor.currentFile()) ? null : "Open a kit first.";
   }

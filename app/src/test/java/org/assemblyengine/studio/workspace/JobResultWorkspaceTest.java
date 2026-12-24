@@ -69,8 +69,10 @@ import org.assemblyengine.studio.api.Workspace.Point;
 import org.assemblyengine.studio.api.Workspace.SolveState;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.extensions.ExtensionCalls;
+import org.assemblyengine.studio.kits.FakeKitEngine;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
@@ -88,6 +90,7 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.dock.PaneSpec;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
@@ -124,6 +127,7 @@ class JobResultWorkspaceTest {
   private SessionOperations operations;
   private JobSite.Channel channel;
   private final AtomicReference<String> cellsPath = new AtomicReference<>(BEFORE_CELLS);
+  private Supplier<DemoSite> models = () -> DemoSite.openLocal(site);
   private final AtomicReference<String> chosen = new AtomicReference<>(JobSite.DONE);
 
   private static final byte[] KIT =
@@ -156,7 +160,7 @@ class JobResultWorkspaceTest {
     channel = JobSite.channel(site, discardFails);
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
-      model = DemoSite.openLocal(site);
+      model = models.get();
       var runs = new MutationRuns();
       operations = new SessionOperations();
       view =
@@ -803,6 +807,53 @@ class JobResultWorkspaceTest {
     if (root instanceof Container container)
       for (var child : container.getComponents()) found.addAll(all(child, type));
     return found;
+  }
+
+  // Plants: a kit read from where it would be written, a grid that takes paint, a way to a text
+  // that isn't there, or a pane that outlives its review.
+  @Test
+  void aProposedKitOpensReadOnlyFromItsStagedText() throws Exception {
+    var engine = new FakeKitEngine();
+    SwingUtilities.invokeAndWait(view::dispose);
+    models =
+        () ->
+            DemoSiteFixture.localWithFakeLanguage(site, engine.server(), DemoSite.scanFiles(site));
+    openWindow(false);
+    channel.offerSurvey(site, Map.of("data/kits/stone.aekit", KIT), GUARD);
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().surveyStarted(JobSite.DONE, "org.example.solver", "copy_style"));
+    preview(JobSite.DONE);
+    assertEquals(List.of(), kitPanes());
+
+    runWhenAvailable("proposal.open-kit");
+    until("open the proposed kit", () -> ui(() -> !view.kitPanes().editors().isEmpty()));
+    SwingUtilities.invokeAndWait(() -> {
+      var editor = view.kitPanes().editors().getFirst();
+      assertEquals("A proposed kit is read-only until you accept it.", editor.readOnlyReason());
+      assertEquals("data/kits/stone.aekit", editor.shownPath());
+      var pane =
+          view.extensionPanes().panes().stream()
+              .filter(spec -> spec.title().equals("Proposed kit stone.aekit"))
+              .findFirst()
+              .orElseThrow();
+      assertNull(ExtensionUiFixture.named(pane.component(), "kitOpenAsText"));
+      component(proposals(view.proposals()).pane().component(), JButton.class, "reviewOpenKit")
+          .doClick();
+    });
+    until("keep the one pane", () -> settled() && kitPanes().size() == 1);
+    assertFalse(Files.exists(site.resolve("data/kits/stone.aekit")), "opening writes nothing");
+
+    runWhenAvailable("proposal.reject");
+    until("close the proposed kit", () -> kitPanes().isEmpty());
+    assertNotNull(ui(() -> view.unavailableReason("proposal.open-kit")));
+  }
+
+  private List<String> kitPanes() throws Exception {
+    return ui(() ->
+        view.extensionPanes().panes().stream()
+            .map(PaneSpec::title)
+            .filter(title -> title.startsWith("Proposed kit "))
+            .toList());
   }
 
   @Test

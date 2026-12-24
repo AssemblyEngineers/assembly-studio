@@ -568,6 +568,9 @@ public final class ReviewTestHooks {
         context,
         new ReviewPane.Host() {
           @Override
+          public void openProposedKit(java.nio.file.Path file) {}
+
+          @Override
           public void changeSelected(ChangeTree.Target t) {}
 
           @Override

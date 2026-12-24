@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace.review;
 
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -33,6 +35,9 @@ final class SolvePresentation {
     void revealProposalOverlay(ProposalSlices slices);
 
     Registration showProposedBoxes(Viewport.Overlay overlay);
+
+    /// Opens a proposed kit, read-only, from its text.
+    Registration showProposedKit(Path staged, Path destination, String text);
   }
 
   private static final class Comparison {
@@ -71,6 +76,7 @@ final class SolvePresentation {
   private Notice notice;
   private Viewport.Overlay boxes;
   private Registration boxesShown;
+  private final List<Registration> kits = new ArrayList<>();
 
   SolvePresentation(SolveReviews reviews, ReviewPane pane, StatusBar status, Surface surface) {
     this.reviews = reviews;
@@ -156,6 +162,11 @@ final class SolvePresentation {
     showBoxes(false);
     boxes = ProposedBoxes.overlay(ProposedBoxes.added(designs)).orElse(null);
     showBoxes(true);
+  }
+
+  /// Opens a kit the review proposes, until the review ends.
+  void showKit(Path staged, Path destination, String text) {
+    kits.add(surface.showProposedKit(staged, destination, text));
   }
 
   private void showBoxes(boolean on) {
@@ -254,6 +265,8 @@ final class SolvePresentation {
   void clear() {
     clearPreview();
     showProposed(List.of());
+    kits.forEach(Registration::close);
+    kits.clear();
     if (notice instanceof Progress progress) endProgress(progress.owner());
     else clearAccepted();
   }

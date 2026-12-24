@@ -267,7 +267,7 @@ final class ProposedSite {
         && StoreDisk.hash(buffer.text().getBytes(UTF_8)).equals(StoreDisk.hash(saved));
   }
 
-  private static String decoded(String name, byte[] bytes) throws IOException {
+  static String decoded(String name, byte[] bytes) throws IOException {
     try {
       return UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
     } catch (CharacterCodingException notText) {

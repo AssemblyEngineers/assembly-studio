@@ -9,6 +9,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -49,6 +50,8 @@ import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.proposal.Proposal.RedoKeep;
 import org.assemblyengine.studio.proposal.ProposalView;
 import org.assemblyengine.studio.proposal.Review;
+import org.assemblyengine.studio.proposal.SolverAcceptance;
+import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.review.ChangeTree;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
@@ -102,6 +105,7 @@ public final class ProposalController
   public static final String REVIEW = "proposal.review";
   static final String REFRESH = "proposal.refresh";
   static final String REVIEW_FILES = "proposal.review-files";
+  static final String OPEN_KIT = "proposal.open-kit";
   static final String RESUME_COMPARISON = "Resume comparison";
   public static final String ACCEPT = "proposal.accept";
 
@@ -600,6 +604,8 @@ public final class ProposalController
       return solveAcceptanceDeferred() ? null : "No solve is waiting to be accepted.";
     var general = generalReason(id);
     if (general != null) return general;
+    if (id.equals(OPEN_KIT))
+      return proposedKits().isEmpty() ? "No review on screen proposes a kit." : null;
     if (solves.batch() != null)
       return switch (id) {
         case REJECT, REVIEW -> null;
@@ -610,6 +616,38 @@ public final class ProposalController
         default -> "Accept or reject the open solves first.";
       };
     return proposalReason(id);
+  }
+
+  /// The kit files the review on screen would add. Only a survey's result has data files.
+  private List<SolverOffer.Artifact> proposedKits() {
+    var review = solves.single();
+    if (review == null) return List.of();
+    return review.offer().data().stream()
+        .filter(file -> file.to().toString().endsWith(".aekit"))
+        .toList();
+  }
+
+  /// Opens the proposed kit that accepting would write at `destination`, or all of them when null.
+  private void openProposedKits(Path destination) {
+    var review = solves.single();
+    var chosen =
+        proposedKits().stream()
+            .filter(file -> destination == null || file.to().equals(destination))
+            .toList();
+    steps.background(
+        () -> {
+          var acceptance = new SolverAcceptance(results.site());
+          var texts = new ArrayList<String>();
+          for (var file : chosen) texts.add(acceptance.proposedText(file));
+          return texts;
+        },
+        texts -> {
+          if (solves.single() != review) return;
+          for (int i = 0; i < chosen.size(); i++)
+            solveView.showKit(chosen.get(i).from(), chosen.get(i).to(), texts.get(i));
+        },
+        failure ->
+            status.message("Studio couldn’t open the proposed kit. " + failure.getMessage()));
   }
 
   /// The pane offers a way to close a file only when that is what blocks acceptance.
@@ -1081,6 +1119,11 @@ public final class ProposalController
     }
     if (id.equals(RECOVER)) {
       restores.recover(this::recoveryRestored);
+      return;
+    }
+    // Opening a kit decides nothing, whichever review it is from.
+    if (id.equals(OPEN_KIT)) {
+      openProposedKits(null);
       return;
     }
     if (id.equals(ACCEPT)
@@ -2184,6 +2227,11 @@ public final class ProposalController
   // ---- what the pane's rows do ----
 
   private final class PaneHost implements ReviewPane.Host {
+    @Override
+    public void openProposedKit(Path file) {
+      openProposedKits(file);
+    }
+
     @Override
     public String setAcceptNotice() {
       var block = acceptBlock();

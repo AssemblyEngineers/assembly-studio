@@ -55,6 +55,11 @@ public final class KitView extends StudioPanel {
 
     /// Saves the kit's text, for a kit with no section and so no grid to save from.
     void save();
+
+    /// Whether this kit has a text the builder can be taken to.
+    default boolean hasText() {
+      return true;
+    }
   }
 
   private final KitDocument text;
@@ -135,6 +140,11 @@ public final class KitView extends StudioPanel {
   /// Whether the pane shows a kit with no section, which has no grid to take Save from.
   public boolean showsNoSections() {
     return text.reading() instanceof EngineKits.Grids grids && grids.kit().sections().isEmpty();
+  }
+
+  /// Whether the builder can be taken to this kit's text.
+  public boolean hasText() {
+    return host.hasText();
   }
 
   /// Asks for the text where the grid's cursor is, or at the first finding while there is no grid.
@@ -247,7 +257,7 @@ public final class KitView extends StudioPanel {
               shownPath,
               readOnly,
               readOnly == null ? new EngineKits(engine) : null);
-      editor.addHeaderAction(textButton(this::showText));
+      if (host.hasText()) editor.addHeaderAction(textButton(this::showText));
       editor.addSectionsAction(gridAction("kit.new-section", "New section…"));
       editor.addPaintsAction(gridAction("kit.add-role", "Add role…"));
     } else {
@@ -372,7 +382,7 @@ public final class KitView extends StudioPanel {
         new StudioPanel(new FlowLayout(FlowLayout.TRAILING, StudioTheme.px("space-8"), 0));
     commands.setOpaque(false);
     actions.forEach(commands::add);
-    commands.add(textButton(() -> host.openAsText(line, column)));
+    if (host.hasText()) commands.add(textButton(() -> host.openAsText(line, column)));
     header.add(commands, BorderLayout.EAST);
     var page = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-8")));
     page.setName("kitPage");

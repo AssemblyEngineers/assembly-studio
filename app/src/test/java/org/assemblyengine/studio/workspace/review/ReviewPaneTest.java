@@ -81,6 +81,9 @@ public class ReviewPaneTest {
   }
 
   private static final class Heard implements ReviewPane.Host {
+    @Override
+    public void openProposedKit(java.nio.file.Path file) {}
+
     final List<ChangeTree.Target> selected = new ArrayList<>();
     final List<ChangeTree.Target> activated = new ArrayList<>();
     final List<String> files = new ArrayList<>();
