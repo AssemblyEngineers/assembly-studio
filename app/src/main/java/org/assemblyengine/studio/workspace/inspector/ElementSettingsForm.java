@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace.inspector;
 
 import java.awt.BorderLayout;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.BiFunction;
@@ -12,6 +13,7 @@ import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import org.assemblyengine.studio.api.Registration;
+import org.assemblyengine.studio.forms.DataFiles;
 import org.assemblyengine.studio.forms.MemberForm;
 import org.assemblyengine.studio.forms.MemberPresentation;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -68,6 +70,7 @@ final class ElementSettingsForm {
   private Function<Form, MemberForm.SettingPictures> pictures =
       form -> MemberForm.SettingPictures.NONE;
   private Consumer<JComponent> focusRequest;
+  private Function<Path, DataFiles> dataFiles;
   private ElementShapes shapes;
   private ShapeDrawing drawing;
 
@@ -111,7 +114,8 @@ final class ElementSettingsForm {
             binding.elements(),
             DesignNames.references(lsp.elements()),
             pictures.apply(owner),
-            pickReference);
+            pickReference,
+            dataFiles == null ? null : dataFiles.apply(Path.of(owner.path())));
     var form =
         MemberForm.elementSettings(
             binding.selected().members().members(),
@@ -194,6 +198,10 @@ final class ElementSettingsForm {
   void configureShapes(ElementShapes shapes, ShapeDrawing drawing) {
     this.shapes = shapes;
     this.drawing = drawing;
+  }
+
+  void dataFiles(Function<Path, DataFiles> source) {
+    dataFiles = source;
   }
 
   void focusRequest(Consumer<JComponent> request) {

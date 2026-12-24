@@ -110,6 +110,9 @@ public final class Actions {
     addLocal("inspector.pickReference", "Pick from view");
     addLocal("inspector.cancelPick", "Cancel picking");
     addLocal("inspector.resetToSite", "Reset to site value");
+    addLocal("inspector.chooseFile", "Choose data file…", "kit list");
+    addLocal("inspector.openFile", "Open data file", "kit");
+    addLocal("inspector.browseFile", "Browse for data file…", "kit");
     addKeyedLocal("inspector.redraw", "Redraw", "R", "R");
     addKeyedLocal("inspector.changeHeight", "Change height", "H", "H", HEIGHT_SEARCH);
     addKeyedLocal("inspector.pickLevel", "Pick level", "L", "L", HEIGHT_SEARCH);

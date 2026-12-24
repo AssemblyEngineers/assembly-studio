@@ -40,6 +40,7 @@ import org.assemblyengine.studio.api.Contributions.LevelSettings;
 import org.assemblyengine.studio.api.Contributions.Picture;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
+import org.assemblyengine.studio.forms.DataFiles;
 import org.assemblyengine.studio.forms.MemberForm;
 import org.assemblyengine.studio.forms.MemberPresentation;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -393,6 +394,12 @@ public final class ElementInspector extends ToolWindow {
 
   void presentationProvider(MemberPresentation.Provider provider) {
     presentationOverride = provider;
+  }
+
+  /// Where a form's data file settings find files, given the design file that declares the element.
+  /// Without a source they stay plain text fields, as in the demo. Forms built later use it.
+  public void dataFiles(Function<Path, DataFiles> source) {
+    settingsForm.dataFiles(source);
   }
 
   public void configureShapes(ElementShapes shapes, ShapeDrawing drawing) {

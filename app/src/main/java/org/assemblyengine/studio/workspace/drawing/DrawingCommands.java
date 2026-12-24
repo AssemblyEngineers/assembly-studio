@@ -86,7 +86,10 @@ public record DrawingCommands(ToolPanel tools, ElementShapes shapes, HostShapeDr
         "inspector.cancelPick",
         "inspector.saveRequiredSiteSettings",
         "inspector.cancelRequiredSiteSettings",
-        "inspector.addShape");
+        "inspector.addShape",
+        "inspector.chooseFile",
+        "inspector.openFile",
+        "inspector.browseFile");
     commands.bind(
         "inspector.redraw",
         () -> drawing.redraw(activeShape()),

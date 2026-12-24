@@ -18,6 +18,7 @@ import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.kit.DataFileField;
 import org.assemblyengine.studio.ui.kit.DescribedMenu;
 import org.assemblyengine.studio.ui.kit.NumberField;
 import org.assemblyengine.studio.ui.kit.PicturePicker;
@@ -122,6 +123,7 @@ final class MemberInputs {
   private final MemberNumberInputs numbers;
   private final MemberShapeInputs shapes;
   final MemberReferenceInputs references;
+  final MemberFileInputs files;
   private boolean open = true;
 
   MemberInputs(
@@ -139,6 +141,7 @@ final class MemberInputs {
     this.numbers = numbers;
     this.shapes = shapes;
     this.references = new MemberReferenceInputs(references);
+    files = new MemberFileInputs(references.files());
   }
 
   boolean isOpen() {
@@ -148,6 +151,7 @@ final class MemberInputs {
   void close() {
     open = false;
     references.close();
+    files.close();
   }
 
   JComponent create(Field field, Supplier<MemberValue> written, Consumer<Edit> save) {
@@ -176,6 +180,7 @@ final class MemberInputs {
                   (text, next) -> binding.submit(text, null, next),
                   binding::refuse);
         };
+    if (field.type() == MemberType.DATA_FILE) control = files.around(binding, control);
     if (!(control instanceof ReferenceList)) trackEdits(control, field.member());
     bindText(control, binding, written);
     return control;
@@ -336,6 +341,7 @@ final class MemberInputs {
   }
 
   static JComponent focusTarget(JComponent field) {
+    if (field instanceof DataFileField file) return file.input();
     if (field instanceof NumberField number) return number.input();
     if (field instanceof DescribedMenu<?> menu) return menu.combo();
     if (field instanceof SegmentedChoice<?> choice) return choice.focusTarget();

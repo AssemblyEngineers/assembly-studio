@@ -122,6 +122,11 @@ final class ElementFormState {
       return declaration.element().component();
     }
 
+    /// The design file that declares the element, relative to the site.
+    String path() {
+      return declaration.target().path();
+    }
+
     Binding binding() {
       return binding;
     }

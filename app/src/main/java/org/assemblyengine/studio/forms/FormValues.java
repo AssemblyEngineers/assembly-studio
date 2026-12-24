@@ -179,8 +179,26 @@ final class FormValues {
     return written != null
         || (applies(m)
             && (isDraft(m)
+                || namesKitByDefault(m)
                 || siteDefault(m).isPresent()
                 || (!siteSettings() && inherited(p(m), null).isPresent())));
+  }
+
+  /// An element setting that takes a kit is shown before it is written, so the kit the element will
+  /// take, and what is wrong with it, are in sight.
+  private boolean namesKitByDefault(Member m) {
+    return !siteSettings() && m.type() == MemberType.DATA_FILE && takesKit(p(m), null);
+  }
+
+  /// Whether a data file setting takes only kits. A member's description says no such thing, but
+  /// the engine refuses a kit setting a default that is not a `.aekit` and reads any `.aekit` as a
+  /// kit, so the default or the written value tells. A kit setting with neither is not told apart.
+  static boolean takesKit(MemberPresentation p, MemberValue written) {
+    return kitPath(p.defaultValue().orElse(null)) || kitPath(written);
+  }
+
+  private static boolean kitPath(MemberValue value) {
+    return value instanceof MemberValue.TextValue text && text.text().endsWith(".aekit");
   }
 
   boolean applies(Member member) {

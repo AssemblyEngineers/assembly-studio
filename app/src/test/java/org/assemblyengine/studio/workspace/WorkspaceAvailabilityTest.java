@@ -205,7 +205,7 @@ class WorkspaceAvailabilityTest {
           edit.rename-element
           edit.undo-workspace-edit edit.redo-workspace-edit inspector.addSetting inspector.adoptSetting inspector.removeSetting inspector.removeRow
           inspector.addRow inspector.redraw inspector.changeHeight inspector.pickLevel inspector.editWithKeys inspector.addPoint inspector.removeField
-          inspector.addReference inspector.removeReference inspector.pickReference inspector.cancelPick
+          inspector.addReference inspector.removeReference inspector.pickReference inspector.cancelPick inspector.chooseFile inspector.openFile inspector.browseFile
           finding.move-block finding.go-to-setting solve.show-in-view solve.options design.message-details
           scene.cancel-loading scene.retry-loading scene.loading-details
           inspector.addSiteSetting inspector.removeSiteSetting inspector.resetToSite
@@ -312,7 +312,7 @@ class WorkspaceAvailabilityTest {
           extensions.disable extensions.manage
           edit.undo-workspace-edit edit.redo-workspace-edit inspector.addSetting inspector.adoptSetting inspector.removeSetting inspector.removeRow
           inspector.addRow inspector.redraw inspector.changeHeight inspector.pickLevel inspector.editWithKeys inspector.addPoint inspector.removeField
-          inspector.addReference inspector.removeReference inspector.pickReference inspector.cancelPick
+          inspector.addReference inspector.removeReference inspector.pickReference inspector.cancelPick inspector.chooseFile inspector.openFile inspector.browseFile
           finding.open-element finding.go-to-source design.message-details solve.show-in-view solve.options
           finding.move-block finding.go-to-setting
           scene.cancel-loading scene.retry-loading scene.loading-details

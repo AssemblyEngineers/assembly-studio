@@ -171,6 +171,7 @@ import org.assemblyengine.studio.workspace.findings.FindingNavigation;
 import org.assemblyengine.studio.workspace.findings.InlineFindings;
 import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
+import org.assemblyengine.studio.workspace.inspector.SiteDataFiles;
 import org.assemblyengine.studio.workspace.plan.ArtifactBrowser;
 import org.assemblyengine.studio.workspace.plan.CommandTargetCapture;
 import org.assemblyengine.studio.workspace.plan.ConfirmedPlan;
@@ -1781,6 +1782,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       return view3d.pickElement("Pick an element.", names::contains, picked, cancelled);
     });
     inspector.elementPictures(extensions::pictures);
+    if (!site.isDemo())
+      inspector.dataFiles(
+          design -> new SiteDataFiles(site.root(), design, lsp, this::openSiteFile));
     inspector.configureGripFocus(this::previewGripUnavailable);
     inspector.onDesignEdit(this::notice);
     tools.onStateChanged(this::refreshExtensionAvailability);
