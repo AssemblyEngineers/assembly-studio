@@ -154,13 +154,14 @@ public final class ServerBanners {
   /// The banner for a paused server, or null in the file whose syntax finding caused the pause:
   /// that file already shows the finding where it is.
   private JComponent paused(Path file) {
-    var syntax = lsp.diagnostics().stream().filter(d -> d.code().equals(SYNTAX_FINDING)).toList();
-    // A broken kit no member names pauses nothing, so a design file's finding comes first.
+    var findings = lsp.diagnostics();
+    // A broken kit no member names pauses nothing, so it is named only when no error in the design
+    // explains the pause.
+    boolean inDesign = findings.stream().anyMatch(SolveStanding::designError);
     var broken =
-        syntax.stream()
-            .filter(d -> !SolveStanding.inKit(d))
-            .findFirst()
-            .or(() -> syntax.stream().findFirst());
+        findings.stream()
+            .filter(d -> d.code().equals(SYNTAX_FINDING) && !(inDesign && SolveStanding.inKit(d)))
+            .findFirst();
     if (broken.isEmpty() || broken.get().file().equals(file.toString())) {
       return null;
     }

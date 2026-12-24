@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.engine;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.BorderLayout;
@@ -106,6 +107,31 @@ final class ServerBannersTest {
                   Optional.empty(),
                   new AtomicReference<>()));
       assertTrue(shown.contains("A design file has a syntax finding."), shown);
+    });
+  }
+
+  @Test
+  void aKitsSyntaxFindingIsNotBlamedForAPauseTheDesignExplains() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var kit =
+          new LanguageServer.Diagnostic(
+              "data/kits/bad.aekit", 0, 0, 1, 1, "AE1001", "Syntax", "parse", "Syntax error");
+      var design =
+          new LanguageServer.Diagnostic(
+              "floor.ae", 0, 0, 1, 1, "AE2002", "Kind", "kind", "No such kind.");
+
+      assertNull(
+          new ServerBanners(
+                  server(
+                      LanguageServer.State.PAUSED,
+                      List.of(design, kit),
+                      Optional.empty(),
+                      () -> {},
+                      Optional.empty()),
+                  diagnostic -> {},
+                  false)
+              .bannerFor(Path.of("site.ae")));
     });
   }
 
@@ -408,30 +434,40 @@ final class ServerBannersTest {
       AtomicReference<LanguageServer.Diagnostic> goTo,
       Runnable restart,
       Optional<String> notice) {
-    var server =
-        (LanguageServer)
-            Proxy.newProxyInstance(
-                LanguageServer.class.getClassLoader(),
-                new Class<?>[] {LanguageServer.class},
-                (proxy, method, args) ->
-                    switch (method.getName()) {
-                      case "state" -> state;
-                      case "diagnostics" -> diagnostics;
-                      case "exit" -> exit;
-                      case "reloads" -> List.of();
-                      case "notice" -> notice;
-                      case "restart" -> {
-                        restart.run();
-                        yield null;
-                      }
-                      default -> throw new UnsupportedOperationException(method.getName());
-                    });
     var banner =
         (Banner)
-            new ServerBanners(server, diagnostic -> goTo.set(diagnostic), false)
+            new ServerBanners(
+                    server(state, diagnostics, exit, restart, notice),
+                    diagnostic -> goTo.set(diagnostic),
+                    false)
                 .bannerFor(Path.of("site.ae"));
     assertNotNull(banner);
     return banner;
+  }
+
+  private static LanguageServer server(
+      LanguageServer.State state,
+      List<LanguageServer.Diagnostic> diagnostics,
+      Optional<LanguageServer.Exit> exit,
+      Runnable restart,
+      Optional<String> notice) {
+    return (LanguageServer)
+        Proxy.newProxyInstance(
+            LanguageServer.class.getClassLoader(),
+            new Class<?>[] {LanguageServer.class},
+            (proxy, method, args) ->
+                switch (method.getName()) {
+                  case "state" -> state;
+                  case "diagnostics" -> diagnostics;
+                  case "exit" -> exit;
+                  case "reloads" -> List.of();
+                  case "notice" -> notice;
+                  case "restart" -> {
+                    restart.run();
+                    yield null;
+                  }
+                  default -> throw new UnsupportedOperationException(method.getName());
+                });
   }
 
   private static void verifyLayout(Banner banner, int width) {
