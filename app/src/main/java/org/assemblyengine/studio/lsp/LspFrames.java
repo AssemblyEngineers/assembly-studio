@@ -11,7 +11,11 @@ import org.assemblyengine.studio.json.Json;
 
 /// Bounded LSP framing and JSON serialization for stdio.
 final class LspFrames {
-  static final int MAX_BODY = 8 * 1024 * 1024;
+  /// The most bytes of body a frame holds either way. It is the Engine's own bound on a message:
+  /// `ae serve` answers `Response too large` rather than send a longer reply (`R-LSP-190`), and
+  /// queues no more than this of what it is sent (`R-SERVE-18`).
+  static final int MAX_BODY = 64 * 1024 * 1024;
+
   private static final int MAX_HEADER = 8192;
 
   private LspFrames() {}
@@ -39,10 +43,15 @@ final class LspFrames {
       }
     } while (!line.isEmpty());
     if (length < 0 || length > MAX_BODY) throw new IOException("Invalid length");
+    return Json.object(Json.parse(text(in, length)));
+  }
+
+  /// The body as text. The bytes are taken as they arrive, so a length that is claimed and never
+  /// sent allocates nothing, and they are let go on return, so they are not held beside the parsed
+  /// reply.
+  private static String text(InputStream in, int length) throws IOException {
     byte[] body = in.readNBytes(length);
     if (body.length != length) throw new EOFException();
-    return Json.object(
-        Json.parse(
-            StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(body)).toString()));
+    return StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(body)).toString();
   }
 }

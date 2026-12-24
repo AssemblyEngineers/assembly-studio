@@ -357,7 +357,7 @@ class LiveLanguageServerRecoveryTest {
                         && java.util.Arrays.stream(entry.getValue())
                             .anyMatch(frame -> frame.getMethodName().equals("writeBytes"))));
         var sent = new CompletableFuture<CompletableFuture<Object>>();
-        var oversize = "p".repeat(8 * 1024 * 1024);
+        var oversize = "p".repeat(LspFrames.MAX_BODY);
         SwingUtilities.invokeLater(
             () -> sent.complete(server.request("test/echo", Map.of("v", oversize))));
         assertTrue(sent.get(3, TimeUnit.SECONDS).isCompletedExceptionally());
