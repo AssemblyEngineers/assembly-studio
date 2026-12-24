@@ -461,7 +461,7 @@ final class ProposalFiles extends StudioPanel {
           switch (file.kind()) {
             case ADDED -> "Added";
             case DELETED -> "Removed";
-            case CHANGED -> file.text() ? "" : "Non-text file";
+            case CHANGED -> file.text() || file.lost() ? "" : "Non-text file";
           };
     };
   }

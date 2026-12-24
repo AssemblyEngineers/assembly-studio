@@ -6,6 +6,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -106,6 +107,7 @@ public final class Proposal {
   private NamedSource namedSource;
   private Acceptance reopenedAcceptance;
   private volatile Map<String, String> respelled = Map.of();
+  private volatile List<String> closedWithout = List.of();
 
   /// The exact local checkpoint decision retained by the editor's shared history.
   ///
@@ -853,9 +855,15 @@ public final class Proposal {
     String after = null;
     String digest = "deleted";
     boolean text = true;
+    boolean lost = false;
     if (change.kind() != FileChange.Kind.ADDED) {
-      before = decode(Files.readAllBytes(checkpoint.stored(path)));
-      text &= before != null;
+      try {
+        before = decode(Files.readAllBytes(checkpoint.stored(path)));
+      } catch (NoSuchFileException gone) {
+        // The other files still have to be shown, or nothing in the window can end the review.
+        lost = true;
+      }
+      text = before != null;
     }
     if (change.kind() != FileChange.Kind.DELETED) {
       var bytes = Files.readAllBytes(from.resolve(path));
@@ -868,7 +876,8 @@ public final class Proposal {
       before = null;
       after = null;
     }
-    return new Review.FileDiff(path, change.kind(), change.data(), text, before, after, digest);
+    return new Review.FileDiff(
+        path, change.kind(), change.data(), text, before, after, digest, lost);
   }
 
   static String digest(byte[] bytes) {
@@ -1540,6 +1549,12 @@ public final class Proposal {
     }
   }
 
+  /// The kits that the last Undo changes of a held review closed it without, since no copy of
+  /// theirs could be read.
+  public List<String> closedWithout() {
+    return closedWithout;
+  }
+
   private void closeHeld() throws IOException {
     reopenedAcceptance = null;
     open = false;
@@ -1548,11 +1563,14 @@ public final class Proposal {
   }
 
   /// Undo changes on a held review puts back the kits that are missing, and closes it once every
-  /// kit is accounted for. It writes over nothing, so no copy is saved first.
+  /// kit is accounted for or has no copy left to put back, which waiting would not change. It
+  /// writes over nothing, so no copy is saved first.
   private BackedUpRestore rejectReopened() throws IOException {
     try {
       var done = store.putBackMissingKits();
-      if (accounted(Map.of(), leftByUndo(reopenedAcceptance.files()))) {
+      var missing = unaccounted(Map.of(), leftByUndo(reopenedAcceptance.files()));
+      if (missing.stream().allMatch(LeftAlone::lost)) {
+        closedWithout = missing.stream().map(LeftAlone::path).toList();
         respelled = spellings(Set.of());
         store.dropHeldReview();
         closeHeld();

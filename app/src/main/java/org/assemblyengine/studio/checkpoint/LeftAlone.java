@@ -29,6 +29,12 @@ public record LeftAlone(String path, String reason) {
   static final String GONE = "it is gone and this checkpoint does not cover it";
   static final String MAY_BE_MOVED = "it may be a kit this checkpoint does not cover, moved";
   static final String UNWRITABLE = "Studio isn’t allowed to write to its folder";
+  static final String LOST = "Studio can’t read its own stored copy";
+
+  /// Whether the checkpoint has no copy of the file left that it could be put back from.
+  public boolean lost() {
+    return LOST.equals(reason);
+  }
 
   static String writeFailure(IOException failure) {
     // Such a failure names only a path, which the kit's own path already says.
@@ -60,6 +66,7 @@ public record LeftAlone(String path, String reason) {
           case RESPELLED -> "Move aside the file under the other spelling" + then;
           case REPLACED -> "Move that file aside" + then;
           case MISSING -> "Choose " + undo + " to put it back.";
+          case LOST -> undo + " can’t put it back.";
           case UNWRITABLE -> "Allow writing to that folder" + then;
           // A folder Studio reads under one name only says so in its reason.
           default ->
