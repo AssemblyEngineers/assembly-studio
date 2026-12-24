@@ -139,6 +139,27 @@ class SolveSetWorkspaceTest {
     assertEquals(before, files());
   }
 
+  // Plants: a headline for the whole set leaves the builder to guess which solve no longer fits.
+  @Test
+  void aSetThatNoLongerFitsNamesTheElementAndChangesNothing() throws Exception {
+    solve(StaleSolveEvents.parse(editingTheDesign(set.stdout()), 0));
+    assertTrue(ui(() -> view.proposals().isOpen()), statusText());
+    var mine = StaleSetSite.DESIGN + "# mine\n";
+    Files.writeString(site.resolve("design.ae"), mine);
+    var before = files();
+
+    runWhenAvailable("proposal.accept");
+    until(
+        "name the element",
+        () ->
+            statusText()
+                .contains(
+                    "Studio couldn’t accept these solves because of the one for trunk. No files"
+                        + " changed."));
+    until("settle", this::settled);
+    assertEquals(before, files());
+  }
+
   /// The run's output with a design file edit added to the last job's offer.
   private String editingTheDesign(String stdout) {
     var lines = new ArrayList<>(stdout.lines().toList());

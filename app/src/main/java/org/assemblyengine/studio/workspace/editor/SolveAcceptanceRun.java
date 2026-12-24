@@ -79,12 +79,21 @@ final class SolveAcceptanceRun {
     var binding = requests.getFirst().binding();
     String headline =
         requests.size() > 1
-            ? "Studio couldn’t accept these solves. No files changed."
+            ? setHeadline(e)
             : binding == null
                 ? "Studio couldn’t accept the solve."
                 : "Studio couldn’t accept the solve for " + binding.element() + ".";
     return new WorkspaceEditApplier.Refused(
         reason == null ? headline : headline + " " + reason, details.toString());
+  }
+
+  private static String setHeadline(Exception e) {
+    var whose =
+        SolverAcceptance.refusedElement(e)
+            .map(element -> " because of the one for " + element)
+            .orElse("");
+    var untouched = SolverAcceptance.mayHaveChanged(e) ? "" : " No files changed.";
+    return "Studio couldn’t accept these solves" + whose + "." + untouched;
   }
 
   private void publish(

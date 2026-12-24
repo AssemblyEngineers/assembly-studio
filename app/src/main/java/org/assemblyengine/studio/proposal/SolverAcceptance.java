@@ -200,20 +200,32 @@ public final class SolverAcceptance {
   static final class Refusal extends IOException {
     final Check check;
     private final boolean survey;
+    // The element of the offer of a review set that was refused, or null.
+    private final String element;
 
     Refusal(Check check, IOException detail) {
-      this(check, detail, false);
+      this(check, detail, false, null);
     }
 
-    private Refusal(Check check, IOException detail, boolean survey) {
+    private Refusal(Check check, IOException detail, boolean survey, String element) {
       super(message(check, detail, survey), detail);
       this.check = check;
       this.survey = survey;
+      this.element = element;
     }
 
     /// The same refusal in a survey's words.
     Refusal forSurvey() {
-      var refused = new Refusal(check, (IOException) getCause(), true);
+      return copy(true, element);
+    }
+
+    /// The same refusal, saying whose offer of a review set it is.
+    Refusal forElement(String name) {
+      return copy(survey, name);
+    }
+
+    private Refusal copy(boolean inSurvey, String name) {
+      var refused = new Refusal(check, (IOException) getCause(), inSurvey, name);
       for (var suppressed : getSuppressed()) refused.addSuppressed(suppressed);
       return refused;
     }
@@ -252,6 +264,18 @@ public final class SolverAcceptance {
     return cause instanceof SolverOffer.Unsupported || cause instanceof Told
         ? Optional.of(cause.getMessage())
         : Optional.empty();
+  }
+
+  /// The element whose offer refused a review set, when one did.
+  public static Optional<String> refusedElement(Throwable failure) {
+    return failure instanceof Refusal refused
+        ? Optional.ofNullable(refused.element)
+        : Optional.empty();
+  }
+
+  /// Whether the refused acceptance may have left files changed, which its message then names.
+  public static boolean mayHaveChanged(Throwable failure) {
+    return failure instanceof Refusal refused && refused.check == Check.PENDING_JOURNAL;
   }
 
   /// Builder-facing text for a known refusal. Technical causes belong in Details.
@@ -350,15 +374,14 @@ public final class SolverAcceptance {
     var work = disk.temporaryDirectory();
     try {
       var staging = new Staging(work);
-      for (var request : requests) stage(staging, request, host);
+      for (var request : requests) stage(staging, request, host, requests.size() > 1);
       var offers = List.copyOf(staging.offers);
       staging.stageDesigns();
       var journal = staging.journal(host.checkpoint());
       byte[] manifest = staging.seal(journal);
       // Taking the checkpoint and syncing the staged files can outlast the design we checked.
       Check.RETIRED.require(host.current());
-      var now = new ProposedSite(disk);
-      for (var offer : offers) now.apply(offer, host);
+      recheck(requests, offers, host);
       publish(work, journal, manifest, offers, host, progress);
       return offers;
     } finally {
@@ -366,12 +389,31 @@ public final class SolverAcceptance {
     }
   }
 
-  private void stage(Staging staging, SolverOffer.Request request, Host host) throws IOException {
+  private void stage(Staging staging, SolverOffer.Request request, Host host, boolean set)
+      throws IOException {
     try {
       staging.stage(request, host);
     } catch (Refusal refused) {
-      throw request.survey() == null ? refused : refused.forSurvey();
+      var said = request.survey() == null ? refused : refused.forSurvey();
+      throw set ? of(said, request) : said;
     }
+  }
+
+  private void recheck(List<SolverOffer.Request> requests, List<SolverOffer> offers, Host host)
+      throws IOException {
+    var now = new ProposedSite(disk);
+    for (int i = 0; i < offers.size(); i++) {
+      try {
+        now.apply(offers.get(i), host);
+      } catch (Refusal refused) {
+        throw offers.size() > 1 ? of(refused, requests.get(i)) : refused;
+      }
+    }
+  }
+
+  private static Refusal of(Refusal refused, SolverOffer.Request request) {
+    var binding = request.binding();
+    return binding == null ? refused : refused.forElement(binding.element());
   }
 
   private void publish(
