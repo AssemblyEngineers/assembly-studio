@@ -3459,6 +3459,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       @Override
       public String unavailableReason(boolean redo) {
         if (text.canStep(tab, redo)) return null;
+        var refused = text.stepRefusal(tab);
+        if (refused != null) return refused;
         return redo ? "This kit has no edit to redo." : "This kit has no edit to undo.";
       }
 

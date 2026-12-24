@@ -5,6 +5,7 @@ import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.event.ActionEvent;
 import java.nio.file.Files;
@@ -21,6 +22,7 @@ import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.extensions.TestKitFormat;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -66,6 +68,43 @@ class KitKeysTest {
         assertNull(site.view.unavailableReason("edit.undo-workspace-edit"), "still to undo");
         return null;
       });
+    }
+  }
+
+  @Test
+  void theGridSaysWhyItTakesNoUndoWhileAComparisonIsOpen() throws Exception {
+    try (var focus = new KitGuardsTest.Focus();
+        var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var editor = site.openGrid();
+      KitSite.paint(editor);
+      awaitState(() -> PAINTED.equals(textOf(site)), "the painted cell");
+      edt(() -> {
+        site.view.stopWatchingSiteForTest();
+        site.view.editorPanel().open(KitSite.KIT);
+        return null;
+      });
+      awaitState(() -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text");
+      Files.writeString(site.root.resolve(KitSite.KIT), KitSite.TEXT.replace("|s.|", "|ww|"));
+      edt(() -> {
+        site.view.editorPanel().followDisk();
+        return null;
+      });
+      awaitState(
+          () -> site.view.unavailableReason(EditorPanel.COMPARE_WITH_DISK) == null, "the banner");
+
+      edt(() -> {
+        site.view.run(EditorPanel.COMPARE_WITH_DISK);
+        assertTrue(site.view.editorPanel().comparing());
+        focus.grant(editor.grid());
+        var own = site.view.ownHistoryAt(editor.grid());
+        assertEquals("Leave the comparison first.", own.unavailableReason(false));
+        assertEquals("Leave the comparison first.", own.unavailableReason(true));
+        press(site, "edit.undo");
+        assertEquals(PAINTED, textOf(site));
+        return null;
+      });
+
+      assertEquals("Leave the comparison first.", site.status());
     }
   }
 
