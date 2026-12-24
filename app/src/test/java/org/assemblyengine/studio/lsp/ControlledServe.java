@@ -188,6 +188,12 @@ final class ControlledServe extends Process {
     toStudio.write(text.getBytes(StandardCharsets.US_ASCII));
   }
 
+  /// Makes Studio's next read of standard output throw `error` in place of a frame, as a read that
+  /// runs out of memory would.
+  void failRead(Error error) {
+    toStudio.fail(error);
+  }
+
   void stderr(String line) {
     errors.write((line + "\n").getBytes(StandardCharsets.UTF_8));
   }
@@ -352,6 +358,7 @@ final class ControlledServe extends Process {
     private final Pending pending = new Pending();
     private int offset;
     private boolean closed;
+    private Error failure;
 
     final OutputStream sink =
         new OutputStream() {
@@ -382,7 +389,7 @@ final class ControlledServe extends Process {
           public int read(byte[] into, int from, int length) throws IOException {
             if (length == 0) return 0;
             synchronized (Pipe.this) {
-              while (offset == pending.size() && !closed) {
+              while (offset == pending.size() && !closed && failure == null) {
                 try {
                   Pipe.this.wait();
                 } catch (InterruptedException interrupted) {
@@ -390,6 +397,7 @@ final class ControlledServe extends Process {
                   throw new IOException(interrupted);
                 }
               }
+              if (failure != null) throw failure;
               if (offset == pending.size()) return -1;
               int count = Math.min(length, pending.size() - offset);
               pending.copy(offset, into, from, count);
@@ -414,6 +422,11 @@ final class ControlledServe extends Process {
     synchronized void write(byte[] bytes) {
       if (closed) return;
       pending.writeBytes(bytes);
+      notifyAll();
+    }
+
+    synchronized void fail(Error error) {
+      failure = error;
       notifyAll();
     }
 

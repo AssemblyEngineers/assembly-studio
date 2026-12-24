@@ -26,7 +26,7 @@ final class EngineNotices {
     slowStart = false;
   }
 
-  /// Records that the engine did not start, or stopped too often to start again.
+  /// Records why the engine did not start, or why Studio won't start it again by itself.
   void startupFailed(String reason) {
     startup = reason;
   }

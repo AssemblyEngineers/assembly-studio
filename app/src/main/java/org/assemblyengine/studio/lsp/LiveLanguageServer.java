@@ -31,6 +31,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.ObjLongConsumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.contracts.DesignFiles;
@@ -70,6 +71,9 @@ public final class LiveLanguageServer implements LanguageServer {
   private static final String GAVE_UP = "The engine stopped three times in a minute.";
   private static final String INITIALIZE_FAILURE = "The engine didn’t finish starting.";
   private static final String START_FAILURE = "Studio couldn’t start the engine.";
+  private static final String OUT_OF_MEMORY =
+      "The engine’s reply needs more memory than Studio has.";
+  private static final String READ_FAILURE = "Studio failed while reading from the engine.";
 
   /// The processes of each site, shared by every server in the JVM.
   private static final SiteSuccession SITES = new SiteSuccession();
@@ -627,7 +631,9 @@ public final class LiveLanguageServer implements LanguageServer {
       startTransportWorkers(p, target);
       target
           .request("initialize", ServeHandshake.parameters(site), null, false)
-          .whenComplete((result, failure) -> completeInitialization(p, target, result, failure));
+          .whenComplete(
+              onReader(
+                  target, (result, failure) -> completeInitialization(p, target, result, failure)));
     } catch (IOException | RuntimeException e) {
       if (spawned == null) target.ended().complete(null);
       else if (target.process() == null) kill(spawned);
@@ -766,9 +772,15 @@ public final class LiveLanguageServer implements LanguageServer {
 
   private void read(Process p, ServeTransport target) {
     try (var in = new BufferedInputStream(p.getInputStream())) {
-      while (!target.terminal()) {
-        var message = LspFrames.read(in);
-        if (!target.terminal()) receive(target, message);
+      try {
+        while (!target.terminal()) {
+          var message = LspFrames.read(in);
+          if (!target.terminal()) receive(target, message);
+        }
+      } catch (Error error) {
+        // Before the stream closes: a process that ended of that first would be started again.
+        broke(target, error);
+        throw error;
       }
     } catch (EOFException e) {
       if (!target.terminal()) kill(p);
@@ -802,6 +814,31 @@ public final class LiveLanguageServer implements LanguageServer {
     } catch (RuntimeException malformed) {
       fail(target, "Invalid " + method + ": " + malformed.getMessage());
     }
+  }
+
+  /// `continuation`, ending the connection for an `Error` it throws. It runs on the reader thread,
+  /// where a future keeps what its continuation throws, so the connection would carry on unaware.
+  private <T, R> Function<T, R> onReader(ServeTransport target, Function<T, R> continuation) {
+    return value -> {
+      try {
+        return continuation.apply(value);
+      } catch (Error error) {
+        broke(target, error);
+        throw error;
+      }
+    };
+  }
+
+  private <T> BiConsumer<T, Throwable> onReader(
+      ServeTransport target, BiConsumer<T, Throwable> continuation) {
+    return (value, failure) -> {
+      try {
+        continuation.accept(value, failure);
+      } catch (Error error) {
+        broke(target, error);
+        throw error;
+      }
+    };
   }
 
   private void resync(long epoch) {
@@ -954,7 +991,10 @@ public final class LiveLanguageServer implements LanguageServer {
     return target
         .request("ae/setContext", params, null, false)
         .thenApply(LanguageContext::parse)
-        .whenComplete((accepted, failure) -> finishSelection(target, request, accepted, failure));
+        .whenComplete(
+            onReader(
+                target,
+                (accepted, failure) -> finishSelection(target, request, accepted, failure)));
   }
 
   private void finishSelection(
@@ -1037,6 +1077,7 @@ public final class LiveLanguageServer implements LanguageServer {
     final RefreshStamp stamp;
     final boolean beganChecking;
     final CompletableFuture<Object> query;
+    final ServeTransport target;
     synchronized (this) {
       if (epoch != generation || closed) return;
       // The results of one check can trigger several reads as diagnostics and status arrive.
@@ -1047,9 +1088,11 @@ public final class LiveLanguageServer implements LanguageServer {
       beganChecking = !wasChecking && checkingDesign();
       // The outbox replaces unsent queries in enqueue order. Taking the stamp and enqueueing
       // together prevents an older refresh from replacing the only one that can publish.
+      target = transport;
       query = sendRequest("ae/elements", null, REFRESH);
     }
-    query.whenComplete((result, failure) -> completeRefresh(stamp, result, failure));
+    query.whenComplete(
+        onReader(target, (result, failure) -> completeRefresh(stamp, result, failure)));
     if (beganChecking && checkingDesign()) changed();
   }
 
@@ -1149,8 +1192,9 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   private CompletableFuture<ElementCells> readElementCells(CellRead read) {
+    var target = transport;
     return sendRequest("ae/elementCells", cellArguments(read.key()))
-        .thenApply(value -> receiveElementCells(read, value));
+        .thenApply(onReader(target, value -> receiveElementCells(read, value)));
   }
 
   private static Map<String, Object> cellArguments(ElementKey key) {
@@ -1215,6 +1259,7 @@ public final class LiveLanguageServer implements LanguageServer {
     @Override
     public CompletableFuture<Optional<ElementCells>> read(String name) {
       CompletableFuture<Object> wire;
+      ServeTransport connection;
       ElementKey key;
       synchronized (LiveLanguageServer.this) {
         if (!current()) return CompletableFuture.failedFuture(ServeRefusal.superseded());
@@ -1223,11 +1268,12 @@ public final class LiveLanguageServer implements LanguageServer {
           return CompletableFuture.completedFuture(Optional.empty());
         var cached = cachedCells.get(key);
         if (cached != null) return CompletableFuture.completedFuture(Optional.of(cached));
-        wire = transport.request("ae/elementCells", cellArguments(key), null, true);
+        connection = transport;
+        wire = connection.request("ae/elementCells", cellArguments(key), null, true);
       }
       // Whole-site reads belong to their consumer. Caching every reply here would notify every
       // language listener and refresh the entire workspace for each element.
-      var reply = wire.thenApply(value -> decode(key, value));
+      var reply = wire.thenApply(onReader(connection, value -> decode(key, value)));
       reply.whenComplete((cells, failure) -> {
         if (reply.isCancelled()) wire.cancel(false);
       });
@@ -1576,6 +1622,29 @@ public final class LiveLanguageServer implements LanguageServer {
 
   private void fail(String message) {
     fail(transport, message);
+  }
+
+  /// Ends the connection for an `Error` in reading it or in handling what it said. Studio doesn't
+  /// start the engine again by itself: the next connection asks for the same things, so the same
+  /// reply would fail it the same way.
+  private void broke(ServeTransport target, Error error) {
+    Process p = null;
+    synchronized (this) {
+      if (target == transport && !target.terminal() && !target.retiring()) {
+        // An abandoned connection is not started again when its process ends.
+        target.abandon();
+        notices.startupFailed(error instanceof OutOfMemoryError ? OUT_OF_MEMORY : READ_FAILURE);
+        output.append(target.epoch(), error.toString());
+        p = target.process();
+      }
+    }
+    // Recorded for a connection already given up too, since the error is Studio's own.
+    StudioDiagnostics.record(
+        "engine read failed generation="
+            + target.epoch()
+            + " error="
+            + error.getClass().getSimpleName());
+    if (p != null) kill(p);
   }
 
   /// A connection broke. Starts on another thread, since a write fails on the writer thread and an
