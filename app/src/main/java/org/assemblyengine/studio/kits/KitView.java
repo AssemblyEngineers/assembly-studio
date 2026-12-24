@@ -12,6 +12,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.UnreadReply;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.EmptyState;
@@ -153,7 +154,11 @@ public final class KitView extends StudioPanel {
         asked = -1;
         refresh();
       });
-      showState("The engine couldn’t read this kit", EngineKits.reason(failure), again);
+      var title =
+          EngineKits.cause(failure) instanceof UnreadReply
+              ? "Studio couldn’t read this kit"
+              : "The engine couldn’t read this kit";
+      showState(title, EngineKits.reason(failure), again);
     } else {
       switch (reading) {
         case EngineKits.Findings findings -> showFindings(findings.findings());

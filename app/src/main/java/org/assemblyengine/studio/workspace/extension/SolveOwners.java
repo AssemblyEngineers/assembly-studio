@@ -11,6 +11,7 @@ import java.util.concurrent.CompletableFuture;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
+import org.assemblyengine.studio.lsp.UnreadReply;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
@@ -47,8 +48,11 @@ public final class SolveOwners {
                             Map.of("line", position.line(), "character", position.character()),
                             "context",
                             Map.of("includeDeclaration", false)))
-                    .thenCompose(references ->
-                        solveMembers(site, lsp, elements, element, references, snapshot)));
+                    .thenCompose(
+                        UnreadReply.reading(
+                            "textDocument/references",
+                            references ->
+                                solveMembers(site, lsp, elements, element, references, snapshot))));
   }
 
   private static CompletableFuture<List<Element>> solveMembers(

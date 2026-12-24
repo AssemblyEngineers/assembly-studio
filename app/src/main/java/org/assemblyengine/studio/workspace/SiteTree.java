@@ -67,6 +67,7 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
+import org.assemblyengine.studio.lsp.UnreadReply;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.AccessibleRowTree;
 import org.assemblyengine.studio.ui.Buttons;
@@ -961,7 +962,9 @@ final class SiteTree extends ToolWindow {
     lsp.request(
             "textDocument/documentSymbol",
             Map.of("textDocument", Map.of("uri", absolute.toUri().toString())))
-        .thenApply(reply -> declarations(file, absolute, reply))
+        .thenApply(
+            UnreadReply.reading(
+                "textDocument/documentSymbol", reply -> declarations(file, absolute, reply)))
         .whenComplete((rows, failure) ->
             SwingUtilities.invokeLater(() -> {
               if (failure == null) received.put(file, rows);

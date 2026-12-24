@@ -15,6 +15,7 @@ import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
+import org.assemblyengine.studio.lsp.UnreadReply;
 
 /// Reads and paints a kit through `ae serve`. Every request is given the text of the kit and no
 /// file, so they work on unsaved text and Studio needs no reader of the format. A reply from a
@@ -125,8 +126,11 @@ public final class EngineKits implements KitPainting {
     long generation = engine.connectionGeneration();
     var params = Map.of("text", original, "sections", sections(painted.kit()));
     return ask(PAINT, params, generation, reply -> edited(original, reply))
-        .thenCompose(text -> read(text, generation).thenApply(back -> checked(back, painted, text)))
-        .exceptionally(failure -> Painted.refused(reason(failure) + " Nothing saved."));
+        .thenCompose(text ->
+            read(text, generation)
+                .thenApply(UnreadReply.reading(PAINT, back -> checked(back, painted, text))))
+        .exceptionally(
+            failure -> Painted.failed(reason(failure) + " Nothing saved.", cause(failure)));
   }
 
   private static Painted checked(Reading back, Grids painted, String text) {
@@ -144,7 +148,7 @@ public final class EngineKits implements KitPainting {
     // The reply arrives on the reader thread, which parses it before the event thread takes it.
     engine
         .request(method, params, generation)
-        .thenApply(parse)
+        .thenApply(UnreadReply.reading(method, parse))
         .whenComplete((value, failure) ->
             SwingUtilities.invokeLater(() -> {
               if (engine.connectionGeneration() != generation)
@@ -155,11 +159,17 @@ public final class EngineKits implements KitPainting {
     return answered;
   }
 
-  /// A sentence for why a request failed.
-  public static String reason(Throwable failure) {
+  /// What a request failed with, out of what its future wraps that in.
+  static Throwable cause(Throwable failure) {
     var cause = failure;
     while (cause instanceof CompletionException && cause.getCause() != null)
       cause = cause.getCause();
+    return cause;
+  }
+
+  /// A sentence for why a request failed.
+  public static String reason(Throwable failure) {
+    var cause = cause(failure);
     if (cause instanceof ServeRefusal refusal) {
       if ("No letter left".equals(refusal.getMessage())) {
         var paint = refusal.data().get("paint");

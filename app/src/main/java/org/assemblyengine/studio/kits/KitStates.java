@@ -3,12 +3,12 @@ package org.assemblyengine.studio.kits;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.stream.IntStream;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.lsp.SolveStanding;
+import org.assemblyengine.studio.lsp.UnreadReply;
 
 /// The blocks of a section with the way they connect, as the engine says for the grid as painted.
 /// Studio has no rule of its own for how blocks connect, so until an answer comes, and for a cell
@@ -81,9 +81,9 @@ final class KitStates {
   private Answer answer;
   // The connection whose engine said it doesn't know the request.
   private long unknownOn = -1;
-  // Why the last question got no answer: the engine wasn't ready, or it couldn't work it out.
+  // Why the last question got no answer: the engine wasn't ready, or what failed it.
   private String unready;
-  private boolean failed;
+  private String failed;
 
   /// @param painting gives the text of unsaved painting, or null for a kit that takes none
   /// @param changed told when an answer or the note may have changed
@@ -136,7 +136,7 @@ final class KitStates {
     if (unready != null) return unready;
     if (engine.connectionGeneration() == unknownOn)
       return "This engine can’t say how blocks connect";
-    if (failed) return "The engine couldn’t work out how these blocks connect";
+    if (failed != null) return failed;
     if (answer == null || answer.shown().snapshot() != null) return null;
     if (engine.completedDesignCheck().isEmpty()) return "The engine is still checking the design";
     var context = engine.chosenContext();
@@ -193,19 +193,19 @@ final class KitStates {
   private void forget() {
     boolean shown = answer != null;
     answer = null;
-    settle(null, false);
+    settle(null, null);
     if (shown) changed.run();
   }
 
   /// The compile the answer to the last question came from, or null.
   private String answeredBy() {
-    return answer == null || failed || !answer.cells().equals(asked.cells())
+    return answer == null || failed != null || !answer.cells().equals(asked.cells())
         ? null
         : answer.shown().snapshot();
   }
 
-  private void settle(String nextUnready, boolean nextFailed) {
-    if (Objects.equals(unready, nextUnready) && failed == nextFailed) return;
+  private void settle(String nextUnready, String nextFailed) {
+    if (Objects.equals(unready, nextUnready) && Objects.equals(failed, nextFailed)) return;
     unready = nextUnready;
     failed = nextFailed;
     changed.run();
@@ -217,6 +217,8 @@ final class KitStates {
     return painting
         .paint(question.original(), question.grids())
         .thenApply(painted -> {
+          // Studio's own failure to read the reply is kept, so the note doesn't blame the engine.
+          if (painted.failure() instanceof UnreadReply unread) throw unread;
           if (painted.refusal() != null) throw new IllegalStateException(painted.refusal());
           return painted.text();
         });
@@ -228,19 +230,20 @@ final class KitStates {
     var section = question.shown();
     if (failure == null && shown.blocks().size() == section.cells().size()) {
       answer = new Answer(section.name(), section.cells(), shown);
-      failed = false;
+      failed = null;
     } else refused(failure);
     changed.run();
     ask();
   }
 
   private void refused(Throwable failure) {
-    var cause = failure;
-    while (cause instanceof CompletionException && cause.getCause() != null)
-      cause = cause.getCause();
+    var cause = EngineKits.cause(failure);
     if (cause instanceof ServeRefusal refusal && refusal.code() == METHOD_NOT_FOUND)
       unknownOn = askedOf.connection();
+    else if (cause instanceof UnreadReply unread)
+      failed = unread.getMessage().substring(0, unread.getMessage().length() - 1);
     // A restart is no verdict on the blocks, and the connection that replaces this one is asked.
-    else if (!(cause instanceof LanguageServer.EngineRestartedException)) failed = true;
+    else if (!(cause instanceof LanguageServer.EngineRestartedException))
+      failed = "The engine couldn’t work out how these blocks connect";
   }
 }

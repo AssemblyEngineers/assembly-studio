@@ -11,6 +11,7 @@ import java.util.Map;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.UnreadReply;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
@@ -183,7 +184,8 @@ final class DeclaredGeometry {
     var uri = root.resolve(file).toUri();
     lsp.request(
             "textDocument/documentSymbol", Map.of("textDocument", Map.of("uri", uri.toString())))
-        .thenApply(reply -> symbolLines(uri, reply))
+        .thenApply(
+            UnreadReply.reading("textDocument/documentSymbol", reply -> symbolLines(uri, reply)))
         .whenComplete((positions, failure) ->
             SwingUtilities.invokeLater(() -> {
               if (failure == null) declared.put(file, positions);
