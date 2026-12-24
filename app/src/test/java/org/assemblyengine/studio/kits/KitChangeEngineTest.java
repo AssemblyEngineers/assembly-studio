@@ -192,6 +192,21 @@ class KitChangeEngineTest {
     assertEquals(PLAIN, onEdt(tab::text));
   }
 
+  @Test
+  void aRoleAddedToAGridThatIsOpenGetsItsRowInThePalette() throws Exception {
+    var tab = TextGrid.open(engine, temporary.resolve("data/kits/wall.aekit"), PLAIN, null);
+
+    change(tab, "Add role", KitChanges.addRole("lamp", "minecraft:lantern"));
+
+    onEdt(() -> {
+      tab.editor.chooseFill("lamp");
+      tab.editor.moveTo(0, 0);
+      tab.editor.paintCell();
+      return null;
+    });
+    awaitState(() -> tab.text().contains("= lamp"), "the new role to be painted");
+  }
+
   private TextGrid tab(String text) throws Exception {
     return TextGrid.document(engine, temporary.resolve("data/kits/wall.aekit"), text);
   }

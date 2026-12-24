@@ -279,9 +279,11 @@ public final class KitEditor extends StudioPanel {
 
   private void refillPalette(String paint) {
     paletteNames.clear();
+    // Before the rows go in: the list measures each as it arrives, and the last renderer knows
+    // nothing of a paint added since.
+    palette.setCellRenderer(new PaintRows(fills, details.paints(), letters, readOnly == null));
     for (var fill : fills) paletteNames.addElement(fill.label());
     paletteNames.addElement(EMPTY_LABEL);
-    palette.setCellRenderer(new PaintRows(fills, details.paints(), letters, readOnly == null));
     int index = paint.isEmpty() ? fills.size() : 0;
     for (int i = 0; i < fills.size(); i++) if (fills.get(i).id().equals(paint)) index = i;
     palette.setSelectedIndex(index);
