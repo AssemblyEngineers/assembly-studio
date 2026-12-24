@@ -39,7 +39,8 @@ public final class TabTitle extends StudioPanel {
   private final Dot dot = new Dot();
   private final JLabel error =
       new JLabel(Icons.get("error", StudioTheme.px("icon-sm"), "danger-text"));
-  private final JComponent saving = Progress.spinner("Saving design file");
+  private final JComponent saving;
+  private final String savingText;
   private final Component savingGap = Box.createHorizontalStrut(GAP);
   private final CloseMark close = new CloseMark();
   private final JLabel name;
@@ -48,6 +49,8 @@ public final class TabTitle extends StudioPanel {
   private boolean hovered;
 
   TabTitle(Path file) {
+    savingText = file.toString().endsWith(".aekit") ? "Saving kit" : "Saving design file";
+    saving = Progress.spinner(savingText);
     setLayout(new BoxLayout(this, BoxLayout.X_AXIS));
     setOpaque(false);
     getAccessibleContext().setAccessibleName(file.toString());
@@ -129,7 +132,7 @@ public final class TabTitle extends StudioPanel {
   /// Publishes the status on the tab's accessible page, which Swing exposes in place of this custom
   /// header. Call again after the title is attached to a different tab index.
   void describe() {
-    var status = saving.isVisible() ? "Saving design file" : description;
+    var status = saving.isVisible() ? savingText : description;
     getAccessibleContext().setAccessibleDescription(status);
     var tabs = (JTabbedPane) SwingUtilities.getAncestorOfClass(JTabbedPane.class, this);
     if (tabs == null) return;
