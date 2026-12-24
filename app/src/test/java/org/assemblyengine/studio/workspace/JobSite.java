@@ -185,7 +185,7 @@ public final class JobSite {
 
     /// Adds an edit of the solved element's design file to the finished job's offer, as a solve
     /// that proposes a design edit does.
-    void offerDesignEdit(Path site) throws Exception {
+    public void offerDesignEdit(Path site) throws Exception {
       var reply =
           org.assemblyengine.studio.json.Json.object(
               here(recorded.request("ae/job/result", Map.of("job", DONE)).join()));
@@ -208,7 +208,8 @@ public final class JobSite {
 
     /// Makes the finished job's offer a survey's: two new data files and an edit that appends
     /// `block` to the element's design file.
-    void offerSurvey(Path site, Map<String, byte[]> proposed, String block) throws Exception {
+    public void offerSurvey(Path site, Map<String, byte[]> proposed, String block)
+        throws Exception {
       var reply =
           org.assemblyengine.studio.json.Json.object(
               here(recorded.request("ae/job/result", Map.of("job", DONE)).join()));

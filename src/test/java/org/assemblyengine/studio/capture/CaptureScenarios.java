@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 import javax.swing.AbstractButton;
+import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
@@ -83,6 +84,7 @@ final class CaptureScenarios {
     kitSettings();
     seeThrough();
     profilePanel();
+    proposedEdits();
     kits();
     solves();
     refusedApplies();
@@ -750,6 +752,36 @@ final class CaptureScenarios {
     stage.run("scene.see-through-selection");
     stage.await("the world to load", () -> !available(stage, "scene.cancel-loading"));
     stage.await("the element's cells", () -> PreviewReadiness.seesElement(pane));
+  }
+
+  /// The review of a solve that edits the design.
+  private void proposedEdits() {
+    // The same extension site as the overlays, so it needs the same pinned Engine.
+    if (System.getenv("AE_TEST_RUNTIME") == null) return;
+    add(
+        "review-proposed-protection",
+        "A solve's proposed protection in Review: its text in the pane and its box in 3D",
+        SiteKind.LINK,
+        List.of(SMALL, LAPTOP),
+        CaptureScenarios::showProposedProtection);
+  }
+
+  private static void showProposedProtection(CaptureStage stage) throws Exception {
+    var pane = WorkspaceParts.preview(stage.workspace());
+    stage.await("the design's outlines", () -> pane.outlinesExtent() != null);
+    stage.await("the link to be out of date", () -> available(stage, "solve.out-of-date"));
+    stage.run("solve.out-of-date");
+    stage.await(
+        "the solve preview to take a solve",
+        () -> {
+          var start = stage.named(JButton.class, "solvePreviewStart");
+          return start != null && start.isEnabled();
+        });
+    stage.edt(() -> stage.named(JButton.class, "solvePreviewStart").doClick());
+    stage.await("the proposal to review", () -> available(stage, "proposal.accept"));
+    stage.run("scene.mode-3d");
+    stage.edt(
+        () -> pane.moveTo(new Camera(9, 4.5, 3, Math.toRadians(205), Math.toRadians(30), 24)));
   }
 
   /// The test extension's bridge profile: a deck over a ground band with a support in each marker

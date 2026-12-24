@@ -231,6 +231,11 @@ public final class Proposal {
       var solved = SolverOffer.DATA.matcher(SitePath.slashed(file));
       return solved.matches() ? solved.group(1) : name;
     }
+
+    /// Whether a survey wrote it. A solve's first file is its solved file, and a survey has none.
+    public boolean survey() {
+      return !SolverOffer.DATA.matcher(SitePath.slashed(file)).matches();
+    }
   }
 
   /// Receipt for the decision that can still be undone, including after reopening the site.

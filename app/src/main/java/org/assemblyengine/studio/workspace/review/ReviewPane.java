@@ -730,6 +730,7 @@ final class ReviewPane extends ToolWindow {
   void showAcceptedSolve(Proposal.AcceptedSolve solve) {
     showNone(false);
     acceptedAt.setText(solve.element() + " · Accepted " + Dates.format(solve.time()));
+    undoSolve.setText(solve.survey() ? "Undo Accept survey" : "Undo Accept solve");
     cards.show(content, "acceptedSolve");
   }
 
