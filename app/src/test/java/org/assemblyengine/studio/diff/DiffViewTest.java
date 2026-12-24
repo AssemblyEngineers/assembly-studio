@@ -304,6 +304,32 @@ final class DiffViewTest {
     assertFalse(call(view::canGoToNextChange));
   }
 
+  // Plant: a proposal labeled as a change says the file was written when nothing was.
+  @Test
+  void aProposalIsLabeledAndAnnouncedAsProposed() throws Exception {
+    var changed = view("plots/east.ae", BEFORE, AFTER);
+    var added = view("plots/new.ae", null, "cells a {\n}\n");
+    SwingUtilities.invokeAndWait(() -> {
+      changed.proposed();
+      added.proposed();
+      // A new pair of texts keeps the view a proposal.
+      added.setTexts(null, "cells b {\n}\n");
+    });
+
+    assertTrue(texts(changed).contains("Proposed"));
+    assertFalse(texts(changed).contains("Design file changed"));
+    assertTrue(texts(added).contains("Proposed new file"));
+    var announced =
+        all(changed, Component.class).stream()
+            .map(each -> each.getAccessibleContext())
+            .filter(context -> context != null)
+            .map(context -> context.getAccessibleName())
+            .toList();
+    assertTrue(announced.contains("Proposed"), announced.toString());
+    assertTrue(announced.contains("Proposed changes to plots/east.ae"), announced.toString());
+    assertFalse(announced.contains("Changes to plots/east.ae"), announced.toString());
+  }
+
   @Test
   void aChangedFileIsLabeledWithItsKindOfFile() throws Exception {
     assertTrue(texts(view("plots/east.ae", BEFORE, AFTER)).contains("Design file changed"));
