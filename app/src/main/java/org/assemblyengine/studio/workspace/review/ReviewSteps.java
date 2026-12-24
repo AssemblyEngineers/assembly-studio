@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.review;
 
 import java.awt.Component;
 import java.awt.GraphicsEnvironment;
+import java.nio.file.Path;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -9,6 +10,7 @@ import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.ProblemDetails;
@@ -35,6 +37,7 @@ final class ReviewSteps implements AutoCloseable {
   private final Component dialogParent;
   private final ProposalWork.Reservation siteWrite;
   private final Executor reviewWrite;
+  private final Supplier<Path> site;
   private final BooleanSupplier closed;
   private final Runnable started;
   private final Runnable settled;
@@ -45,6 +48,7 @@ final class ReviewSteps implements AutoCloseable {
   /// @param reviewWrite runs a Keep's final check at the front of the editor's file queue
   /// @param started runs on the event thread as a step starts
   /// @param settled runs on the event thread after a step's continuation, in its `finally`
+  /// @param site the root of the site, which a file that cannot be read is named within
   ReviewSteps(
       StatusBar status,
       Component dialogParent,
@@ -52,7 +56,8 @@ final class ReviewSteps implements AutoCloseable {
       Executor reviewWrite,
       BooleanSupplier closed,
       Runnable started,
-      Runnable settled) {
+      Runnable settled,
+      Supplier<Path> site) {
     this.status = status;
     this.dialogParent = dialogParent;
     this.siteWrite = siteWrite;
@@ -60,6 +65,7 @@ final class ReviewSteps implements AutoCloseable {
     this.closed = closed;
     this.started = started;
     this.settled = settled;
+    this.site = site;
   }
 
   /// Whether a step is running or the editor is changing files for Review.
@@ -162,7 +168,11 @@ final class ReviewSteps implements AutoCloseable {
       ProposalWork.Operation<T> read,
       Function<T, Optional<ProposalWork.Operation<T>>> write,
       BiConsumer<T, Throwable> completed) {
-    work.refresh(read, write, siteWrite, completed);
+    work.refresh(
+        read,
+        write,
+        siteWrite,
+        (value, problem) -> completed.accept(value, problem == null ? null : explained(problem)));
   }
 
   /// A refresh still on its way describes a review that is no longer shown.
@@ -175,12 +185,16 @@ final class ReviewSteps implements AutoCloseable {
       inFlight = null;
       if (closed.getAsBoolean()) return;
       try {
-        if (problem != null) failed.accept(problem);
+        if (problem != null) failed.accept(explained(problem));
         else done.accept(value);
       } finally {
         if (!closed.getAsBoolean()) settled.run();
       }
     };
+  }
+
+  private Throwable explained(Throwable problem) {
+    return UnreadableFiles.explain(problem, site.get());
   }
 
   /// Says on the status bar that a Review action could not finish.
@@ -202,9 +216,11 @@ final class ReviewSteps implements AutoCloseable {
       String actionId,
       Runnable action) {
     status.message(null);
+    // What cannot be read and what to do about it belong in the message, not only under Details.
+    var said = UnreadableFiles.says(detail) && !headline.contains(detail) ? detail : guidance;
     status.problem(
         PROBLEM,
-        guidance == null ? headline : headline + " " + guidance,
+        said == null ? headline : headline + " " + said,
         "status.details",
         "Details",
         () -> {
