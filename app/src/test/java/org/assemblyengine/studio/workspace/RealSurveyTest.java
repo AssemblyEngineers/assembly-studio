@@ -5,6 +5,7 @@ import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -28,6 +29,7 @@ import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.LinkSite;
+import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
@@ -62,6 +64,15 @@ class RealSurveyTest {
 
       run(view, "survey-box");
       awaitState(() -> view.toolsForTest().session().hostDraft() != null, "the box drawing", 90);
+      var jobs = onEdt(() -> view.extensionSession().loadedModules().getFirst().context().jobs());
+      var request =
+          new Jobs.SurveyRequest(
+              "copy_style", Jobs.SurveyArea.DRAWN_BOX, Map.of("name", "second"), "surveyed.ae");
+      var second =
+          onEdt(() -> assertThrows(RuntimeException.class, () -> jobs.startSurvey(request)));
+      assertEquals(
+          "An extension already has a survey in progress for this site.", second.getMessage());
+
       // By the keyboard: the first corner typed as coordinates, then the width, the length and the
       // height typed on the canvas, the last of which finishes the box.
       type(view, "2, 4, 4");
@@ -170,6 +181,7 @@ class RealSurveyTest {
   /// Presses the preview card's button once it shows this survey.
   private static void start(WorkspaceView view, String title, String size) throws Exception {
     awaitState(() -> text(view).contains(title) && text(view).contains(size), title, 90);
+    assertTrue(onEdt(() -> text(view)).contains("Cancel survey"), "the drawing strip's notice");
     var button = onEdt(() -> named(view, "solvePreviewStart"));
     assertNotNull(button);
     SwingUtilities.invokeAndWait(() -> ((AbstractButton) button).doClick(0));

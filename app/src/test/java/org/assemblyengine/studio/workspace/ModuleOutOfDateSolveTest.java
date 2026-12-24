@@ -187,9 +187,19 @@ class ModuleOutOfDateSolveTest {
     assertEquals(
         "An extension already has a solve in progress for this site.",
         edt(() -> view.statusBar().message()));
+    // A survey is a module job too.
+    var survey = edt(() -> assertThrows(RuntimeException.class, this::startModuleSurvey));
+    assertEquals(
+        "An extension already has a solve in progress for this site.", survey.getMessage());
     SolvePreviewSteps.close(view);
     var after = edt(this::notices);
     assertTrue(after.contains("Solving"), after);
+  }
+
+  private void startModuleSurvey() {
+    var request =
+        new Jobs.SurveyRequest("copy_style", Jobs.SurveyArea.DRAWN_BOX, Map.of(), "surveyed.ae");
+    view.extensionSession().loadedModules().getFirst().context().jobs().startSurvey(request);
   }
 
   /// A window on the scripted engine, with the solve of everything out of date on offer.
