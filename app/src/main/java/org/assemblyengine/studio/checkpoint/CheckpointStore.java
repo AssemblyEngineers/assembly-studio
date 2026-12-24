@@ -316,6 +316,7 @@ public final class CheckpointStore {
   ///   published; then nothing is closed and the copies made are removed
   public synchronized SavedKits closeWithCopies(
       Set<String> removed, Optional<String> designCells, Closing closing) throws IOException {
+    requireDataSpelled();
     var current = state.current();
     var press = SavedKits.write(site, "checkpoint-" + current.id(), unsavedKits(removed));
     try {
@@ -335,6 +336,17 @@ public final class CheckpointStore {
       throw failure;
     }
     return press.saved();
+  }
+
+  /// Studio reads no data under another spelling of `data`, so a close then would record every data
+  /// file as deleted, and undoing it would refuse.
+  private void requireDataSpelled() throws Refused {
+    try {
+      SitePath.requireWritable(site, Path.of("data"));
+    } catch (IOException refused) {
+      if (String.valueOf(refused.getMessage()).contains(" must be spelled "))
+        throw new Refused(refused.getMessage() + " Rename it, then try again.");
+    }
   }
 
   private List<SavedKits.Copy> unsavedKits(Set<String> removed) throws IOException {
