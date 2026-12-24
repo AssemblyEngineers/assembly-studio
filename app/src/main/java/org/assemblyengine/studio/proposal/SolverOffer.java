@@ -158,7 +158,10 @@ public record SolverOffer(
   public static SolverOffer decode(
       Path site, String job, String component, JobClient.Binding binding, JobClient.Result result)
       throws IOException {
-    var request = new Request(job, component, binding, result);
+    return decode(site, new Request(job, component, binding, result));
+  }
+
+  public static SolverOffer decode(Path site, Request request) throws IOException {
     request.supported();
     return request.bind(site);
   }

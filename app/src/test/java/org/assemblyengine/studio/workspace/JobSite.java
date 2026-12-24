@@ -206,6 +206,50 @@ public final class JobSite {
       storeResult = reply;
     }
 
+    /// Makes the finished job's offer a survey's: two new data files and an edit that appends
+    /// `block` to the element's design file.
+    void offerSurvey(Path site, Map<String, byte[]> proposed, String block) throws Exception {
+      var reply =
+          org.assemblyengine.studio.json.Json.object(
+              here(recorded.request("ae/job/result", Map.of("job", DONE)).join()));
+      var changes =
+          org.assemblyengine.studio.json.Json.array(
+              org.assemblyengine.studio.json.Json.object(reply.get("edit")).get("documentChanges"));
+      changes.clear();
+      var sources = new ArrayList<String>();
+      int index = 0;
+      for (var entry : new java.util.TreeMap<>(proposed).entrySet()) {
+        var target = site.resolve(entry.getKey());
+        var staged = site.resolve(SOLUTION).resolveSibling(index++ + "-" + target.getFileName());
+        Files.write(staged, entry.getValue());
+        sources.add(site.relativize(staged).toString());
+        changes.add(
+            Map.of(
+                "kind",
+                "dataFile",
+                "oldUri",
+                staged.toUri().toString(),
+                "newUri",
+                target.toUri().toString(),
+                "fingerprint",
+                hash(entry.getValue())));
+      }
+      var design = site.resolve("decks.ae");
+      var text = Files.readString(design);
+      var end = Map.of("line", text.chars().filter(c -> c == '\n').count(), "character", 0L);
+      var edit = new java.util.LinkedHashMap<String, Object>();
+      edit.put("kind", "designFile");
+      edit.put("uri", design.toUri().toString());
+      edit.put("version", null);
+      edit.put("fingerprint", hash(Files.readAllBytes(design)));
+      edit.put(
+          "edits", List.of(Map.of("range", Map.of("start", end, "end", end), "newText", block)));
+      changes.add(edit);
+      java.util.Collections.sort(sources);
+      reply.put("files", sources);
+      storeResult = reply;
+    }
+
     private static String hash(byte[] bytes) throws Exception {
       return "sha256:"
           + java.util.HexFormat.of()

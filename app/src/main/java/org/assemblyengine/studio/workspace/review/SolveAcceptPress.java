@@ -82,24 +82,25 @@ final class SolveAcceptPress {
 
   /// Why Accept on the open solve cannot run now, or null when it can.
   String reason(SolveReviews.Single review) {
-    return singleAcceptReason(solves.admission(review, facts(review)));
+    return singleAcceptReason(review, solves.admission(review, facts(review)));
   }
 
   private SolveReviews.AcceptanceFacts facts(SolveReviews.Single review) {
     return new SolveReviews.AcceptanceFacts(
         editor.designEditGeneration(),
-        editor.openVersion(review.offer().design()),
+        review.survey() ? null : editor.openVersion(review.offer().design()),
         results.owns(review),
         editor.solveAdmission());
   }
 
-  private static String singleAcceptReason(SolveReviews.Admission admission) {
+  private static String singleAcceptReason(
+      SolveReviews.Single review, SolveReviews.Admission admission) {
     return switch (admission) {
       case READY -> null;
       case WAIT_FOR_EDITOR, ALREADY_QUEUED -> SolveAdmission.BUSY.reason();
       case EDITOR_CLOSED -> SolveAdmission.CLOSED.reason();
-      case STALE_DESIGN -> ProposalController.DESIGN_CHANGED;
-      case STALE_REVIEW, REPLACED_PRESS, REPLACED_REVIEW -> ProposalController.SOLVE_UNAVAILABLE;
+      case STALE_DESIGN -> ProposalController.designChanged(review);
+      case STALE_REVIEW, REPLACED_PRESS, REPLACED_REVIEW -> ProposalController.unavailable(review);
     };
   }
 
@@ -114,7 +115,7 @@ final class SolveAcceptPress {
       }
       case ALREADY_QUEUED -> {}
       case WAIT_FOR_EDITOR -> queue(review, facts.designGeneration());
-      default -> status.message(singleAcceptReason(admission));
+      default -> status.message(singleAcceptReason(review, admission));
     }
   }
 
@@ -147,10 +148,17 @@ final class SolveAcceptPress {
       case WAIT_FOR_EDITOR, ALREADY_QUEUED, REPLACED_PRESS -> {}
       case EDITOR_CLOSED -> showAdmissionRefusal(review, SolveAdmission.CLOSED);
       case REPLACED_REVIEW ->
-          refuseDeferred(review, "This solve was replaced or disconnected. Solve again.");
+          refuseDeferred(
+              review,
+              "This "
+                  + review.origin().kind()
+                  + " was replaced or disconnected. "
+                  + review.origin().again());
       case STALE_DESIGN ->
-          refuseDeferred(review, "This proposal is out of date: the design changed. Solve again.");
-      case STALE_REVIEW -> refuseDeferred(review, ProposalController.SOLVE_UNAVAILABLE);
+          refuseDeferred(
+              review,
+              "This proposal is out of date: the design changed. " + review.origin().again());
+      case STALE_REVIEW -> refuseDeferred(review, ProposalController.unavailable(review));
     }
   }
 
@@ -253,7 +261,7 @@ final class SolveAcceptPress {
     // Closing the review clears the solve view's notice, so it runs before Solve accepted is said.
     open.end();
     if (open.closed()) return;
-    solveView.accepted(decision, editor.designEditGeneration());
+    solveView.accepted(decision, editor.designEditGeneration(), single != null && single.survey());
     open.refreshActions();
     open.changed();
     if (single != null) reportDiscardFailure(single.offer().job(), decision, discard);

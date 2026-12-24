@@ -171,6 +171,18 @@ public final class ProposalController
   static final String DESIGN_CHANGED = "The design changed after this solve. Solve again.";
   static final String SOLVE_UNAVAILABLE = "This solve is no longer available. Solve again.";
 
+  static String unavailable(SolveReviews.Single review) {
+    return review.survey()
+        ? "This survey is no longer available. Run the survey again."
+        : SOLVE_UNAVAILABLE;
+  }
+
+  static String designChanged(SolveReviews.Single review) {
+    return review.survey()
+        ? "The design changed after this survey. Run the survey again."
+        : DESIGN_CHANGED;
+  }
+
   private final SolveReviews solves = new SolveReviews();
   private final SolveResults results;
   private final JobResultOpening jobs;
@@ -445,6 +457,12 @@ public final class ProposalController
   public void jobStarted(String id, String component, JobClient.Binding binding) {
     solveStarted();
     previews.started(id, component, lsp.connectionGeneration(), binding);
+  }
+
+  /// Records a survey's job, so that its result can be reviewed.
+  public void surveyStarted(String id, String component, String survey) {
+    solveStarted();
+    previews.surveyStarted(id, component, lsp.connectionGeneration(), survey);
   }
 
   public void solveStarted() {
@@ -1409,6 +1427,7 @@ public final class ProposalController
     if (review == null
         || steps.changingFiles()
         || solveAcceptanceDeferred()
+        || review.survey()
         || !review.designChanged(editor.openVersion(review.offer().design()))) return;
     pane.solveOutOfDate(DESIGN_CHANGED);
     if (solves.needsRerun()) return;

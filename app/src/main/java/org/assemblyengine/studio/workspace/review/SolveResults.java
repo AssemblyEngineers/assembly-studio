@@ -187,7 +187,8 @@ final class SolveResults {
             id,
             origin == null ? null : origin.component(),
             origin == null ? null : origin.binding(),
-            result);
+            result,
+            origin == null ? null : origin.survey());
     var acceptance = new SolverAcceptance(site);
     var offer =
         acceptance.inspect(

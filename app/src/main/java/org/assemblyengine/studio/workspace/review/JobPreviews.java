@@ -20,6 +20,7 @@ import org.assemblyengine.studio.extensions.ConfinedFiles;
 import org.assemblyengine.studio.extensions.ExtensionCalls;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Proposal;
+import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 
@@ -27,8 +28,24 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 public final class JobPreviews {
   private final Path site;
 
+  /// @param binding the element a solve answers for, or null for a survey
+  /// @param survey the survey's name, or null for a solve
   record Origin(
-      String component, long generation, Proposal.NamedSource source, JobClient.Binding binding) {}
+      String component,
+      long generation,
+      Proposal.NamedSource source,
+      JobClient.Binding binding,
+      String survey) {
+    /// What a sentence about this job's result calls it.
+    String kind() {
+      return survey == null ? "solve" : "survey";
+    }
+
+    /// What to do about a result that can no longer be decided.
+    String again() {
+      return survey == null ? "Solve again." : "Run the survey again.";
+    }
+  }
 
   private record Receipt(long generation, Instant received) {}
 
@@ -37,14 +54,19 @@ public final class JobPreviews {
   private final java.util.Map<String, Receipt> receipts = new java.util.HashMap<>();
 
   public void started(String job, String component, long generation, JobClient.Binding binding) {
+    var source = new Proposal.NamedSource("Solve " + binding.element(), name(component));
+    bind(job, new Origin(component, generation, source, binding, null));
+  }
+
+  /// A survey's job, which answers for no element.
+  public void surveyStarted(String job, String component, long generation, String survey) {
+    var source = new Proposal.NamedSource("Survey " + name(survey), name(component));
+    bind(job, new Origin(component, generation, source, null, survey));
+  }
+
+  private void bind(String job, Origin origin) {
     decide(job, origins.get(job), "discarded");
-    origins.put(
-        job,
-        new Origin(
-            component,
-            generation,
-            new Proposal.NamedSource("Solve " + binding.element(), name(component)),
-            binding));
+    origins.put(job, origin);
   }
 
   Origin origin(String job, long generation) {
@@ -86,7 +108,9 @@ public final class JobPreviews {
     if (origin == null || !origin.component().equals(component) || result.edit().isEmpty())
       return null;
     var changes = result.edit().get().changes();
-    if (changes.isEmpty() || !(changes.getFirst() instanceof WorkspaceEdit.SolvedFile)) return null;
+    if (changes.isEmpty()
+        || origin.survey() == null && !(changes.getFirst() instanceof WorkspaceEdit.SolvedFile))
+      return null;
     offered = new Data(origin, result);
     return offered;
   }
@@ -185,8 +209,10 @@ public final class JobPreviews {
         throw new IllegalStateException("Read proposed data on a background thread.");
       requirePending();
       var offer =
-          org.assemblyengine.studio.proposal.SolverOffer.decode(
-              site, job, component, origin.binding(), result);
+          SolverOffer.decode(
+              site,
+              new SolverOffer.Request(job, component, origin.binding(), result, origin.survey()));
+      if (offer.solved().isEmpty()) throw new IOException("This survey proposes no solved file.");
       var root = site.toRealPath();
       var solved = offer.solved().getFirst().file();
       var staged = solved.from();
