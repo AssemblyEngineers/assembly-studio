@@ -117,13 +117,39 @@ final class WorkspaceClosing implements AutoCloseable {
             title, withoutSaving, siteRoot, OperationFollowThrough.pending(state));
   }
 
+  private boolean refusesAnother() {
+    return disposed || exclusiveRequest != null || awaitingPaint;
+  }
+
+  /// What was painted is part of the files being decided on, so a request waits for the cells on
+  /// their way.
+  ///
+  /// @return true when it has to wait, and then `again` or `cancel` runs later
+  private boolean awaitPaint(Runnable again, Runnable cancel) {
+    boolean waits =
+        editor.whenPainted(
+            () -> {
+              awaitingPaint = false;
+              again.run();
+            },
+            why -> {
+              awaitingPaint = false;
+              status.message(why);
+              cancel.run();
+            });
+    if (!waits) return false;
+    awaitingPaint = true;
+    status.message("Closing waits for the engine to take the painted cells.");
+    return true;
+  }
+
   private void request(
       String title,
       IntSupplier decide,
       Function<State, VerificationClose> decideProgress,
       Consumer<Approval> accept,
       Runnable cancel) {
-    if (disposed || exclusiveRequest != null || awaitingPaint) {
+    if (refusesAnother()) {
       cancel.run();
       return;
     }
@@ -132,23 +158,7 @@ final class WorkspaceClosing implements AutoCloseable {
       cancel.run();
       return;
     }
-    // What was painted is part of the files being decided on.
-    boolean waits =
-        editor.whenPainted(
-            () -> {
-              awaitingPaint = false;
-              request(title, decide, decideProgress, accept, cancel);
-            },
-            why -> {
-              awaitingPaint = false;
-              status.message(why);
-              cancel.run();
-            });
-    if (waits) {
-      awaitingPaint = true;
-      status.message("Closing waits for the engine to take the painted cells.");
-      return;
-    }
+    if (awaitPaint(() -> request(title, decide, decideProgress, accept, cancel), cancel)) return;
     var prompted = capture();
     var request = new CloseRequest(decideProgress, accept, cancel, prompted.parkedDrafts());
     pendingCloseRequests.add(request);
