@@ -194,10 +194,11 @@ final class SolveResults {
         acceptance.inspect(
             request, () -> origin != null && current(query), proposal::checkpointRolledBack);
     var files = acceptance.preview(offer);
+    var designs = acceptance.designTexts(List.of(offer)).getFirst();
     return new Fetched(
         JobReport.of(result, at),
         result.edit().orElseThrow(),
-        new SolveReviews.Single(request, offer, origin, files));
+        new SolveReviews.Single(request, offer, origin, files, designs));
   }
 
   Run startRun(long designGeneration, long started) {
@@ -240,20 +241,43 @@ final class SolveResults {
     if (!(outcome instanceof StaleSolveEvents.ReviewSet set) || set.jobs().isEmpty())
       return new PreparedSet(outcome, List.of());
     var acceptance = new SolverAcceptance(site);
-    var members = new ArrayList<SolveReviews.Member>();
-    var received = Instant.now();
+    var requests = new ArrayList<SolverOffer.Request>();
+    var offers = new ArrayList<SolverOffer>();
     for (var job : set.jobs()) {
       // Matching asks the engine once per element; a cancel stops it here rather than at the end.
       if (run.command().cancelled()) return new PreparedSet(outcome, List.of());
       var result = job.result().orElseThrow();
       var bound = setBindings != null ? setBindings.apply(job.element()) : binding(job.element());
       var request = new SolverOffer.Request(job.id(), job.component(), bound, result);
-      var offer = acceptance.inspect(request, () -> true, proposal::checkpointRolledBack);
+      requests.add(request);
+      offers.add(acceptance.inspect(request, () -> true, proposal::checkpointRolledBack));
+    }
+    return new PreparedSet(outcome, members(acceptance, set, requests, offers));
+  }
+
+  /// Reads what Review shows of each offer. A later offer's design text is what it does to what the
+  /// earlier ones leave.
+  private static List<SolveReviews.Member> members(
+      SolverAcceptance acceptance,
+      StaleSolveEvents.ReviewSet set,
+      List<SolverOffer.Request> requests,
+      List<SolverOffer> offers)
+      throws IOException {
+    var designs = acceptance.designTexts(offers);
+    var members = new ArrayList<SolveReviews.Member>();
+    var received = Instant.now();
+    for (int i = 0; i < offers.size(); i++) {
+      var job = set.jobs().get(i);
       members.add(
           new SolveReviews.Member(
-              job, request, offer, acceptance.preview(offer), JobReport.of(result, received)));
+              job,
+              requests.get(i),
+              offers.get(i),
+              acceptance.preview(offers.get(i)),
+              designs.get(i),
+              JobReport.of(job.result().orElseThrow(), received)));
     }
-    return new PreparedSet(outcome, members);
+    return members;
   }
 
   /// The element's design file and solved members as the engine has them now, read apart from the

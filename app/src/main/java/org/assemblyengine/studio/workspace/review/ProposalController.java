@@ -1328,6 +1328,7 @@ public final class ProposalController
         fetched.report(),
         review.offer(),
         review.files(),
+        review.designs(),
         preview,
         prepared.previewFailed());
     noteDesignChangedAfterSolve();
@@ -2112,6 +2113,7 @@ public final class ProposalController
 
   /// Makes the review again from the files and design cells as they are now, off the event thread.
   /// A read of the agent's saved files that failed is asked again, possibly of a different engine.
+
   void refresh() {
     if (open.closed() || solves.single() != null) return;
     if (!isOpen()) {

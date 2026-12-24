@@ -51,12 +51,14 @@ import org.assemblyengine.studio.actions.Availability;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.checkpoint.LeftAlone;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.diff.TextDiff;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.proposal.Review;
+import org.assemblyengine.studio.proposal.SolverAcceptance.DesignText;
 import org.assemblyengine.studio.proposal.SolverAcceptance.FileSummary;
 import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.review.AddressList;
@@ -741,6 +743,7 @@ final class ReviewPane extends ToolWindow {
       JobReport report,
       SolverOffer offer,
       List<FileSummary> summaries,
+      List<DesignText> designs,
       Jobs.Preview preview,
       boolean previewFailed) {
     forgetCheckpointSource();
@@ -784,7 +787,8 @@ final class ReviewPane extends ToolWindow {
             previewChoice,
             previewNotice == null ? Box.createVerticalStrut(0) : previewNotice,
             new JobReportPanel(report),
-            solveFiles(source, offer.store(), summaries));
+            solveFiles(source, offer.store(), summaries),
+            designChanges(designs, offer.design() == null));
     var scroll = new JScrollPane(new SolvePage(sections));
     scroll.setBorder(null);
     scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
@@ -799,7 +803,12 @@ final class ReviewPane extends ToolWindow {
 
   /// One proposal of a review set, as Review lists it.
   record SetEntry(
-      String element, Source source, JobReport report, Path store, List<FileSummary> files) {}
+      String element,
+      Source source,
+      JobReport report,
+      Path store,
+      List<FileSummary> files,
+      List<DesignText> designs) {}
 
   /// Shows the proposals of one `ae solve --stale` run as one Review, in the order they were
   /// solved. Each was solved against the proposals before it, so Accept and Reject decide them all
@@ -835,7 +844,8 @@ final class ReviewPane extends ToolWindow {
               heading,
               Ui.small(entry.source().extension(), "text-secondary"),
               new JobReportPanel(entry.report()),
-              solveFiles(entry.source(), entry.store(), entry.files())));
+              solveFiles(entry.source(), entry.store(), entry.files()),
+              designChanges(entry.designs(), false)));
     }
     var sections = Ui.column(PaneContent.inset(), rows.toArray(java.awt.Component[]::new));
     var scroll = new JScrollPane(new SolvePage(sections));
@@ -953,6 +963,31 @@ final class ReviewPane extends ToolWindow {
       }
     }
     return grid;
+  }
+
+  /// What accepting would do to each design file's text, one comparison a file.
+  private static JComponent designChanges(List<DesignText> designs, boolean survey) {
+    var rows = new ArrayList<Component>();
+    if (!designs.isEmpty()) rows.add(Ui.title("Design changes"));
+    for (var design : designs) {
+      var name = SitePath.slashed(design.file());
+      if (design.shown()) {
+        var diff = new DiffView(name, design.before(), design.after());
+        diff.setName("reviewDesignDiff");
+        diff.scrollWithin();
+        rows.add(diff);
+        continue;
+      }
+      var note =
+          Prose.small(
+              name
+                  + " is not the text this edit was made for, so Studio can’t show the edit. "
+                  + (survey ? "Run the survey again." : "Solve again."),
+              "warning-text");
+      note.setName("reviewDesignMisfit");
+      rows.add(note);
+    }
+    return Ui.column(StudioTheme.px("space-8"), rows.toArray(Component[]::new));
   }
 
   private static String fileStatus(FileSummary file) {
