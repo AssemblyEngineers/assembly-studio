@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.OptionalDouble;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import org.assemblyengine.studio.api.Controls;
 import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.Viewport;
 import org.junit.jupiter.api.Test;
@@ -355,5 +356,227 @@ class FakeDrawingTest {
       assertEquals(List.of("profile section"), context.outstandingRegistrations());
     });
     assertTrue(source.listeners.isEmpty());
+  }
+
+  private static Viewport.Pickable item(String description, Runnable picked) {
+    return new Viewport.Pickable(
+        List.of(stroke("cad-selection", "stroke-selection")), description, picked);
+  }
+
+  @Test
+  void anOverlayItemIsPickedByItsDescription() {
+    onEdt(context -> {
+      var picked = new java.util.ArrayList<String>();
+      context.overlay(
+          "supports",
+          () ->
+              overlay(
+                  item("Show support 1", () -> picked.add("1")),
+                  item("Show support 2", () -> picked.add("2")),
+                  item("Twin", () -> picked.add("twin")),
+                  item("Twin", () -> picked.add("twin"))));
+      context.pickOverlayItem("supports", "Show support 2");
+      assertEquals(List.of("2"), picked);
+      var none =
+          assertThrows(
+              IllegalArgumentException.class,
+              () -> context.pickOverlayItem("supports", "Show support 3"));
+      assertEquals("0 items of supports are described as Show support 3", none.getMessage());
+      assertThrows(
+          IllegalArgumentException.class, () -> context.pickOverlayItem("supports", "Twin"));
+      assertEquals(List.of("2"), picked);
+    });
+  }
+
+  @Test
+  void anOverlayIsNotPickedWhileTheViewPicksAnElementOrWhenItCannotBeDrawn() {
+    onEdt(context -> {
+      var picked = new AtomicInteger();
+      context.overlay("supports", () -> overlay(item("Show", picked::incrementAndGet)));
+      var list = context.controls().referenceList("Members");
+      list.setCandidates(List.of(new Controls.Reference("hill", "mound", "", false)));
+      list.setPicking(true);
+      assertEquals(1, context.pendingPicks().size());
+      assertThrows(IllegalStateException.class, () -> context.pickOverlayItem("supports", "Show"));
+      context.cancelPicks();
+      context.pickOverlayItem("supports", "Show");
+      assertEquals(1, picked.get());
+
+      context.overlay(
+          "broken",
+          () -> overlay(item("Show", picked::incrementAndGet), stroke("nope", "stroke-selection")));
+      assertThrows(IllegalArgumentException.class, () -> context.pickOverlayItem("broken", "Show"));
+      assertEquals(1, picked.get());
+    });
+  }
+
+  private static DrawnContributions.Source marked() {
+    var source = new DrawnContributions.Source();
+    var cells =
+        new org.assemblyengine.studio.api.Jobs.Box(
+            new org.assemblyengine.studio.api.Jobs.Cell(1, 2, 3),
+            new org.assemblyengine.studio.api.Jobs.Cell(4, 5, 6));
+    source.markers =
+        List.of(
+            new ProfileSource.Marker(
+                "p1",
+                3,
+                0,
+                4,
+                "P1",
+                ProfileSource.MarkerState.NORMAL,
+                java.util.Optional.of(cells)),
+            marker("p2", 8));
+    return source;
+  }
+
+  @Test
+  void aMarkerPickFramesItsCellsAndThenTellsOnlyItsSource() {
+    onEdt(context -> {
+      var source = marked();
+      var other = line("Deck");
+      var seen = new java.util.ArrayList<Integer>();
+      source.onPick = () -> seen.add(context.framedCells().size());
+      context.profile("supports", source);
+      context.profile("deck", other);
+      context.pickProfileMarker("supports", "p1");
+      context.pickProfileMarker("supports", "p2");
+      assertEquals(
+          List.of(
+              new ProfileSource.Pick(3, java.util.Optional.of("p1")),
+              new ProfileSource.Pick(8, java.util.Optional.of("p2"))),
+          source.picks);
+      assertEquals(List.of(), other.picks);
+      assertEquals(List.of(1, 1), seen);
+      assertEquals(1, context.framedCells().size());
+      assertEquals(3, context.framedCells().getFirst().min().z());
+    });
+  }
+
+  @Test
+  void onlyAMarkerTheChartShowsCanBePicked() {
+    onEdt(context -> {
+      var source = marked();
+      source.element = "bridge";
+      context.profile("supports", source);
+      var hidden =
+          assertThrows(
+              IllegalStateException.class, () -> context.pickProfileMarker("supports", "p1"));
+      assertEquals("The chart doesn't show the profile supports", hidden.getMessage());
+      context.select(selected("bridge"));
+      var missing =
+          assertThrows(
+              IllegalArgumentException.class, () -> context.pickProfileMarker("supports", "p9"));
+      assertEquals("The profile supports has no marker p9", missing.getMessage());
+      var unknown =
+          assertThrows(
+              IllegalArgumentException.class, () -> context.pickProfileMarker("deck", "p1"));
+      assertEquals("No contributed profile: deck", unknown.getMessage());
+      assertEquals(List.of(), source.picks);
+      assertEquals(List.of(), context.framedCells());
+    });
+  }
+
+  @Test
+  void aDistancePickReachesEverySourceOnTheChart() {
+    onEdt(context -> {
+      var deck = line("Deck");
+      var supports = marked();
+      supports.markers = List.of(marker("p1", 14));
+      var ground = new DrawnContributions.Source();
+      var top = run("Ground", 0, 12).points();
+      var bottom = run("Ground", 0, 16).points();
+      ground.bands = List.of(new ProfileSource.Band("Ground", top, bottom, ""));
+      var away = line("Bore");
+      away.element = "tunnel";
+      var blank = new DrawnContributions.Source();
+      context.profile("deck", deck);
+      context.profile("supports", supports);
+      context.profile("ground", ground);
+      context.profile("away", away);
+      context.profile("blank", blank);
+      context.pickProfileDistance(16);
+      var pick = new ProfileSource.Pick(16, java.util.Optional.empty());
+      assertEquals(List.of(pick), deck.picks);
+      assertEquals(List.of(pick), supports.picks);
+      assertEquals(List.of(pick), ground.picks);
+      assertEquals(List.of(), away.picks);
+      assertEquals(List.of(), blank.picks);
+      assertThrows(IllegalArgumentException.class, () -> context.pickProfileDistance(16.5));
+      assertThrows(IllegalArgumentException.class, () -> context.pickProfileDistance(-1));
+      assertThrows(IllegalArgumentException.class, () -> context.pickProfileDistance(Double.NaN));
+      assertEquals(List.of(pick), deck.picks);
+    });
+  }
+
+  @Test
+  void aSourceClosedByAnEarlierPickHearsNothing() {
+    onEdt(context -> {
+      var first = line("First");
+      var second = line("Second");
+      context.profile("first", first);
+      var handle = context.profile("second", second);
+      first.onPick = handle::close;
+      context.pickProfileDistance(1);
+      assertEquals(1, first.picks.size());
+      assertEquals(List.of(), second.picks);
+    });
+  }
+
+  @Test
+  void anEmptyChartTakesNoDistance() {
+    onEdt(context -> {
+      context.profile("blank", new DrawnContributions.Source());
+      var error = assertThrows(IllegalStateException.class, () -> context.pickProfileDistance(0));
+      assertEquals("The chart shows nothing to pick.", error.getMessage());
+    });
+  }
+
+  @Test
+  void theFakeRefusesTheOutOfDateSolveAsTheTestSets() {
+    var context = new FakeStudioContext();
+    assertThrows(IllegalStateException.class, () -> context.jobs().solveOutOfDate());
+    assertThrows(IllegalStateException.class, () -> context.outOfDateSolveRefusal("No."));
+    Edt.call(() -> {
+      context.outOfDateSolveRefusal("Start the engine first.");
+      var error = assertThrows(IllegalStateException.class, () -> context.jobs().solveOutOfDate());
+      assertEquals("Start the engine first.", error.getMessage());
+      assertEquals(0, context.outOfDateSolves());
+      context.outOfDateSolveRefusal(null);
+      context.jobs().solveOutOfDate();
+      assertEquals(1, context.outOfDateSolves());
+      context.close();
+      return null;
+    });
+  }
+
+  @Test
+  void aSeeThroughRequestNeedsTheEdt() {
+    var context = new FakeStudioContext();
+    assertThrows(IllegalStateException.class, () -> context.camera().seeThrough("tunnel"));
+    assertEquals(List.of(), context.seeThroughRequests());
+  }
+
+  @Test
+  void onlyTheCommandsStudioGivesAModuleAreTaken() {
+    onEdt(context -> {
+      for (var id :
+          List.of(
+              "kit.new",
+              "kit.new-section",
+              "kit.duplicate-section",
+              "kit.rename-section",
+              "kit.delete-section",
+              "kit.add-role")) context.runHostAction(id);
+      assertEquals(6, context.hostActionRuns().size());
+      var error =
+          assertThrows(IllegalArgumentException.class, () -> context.runHostAction("file.save"));
+      assertEquals("A module can’t run the command file.save", error.getMessage());
+      assertThrows(
+          IllegalArgumentException.class, () -> context.hostActionUnavailableReason("file.save"));
+      assertThrows(
+          IllegalArgumentException.class, () -> context.hostActionReason("file.save", "No."));
+      assertEquals(6, context.hostActionRuns().size());
+    });
   }
 }

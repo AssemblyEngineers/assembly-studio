@@ -15,6 +15,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import org.assemblyengine.studio.api.Background;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Controls;
@@ -42,6 +43,15 @@ import org.assemblyengine.studio.api.Workspace;
 /// Studio refuses when it draws them. Studio reports a failing module and goes on. The fake throws
 /// the failure to the test. It times no supplier, and it does not switch overlay layers off.
 public final class FakeStudioContext implements StudioContext {
+  private static final Set<String> HOST_ACTIONS =
+      Set.of(
+          "kit.new",
+          "kit.new-section",
+          "kit.duplicate-section",
+          "kit.rename-section",
+          "kit.delete-section",
+          "kit.add-role");
+
   private final Map<Handle, String> live = new LinkedHashMap<>();
   private final Map<String, Contributions.Pane> panes = new LinkedHashMap<>();
   private final Map<String, Contributions.ShapeTool> shapeTools = new LinkedHashMap<>();
@@ -98,6 +108,8 @@ public final class FakeStudioContext implements StudioContext {
       new FakeControls(this::requireUi, this::isOpen, this::startPick);
   private final List<ProposedEdits.Proposal> proposals = new ArrayList<>();
   private int outOfDateSolves;
+  private String outOfDateSolveRefusal;
+  private final List<Jobs.Box> framedCells = new ArrayList<>();
   private Workspace.Selected selected = new Workspace.Selected(List.of());
   private Workspace.CameraPlace place =
       new Workspace.CameraPlace(new Workspace.Point(0, 0, 0), new Workspace.Point(0, 0, 0));
@@ -148,8 +160,9 @@ public final class FakeStudioContext implements StudioContext {
     return List.copyOf(openedReceipts);
   }
 
-  /// {@return the elements of the open see-through requests, oldest first} The fake shows nothing
-  /// and applies none of the host's rules about which request wins.
+  /// {@return the elements of the open see-through requests, oldest first} A module makes a request
+  /// on the EDT, as in Studio. The fake shows nothing and applies none of the host's rules about
+  /// which request wins.
   public List<String> seeThroughRequests() {
     requireOpen();
     return List.copyOf(seeThrough.values());
@@ -323,29 +336,38 @@ public final class FakeStudioContext implements StudioContext {
     return register("shape tool " + tool.id(), () -> shapeTools.remove(tool.id(), tool));
   }
 
-  /// Records a request for one of Studio's commands, for [#hostActionRuns()]. The fake runs nothing
-  /// and takes any id. Call on the EDT.
+  /// Records a request for one of Studio's commands, for [#hostActionRuns()]. The fake runs
+  /// nothing. It takes the ids Studio takes. Call on the EDT.
   @Override
   public void runHostAction(String actionId) {
     requireUi();
-    hostActionRuns.add(Objects.requireNonNull(actionId));
+    requireHostAction(actionId);
+    hostActionRuns.add(actionId);
   }
 
   /// {@return the reason set by [#hostActionReason] for the command, or empty}
   @Override
   public java.util.Optional<String> hostActionUnavailableReason(String actionId) {
     requireUi();
-    return java.util.Optional.ofNullable(hostActionReasons.get(Objects.requireNonNull(actionId)));
+    requireHostAction(actionId);
+    return java.util.Optional.ofNullable(hostActionReasons.get(actionId));
   }
 
   /// Sets why a command can't run, or null once it can. Call on the EDT.
   ///
   /// @param actionId the id a module asks about
   /// @param reason the sentence to give, or null
+  /// @throws IllegalArgumentException if Studio has no such command for a module
   public void hostActionReason(String actionId, String reason) {
     requireUi();
-    if (reason == null) hostActionReasons.remove(Objects.requireNonNull(actionId));
-    else hostActionReasons.put(Objects.requireNonNull(actionId), reason);
+    requireHostAction(actionId);
+    if (reason == null) hostActionReasons.remove(actionId);
+    else hostActionReasons.put(actionId, reason);
+  }
+
+  private static void requireHostAction(String actionId) {
+    if (!HOST_ACTIONS.contains(Objects.requireNonNull(actionId)))
+      throw new IllegalArgumentException("A module can’t run the command " + actionId);
   }
 
   /// {@return the ids of the commands the module has asked for, in call order}
@@ -594,6 +616,88 @@ public final class FakeStudioContext implements StudioContext {
     return List.copyOf(profiles.shown().keySet());
   }
 
+  /// Picks the item of an overlay that has this description, as the builder does from the keyboard,
+  /// and runs its callback. The overlay is read as [#readOverlay] reads it. The callback's failure
+  /// is thrown to the test. Studio takes no pick while the view picks an element for a setting, and
+  /// neither does the fake. Call on the EDT.
+  ///
+  /// @param overlayId module-local overlay ID
+  /// @param description the description of one pickable in the overlay
+  /// @throws IllegalArgumentException if no overlay has that ID, or not exactly one of its items
+  ///   has that description
+  /// @throws IllegalStateException if a view element pick is pending
+  public void pickOverlayItem(String overlayId, String description) {
+    Objects.requireNonNull(description);
+    var items =
+        readOverlay(overlayId).primitives().stream()
+            .filter(Viewport.Pickable.class::isInstance)
+            .map(Viewport.Pickable.class::cast)
+            .filter(item -> item.description().equals(description))
+            .toList();
+    if (items.size() != 1)
+      throw new IllegalArgumentException(
+          items.size() + " items of " + overlayId + " are described as " + description);
+    if (activePick != null)
+      throw new IllegalStateException("Nothing can be picked while the view picks an element.");
+    items.getFirst().picked().run();
+  }
+
+  /// Picks a marker on the profile chart, as a click on it does. The fake first records the
+  /// marker's cells for [#framedCells()], since Studio frames them before it tells the source, and
+  /// then gives the source the marker's distance and id. It moves no camera. Call on the EDT.
+  ///
+  /// @param sourceId module-local profile ID
+  /// @param markerId id of a marker the source supplied
+  /// @throws IllegalArgumentException if no source has that ID or the source has no such marker
+  /// @throws IllegalStateException if the chart does not show the source
+  public void pickProfileMarker(String sourceId, String markerId) {
+    requireUi();
+    Objects.requireNonNull(markerId);
+    profiles.read(selected);
+    var feed = profiles.get(sourceId);
+    var snapshot = profiles.shown().get(sourceId);
+    if (snapshot == null)
+      throw new IllegalStateException("The chart doesn't show the profile " + sourceId);
+    var marker =
+        snapshot.markers().stream()
+            .filter(candidate -> candidate.id().equals(markerId))
+            .findFirst()
+            .orElseThrow(() ->
+                new IllegalArgumentException(
+                    "The profile " + sourceId + " has no marker " + markerId));
+    marker.cells().ifPresent(framedCells::add);
+    feed.pick(new ProfileSource.Pick(marker.distance(), Optional.of(markerId)));
+  }
+
+  /// Picks a distance on the profile chart, as a click beside the markers does. Every source the
+  /// chart shows hears of it. Call on the EDT.
+  ///
+  /// @param distance blocks from the start of the section, no further than the longest run, band or
+  ///   marker on the chart
+  /// @throws IllegalArgumentException if the chart has no section at that distance
+  /// @throws IllegalStateException if the chart shows nothing
+  public void pickProfileDistance(double distance) {
+    requireUi();
+    profiles.read(selected);
+    var shown = profiles.shown();
+    if (shown.isEmpty()) throw new IllegalStateException("The chart shows nothing to pick.");
+    double length = shown.values().stream().mapToDouble(ProfileSnapshot::length).max().orElse(0);
+    if (!(distance >= 0 && distance <= length))
+      throw new IllegalArgumentException("The chart's section runs from 0 to " + length);
+    var pick = new ProfileSource.Pick(distance, Optional.empty());
+    var feeds = shown.keySet().stream().collect(Collectors.toMap(id -> id, profiles::get));
+    for (var id : shown.keySet()) {
+      // A source that an earlier one's callback closed hears nothing.
+      if (profiles.has(id) && profiles.get(id) == feeds.get(id)) feeds.get(id).pick(pick);
+    }
+  }
+
+  /// {@return the cells of the markers picked, in pick order} Studio frames them in 3D.
+  public List<Jobs.Box> framedCells() {
+    requireOpen();
+    return List.copyOf(framedCells);
+  }
+
   private final ProviderSlot<Contributions.ElementPictures> pictures = new ProviderSlot<>();
   private final ProviderSlot<Contributions.KitFormat> kitFormat = new ProviderSlot<>();
 
@@ -697,7 +801,7 @@ public final class FakeStudioContext implements StudioContext {
 
       @Override
       public Registration seeThrough(String element) {
-        requireOpen();
+        requireUi();
         Objects.requireNonNull(element);
         var request = new Object();
         seeThrough.put(request, element);
@@ -789,7 +893,8 @@ public final class FakeStudioContext implements StudioContext {
 
   /// Provides jobs that start in `running` and can report `cancelled` to their followers. Starting
   /// a job here does not run a solver or produce job output or a preview. Asking to solve
-  /// everything out of date only counts in [#outOfDateSolves()].
+  /// everything out of date only counts in [#outOfDateSolves()], or is refused as
+  /// [#outOfDateSolveRefusal(String)] says. Ask on the EDT.
   ///
   /// @return the service for creating simulated jobs owned by this context
   @Override
@@ -803,7 +908,8 @@ public final class FakeStudioContext implements StudioContext {
 
       @Override
       public void solveOutOfDate() {
-        requireOpen();
+        requireUi();
+        if (outOfDateSolveRefusal != null) throw new IllegalStateException(outOfDateSolveRefusal);
         outOfDateSolves++;
       }
     };
@@ -843,9 +949,19 @@ public final class FakeStudioContext implements StudioContext {
     };
   }
 
-  /// {@return how many times the module has asked to solve everything out of date}
+  /// {@return how many times Studio would have taken the module's request to solve everything out
+  /// of date} A refused request is not counted.
   public int outOfDateSolves() {
     return outOfDateSolves;
+  }
+
+  /// Sets why Studio can't start the solve of everything out of date, so that
+  /// [Jobs#solveOutOfDate()] throws it, or null once it can. Call on the EDT.
+  ///
+  /// @param reason the sentence Studio gives, or null
+  public void outOfDateSolveRefusal(String reason) {
+    requireUi();
+    outOfDateSolveRefusal = reason;
   }
 
   /// {@return an edit service whose only effect is adding proposals to [#proposedChanges()]}

@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.stream.Stream;
 import org.assemblyengine.studio.api.ProfileSource;
 
 /// What one profile source supplied when [FakeStudioContext] last read it.
@@ -37,6 +38,19 @@ public record ProfileSnapshot(
     markers = List.copyOf(markers);
     Objects.requireNonNull(element, "element");
     Objects.requireNonNull(selectedAt, "selectedAt");
+  }
+
+  // Where the section ends: the furthest distance anything here reaches.
+  double length() {
+    var ends =
+        Stream.of(
+            lines.stream().map(line -> line.points().getLast()),
+            bands.stream().map(band -> band.upper().getLast()),
+            bands.stream().map(band -> band.lower().getLast()));
+    double runs =
+        ends.flatMap(end -> end).mapToDouble(ProfileSource.Point::distance).max().orElse(0);
+    return Math.max(
+        runs, markers.stream().mapToDouble(ProfileSource.Marker::distance).max().orElse(0));
   }
 
   // A marked distance alone gives the chart nothing to draw.
