@@ -52,6 +52,9 @@ tools/macos-app/package.py --engine ae-0.5.0-macos-arm64.tar.gz \
 
 The downloaded app uses the `ae` it comes with unless you choose another in **Settings > Engine**.
 
+`tools/macos-app/try_download.py` tries a notarized disk image on a clean virtual Mac. To release the
+app, follow [Releasing](docs/releasing.md).
+
 ## Work in a site
 
 - Open **Explore** or the command palette to find actions and extension tools. Edit design files beside the preview and use **Findings** to return to the affected source.

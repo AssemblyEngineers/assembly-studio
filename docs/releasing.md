@@ -1,0 +1,68 @@
+# Releasing
+
+A release goes in this order: `ae` and the sync mod, then Studio, then the site. Studio comes with a
+published `ae`, and the site describes both. Each command here stops at a draft or a local change. A
+maintainer reads it and publishes it.
+
+## What you need
+
+- An Apple silicon Mac with Python 3.12 or later, a Developer ID Application certificate in the
+  keychain, [GitHub CLI](https://cli.github.com) and [Tart](https://tart.run)
+- Apple's notarization credentials, saved once with
+  `xcrun notarytool store-credentials assembly-studio`
+- About 40 GB free. The first run downloads a clean macOS image if this Mac does not have it.
+
+## 1. `ae` and the sync mod
+
+These are in [assembly-engine](https://github.com/AssemblyEngineers/assembly-engine).
+
+1. Check that `releaseVersion` in `engine/gradle.properties` on `main` is the version you want.
+2. Start the Release workflow on `main`. It packages `ae` for each system, plans a site with each
+   package, and drafts `ae-<version>`.
+3. Put the mod from the draft on a test server, then run `ae info`, a plan, an apply and a rollback
+   against it. The workflow does not start a server.
+4. Publish the draft.
+5. Raise `releaseVersion` on `main`, so that no later build has the number of this one.
+
+## 2. Studio
+
+1. Move the pinned Engine to the commit of the `ae` you published, as the
+   [README](../README.md#build-and-verify) describes. Studio's live tests then run with the engine
+   that people get.
+2. Check that `studioVersion` in `gradle.properties` on `main` is the version you want, and wait for
+   the checks of that commit.
+3. Prepare the release from the end of `main`:
+
+   ```sh
+   git fetch origin && git checkout --detach origin/main
+   tools/macos-app/release.py --ae 0.5.0
+   ```
+
+   It refuses a version that is released already, a commit whose checks have not passed, and an `ae`
+   that is not published. Then it builds the app, has Apple notarize it, tries the disk image on a
+   clean virtual Mac, and drafts `studio-<version>`.
+4. Open the app from `build/mac-app` on your own Mac, choose **Open sample**, and look at the 3D
+   view. The virtual Mac has no graphics hardware, so it does not test that.
+5. Read the notes of the draft and publish it.
+6. Raise `studioVersion` on `main`.
+
+## 3. The site
+
+In `assembly-site`:
+
+1. Start the documentation of the new version, and update the reference from a checkout of the
+   engine at the tag `ae-<version>`:
+
+   ```sh
+   node scripts/new-version.mjs 0.5
+   node scripts/sync-engine.mjs ../assembly-engine
+   ```
+
+2. Set the new versions in `src/docs/latest/downloads.ts`, which the install pages and the home page
+   link to, and follow each link.
+3. Run the site's checks, then deploy it.
+
+## If something is wrong after publishing
+
+Leave the published files as they are, because people have them already. Raise the version, fix the
+problem on `main`, and release again from step 1 or 2.

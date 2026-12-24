@@ -248,6 +248,27 @@ def build_image(bundle, number, signer):
     return image
 
 
+def build(package, identity="-", profile=None):
+    """Builds the app and, unless it is only for this Mac, its disk image, which it returns."""
+    OUTPUT.mkdir(parents=True, exist_ok=True)
+    number = version()
+    signer = Signer(identity)
+    bundle = build_app(package, number, signer)
+    if signer.local:
+        return None
+    if profile:
+        notarize_app(bundle, profile)
+    image = build_image(bundle, number, signer)
+    if profile:
+        notarize(image, profile)
+        run("xcrun", "stapler", "staple", "-q", image)
+        run("/usr/sbin/spctl", "--assess", "--type", "execute", bundle)
+    else:
+        print("Without --notarize, other Macs refuse to open this image.")
+    print(f"Built {image} ({image.stat().st_size / 1e6:.0f} MB).")
+    return image
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -262,22 +283,7 @@ def main():
         parser.error("The app is built on a Mac with Apple silicon.")
     if options.notarize and options.sign == "-":
         parser.error("--notarize needs --sign.")
-    OUTPUT.mkdir(parents=True, exist_ok=True)
-    number = version()
-    signer = Signer(options.sign)
-    bundle = build_app(options.engine.resolve(), number, signer)
-    if signer.local:
-        return
-    if options.notarize:
-        notarize_app(bundle, options.notarize)
-    image = build_image(bundle, number, signer)
-    if options.notarize:
-        notarize(image, options.notarize)
-        run("xcrun", "stapler", "staple", "-q", image)
-        run("/usr/sbin/spctl", "--assess", "--type", "execute", bundle)
-    else:
-        print("Without --notarize, other Macs refuse to open this image.")
-    print(f"Built {image} ({image.stat().st_size / 1e6:.0f} MB).")
+    build(options.engine.resolve(), options.sign, options.notarize)
 
 
 if __name__ == "__main__":
