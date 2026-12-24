@@ -61,10 +61,10 @@ import org.assemblyengine.studio.contracts.SitePath;
 /// owns the restore and any pending history transition until completion. A recorded conflict keeps
 /// the journal as a report and stops that decision.
 ///
-/// This class writes only inside the store folder and, in a restore, the checkpoint's covered site
-/// files. It never runs an `ae` command and never touches a world. Calls block on disk: make them
-/// off the event dispatch thread. One store per site is assumed: two windows on the same site do
-/// not coordinate.
+/// This class writes only inside the store folder, in a restore the checkpoint's covered site
+/// files, and the copies of [#saveKits] in a new folder of the site. It never runs an `ae` command
+/// and never touches a world. Calls block on disk: make them off the event dispatch thread. One
+/// store per site is assumed: two windows on the same site do not coordinate.
 public final class CheckpointStore {
   /// What a restore did, in the order it did it: design, named data, then extension store files.
   ///
@@ -159,6 +159,14 @@ public final class CheckpointStore {
   private static final String STATE = "state.json";
   private static final Restoration NO_STEPS = new Restoration(List.of(), List.of());
 
+  /// A restore or a review's own decision that Studio turns down before it changes anything, said
+  /// in words for the builder.
+  public static final class Refused extends IOException {
+    Refused(String message) {
+      super(message);
+    }
+  }
+
   /// The approved version of a path that had no file when it was reviewed.
   public static final String MISSING_FILE = "missing";
 
@@ -182,6 +190,8 @@ public final class CheckpointStore {
   private boolean staleRestore;
   private RestoreConflict interruptedRestore;
   private boolean staleHistory;
+  // Why the last try to put a kit back could not write it, for as long as the store is open.
+  private final Map<String, String> unwritten = new HashMap<>();
   private PendingReplay pendingHistoryReplay;
 
   private CheckpointStore(Path site, Path folder, FileWrites writes) {
@@ -284,6 +294,59 @@ public final class CheckpointStore {
       interruptedRestore = null;
     }
     commit(state.current(), null);
+  }
+
+  /// Copies into a new folder of the site each kit that only this store would hold once the review
+  /// is closed: every kit of the current checkpoint that the site does not have, and every kit of a
+  /// held review's accepted side that differs from it and is not on the site either. No file the
+  /// site has is written or removed.
+  ///
+  /// @param removed the kits whose removal the builder kept
+  /// @throws IOException if a copy cannot be written
+  public synchronized SavedKits saveKits(Set<String> removed) throws IOException {
+    var current = state.current();
+    var copies = new ArrayList<SavedKits.Copy>();
+    for (var path : new TreeSet<>(current.digests().keySet()))
+      if (SiteFiles.kitPath(path)
+          && !removed.contains(path)
+          && notAsHeld(current, path, true) != null)
+        copies.add(new SavedKits.Copy(current, path, ""));
+    var held = state.held();
+    if (held != null) {
+      var accepted = held.after();
+      for (var path : new TreeSet<>(accepted.digests().keySet()))
+        if (SiteFiles.kitPath(path)
+            && !accepted.digests().get(path).equals(current.digests().get(path))
+            && notAsHeld(accepted, path, true) != null)
+          copies.add(new SavedKits.Copy(accepted, path, SavedKits.KEPT_CHANGES));
+    }
+    return SavedKits.write(site, "checkpoint-" + current.id(), copies);
+  }
+
+  /// Ends what holds a review open once [#saveKits] has copied its kits out: a restore still
+  /// pending, which is not finished, and the held review. The site's files stay as they are.
+  public synchronized void releaseReview() throws IOException {
+    restoreRecord.delete();
+    interruptedRestore = null;
+    pendingHistoryReplay = null;
+    if (state.held() != null) commit(state.current(), null);
+    else keepTentative();
+  }
+
+  /// Whether a restore was recorded and is neither finished nor stopped at a conflict.
+  public synchronized boolean restorePending() {
+    if (restoreRecord.absent()) return false;
+    try {
+      var journal = readJournal();
+      return journal == null || journal.conflict() == null;
+    } catch (IOException unreadable) {
+      return true;
+    }
+  }
+
+  /// Whether the next replay or restore could write `path` without removing anything.
+  public synchronized boolean free(String path) throws IOException {
+    return restoreScope.free(path, Set.of());
   }
 
   /// Replaces the component store declarations for future snapshots. Existing checkpoints keep the
@@ -676,7 +739,7 @@ public final class CheckpointStore {
   private void checkReviewedScope(Restoration scope, boolean finalDecision) throws IOException {
     requireNoUnfinishedRestore();
     var paths = scope.filePaths();
-    if (!finalDecision && paths.size() != 1) throw new IOException("Choose one file to restore.");
+    if (!finalDecision && paths.size() != 1) throw new Refused("Choose one file to restore.");
     for (var path : paths)
       if (path.startsWith(".ae/"))
         throw new IOException("An extension store must be restored with its checkpoint.");
@@ -688,7 +751,7 @@ public final class CheckpointStore {
     for (var path : scope.written()) {
       var other = otherName(path);
       if (other.isPresent() && !scope.deleted().contains(other.get()))
-        throw new IOException(
+        throw new Refused(
             other.get() + " and " + path + " are one file on this computer. Undo both together.");
     }
   }
@@ -1069,15 +1132,33 @@ public final class CheckpointStore {
     var written = new ArrayList<String>();
     var deleted = new ArrayList<String>();
     var approved = new LinkedHashMap<String, String>();
+    if (redo) requireReachableKits(changed, left, from, to);
     addAccounted(changed, left, from, to, discard, written, deleted, approved);
     addLeftAlone(left, to, redo, written, deleted, approved);
     var scope =
         restoreScope.directoryPlan(
             to, written, deleted, RestoreScope.solveParents(changed)::contains);
-    if (redo) requireNoLeftKitInTheWay(left, written, deleted);
+    if (redo) {
+      requireNoLeftKitInTheWay(left, written, deleted);
+      requireKitsWritable(written, deleted);
+    }
     restoreScope.check(to, scope, redo ? from : null);
     requireNothingRenamedOver(to, written, deleted);
     return new RestoreJournal(to.id(), false, redo ? from.id() : 0L, 0, scope, approved);
+  }
+
+  /// Refuses a redo while something stands where a kit it changes belongs, which the redo does not
+  /// remove, before the kit is read through it.
+  private void requireReachableKits(
+      Set<String> changed, Set<String> left, Checkpoint from, Checkpoint to) throws IOException {
+    for (var path : changed) {
+      if (left.contains(path) || !SiteFiles.kitPath(path) || !to.contains(path)) continue;
+      var why = SiteFiles.blocked(site, path);
+      // A folder or a file in the way of a kit the other side lacks may be that side's to remove.
+      boolean removable =
+          LeftAlone.FOLDER_IN_PLACE.equals(why) || LeftAlone.FILE_IN_PLACE.equals(why);
+      if (why != null && !(removable && !from.contains(path))) throw cannotKeep(path, why);
+    }
   }
 
   /// The changes both sides account for, each only while the file is as the side being left had it.
@@ -1102,9 +1183,9 @@ public final class CheckpointStore {
   }
 
   /// What one side cannot account for is never removed or written over. It is written only where
-  /// nothing stands, and whatever stands there otherwise stays. A redo refuses when that is a file
-  /// with other bytes than the accepted ones, which would leave the accepted kit nowhere on the
-  /// site.
+  /// nothing stands, and whatever stands there otherwise stays. A redo keeps the accepted side, so
+  /// it is refused unless each such kit of that side is written or is on the site already: with
+  /// anything else at its path or in the way to it, the accepted kit would be nowhere on the site.
   private void addLeftAlone(
       Set<String> left,
       Checkpoint to,
@@ -1119,17 +1200,34 @@ public final class CheckpointStore {
       if (restoreScope.free(path, removed)) {
         written.add(path);
         approved.put(path, MISSING_FILE);
-      } else if (redo && replaced(to, path)) {
-        throw new IOException(path + " changed since this decision. No files changed.");
+      } else if (redo) {
+        requireOnSite(to, path);
       }
     }
   }
 
-  /// Whether a file with other bytes than `checkpoint` holds stands at the path of one of its kits.
-  private boolean replaced(Checkpoint checkpoint, String path) throws IOException {
-    return SiteFiles.blocked(site, path) == null
-        && Files.isRegularFile(site.resolve(path))
-        && !SiteFiles.digest(site, Path.of(path)).equals(checkpoint.digests().get(path));
+  private void requireOnSite(Checkpoint accepted, String path) throws IOException {
+    var why = notAsHeld(accepted, path, true);
+    if (why == null) return;
+    if (LeftAlone.REPLACED.equals(why) || LeftAlone.RESPELLED.equals(why))
+      throw new IOException(path + " changed since this decision. No files changed.");
+    throw cannotKeep(path, why);
+  }
+
+  /// A kit the redo would write and cannot is refused too, so a redo does not stop partway with the
+  /// kit nowhere on the site.
+  private void requireKitsWritable(List<String> written, List<String> deleted) throws IOException {
+    var removed = Set.copyOf(deleted);
+    for (var path : written) {
+      if (!SiteFiles.kitPath(path)) continue;
+      var why = restoreScope.free(path, removed) ? null : SiteFiles.blocked(site, path);
+      if (why == null && lockedFolder(path)) why = LeftAlone.UNWRITABLE;
+      if (why != null) throw cannotKeep(path, why);
+    }
+  }
+
+  private static IOException cannotKeep(String path, String why) {
+    return new IOException(path + " can’t be kept: " + why + ". No files changed.");
   }
 
   /// Names the left kit that stands where a redo would write, or under it. The redo does not remove
@@ -1265,29 +1363,65 @@ public final class CheckpointStore {
     var found = new ArrayList<LeftAlone>();
     for (var path : new TreeSet<>(current.digests().keySet())) {
       if (!SiteFiles.kitPath(path) || removed.contains(path)) continue;
-      var why = SiteFiles.blocked(site, path);
-      if (why == null) why = otherThanHeld(current, path, asHeld.test(path));
+      var why = notAsHeld(current, path, asHeld.test(path));
       if (why != null) found.add(new LeftAlone(path, why));
     }
     return found;
   }
 
-  /// Why the file at `path`, where nothing blocks one, is not the kit `current` holds, or null.
-  private String otherThanHeld(Checkpoint current, String path, boolean asHeld) throws IOException {
-    if (!Files.isRegularFile(site.resolve(path))) return LeftAlone.MISSING;
-    if (!SiteFiles.spelled(site, path)) return LeftAlone.RESPELLED;
-    return asHeld && !SiteFiles.digest(site, Path.of(path)).equals(current.digests().get(path))
-        ? LeftAlone.REPLACED
-        : null;
+  /// Why the site does not have the kit `held` holds at `path`, or null when it does. A file the
+  /// disk finds there under another spelling of the name is that kit when it has its bytes.
+  ///
+  /// @param asHeld whether a file under this spelling must have those bytes too
+  private String notAsHeld(Checkpoint held, String path, boolean asHeld) throws IOException {
+    var blocked = SiteFiles.blocked(site, path);
+    if (blocked != null) return blocked;
+    var file = site.resolve(path);
+    if (!Files.isRegularFile(file)) return whyMissing(path);
+    boolean spelled = SiteFiles.spelled(site, path);
+    if (spelled && !asHeld) return null;
+    // Studio and the Engine read `data` under no other name, whatever stands there.
+    var misspelled = spelled ? null : wrongFolderName(path);
+    if (misspelled != null) return misspelled;
+    try (var in = Files.newInputStream(file)) {
+      if (SiteFiles.digest(in).equals(held.digests().get(path))) return null;
+    }
+    return spelled ? LeftAlone.REPLACED : LeftAlone.RESPELLED;
+  }
+
+  /// What keeps a kit that is not there from being written, when Studio can tell.
+  private String whyMissing(String path) {
+    var misspelled = wrongFolderName(path);
+    if (misspelled != null) return misspelled;
+    if (lockedFolder(path)) return LeftAlone.UNWRITABLE;
+    return unwritten.getOrDefault(path, LeftAlone.MISSING);
+  }
+
+  private String wrongFolderName(String path) {
+    try {
+      SitePath.requireWritable(site, Path.of(path));
+      return null;
+    } catch (IOException refused) {
+      return LeftAlone.sentenceEnd(refused.getMessage());
+    }
+  }
+
+  /// Whether the nearest folder above `path` that exists cannot be written.
+  private boolean lockedFolder(String path) {
+    var above = site.resolve(path).getParent();
+    while (!above.equals(site) && !Files.exists(above, LinkOption.NOFOLLOW_LINKS))
+      above = above.getParent();
+    return Files.isDirectory(above) && !Files.isWritable(above);
   }
 
   /// Writes back the kits the current checkpoint holds where nothing stands at their paths. It
   /// writes over nothing, so there is nothing to copy first and no record to resume. A kit that
-  /// cannot be written stays missing and does not stop the others.
+  /// cannot be written stays missing and does not stop the others, and [#unaccounted] says why.
   public synchronized Restoration putBackMissingKits() throws IOException {
     requireNoUnfinishedRestore();
     var current = state.current();
     var written = new ArrayList<String>();
+    unwritten.clear();
     for (var path : new TreeSet<>(current.digests().keySet())) {
       if (!SiteFiles.kitPath(path) || !restoreScope.free(path, Set.of())) continue;
       try {
@@ -1295,8 +1429,8 @@ public final class CheckpointStore {
         restoreScope.check(current, one);
         siteRestore.apply(current, one, Map.of(path, MISSING_FILE), 0, false);
         written.add(path);
-      } catch (IOException unwritable) {
-        // The review sees that it is still missing.
+      } catch (IOException failure) {
+        unwritten.put(path, LeftAlone.writeFailure(failure));
       }
     }
     return new Restoration(written, List.of());

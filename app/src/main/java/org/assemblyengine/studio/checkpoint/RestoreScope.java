@@ -321,7 +321,13 @@ final class RestoreScope {
   private void checkWrite(Checkpoint from, String path, Set<String> removed) throws IOException {
     if (!from.contains(path))
       throw new IOException("The restore names a file the checkpoint lacks: " + path);
-    SitePath.requireWritable(site, Path.of(path));
+    try {
+      SitePath.requireWritable(site, Path.of(path));
+    } catch (IOException refused) {
+      // A folder spelled another way is the builder's to rename, so say that where it shows.
+      if (!String.valueOf(refused.getMessage()).contains(" must be spelled ")) throw refused;
+      throw new CheckpointStore.Refused(refused.getMessage() + " Rename it, then try again.");
+    }
     var target = SiteFiles.inside(site, path);
     if (!free(path, removed)) {
       var why = SiteFiles.blocked(site, path);
