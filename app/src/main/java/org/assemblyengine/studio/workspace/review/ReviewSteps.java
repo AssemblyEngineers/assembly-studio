@@ -10,7 +10,6 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import javax.swing.SwingUtilities;
-import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.StatusBar;
@@ -186,9 +185,7 @@ final class ReviewSteps implements AutoCloseable {
 
   /// Says on the status bar that a Review action could not finish.
   void failed(Throwable failure) {
-    var why = failure instanceof CheckpointStore.Refused ? failure.getMessage() : null;
-    problem(
-        "Studio couldn’t finish this Review action.", why, failure.toString(), null, null, null);
+    problem("Studio couldn’t finish this Review action.", failure.toString(), null, null, null);
   }
 
   void problem(String headline, String detail, String label, String actionId, Runnable action) {
