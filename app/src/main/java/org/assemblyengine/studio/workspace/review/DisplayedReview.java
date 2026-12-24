@@ -319,7 +319,7 @@ final class DisplayedReview {
         source != ReviewPane.Source.CHECKPOINT && checkpointNotice == CellNotice.IN_REVIEW
             ? CellNotice.SHARED
             : checkpointNotice;
-    pane.showReview(made, source, cellNotice);
+    pane.showReview(made, source, cellNotice, proposal.reopened());
     view = pane.view();
     showReviewScene(view, made);
     pane.setFindings(findings.orElseGet(List::of), findings.isPresent());
