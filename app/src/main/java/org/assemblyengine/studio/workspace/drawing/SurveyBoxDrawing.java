@@ -67,18 +67,12 @@ public final class SurveyBoxDrawing {
     current.abandoned().run();
   }
 
-  /// The corners as drawn may be either way round on each axis.
+  /// The gesture sends a box as its lowest and highest corners.
   private static Jobs.Box box(List<Point> points) {
-    var first = points.getFirst();
-    var last = points.getLast();
-    return new Jobs.Box(
-        new Jobs.Cell(
-            Math.min(first.x(), last.x()),
-            Math.min(first.y(), last.y()),
-            Math.min(first.z(), last.z())),
-        new Jobs.Cell(
-            Math.max(first.x(), last.x()),
-            Math.max(first.y(), last.y()),
-            Math.max(first.z(), last.z())));
+    return new Jobs.Box(cell(points.getFirst()), cell(points.getLast()));
+  }
+
+  private static Jobs.Cell cell(Point point) {
+    return new Jobs.Cell(point.x(), point.y(), point.z());
   }
 }

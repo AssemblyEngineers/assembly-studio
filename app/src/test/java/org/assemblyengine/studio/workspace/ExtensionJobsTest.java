@@ -1097,6 +1097,8 @@ class ExtensionJobsTest {
       assertEquals(
           new ExtensionJobs.Survey("Ridge", box, Map.of("Ridge width", "3"), "surveyed.ae", null),
           window.survey);
+      var given = new SolveContent.Row("Ridge width", "3", null, false, null);
+      assertTrue(SolveContent.survey(window.survey).rows().contains(given), "the card says it");
       return null;
     });
     await(update -> update.message().equals("Waiting for you to start the survey."));
