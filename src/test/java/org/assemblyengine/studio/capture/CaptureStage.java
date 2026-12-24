@@ -12,6 +12,7 @@ import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
+import java.nio.file.Path;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
 import java.util.function.Consumer;
@@ -42,10 +43,21 @@ final class CaptureStage {
 
   private final JFrame frame;
   private final Dimension size;
+  private final Path folder;
 
   CaptureStage(JFrame frame, Dimension size) {
+    this(frame, size, null);
+  }
+
+  /// @param folder the run's own folder, where the scenario's site was written
+  CaptureStage(JFrame frame, Dimension size, Path folder) {
     this.frame = frame;
     this.size = size;
+    this.folder = folder;
+  }
+
+  Path folder() {
+    return folder;
   }
 
   JFrame frame() {
@@ -68,9 +80,14 @@ final class CaptureStage {
 
   /// As [#run], for a command that opens a modal dialog and so does not return until it closes.
   void open(String action) throws Exception {
+    open("a window from " + action, () -> workspace().run(action));
+  }
+
+  /// As [#open(String)], for a window that a control opens.
+  void open(String what, Runnable opening) throws Exception {
     int before = ownedWindows();
-    EventQueue.invokeLater(() -> workspace().run(action));
-    await("a window from " + action, () -> ownedWindows() > before);
+    EventQueue.invokeLater(opening);
+    await(what, () -> ownedWindows() > before);
     settle();
   }
 

@@ -78,6 +78,50 @@ final class CaptureSites {
     return site;
   }
 
+  // Blocks of the sample's block list, so the site's world has them.
+  private static final String DECK_KIT =
+      """
+      kit %s {
+        version = 1
+        roles = { stone = "minecraft:stone" edge = "minecraft:polished_andesite" }
+        legend = { s = stone e = edge }
+      }
+
+      section walk {
+        bay = 1
+        at = [0, 0]
+        rows = [ "e...e", "essse" ]
+      }
+      """;
+
+  /// The test extension's site with one deck for each state a kit setting can be in. Every kit a
+  /// deck names is there at first, since the engine lists no element of a design that names a
+  /// missing file when the site opens.
+  static Path kitSettings(Path root, Path state) throws IOException {
+    var site = extension(root, state);
+    var kits = Files.createDirectories(site.resolve("data/kits"));
+    for (var name : List.of("yard", "broken", "gone"))
+      Files.writeString(kits.resolve(name + ".aekit"), DECK_KIT.formatted(name));
+    Files.writeString(
+        site.resolve("deck.ae"),
+        """
+        test_deck plain_deck {}
+
+        test_deck yard_deck {
+          kit = "kits/yard.aekit"
+        }
+
+        test_deck broken_deck {
+          kit = "kits/broken.aekit"
+        }
+
+        test_deck gone_deck {
+          kit = "kits/gone.aekit"
+        }
+        """);
+    return site;
+  }
+
   /// A run of cells 200 blocks long whose top is 25 blocks under flat ground. No recorded site
   /// buries anything so long, and a new one would change every capture of a site that did.
   static Path tunnel(Path root, Path folder) throws IOException {

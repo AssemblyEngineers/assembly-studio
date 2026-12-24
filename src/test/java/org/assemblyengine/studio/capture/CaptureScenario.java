@@ -32,6 +32,9 @@ record CaptureScenario(
     EXTENSION,
     /// The extension site with a `test_span` element, for the tool that points at two stations.
     SPAN,
+    /// The extension site with `test_deck` elements that take its library's kit, a kit of the site,
+    /// a kit with findings and a kit that isn't there.
+    KIT_SETTINGS,
     /// A local site on flat ground with a run of cells 200 blocks long buried under it, open on the
     /// pinned Engine runtime that `AE_TEST_RUNTIME` names.
     TUNNEL,

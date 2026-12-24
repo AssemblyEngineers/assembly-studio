@@ -132,7 +132,7 @@ public final class WorkspaceCapture {
           CaptureMotion.attach(preferences);
           return open(scenario.site(), preferences);
         });
-    var stage = new CaptureStage(frame, size);
+    var stage = new CaptureStage(frame, size, preferences.directory());
     try {
       CaptureStage.ask(() -> {
         show(frame, size);
@@ -192,6 +192,8 @@ public final class WorkspaceCapture {
       case EXTENSION ->
           withEngine(CaptureSites.extension(root, preferences.directory()), preferences);
       case SPAN -> withEngine(CaptureSites.span(root, preferences.directory()), preferences);
+      case KIT_SETTINGS ->
+          withEngine(CaptureSites.kitSettings(root, preferences.directory()), preferences);
       case TUNNEL -> withEngine(CaptureSites.tunnel(root, preferences.directory()), preferences);
       case KITS -> withEngine(CaptureSites.kits(preferences.directory()), preferences);
       case KIT_PAINTS -> withEngine(CaptureSites.kitPaints(preferences.directory()), preferences);
