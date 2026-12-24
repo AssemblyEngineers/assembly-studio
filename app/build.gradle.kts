@@ -817,6 +817,14 @@ val macLauncherControls = tasks.register<Exec>("macLauncherControls") {
 }
 tasks.check { dependsOn(macLauncherControls) }
 
+val macReleaseTests = tasks.register<Exec>("macReleaseTests") {
+    group = "verification"
+    description = "Tests what the release command for the Mac app refuses."
+    workingDir = rootProject.projectDir
+    commandLine("python3", "-B", "-m", "unittest", "discover", "-s", "tools/macos-app")
+}
+tasks.check { dependsOn(macReleaseTests) }
+
 // The install and skip logic behind installEngine, with a fake Engine build in temporary
 // folders, and the strict builder's launcher tests. engineInstallReal builds the real Engine.
 val engineRuntimeTests = tasks.register<Exec>("engineRuntimeTests") {
