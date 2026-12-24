@@ -95,7 +95,7 @@ class FakeActionTest {
   }
 
   @Test
-  void whatAnActionThrowsIsKeptAsAReport() {
+  void whatAnActionThrowsIsKeptAsAReportAndThrownToTheTest() {
     onEdt(context -> {
       var broken = new IllegalStateException("No worker");
       var wrong = new AssertionError("Wrong element");
@@ -111,8 +111,9 @@ class FakeActionTest {
               () -> {
                 throw wrong;
               }));
-      assertEquals(Optional.empty(), context.runAction("solve"));
-      assertEquals(Optional.empty(), context.runAction("check"));
+      assertSame(
+          broken, assertThrows(IllegalStateException.class, () -> context.runAction("solve")));
+      assertSame(wrong, assertThrows(AssertionError.class, () -> context.runAction("check")));
       assertEquals(List.of(broken, wrong), context.actionFailures());
       var fatal = new InternalError("Virtual machine");
       context.action(
@@ -181,12 +182,12 @@ class FakeActionTest {
                   caught.add(refused.getMessage());
                 }
               }));
-      context.outOfDateSolveRefusal("Nothing is out of date.");
+      context.refuseOutOfDateSolve("Nothing is out of date.");
       assertEquals(Optional.empty(), context.runAction("solve"));
       assertEquals(Optional.empty(), context.runAction("careful"));
       assertEquals(List.of("Nothing is out of date."), caught);
       assertEquals(List.of(), context.actionFailures());
-      context.outOfDateSolveRefusal(null);
+      context.refuseOutOfDateSolve(null);
       context.runAction("solve");
       assertEquals(1, context.outOfDateSolves());
     });
@@ -237,6 +238,22 @@ class FakeActionTest {
     Edt.call(() -> {
       context.close();
       return null;
+    });
+  }
+
+  @Test
+  void anErrorFromAReasonIsReportedAndLeavesTheActionUnavailable() {
+    onEdt(context -> {
+      var wrong = new AssertionError("Wrong element");
+      context.action(
+          action(
+              "solve",
+              () -> {
+                throw wrong;
+              },
+              () -> {}));
+      assertEquals(Optional.of(UNCHECKED), context.runAction("solve"));
+      assertEquals(List.of(wrong), context.actionFailures());
     });
   }
 }

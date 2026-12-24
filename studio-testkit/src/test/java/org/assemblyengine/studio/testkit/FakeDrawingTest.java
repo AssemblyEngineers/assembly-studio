@@ -191,11 +191,16 @@ class FakeDrawingTest {
   }
 
   @Test
-  void aSourceIsReadAtRegistrationAndAgainOnlyAfterItSignals() {
-    onEdt(context -> {
-      var source = line("Deck");
-      source.sideOn = true;
+  void aSourceIsReadWhenMountedAndAgainOnlyAfterItSignals() {
+    var context = new FakeStudioContext();
+    var source = line("Deck");
+    source.sideOn = true;
+    Edt.call(() -> {
       context.profile("section", source);
+      assertEquals(List.of("listen"), source.reads);
+      return null;
+    });
+    Edt.call(() -> {
       assertEquals(
           List.of("listen", "sideOn", "lines", "bands", "markers", "element", "selectedAt"),
           source.reads);
@@ -208,6 +213,8 @@ class FakeDrawingTest {
       context.readProfile("section");
       assertEquals(1, source.reads.stream().filter("lines"::equals).count());
       assertTrue(context.readProfile("section").sideOn());
+      context.close();
+      return null;
     });
   }
 
@@ -220,26 +227,6 @@ class FakeDrawingTest {
     source.signal();
     Edt.call(() -> {
       assertEquals("Soffit", context.readProfile("section").lines().getFirst().label());
-      context.close();
-      return null;
-    });
-  }
-
-  @Test
-  void aSelectionSetOffTheEdtReadsNoModuleCode() {
-    var context = new FakeStudioContext();
-    var source = line("Deck");
-    Edt.call(() -> context.profile("section", source));
-    // A signaled source is due a read, which has to wait for the event thread.
-    source.signal();
-    var before = List.copyOf(source.reads);
-    context.select(selected("bridge"));
-    assertEquals(before, source.reads);
-    assertThrows(IllegalStateException.class, () -> context.readProfile("section"));
-    assertThrows(IllegalStateException.class, () -> context.readOverlay("section"));
-    assertThrows(IllegalStateException.class, context::shownProfileIds);
-    Edt.call(() -> {
-      assertEquals("Deck", context.readProfile("section").lines().getFirst().label());
       context.close();
       return null;
     });
@@ -582,13 +569,13 @@ class FakeDrawingTest {
   void theFakeRefusesTheOutOfDateSolveAsTheTestSets() {
     var context = new FakeStudioContext();
     assertThrows(IllegalStateException.class, () -> context.jobs().solveOutOfDate());
-    assertThrows(IllegalStateException.class, () -> context.outOfDateSolveRefusal("No."));
+    assertThrows(IllegalStateException.class, () -> context.refuseOutOfDateSolve("No."));
     Edt.call(() -> {
-      context.outOfDateSolveRefusal("Start the engine first.");
+      context.refuseOutOfDateSolve("Start the engine first.");
       var error = assertThrows(IllegalStateException.class, () -> context.jobs().solveOutOfDate());
       assertEquals("Start the engine first.", error.getMessage());
       assertEquals(0, context.outOfDateSolves());
-      context.outOfDateSolveRefusal(null);
+      context.refuseOutOfDateSolve(null);
       context.jobs().solveOutOfDate();
       assertEquals(1, context.outOfDateSolves());
       context.close();
@@ -623,6 +610,118 @@ class FakeDrawingTest {
       assertThrows(
           IllegalArgumentException.class, () -> context.hostActionReason("file.save", "No."));
       assertEquals(6, context.hostActionRuns().size());
+    });
+  }
+
+  @Test
+  void aSignalThatArrivesDuringAReadIsReadNext() {
+    onEdt(context -> {
+      var source = line("Deck");
+      context.profile("section", source);
+      context.readProfile("section");
+      source.onRead =
+          () -> {
+            source.onRead = () -> {};
+            source.lines = List.of(run("Soffit", 0, 4));
+            source.signal();
+          };
+      source.signal();
+      assertEquals("Deck", context.readProfile("section").lines().getFirst().label());
+      assertEquals("Soffit", context.readProfile("section").lines().getFirst().label());
+    });
+  }
+
+  @Test
+  void anErrorFromASupplierReachesTheTest() {
+    onEdt(context -> {
+      var wrong = new AssertionError("Wrong element");
+      context.overlay(
+          "guide",
+          () -> {
+            throw wrong;
+          });
+      var source = line("Deck");
+      source.onRead =
+          () -> {
+            throw wrong;
+          };
+      context.profile("section", source);
+      assertSame(wrong, assertThrows(AssertionError.class, () -> context.readOverlay("guide")));
+      assertSame(wrong, assertThrows(AssertionError.class, () -> context.readProfile("section")));
+    });
+  }
+
+  @Test
+  void whatIsPublishedOffTheEventThreadIsRefusedByTheFakeItself() {
+    var context = new FakeStudioContext();
+    var heard = new AtomicInteger();
+    var source = line("Deck");
+    Edt.call(() -> {
+      context.profile("section", source);
+      context.selection().listen(value -> heard.incrementAndGet());
+      context.tokens().listen(heard::incrementAndGet);
+      context.findings().listen("bridge", value -> heard.incrementAndGet());
+      return context.siteFiles().listenDesignChanges(heard::incrementAndGet);
+    });
+    var event =
+        new Viewport.Finished(List.of(), selected(), selected(), java.util.Optional.empty());
+    var calls = new java.util.LinkedHashMap<String, Runnable>();
+    calls.put("select", () -> context.select(selected("bridge")));
+    calls.put("setFindings", () -> context.setFindings(List.of()));
+    calls.put("setDesignBuffer", () -> context.setDesignBuffer("site.ae", "x"));
+    calls.put("useTheme", () -> context.useTheme("light"));
+    calls.put("finishTool", () -> context.finishTool("tool", event));
+    calls.forEach((method, call) -> {
+      var error = assertThrows(IllegalStateException.class, call::run);
+      assertEquals(
+          "Call " + method + " on the event thread: it runs the module's listeners.",
+          error.getMessage());
+    });
+    assertEquals(0, heard.get());
+    Edt.call(() -> {
+      assertEquals("dark", context.theme());
+      assertEquals(List.of(), context.selection().current().elements());
+      context.close();
+      return null;
+    });
+  }
+
+  @Test
+  void oneOfTheItemsThatShareADescriptionIsPickedByItsPlace() {
+    onEdt(context -> {
+      var picked = new java.util.ArrayList<String>();
+      context.overlay(
+          "supports",
+          () ->
+              overlay(
+                  item("Twin", () -> picked.add("left")),
+                  item("Other", () -> picked.add("other")),
+                  item("Twin", () -> picked.add("right"))));
+      context.pickOverlayItem("supports", "Twin", 1);
+      context.pickOverlayItem("supports", "Twin", 0);
+      assertEquals(List.of("right", "left"), picked);
+      for (int index : new int[] {-1, 2}) {
+        var error =
+            assertThrows(
+                IllegalArgumentException.class,
+                () -> context.pickOverlayItem("supports", "Twin", index));
+        assertEquals("supports has no item " + index + " described as Twin", error.getMessage());
+      }
+    });
+  }
+
+  @Test
+  void aSwatchStudioWouldDrawNeedsItsLabel() {
+    onEdt(context -> {
+      var shape =
+          new Viewport.Shape(List.of(at(0, 0, 0), at(1, 0, 0), at(1, 0, 1)), "cad-selection");
+      var unused = new Viewport.LegendEntry(null, "warning-text");
+      context.overlay("quiet", () -> new Viewport.Overlay(List.of(shape), List.of(unused), ""));
+      context.readOverlay("quiet");
+      var nameless = new Viewport.LegendEntry(null, "cad-selection");
+      context.overlay("loud", () -> new Viewport.Overlay(List.of(shape), List.of(nameless), ""));
+      var error = assertThrows(NullPointerException.class, () -> context.readOverlay("loud"));
+      assertEquals("Overlay legend label is null.", error.getMessage());
     });
   }
 }

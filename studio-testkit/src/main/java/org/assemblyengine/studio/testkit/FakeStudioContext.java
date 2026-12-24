@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -18,6 +19,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import javax.swing.KeyStroke;
 import org.assemblyengine.studio.api.Background;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Controls;
@@ -36,18 +38,27 @@ import org.assemblyengine.studio.api.Workspace;
 /// on the thread Studio refuses it on: registrations, services and closing a handle off the EDT,
 /// and blocking site reads on it. Use [#runBackgroundTasks()] off the EDT to deliver queued work.
 ///
-/// The fake has no Engine or editor and reads site content from memory. It records contributions
-/// without mounting them and skips Studio's full contribution and site path validation. Use
+/// The fake has no Engine or editor and reads site content from memory. It draws nothing and builds
+/// no panes, menus or toolbar. It keeps one set of contribution ids, as Studio does, and checks
+/// their form. It does not check icon names, and it skips Studio's full site path validation. Use
 /// [#outstandingRegistrations()] to inspect ownership before context cleanup. Listener
 /// notifications are synchronous. A notification skips registrations closed before their turn,
 /// including during a reentrant callback.
+///
+/// Studio mounts what a module contributes once its `start` returns, and only then reads a profile
+/// source. The fake cannot see `start` return. It takes the module to be starting from its first
+/// contribution with an id until the event thread call that made it has ended, or until the test
+/// asks about what was contributed or drives the context, whichever comes first. So call `start` in
+/// an event thread call and read back after it has returned, in the same call or a later one. A
+/// contribution made after that is mounted at once. A test that contributes something itself before
+/// it starts the module ends the start early.
 ///
 /// Overlays and profile sources are read with [#readOverlay] and [#readProfile], which refuse what
 /// Studio refuses when it draws them. Studio reports a failing module and goes on. The fake throws
 /// the failure to the test. It times no supplier, and it does not switch overlay layers off.
 ///
 /// Actions are asked and run with [#actionUnavailableReason] and [#runAction]. The fake has no
-/// menus, toolbar, shortcuts, status line or notices. A shape member tool is one of Studio's
+/// status line or notices, and it installs no shortcuts. A shape member tool is one of Studio's
 /// actions too, but Studio decides whether it is available from the Engine's kind of the selected
 /// element and from what its drawing tools can draw, and running it starts a drawing. The fake has
 /// neither, so it neither asks nor runs them, and [#shapeTools()] returns their declarations.
@@ -67,6 +78,12 @@ public final class FakeStudioContext implements StudioContext {
   private final Map<String, Contributions.Pane> panes = new LinkedHashMap<>();
   private final Map<String, Contributions.ShapeTool> shapeTools = new LinkedHashMap<>();
   private final Map<String, DeclaredAction> actions = new LinkedHashMap<>();
+  // Studio keeps one set of contribution ids for a module, whatever the kind.
+  private final Set<String> ids = new HashSet<>();
+  // Each viewport tool's action id, by tool id.
+  private final Map<String, String> toolActions = new LinkedHashMap<>();
+  private boolean toolbarGroup;
+  private Stage stage = Stage.EMPTY;
   private final List<Throwable> actionFailures = new ArrayList<>();
   private final Set<String> checkpointStores = new LinkedHashSet<>();
   private final Map<String, Supplier<Viewport.Overlay>> overlays = new LinkedHashMap<>();
@@ -152,7 +169,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @param theme `dark`, `light` or `hc` for high contrast
   /// @throws IllegalArgumentException if the theme is unknown
   public void useTheme(String theme) {
-    requireOpen();
+    requirePublisher("useTheme");
     themeTokens = new ThemeTokens(theme, tokens::listen);
     themeListeners.publish(null);
   }
@@ -196,6 +213,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @throws IllegalArgumentException if no pane with that ID is registered
   public Contributions.Pane contributedPane(String id) {
     requireOpen();
+    mounted();
     var pane = panes.get(id);
     if (pane == null) throw new IllegalArgumentException("No contributed pane: " + id);
     return pane;
@@ -210,17 +228,12 @@ public final class FakeStudioContext implements StudioContext {
   /// Sets the current selection and synchronously notifies selection listeners. Call on the EDT.
   ///
   /// @param value complete selection snapshot, with an empty list to clear the selection
+  /// @throws IllegalStateException if the context is closed or the caller is off the EDT
   public void select(Workspace.Selected value) {
-    requireOpen();
+    requirePublisher("select");
     selected = value;
     selections.publish(value);
-    followSelection();
-  }
-
-  // Module code is only ever read on the EDT, so off it the chart follows what was last read.
-  private void followSelection() {
-    if (javax.swing.SwingUtilities.isEventDispatchThread()) profiles.read(selected);
-    else profiles.follow(selected);
+    profiles.read(selected);
   }
 
   /// Adds or replaces a fixture for byte reads, such as an entry in the module's store. The fixture
@@ -240,7 +253,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @param file site-relative `.ae` path used for effective design reads
   /// @param text current editor contents, or `null` to remove the buffer and expose the fixture
   public void setDesignBuffer(String file, String text) {
-    requireOpen();
+    requirePublisher("setDesignBuffer");
     if (text == null) buffers.remove(file);
     else buffers.put(file, text);
     designListeners.publish(null);
@@ -251,7 +264,7 @@ public final class FakeStudioContext implements StudioContext {
   ///
   /// @param snapshot complete set of findings across elements, copied before notification
   public void setFindings(List<Workspace.Finding> snapshot) {
-    requireOpen();
+    requirePublisher("setFindings");
     findings = List.copyOf(snapshot);
     findingListeners.publish(null);
   }
@@ -289,6 +302,7 @@ public final class FakeStudioContext implements StudioContext {
       throw new IllegalStateException("Background work must run off the EDT");
     var batch =
         Edt.call(() -> {
+          mounted();
           var work = List.copyOf(pending);
           pending.clear();
           return work;
@@ -300,45 +314,54 @@ public final class FakeStudioContext implements StudioContext {
 
   /// Stores a pane declaration for lookup through [#contributedPane(String)].
   ///
-  /// @param pane declaration with an ID unique among the current panes
+  /// @param pane declaration with an ID no other contribution holds
   /// @return the handle that removes the declaration when closed
-  /// @throws IllegalArgumentException if a pane with that ID is already registered
+  /// @throws IllegalArgumentException if the ID is taken or is not lower-case dotted words
   @Override
   public Registration pane(Contributions.Pane pane) {
     requireUi();
-    if (panes.putIfAbsent(pane.id(), pane) != null)
-      throw new IllegalArgumentException("Duplicate pane: " + pane.id());
-    return register("pane " + pane.id(), () -> panes.remove(pane.id()));
+    reserve(pane.id());
+    panes.put(pane.id(), pane);
+    return contribution("pane ", pane.id(), () -> panes.remove(pane.id()));
   }
 
-  /// Tracks toolbar group ownership without building a toolbar or enforcing a group limit.
+  /// Tracks toolbar group ownership without building a toolbar. A module has one group.
   ///
-  /// @param group declaration whose ID appears in the ownership records
+  /// @param group declaration whose ID no other contribution holds
   /// @return the handle for releasing the group record
+  /// @throws IllegalArgumentException if a group is registered, or the ID is taken or is not
+  ///   lower-case dotted words
   @Override
   public Registration toolbar(Contributions.ToolbarGroup group) {
     requireUi();
-    return register("toolbar " + group.id(), () -> {});
+    if (toolbarGroup)
+      throw new IllegalArgumentException("A module can contribute only one toolbar group");
+    reserve(group.id());
+    toolbarGroup = true;
+    return contribution("toolbar ", group.id(), () -> toolbarGroup = false);
   }
 
   /// Tracks Inspector section ownership without calling the content factory.
   ///
-  /// @param section declaration whose ID appears in the ownership records
+  /// @param section declaration whose ID no other contribution holds
   /// @return the handle for releasing the section record
+  /// @throws IllegalArgumentException if the ID is taken or is not lower-case dotted words
   @Override
   public Registration inspector(Contributions.InspectorSection section) {
     requireUi();
-    return register("inspector " + section.id(), () -> {});
+    reserve(section.id());
+    return contribution("inspector ", section.id(), () -> {});
   }
 
   /// Keeps the declaration for [#actions()], [#actionUnavailableReason] and [#runAction]. Call on
-  /// the EDT. It refuses what Studio refuses, except that the fake has no icons and takes any icon
-  /// name. Studio also keeps one set of ids for every kind of contribution, while the fake compares
-  /// an action's id only with those of other actions and shape member tools.
+  /// the EDT. It refuses what Studio refuses of an action, with two exceptions: the fake has no
+  /// icons and takes any icon name, and it knows this module's shortcuts and not Studio's own.
   ///
-  /// @param action declaration with an ID unique among actions and shape member tools
+  /// @param action declaration with an ID no other contribution or viewport tool's action holds
   /// @return the handle that removes the action when closed
   /// @throws IllegalArgumentException if the ID is taken or is not lower-case dotted words
+  /// @throws IllegalStateException if the JDK cannot read the shortcut as a keystroke, or another
+  ///   action of the module has it
   /// @throws NullPointerException if a part of the declaration is missing
   @Override
   public Registration action(Contributions.Action action) {
@@ -350,15 +373,17 @@ public final class FakeStudioContext implements StudioContext {
     Objects.requireNonNull(action.shortcut());
     Objects.requireNonNull(action.unavailableReason());
     Objects.requireNonNull(action.run());
-    requireNewActionId(action.id());
-    var handle = register("action " + action.id(), () -> actions.remove(action.id()));
-    actions.put(action.id(), new DeclaredAction(action, handle));
+    var keys = keys(action);
+    reserveCommand(action.id());
+    var handle = contribution("action ", action.id(), () -> actions.remove(action.id()));
+    actions.put(action.id(), new DeclaredAction(action, keys, handle));
     return handle;
   }
 
   /// {@return the registered actions, in registration order} Shape member tools are not among them.
   public List<Contributions.Action> actions() {
     requireOpen();
+    mounted();
     return actions.values().stream().map(DeclaredAction::action).toList();
   }
 
@@ -373,6 +398,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @throws IllegalArgumentException if no action has that ID
   public Optional<String> actionUnavailableReason(String id) {
     requireUi();
+    mounted();
     return unavailableReason(declaredAction(id));
   }
 
@@ -380,17 +406,16 @@ public final class FakeStudioContext implements StudioContext {
   /// again first, and an action with a reason does not run. The action reads [#selection()] itself,
   /// so it gets what [#select] last set.
   ///
-  /// What the action throws does not reach the caller. Studio reports it and goes on, so check
-  /// [#actionFailures()] after a run. A virtual machine error is thrown to the caller. A refusal
-  /// from [Jobs#solveOutOfDate()] that the action lets through is not a failure, since Studio has
-  /// already shown it to the builder.
+  /// What the action throws is added to [#actionFailures()] and thrown to the test. Studio reports
+  /// it to the builder and goes on. A refusal from [Jobs#solveOutOfDate()] that the action lets
+  /// through is neither, since Studio has already shown it to the builder.
   ///
   /// @param id module-local action ID
-  /// @return the reason it did not run, which Studio puts on its status line, or empty if it ran,
-  ///   whether or not it threw
+  /// @return the reason it did not run, which Studio puts on its status line, or empty if it ran
   /// @throws IllegalArgumentException if no action has that ID
   public Optional<String> runAction(String id) {
     requireUi();
+    mounted();
     var declared = declaredAction(id);
     var reason = unavailableReason(declared);
     if (reason.isEmpty()) {
@@ -398,6 +423,7 @@ public final class FakeStudioContext implements StudioContext {
         declared.action().run().run();
       } catch (Throwable failure) {
         actionFailed(failure);
+        if (!(failure instanceof Refusal)) throw failure;
       }
     }
     return reason;
@@ -405,7 +431,7 @@ public final class FakeStudioContext implements StudioContext {
 
   /// {@return what actions and their availability suppliers have thrown, oldest first} For each,
   /// Studio tells the builder that the extension couldn't finish the action, or couldn't update
-  /// Studio, and goes on.
+  /// Studio, and goes on. A supplier's failure reaches the test only here.
   public List<Throwable> actionFailures() {
     return List.copyOf(actionFailures);
   }
@@ -434,26 +460,93 @@ public final class FakeStudioContext implements StudioContext {
     if (!(failure instanceof Refusal)) actionFailures.add(failure);
   }
 
-  // A shape member tool is one of Studio's actions, so the two share their ids.
-  private void requireNewActionId(String id) {
+  private void reserve(String id) {
     Objects.requireNonNull(id);
+    requireContributionId(id);
+    if (!ids.add(id)) throw new IllegalArgumentException("Duplicate module contribution ID: " + id);
+    if (stage == Stage.EMPTY) {
+      stage = Stage.STARTING;
+      javax.swing.SwingUtilities.invokeLater(() -> {
+        if (!closed && stage == Stage.STARTING) mount();
+      });
+    }
+  }
+
+  private static void requireContributionId(String id) {
     if (!CONTRIBUTION_ID.matcher(id).matches())
       throw new IllegalArgumentException("Contribution IDs use lower-case dotted words: " + id);
-    if (actions.containsKey(id) || shapeTools.containsKey(id))
-      throw new IllegalArgumentException("Duplicate module contribution ID: " + id);
+  }
+
+  // A viewport tool's action joins the actions, which Studio registers when it mounts them.
+  private void reserveCommand(String id) {
+    if (stage == Stage.MOUNTED && toolActions.containsValue(id)) throw duplicateAction(id);
+    reserve(id);
+  }
+
+  private static IllegalStateException duplicateAction(String id) {
+    return new IllegalStateException("duplicate action id: " + id);
+  }
+
+  private Handle contribution(String kind, String id, Runnable release) {
+    return register(
+        kind + id,
+        () -> {
+          ids.remove(id);
+          release.run();
+        });
+  }
+
+  // What a test does next happens after Studio has mounted the module.
+  void mounted() {
+    if (stage == Stage.STARTING && javax.swing.SwingUtilities.isEventDispatchThread()) mount();
+    for (var id : toolActions.values()) {
+      if (actions.containsKey(id) || shapeTools.containsKey(id)) throw duplicateAction(id);
+    }
+  }
+
+  private void mount() {
+    stage = Stage.MOUNTED;
+    profiles.read(selected);
+  }
+
+  // Studio reads `primary` as Meta on macOS and Ctrl elsewhere. It will not mount a module with a
+  // keystroke the JDK cannot read, or one that two of its actions share on either system.
+  private Keys keys(Contributions.Action action) {
+    if (action.shortcut().isEmpty()) return null;
+    var spec = action.shortcut().orElseThrow();
+    var keys = new Keys(keystroke(spec, "meta", action.id()), keystroke(spec, "ctrl", action.id()));
+    for (var declared : actions.values()) {
+      var taken = declared.keys();
+      if (taken == null) continue;
+      if (keys.mac().equals(taken.mac())) throw duplicateKeys("macOS", action, declared);
+      if (keys.other().equals(taken.other())) throw duplicateKeys("non-macOS", action, declared);
+    }
+    return keys;
+  }
+
+  private static KeyStroke keystroke(String spec, String primary, String id) {
+    var key = KeyStroke.getKeyStroke(spec.replaceAll("\\bprimary\\b", primary));
+    if (key == null) throw new IllegalStateException("bad keystroke " + spec + " for " + id);
+    return key;
+  }
+
+  private static IllegalStateException duplicateKeys(
+      String system, Contributions.Action action, DeclaredAction taken) {
+    return new IllegalStateException(
+        "duplicate " + system + " keystroke for " + action.id() + " and " + taken.action().id());
   }
 
   /// Stores a shape member tool declaration on the EDT for inspection through [#shapeTools()].
   ///
-  /// @param tool declaration with an ID unique among actions and shape member tools
+  /// @param tool declaration with an ID no other contribution or viewport tool's action holds
   /// @return the handle that removes the declaration when closed
   /// @throws IllegalArgumentException if the ID is taken or is not lower-case dotted words
   @Override
   public Registration shapeTool(Contributions.ShapeTool tool) {
     requireUi();
-    requireNewActionId(tool.id());
+    reserveCommand(tool.id());
     shapeTools.put(tool.id(), tool);
-    return register("shape tool " + tool.id(), () -> shapeTools.remove(tool.id(), tool));
+    return contribution("shape tool ", tool.id(), () -> shapeTools.remove(tool.id(), tool));
   }
 
   /// Records a request for one of Studio's commands, for [#hostActionRuns()]. The fake runs
@@ -527,6 +620,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @return whether the viewport accepted the choice
   public boolean pickElement(Controls.Reference reference) {
     requireUi();
+    mounted();
     var pick = activePick;
     if (pick == null || !pick.request.accepts().test(reference) || activePick != pick) return false;
     pick.choose(reference);
@@ -536,6 +630,7 @@ public final class FakeStudioContext implements StudioContext {
   /// Cancels the active viewport pick on the EDT. A pick started by its callback remains active.
   public void cancelPicks() {
     requireUi();
+    mounted();
     cancelActivePick();
   }
 
@@ -563,19 +658,31 @@ public final class FakeStudioContext implements StudioContext {
   /// Registers a simulated viewport tool for use with [#finishTool]. The fake forwards availability
   /// queries to the tool, but activation requests do not start a drawing session.
   ///
-  /// @param tool declaration with a unique viewport tool ID in this context
+  /// @param tool declaration with an ID no other contribution holds, and an action ID no action or
+  ///   other viewport tool has
   /// @return a handle that also releases all finish listeners when closed
-  /// @throws IllegalArgumentException if a viewport tool with that ID is already registered
+  /// @throws IllegalArgumentException if the ID is taken, or either ID is not lower-case dotted
+  ///   words
+  /// @throws IllegalStateException if the action ID is taken
   @Override
   public Viewport.ToolRegistration tool(Viewport.Tool tool) {
     requireUi();
+    var action = Objects.requireNonNull(tool.actionId());
+    requireContributionId(action);
+    if (toolActions.containsValue(action)
+        || stage == Stage.MOUNTED
+            && (actions.containsKey(action) || shapeTools.containsKey(action)))
+      throw duplicateAction(action);
+    reserve(tool.id());
+    toolActions.put(tool.id(), action);
     var listeners = new Listeners<Viewport.Finished>();
-    if (finished.putIfAbsent(tool.id(), listeners) != null)
-      throw new IllegalArgumentException("Duplicate tool: " + tool.id());
+    finished.put(tool.id(), listeners);
     var handle =
-        register(
-            "tool " + tool.id(),
+        contribution(
+            "tool ",
+            tool.id(),
             () -> {
+              toolActions.remove(tool.id());
               finished.remove(tool.id());
               listeners.close();
             });
@@ -615,57 +722,64 @@ public final class FakeStudioContext implements StudioContext {
   /// @throws IllegalArgumentException if no tool with that ID is registered
   /// @throws IllegalStateException if the context is closed or the caller is off the EDT
   public void finishTool(String id, Viewport.Finished event) {
-    requireOpen();
-    if (!javax.swing.SwingUtilities.isEventDispatchThread())
-      throw new IllegalStateException("Finish tools on the EDT");
+    requirePublisher("finishTool");
     var listeners = finished.get(id);
     if (listeners == null) throw new IllegalArgumentException("Unknown tool: " + id);
     selected = event.after();
     event.design().ifPresent(design -> buffers.put(design.file(), design.text()));
     listeners.publish(event);
-    followSelection();
+    profiles.read(selected);
   }
 
   /// Keeps the supplier for [#readOverlay]. Nothing is read until then.
   ///
-  /// @param id module-local ID, distinct among this context's overlays and profile sources
+  /// @param id module-local ID no other contribution holds
   /// @param overlay snapshot supplier supplied to Studio
   /// @return the handle that removes the overlay
-  /// @throws IllegalArgumentException if the ID is already registered
+  /// @throws IllegalArgumentException if the ID is taken or is not lower-case dotted words
   @Override
   public Registration overlay(String id, Supplier<Viewport.Overlay> overlay) {
     requireUi();
     Objects.requireNonNull(overlay);
-    requireNewDrawingId(id);
+    reserve(id);
     overlays.put(id, overlay);
-    return register("overlay " + id, () -> overlays.remove(id));
+    return contribution("overlay ", id, () -> overlays.remove(id));
   }
 
-  /// Subscribes to the source and reads it. The source is read again only after it signals a
-  /// change, so a module that changes what it draws without signalling keeps the old drawing here
-  /// as it does in Studio. A read that fails is thrown by [#readProfile] and the other calls that
-  /// need the source, never by this one.
+  /// Subscribes to the source. It is first read when Studio would mount it, as the class describes,
+  /// and again only after it signals a change, so a module that changes what it draws without
+  /// signalling keeps the old drawing here as it does in Studio. A read that fails is thrown by
+  /// [#readProfile] and the other calls that need the source, never by this one. Studio subscribes
+  /// when it mounts too, so a `listen` that needs something `start` sets up later fails here and
+  /// not there.
   ///
-  /// @param id module-local ID, distinct among this context's overlays and profile sources
+  /// @param id module-local ID no other contribution holds
   /// @param source provider of the profile and its subscription
   /// @return the handle that closes the source subscription
-  /// @throws IllegalArgumentException if the ID is already registered
+  /// @throws IllegalArgumentException if the ID is taken or is not lower-case dotted words
   @Override
   public Registration profile(String id, ProfileSource source) {
     requireUi();
     Objects.requireNonNull(source);
-    requireNewDrawingId(id);
+    reserve(id);
     var feed = profiles.feed(source);
-    var subscription = Objects.requireNonNull(source.listen(feed::signal), "profile listener");
+    Registration subscription;
+    try {
+      subscription = Objects.requireNonNull(source.listen(feed::signal), "profile listener");
+    } catch (RuntimeException | Error failure) {
+      ids.remove(id);
+      throw failure;
+    }
     var handle =
-        register(
-            "profile " + id,
+        contribution(
+            "profile ",
+            id,
             () -> {
               profiles.remove(id);
               subscription.close();
             });
     profiles.add(id, feed);
-    followSelection();
+    if (stage == Stage.MOUNTED) profiles.read(selected);
     return handle;
   }
 
@@ -673,31 +787,27 @@ public final class FakeStudioContext implements StudioContext {
     themeTokens.color(token);
   }
 
-  // Studio keeps one set of contribution ids for a module.
-  private void requireNewDrawingId(String id) {
-    Objects.requireNonNull(id);
-    if (overlays.containsKey(id) || profiles.has(id))
-      throw new IllegalArgumentException("Duplicate module contribution ID: " + id);
-  }
-
   /// {@return the ids of the registered overlays, in registration order}
   public List<String> overlayIds() {
     requireOpen();
+    mounted();
     return List.copyOf(overlays.keySet());
   }
 
   /// Calls an overlay's supplier, as Studio does when it refreshes, and checks what it returns as
   /// Studio does when it draws it: finite geometry, planar shapes, ordered boxes and known token
-  /// names. Call on the EDT, after setting the selection and other state the supplier answers from.
+  /// names, and a label on every legend entry whose color the overlay draws. Call on the EDT, after
+  /// setting the selection and other state the supplier answers from.
   ///
   /// @param id module-local overlay ID
   /// @return the snapshot the supplier returned
   /// @throws IllegalArgumentException if no overlay has that ID, or a primitive has geometry or a
   ///   color token Studio refuses
-  /// @throws NullPointerException if the snapshot or a point is null, or a size or type token is
-  ///   unknown
+  /// @throws NullPointerException if the snapshot, a point or the label of a swatch Studio would
+  ///   draw is null, or a size or type token is unknown
   public Viewport.Overlay readOverlay(String id) {
     requireUi();
+    mounted();
     var supplier = overlays.get(id);
     if (supplier == null) throw new IllegalArgumentException("No contributed overlay: " + id);
     var overlay = Objects.requireNonNull(supplier.get(), "Overlay snapshot is null.");
@@ -708,6 +818,7 @@ public final class FakeStudioContext implements StudioContext {
   /// {@return the ids of the registered profile sources, in registration order}
   public List<String> profileIds() {
     requireOpen();
+    mounted();
     return profiles.ids();
   }
 
@@ -720,6 +831,7 @@ public final class FakeStudioContext implements StudioContext {
   ///   repeats a marker id or marks a distance that is negative or not finite
   public ProfileSnapshot readProfile(String id) {
     requireUi();
+    mounted();
     profiles.read(selected);
     return profiles.get(id).snapshot();
   }
@@ -733,6 +845,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @throws IllegalArgumentException if any source fails as [#readProfile] describes
   public List<String> shownProfileIds() {
     requireUi();
+    mounted();
     profiles.read(selected);
     return List.copyOf(profiles.shown().keySet());
   }
@@ -740,7 +853,8 @@ public final class FakeStudioContext implements StudioContext {
   /// Picks the item of an overlay that has this description, as the builder does from the keyboard,
   /// and runs its callback. The overlay is read as [#readOverlay] reads it. The callback's failure
   /// is thrown to the test. Studio takes no pick while the view picks an element for a setting, and
-  /// neither does the fake. Call on the EDT.
+  /// neither does the fake. Call on the EDT. Where items share a description, use
+  /// [#pickOverlayItem(String, String, int)].
   ///
   /// @param overlayId module-local overlay ID
   /// @param description the description of one pickable in the overlay
@@ -748,19 +862,42 @@ public final class FakeStudioContext implements StudioContext {
   ///   has that description
   /// @throws IllegalStateException if a view element pick is pending
   public void pickOverlayItem(String overlayId, String description) {
-    Objects.requireNonNull(description);
-    var items =
-        readOverlay(overlayId).primitives().stream()
-            .filter(Viewport.Pickable.class::isInstance)
-            .map(Viewport.Pickable.class::cast)
-            .filter(item -> item.description().equals(description))
-            .toList();
+    var items = items(overlayId, description);
     if (items.size() != 1)
       throw new IllegalArgumentException(
           items.size() + " items of " + overlayId + " are described as " + description);
+    pick(items.getFirst());
+  }
+
+  /// Picks one of the items of an overlay that share a description, as [#pickOverlayItem(String,
+  /// String)] picks the only one.
+  ///
+  /// @param overlayId module-local overlay ID
+  /// @param description the description of the pickables to choose among
+  /// @param index which of them, counted from 0 in the overlay's drawing order
+  /// @throws IllegalArgumentException if no overlay has that ID, or it has no such item
+  /// @throws IllegalStateException if a view element pick is pending
+  public void pickOverlayItem(String overlayId, String description, int index) {
+    var items = items(overlayId, description);
+    if (index < 0 || index >= items.size())
+      throw new IllegalArgumentException(
+          overlayId + " has no item " + index + " described as " + description);
+    pick(items.get(index));
+  }
+
+  private List<Viewport.Pickable> items(String overlayId, String description) {
+    Objects.requireNonNull(description);
+    return readOverlay(overlayId).primitives().stream()
+        .filter(Viewport.Pickable.class::isInstance)
+        .map(Viewport.Pickable.class::cast)
+        .filter(item -> item.description().equals(description))
+        .toList();
+  }
+
+  private void pick(Viewport.Pickable item) {
     if (activePick != null)
       throw new IllegalStateException("Nothing can be picked while the view picks an element.");
-    items.getFirst().picked().run();
+    item.picked().run();
   }
 
   /// Picks a marker on the profile chart, as a click on it does. The fake first records the
@@ -773,6 +910,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @throws IllegalStateException if the chart does not show the source
   public void pickProfileMarker(String sourceId, String markerId) {
     requireUi();
+    mounted();
     Objects.requireNonNull(markerId);
     profiles.read(selected);
     var feed = profiles.get(sourceId);
@@ -799,6 +937,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @throws IllegalStateException if the chart shows nothing
   public void pickProfileDistance(double distance) {
     requireUi();
+    mounted();
     profiles.read(selected);
     var shown = profiles.shown();
     if (shown.isEmpty()) throw new IllegalStateException("The chart shows nothing to pick.");
@@ -816,12 +955,14 @@ public final class FakeStudioContext implements StudioContext {
   // What the painters need besides what a test can read.
   Collection<ProfileSnapshot> shownProfiles() {
     requireUi();
+    mounted();
     profiles.read(selected);
     return profiles.shown().values();
   }
 
   boolean profileAwaitsSelection() {
     requireUi();
+    mounted();
     profiles.read(selected);
     return profiles.shown().isEmpty()
         && profiles.ids().stream().anyMatch(id -> profiles.get(id).snapshot().draws());
@@ -857,6 +998,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @param member name of the reference setting on that element
   /// @return whether a source is registered and supports that setting
   public boolean pictures(String kind, String member) {
+    mounted();
     return pictures.value != null && pictures.value.pictures(kind, member);
   }
 
@@ -866,6 +1008,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @param element ID of the referenced element to draw
   /// @return the source's result, or empty if no source is registered
   public Optional<Contributions.Picture> picture(String element) {
+    mounted();
     return pictures.value == null ? Optional.empty() : pictures.value.picture(element);
   }
 
@@ -880,6 +1023,7 @@ public final class FakeStudioContext implements StudioContext {
 
   /// {@return the current kit format declaration, or empty if none is registered}
   public Optional<Contributions.KitFormat> kitFormat() {
+    mounted();
     return Optional.ofNullable(kitFormat.value);
   }
 
@@ -894,6 +1038,33 @@ public final class FakeStudioContext implements StudioContext {
     if (!checkpointStores.add(directory))
       throw new IllegalArgumentException("Duplicate checkpoint store: " + directory);
     return register("checkpoint store " + directory, () -> checkpointStores.remove(directory));
+  }
+
+  /// Takes the status on the EDT, as Studio does, and keeps nothing.
+  @Override
+  public void publishSolveStatus(Optional<Contributions.SolveStatus> status) {
+    requireUi();
+    Objects.requireNonNull(status);
+  }
+
+  /// Checks the names on the EDT, as Studio does, and keeps nothing.
+  ///
+  /// @throws IllegalArgumentException if a name is blank
+  @Override
+  public void cellRoleNames(Map<Viewport.CellRole, String> names) {
+    requireUi();
+    if (Map.copyOf(names).values().stream().anyMatch(String::isBlank))
+      throw new IllegalArgumentException("Cell role names must not be blank.");
+  }
+
+  /// Takes the source on the EDT, as Studio does, and keeps nothing.
+  ///
+  /// @return a handle that closes on the EDT
+  @Override
+  public Registration levelRanges(Contributions.LevelRanges ranges) {
+    requireUi();
+    Objects.requireNonNull(ranges);
+    return FakeStudioContext::requireEventThread;
   }
 
   /// {@return the current selection service} Subscriptions observe later [#select] calls. Read
@@ -1011,6 +1182,17 @@ public final class FakeStudioContext implements StudioContext {
       }
 
       @Override
+      public boolean legacyStorePresent() {
+        requireBlockingRead();
+        return false;
+      }
+
+      @Override
+      public void showLegacyStore() {
+        requireUi();
+      }
+
+      @Override
       public AppliedReceipt appliedReceipt(String element) {
         requireBlockingRead();
         return receiptStates.getOrDefault(element, new Unknown());
@@ -1033,7 +1215,7 @@ public final class FakeStudioContext implements StudioContext {
   /// Provides jobs that start in `running` and can report `cancelled` to their followers. Starting
   /// a job here does not run a solver or produce job output or a preview. Asking to solve
   /// everything out of date only counts in [#outOfDateSolves()], or is refused as
-  /// [#outOfDateSolveRefusal(String)] says. Ask on the EDT.
+  /// [#refuseOutOfDateSolve(String)] says. Ask on the EDT.
   ///
   /// @return the service for creating simulated jobs owned by this context
   @Override
@@ -1052,6 +1234,12 @@ public final class FakeStudioContext implements StudioContext {
         if (outOfDateSolveRefusal != null) throw new Refusal(outOfDateSolveRefusal);
         outOfDateSolves++;
       }
+
+      @Override
+      public Optional<Jobs.StopAge> latestStop(String element) {
+        requireUi();
+        return Optional.empty();
+      }
     };
   }
 
@@ -1065,6 +1253,12 @@ public final class FakeStudioContext implements StudioContext {
       public Jobs.Update current() {
         requireUi();
         return state;
+      }
+
+      @Override
+      public Optional<Jobs.ProposedData> proposedData() {
+        requireUi();
+        return Optional.empty();
       }
 
       @Override
@@ -1100,7 +1294,7 @@ public final class FakeStudioContext implements StudioContext {
   /// [Jobs#solveOutOfDate()] throws it, or null once it can. Call on the EDT.
   ///
   /// @param reason the sentence Studio gives, or null
-  public void outOfDateSolveRefusal(String reason) {
+  public void refuseOutOfDateSolve(String reason) {
     requireUi();
     outOfDateSolveRefusal = reason;
   }
@@ -1207,6 +1401,16 @@ public final class FakeStudioContext implements StudioContext {
       throw new IllegalStateException("Studio UI calls require the EDT");
   }
 
+  // Said to the test author: off the EDT the refusal would otherwise come out of the module's own
+  // listener, which Studio always calls on the EDT.
+  private void requirePublisher(String method) {
+    requireOpen();
+    if (!javax.swing.SwingUtilities.isEventDispatchThread())
+      throw new IllegalStateException(
+          "Call " + method + " on the event thread: it runs the module's listeners.");
+    mounted();
+  }
+
   private void requireBlockingRead() {
     requireOpen();
     if (javax.swing.SwingUtilities.isEventDispatchThread())
@@ -1231,7 +1435,16 @@ public final class FakeStudioContext implements StudioContext {
     if (activePick != null) activePick.handle.close();
   }
 
-  private record DeclaredAction(Contributions.Action action, Handle handle) {}
+  // Where the module is between its first contribution and Studio's mounting it.
+  private enum Stage {
+    EMPTY,
+    STARTING,
+    MOUNTED
+  }
+
+  private record Keys(KeyStroke mac, KeyStroke other) {}
+
+  private record DeclaredAction(Contributions.Action action, Keys keys, Handle handle) {}
 
   // A refusal Studio shows the builder itself and never reports as the module's failure.
   private static final class Refusal extends IllegalStateException {

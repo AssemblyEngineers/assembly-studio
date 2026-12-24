@@ -74,6 +74,9 @@ class FakeThreadTest {
     calls.put("checkpoint store", () -> context.checkpointStore("store"));
     calls.put("kit format", () -> context.kitFormat(null));
     calls.put("pictures", () -> context.pictures(null));
+    calls.put("solve status", () -> context.publishSolveStatus(Optional.empty()));
+    calls.put("cell role names", () -> context.cellRoleNames(Map.of()));
+    calls.put("level ranges", () -> context.levelRanges((address, footprint) -> Optional.empty()));
   }
 
   private static Jobs.OwnedJob services(
@@ -124,6 +127,11 @@ class FakeThreadTest {
     calls.put("tool availability", registered::unavailableReason);
     calls.put("tool activation", registered::requestActivation);
     calls.put("finish listener", () -> registered.listenFinished(value -> {}));
+    calls.put("legacy store", files::showLegacyStore);
+    calls.put("latest stop", () -> jobs.latestStop("a"));
+    calls.put("proposed data", job::proposedData);
+    var ranges = context.levelRanges((address, footprint) -> Optional.empty());
+    calls.put("closing level ranges", ranges::close);
     calls.put("closing a handle", registered::close);
     calls.put("closing the context", context::close);
     return job;
@@ -142,10 +150,37 @@ class FakeThreadTest {
               () -> files.readBytes("a.ae", 10),
               () -> files.readBytes("stored", 10),
               () -> files.readDesignText("a.ae"),
-              () -> files.appliedReceipt("a"))) {
+              () -> files.appliedReceipt("a"),
+              files::legacyStorePresent)) {
         var error = assertThrows(IllegalStateException.class, read);
         assertEquals(BLOCKING, error.getMessage());
       }
+      context.close();
+      return null;
+    });
+  }
+
+  @Test
+  void theServicesTheInterfaceLeavesOutAnswerOnTheirOwnThreads() throws Exception {
+    var context = new FakeStudioContext();
+    var files = Edt.call(context::siteFiles);
+    Edt.call(() -> {
+      context.publishSolveStatus(Optional.empty());
+      context.cellRoleNames(Map.of(Viewport.CellRole.CLEARS, "Cut"));
+      var error =
+          assertThrows(
+              IllegalArgumentException.class,
+              () -> context.cellRoleNames(Map.of(Viewport.CellRole.CLEARS, " ")));
+      assertEquals("Cell role names must not be blank.", error.getMessage());
+      context.levelRanges((address, footprint) -> Optional.empty()).close();
+      files.showLegacyStore();
+      assertEquals(Optional.empty(), context.jobs().latestStop("a"));
+      var job = context.jobs().start(new Jobs.Request("job", Map.of()));
+      assertEquals(Optional.empty(), job.proposedData());
+      return null;
+    });
+    assertEquals(false, files.legacyStorePresent());
+    Edt.call(() -> {
       context.close();
       return null;
     });

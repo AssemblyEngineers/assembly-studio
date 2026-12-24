@@ -12,7 +12,7 @@ import org.assemblyengine.studio.api.Workspace;
 /// A context's profile sources, read when Studio would read them and followed to the selection as
 /// Studio's chart follows it.
 ///
-/// A source is read once when it registers and again only after it signals a change, so that a
+/// A source is read once when Studio mounts it and again only after it signals a change, so that a
 /// module that changes what it draws without saying so shows the old drawing here too. A failed
 /// read is kept and thrown to whoever asks for the source, never to the call that happened to
 /// trigger the read.
@@ -60,9 +60,9 @@ final class ProfileFeeds {
     follow(selected);
   }
 
-  /// Follows the last selected element that a source names. Selecting nothing, or elements no
-  /// source names, leaves the chart as it was.
-  void follow(Workspace.Selected selected) {
+  // Follows the last selected element that a source names. Selecting nothing, or elements no
+  // source names, leaves the chart as it was.
+  private void follow(Workspace.Selected selected) {
     if (selected == null) return;
     var elements = selected.elements();
     for (int i = elements.size() - 1; i >= 0; i--) {
