@@ -69,6 +69,21 @@ class ProposedBoxesTest {
         ProposedBoxes.added(List.of(edit(BEFORE, AFTER))));
   }
 
+  // Plant: a string matched by a group the regex engine walks by recursion overflows the stack.
+  @Test
+  void aLongStringOrCommentDoesNotStopTheReading() {
+    var text =
+        "protection wall {\n  # "
+            + "c".repeat(100_000)
+            + "\n  note = \""
+            + "s\\\"".repeat(100_000)
+            + "\"\n  box = { min = [0, 0, 0] max = [1, 1, 1] }\n}\n";
+
+    assertEquals(
+        List.of(block("protection", "wall", List.of(0, 0, 0), List.of(1, 1, 1))),
+        ProposedBoxes.added(List.of(edit(null, text))));
+  }
+
   @Test
   void aBoxIsOutlinedAroundItsLastCell() {
     var overlay =

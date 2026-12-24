@@ -865,6 +865,40 @@ class JobResultWorkspaceTest {
     assertEquals(JobSite.BEFORE, read("decks.ae"));
   }
 
+  // Plant: an error while the edit is read leaves "Nothing to review" over an Accept that writes
+  // it.
+  @Test
+  void anEditWithAVeryLongStringIsShownAndOutlined() throws Exception {
+    var edit =
+        "protection wall {\n  note = \""
+            + "s".repeat(20_000)
+            + "\"\n  box = { min = [0, 0, 0] max = [1, 1, 1] }\n}\n";
+    channel.offerDesignEdit(site, edit);
+
+    preview(JobSite.DONE);
+
+    assertEquals(List.of(edit + JobSite.BEFORE), proposedTexts());
+    assertEquals(List.of("protection wall"), proposedBoxLabels());
+  }
+
+  // Plant: an offer counts as open before it is on screen, so a failure between the two leaves
+  // Accept writing what nobody was shown.
+  @Test
+  void aResultThatFailsToShowCannotBeAccepted() throws Exception {
+    channel.offerDesignEdit(site);
+    var pane = ui(() -> proposals(view.proposals()).pane().component());
+    SwingUtilities.invokeAndWait(() -> FailingReview.in(pane));
+    chosen.set(JobSite.DONE);
+
+    runWhenAvailable("job.preview-result");
+
+    awaitStatus("Studio couldn’t show this result, so it can’t be accepted. No files changed.");
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertNotNull(reason(ProposalController.ACCEPT));
+    assertEquals(JobSite.BEFORE, read("decks.ae"));
+    assertFalse(Files.exists(site.resolve(JobSite.DATA)));
+  }
+
   // Plant: showing the diff of an edit against whatever the file holds now misleads the reviewer.
   @Test
   void anEditThatNoLongerFitsIsSaidSoInPlaceOfItsDiff() throws Exception {

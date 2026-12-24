@@ -141,7 +141,17 @@ final class StaleSolveRun {
   private void showSet(
       SolveResults.PreparedSet prepared, SolveResults.Run run, StaleSolveEvents.ReviewSet set) {
     StudioDiagnostics.interaction(Interaction.SOLVE_REVIEW);
-    solves.show(new SolveReviews.Batch(prepared.members(), run.designGeneration(), run.started()));
+    var batch = new SolveReviews.Batch(prepared.members(), run.designGeneration(), run.started());
+    solves.show(batch, () -> putOnScreen(prepared, set), this::takeDownUnshown);
+  }
+
+  private void takeDownUnshown() {
+    review.end();
+    status.message(SolveReviews.UNSHOWN);
+    review.changed();
+  }
+
+  private void putOnScreen(SolveResults.PreparedSet prepared, StaleSolveEvents.ReviewSet set) {
     scene.clear();
     steps.retireRefresh();
     var entries = new ArrayList<ReviewPane.SetEntry>();

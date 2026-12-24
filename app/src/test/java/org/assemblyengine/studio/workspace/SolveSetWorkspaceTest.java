@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.assemblyengine.studio.workspace.review.ReviewTestHooks.proposals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -252,6 +253,25 @@ class SolveSetWorkspaceTest {
     });
     until("redo the set", () -> files().equals(accepted) && settled());
     assertEquals(written, ui(() -> view.editorPanel().currentText()));
+  }
+
+  // Plant: the set counts as open before its rows are on screen.
+  @Test
+  void aSetThatFailsToShowCannotBeAccepted() throws Exception {
+    var before = files();
+    var pane = ui(() -> proposals(view.proposals()).pane().component());
+    SwingUtilities.invokeAndWait(() -> FailingReview.in(pane));
+
+    runs.add(StaleSolveEvents.parse(editingTheDesign(set.stdout()), 0));
+    startSolve();
+    until(
+        "say the set couldn't be shown",
+        () -> statusText().contains("so it can’t be accepted. No files changed."));
+    until("settle", this::settled);
+
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertNotNull(reason("proposal.accept"));
+    assertEquals(before, files());
   }
 
   /// The run's output with a design file edit added to the last job's offer.
