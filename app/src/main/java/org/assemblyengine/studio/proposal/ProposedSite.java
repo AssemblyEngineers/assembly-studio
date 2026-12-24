@@ -13,7 +13,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.proposal.SolverAcceptance.Buffer;
@@ -129,9 +128,14 @@ final class ProposedSite {
               + capitalized(again)
               + ".");
     }
-    boolean unsaved = buffer != null && !holds(buffer, held.original());
-    if (unsaved) return;
-    if (buffer == null ? edit.version() != null : !Objects.equals(buffer.version(), edit.version()))
+    if (buffer != null && !holds(buffer, held.original())) return;
+    // A tab opened since a result that had no open file to give a version of holds the same
+    // text, or the check above would have left it alone.
+    boolean moved =
+        buffer == null
+            ? edit.version() != null
+            : edit.version() != null && !edit.version().equals(buffer.version());
+    if (moved)
       throw told(
           name
               + " was opened, closed or edited after the result was made. "

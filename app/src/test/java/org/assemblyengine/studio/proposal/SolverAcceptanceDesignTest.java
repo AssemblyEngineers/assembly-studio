@@ -359,6 +359,21 @@ class SolverAcceptanceDesignTest {
     assertTrue(said.startsWith("other.ae was opened, closed or edited"), said);
   }
 
+  // A tab opened after a result that had no open file holds the same text, so it follows the file.
+  @Test
+  void aSavedTabOpenedSinceAResultWithoutAVersionDoesNotHoldItUp() throws Exception {
+    put("other.ae", POSTS);
+    buffers.put(Path.of("other.ae"), new SolverAcceptance.Buffer(POSTS, 9L));
+
+    accept(
+        solve(
+            List.of(
+                solved("answer", "solution", "new answer", DESIGN),
+                append("other.ae", POSTS, PROTECTION, null))));
+
+    assertEquals(POSTS + PROTECTION, read("other.ae"));
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"design first", "data in a solve", "solved in a survey"})
   void anOrderTheContractForbidsIsRefusedWithoutAskingForAnotherRun(String order) throws Exception {
@@ -575,10 +590,14 @@ class SolverAcceptanceDesignTest {
                 append("design.ae", DESIGN, PROTECTION, null)));
     var before = snapshot();
 
-    assertThrows(
-        SolverAcceptance.Refusal.class,
-        () -> new SolverAcceptance(site).acceptSet(List.of(first, second(other, DESIGN)), host));
+    var refusal =
+        assertThrows(
+            SolverAcceptance.Refusal.class,
+            () ->
+                new SolverAcceptance(site).acceptSet(List.of(first, second(other, DESIGN)), host));
 
+    assertEquals(Optional.of("bridge"), SolverAcceptance.refusedElement(refusal));
+    assertFalse(SolverAcceptance.mayHaveChanged(refusal));
     assertEquals(before, snapshot());
     assertEquals(0, checkpoints);
   }
