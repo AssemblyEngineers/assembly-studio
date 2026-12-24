@@ -161,6 +161,15 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `kit-unreadable` | Unsaved painting on a kit whose file can't be read, its grid kept |
 | `kit-deleted` | A kit whose file has been deleted, its grid kept |
 | `kit-save-all-refused` | Save all with two painted kits and no engine, both named in the status bar |
+| `kit-new` | New kit, refusing a name a kit already has |
+| `kit-empty` | A kit with no section yet, offering its first |
+| `kit-empty-unsaved` | A kit with a role and no section, not yet saved |
+| `kit-section-new` | New section on a kit's grid |
+| `kit-section-duplicate` | Duplicate section, which asks for the copy's name |
+| `kit-section-rename` | Rename section, with the element that names it |
+| `kit-section-delete` | Delete section, warning of the element that names it |
+| `kit-section-menu` | The section list's menu |
+| `kit-role-add` | Add role, with its block picked from a block list |
 | `palette` | The command palette |
 | `settings` | Settings |
 | `site-menu` | The context menu of a design file |
