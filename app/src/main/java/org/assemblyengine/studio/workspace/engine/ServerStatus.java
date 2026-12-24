@@ -512,8 +512,8 @@ public final class ServerStatus {
   }
 
   public static String lastCheck(LanguageServer lsp) {
-    return new DesignState(DesignState.site(lsp, false))
-        .lastCheck(lsp.elements().size(), lsp.designCurrent());
+    var facts = DesignState.withKitErrors(DesignState.site(lsp, false), lsp.diagnostics());
+    return new DesignState(facts).lastCheck(lsp.elements().size(), lsp.designCurrent());
   }
 
   public static String selector(LanguageContext.Input input) {

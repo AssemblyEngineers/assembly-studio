@@ -47,7 +47,19 @@ public enum SolveStanding {
             || states.contains(this == STALE ? SolveState.STALE : SolveState.ABSENT));
   }
 
+  /// Whether a finding keeps the design from being planned, solved or drawn. An error in a kit's
+  /// own file does not: a kit no member names refuses nothing (R-LSP-180), and each member that
+  /// names a broken one gets its own finding in the design file (R-LSP-181).
   public static boolean designError(Diagnostic finding) {
+    return sourceError(finding) && !inKit(finding);
+  }
+
+  /// Whether a finding is an error at a place in a file, which that file's editor marks.
+  public static boolean sourceError(Diagnostic finding) {
     return finding.error() && !of(finding).needed();
+  }
+
+  public static boolean inKit(Diagnostic finding) {
+    return finding.file() != null && finding.file().endsWith(".aekit");
   }
 }

@@ -210,8 +210,9 @@ public final class DesignState {
         if (solveIsDirect ? standing.direct() : standing.needed()) solves++;
         if (standing == SolveStanding.STALE) changed = true;
         if (standing.needed()) continue;
-        if (finding.error()) errors++;
-        else warnings++;
+        // A kit's own error stops nothing, so it is added only where findings are counted.
+        if (!finding.error()) warnings++;
+        else if (!SolveStanding.inKit(finding)) errors++;
       }
       return new Tally(errors, warnings, solves, changed);
     }
@@ -448,6 +449,17 @@ public final class DesignState {
   public static Facts of(LanguageServer lsp, List<LanguageServer.Diagnostic> findings) {
     var tally = Tally.of(findings, false);
     return facts(lsp, findings, tally, tally.solves(), false);
+  }
+
+  /// `facts` with the errors in kits added, for a surface that counts what the findings list shows.
+  /// A standing is never read from the result.
+  public static Facts withKitErrors(Facts facts, List<LanguageServer.Diagnostic> findings) {
+    int kits =
+        (int)
+            findings.stream()
+                .filter(f -> SolveStanding.sourceError(f) && SolveStanding.inKit(f))
+                .count();
+    return facts.withErrors(facts.errors() + kits, facts.blockingFile());
   }
 
   private static Facts facts(

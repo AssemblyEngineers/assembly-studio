@@ -16,6 +16,7 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Banner;
 import org.assemblyengine.studio.ui.Buttons;
@@ -153,8 +154,13 @@ public final class ServerBanners {
   /// The banner for a paused server, or null in the file whose syntax finding caused the pause:
   /// that file already shows the finding where it is.
   private JComponent paused(Path file) {
+    var syntax = lsp.diagnostics().stream().filter(d -> d.code().equals(SYNTAX_FINDING)).toList();
+    // A broken kit no member names pauses nothing, so a design file's finding comes first.
     var broken =
-        lsp.diagnostics().stream().filter(d -> d.code().equals(SYNTAX_FINDING)).findFirst();
+        syntax.stream()
+            .filter(d -> !SolveStanding.inKit(d))
+            .findFirst()
+            .or(() -> syntax.stream().findFirst());
     if (broken.isEmpty() || broken.get().file().equals(file.toString())) {
       return null;
     }

@@ -222,7 +222,7 @@ final class DocumentLifecycle {
       for (var finding : published.entries) {
         if (finding.outcome()) outcomes.add(finding);
         else if (ranges == null || !typedOver(finding, source.text(), ranges)) current.add(finding);
-        else heldBack |= finding.error();
+        else heldBack |= finding.error() && !SolveStanding.inKit(finding);
       }
     }
     var next = new FindingView(List.copyOf(current), List.copyOf(outcomes), heldBack);

@@ -1122,7 +1122,8 @@ final class SiteTree extends ToolWindow {
     var findings = index.findings().getOrDefault(relativePath, List.of());
     var mark = FindingMark.inRange(findings, Integer.MIN_VALUE, Integer.MAX_VALUE);
     // A pending solve is marked on the row but is not a finding, so it is not counted as one.
-    var state = new DesignState(DesignState.of(site.lsp(), findings));
+    var state =
+        new DesignState(DesignState.withKitErrors(DesignState.of(site.lsp(), findings), findings));
     var count = state.facts().errors() + state.facts().warnings();
     var design = file(file, count == 0 ? null : Integer.toString(count), mark, state.treeMark());
     var declared = designRows.symbols().get(file);

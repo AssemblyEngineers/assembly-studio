@@ -667,6 +667,21 @@ class LiveLanguageServerTest {
   }
 
   @Test
+  void anErrorTypedOverInAKitHoldsNoDesignErrorBack() throws Exception {
+    try (var server = placedServer()) {
+      Path kit = Path.of("data/kits/wall.aekit");
+      server.openDocument(kit, "a");
+      int opened = server.fileVersions().get("data/kits/wall.aekit");
+      reportFindings(server, kit, opened, "unclosed");
+      server.changeDocument(kit, "ab");
+      server.changeDocument(kit, "abc");
+
+      assertFalse(server.holdingBackErrors());
+      assertEquals(List.of(), messages(server, "data/kits/wall.aekit"));
+    }
+  }
+
+  @Test
   void aLateEmptyListClearsTheFileButLateFindingsAreDropped() throws Exception {
     try (var server = placedServer()) {
       Path file = Path.of("test.ae");

@@ -36,6 +36,7 @@ final class SettingsAccess {
     return lsp.diagnostics().stream()
         .filter(Diagnostic::error)
         .filter(finding -> !SolveStanding.of(finding).needed())
+        .filter(finding -> !SolveStanding.inKit(finding))
         .filter(finding ->
             !Objects.equals(retained.versions().get(finding.file()), versions.get(finding.file())))
         .filter(finding -> DiagnosticLocation.from(finding).isPresent())
