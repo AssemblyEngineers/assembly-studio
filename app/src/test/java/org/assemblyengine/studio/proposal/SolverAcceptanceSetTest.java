@@ -20,6 +20,8 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// Accepting the review set of one `ae solve --stale` run: every offer or none, in one transaction
 /// and one checkpoint, with a store chained through the set's earlier offers.
@@ -141,11 +143,51 @@ class SolverAcceptanceSetTest {
     assertEquals(0, checkpoints);
   }
 
+  // A solve that answers for several solved members offers a solved file for each, with its store,
+  // if any, after them. Plant: a rule that only counts the changes takes the second solved file for
+  // the store.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void anOfferWithSeveralSolvedFilesRefusesTheSetAndWritesNothing(boolean stored) throws Exception {
+    var before = snapshot();
+    var requests = new ArrayList<>(requests());
+    var result = requests.get(1).result();
+    var changes = new ArrayList<>(result.edit().orElseThrow().changes());
+    var first = (WorkspaceEdit.SolvedFile) changes.getFirst();
+    changes.add(
+        1,
+        new WorkspaceEdit.SolvedFile(
+            first.oldUri() + ".formation",
+            first.newUri().replace(".solved", ".formation"),
+            first.designUri(),
+            first.version(),
+            first.designFingerprint(),
+            null,
+            first.solutionFingerprint()));
+    if (!stored) changes.removeLast();
+    requests.set(1, with(requests.get(1), changes));
+    var refusal =
+        assertThrows(
+            SolverAcceptance.Refusal.class,
+            () -> new SolverAcceptance(site).acceptSet(requests, host));
+    assertEquals(
+        "Studio can’t save these changes together. Studio can’t save this result as one change."
+            + " Solve again.",
+        refusal.getMessage());
+    assertEquals(before, snapshot());
+    assertEquals(0, checkpoints);
+  }
+
   private static SolverOffer.Request offering(
       SolverOffer.Request request, WorkspaceEdit.Change change) {
-    var result = request.result();
-    var changes = new ArrayList<>(result.edit().orElseThrow().changes());
+    var changes = new ArrayList<>(request.result().edit().orElseThrow().changes());
     changes.add(change);
+    return with(request, changes);
+  }
+
+  private static SolverOffer.Request with(
+      SolverOffer.Request request, List<WorkspaceEdit.Change> changes) {
+    var result = request.result();
     return new SolverOffer.Request(
         request.job(),
         request.component(),

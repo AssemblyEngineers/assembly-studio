@@ -65,10 +65,11 @@
       }
     },
     "solveChanges": {
-      "description": "What a solve offers: the solved file, then its store files if it has any, then the design files it edits.",
+      "description": "What a solve offers, in this order: a solved file for each member it answers for, one entry with its store files if it has any, then the design files it edits.",
       "type": "array", "minItems": 1,
-      "prefixItems": [{"$ref": "#/$defs/solvedFile"}, {"oneOf": [{"$ref": "#/$defs/solverStore"}, {"$ref": "#/$defs/designFile"}]}],
-      "items": {"$ref": "#/$defs/designFile"}
+      "prefixItems": [{"$ref": "#/$defs/solvedFile"}],
+      "items": {"oneOf": [{"$ref": "#/$defs/solvedFile"}, {"$ref": "#/$defs/solverStore"}, {"$ref": "#/$defs/designFile"}]},
+      "contains": {"$ref": "#/$defs/solverStore"}, "minContains": 0, "maxContains": 1
     },
     "surveyChanges": {
       "description": "What a survey offers: its new data files in code point order of path, then the design files it edits.",

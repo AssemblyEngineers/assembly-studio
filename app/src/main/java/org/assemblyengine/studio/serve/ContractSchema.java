@@ -50,6 +50,9 @@ final class ContractSchema {
           "minItems",
           "maxItems",
           "uniqueItems",
+          "contains",
+          "minContains",
+          "maxContains",
           "minLength",
           "maxLength",
           "pattern",
@@ -107,7 +110,14 @@ final class ContractSchema {
         case "properties", "$defs" -> Json.object(value).values().forEach(s -> vet(file, s));
         case "prefixItems", "allOf", "anyOf", "oneOf" ->
             Json.array(value).forEach(s -> vet(file, s));
-        case "items", "additionalProperties", "propertyNames", "not", "if", "then", "else" ->
+        case "items",
+            "contains",
+            "additionalProperties",
+            "propertyNames",
+            "not",
+            "if",
+            "then",
+            "else" ->
             vet(file, value);
         default -> {}
       }
@@ -257,6 +267,8 @@ final class ContractSchema {
       return at + " has more than " + rules.get("maxItems") + " items";
     if (Boolean.TRUE.equals(rules.get("uniqueItems")) && new HashSet<>(list).size() != list.size())
       return at + " repeats an item";
+    String counted = checkContains(rules, list, at);
+    if (counted != null) return counted;
     var prefix = rules.get("prefixItems") instanceof List<?> p ? p : List.of();
     for (int i = 0; i < list.size(); i++) {
       Object schema;
@@ -266,6 +278,19 @@ final class ContractSchema {
       String failure = check(schema, list.get(i), at + "/" + i);
       if (failure != null) return failure;
     }
+    return null;
+  }
+
+  /// `minContains` and `maxContains` count the items that satisfy `contains`, and mean nothing
+  /// without it. At least one has to unless `minContains` says otherwise.
+  private String checkContains(Map<String, Object> rules, List<?> list, String at) {
+    if (!rules.containsKey("contains")) return null;
+    var wanted = rules.get("contains");
+    long matching = list.stream().filter(item -> check(wanted, item, at) == null).count();
+    if (matching < (Long) rules.getOrDefault("minContains", 1L))
+      return at + " has too few items of the kind it must contain";
+    if (rules.containsKey("maxContains") && matching > (Long) rules.get("maxContains"))
+      return at + " has too many items of the kind it may contain";
     return null;
   }
 
