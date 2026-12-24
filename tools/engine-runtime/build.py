@@ -80,6 +80,9 @@ def _write_launcher(launcher, names):
         f'set -- -p "{module_path}" -m {MAIN} "$@"\n'
         'if [ "$subcommand" = plan ]; then\n'
         '    set -- "-Xmx${AE_PLAN_MAX_HEAP:-6g}" "$@"\n'
+        # A solver may load native code, which Java otherwise warns about on standard error.
+        'elif [ "$subcommand" = solve ]; then\n'
+        '    set -- --enable-native-access=org.assemblyengine.cli "$@"\n'
         'fi\n'
         'exec "$root/jdk/bin/java" "$@"\n'
     )
@@ -290,6 +293,7 @@ def main():
                 "argv_template": [
                     "<runtime>/jdk/bin/java",
                     "<plan only: -Xmx${AE_PLAN_MAX_HEAP:-6g}>",
+                    "<solve only: --enable-native-access=org.assemblyengine.cli>",
                     "-p",
                     "<ordered absolute module path>",
                     "-m",

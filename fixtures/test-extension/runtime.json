@@ -1,6 +1,6 @@
 {
   "source_revision": "e89bef757a048de106c473c14166eaae500505ed",
-  "launcher_sha256": "b9e46e1b2aed754a2ece126a0913b681cddddd9ac22ba0c08f5e8b5134e23a38",
+  "launcher_sha256": "38d07cc50a1c1eee01fe8e0e2201b60910bafbea596f010de3a6ed3bfc5ff69d",
   "jdk_feature": "25",
   "runtime_sha256": {
     "authoring-api.jar": "350f16d983b24c7db530a38b087bbb5912ccb2574924650a0f91e4d4ef48bbb8",

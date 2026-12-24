@@ -33,7 +33,8 @@ class LauncherTest(unittest.TestCase):
             env["AE_PLAN_MAX_HEAP"] = override
         return subprocess.run([self.launcher, *argv], env=env, capture_output=True, timeout=5)
 
-    def test_only_plan_receives_a_single_heap_argument(self):
+    def test_only_plan_gets_a_heap_and_only_solve_gets_native_access(self):
+        native = "--enable-native-access=org.assemblyengine.cli"
         cases = [
             (("plan", "--snapshot", "snapshot name"), None, ["-Xmx6g"]),
             (("--json", "plan"), None, ["-Xmx6g"]),
@@ -41,17 +42,19 @@ class LauncherTest(unittest.TestCase):
             (("--json", "plan"), "7168m", ["-Xmx7168m"]),
             (("plan",), "8g -XX:+UseSerialGC", ["-Xmx8g -XX:+UseSerialGC"]),
             (("--help", "plan"), "nonsense", []),
-            (("--json", "solve", "plan"), "8g", []),
+            (("--json", "solve", "plan"), "8g", [native]),
+            (("solve", "--stale"), None, [native]),
+            (("serve", "solve"), "8g", []),
             (("serve",), "8g", []),
             (("--json", "--json", "plan"), "8g", []),
             (("--json",), "8g", []),
             ((), "8g", []),
         ]
         module_path = ":".join(str(self.runtime / "lib" / name) for name in self.names)
-        for argv, override, heap in cases:
+        for argv, override, options in cases:
             with self.subTest(argv=argv, override=override):
                 result = self.launch(argv, override)
-                expected = [*heap, "-p", module_path, "-m", build.MAIN, *argv]
+                expected = [*options, "-p", module_path, "-m", build.MAIN, *argv]
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, b"".join(arg.encode() + b"\0" for arg in expected))
 
