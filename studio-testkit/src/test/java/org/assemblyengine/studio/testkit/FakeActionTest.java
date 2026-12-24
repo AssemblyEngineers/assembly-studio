@@ -49,13 +49,14 @@ class FakeActionTest {
       var first = context.action(action("solve", () -> {}));
       context.shapeTool(shapeTool("pad"));
       context.action(action("solve.details", () -> {}));
+      context.action(action("check", () -> {}));
       assertEquals(
-          List.of("solve", "solve.details"),
+          List.of("solve", "solve.details", "check"),
           context.actions().stream().map(Contributions.Action::id).toList());
       assertEquals("Solve", context.actions().getFirst().title());
       first.close();
       assertEquals(
-          List.of("solve.details"),
+          List.of("solve.details", "check"),
           context.actions().stream().map(Contributions.Action::id).toList());
       var gone = assertThrows(IllegalArgumentException.class, () -> context.runAction("solve"));
       assertEquals("No contributed action: solve", gone.getMessage());

@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.Set;
 import javax.swing.JPanel;
 import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.ProposedEdits;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
@@ -28,18 +29,21 @@ class FakeThreadTest {
     var context = new FakeStudioContext("dark", Map.of("a.ae", "text"));
     var calls = new LinkedHashMap<String, Executable>();
     var handles = new ArrayList<AutoCloseable>();
-    Edt.call(() -> {
-      register(context, calls);
-      services(context, calls, handles);
-      return null;
-    });
+    var job =
+        Edt.call(() -> {
+          register(context, calls);
+          return services(context, calls, handles);
+        });
     int before = context.outstandingRegistrations().size();
     calls.forEach((name, call) -> {
       var error = assertThrows(IllegalStateException.class, call, name);
       assertEquals(UI, error.getMessage(), name);
     });
+    // A refused call changes nothing: the job still runs and the context is still open.
     assertEquals(before, context.outstandingRegistrations().size());
     Edt.call(() -> {
+      assertEquals("running", job.current().state());
+      context.selection();
       context.close();
       return null;
     });
@@ -72,14 +76,14 @@ class FakeThreadTest {
     calls.put("pictures", () -> context.pictures(null));
   }
 
-  private static void services(
+  private static Jobs.OwnedJob services(
       FakeStudioContext context, Map<String, Executable> calls, List<AutoCloseable> handles) {
     var selection = context.selection();
     var findings = context.findings();
     var camera = context.camera();
     var files = context.siteFiles();
     var jobs = context.jobs();
-    var job = jobs.start(new org.assemblyengine.studio.api.Jobs.Request("job", Map.of()));
+    var job = jobs.start(new Jobs.Request("job", Map.of()));
     var edits = context.proposedEdits();
     var tokens = context.tokens();
     var registered =
@@ -103,9 +107,7 @@ class FakeThreadTest {
     calls.put("siteFiles()", context::siteFiles);
     calls.put("design listener", () -> files.listenDesignChanges(() -> {}));
     calls.put("jobs()", context::jobs);
-    calls.put(
-        "job start",
-        () -> jobs.start(new org.assemblyengine.studio.api.Jobs.Request("job", Map.of())));
+    calls.put("job start", () -> jobs.start(new Jobs.Request("job", Map.of())));
     calls.put("job state", job::current);
     calls.put("job follow", () -> job.follow(update -> {}));
     calls.put("job cancel", job::cancel);
@@ -124,6 +126,7 @@ class FakeThreadTest {
     calls.put("finish listener", () -> registered.listenFinished(value -> {}));
     calls.put("closing a handle", registered::close);
     calls.put("closing the context", context::close);
+    return job;
   }
 
   @Test
@@ -131,11 +134,13 @@ class FakeThreadTest {
     var context = new FakeStudioContext("dark", Map.of("a.ae", "text"));
     var files = Edt.call(context::siteFiles);
     Edt.call(() -> {
+      context.setBinaryFile("stored", new byte[1]);
       for (Executable read :
           List.<Executable>of(
               () -> files.list(""),
               () -> files.readText("a.ae"),
               () -> files.readBytes("a.ae", 10),
+              () -> files.readBytes("stored", 10),
               () -> files.readDesignText("a.ae"),
               () -> files.appliedReceipt("a"))) {
         var error = assertThrows(IllegalStateException.class, read);
