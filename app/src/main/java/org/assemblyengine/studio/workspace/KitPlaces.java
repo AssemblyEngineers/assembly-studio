@@ -48,20 +48,21 @@ record KitPlaces(
     /// the file has none. `refused` runs when no tab opens.
     void open(Path file, Path document, Consumer<KitDocument> opened, Runnable refused);
 
-    /// Selects the file's tab and puts the caret at a 1-based line and column.
-    void show(Path file, int line, int column);
+    /// Selects the tab of the document at this canonical path, whatever name opened it, and puts
+    /// the caret at a 1-based line and column.
+    void show(Path document, int line, int column);
 
-    /// Selects the file's tab and puts the caret at `offset` of `text`, or where it falls in the
-    /// text the tab holds by now.
-    void show(Path file, String text, int offset);
+    /// Selects the document's tab and puts the caret at `offset` of `text`, or where it falls in
+    /// the text the tab holds by now.
+    void show(Path document, String text, int offset);
 
     /// Whether a tab holds the document at this canonical path.
     boolean holds(Path document);
 
-    /// Saves the file's tab as Save does.
+    /// Saves the document's tab as Save does.
     ///
     /// @return empty once saved, or why it wasn't
-    CompletableFuture<Optional<String>> save(Path file);
+    CompletableFuture<Optional<String>> save(Path document);
 
     /// Why the editor can't take a file now, or null when it can.
     String busyReason();

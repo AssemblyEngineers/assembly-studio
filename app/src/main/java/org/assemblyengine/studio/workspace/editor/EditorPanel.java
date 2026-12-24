@@ -1269,6 +1269,15 @@ public final class EditorPanel extends ToolWindow
     return name == null ? verb : verb + " " + name;
   }
 
+  /// The name of the step one tab's text would undo or redo. Painted cells on their way are a step
+  /// the text does not hold yet.
+  public String historyName(boolean redo, Tab tab) {
+    var verb = redo ? "Redo" : "Undo";
+    var name =
+        !redo && tab.kit != null && tab.kit.pending() ? "Painting" : tab.editor.historyName(redo);
+    return name == null ? verb : verb + " " + name;
+  }
+
   /// What the status line says after the latest design step is undone or redone, or null when the
   /// step's name says it.
   public String historyOutcome(boolean redo) {
@@ -1919,7 +1928,7 @@ public final class EditorPanel extends ToolWindow
   /// Gives the tab of `file` to a surface that shows its text otherwise, as a kit's grid does,
   /// opening one behind the tab in front when the file has none. `refused` runs when none opens.
   public void openBehind(Path file, Path document, Consumer<Tab> opened, Runnable refused) {
-    var tab = tabOf(document);
+    var tab = tabOfDocument(document);
     if (tab != null) {
       opened.accept(tab);
       return;
@@ -1932,7 +1941,7 @@ public final class EditorPanel extends ToolWindow
         new EditorOpen.Behind(
             new Location(file, 1, 1),
             () -> {
-              var arrived = tabOf(document);
+              var arrived = tabOfDocument(document);
               if (arrived != null) opened.accept(arrived);
               else refused.run();
             }));
@@ -1968,12 +1977,8 @@ public final class EditorPanel extends ToolWindow
     return openTab(file);
   }
 
-  /// Whether a tab holds the document at this canonical path.
-  public boolean hasDocument(Path document) {
-    return tabOf(document) != null;
-  }
-
-  private Tab tabOf(Path document) {
+  /// The tab that holds the document at this canonical path, whatever name opened it, or null.
+  public Tab tabOfDocument(Path document) {
     for (var tab : openTabs) if (tab.buffer.document().path().equals(document)) return tab;
     return null;
   }
@@ -1986,7 +1991,7 @@ public final class EditorPanel extends ToolWindow
 
   /// Selects the tab holding the document at this canonical path, and says whether one does.
   public boolean showDocument(Path document, boolean focus) {
-    var tab = tabOf(document);
+    var tab = tabOfDocument(document);
     if (tab == null) return false;
     selectLocationTab(tab);
     if (focus) FocusReturn.request(tab.editor.area());
