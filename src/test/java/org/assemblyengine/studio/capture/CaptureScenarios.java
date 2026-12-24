@@ -661,6 +661,7 @@ final class CaptureScenarios {
           openKit(stage, "arch");
           awaitKit(stage, "kitFinding");
         });
+    kitText();
     add(
         "kit-read-only",
         "A locked library's kit, open with no way to paint it",
@@ -704,6 +705,21 @@ final class CaptureScenarios {
           stage.run("language.disconnect");
           openKit(stage, "wall");
           awaitKit(stage, "kitState");
+        });
+  }
+
+  private void kitText() {
+    add(
+        "kit-text",
+        "A kit open as text, with the engine's finding marked at its word",
+        SiteKind.KITS,
+        List.of(SMALL, LAPTOP),
+        stage -> {
+          openKit(stage, "arch");
+          awaitKit(stage, "kitFinding");
+          var file = Path.of("data/kits/arch.aekit");
+          stage.edt(() -> WorkspaceParts.openText(stage.workspace(), file));
+          stage.await("the tab's mark", () -> saysErrors(stage.frame()));
         });
   }
 
@@ -930,6 +946,16 @@ final class CaptureScenarios {
 
   private static void awaitKit(CaptureStage stage, String name) throws Exception {
     stage.await("the kit's pane", () -> stage.named(JComponent.class, name) != null);
+  }
+
+  /// Whether a tab's title says its file has errors, which it does once they are marked.
+  private static boolean saysErrors(Container root) {
+    for (var child : root.getComponents()) {
+      var context = child.getAccessibleContext();
+      if (context != null && "Has errors".equals(context.getAccessibleDescription())) return true;
+      if (child instanceof Container nested && saysErrors(nested)) return true;
+    }
+    return false;
   }
 
   private static void press(JComponent component, String key) {
