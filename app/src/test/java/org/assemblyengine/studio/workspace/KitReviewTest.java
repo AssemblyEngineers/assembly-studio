@@ -37,6 +37,8 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /// Review and the saves before an agent's turn take in kit files, whether or not a design names
 /// them. The site's one design file names none.
@@ -258,6 +260,7 @@ class KitReviewTest {
               "data/kits/wall.aekit\nIt is a link. Remove the link, then choose Undo changes."),
           held);
       assertTrue(held.contains("in saved-kits/ in the site folder"), held);
+      assertTrue(held.contains("To bring it back, choose Undo Keep agent changes."), held);
       var note = edt(() -> ((Prose) ExtensionUiFixture.named(site.view, "agentApplied")).getText());
       assertFalse(note.contains("can’t restore"), note);
       assertTrue(edt(() -> offered(review, saveCopies)), "Save copies and close");
@@ -281,8 +284,9 @@ class KitReviewTest {
       awaitState(
           () -> review.isOpen() && !review.busy() && !held(site, "agentHeldKits").isEmpty(),
           "the review to come back");
+      // What comes back has been kept and undone, so the next close drops what that Keep held.
       var again = edt(() -> held(site, "agentHeldKits"));
-      assertTrue(again.contains("To bring it back, choose Undo Keep agent changes."), again);
+      assertTrue(again.contains("The changes you kept earlier to 1 file are then lost"), again);
     }
   }
 
@@ -315,11 +319,26 @@ class KitReviewTest {
 
       awaitState(
           () -> site.view.unavailableReason("review.save-copies") == null, "Save copies and close");
+      asksForSavedFiles(site);
       run(site, "review.save-copies");
       awaitState(() -> !review.isOpen() && !review.busy(), "the review to close");
       assertTrue(site.status().startsWith("Review closed. A copy of "), site.status());
       assertTrue(
           site.status().endsWith("Undo Keep changes brings the review back."), site.status());
+
+      awaitState(
+          () -> site.view.unavailableReason("proposal.undo-accept") == null, "the undo of Keep");
+      run(site, "proposal.undo-accept");
+      awaitState(
+          () -> review.isOpen() && !review.busy() && !held(site, "reviewHeldKits").isEmpty(),
+          "the review to come back");
+      var again = edt(() -> held(site, "reviewHeldKits"));
+      assertTrue(
+          again.contains(
+              "The changes you kept earlier to 1 file are then lost, apart from the kits copied to"
+                  + " saved-kits/. Undo Keep changes brings back only the checkpoint’s files, not"
+                  + " those changes."),
+          again);
     }
   }
 
@@ -449,6 +468,199 @@ class KitReviewTest {
     } finally {
       if (Files.isDirectory(inTheWay))
         Files.setPosixFilePermissions(inTheWay, PosixFilePermissions.fromString("rwx------"));
+    }
+  }
+
+  @Test
+  void aReviewKeptAndUndoneSaysThatCopiesLetTheKeptChangesGo() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var kit = site.root.resolve(KitSite.KIT);
+      var design = site.root.resolve("site.ae");
+      var old = Files.readString(design);
+      var tower = site.root.resolve("tower.ae");
+      var target = Files.writeString(temporary.resolve("elsewhere.aekit"), KitSite.TEXT);
+      var review =
+          turn(
+              site,
+              () -> {
+                Files.delete(kit);
+                Files.createSymbolicLink(kit, target);
+                Files.writeString(site.root.resolve(NEW), KitSite.TEXT);
+                Files.writeString(design, "# wider\n" + old);
+                Files.writeString(tower, "# a tower\n");
+              });
+      run(site, "proposal.accept");
+      awaitState(() -> !review.isOpen() && !review.busy(), "the turn to be kept");
+      undoTheKeep(site, review);
+      awaitState(() -> !held(site, "agentHeldKits").isEmpty(), "the held kit");
+
+      var held = edt(() -> held(site, "agentHeldKits"));
+      assertTrue(
+          held.contains(
+              "closes this review. The changes you kept earlier to 4 files are then lost, apart"
+                  + " from the kits copied to saved-kits/. Undo Keep agent changes brings back only"
+                  + " the checkpoint’s files, not those changes."),
+          held);
+      assertFalse(held.contains("To bring it back"), held);
+      awaitState(
+          () -> site.view.unavailableReason("review.save-copies") == null, "Save copies and close");
+      run(site, "review.save-copies");
+      awaitState(() -> !review.isOpen() && !review.busy(), "the review to close");
+
+      assertEquals(
+          "Review closed. Earlier changes to 4 files are lost, except the kits in"
+              + " saved-kits/checkpoint-1. Undo Keep agent changes restores only the checkpoint.",
+          site.status());
+
+      awaitState(
+          () -> site.view.unavailableReason("proposal.undo-accept") == null, "the undo of Keep");
+      run(site, "proposal.undo-accept");
+      awaitState(() -> review.isOpen() && !review.busy(), "the review to come back");
+      awaitState(() -> site.view.unavailableReason("proposal.accept") == null, "Keep changes");
+      assertEquals(
+          List.of(KitSite.KIT.toString()),
+          edt(() -> review.review().files().stream().map(file -> file.path()).toList()));
+      run(site, "proposal.accept");
+      awaitState(() -> !review.isOpen() && !review.busy(), "the changes to be kept again");
+
+      // As the words said: the agent's designs are not brought back.
+      assertEquals(old, Files.readString(design));
+      assertFalse(Files.exists(tower));
+      assertFalse(Files.exists(site.root.resolve(NEW)));
+    }
+  }
+
+  @Test
+  void savingCopiesAsksForSavedFilesAsKeepingTheCheckpointDoes() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var kit = site.root.resolve(KitSite.KIT);
+      var design = site.root.resolve("site.ae");
+      var target = Files.writeString(temporary.resolve("elsewhere.aekit"), KitSite.TEXT);
+      var review =
+          turn(
+              site,
+              () -> {
+                Files.delete(kit);
+                Files.createSymbolicLink(kit, target);
+                Files.writeString(design, "# wider\n" + Files.readString(design));
+              });
+      answer(review, true);
+      edt(() -> {
+        review.pane().selectFile("site.ae");
+        return null;
+      });
+      awaitState(
+          () -> site.view.unavailableReason("proposal.reject-file") == null, "Undo this file");
+      run(site, "proposal.reject-file");
+      awaitState(() -> !review.busy(), "the design to be undone");
+      awaitState(
+          () -> site.view.unavailableReason("review.save-copies") == null, "Save copies and close");
+
+      asksForSavedFiles(site);
+    }
+  }
+
+  /// Types in the design without saving it, checks what Keep changes and Save copies and close then
+  /// say, and saves it again.
+  private static void asksForSavedFiles(KitSite site) throws Exception {
+    var panel = site.view.editorPanel();
+    var design = Path.of("site.ae");
+    edt(() -> {
+      panel.open(design);
+      return null;
+    });
+    awaitState(() -> design.equals(panel.currentFile()) && !panel.opening(), "the design");
+    edt(() -> {
+      panel.current().editor.area().append("# a draft\n");
+      return null;
+    });
+    var first = "Save the open files first. A checkpoint copies the files on disk.";
+    awaitState(
+        () -> first.equals(site.view.unavailableReason("review.save-copies")),
+        "Save copies and close to ask for saved files");
+    assertEquals(first, edt(() -> site.view.unavailableReason("proposal.accept")));
+    // Taking the typing back leaves nothing for a later Undo Keep to ask about.
+    edt(() -> {
+      panel.current().editor.area().undoLastAction();
+      return null;
+    });
+    awaitState(
+        () -> site.view.unavailableReason("review.save-copies") == null, "Save copies and close");
+  }
+
+  /// The kit's stored copy is lost after it was kept, by way of copies or as an ordinary Keep, and
+  /// that is undone. Review has to show the rest, name the kit, and end by any of its commands.
+  @ParameterizedTest
+  @CsvSource({
+    "gone, review.save-copies, link, proposal.accept",
+    "gone, review.save-copies, link, proposal.reject",
+    "gone, review.save-copies, link, review.save-copies",
+    "gone, proposal.accept, link, proposal.accept",
+    "gone, proposal.accept, deleted, proposal.accept",
+    "gone, proposal.accept, deleted, proposal.reject",
+    "gone, proposal.accept, deleted, review.save-copies",
+    "damaged, proposal.accept, deleted, proposal.accept",
+    "damaged, proposal.accept, deleted, proposal.reject"
+  })
+  void aReviewWithoutAKitsStoredCopyShowsTheRestAndCanBeEnded(
+      String how, String keptBy, String what, String command) throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var kit = site.root.resolve(KitSite.KIT);
+      var design = site.root.resolve("site.ae");
+      var target = Files.writeString(temporary.resolve("elsewhere.aekit"), KitSite.TEXT);
+      var review =
+          turn(
+              site,
+              () -> {
+                Files.delete(kit);
+                if (what.equals("link")) Files.createSymbolicLink(kit, target);
+                Files.writeString(site.root.resolve(NEW), KitSite.TEXT);
+                Files.writeString(design, "# wider\n" + Files.readString(design));
+              });
+      answer(review, true);
+      if (keptBy.equals("review.save-copies"))
+        awaitState(() -> site.view.unavailableReason(keptBy) == null, "Save copies and close");
+      run(site, keptBy);
+      awaitState(() -> !review.isOpen() && !review.busy(), "the turn to be kept");
+      Path stored;
+      try (var all = Files.walk(temporary)) {
+        stored =
+            all.filter(path -> path.endsWith(Path.of("1", "files").resolve(KitSite.KIT)))
+                .findFirst()
+                .orElseThrow();
+      }
+      if (how.equals("gone")) Files.delete(stored);
+      else Files.writeString(stored, "not the wall\n");
+
+      awaitState(
+          () -> site.view.unavailableReason("proposal.undo-accept") == null, "the undo of Keep");
+      run(site, "proposal.undo-accept");
+      awaitState(
+          () -> review.isOpen() && !review.busy() && held(site, "agentHeldKits").contains("wall"),
+          "the review to come back");
+
+      var held = edt(() -> held(site, "agentHeldKits"));
+      assertTrue(
+          held.contains(
+              "data/kits/wall.aekit\nStudio can’t read its own stored copy. Undo changes can’t put"
+                  + " it back."),
+          held);
+      awaitState(() -> site.view.unavailableReason(command) == null, command);
+      var files = edt(() -> review.review().files().stream().map(file -> file.path()).toList());
+      assertTrue(files.contains(KitSite.KIT.toString()), files.toString());
+      // A close by copies took the other changes as they were, so undoing it shows the kit alone.
+      if (keptBy.equals("proposal.accept")) assertEquals(3, files.size(), files.toString());
+
+      run(site, command);
+      awaitState(() -> !review.isOpen() && !review.busy(), command + " to end the review");
+
+      if (command.equals("proposal.reject"))
+        assertEquals(
+            "Review closed. Your current files are kept. Studio couldn’t read its own stored copy"
+                + " of data/kits/wall.aekit, so that kit was not put back.",
+            site.status());
+      assertEquals(what.equals("link"), Files.isSymbolicLink(kit));
+      assertEquals(what.equals("link"), Files.exists(kit));
     }
   }
 

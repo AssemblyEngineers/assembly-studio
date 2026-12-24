@@ -467,15 +467,20 @@ class HeldReviewTest {
   @Test
   void undoingTheCloseBringsBackADataFileNoDesignNamesAnyMore() throws Exception {
     var old = layOutDesigns();
+    // One data file the turn rewrites and one it leaves as it was, each losing its design.
+    write("e.ae", "span e {\n  other = \"roads/still.txt\"\n}\n");
+    write("data/roads/still.txt", "still\n");
     var proposal = open();
     proposal.startAgentTurn(Optional.empty());
     changeDesigns();
     write("d.ae", "span d {\n}\n");
+    write("e.ae", "span e {\n}\n");
     linkAway(WALL);
 
     var closed = proposal.saveCopiesAndClose(Optional.empty());
 
     undoTheClose(proposal, closed.accepted(), old);
+    assertEquals("still\n", read("data/roads/still.txt"));
   }
 
   /// A crash, or a disk that fills, at each durable step of the command in turn.
@@ -514,11 +519,66 @@ class HeldReviewTest {
         next = open();
       } else closedOnes++;
       assertTrue(next.canUndoAccept(), "closed with no accept to undo at step " + step);
+      assertEquals(Proposal.AcceptanceKind.AGENT, next.keepAcceptedProposal().kind());
       undoTheClose(next, null, old);
     }
     // The next open finishes a Keep that stopped, so every stop of that one ends closed.
     assertEquals(from.equals("stopped keep"), openOnes == 0, openOnes + " open");
     assertTrue(closedOnes > 0);
+  }
+
+  /// The words of a reopened review rest on this: what was kept and then undone is in no checkpoint
+  /// once copies close the review, apart from the kits copied out.
+  @Test
+  void closingAReopenedReviewByCopiesLetsTheKeptChangesGo() throws Exception {
+    var old = layOutDesigns();
+    var proposal =
+        undoneKeep(() -> {
+          changeDesigns();
+          write("tower.ae", "span tower {\n}\n");
+          linkAway(WALL);
+        });
+    assertEquals(5, proposal.review(Optional.empty(), "").files().size());
+    var closed = proposal.saveCopiesAndClose(Optional.empty());
+
+    proposal.replayAcceptance(closed.accepted(), false);
+
+    assertEquals(
+        List.of(WALL),
+        proposal.review(Optional.empty(), "").files().stream().map(Review.FileDiff::path).toList());
+    proposal.replayAcceptance(proposal.keepReopenedAcceptance().orElseThrow(), true);
+    for (var file : old.entrySet())
+      assertEquals(file.getValue(), read(file.getKey()), file.getKey());
+    assertFalse(Files.exists(path("tower.ae")));
+  }
+
+  /// A disk that ignores case finds the file under both names, so a checkpoint that took only the
+  /// old one in would record it as deleted and hold neither.
+  @ParameterizedTest
+  @CsvSource({
+    "data/roads/Curve.txt, false",
+    "data/roads/Curve.txt, true",
+    "data/Roads/curve.txt, false",
+    "data/Roads/curve.txt, true"
+  })
+  void aDataFileRenamedByCaseAloneOutlivesTheCloseItsUndoAndKeep(String renamed, boolean rewritten)
+      throws Exception {
+    assumeTrue(Files.exists(path("SITE.AE")), "needs a disk that ignores case");
+    layOutDesigns();
+    var proposal = open();
+    proposal.startAgentTurn(Optional.empty());
+    linkAway(WALL);
+    if (renamed.contains("Roads")) rename("data/roads", "data/Roads");
+    else rename("data/roads/curve.txt", renamed);
+    var text = rewritten ? "another curve\n" : "curve\n";
+    write(renamed, text);
+    var closed = proposal.saveCopiesAndClose(Optional.empty());
+
+    proposal.replayAcceptance(closed.accepted(), false);
+    assertEquals("curve\n", read("data/roads/curve.txt"));
+    proposal.replayAcceptance(proposal.keepReopenedAcceptance().orElseThrow(), true);
+
+    assertEquals(text, read(renamed));
   }
 
   // ---- the copies ----
@@ -631,9 +691,55 @@ class HeldReviewTest {
       assertEquals(file.getValue(), read(file.getKey()), file.getKey());
     assertEquals(
         List.of(roof, WALL), proposal.unrestored().stream().map(LeftAlone::path).sorted().toList());
+    assertEquals(
+        List.of(roof, WALL, "data/roads/curve.txt", "g.ae", "site.ae"),
+        proposal.review(Optional.empty(), "").files().stream().map(Review.FileDiff::path).toList());
+    var first = proposal.review(Optional.empty(), "").files().getFirst();
+    assertEquals(how.equals("gone"), first.lost(), "only a missing copy leaves no text");
     var again = proposal.saveCopiesAndClose(Optional.empty()).copies();
     assertEquals(List.of(roof), again.unread());
     assertFalse(proposal.isOpen());
+  }
+
+  /// The undo leaves the kit as the Keep had it, having nothing to put there, so keeping the
+  /// changes again has nothing to do for it.
+  @ParameterizedTest
+  @ValueSource(strings = {"damaged", "gone"})
+  void aChangedKitThatTheUndoHadToLeaveIsKeptAgain(String how) throws Exception {
+    write(WALL, "wall\n");
+    var proposal = open();
+    proposal.startAgentTurn(Optional.empty());
+    write(WALL, "the agent’s wall\n");
+    write("site.ae", "site y {\n}\n");
+    var accepted =
+        proposal.acceptForHistory(proposal.review(Optional.empty(), ""), Optional.empty());
+    if (how.equals("gone")) Files.delete(storedCopy(WALL));
+    else Files.writeString(storedCopy(WALL), "not the wall\n");
+    proposal.replayAcceptance(accepted, false);
+
+    proposal.replayAcceptance(proposal.keepReopenedAcceptance().orElseThrow(), true);
+
+    assertFalse(proposal.isOpen());
+    assertEquals("the agent’s wall\n", read(WALL));
+    assertEquals("site y {\n}\n", read("site.ae"));
+  }
+
+  /// Undo changes closes without a kit only when there is nothing left to put back from. Closing
+  /// drops the copy, so one that may be read again keeps the review open.
+  @Test
+  void aStoredCopyThatOnlyCannotBeReadNowKeepsUndoChangesFromClosing() throws Exception {
+    var proposal = heldForALink();
+    Files.delete(path(WALL));
+    var stored = storedCopy(WALL);
+    lock(stored, "---------");
+
+    proposal.reject();
+
+    assertTrue(proposal.isOpen());
+    unlock();
+    proposal.reject();
+    assertFalse(proposal.isOpen());
+    assertEquals("wall\n", read(WALL));
   }
 
   @Test
