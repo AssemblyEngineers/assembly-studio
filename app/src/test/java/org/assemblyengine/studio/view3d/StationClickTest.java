@@ -27,7 +27,7 @@ import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.view3d.PickMeshes.Box;
 import org.junit.jupiter.api.Test;
 
-/// Three clicks complete a tool that asks for a road and two stations along it, in 3D and in Top.
+/// Three clicks complete a tool that asks for a road and two stations along it, in each view.
 class StationClickTest {
   private static final List<Point> WALK = LineWorker.curve();
   private final LineWorker worker = new LineWorker(Map.of("road_a", WALK));
@@ -45,7 +45,7 @@ class StationClickTest {
     return List.of(PickMeshes.tile("road", 0, 0, boxes));
   }
 
-  /// The road's deck as the Top view reads it at level 4.
+  /// The road's deck as Top reads it at level 4 and Side at the section through its first cells.
   private static SliceSource road() {
     var runs =
         WALK.stream()
@@ -62,7 +62,9 @@ class StationClickTest {
     return new SliceSource() {
       @Override
       public Slice slice(Plane plane, int at, int limit) {
-        return new Slice(plane == Plane.LAYER && at == 4 ? runs : List.of(), false);
+        var drawn =
+            runs.stream().filter(run -> plane == Plane.LAYER ? at == 4 : run.z() == at).toList();
+        return new Slice(drawn, false);
       }
 
       @Override
@@ -219,10 +221,20 @@ class StationClickTest {
 
   @Test
   void inTop() throws Exception {
+    inSlice(ViewMode.PLAN);
+  }
+
+  /// Side flattens the walk's last leg onto one column, where the lower station is taken.
+  @Test
+  void inSide() throws Exception {
+    inSlice(ViewMode.ELEVATION);
+  }
+
+  private void inSlice(ViewMode mode) throws Exception {
     open(world());
     try {
       edt(() -> {
-        pane.setMode(ViewMode.PLAN);
+        pane.setMode(mode);
         layout(pane);
         layout(pane);
         return null;
@@ -238,7 +250,7 @@ class StationClickTest {
             var at = first.call();
             return "road_a".equals(top.elementAt(at[0], at[1]));
           },
-          "the road in Top");
+          "the road to be drawn");
       var cells =
           ask(() ->
               WALK.stream()
