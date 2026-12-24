@@ -727,12 +727,10 @@ public final class EditorPanel extends ToolWindow
   }
 
   private void installActionBindings(AeEditor editor) {
-    if (editor.isDesignFile()) {
-      editor.guardedHoverRequests(offset ->
-          actionContext == null || actionContext.unavailableReason("go.hover") == null
-              ? language.pointerHover(editor, offset)
-              : null);
-    }
+    editor.guardedHoverRequests(offset ->
+        actionContext == null || actionContext.unavailableReason("go.hover") == null
+            ? language.pointerHover(editor, offset)
+            : null);
     if (actionContext == null) return;
     var area = editor.area();
     KeyBindings.install(area, JComponent.WHEN_FOCUSED, actionContext);

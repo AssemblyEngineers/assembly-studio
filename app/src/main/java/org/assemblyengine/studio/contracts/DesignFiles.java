@@ -3,6 +3,7 @@ package org.assemblyengine.studio.contracts;
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.concurrent.ThreadLocalRandom;
@@ -47,10 +48,11 @@ public final class DesignFiles {
 
   /// Whether the engine takes the text of the file at `file`, a path relative to `site`, as a
   /// design file: `site.ae`, or an `.ae` with no folder above it that starts with a dot and, at the
-  /// top, no `data`. In a locked library the same holds below the library's folder.
+  /// top, no `data`. In a locked library the same holds below the library's folder. A file that is
+  /// there has to be named as the disk names it.
   public static boolean isDesign(Path site, Path file) {
     var path = file.normalize();
-    if (!path.toString().endsWith(".ae")) return false;
+    if (!path.toString().endsWith(".ae") || otherCase(site, path)) return false;
     var below = below(site, path);
     if (below == null) return false;
     if (below.getNameCount() == 1) return true;
@@ -58,6 +60,17 @@ public final class DesignFiles {
     for (int i = 0; i < below.getNameCount() - 1; i++)
       if (below.getName(i).toString().startsWith(".")) return false;
     return true;
+  }
+
+  /// Whether `path` reaches a file under another spelling than its own, as a disk that ignores case
+  /// lets it. The engine lists designs by their names on disk.
+  private static boolean otherCase(Path site, Path path) {
+    try {
+      return !site.resolve(path).toRealPath(LinkOption.NOFOLLOW_LINKS).endsWith(path);
+    } catch (IOException absent) {
+      // A file not yet written has only the name it is given.
+      return false;
+    }
   }
 
   /// Whether `file`, relative to a site, is in its store of libraries, where what the engine takes

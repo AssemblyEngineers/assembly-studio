@@ -279,7 +279,8 @@ final class TabBuffers {
         // Shared history will reopen this editor after the whole replay succeeds.
         if (history.isParked(tab.editor)) return true;
         if (!files.reattach(tab)) return false;
-        lsp.openDocument(tab.editor.file(), tab.editor.area().getText());
+        if (tab.editor.isDesignFile())
+          lsp.openDocument(tab.editor.file(), tab.editor.area().getText());
         refresh.accept(tab);
         gate.changed();
         return true;
