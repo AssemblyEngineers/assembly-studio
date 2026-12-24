@@ -1069,6 +1069,27 @@ public final class CheckpointStore {
     var written = new ArrayList<String>();
     var deleted = new ArrayList<String>();
     var approved = new LinkedHashMap<String, String>();
+    addAccounted(changed, left, from, to, discard, written, deleted, approved);
+    addLeftAlone(left, from, to, redo, written, deleted, approved);
+    var scope =
+        restoreScope.directoryPlan(
+            to, written, deleted, RestoreScope.solveParents(changed)::contains);
+    restoreScope.check(to, scope, redo ? from : null);
+    requireNothingRenamedOver(to, written, deleted);
+    return new RestoreJournal(to.id(), false, redo ? from.id() : 0L, 0, scope, approved);
+  }
+
+  /// The changes both sides account for, each only while the file is as the side being left had it.
+  private void addAccounted(
+      Set<String> changed,
+      Set<String> left,
+      Checkpoint from,
+      Checkpoint to,
+      Discard discard,
+      List<String> written,
+      List<String> deleted,
+      Map<String, String> approved)
+      throws IOException {
     for (String path : changed) {
       if (left.contains(path)) continue;
       String digest = versionIn(from, path);
@@ -1077,13 +1098,6 @@ public final class CheckpointStore {
       approved.put(path, digest);
       (to.contains(path) ? written : deleted).add(path);
     }
-    addLeftAlone(left, from, to, redo, written, deleted, approved);
-    var scope =
-        restoreScope.directoryPlan(
-            to, written, deleted, RestoreScope.solveParents(changed)::contains);
-    restoreScope.check(to, scope, redo ? from : null);
-    requireNothingRenamedOver(to, written, deleted);
-    return new RestoreJournal(to.id(), false, redo ? from.id() : 0L, 0, scope, approved);
   }
 
   /// What one side cannot account for is written only where nothing stands. It is removed only when
@@ -1382,10 +1396,8 @@ public final class CheckpointStore {
     if (output.change() != null)
       throw attempt.stop(
           attempt.recorded, from, output.change().path(), output.verified(), output.change());
-    // The record is a file a person could have edited, so it is checked like a new plan. Only a
-    // redo records a checkpoint before the one it goes to.
-    var leaving = journal.previousAfter();
-    restoreScope.check(from, plan, leaving == null || leaving == 0 ? null : read(leaving));
+    // The record is a file a person could have edited, so it is checked like a new plan.
+    restoreScope.check(from, plan, leaving(journal));
     var observed = observePendingFiles(journal);
     var approved = journal.approved();
     if (approved == null || !approved.keySet().equals(observed.keySet())) {
@@ -1475,12 +1487,18 @@ public final class CheckpointStore {
     }
   }
 
+  /// The checkpoint a redo goes forward from, or null for any other restore.
+  private Checkpoint leaving(RestoreJournal journal) throws IOException {
+    var previous = journal.previousAfter();
+    return previous == null || previous == 0 ? null : read(previous);
+  }
+
   private void applyRecorded(
       Checkpoint from, RestoreAttempt attempt, Map<String, String> observed, boolean resumed)
       throws IOException {
     var journal = attempt.progress;
     var previousAfter = journal.previousAfter();
-    var before = previousAfter == null || previousAfter == 0 ? null : read(previousAfter);
+    var before = leaving(journal);
     var held = readHeldReview(journal.held(), from);
     if (held != null) requireHeld(journal.plan(), held);
     var completed = applyAttempt(from, attempt, observed, resumed);
