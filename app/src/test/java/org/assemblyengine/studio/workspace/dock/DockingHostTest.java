@@ -1159,6 +1159,111 @@ class DockingHostTest {
     }
   }
 
+  /// Each look, and each move of a split, gives it a new divider.
+  @Test
+  void aDividerIsRecordedOnceAfterThemeSwitches() throws Exception {
+    openSaved(1900, .5);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.switchTo(Theme.LIGHT);
+      StudioTheme.switchTo(Theme.DARK);
+      frame.validate();
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> assertEachDragIsRecordedOnce(pair()));
+    SwingUtilities.invokeAndWait(() -> {
+      var site = splitAround("site");
+      int chosen = host.sizes().left();
+      drag(site, 40);
+      assertEquals(site.getDividerLocation(), host.sizes().left(), "the Site divider");
+      assertNotEquals(chosen, host.sizes().left(), "the Site divider");
+    });
+  }
+
+  @Test
+  void aDividerIsRecordedOnceAfterTheSitePaneIsHidden() throws Exception {
+    openSaved(1900, .5);
+    SwingUtilities.invokeAndWait(() -> {
+      host.hideTaskSlot();
+      frame.validate();
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> assertEachDragIsRecordedOnce(pair()));
+  }
+
+  private void assertEachDragIsRecordedOnce(JSplitPane split) {
+    var saves = new int[1];
+    var record = (Runnable) split.getClientProperty(PaneResize.SAVE);
+    assertNotNull(record);
+    split.putClientProperty(
+        PaneResize.SAVE,
+        (Runnable)
+            () -> {
+              saves[0]++;
+              record.run();
+            });
+    for (int dx : List.of(-60, 30)) {
+      drag(split, dx);
+      assertEquals(
+          split.getDividerLocation() / (double) extent(), host.sizes().editor(), 1e-9, "recorded");
+    }
+    assertEquals(2, saves[0], "once for each move");
+  }
+
+  /// The library records a maximized window's tree before the dividers of the restored one have
+  /// their places.
+  @Test
+  void anArrangementSavedWhileMaximizedSizesTheSideColumnsWhereItIsApplied() throws Exception {
+    openSaved(1300, .7);
+    var captured = new AtomicReference<LayoutStore.Layout>();
+    var widths = new int[2];
+    SwingUtilities.invokeAndWait(() -> {
+      widths[0] = group("site").getWidth();
+      widths[1] = group("inspector").getWidth();
+      host.maximizePane("editor");
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> {
+      captured.set(capture());
+      host.restorePane("editor");
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> apply(captured.get()));
+    drain();
+    SwingUtilities.invokeAndWait(() -> host.restorePane("editor"));
+    drain();
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(widths[0], group("site").getWidth(), UIScale.scale(2), "Site column");
+      assertEquals(widths[1], group("inspector").getWidth(), UIScale.scale(2), "right column");
+      assertPlaced(.7);
+    });
+  }
+
+  @Test
+  void aResizeKeepsThePlanBesideTheWholePreview() throws Exception {
+    openSaved(1200, .7, panesWithPlan());
+    SwingUtilities.invokeAndWait(() -> {
+      host.showPane("plan");
+      frame.validate();
+    });
+    drain();
+    for (int width : List.of(1240, 1100, 1200)) {
+      resize(width);
+      SwingUtilities.invokeAndWait(() -> {
+        var drawer = DockAreaTest.boundsIn(DockAreaTest.findNamed(host, "dockOverlay"), host);
+        var preview = DockAreaTest.boundsIn(pane("view3d"), host);
+        assertFalse(drawer.intersects(preview), "the plan covers the preview at " + width);
+        assertTrue(preview.x - drawer.getMaxX() <= DockOverlay.px("pane-gap") + 8, "at " + width);
+        assertEquals(.7, host.sizes().editor());
+      });
+    }
+    SwingUtilities.invokeAndWait(() -> {
+      host.showPane("site");
+      frame.validate();
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> assertPlaced(.7));
+  }
+
   /// The remembered sizes are read off the event thread, and here only when the test runs them. The
   /// pointer holds the divider while they load, or has let go of it before.
   @Test
@@ -1232,6 +1337,118 @@ class DockingHostTest {
             directory.resolve("layouts").resolve(LayoutStore.GENERATION).resolve("site.xml"));
     store.saveSizes(sizes).get(5, java.util.concurrent.TimeUnit.SECONDS);
     return store;
+  }
+
+  /// The Site column takes room from the editor and preview, which are fitted to what it leaves.
+  @Test
+  void movingTheSiteDividerFitsThePairAtOnce() throws Exception {
+    openSaved(1300, .7);
+    for (int dx : List.of(30, -60)) {
+      SwingUtilities.invokeAndWait(() -> drag(splitAround("site"), dx));
+      drain();
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(splitAround("site").getDividerLocation(), host.sizes().left());
+        assertPlaced(.7);
+      });
+    }
+    var mode = new PaneResize[1];
+    SwingUtilities.invokeAndWait(() -> {
+      mode[0] = PaneResize.start(host, text -> {}, () -> {});
+      for (int i = 0; i < 8 && mode[0].current() != splitAround("site"); i++)
+        resizeKey(mode[0], KeyEvent.VK_TAB);
+      assertEquals(splitAround("site"), mode[0].current());
+      resizeKey(mode[0], KeyEvent.VK_RIGHT);
+      resizeKey(mode[0], KeyEvent.VK_RIGHT);
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> {
+      assertPlaced(.7);
+      resizeKey(mode[0], KeyEvent.VK_ESCAPE);
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> assertPlaced(.7));
+    assertWideningBringsBack(.7);
+  }
+
+  /// The pair is limited here, so the room another divider gives it would move the held one.
+  @Test
+  void aDividerUnderThePointerIsNotPlacedWhenAnotherMoves() throws Exception {
+    openSaved(1300, .7);
+    var held = new double[1];
+    SwingUtilities.invokeAndWait(() -> {
+      held[0] = proportion(pair());
+      mouse(pair(), MouseEvent.MOUSE_PRESSED, 0);
+      var site = splitAround("site");
+      site.setDividerLocation(site.getDividerLocation() - 100);
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(held[0], proportion(pair()), .01, "held");
+      mouse(pair(), MouseEvent.MOUSE_RELEASED, 0);
+    });
+    drain();
+    SwingUtilities.invokeAndWait(() -> assertPlaced(.7));
+  }
+
+  private static double proportion(JSplitPane split) {
+    return split.getDividerLocation() / (double) (split.getWidth() - split.getDividerSize());
+  }
+
+  /// The library places a restored window's dividers one a turn, from what it read on the first.
+  @Test
+  void aResizeRightAfterAnArrangementKeepsThePreviewItsMinimum() throws Exception {
+    // With the drawer open the pair lies under one more split, and is placed a turn later.
+    for (int turns = 0; turns < 10; turns++) {
+      int after = turns % 5;
+      openSaved(1900, .7);
+      if (turns >= 5) SwingUtilities.invokeAndWait(() -> host.showPane("run"));
+      drain();
+      var captured = new AtomicReference<LayoutStore.Layout>();
+      SwingUtilities.invokeAndWait(() -> captured.set(capture()));
+      SwingUtilities.invokeAndWait(() -> {
+        apply(captured.get());
+        narrowAfter(after);
+      });
+      drain();
+      SwingUtilities.invokeAndWait(() -> assertPlaced(.7));
+      assertWideningBringsBack(.7);
+    }
+  }
+
+  @Test
+  void aResizeRightAfterAPaneIsRestoredKeepsThePreviewItsMinimum() throws Exception {
+    for (int turns = 0; turns < 5; turns++) {
+      int after = turns;
+      openSaved(1900, .7);
+      SwingUtilities.invokeAndWait(() -> host.maximizePane("editor"));
+      drain();
+      SwingUtilities.invokeAndWait(() -> {
+        host.restorePane("editor");
+        // After the host's own turn, which lays the restored window out.
+        SwingUtilities.invokeLater(() -> narrowAfter(after));
+      });
+      drain();
+      SwingUtilities.invokeAndWait(() -> assertPlaced(.7));
+      assertWideningBringsBack(.7);
+    }
+  }
+
+  /// Narrows the window `turns` turns of the event queue from now.
+  private void narrowAfter(int turns) {
+    if (turns > 0) {
+      SwingUtilities.invokeLater(() -> narrowAfter(turns - 1));
+      return;
+    }
+    frame.setSize(1100, 700);
+    frame.validate();
+  }
+
+  private JSplitPane splitAround(String id) {
+    return (JSplitPane) SwingUtilities.getAncestorOfClass(JSplitPane.class, pane(id));
+  }
+
+  private Component group(String id) {
+    return SwingUtilities.getAncestorOfClass(DockedTabbedPanel.class, pane(id));
   }
 
   /// A drag of `split`'s divider by `dx` pixels.

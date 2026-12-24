@@ -643,13 +643,34 @@ public final class DockingHost extends StudioPanel implements DockHost {
   }
 
   /// Restoring a layout sizes the window too, and ModernDocking then places the dividers one per
-  /// turn of the event queue, with the proportions it reads on the first. So the window is laid out
-  /// and its dividers fitted at that size before the first, or a later turn puts back a share that
-  /// fitted the old one.
+  /// turn of the event queue, with the proportions it reads on the first, and places a split again
+  /// when it is first sized. So the window is laid out at that size before the first turn, and the
+  /// dividers are placed again behind the last, or a later turn puts back what a maximized window
+  /// recorded before it had sizes, or a share that fitted the window before a resize.
   private void layOutRestoredWindow() {
     columnChanged = true;
     window.validate();
     updateColumn();
+    int splits = splitsIn(window);
+    for (var frame : floatingFrames) splits += splitsIn(frame);
+    fitAfterTurns(splits);
+  }
+
+  private static int splitsIn(Component component) {
+    int splits = component instanceof DockedSplitPanel ? 1 : 0;
+    if (component instanceof Container container) {
+      for (var child : container.getComponents()) splits += splitsIn(child);
+    }
+    return splits;
+  }
+
+  /// Places the dividers after `turns` turns of the event queue, each queued from the one before,
+  /// so the last runs behind work that queues its own next turn as long.
+  private void fitAfterTurns(int turns) {
+    SwingUtilities.invokeLater(() -> {
+      if (turns > 0) fitAfterTurns(turns - 1);
+      else fit();
+    });
   }
 
   /// Puts focus back into a pane that was maximized or restored.
@@ -783,31 +804,17 @@ public final class DockingHost extends StudioPanel implements DockHost {
         : (DockedSplitPanel) SwingUtilities.getAncestorOfClass(DockedSplitPanel.class, group);
   }
 
-  /// Whether the split stands where a folded Plan pane put it, rather than at the editor's share.
+  /// Whether a folded Plan pane is in front, which puts the split at its edge rather than at the
+  /// editor's share.
   private boolean planCovers;
 
   /// Narrow windows review a plan with the Plan pane beside a full preview, the editor hidden under
   /// the pane. The split moves without the builder, so it is never saved as their choice.
   private void besidePreview(boolean on) {
-    var pair = previewPair();
     boolean covered = planCovers;
-    planCovers = false;
-    if (pair == null || stacked) return;
-    if (!on) {
-      // The window may have changed width since, so the share is fitted again.
-      if (covered) setEditorShare(pair);
-      return;
-    }
-    var pane = pair.getSplitPane();
-    int extent = pane.getWidth() - pane.getDividerSize();
-    if (extent <= 0) return;
-    planCovers = true;
-    int origin = SwingUtilities.convertPoint(pane, 0, 0, overlay).x;
-    int hidden = Math.max(0, overlay.drawerWidth() - origin);
-    pane.getLeftComponent().setMinimumSize(new Dimension(0, 0));
-    double share = Math.min(hidden, extent) / (double) extent;
-    pair.setDividerLocation(share);
-    pane.setDividerLocation(share);
+    planCovers = on;
+    // The window may have changed width while the pane was in front, so the share is fitted again.
+    if (on || covered) setEditorShare(previewPair());
   }
 
   /// Check the live tree, not the registered region: dragging and floating bypass Studio's actions.
@@ -841,17 +848,25 @@ public final class DockingHost extends StudioPanel implements DockHost {
         : editorShare;
   }
 
+  /// Places the pair's divider for the room at hand: beside the Plan pane while that covers the
+  /// editor, and otherwise at the editor's share within both minimum widths.
   private void setEditorShare(DockedSplitPanel pair) {
     if (pair == null) return;
     var pane = pair.getSplitPane();
+    boolean covered = planCovers && !stacked && previewExtent(pane) > 0;
     pane.getLeftComponent()
-        .setMinimumSize(new Dimension(stacked ? 0 : DockOverlay.px("dock-editor-min-width"), 0));
+        .setMinimumSize(
+            new Dimension(stacked || covered ? 0 : DockOverlay.px("dock-editor-min-width"), 0));
     pane.getRightComponent()
         .setMinimumSize(new Dimension(stacked ? 0 : PaneLayout.minimumPreview(shapeSelected), 0));
-    double share =
-        DividerSizing.fitEditor(
-            editorShare, previewExtent(pane), getWidth(), stacked, shapeSelected);
-    pane.setResizeWeight(share);
+    double share;
+    if (covered) share = shareUnderPlan(pane);
+    else {
+      share =
+          DividerSizing.fitEditor(
+              editorShare, previewExtent(pane), getWidth(), stacked, shapeSelected);
+      pane.setResizeWeight(share);
+    }
     pair.setDividerLocation(share);
     pane.setDividerLocation(share);
     trackDivider(
@@ -861,6 +876,14 @@ public final class DockingHost extends StudioPanel implements DockHost {
             editorShare =
                 DividerSizing.leadingShare(
                     pane.getDividerLocation(), previewExtent(pane), editorShare));
+  }
+
+  /// The share of the pair the Plan pane hides, so the preview starts at its edge.
+  private double shareUnderPlan(JSplitPane pane) {
+    int extent = previewExtent(pane);
+    int origin = SwingUtilities.convertPoint(pane, 0, 0, overlay).x;
+    int hidden = Math.max(0, overlay.drawerWidth() - origin);
+    return Math.min(hidden, extent) / (double) extent;
   }
 
   private int previewExtent(JSplitPane pane) {
@@ -895,7 +918,7 @@ public final class DockingHost extends StudioPanel implements DockHost {
       stripe.setSelected(DockStripe.SHOW_SITE, site != null && navigationFold == null);
       previousWidth = getWidth();
       columnChanged = false;
-      refitEditorLater();
+      fitLater();
     } finally {
       arranging = false;
     }
@@ -931,36 +954,46 @@ public final class DockingHost extends StudioPanel implements DockHost {
         : null;
   }
 
-  private void refitEditorLater() {
+  private void fitLater() {
     // The new extent settles after layout, and only then does ModernDocking apply the proportion a
-    // split was docked or restored with, which no limit has touched. So the share is fitted again
-    // behind it. Resolve the live pair again because docking can replace it. A move the builder
-    // made while this pass was queued is in the share it reads.
-    SwingUtilities.invokeLater(() -> {
-      if (!usable() || planCovers) return;
-      // Placing it now would take the divider out from under the pointer.
-      if (heldDivider != null) {
-        fitWaiting = true;
-        return;
-      }
-      var pair = previewPair();
-      if (pair == null) return;
-      setEditorShare(pair);
-      layoutTree(pair);
-    });
+    // split was docked or restored with, which no limit has touched. So the dividers are placed
+    // again behind it. A move the builder made while this pass was queued is in the sizes it reads.
+    SwingUtilities.invokeLater(this::fit);
   }
 
+  private void fit() {
+    if (!usable()) return;
+    // Placing them now would take a divider out from under the pointer.
+    if (heldDivider != null) {
+      fitWaiting = true;
+      return;
+    }
+    placeDividers();
+  }
+
+  /// Records the sizes a person gives `pane`'s divider, and places the splits inside it again
+  /// whenever it moves.
   private void trackDivider(JSplitPane pane, PaneLayout.Size size, Runnable save) {
     if (pane.getClientProperty(SPLIT_TRACKER) != null) return;
-    if (!(pane.getUI() instanceof BasicSplitPaneUI ui) || ui.getDivider() == null) return;
     pane.putClientProperty(SPLIT_TRACKER, Boolean.TRUE);
     // Keyboard resize commits through the same operation as a mouse release.
-    Runnable commit =
-        () -> {
-          chosen.add(size);
-          save.run();
-        };
-    pane.putClientProperty(PaneResize.SAVE, commit);
+    pane.putClientProperty(
+        PaneResize.SAVE,
+        (Runnable)
+            () -> {
+              chosen.add(size);
+              save.run();
+            });
+    watchGrip(pane);
+    // A theme switch or a move of the split gives it a new divider.
+    pane.addPropertyChangeListener("UI", event -> watchGrip(pane));
+    pane.addPropertyChangeListener(
+        JSplitPane.DIVIDER_LOCATION_PROPERTY,
+        event -> SwingUtilities.invokeLater(() -> placeInside(pane)));
+  }
+
+  private void watchGrip(JSplitPane pane) {
+    if (!(pane.getUI() instanceof BasicSplitPaneUI ui) || ui.getDivider() == null) return;
     var pointer =
         new MouseAdapter() {
           private int pressedAt;
@@ -982,7 +1015,9 @@ public final class DockingHost extends StudioPanel implements DockHost {
           // too, so the pointer has to have moved it.
           @Override
           public void mouseReleased(MouseEvent event) {
-            if (dragged && pane.getDividerLocation() != pressedAt) commit.run();
+            if (dragged
+                && pane.getDividerLocation() != pressedAt
+                && pane.getClientProperty(PaneResize.SAVE) instanceof Runnable commit) commit.run();
             letGoOfDivider();
           }
         };
@@ -997,11 +1032,26 @@ public final class DockingHost extends StudioPanel implements DockHost {
     });
   }
 
+  /// A divider changes the room of the splits inside it, such as the editor and preview beside the
+  /// Site pane. They are placed again from their chosen sizes. The one that moved stays where it
+  /// is, since a keyboard step is not recorded until it is kept.
+  private void placeInside(JSplitPane moved) {
+    if (!usable() || !(moved.getParent() instanceof DockedSplitPanel panel)) return;
+    if (heldDivider != null && heldDivider.getParent() != moved) {
+      fitWaiting = true;
+      return;
+    }
+    layoutTree(panel);
+    setShares(moved.getLeftComponent());
+    setShares(moved.getRightComponent());
+    layoutTree(panel);
+  }
+
   private void letGoOfDivider() {
     heldDivider = null;
     if (fitWaiting) {
       fitWaiting = false;
-      refitEditorLater();
+      fitLater();
     }
   }
 
