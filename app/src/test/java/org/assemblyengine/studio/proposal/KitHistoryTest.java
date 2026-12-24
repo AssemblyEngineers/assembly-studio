@@ -72,7 +72,8 @@ class KitHistoryTest {
             "file undo",
             "acceptance undone",
             "stopped and finished",
-            "kept again"))
+            "kept again",
+            "held review stayed open"))
       assertTrue(seen.getOrDefault(expected, 0) > 0, expected + " not reached: " + seen);
   }
 
@@ -236,14 +237,39 @@ class KitHistoryTest {
         if (accepted.files().before().contains(path) && !obstructed(path))
           check(kit.getValue().equals(kitsOnDisk().get(path)), path + " did not come back");
       }
-      if (random.nextBoolean()) {
+      if (random.nextBoolean()) keepAgain();
+      else closeTheHeldReview(accepted);
+    }
+
+    private void keepAgain() throws IOException {
+      try {
         proposal.accept(Optional.empty());
         log.add("keep again");
         count("kept again");
-      } else {
+      } catch (IOException refused) {
+        // The one refusal these histories can meet: a kit the undo put back is where Keep would
+        // write, and Keep does not remove it.
+        check(refused.getMessage().contains(" is in the way of "), refused.getMessage());
         proposal.reject();
-        log.add("close the held review");
+        log.add("close the held review, " + refused.getMessage());
+        check(!proposal.isOpen(), "neither way out of the held review");
       }
+    }
+
+    private void closeTheHeldReview(Proposal.Acceptance accepted) throws IOException {
+      proposal.reject();
+      log.add("close the held review");
+      var before = accepted.files().before();
+      var back = kitsOnDisk();
+      if (!proposal.isOpen()) {
+        for (var path : KITS)
+          if (before.contains(path))
+            check(back.containsKey(path), "the held review closed without " + path);
+        return;
+      }
+      count("held review stayed open");
+      check(!proposal.unrestored().isEmpty(), "the held review stayed open for no kit");
+      keepAgain();
     }
 
     private void reopen() throws IOException {

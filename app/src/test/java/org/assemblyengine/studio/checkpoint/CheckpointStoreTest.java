@@ -357,6 +357,8 @@ class CheckpointStoreTest {
           case "folder" -> {
             Files.delete(site.resolve(kit));
             Files.createDirectories(site.resolve(kit));
+            // An empty folder holds nothing and would give way to the kit.
+            Files.writeString(site.resolve(kit).resolve("notes.txt"), "notes\n");
             yield "a folder is in its place";
           }
           case "behind a link" -> {

@@ -162,6 +162,84 @@ class KitReviewTest {
   }
 
   @Test
+  void undoInAHeldReviewPutsAKitBackBeforeItCloses() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var kit = site.root.resolve(KitSite.KIT);
+      var review = keptOverALink(site, kit);
+      undoTheKeep(site, review);
+
+      run(site, "proposal.reject");
+      awaitState(
+          () -> !review.busy() && shownStatus(site).contains("Review stays open"), "the undo");
+
+      assertEquals(
+          "Some files were not restored: data/kits/wall.aekit (it is a link). Review stays open"
+              + " so you can try again once the way is clear.",
+          site.status());
+      assertTrue(edt(review::isOpen));
+      Files.delete(kit);
+      awaitState(
+          () -> site.view.unavailableReason("proposal.reject") == null, "a second Undo changes");
+      run(site, "proposal.reject");
+      awaitState(() -> !review.isOpen() && !review.busy(), "the held review to close");
+
+      assertEquals(
+          "Review closed. Your current files are kept. Studio put back data/kits/wall.aekit.",
+          site.status());
+      assertEquals(KitSite.TEXT, site.text());
+    }
+  }
+
+  @Test
+  void keepInAHeldReviewSaysWhichKitItLeft() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var kit = site.root.resolve(KitSite.KIT);
+      var review = keptOverALink(site, kit);
+      Files.delete(kit);
+      undoTheKeep(site, review);
+      assertEquals(KitSite.TEXT, site.text());
+
+      run(site, "proposal.accept");
+      awaitState(() -> !review.isOpen() && !review.busy(), "the changes to be kept again");
+
+      awaitState(
+          () ->
+              shownStatus(site)
+                  .equals(
+                      "Changes kept. Some files were left as they are: data/kits/wall.aekit (this"
+                          + " checkpoint does not cover it)."),
+          "the kit that was left to be named");
+      assertEquals(KitSite.TEXT, site.text());
+    }
+  }
+
+  /// An agent turn that puts a link where the kit was, kept.
+  private ReviewTestHooks.Proposals keptOverALink(KitSite site, Path kit) throws Exception {
+    var target = Files.writeString(temporary.resolve("elsewhere.aekit"), KitSite.TEXT);
+    var review =
+        turn(
+            site,
+            () -> {
+              Files.delete(kit);
+              Files.createSymbolicLink(kit, target);
+              Files.writeString(site.root.resolve(NEW), KitSite.TEXT);
+            });
+    run(site, "proposal.accept");
+    awaitState(() -> !review.isOpen() && !review.busy(), "the turn to be kept");
+    return review;
+  }
+
+  private static void undoTheKeep(KitSite site, ReviewTestHooks.Proposals review) throws Exception {
+    awaitState(
+        () -> site.view.unavailableReason("proposal.undo-accept") == null, "the undo of Keep");
+    run(site, "proposal.undo-accept");
+    awaitState(
+        () -> review.isOpen() && !review.busy() && !Files.exists(site.root.resolve(NEW)),
+        "the Keep to be undone");
+    awaitState(() -> site.view.unavailableReason("proposal.reject") == null, "Undo changes");
+  }
+
+  @Test
   void anAgentsKitCanNotBeUndoneWhileItIsPainted() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
       var review = turn(site, () -> Files.writeString(site.root.resolve(KitSite.KIT), FORMATTED));

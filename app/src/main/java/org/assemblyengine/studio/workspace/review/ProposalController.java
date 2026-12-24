@@ -1801,13 +1801,28 @@ public final class ProposalController
             result.backup(),
             reloadFailures);
       }
-      case HELD_REVIEW -> {
-        history.dropReopened();
-        closeReview();
-        decided(agent, "Review closed. Your current files are kept.");
-      }
+      case HELD_REVIEW -> finishHeldUndo(agent, result, reloadFailures);
       case KEPT_FILES -> throw new IllegalStateException("Kept files have no restore decision.");
     }
+  }
+
+  /// Undo in a held review changes no file but a missing kit it can put back.
+  private void finishHeldUndo(
+      boolean agent, CheckpointReview.Restored result, List<String> reloadFailures) {
+    var written = result.restoration().written();
+    var putBack = written.isEmpty() ? "" : " Studio put back " + String.join(", ", written) + ".";
+    String says;
+    // Review stays open for a kit the checkpoint holds and could not put back.
+    if (isOpen()) {
+      endReviewDecision();
+      refresh();
+      says = (putBack + result.notRestored()).strip();
+    } else {
+      history.dropReopened();
+      closeReview();
+      says = "Review closed. Your current files are kept." + putBack;
+    }
+    decided(agent, CheckpointRestore.withReloadWarning(says, reloadFailures));
   }
 
   private static String restoreMessage(Rejection rejection, CheckpointReview.Restored result) {
@@ -1874,7 +1889,7 @@ public final class ProposalController
             redo ? "Solve accepted again." : "Solve undone. The earlier files are back in place.");
       } else if (redo) {
         closeReview();
-        decided(decision.agent(), "Changes kept.");
+        decided(decision.agent(), ProposalHistory.keptMessage(decision));
       } else {
         // The decision comes back where the builder is working: Command Z does not
         // move focus into Review.

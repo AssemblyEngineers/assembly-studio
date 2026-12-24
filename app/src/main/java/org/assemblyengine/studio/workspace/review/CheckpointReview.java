@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.review;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -340,27 +341,31 @@ final class CheckpointReview {
     var applied =
         new AppliedRestore(decision.view().checkpoint().orElseThrow(), restored.restoration());
     return new Restored(
-        applied, listFilesAfterRestore(), restored.backup(), left, heldOpen(proposal));
+        applied, listFilesAfterRestore(), restored.backup(), left, !stillOut(proposal).isEmpty());
   }
 
   Restored reject(Proposal proposal, Recovery confirmed) throws IOException {
     var rejected = proposal.reject(confirmed);
     var applied = new AppliedRestore(confirmed.source(), rejected.restoration());
+    // What was not put back is what the disk says now, which the plan could not know.
+    var left = new LinkedHashMap<String, LeftAlone>();
+    confirmed.leftAlone().forEach(file -> left.put(file.path(), file));
+    var missing = stillOut(proposal);
+    missing.forEach(file -> left.putIfAbsent(file.path(), file));
     return new Restored(
         applied,
         listFilesAfterRestore(),
         rejected.backup(),
-        confirmed.leftAlone(),
-        heldOpen(proposal));
+        List.copyOf(left.values()),
+        !missing.isEmpty());
   }
 
-  /// Whether a review that is still open after a restore stays for a kit that did not come back.
-  private static boolean heldOpen(Proposal proposal) {
+  private static List<LeftAlone> stillOut(Proposal proposal) {
     try {
-      return proposal.isOpen() && !proposal.unrestored().isEmpty();
+      return proposal.isOpen() ? proposal.unrestored() : List.of();
     } catch (IOException unreadable) {
       // The restore is done. Only the sentence about why Review stays open is lost.
-      return false;
+      return List.of();
     }
   }
 

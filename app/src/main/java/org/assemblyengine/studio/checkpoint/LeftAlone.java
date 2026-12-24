@@ -3,8 +3,9 @@ package org.assemblyengine.studio.checkpoint;
 import java.util.List;
 import java.util.stream.Collectors;
 
-/// A kit file that a comparison cannot show and a restore neither writes nor deletes, and why. One
-/// such file never stops a checkpoint, a comparison or a restore of the others.
+/// A kit file that a comparison cannot show and a restore neither writes nor deletes, or that a
+/// restore did not put back, and why. One such file never stops a checkpoint, a comparison or a
+/// restore of the others.
 ///
 /// @param path the file's path relative to the site, joined with `/`
 /// @param reason why, as the end of a sentence about the file
@@ -16,6 +17,9 @@ public record LeftAlone(String path, String reason) {
   static final String UNREADABLE = "Studio can’t read it";
   static final String FOLDER_IN_PLACE = "a folder is in its place";
   static final String FILE_IN_PLACE = "a file is in place of its folder";
+  static final String MISSING = "it is missing";
+  static final String RESPELLED = "its name is spelled differently now";
+  static final String REPLACED = "another file is in its place";
   static final String WAS_LINKED = "its folder was a link that Studio doesn’t restore";
   static final String NOT_COVERED = "this checkpoint does not cover it";
   static final String GONE = "it is gone and this checkpoint does not cover it";
