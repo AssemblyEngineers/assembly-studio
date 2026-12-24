@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.event.KeyEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -219,8 +220,7 @@ class RealSolveOutOfDateWorkspaceTest {
     assertEquals(List.of(), preview().elements());
     var shown = ui(() -> said(SolvePreviewSteps.showing(view).orElseThrow()));
     assertTrue(shown.contains("cycle"), shown);
-    SolvePreviewSteps.start(view);
-    assertTrue(ui(() -> SolvePreviewSteps.showing(view).isPresent()), "Solve is blocked");
+    assertTrue(enterLeavesTheCard(), "Solve is blocked");
     assertNull(staleCommand(), "nothing runs");
   }
 
@@ -372,10 +372,26 @@ class RealSolveOutOfDateWorkspaceTest {
     SolvePreviewSteps.start(view);
   }
 
-  /// The preview once the engine has listed `count` elements in it.
+  /// The preview once the engine has listed `count` elements in it. The card is read once, since a
+  /// check that begins empties it again at any moment.
   private Preview listed(int count) throws Exception {
-    until("list " + count + " elements", () -> preview().elements().size() == count);
-    return preview();
+    var shown = new AtomicReference<Preview>();
+    until(
+        "list " + count + " elements",
+        () -> {
+          shown.set(preview());
+          return shown.get().elements().size() == count;
+        });
+    return shown.get();
+  }
+
+  /// Presses Enter once and says whether the card stayed.
+  private boolean enterLeavesTheCard() throws Exception {
+    return ui(() -> {
+      var card = SolvePreviewSteps.showing(view).orElseThrow();
+      SolvePreviewSteps.press(card, KeyEvent.VK_ENTER);
+      return card.isVisible();
+    });
   }
 
   /// What the card says the engine would refuse with.
@@ -387,13 +403,14 @@ class RealSolveOutOfDateWorkspaceTest {
   private record Preview(List<String> elements, List<String> reasons, String command) {}
 
   private Preview preview() throws Exception {
-    return ui(() -> {
-      var card = SolvePreviewSteps.showing(view).orElseThrow();
-      return new Preview(
-          SolvePreviewSteps.labels(card, "solvePreviewElement"),
-          SolvePreviewSteps.labels(card, "solvePreviewElementReason"),
-          SolvePreviewSteps.command(card));
-    });
+    return ui(() -> read(SolvePreviewSteps.showing(view).orElseThrow()));
+  }
+
+  private static Preview read(Component card) {
+    return new Preview(
+        SolvePreviewSteps.labels(card, "solvePreviewElement"),
+        SolvePreviewSteps.labels(card, "solvePreviewElementReason"),
+        SolvePreviewSteps.command(card));
   }
 
   private static ProcessHandle staleCommand() {
