@@ -39,6 +39,7 @@ import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.checkpoint.FileWrites;
 import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.checkpoint.RestoreConflict;
+import org.assemblyengine.studio.checkpoint.SavedKits;
 import org.assemblyengine.studio.checkpoint.SiteFiles;
 import org.assemblyengine.studio.proposal.ProposalState.Decision;
 import org.assemblyengine.studio.proposal.ProposalState.Prior;
@@ -597,11 +598,15 @@ public final class Proposal {
   /// @param asHeld the kits whose file must also have the bytes the checkpoint holds
   private List<LeftAlone> unaccounted(Map<String, Decision> answered, Predicate<String> asHeld)
       throws IOException {
+    return store.unaccounted(keptRemovals(answered), asHeld);
+  }
+
+  private static Set<String> keptRemovals(Map<String, Decision> answered) {
     var removed = new HashSet<String>();
     answered.forEach((path, decision) -> {
       if (decision.kept() && decision.kind() == FileChange.Kind.DELETED) removed.add(path);
     });
-    return store.unaccounted(removed, asHeld);
+    return removed;
   }
 
   private boolean accounted(Map<String, Decision> answered, Predicate<String> asHeld) {
@@ -729,7 +734,7 @@ public final class Proposal {
     } else {
       var accepted = reopenedAcceptance.files();
       inputs = accepted.referencedData();
-      left = accepted.leftAlone();
+      left = leftByKeep(accepted);
       unrestored = unrestored();
       for (var change : accepted.changes())
         files.add(diff(checkpoint, change, accepted.after().directory().resolve("files")));
@@ -756,6 +761,15 @@ public final class Proposal {
                     .toList())
             .withUnread(before.unread(), after.unread());
     return new Comparison(review, invalidations);
+  }
+
+  /// The files Keep would leave as they are. An accepted kit with nothing at its path is not one of
+  /// them, since Keep writes it, which a held review an earlier version saved may still list.
+  private List<LeftAlone> leftByKeep(Replay accepted) throws IOException {
+    var left = new ArrayList<LeftAlone>();
+    for (var file : accepted.leftAlone())
+      if (!accepted.after().contains(file.path()) || !store.free(file.path())) left.add(file);
+    return left;
   }
 
   private record CellEvidence(Optional<DesignCellsFile> cells, Optional<Review.Unread> unread) {}
@@ -1108,6 +1122,7 @@ public final class Proposal {
           file.path(),
           file.kind() == FileChange.Kind.DELETED ? CheckpointStore.MISSING_FILE : file.digest());
     // A restart can reconcile the intended decisions against the completed paths in the journal.
+    var before = new LinkedHashMap<>(decisions);
     rememberFileDecisions(expected, false, saved);
     try {
       store.restoreReviewed(scope, last, digests, saved);
@@ -1119,7 +1134,17 @@ public final class Proposal {
         conflict.addSuppressed(failed);
       }
       throw conflict;
+    } catch (IOException refused) {
+      // A file that is still as it was reviewed was not undone, so no decision stands for it.
+      if (!store.restorePending() && unchanged(expected)) replaceDecisions(before);
+      throw refused;
     }
+  }
+
+  private boolean unchanged(List<Review.FileDiff> expected) throws IOException {
+    for (var file : expected)
+      if (!savedDigest(site, file.path()).equals(file.digest())) return false;
+    return true;
   }
 
   private void reconcileFileDecisions(RestoreConflict conflict) throws IOException {
@@ -1431,18 +1456,50 @@ public final class Proposal {
         return done;
       }
       store.keepTentative();
-      open = false;
-      manualCheckpoint = false;
-      undoable = false;
-      prior = Prior.NONE;
-      acceptedSolve = List.of();
-      namedSource = null;
-      writeState(decisions);
-      Annotations.removeProposal(site, checkpoint.id());
+      closeUndone(checkpoint);
       return done;
     } finally {
       publishView();
     }
+  }
+
+  private void closeUndone(Checkpoint checkpoint) throws IOException {
+    open = false;
+    manualCheckpoint = false;
+    undoable = false;
+    prior = Prior.NONE;
+    acceptedSolve = List.of();
+    namedSource = null;
+    writeState(decisions);
+    Annotations.removeProposal(site, checkpoint.id());
+  }
+
+  /// Ends a review that is held for a kit, whatever holds it: saves a copy of each kit that closing
+  /// would otherwise leave only in Studio's store, then closes. No file the site has is written
+  /// over or removed, and the files stay as they are.
+  ///
+  /// @throws StaleReview if no kit holds the review any more
+  /// @throws IOException if a copy cannot be written, which leaves the review open
+  public synchronized SavedKits saveCopiesAndClose() throws IOException {
+    var checkpoint = requireOpen();
+    if (unrestored().isEmpty())
+      throw new StaleReview("No kit holds this review open now. Review the files again.");
+    var saved = store.saveKits(keptRemovals(decisions));
+    try {
+      store.releaseReview();
+      if (reopenedAcceptance == null) closeUndone(checkpoint);
+      else closeHeld();
+      return saved;
+    } finally {
+      publishView();
+    }
+  }
+
+  private void closeHeld() throws IOException {
+    reopenedAcceptance = null;
+    open = false;
+    namedSource = null;
+    saveState();
   }
 
   /// Undo changes on a held review puts back the kits that are missing, and closes it once every
@@ -1452,10 +1509,7 @@ public final class Proposal {
       var done = store.putBackMissingKits();
       if (accounted(Map.of(), leftByUndo(reopenedAcceptance.files()))) {
         store.dropHeldReview();
-        reopenedAcceptance = null;
-        open = false;
-        namedSource = null;
-        saveState();
+        closeHeld();
       }
       return new BackedUpRestore(done, 0);
     } finally {

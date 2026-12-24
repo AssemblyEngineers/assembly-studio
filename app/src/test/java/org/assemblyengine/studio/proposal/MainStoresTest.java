@@ -67,9 +67,8 @@ class MainStoresTest {
     var shown = proposal.review(Optional.empty(), "");
     assertEquals(
         List.of("d.ae", NEW_KIT), shown.files().stream().map(Review.FileDiff::path).toList());
-    assertEquals(
-        List.of(new LeftAlone(NEW_KIT, "this checkpoint does not cover it")),
-        shown.compared().leftAlone());
+    // Keep writes it, since nothing stands there, so Review does not say it is left.
+    assertEquals(List.of(), shown.compared().leftAlone());
 
     var held = proposal.keepReopenedAcceptance().orElseThrow();
     proposal.replayAcceptance(held, true);
@@ -86,6 +85,9 @@ class MainStoresTest {
   void keepRefusesAnotherFileWhereTheAgentsNewKitBelongsAndUndoStillCloses() throws Exception {
     var proposal = mainStore("held-new-kit");
     write(NEW_KIT, "mine\n");
+    assertEquals(
+        List.of(new LeftAlone(NEW_KIT, "this checkpoint does not cover it")),
+        proposal.review(Optional.empty(), "").compared().leftAlone());
     var held = proposal.keepReopenedAcceptance().orElseThrow();
 
     var refused = assertThrows(IOException.class, () -> proposal.replayAcceptance(held, true));
