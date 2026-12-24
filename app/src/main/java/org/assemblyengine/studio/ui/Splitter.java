@@ -222,14 +222,12 @@ public final class Splitter extends JSplitPane {
       return super.getDividerLocation(split) + (thickness > split.getDividerSize() ? reach : 0);
     }
 
+    // A release goes through here too, so the reach is added nowhere else.
     @Override
     protected void dragDividerTo(int location) {
-      super.dragDividerTo(location + reach);
-    }
-
-    @Override
-    protected void finishDraggingTo(int location) {
-      super.finishDraggingTo(location + reach);
+      // A drag stops the component at the first pane's minimum, which is where the hairline stops.
+      int least = getMinimumDividerLocation(splitPane);
+      super.dragDividerTo(location <= least ? least : location + reach);
     }
 
     private void widen() {
