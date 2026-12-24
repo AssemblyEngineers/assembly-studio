@@ -194,6 +194,12 @@ final class ControlledServe extends Process {
     toStudio.fail(error);
   }
 
+  /// Makes Studio's next write to standard input throw `error`, as a write that runs out of memory
+  /// would.
+  void failWrite(Error error) {
+    fromStudio.refuse(error);
+  }
+
   void stderr(String line) {
     errors.write((line + "\n").getBytes(StandardCharsets.UTF_8));
   }
@@ -359,6 +365,7 @@ final class ControlledServe extends Process {
     private int offset;
     private boolean closed;
     private Error failure;
+    private Error refusal;
 
     final OutputStream sink =
         new OutputStream() {
@@ -370,6 +377,7 @@ final class ControlledServe extends Process {
           @Override
           public void write(byte[] bytes, int from, int length) throws IOException {
             synchronized (Pipe.this) {
+              if (refusal != null) throw refusal;
               if (closed) throw new IOException("Broken pipe");
               pending.write(bytes, from, length);
               Pipe.this.notifyAll();
@@ -428,6 +436,10 @@ final class ControlledServe extends Process {
     synchronized void fail(Error error) {
       failure = error;
       notifyAll();
+    }
+
+    synchronized void refuse(Error error) {
+      refusal = error;
     }
 
     synchronized void close() {

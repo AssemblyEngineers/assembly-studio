@@ -74,6 +74,9 @@ public final class LiveLanguageServer implements LanguageServer {
   private static final String OUT_OF_MEMORY =
       "The engine’s reply needs more memory than Studio has.";
   private static final String READ_FAILURE = "Studio failed while reading from the engine.";
+  private static final String MESSAGE_OUT_OF_MEMORY =
+      "A message to the engine needs more memory than Studio has.";
+  private static final String WRITE_FAILURE = "Studio failed while writing to the engine.";
 
   /// The processes of each site, shared by every server in the JVM.
   private static final SiteSuccession SITES = new SiteSuccession();
@@ -109,13 +112,19 @@ public final class LiveLanguageServer implements LanguageServer {
 
   private volatile ServeTransport transport;
 
-  /// What every connection of this server asks of it. Neither method takes this lock before it
-  /// starts a thread of its own, so a connection may call them from under any lock.
+  /// What every connection of this server asks of it. `broken` and `ended` do not take this lock
+  /// before they start a thread of their own, so a connection may call them from under any lock.
+  /// `writeFailed` takes it at once, on a writer thread that holds none.
   private final ServeTransport.Owner connectionOwner =
       new ServeTransport.Owner() {
         @Override
         public void broken(ServeTransport target, String message) {
           fail(target, message);
+        }
+
+        @Override
+        public void writeFailed(ServeTransport target, Error error) {
+          broke(target, error, true);
         }
 
         @Override
@@ -779,7 +788,7 @@ public final class LiveLanguageServer implements LanguageServer {
         }
       } catch (Error error) {
         // Before the stream closes: a process that ended of that first would be started again.
-        broke(target, error);
+        broke(target, error, false);
         throw error;
       }
     } catch (EOFException e) {
@@ -823,7 +832,7 @@ public final class LiveLanguageServer implements LanguageServer {
       try {
         return continuation.apply(value);
       } catch (Error error) {
-        broke(target, error);
+        broke(target, error, false);
         throw error;
       }
     };
@@ -835,7 +844,7 @@ public final class LiveLanguageServer implements LanguageServer {
       try {
         continuation.accept(value, failure);
       } catch (Error error) {
-        broke(target, error);
+        broke(target, error, false);
         throw error;
       }
     };
@@ -1624,27 +1633,47 @@ public final class LiveLanguageServer implements LanguageServer {
     fail(transport, message);
   }
 
-  /// Ends the connection for an `Error` in reading it or in handling what it said. Studio doesn't
-  /// start the engine again by itself: the next connection asks for the same things, so the same
-  /// reply would fail it the same way.
-  private void broke(ServeTransport target, Error error) {
+  /// Ends the connection for an `Error` in reading it, handling what it said or writing to it.
+  /// Studio doesn't start the engine again by itself: the next connection asks for the same things,
+  /// so the same message would fail it the same way.
+  private void broke(ServeTransport target, Error error, boolean writing) {
     Process p = null;
     synchronized (this) {
       if (target == transport && !target.terminal() && !target.retiring()) {
         // An abandoned connection is not started again when its process ends.
         target.abandon();
-        notices.startupFailed(error instanceof OutOfMemoryError ? OUT_OF_MEMORY : READ_FAILURE);
-        output.append(target.epoch(), error.toString());
         p = target.process();
+        // Before anything below allocates, so that running short again can't leave it running.
+        if (p != null) signal(p);
+        notices.startupFailed(failureSentence(error, writing));
+        output.append(target.epoch(), error.toString());
       }
     }
     // Recorded for a connection already given up too, since the error is Studio's own.
     StudioDiagnostics.record(
-        "engine read failed generation="
+        "engine "
+            + (writing ? "write" : "read")
+            + " failed generation="
             + target.epoch()
             + " error="
             + error.getClass().getSimpleName());
+    // Ends what the process started.
     if (p != null) kill(p);
+  }
+
+  private static String failureSentence(Error error, boolean writing) {
+    if (error instanceof OutOfMemoryError) return writing ? MESSAGE_OUT_OF_MEMORY : OUT_OF_MEMORY;
+    return writing ? WRITE_FAILURE : READ_FAILURE;
+  }
+
+  /// Signals the process and nothing else, through its handle: closing its streams, as the process
+  /// itself would, can wait for a write that is under way.
+  private static void signal(Process p) {
+    try {
+      p.toHandle().destroyForcibly();
+    } catch (UnsupportedOperationException injected) {
+      p.destroyForcibly();
+    }
   }
 
   /// A connection broke. Starts on another thread, since a write fails on the writer thread and an

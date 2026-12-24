@@ -27,7 +27,7 @@ import org.assemblyengine.studio.lsp.LiveLanguageServer.RequestTimeout;
 /// that ends an unanswered shutdown calls [#finish] without it, so every method only touches this
 /// connection's memory, its [Outbox] and its [PendingRequests], and hands writes to the writer
 /// thread. What needs the server goes through [Owner], whose methods start their work on another
-/// thread.
+/// thread, but for [Owner#writeFailed], which the writer thread calls while it holds no lock.
 ///
 /// Replies are completed on the reader thread, in the order they are read, by [#answer]. A
 /// continuation of one reply therefore runs before the next reply is read.
@@ -37,6 +37,10 @@ final class ServeTransport implements SiteSuccession.Member {
     /// The connection can no longer be written to. The server checks, under its lock and on another
     /// thread, whether `transport` is still its connection, and ends the process.
     void broken(ServeTransport transport, String message);
+
+    /// An `Error` is ending the writer thread's work. Only that thread calls this, holding no lock,
+    /// so the server may take its own and act before the thread dies.
+    void writeFailed(ServeTransport transport, Error error);
 
     /// The connection ended with `ending` while `left` still waited. The server fails them once the
     /// state that ended the connection is in place, so a caller that hears of it never sees the old
@@ -411,14 +415,15 @@ final class ServeTransport implements SiteSuccession.Member {
   }
 
   private void drain() {
-    Optional<Out> next;
-    while (!terminal && (next = outbox.poll()).isPresent()) {
-      try {
-        write(next.get());
-      } catch (RuntimeException e) {
-        owner.broken(this, "Unable to write to the language server: " + e.getMessage());
-        return;
-      }
+    try {
+      Optional<Out> next;
+      while (!terminal && (next = outbox.poll()).isPresent()) write(next.get());
+    } catch (RuntimeException e) {
+      owner.broken(this, "Unable to write to the language server: " + e.getMessage());
+    } catch (Error error) {
+      // The outbox still counts this thread as draining, so nothing more would ever be sent.
+      owner.writeFailed(this, error);
+      throw error;
     }
   }
 
