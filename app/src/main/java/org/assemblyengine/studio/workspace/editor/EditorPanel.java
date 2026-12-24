@@ -3106,7 +3106,7 @@ public final class EditorPanel extends ToolWindow
         tab.editor.isDesignFile()
             && lsp.diagnostics().stream()
                 .anyMatch(d ->
-                    SolveStanding.designError(d) && d.file().equals(tab.editor.file().toString())));
+                    SolveStanding.sourceError(d) && d.file().equals(tab.editor.file().toString())));
     if (current() == tab) comparison.refreshDisk();
   }
 

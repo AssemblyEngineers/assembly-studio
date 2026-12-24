@@ -8,6 +8,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.serve.ToolClient;
@@ -207,7 +208,8 @@ final class DrawingToolCatalog implements AutoCloseable {
       return new Binding(input, CHECK_FINDINGS, false);
     if (language.elementVersions().entrySet().containsAll(input.versions().entrySet()))
       return new Binding(input, null, false);
-    return language.diagnostics().isEmpty()
+    // A kit's finding leaves the design waiting for its check as none does.
+    return language.diagnostics().stream().allMatch(SolveStanding::inKit)
         ? new Binding(input, WAIT_FOR_CHECK, true)
         : new Binding(input, CHECK_FINDINGS, false);
   }

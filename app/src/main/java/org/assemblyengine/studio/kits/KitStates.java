@@ -8,6 +8,7 @@ import java.util.stream.IntStream;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
+import org.assemblyengine.studio.lsp.SolveStanding;
 
 /// The blocks of a section with the way they connect, as the engine says for the grid as painted.
 /// Studio has no rule of its own for how blocks connect, so until an answer comes, and for a cell
@@ -23,7 +24,6 @@ import org.assemblyengine.studio.lsp.ServeRefusal;
 /// Used on the event thread.
 final class KitStates {
   private static final int METHOD_NOT_FOUND = -32601;
-  private static final int ERROR = 1;
 
   /// @param original the kit's text as last read or written
   /// @param painted whether cells have been painted since, so the text to ask about differs
@@ -142,7 +142,7 @@ final class KitStates {
     var context = engine.chosenContext();
     if (context.map(chosen -> chosen.snapshot() == null || chosen.registry() == null).orElse(true))
       return "No world snapshot and block list are chosen";
-    if (engine.diagnostics().stream().anyMatch(finding -> finding.severity() == ERROR))
+    if (engine.diagnostics().stream().anyMatch(SolveStanding::designError))
       return "The design has findings";
     return "The engine has no checked design to connect with";
   }

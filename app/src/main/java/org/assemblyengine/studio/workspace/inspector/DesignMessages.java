@@ -252,8 +252,9 @@ public final class DesignMessages {
     Diagnostic warning = null;
     Diagnostic error = null;
     for (var diagnostic : lsp.diagnostics()) {
-      if (SolveStanding.of(diagnostic).needed() || !attribution.attributesTo(element, diagnostic))
-        continue;
+      if (SolveStanding.of(diagnostic).needed()
+          || SolveStanding.inKit(diagnostic)
+          || !attribution.attributesTo(element, diagnostic)) continue;
       if (diagnostic.error()) {
         if (error == null || inSelectionStrip(address(element, diagnostic))) error = diagnostic;
       } else if (warning == null || inSelectionStrip(address(element, diagnostic)))

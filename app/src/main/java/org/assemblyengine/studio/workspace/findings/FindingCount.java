@@ -20,7 +20,7 @@ public final class FindingCount {
   public static JLabel item(LanguageServer lsp, Runnable open) {
     if (lsp.state() != LanguageServer.State.READY && lsp.state() != LanguageServer.State.PAUSED)
       return null;
-    var facts = DesignState.site(lsp, false);
+    var facts = DesignState.withKitErrors(DesignState.site(lsp, false), lsp.diagnostics());
     String text = new DesignState(facts).status().orElse(null);
     if (text == null) return null;
     int errors = facts.errors(), warnings = facts.warnings();

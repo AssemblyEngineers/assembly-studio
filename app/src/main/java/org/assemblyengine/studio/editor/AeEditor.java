@@ -434,7 +434,7 @@ public final class AeEditor {
     var diagnostics = lsp.diagnostics();
     var text = repairText(diagnostics);
     for (var diagnostic : diagnostics) {
-      if (!org.assemblyengine.studio.lsp.SolveStanding.designError(diagnostic)
+      if (!org.assemblyengine.studio.lsp.SolveStanding.sourceError(diagnostic)
           || !isInThisFile(diagnostic)) {
         continue;
       }
