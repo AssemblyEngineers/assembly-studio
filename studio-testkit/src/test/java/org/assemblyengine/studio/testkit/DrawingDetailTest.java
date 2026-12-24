@@ -404,7 +404,7 @@ class DrawingDetailTest {
     var within = dark(DrawingScreenshots.paintProfile(context, SHOTS.resolve("within")));
     assertTrue(count(within, "cad-selection") > 100);
     Edt.call(() -> {
-      supports.selectedAt = OptionalDouble.of(15);
+      supports.selectedAt = OptionalDouble.of(14.3);
       supports.signal();
       return null;
     });
@@ -488,13 +488,67 @@ class DrawingDetailTest {
   @Test
   @Timeout(30)
   void aSliceVeryFarFromTheOriginIsStillDrawn() throws Exception {
+    // Far out, adding one block to a coordinate leaves it unchanged. Each axis has its grid lines.
     double far = 1e17;
-    var overlay =
+    var along =
         overlay(
-            new Viewport.Line(at(far, 0, 0), at(far, 0, 4), "warning-text", "stroke-selection"),
-            new Viewport.Line(
-                at(0, far, far), at(0, far, far), "cad-selection", "stroke-selection"));
-    var image = top("far", overlay, 0);
-    assertEquals(640, image.getWidth());
+            new Viewport.Line(at(far, 0, 0), at(far, 0, 4), "warning-text", "stroke-selection"));
+    var across =
+        overlay(
+            new Viewport.Line(at(0, 0, far), at(4, 0, far), "warning-text", "stroke-selection"));
+    assertTrue(count(top("far-x", along, 0), "warning-text") > 100);
+    assertTrue(count(top("far-z", across, 0), "warning-text") > 100);
+  }
+
+  @Test
+  void theKeyNamesTheLayerAndItsSwatches() throws Exception {
+    var entry = new Viewport.LegendEntry("Envelope", "cad-selection");
+    var overlay =
+        new Viewport.Overlay(List.of(flat(0, 0, 8, "cad-selection")), List.of(entry), "Below it.");
+    var shown = top("named", overlay, 0);
+    var swatch =
+        extent(
+            shown,
+            new Rectangle(shown.getWidth() * 3 / 5, 0, shown.getWidth() * 2 / 5, 120),
+            pixel -> pixel == rgb("cad-selection"));
+    var heading = new Rectangle(swatch.x, 0, shown.getWidth() - swatch.x, 30);
+    int after = swatch.x + swatch.width + 2;
+    var beside = new Rectangle(after, swatch.y - 2, shown.getWidth() - after, swatch.height + 4);
+    IntPredicate ink = pixel -> pixel == rgb("text-primary");
+    assertTrue(!extent(shown, heading, ink).isEmpty(), "layer name");
+    assertTrue(!extent(shown, beside, ink).isEmpty(), "swatch name");
+    assertTrue(count(shown, "text-secondary") > 0);
+    // A layer with nothing on it has no caption, as in Studio.
+    assertEquals(0, count(top("bare", overlay, 3), "text-secondary"));
+  }
+
+  @Test
+  void aLayerWithOnlyALabelShowsSomething() throws Exception {
+    var overlay =
+        new Viewport.Overlay(
+            List.of(new Viewport.Label(at(0, 0, 0), "Here", "cad-selection", "ui-caption")),
+            List.of(new Viewport.LegendEntry("Mark", "cad-selection")),
+            "Below it.");
+    var image = top("labelled", overlay, 0);
+    var key = new Rectangle(image.getWidth() * 3 / 5, 0, image.getWidth() * 2 / 5, 120);
+    assertTrue(!extent(image, key, pixel -> pixel == rgb("cad-selection")).isEmpty());
+    assertTrue(count(image, "text-secondary") > 0);
+  }
+
+  @Test
+  void theGridHasALineAtEveryBlock() throws Exception {
+    var edges =
+        overlay(
+            new Viewport.Line(at(0, 0, 0), at(8, 0, 0), "warning-text", "stroke-selection"),
+            new Viewport.Line(at(0, 0, 8), at(8, 0, 8), "warning-text", "stroke-selection"));
+    var image = top("grid", edges, 0);
+    var square = extent(image, "warning-text");
+    var columns = new java.util.ArrayList<Integer>();
+    for (int column = square.x - 2; column <= square.x + square.width + 1; column++)
+      if (image.getRGB(column, square.y + square.height / 2 + 3) == rgb("cad-grid-minor"))
+        columns.add(column);
+    // Nine lines, a block apart.
+    assertEquals(9, columns.size(), columns.toString());
+    assertEquals(square.width / 8.0, columns.get(1) - columns.get(0), 1);
   }
 }
