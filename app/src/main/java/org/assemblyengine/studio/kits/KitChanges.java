@@ -53,6 +53,7 @@ public final class KitChanges {
       return rewrite(
           before,
           KitSource.newSection(before.text(), name, width, height, at.column(), at.row(), bay),
+          new KitDocument.Subject("section", null, name),
           (sections, spots) -> {
             sections.add(added);
             spots.add(at);
@@ -77,6 +78,7 @@ public final class KitChanges {
       return rewrite(
           before,
           KitSource.duplicate(before.text(), source, name, width, height, left),
+          new KitDocument.Subject("section", null, name),
           (sections, spots) -> {
             sections.add(from + 1, resized(section, name, width, height));
             spots.add(from + 1, moved.get());
@@ -121,6 +123,7 @@ public final class KitChanges {
       return rewrite(
           before,
           KitSource.rename(before.text(), section, name),
+          new KitDocument.Subject("section", section, name),
           (sections, spots) -> sections.set(at, renamed(sections.get(at), name)));
     };
   }
@@ -132,6 +135,7 @@ public final class KitChanges {
       return rewrite(
           before,
           KitSource.delete(before.text(), section),
+          new KitDocument.Subject("section", section, null),
           (sections, spots) -> {
             sections.remove(at);
             spots.remove(at);
@@ -148,7 +152,8 @@ public final class KitChanges {
         return KitDocument.Rewrite.refused(
             "The kit already has a role or a brace called " + name + ".");
       var edits = KitSource.addRole(before.text(), name, block);
-      if (edits.isEmpty()) return unplaced();
+      var kit = KitSource.kitName(before.text());
+      if (edits.isEmpty() || kit.isEmpty()) return unplaced();
       int roles = (int) details.paints().stream().filter(paint -> !paint.brace()).count();
       var sections = before.grids().kit().sections();
       return KitDocument.Rewrite.of(
@@ -165,7 +170,8 @@ public final class KitChanges {
                 && after.kit().sections().equals(sections)
                 && after.details().legend().equals(details.legend())
                 && after.details().spots().equals(details.spots());
-          });
+          },
+          new KitDocument.Subject("kit", kit.get(), kit.get()));
     };
   }
 
@@ -175,7 +181,10 @@ public final class KitChanges {
 
   /// A change to the sections alone, whose paints and legend stay.
   private static KitDocument.Rewrite rewrite(
-      KitDocument.InText before, Optional<List<KitPainting.Edit>> edits, Sections change) {
+      KitDocument.InText before,
+      Optional<List<KitPainting.Edit>> edits,
+      KitDocument.Subject subject,
+      Sections change) {
     if (edits.isEmpty()) return unplaced();
     var details = before.grids().details();
     var sections = new ArrayList<>(before.grids().kit().sections());
@@ -187,7 +196,8 @@ public final class KitChanges {
             after.kit().sections().equals(sections)
                 && after.details().spots().equals(spots)
                 && after.details().paints().equals(details.paints())
-                && after.details().legend().equals(details.legend()));
+                && after.details().legend().equals(details.legend()),
+        subject);
   }
 
   private static int index(KitDocument.InText before, String section) {
