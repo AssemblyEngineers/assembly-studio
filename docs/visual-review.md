@@ -153,6 +153,7 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `kit-26-paints` | A kit with 26 roles, its grid holding one of each |
 | `kit-preview` | A bay with block textures, its parapets joined along it |
 | `kit-preview-written` | The same bay from an engine that can't say how blocks connect |
+| `kit-preview-old-list` | The same bay with a block list that lacks the wall, which the note names |
 | `kit-new-letter` | A role with no letter in use, with the letter a save adds |
 | `kit-braces` | Braces below the roles, one of them in use |
 | `kit-no-letter-left` | A paint the legend has no letter left for, and why |

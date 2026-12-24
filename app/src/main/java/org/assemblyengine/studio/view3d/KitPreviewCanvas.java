@@ -9,6 +9,7 @@ import java.awt.event.HierarchyEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -66,9 +67,14 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
   private static final Camera FIRST_VIEW =
       new Camera(0, 0, 0, Math.toRadians(-125), Math.toRadians(25), Camera.MIN_DISTANCE);
 
-  private record Built(List<TileMesh> meshes, BlockMeshes blocks, Bay bay, List<String> plain) {}
+  private record Built(
+      List<TileMesh> meshes,
+      BlockMeshes blocks,
+      Bay bay,
+      List<String> plain,
+      List<String> unlisted) {}
 
-  private static final Built NOTHING = new Built(List.of(), null, null, List.of());
+  private static final Built NOTHING = new Built(List.of(), null, null, List.of(), List.of());
 
   private final SceneSource world;
   private final Executor builds;
@@ -165,6 +171,11 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
     return drawn.plain();
   }
 
+  /// The blocks shown that the block list doesn't have, so nothing completed their properties.
+  public List<String> unlisted() {
+    return drawn.unlisted();
+  }
+
   private void texturesChanged() {
     if (!closed && wanted != null && ComparedCells.blocksOf(world) != textures) build();
   }
@@ -210,10 +221,12 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
   private static Built draw(Bay bay, BlockMeshes blocks, BlockList list) {
     var runs = new ArrayList<Run>();
     var paints = new HashMap<Run, Integer>();
+    var unlisted = new LinkedHashSet<String>();
     for (var cell : bay.cells()) {
       // Air is a block with nothing to draw, not one that lacks a model.
       if (PlanCellFiles.isAir(new PlanCells.Content(cell.block(), cell.properties(), null)))
         continue;
+      if (list.lacks(cell.block())) unlisted.add(cell.block());
       var run =
           new Run(
               0,
@@ -230,7 +243,7 @@ public final class KitPreviewCanvas extends StudioPanel implements SceneSource, 
       paints.put(run, cell.paint());
     }
     var painted = blocks.paint("kit", runs, paints::get);
-    return new Built(painted.meshes(), blocks, bay, painted.plain());
+    return new Built(painted.meshes(), blocks, bay, painted.plain(), List.copyOf(unlisted));
   }
 
   private void publish(long number, Built built) {
