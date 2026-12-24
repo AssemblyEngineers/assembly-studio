@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
+import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
@@ -246,6 +247,28 @@ public final class AeEditor {
 
   public void onTypingRecorded(Runnable callback) {
     area.linkedUndo().typed = callback;
+  }
+
+  /// Runs `edit` on the text as one step of its history, which the history calls `name`.
+  public void asStep(String name, Runnable edit) {
+    area.linkedUndo()
+        .named(
+            name,
+            () -> {
+              area.beginAtomicEdit();
+              try {
+                edit.run();
+              } finally {
+                area.endAtomicEdit();
+              }
+            });
+  }
+
+  /// Sets who may take an undo or redo of this text to run later, as a kit does while painted cells
+  /// are on their way into it: `deferred` is told whether it is a redo and given the step, and
+  /// answers true when it has taken it.
+  public void deferHistory(BiPredicate<Boolean, Runnable> deferred) {
+    area.deferHistory(deferred);
   }
 
   /// Marks the checkpoint's position in native history through eviction, without retaining its
