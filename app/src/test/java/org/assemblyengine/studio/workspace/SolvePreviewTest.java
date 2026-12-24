@@ -39,6 +39,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -277,6 +278,21 @@ class SolvePreviewTest {
     });
   }
 
+  // Plant: a place is cut from its end, which loses the line the builder goes to.
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "districts/north/walls/wall.ae:12 | 60 | AE3003 · districts/north/walls/wall.ae:12",
+        "districts/north/walls/wall.ae:12 | 30 | AE3003 · districts…/wall.ae:12",
+        "districts/north/walls/wall.ae:12 | 12 | …/wall.ae:12",
+        "districts/north/walls/wall.ae:12 | 9  | …ll.ae:12",
+        "a_long_file_name_of_a_wall.ae:12 | 16 | …of_a_wall.ae:12"
+      })
+  void aPlaceIsCutBeforeItsFileAndItsLineStays(String place, int width, String shown) {
+    assertEquals(shown, SolvePreviewCard.fit("AE3003", place, String::length, width));
+  }
+
   @Test
   void anOrderTheEngineDoesNotKnowReadsApartFromNothingPending() {
     var unknown = new SolveOrder.Answer.Listed(new Pending("", Optional.empty(), List.of()));
@@ -284,6 +300,33 @@ class SolvePreviewTest {
     assertEquals(
         "The engine can’t list the elements for this design.", content(unknown, null).empty());
     assertNull(content(unknown, null).unavailable());
+    assertEquals("The engine names no element that needs a solve.", content(none, null).empty());
+  }
+
+  // Plant: an engine that cannot list the order says nothing of the refusal it does give.
+  @Test
+  void aRefusalIsShownThoughTheEngineDoesNotKnowTheOrder() throws Exception {
+    answer =
+        new SolveOrder.Answer.Listed(
+            new Pending("", Optional.empty(), List.of(refusal("cycle", "a, b"))));
+    SwingUtilities.invokeAndWait(() -> {
+      preview.ask(this::current, () -> {}, () -> {});
+      assertEquals(
+          "The pending solves cannot run: cycle for a, b.", text(card(), "solvePreviewFinding"));
+      assertEquals("The engine would refuse this solve.", text(card(), "solvePreviewReason"));
+    });
+  }
+
+  // Plant: the order is blamed on the design when the chosen world snapshot is what was rejected.
+  @Test
+  void anOrderTheEngineDoesNotKnowNamesARejectedSnapshot() {
+    rejected =
+        new ServeRefusal(
+            -32803, "Context rejected", Map.of("problems", List.of(Map.of("input", "snapshot"))));
+    var unknown = new SolveOrder.Answer.Listed(new Pending("", Optional.empty(), List.of()));
+    assertEquals(
+        "The engine couldn’t use the selected world snapshot.", content(unknown, null).empty());
+    var none = listed(List.of(), List.of());
     assertEquals("The engine names no element that needs a solve.", content(none, null).empty());
   }
 
@@ -326,17 +369,31 @@ class SolvePreviewTest {
     assertEquals(List.of(), answers);
   }
 
-  // Plant: the order is blamed on the design when the chosen world snapshot is what was rejected.
+  // Plant: a finding is measured unwrapped, so the card is too short for what it shows.
   @Test
-  void anOrderTheEngineDoesNotKnowNamesARejectedSnapshot() {
-    rejected =
-        new ServeRefusal(
-            -32803, "Context rejected", Map.of("problems", List.of(Map.of("input", "snapshot"))));
-    var unknown = new SolveOrder.Answer.Listed(new Pending("", Optional.empty(), List.of()));
-    assertEquals(
-        "The engine couldn’t use the selected world snapshot.", content(unknown, null).empty());
-    var none = listed(List.of(), List.of());
-    assertEquals("The engine names no element that needs a solve.", content(none, null).empty());
+  void theCardIsAsTallAsItsFindingsAreAtItsWidth() throws Exception {
+    var shortOne = List.of(refusal("cycle", "a, b"));
+    var longOne =
+        List.of(
+            new EngineFinding(
+                "AE3003",
+                "refused",
+                "The wall crosses the basin and has no footing there. ".repeat(12),
+                null,
+                null,
+                null,
+                null));
+    SwingUtilities.invokeAndWait(() -> {
+      answer = listed(List.of(), shortOne);
+      preview.ask(this::current, () -> {}, () -> {});
+      var card = (SolvePreviewCard) card();
+      int one = card.heightAt(600);
+      answer = listed(List.of(), longOne);
+      preview.refresh();
+      int wrapped = card.heightAt(600);
+      assertTrue(wrapped > one + 60, one + " then " + wrapped);
+      assertTrue(card.heightAt(360) > wrapped, "a narrower card is taller");
+    });
   }
 
   // Plant: a refusal of the run hides why Studio itself can't start it, which comes first.
