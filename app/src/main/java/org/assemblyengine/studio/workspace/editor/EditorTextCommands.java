@@ -69,6 +69,16 @@ public final class EditorTextCommands {
         && ((redo ? tab.editor.area().canRedo() : tab.editor.area().canUndo()) || painting(tab));
   }
 
+  /// Why `tab` takes no undo or redo now, whatever its history holds, or null when it takes them.
+  public String stepRefusal(EditorPanel.Tab tab) {
+    if (!history.replaying() && gate.canEdit(tab)) return null;
+    if (tab.readOnlyReason() != null) return tab.readOnlyReason();
+    if (comparison.comparing()) return "Leave the comparison first.";
+    return history.replaying() || gate.busy()
+        ? "Wait for the current file operation."
+        : "This file takes no edits now.";
+  }
+
   // Painted cells on their way are a step that the text's history does not hold yet.
   private static boolean painting(EditorPanel.Tab tab) {
     return tab.kit != null && tab.kit.pending();
