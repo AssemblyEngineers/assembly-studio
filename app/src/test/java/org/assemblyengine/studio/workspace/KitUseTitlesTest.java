@@ -8,6 +8,8 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.workspace.inspector.ElementKits;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,16 +19,15 @@ import org.junit.jupiter.api.io.TempDir;
 class KitUseTitlesTest {
   @TempDir Path temporary;
   private FakeDesignEngine engine;
+  private ElementKits kits;
   private KitUseTitles titles;
   private int retitled;
 
   @BeforeEach
   void open() throws Exception {
     engine = FakeDesignEngine.at(temporary.resolve("site"), "wall", "floor", "spare");
-    titles =
-        edt(() ->
-            new KitUseTitles(
-                engine.server(), new ElementKits(engine.server(), engine.root), () -> retitled++));
+    kits = edt(() -> new ElementKits(engine.server(), engine.root));
+    titles = edt(() -> new KitUseTitles(engine.server(), kits, () -> retitled++));
   }
 
   @Test
@@ -163,6 +164,56 @@ class KitUseTitlesTest {
     FakeDesignEngine.settle();
 
     assertEquals(" · 2 elements", suffix("wall"));
+  }
+
+  // The file goes between the two replies, which only a second look at the disk would notice.
+  @Test
+  void aKitValueIsResolvedOnceForAllTheElementsOfACount() throws Exception {
+    engine.element("north", "kits/wall.aekit", null);
+    engine.element("south", "kits/wall.aekit", null);
+    var wall = engine.kit("wall").toRealPath();
+    var counted =
+        edt(() -> {
+          engine.holdAfter(1);
+          return kits.of(engine.server().elements());
+        });
+    FakeDesignEngine.settle();
+    Files.delete(wall);
+
+    edt(() -> {
+      engine.release();
+      return null;
+    });
+    FakeDesignEngine.settle();
+
+    assertEquals(List.of(Set.of(wall), Set.of(wall)), counted.get(5, TimeUnit.SECONDS));
+  }
+
+  @Test
+  void whatAnElementNamedIsForgottenOnceTheDesignNoLongerHasIt() throws Exception {
+    engine.element("north", "kits/wall.aekit", null);
+    engine.element("south", "kits/wall.aekit", null);
+    refresh();
+
+    var south = engine.elements.remove(1);
+    refresh();
+    engine.elements.add(south);
+    refresh();
+
+    assertEquals(3, engine.asked);
+  }
+
+  @Test
+  void askingAboutSomeElementsForgetsNothingOfTheOthers() throws Exception {
+    engine.element("north", "kits/wall.aekit", null);
+    engine.element("south", "kits/wall.aekit", null);
+    refresh();
+
+    edt(() -> kits.of(engine.server().elements().subList(0, 1)));
+    FakeDesignEngine.settle();
+    refresh();
+
+    assertEquals(2, engine.asked);
   }
 
   private void refresh() throws Exception {

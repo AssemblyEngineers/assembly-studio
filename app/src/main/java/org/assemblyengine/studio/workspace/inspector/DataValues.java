@@ -48,6 +48,11 @@ final class DataValues {
     holder = holder(design);
   }
 
+  /// The folder a value that names no library is read from.
+  Path folder() {
+    return holder;
+  }
+
   /// The folder whose `data` a path with no library stands under: a library's own, when its design
   /// file is read, and the site otherwise.
   private Path holder(Path design) {
