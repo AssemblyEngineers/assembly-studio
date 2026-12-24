@@ -175,6 +175,7 @@ final class GestureEditors {
   // The arrows mean the station in the range dialog's field when pressed there.
   private String nudgeReason() {
     if (rangeEditor != null && rangeEditor.nudging()) return null;
+    if (picking()) return "Finish picking elements first.";
     return pointing() ? null : "Nothing is waiting for a station.";
   }
 

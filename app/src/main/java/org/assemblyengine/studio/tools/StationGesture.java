@@ -6,6 +6,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import org.assemblyengine.studio.serve.ToolClient;
 
@@ -25,10 +26,13 @@ public final class StationGesture {
     FROM,
     TO,
     /// Both stations are with the tool, which has not answered.
-    SENDING
+    SENDING,
+    /// The lines are unknown, so the stations are typed and the prompt says what is left.
+    NUMBERS
   }
 
   private final ToolSession session;
+  private final Predicate<String> allows;
   private final Runnable changed;
   // The ranges that had a line when the session last changed. A line that appears starts the
   // gesture, and one that stayed does not start it again after the builder stepped out of it.
@@ -41,9 +45,17 @@ public final class StationGesture {
   private OptionalLong from = OptionalLong.empty();
   private OptionalLong to = OptionalLong.empty();
   private OptionalLong at = OptionalLong.empty();
+  // Counts the steps shown, so that a late answer can tell whether its step is still the one.
+  private int step;
+  private boolean keyed;
+  private boolean single;
 
-  public StationGesture(ToolSession session, Runnable changed) {
+  /// @param allows whether the workspace's command of that id may run now. Where it may not, it
+  ///   says why. Every way of choosing and finishing here asks it, so none can pass a refusal that
+  ///   the command itself gives.
+  public StationGesture(ToolSession session, Predicate<String> allows, Runnable changed) {
     this.session = Objects.requireNonNull(session);
+    this.allows = Objects.requireNonNull(allows);
     this.changed = Objects.requireNonNull(changed);
   }
 
@@ -54,6 +66,11 @@ public final class StationGesture {
   /// Whether a station is being chosen on a line.
   public boolean pointing() {
     return phase == Phase.FROM || phase == Phase.TO;
+  }
+
+  /// Whether the steps of an element and two stations are under way.
+  public boolean running() {
+    return phase == Phase.ELEMENT || pointing() || phase == Phase.SENDING;
   }
 
   /// The line being pointed at, from the first station until the tool answers.
@@ -76,6 +93,17 @@ public final class StationGesture {
     return at;
   }
 
+  /// Whether From's station was just asked for as To, which is not a span that pointing gives.
+  public boolean single() {
+    return single;
+  }
+
+  /// The ranges that still need their stations: without a value, or with one that may not be for
+  /// the elements picked now.
+  public List<String> missing() {
+    return session.ranges().stream().filter(this::wanted).map(ToolClient.RangeState::name).toList();
+  }
+
   /// Follows the session: a new one starts over, and a line that changed keeps only the stations it
   /// still has.
   public void sync() {
@@ -91,12 +119,16 @@ public final class StationGesture {
       offered.clear();
       stop();
       if (asksForElement() && session.picks().stream().allMatch(p -> p.elements().isEmpty()))
-        phase = Phase.ELEMENT;
+        to(Phase.ELEMENT);
     }
     // The answer to a sent range decides what comes next.
     if (phase == Phase.SENDING) return;
-    if (line != null) follow();
-    else startOnNewLine();
+    if (session.linesUnknown()) typed();
+    else if (line != null) follow();
+    else {
+      if (phase == Phase.NUMBERS) stop();
+      startOnNewLine();
+    }
     offered.clear();
     offered.addAll(session.rangeLines());
   }
@@ -108,7 +140,22 @@ public final class StationGesture {
         .flatMap(ToolClient.RangeState::value);
   }
 
+  // Only a gesture that ran, or a tool whose steps were still to come, has a step to correct.
+  private void typed() {
+    if (phase == Phase.NUMBERS || phase == Phase.IDLE && !asksForElement()) return;
+    stop();
+    to(Phase.NUMBERS);
+  }
+
+  private boolean wanted(ToolClient.RangeState range) {
+    return range.value().isEmpty() || session.outdated(range.name());
+  }
+
   private void follow() {
+    if (session.linesUnknown()) {
+      typed();
+      return;
+    }
     var next = session.rangeLine(line.range()).orElse(null);
     // Stations typed while pointing are the answer, so the pointing is over.
     if (next == null || !value(line.range()).equals(valued)) {
@@ -118,7 +165,7 @@ public final class StationGesture {
     line = next;
     if (from.isPresent() && !next.holds(from.getAsLong())) {
       from = OptionalLong.empty();
-      phase = Phase.FROM;
+      to(Phase.FROM);
     }
     if (at.isPresent() && !next.holds(at.getAsLong())) at = OptionalLong.empty();
   }
@@ -127,7 +174,7 @@ public final class StationGesture {
   // stations.
   private void startOnNewLine() {
     if (session.placement() != null || !session.tool().handles().isEmpty()) return;
-    beginFirst(range -> range.value().isEmpty() && !offered.contains(range.name()));
+    beginFirst(range -> wanted(range) && !offered.contains(range.name()));
   }
 
   private boolean beginFirst(Predicate<ToolClient.RangeState> wanted) {
@@ -141,12 +188,19 @@ public final class StationGesture {
     stop();
     line = found;
     valued = value(range);
-    phase = Phase.FROM;
+    to(Phase.FROM);
     return true;
   }
 
+  private void to(Phase next) {
+    phase = next;
+    step++;
+    keyed = false;
+    single = false;
+  }
+
   private void stop() {
-    phase = Phase.IDLE;
+    to(Phase.IDLE);
     line = null;
     from = OptionalLong.empty();
     to = OptionalLong.empty();
@@ -157,14 +211,29 @@ public final class StationGesture {
   public void picked() {
     if (session.session() == null) return;
     stop();
-    if (session.placement() == null && !beginFirst(range -> range.value().isEmpty()))
-      beginFirst(range -> true);
+    // A tool sends a line only when it changes, so lines lost earlier may still be unknown.
+    if (session.linesUnknown()) typed();
+    else if (session.placement() == null) beginFirst(this::wanted);
     changed.run();
+  }
+
+  /// Takes the answer of a click that is still reading which element is there. It counts only while
+  /// the step it was made for is still on show: not after another step, session or pick editor.
+  public Consumer<String> elementClick() {
+    int asked = step;
+    return element -> {
+      if (element != null && step == asked) choose(element);
+    };
+  }
+
+  /// Something else took over the clicks, so a click still being read no longer answers.
+  public void interrupt() {
+    step++;
   }
 
   /// Picks the element clicked in the view, as the tool's only pick.
   public void choose(String element) {
-    if (phase != Phase.ELEMENT || session.busy()) return;
+    if (phase != Phase.ELEMENT || session.busy() || !allows.test("tools.pick")) return;
     session.pick(session.tool().picks().getFirst().name(), List.of(element), this::picked);
   }
 
@@ -182,14 +251,16 @@ public final class StationGesture {
     if (startRefusal() != null) return;
     var names = session.rangeLines();
     if (line != null) begin(names.get((names.indexOf(line.range()) + 1) % names.size()));
-    else if (!beginFirst(range -> range.value().isEmpty())) beginFirst(range -> true);
+    else if (!beginFirst(this::wanted)) beginFirst(range -> true);
     changed.run();
   }
 
+  /// The station under the mouse, or none. Moving off the line keeps a station that the arrows
+  /// chose, so that a place on a long line is not lost to a nudged mouse.
   public void pointAt(OptionalLong station) {
-    if (!pointing() || at.equals(station)) return;
-    at = station;
-    changed.run();
+    if (!pointing() || station.isEmpty() && keyed || at.equals(station)) return;
+    keyed = false;
+    move(station);
   }
 
   /// Moves the station under the keys by `by`. The first press puts it where the span begins.
@@ -200,7 +271,14 @@ public final class StationGesture {
       long now = at.getAsLong();
       next = now + Math.clamp(by, line.start() - now, line.end() - now);
     }
-    pointAt(OptionalLong.of(next));
+    keyed = true;
+    if (!at.equals(OptionalLong.of(next))) move(OptionalLong.of(next));
+  }
+
+  private void move(OptionalLong station) {
+    at = station;
+    if (station.isPresent() && !station.equals(from)) single = false;
+    changed.run();
   }
 
   /// Why Return can't set a station now, or null.
@@ -212,17 +290,21 @@ public final class StationGesture {
 
   /// Takes the station under the pointer as From, or as To, which sends the range.
   public void set() {
-    if (!pointing() || at.isEmpty()) return;
+    if (!pointing() || at.isEmpty() || !allows.test("tools.station-set")) return;
     if (phase == Phase.FROM) {
       from = at;
-      phase = Phase.TO;
+      to(Phase.TO);
+      changed.run();
+    } else if (at.equals(from)) {
+      // A double click or a repeated Return must not write a span of one. The dialog can.
+      single = true;
       changed.run();
     } else send();
   }
 
   private void send() {
     to = at;
-    phase = Phase.SENDING;
+    to(Phase.SENDING);
     changed.run();
     String asked = id;
     long first = from.getAsLong(), second = to.getAsLong();
@@ -234,7 +316,7 @@ public final class StationGesture {
             accepted -> answered(asked, accepted));
     if (!sent && phase == Phase.SENDING) {
       to = OptionalLong.empty();
-      phase = Phase.TO;
+      to(Phase.TO);
       changed.run();
     }
   }
@@ -243,27 +325,27 @@ public final class StationGesture {
     if (!asked.equals(session.session()) || phase != Phase.SENDING) return;
     if (!accepted) {
       to = OptionalLong.empty();
-      phase = Phase.TO;
+      to(Phase.TO);
       follow();
       changed.run();
       return;
     }
     stop();
-    boolean another = beginFirst(range -> range.value().isEmpty());
+    boolean another = beginFirst(this::wanted);
     changed.run();
     // The last station is the last thing the tool asked for, so it finishes the tool.
-    if (!another && complete()) session.commit();
+    if (!another && complete() && allows.test("tools.commit")) session.commit();
   }
 
-  /// Whether nothing is left for the builder to give: every pick has an element, every range has a
-  /// value, and the tool takes no handles and no drawing.
+  /// Whether nothing is left for the builder to give: every pick has an element, every range was
+  /// given since the last pick, and the tool takes no handles and no drawing.
   public boolean complete() {
     var tool = session.tool();
     return tool != null
         && tool.handles().isEmpty()
         && tool.gesture().isEmpty()
         && session.picks().stream().noneMatch(pick -> pick.elements().isEmpty())
-        && session.ranges().stream().allMatch(range -> range.value().isPresent());
+        && missing().isEmpty();
   }
 
   /// Walks back one step: from To to From, and from From to the pick.
@@ -272,14 +354,14 @@ public final class StationGesture {
   public boolean back() {
     if (phase == Phase.TO) {
       from = OptionalLong.empty();
-      phase = Phase.FROM;
+      to(Phase.FROM);
       changed.run();
       return false;
     }
     if (phase != Phase.FROM) return false;
     stop();
     boolean inView = asksForElement();
-    if (inView) phase = Phase.ELEMENT;
+    if (inView) to(Phase.ELEMENT);
     changed.run();
     return !inView && !session.picks().isEmpty();
   }

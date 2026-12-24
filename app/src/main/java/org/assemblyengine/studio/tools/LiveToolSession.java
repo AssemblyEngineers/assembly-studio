@@ -1,9 +1,11 @@
 package org.assemblyengine.studio.tools;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import javax.swing.Timer;
@@ -33,6 +35,9 @@ final class LiveToolSession {
   private List<PickState> picks;
   private List<RangeState> ranges;
   private List<ToolClient.RangeLine> lines;
+  private boolean linesUnknown;
+  // Ranges whose value here may be from before the last pick, or may not be the tool's.
+  private final Set<String> outdated = new HashSet<>();
 
   LiveToolSession(
       ToolClient client,
@@ -80,6 +85,28 @@ final class LiveToolSession {
   /// sends them again.
   void forgetLines() {
     lines = List.of();
+    linesUnknown = true;
+  }
+
+  boolean linesUnknown() {
+    return linesUnknown;
+  }
+
+  boolean outdated(String range) {
+    return outdated.contains(range);
+  }
+
+  void outdate(String range) {
+    outdated.add(range);
+  }
+
+  /// A tool keeps a range's value through a later pick, where it was given for other elements.
+  void outdateRanges() {
+    for (var range : ranges) outdated.add(range.name());
+  }
+
+  void given(String range) {
+    outdated.remove(range);
   }
 
   /// Takes the lines of a preview, and says whether they changed. A line is sent only when it
@@ -87,8 +114,10 @@ final class LiveToolSession {
   boolean takeLines(ToolClient.Preview preview) {
     if (!id.equals(preview.session())) return false;
     var before = lines;
+    boolean known = linesUnknown && preview.lines().isPresent();
     lines = preview.lines().orElse(lines);
-    return !before.equals(lines);
+    if (known) linesUnknown = false;
+    return known || !before.equals(lines);
   }
 
   HandlePoint point(String handle, long index) {
@@ -154,6 +183,7 @@ final class LiveToolSession {
     picks = state.picks().orElse(picks);
     ranges = state.ranges().orElse(ranges);
     lines = state.lines().orElse(lines);
+    if (state.lines().isPresent()) linesUnknown = false;
   }
 
   CompletableFuture<ToolClient.State> insert(String handle, long index, Point position) {

@@ -14,6 +14,7 @@ import java.util.concurrent.CompletionException;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.contracts.DesignFiles;
@@ -903,6 +904,19 @@ public final class ToolSession implements AutoCloseable {
         : live().lines().stream().filter(line -> line.range().equals(range)).findFirst();
   }
 
+  /// Whether an answer too large to send left the range lines unknown, until a reply or a preview
+  /// gives them again.
+  boolean linesUnknown() {
+    requireEdt();
+    return live() != null && live().linesUnknown();
+  }
+
+  /// Whether the value of `range` may not be what the builder gave for the elements picked now.
+  boolean outdated(String range) {
+    requireEdt();
+    return live() != null && live().outdated(range);
+  }
+
   public String message() {
     requireEdt();
     return message;
@@ -1190,7 +1204,8 @@ public final class ToolSession implements AutoCloseable {
     handled(
         worker,
         worker.insert(handle, index, position),
-        "The point wasn’t added. Check the coordinates and enter them again.",
+        failure -> "The point wasn’t added. Check the coordinates and enter them again.",
+        Effects.NONE,
         null,
         null);
   }
@@ -1203,7 +1218,8 @@ public final class ToolSession implements AutoCloseable {
     handled(
         worker,
         worker.remove(handle, index),
-        "The point wasn’t removed. Select a point that is still in the preview.",
+        failure -> "The point wasn’t removed. Select a point that is still in the preview.",
+        Effects.NONE,
         null,
         null);
   }
@@ -1247,12 +1263,24 @@ public final class ToolSession implements AutoCloseable {
     }
     if (!flushMoves(worker)) return;
     phase = Phase.CHANGING;
+    var kinds = spec.get().kinds();
     handled(
         worker,
         worker.pick(name, elements),
-        "The selection didn’t change. Check the selected elements and preview again.",
+        failure -> pickRefusal(name, kinds, failure),
+        new Effects(worker::outdateRanges, worker::outdateRanges),
         accepted,
         null);
+  }
+
+  private static String pickRefusal(String pick, List<String> kinds, Throwable failure) {
+    if (failure instanceof ServeError refusal
+        && refusal.getMessage().equals("Wrong kind")
+        && refusal.data().get("element") instanceof String element
+        && refusal.data().get("kind") instanceof String kind)
+      return "The element %s has the kind %s, and the %s pick takes %s."
+          .formatted(element, kind, pick, String.join(" or ", kinds));
+    return "The selection didn’t change. Check the selected elements and preview again.";
   }
 
   public void range(String name, String from, String to) {
@@ -1297,16 +1325,24 @@ public final class ToolSession implements AutoCloseable {
     handled(
         worker,
         worker.range(name, from, to),
-        "The range didn’t change. Check both endpoints and preview again.",
+        failure -> "The range didn’t change. Check both endpoints and preview again.",
+        new Effects(() -> worker.given(name), () -> worker.outdate(name)),
         answered == null ? null : () -> answered.accept(true),
         answered == null ? null : () -> answered.accept(false));
     return true;
   }
 
+  /// What a request leaves behind beside the reply's own state, when the tool took it and when an
+  /// answer too large to send leaves that unknown. Each runs before listeners hear of the reply.
+  private record Effects(Runnable taken, Runnable unknown) {
+    static final Effects NONE = new Effects(() -> {}, () -> {});
+  }
+
   private void handled(
       LiveToolSession worker,
       CompletableFuture<ToolClient.State> request,
-      String refusal,
+      Function<Throwable, String> refusal,
+      Effects effects,
       Runnable accepted,
       Runnable refused) {
     // A request refused because its connection was replaced has already ended the tool and said
@@ -1320,11 +1356,14 @@ public final class ToolSession implements AutoCloseable {
           if (!ownsWorker(worker)) return;
           phase = Phase.ACTIVE;
           if (failure != null) {
-            refused(worker, refusal, failure);
+            var cause = unwrap(failure);
+            if (cause instanceof ServeError.ResponseTooLarge) effects.unknown().run();
+            refused(worker, refusal.apply(cause), failure);
             if (refused != null && ownsWorker(worker)) refused.run();
             return;
           }
           worker.accept(state);
+          effects.taken().run();
           say("");
           if (accepted != null && ownsWorker(worker)) accepted.run();
         },

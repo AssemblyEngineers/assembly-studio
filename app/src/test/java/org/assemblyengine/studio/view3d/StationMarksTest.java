@@ -72,7 +72,7 @@ class StationMarksTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
       session[0] = worker.session();
-      stations[0] = new StationGesture(session[0], () -> {});
+      stations[0] = new StationGesture(session[0], command -> true, () -> {});
       session[0].onChange(stations[0]::sync);
       session[0].begin(LineWorker.TOOL, LineWorker.target());
     });

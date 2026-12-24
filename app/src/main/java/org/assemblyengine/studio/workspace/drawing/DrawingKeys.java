@@ -16,6 +16,7 @@ import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.tools.DrawingPrompt;
+import org.assemblyengine.studio.tools.StationGesture;
 import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.view3d.ToolLayer;
 import org.assemblyengine.studio.view3d.View3dPane;
@@ -120,9 +121,16 @@ final class DrawingKeys {
   }
 
   /// While a station is waited for, the arrows move it by one, Return takes it and Escape or
-  /// Backspace steps back.
+  /// Backspace steps back. Return at the element step does nothing, so that it cannot finish the
+  /// tool. An open pick editor owns all of these keys.
   private boolean dispatchStationKey(KeyEvent event) {
-    if (!layer.stations().pointing() || event.isShiftDown()) return false;
+    if (commands.picking() || event.isShiftDown()) return false;
+    if (layer.stations().phase() == StationGesture.Phase.ELEMENT
+        && event.getKeyCode() == KeyEvent.VK_ENTER) {
+      event.consume();
+      return true;
+    }
+    if (!layer.stations().pointing()) return false;
     String action =
         switch (event.getKeyCode()) {
           case KeyEvent.VK_RIGHT, KeyEvent.VK_UP -> "tools.station-next";

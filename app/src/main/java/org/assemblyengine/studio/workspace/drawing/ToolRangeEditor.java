@@ -8,6 +8,8 @@ import javax.swing.JComboBox;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.serve.ExactNumber;
@@ -28,6 +30,8 @@ final class ToolRangeEditor extends DialogScaffold {
   private List<ToolClient.RangeState> ranges;
   // The field whose arrow key is being dispatched, or null.
   private JTextField nudged;
+  // The field the message asks a number for, or null while it says something else.
+  private JTextField asked;
 
   /// @param lines the ranges that have a line in the world
   /// @param close runs once when the editor is closed, however it is closed
@@ -56,6 +60,8 @@ final class ToolRangeEditor extends DialogScaffold {
     update.run();
     bindNudge(from, context);
     bindNudge(to, context);
+    clearWhenNumber(from);
+    clearWhenNumber(to);
     from.addActionListener(event -> MenuBars.dispatch(context, "tools.range"));
     to.addActionListener(event -> MenuBars.dispatch(context, "tools.range"));
     intro("Use numbers such as -2, 0.5 or 1/3. This changes only the preview." + finishGuidance);
@@ -88,9 +94,40 @@ final class ToolRangeEditor extends DialogScaffold {
   }
 
   void message(String text, boolean hasDetails) {
+    asked = null;
     message.setText(text);
     details.setVisible(hasDetails);
     fit();
+  }
+
+  private void clearWhenNumber(JTextField field) {
+    field
+        .getDocument()
+        .addDocumentListener(
+            new DocumentListener() {
+              @Override
+              public void insertUpdate(DocumentEvent event) {
+                numberTyped(field);
+              }
+
+              @Override
+              public void removeUpdate(DocumentEvent event) {
+                numberTyped(field);
+              }
+
+              @Override
+              public void changedUpdate(DocumentEvent event) {}
+            });
+  }
+
+  private void numberTyped(JTextField field) {
+    if (field != asked) return;
+    try {
+      ExactNumber.parse(field.getText().strip());
+    } catch (IllegalArgumentException stillNot) {
+      return;
+    }
+    message("", false);
   }
 
   // Up and Down move a whole station in either field. Left and Right stay with the caret.
@@ -131,6 +168,7 @@ final class ToolRangeEditor extends DialogScaffold {
       nudged.setText(text.isEmpty() ? "0" : ExactNumber.parse(text).plus(by).canonical());
     } catch (IllegalArgumentException notANumber) {
       message("Enter a number to move it by one.", false);
+      asked = nudged;
     }
   }
 

@@ -57,6 +57,11 @@ final class CameraMouse extends MouseAdapter {
     /// The primary button went down and up on one spot, in pixels of the component.
     void click(int x, int y);
 
+    /// As [#click(int,int)], telling how many clicks this one makes with those just before it.
+    default void click(int x, int y, int count) {
+      click(x, y);
+    }
+
     /// The secondary button went down and up on one spot, in pixels of the component. Dragging with
     /// it orbits, so only a press that does not move asks for the menu.
     default void menu(int x, int y) {}
@@ -130,7 +135,7 @@ final class CameraMouse extends MouseAdapter {
     last = null;
     pressed = null;
     drag = Drag.NONE;
-    if (click) target.click(e.getX(), e.getY());
+    if (click) target.click(e.getX(), e.getY(), e.getClickCount());
     if (menu) target.menu(e.getX(), e.getY());
   }
 
