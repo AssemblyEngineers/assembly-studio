@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
+import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -101,6 +102,8 @@ class RealKitSaveSolveTest {
     solve();
     until("solved", () -> pending() == 0);
     openGrid(site);
+    // The count to compare with is the one answered for the opened kit, before it is typed in.
+    until("say who uses the kit", () -> titles().contains("Kit plateau_stone.aekit · 1 element"));
     var panel = view.editorPanel();
     edt(() -> {
       panel.selectPath(KIT);
@@ -116,6 +119,24 @@ class RealKitSaveSolveTest {
     });
 
     until("name the kit", () -> notice().equals("Saved plateau_stone.aekit · 1 element to solve"));
+  }
+
+  @Test
+  void aGridOpenedOverTheKitsTextSaysWhoUsesTheKit() throws Exception {
+    var site = open("test_panel north {\n  kit = \"kits/plateau_stone.aekit\"\n}\n");
+    until("know the site's element", () -> engine.elements().size() == 1);
+    edt(() -> {
+      view.editorPanel().open(KIT, 1, 1);
+      return null;
+    });
+    // Nothing the engine says changes once the text is open, so the pane has to ask.
+    until(
+        "check the opened kit",
+        () -> engine.buffer(KIT).isPresent() && engine.answeredCompile().isPresent());
+
+    openGrid(site);
+
+    until("say who uses the kit", () -> titles().contains("Kit plateau_stone.aekit · 1 element"));
   }
 
   @Test
@@ -188,6 +209,8 @@ class RealKitSaveSolveTest {
       view.run("proposal.accept");
       return null;
     });
+    // The window opens no file while it still writes the accepted results.
+    until("accept the set", () -> named(view, "solveAcceptanceComplete") != null);
   }
 
   private int pending() {

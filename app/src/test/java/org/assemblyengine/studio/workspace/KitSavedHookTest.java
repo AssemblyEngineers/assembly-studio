@@ -55,10 +55,15 @@ class KitSavedHookTest {
   void aSaveFromTheKitsTextIsToldOfAndADesignFilesIsNot() throws Exception {
     try (var site = KitSite.open(temporary, KitSite.TEXT)) {
       var told = new ArrayList<Path>();
+      // What the engine had heard of as each save was told of.
+      var heard = new ArrayList<List<String>>();
       site.openGrid();
       var panel = site.view.editorPanel();
       edt(() -> {
-        panel.onKitSaved(told::add);
+        panel.onKitSaved(file -> {
+          told.add(file);
+          heard.add(List.copyOf(site.engine.saves()));
+        });
         panel.selectPath(KitSite.KIT);
         ExtensionUiFixture.currentEditor(panel).append("# painted by hand\n");
         return null;
@@ -71,10 +76,12 @@ class KitSavedHookTest {
       });
       SwingTestSignals.awaitState(() -> !panel.unsavedKit(), "the kit's text to save");
       assertEquals(List.of(site.root.resolve(KitSite.KIT)), edt(() -> told));
+      assertEquals(List.of(List.of()), edt(() -> heard), "told before the engine hears of it");
 
       edt(() -> {
         panel.selectPath(Path.of("site.ae"));
         ExtensionUiFixture.currentEditor(panel).append("\n");
+        assertFalse(panel.unsavedKit(), "an unsaved design file is no unsaved kit");
         site.view.run("file.save");
         return null;
       });
