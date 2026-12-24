@@ -2157,9 +2157,10 @@ public final class ProposalController
 
   /// Makes the review again from the files and design cells as they are now, off the event thread.
   /// A read of the agent's saved files that failed is asked again, possibly of a different engine.
+  /// A solve under review, one or a set, is not compared: it has no checkpoint proposal to compare.
 
   void refresh() {
-    if (open.closed() || solves.single() != null) return;
+    if (open.closed() || solves.open()) return;
     if (!isOpen()) {
       if (review() != null) closeReview();
       return;
