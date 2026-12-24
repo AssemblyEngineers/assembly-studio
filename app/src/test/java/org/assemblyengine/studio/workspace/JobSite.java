@@ -211,6 +211,20 @@ public final class JobSite {
       storeResult = reply;
     }
 
+    /// Says that the offer made by [#offerDesignEdit] was made from its design open in a tab, which
+    /// a fresh tab holds at version 1.
+    public void madeFromOpenText() {
+      var changes =
+          org.assemblyengine.studio.json.Json.array(
+              org.assemblyengine.studio.json.Json.object(
+                      org.assemblyengine.studio.json.Json.object(storeResult).get("edit"))
+                  .get("documentChanges"));
+      for (var change : changes) {
+        var values = org.assemblyengine.studio.json.Json.object(change);
+        if (values.containsKey("version")) values.put("version", 1L);
+      }
+    }
+
     /// Makes the finished job's offer a survey's: two new data files and an edit that appends
     /// `block` to the element's design file.
     public void offerSurvey(Path site, Map<String, byte[]> proposed, String block)

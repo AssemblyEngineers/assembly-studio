@@ -224,6 +224,8 @@ public final class DesignHistory {
   // Confined to the event thread until the replay's file and editor results have been published.
   private ActiveReplay activeReplay;
   private boolean confirming;
+  // What an acceptance wrote, while its step is being recorded.
+  private Map<Path, String> written = Map.of();
 
   DesignHistory(
       Function<Path, AeEditor> open,
@@ -408,8 +410,21 @@ public final class DesignHistory {
       closedSaved.put(file, saved);
   }
 
+  /// Runs `publish`, which records the step of an acceptance that wrote `written`. The step expects
+  /// that text whatever the tabs show while it is recorded.
+  void recordingWritten(Map<Path, String> written, Runnable publish) {
+    // A tab closed while the files were written left the text from before them.
+    written.forEach(closedSaved::replace);
+    this.written = written;
+    try {
+      publish.run();
+    } finally {
+      this.written = Map.of();
+    }
+  }
+
   private void captureSaved(Step step) {
-    captureSaved(step, Map.of());
+    captureSaved(step, written);
   }
 
   private void captureSaved(Step step, Map<Path, String> published) {

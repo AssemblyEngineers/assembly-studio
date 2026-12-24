@@ -4,14 +4,20 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.SolverAcceptance;
 import org.assemblyengine.studio.proposal.SolverOffer;
+import org.assemblyengine.studio.workspace.editor.EditorFileOperations.DiskRead;
+import org.assemblyengine.studio.workspace.editor.EditorFileOperations.OpenDocument;
+import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
 
 /// One admitted solve, or every proposal of a review set together, accepted as one transaction.
 ///
@@ -19,17 +25,23 @@ import org.assemblyengine.studio.proposal.SolverOffer;
 /// reservation lasts through that answer, so close and quit stay blocked until the committed
 /// decision has been published; only then does `release` run.
 final class SolveAcceptanceRun {
+  /// The open tabs and their shared history, which an acceptance that rewrites an open file
+  /// reaches.
+  ///
+  /// @param show puts a tab's newly read text in it without a step of its typing history
+  /// @param follow has the open tabs follow the disk
+  record Tabs(OpenFiles files, DesignHistory history, Consumer<Tab> show, Runnable follow) {}
+
   private final Path siteRoot;
   private final EditorFileQueue queue;
   private final DiskActivity disk;
   private final LanguageServer lsp;
   private final Consumer<Runnable> answers;
   private final Runnable release;
-  private final Runnable followDisk;
+  private final Tabs tabs;
 
   /// @param answers posts the answer to the event thread
   /// @param release ends the editor's reservation, on the event thread, after the answer
-  /// @param followDisk has the open tabs take up the design files an acceptance rewrote
   SolveAcceptanceRun(
       Path siteRoot,
       EditorFileQueue queue,
@@ -37,14 +49,14 @@ final class SolveAcceptanceRun {
       LanguageServer lsp,
       Consumer<Runnable> answers,
       Runnable release,
-      Runnable followDisk) {
+      Tabs tabs) {
     this.siteRoot = siteRoot;
     this.queue = queue;
     this.disk = disk;
     this.lsp = lsp;
     this.answers = answers;
     this.release = release;
-    this.followDisk = followDisk;
+    this.tabs = tabs;
   }
 
   /// Accepts `requests` on the file thread, then answers `done` with what was accepted, or why
@@ -53,6 +65,8 @@ final class SolveAcceptanceRun {
       List<SolverOffer.Request> requests,
       SolverAcceptance.Host host,
       BiConsumer<List<SolverOffer>, WorkspaceEditApplier.Refused> done) {
+    var open = new HashMap<Path, OpenDocument>();
+    for (var tab : tabs.files().all()) open.put(tab.editor.file(), OpenDocument.capture(tab));
     queue.submit(deliver -> {
       WorkspaceEditApplier.Refused problem = null;
       List<SolverOffer> accepted = null;
@@ -67,8 +81,19 @@ final class SolveAcceptanceRun {
       }
       var failed = problem;
       var offers = accepted;
-      deliver.accept(answers, () -> publish(offers, failed, done));
+      var written = offers == null ? List.<DiskRead>of() : readBack(open, offers);
+      deliver.accept(answers, () -> publish(offers, written, failed, done));
     });
+  }
+
+  // The open files as this acceptance left them, read before this thread can write again.
+  private static List<DiskRead> readBack(Map<Path, OpenDocument> open, List<SolverOffer> offers) {
+    return destinations(offers).stream()
+        .map(open::get)
+        .filter(Objects::nonNull)
+        .map(OpenDocument::read)
+        .filter(read -> read.staged() != null)
+        .toList();
   }
 
   private static WorkspaceEditApplier.Refused refusal(
@@ -100,17 +125,35 @@ final class SolveAcceptanceRun {
 
   private void publish(
       List<SolverOffer> offers,
+      List<DiskRead> written,
       WorkspaceEditApplier.Refused failed,
       BiConsumer<List<SolverOffer>, WorkspaceEditApplier.Refused> done) {
     // Keep close and quit blocked through publication of the committed decision.
     try {
       if (failed == null) disk.recheck(destinations(offers));
       else disk.recheck();
-      done.accept(offers, failed);
+      var texts = new HashMap<Path, String>();
+      for (var read : written) {
+        texts.put(read.target().tab().editor.file(), read.staged().text());
+        take(read);
+      }
+      tabs.history().recordingWritten(texts, () -> done.accept(offers, failed));
     } finally {
       release.run();
     }
     if (failed == null) announce(offers);
+  }
+
+  /// Puts what was written in a tab as a replay does, so that the shared step is the last thing its
+  /// history holds and the write doesn't read as typing done after it. A tab with unsaved text
+  /// keeps it, and following the disk says its file changed.
+  private void take(DiskRead read) {
+    var tab = read.target().tab();
+    if (!tabs.files().all().contains(tab)
+        || tab.buffer.document() != read.target().document()
+        || OpenFiles.dirty(tab)) return;
+    tab.buffer.publishReload(read.staged());
+    tabs.show().accept(tab);
   }
 
   /// Tells the engine of the files it reads, lists new ones and reloads rewritten design files. A
@@ -126,7 +169,7 @@ final class SolveAcceptanceRun {
           !offer.data().isEmpty()
               || offer.edits().stream().anyMatch(SolverOffer.DesignEdit::creates);
     }
-    if (rewrote) followDisk.run();
+    if (rewrote) tabs.follow().run();
     if (created) disk.filesChanged();
   }
 

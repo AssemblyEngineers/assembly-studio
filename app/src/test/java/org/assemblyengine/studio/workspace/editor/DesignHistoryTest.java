@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.editor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -188,6 +189,26 @@ class DesignHistoryTest {
 
       assertEquals("second.ae changed after Studio asked. Nothing was undone.", told);
       assertEquals(0, replays);
+    });
+  }
+
+  // Plant: the step takes the text its tab still holds, and then takes the write for a later save.
+  @Test
+  void aStepRecordedForAWriteExpectsTheWrittenTextWhateverItsTabHoldsThen() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var accept =
+          new DesignHistory.Step(
+              "Accept solve",
+              List.of(first.file()),
+              (redo, discard, done) -> done.accept(null),
+              () -> {},
+              false,
+              null);
+      history.recordingWritten(Map.of(first.file(), "written"), () -> history.remember(accept));
+
+      firstSaved = "written";
+
+      assertNull(history.blocked(accept, false));
     });
   }
 
