@@ -98,6 +98,12 @@ public final class Studio implements StudioModule, ProfileSource {
                 Optional.empty(),
                 Optional::empty,
                 () -> context.jobs().solveOutOfDate())));
+    // Not on the toolbar, which the tools' own screenshots show: the palette reaches both.
+    registrations.add(
+        context.action(survey("survey-box", "Survey a box from test extension", "surveyed.ae")));
+    registrations.add(
+        context.action(
+            survey("survey-selection", "Survey the selection from test extension", "piece.ae")));
     registrations.add(
         context.pane(new Contributions.Pane("status", "Test extension", "right", () -> pane)));
     registrations.add(
@@ -114,6 +120,56 @@ public final class Studio implements StudioModule, ProfileSource {
     registrations.add(context.checkpointStore(".ae/fixture-test"));
     registrations.add(context.profile("terrain-section", this));
     registrations.add(context.tokens().listen(this::applyTheme));
+  }
+
+  /// The `copy_style` survey, of a drawn box into a new design file or of the selection into the
+  /// piece's.
+  private Contributions.Action survey(String id, String label, String path) {
+    var area = id.equals("survey-box") ? Jobs.SurveyArea.DRAWN_BOX : Jobs.SurveyArea.SELECTION;
+    return new Contributions.Action(
+        id,
+        label,
+        "Propose a kit and a deck that uses it.",
+        Optional.of("solve"),
+        Optional.empty(),
+        Optional::empty,
+        () -> {
+          var job =
+              context
+                  .jobs()
+                  .startSurvey(
+                      new Jobs.SurveyRequest("copy_style", area, Map.of("name", "surveyed"), path));
+          registrations.add(job);
+          registrations.add(
+              job.follow(update -> {
+                if (update.state().equals("done")) preview(job);
+              }));
+        });
+  }
+
+  /// Before is the site as it is. Proposed outlines the box the survey read.
+  private void preview(Jobs.OwnedJob job) {
+    var box = job.surveyedBox().orElseThrow();
+    var data = job.proposedData().orElseThrow();
+    var min = new Workspace.Point(box.min().x(), box.min().y(), box.min().z());
+    var max = new Workspace.Point(box.max().x() + 1, box.max().y() + 1, box.max().z() + 1);
+    data.preparePreview(() -> {
+      var files = data.files();
+      long bytes = 0;
+      for (var file : files) bytes += data.read(file, 65_536).length;
+      var surveyed =
+          new Viewport.Overlay(
+              List.of(
+                  new Viewport.Outline(
+                      min, max, "cad-selection", "stroke-selection", Viewport.LineStyle.DASHED)),
+              List.of(new Viewport.LegendEntry("Surveyed", "cad-selection")),
+              "Survey");
+      return new Jobs.Preview(
+          new Viewport.Overlay(List.of(), List.of(), "Survey"),
+          surveyed,
+          "Adds " + String.join(", ", files) + " (" + bytes + " bytes) and a deck.",
+          side -> {});
+    });
   }
 
   /// A dashed clearance line with its height, the box of an opening and a support to pick.
