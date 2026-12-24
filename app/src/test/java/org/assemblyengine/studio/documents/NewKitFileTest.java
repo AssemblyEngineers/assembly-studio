@@ -42,6 +42,20 @@ class NewKitFileTest {
   }
 
   @Test
+  void aFolderNoDesignCanNameOrStudioDoesNotReadIsRefused() {
+    for (var folder :
+        List.of("My Kits", "kits-old", "2024", "étage", "kits/Old", "_a", "a..b", "a.b.c"))
+      assertInstanceOf(NewKitFile.Refused.class, NewKitFile.spelled(folder, "wall"), folder);
+    assertInstanceOf(NewKitFile.Accepted.class, NewKitFile.spelled("kits.v2/a_1", "wall"));
+    // data, six folders and the file are the eight names Open kit and checkpoints walk.
+    assertInstanceOf(NewKitFile.Accepted.class, NewKitFile.spelled("a/b/c/d/e/f", "wall"));
+    assertEquals(
+        new NewKitFile.Refused(
+            "A kit can be at most 6 folders below data. Open kit and checkpoints read no deeper."),
+        NewKitFile.spelled("a/b/c/d/e/f/g", "wall"));
+  }
+
+  @Test
   void aNameThatDiffersOnlyInCaseFromAFilesIsTaken() throws IOException {
     Files.createDirectories(root.resolve("data/kits"));
     Files.writeString(root.resolve("data/kits/Wall.AEKIT"), "theirs");
