@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.proposal;
 
+import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -478,6 +480,42 @@ class SolverAcceptanceDesignTest {
       assertEquals(usual, Files.getPosixFilePermissions(site.resolve(folder)), folder);
   }
 
+  // Plant: decoding that puts a replacement character for a bad byte rewrites it in the design.
+  @Test
+  void aDesignThatIsNotReadableTextIsLeftAsItIs() throws Exception {
+    var latin = "post spur {\n}\n# \u00ff\n".getBytes(ISO_8859_1);
+    Files.write(site.resolve("other.ae"), latin);
+    var request =
+        solve(
+            List.of(
+                solved("answer", "solution", "new answer", DESIGN),
+                new WorkspaceEdit.DesignFile(
+                    uri("other.ae"), null, StoreDisk.hash(latin), List.of(insert(0, PROTECTION)))));
+
+    var refusal = assertThrows(SolverAcceptance.Refusal.class, () -> accept(request));
+
+    assertEquals(
+        "other.ae isn’t readable text, so Studio changed no files.",
+        SolverAcceptance.refusalMessage(refusal));
+    assertArrayEquals(latin, Files.readAllBytes(site.resolve("other.ae")));
+    assertFalse(Files.exists(site.resolve("data/solved/trunk.answer")));
+    assertEquals(0, checkpoints);
+  }
+
+  // Plant: a design put back from its backup takes the mode a new file gets.
+  @Test
+  void aDesignPutBackAfterAFailureKeepsItsPermissions() throws Exception {
+    var design = site.resolve("design.ae");
+    var ownerOnly = PosixFilePermissions.fromString("rw-------");
+    Files.setPosixFilePermissions(design, ownerOnly);
+
+    crashAt("solve", "synced");
+    proposal = Proposal.open(temp.resolve("checkpoints"), site);
+
+    assertEquals(DESIGN, read("design.ae"));
+    assertEquals(ownerOnly, Files.getPosixFilePermissions(design));
+  }
+
   // Plant: applying an edit without comparing its fingerprint puts it into text it was not made
   // for.
   @Test
@@ -693,6 +731,7 @@ class SolverAcceptanceDesignTest {
     assertTrue(said.contains("these files changed since: design.ae (earlier text in "), said);
     assertEquals(mine, read("design.ae"));
     assertFalse(Files.exists(site.resolve("walls.ae")), "the rest is put back");
+    assertFalse(Files.exists(site.resolve("data/solved")), "and the folder made for it is gone");
     assertFalse(Files.exists(site.resolve("data/solved/trunk.answer")));
     assertTrue(pending());
     var backup = said.substring(said.indexOf(".ae/solver-store-accept"), said.indexOf(')'));

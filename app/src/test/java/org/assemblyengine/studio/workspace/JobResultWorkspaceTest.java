@@ -984,6 +984,28 @@ class JobResultWorkspaceTest {
     awaitStatus("Survey accepted again.");
   }
 
+  // Plants: an edit or a new file the engine isn't told of, and new files nobody lists again.
+  @Test
+  void theEngineHearsOfTheFilesASurveyWritesAndNewOnesAreListedAgain() throws Exception {
+    var lsp = connectSolveStateEngine(site.resolve(JobSite.DATA).toUri().toString());
+    var listed = new AtomicInteger();
+    SwingUtilities.invokeAndWait(() -> {
+      // Only the accept itself is left to say what it wrote.
+      view.stopWatchingSiteForTest();
+      view.editorPanel().onSiteFilesChanged(listed::incrementAndGet);
+    });
+    channel.offerSurvey(site, Map.of("data/notes/read.txt", NOTE), GUARD);
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().surveyStarted(JobSite.DONE, "org.example.solver", "copy_style"));
+    preview(JobSite.DONE);
+
+    acceptSolve();
+
+    var heard = lsp.request("test/watched", Map.of()).get(5, TimeUnit.SECONDS);
+    assertEquals(Map.of("decks.ae", 2L, "read.txt", 1L), heard);
+    assertEquals(1, listed.get());
+  }
+
   // Plant: showing the diff of an edit against whatever the file holds now misleads the reviewer.
   @Test
   void anEditThatNoLongerFitsIsSaidSoInPlaceOfItsDiff() throws Exception {
@@ -2544,7 +2566,7 @@ class JobResultWorkspaceTest {
         script,
         """
         import json, sys
-        docs={}; event=None; changes=0
+        docs={}; event=None; changes=0; watched={}
         element=dict(name='crossing',kind='deck',component='kernel')
         span=dict(start=dict(line=0,character=0),end=dict(line=19,character=1))
         while True:
@@ -2560,12 +2582,14 @@ class JobResultWorkspaceTest {
             if method=='textDocument/didChange': changes+=1
           elif method=='workspace/didChangeWatchedFiles':
             for entry in p['changes']:
+              watched.setdefault(entry['uri'].rsplit('/',1)[1],entry['type'])
               if entry['uri']==sys.argv[1] and entry['type']==1: event=entry
           elif method=='ae/elements': r=dict(retained,elements=[dict(element,path='decks.ae',range=span,lowered=True)])
           elif method=='ae/workspace/members': r=dict(retained,compile=1,element=element,members=[],solved={'solution':'current' if event else 'absent'})
           elif method=='ae/workspace/settings': r=dict(retained,compile=1,groups=[])
           elif method=='ae/elementCells': r=dict(retained,runs=[])
           elif method=='test/observation': r=dict(event=event,changes=changes)
+          elif method=='test/watched': r=watched
           elif method=='exit': break
           if 'id' in m:
             b=json.dumps(dict(jsonrpc='2.0',id=m['id'],result=r)).encode()
