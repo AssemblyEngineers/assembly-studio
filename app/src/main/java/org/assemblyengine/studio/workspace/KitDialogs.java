@@ -118,8 +118,10 @@ final class KitDialogs {
     return dialog;
   }
 
+  /// @param kit the name of the kit's file, for the heading
   /// @param at the cell of `section` on the path
   static KitForm duplicate(
+      String kit,
       Contributions.Section section,
       KitDetails.Spot at,
       Set<String> names,
@@ -143,7 +145,10 @@ final class KitDialogs {
             .full(lost);
     var dialog =
         new KitForm(
-            "Copy the section " + section.name(), "Duplicate", DialogScaffold.Risk.ORDINARY, form);
+            "Copy the section " + section.name() + " of " + kit,
+            "Duplicate",
+            DialogScaffold.Risk.ORDINARY,
+            form);
     dialog.dialog().initialFocus(name);
     Runnable say =
         () -> {
@@ -158,8 +163,9 @@ final class KitDialogs {
     dialog.onSubmit(
         () -> {
           var wrong = nameProblem(name.getText(), names, "section");
-          if (wrong == null) wrong = numberProblem("Width", width, 1, MAX_SIDE);
-          if (wrong == null) wrong = numberProblem("Height", height, 1, MAX_SIDE);
+          if (wrong == null) wrong = sideProblem("Width", width, section.width(), section.name());
+          if (wrong == null)
+            wrong = sideProblem("Height", height, section.height(), section.name());
           if (wrong != null) return wrong;
           return KitChanges.moved(section, at, number(width), number(height)).isEmpty()
               ? KitChanges.cutOff(section.name(), at)
@@ -174,7 +180,7 @@ final class KitDialogs {
   /// made.
   private static String lostCells(
       Contributions.Section section, KitDetails.Spot at, int width, int height) {
-    if (width < 1 || width > MAX_SIDE || height < 1 || height > MAX_SIDE) return "";
+    if (!aSide(width, section.width()) || !aSide(height, section.height())) return "";
     if (KitChanges.moved(section, at, width, height).isEmpty()) return "";
     long lost = KitChanges.lost(section, width, height);
     if (lost == 0) return "";
@@ -183,7 +189,9 @@ final class KitDialogs {
     return cells + section.name() + are + " outside this size and won’t be in the copy.";
   }
 
+  /// Its button stays unavailable until `uses` has said what names the section.
   static KitForm rename(
+      String kit,
       String section,
       Set<String> names,
       KitUsesPanel uses,
@@ -192,10 +200,13 @@ final class KitDialogs {
     var name = field(NAME, section);
     var form = FormLayout.form().field("Name", name).full(uses);
     var dialog =
-        new KitForm("Rename the section " + section, "Rename", DialogScaffold.Risk.ORDINARY, form);
+        new KitForm(
+            "Rename the section " + section + " of " + kit,
+            "Rename",
+            DialogScaffold.Risk.ORDINARY,
+            form);
     dialog.dialog().initialFocus(name);
-    // What it lists arrives after the dialog has taken its size.
-    uses.onShown(() -> dialog.dialog().fit());
+    holdFor(dialog, uses);
     dialog.onSubmit(
         () ->
             name.getText().strip().equals(section)
@@ -207,21 +218,27 @@ final class KitDialogs {
   }
 
   /// The button stays unavailable until `uses` has said what names the section.
-  static KitForm delete(String section, KitUsesPanel uses, KitForm.Change change, Runnable made) {
+  static KitForm delete(
+      String kit, String section, KitUsesPanel uses, KitForm.Change change, Runnable made) {
     var form = FormLayout.form().full(uses);
     var dialog =
         new KitForm(
-            "Delete the section " + section + "?",
+            "Delete the section " + section + " of " + kit + "?",
             "Delete",
             DialogScaffold.Risk.LOCAL_DESTRUCTIVE,
             form);
+    holdFor(dialog, uses);
+    dialog.onSubmit(() -> null, () -> change, made);
+    return dialog;
+  }
+
+  private static void holdFor(KitForm dialog, KitUsesPanel uses) {
     dialog.action().setEnabled(false);
     uses.onShown(() -> {
       dialog.action().setEnabled(true);
+      // What it lists arrives after the dialog has taken its size.
       dialog.dialog().fit();
     });
-    dialog.onSubmit(() -> null, () -> change, made);
-    return dialog;
   }
 
   /// @param taken the names of the kit's roles and braces
@@ -319,6 +336,18 @@ final class KitDialogs {
     var name = typed.strip();
     if (!KitChanges.isName(name)) return BAD_NAME;
     return taken.contains(name) ? "The kit already has a " + kind + " called " + name + "." : null;
+  }
+
+  /// Whether a copy may be `cells` across or down: within the limit, or what the section it copies
+  /// already is.
+  private static boolean aSide(int cells, int own) {
+    return cells == own || cells >= 1 && cells <= MAX_SIDE;
+  }
+
+  private static String sideProblem(String label, JTextField field, int own, String section) {
+    if (aSide(number(field), own)) return null;
+    var wrong = label + " must be a whole number from 1 to " + MAX_SIDE;
+    return own > MAX_SIDE ? wrong + ", or " + own + " as in " + section + "." : wrong + ".";
   }
 
   private static String numberProblem(String label, JTextField field, int least, int most) {

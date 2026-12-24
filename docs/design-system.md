@@ -39,16 +39,18 @@ Magenta belongs to the selected element and blue to the interface. Do not use ei
 naming a role.
 
 A kit is made and given its sections and roles from Studio. Each of those commands asks in a
-`compact` dialog and makes one step of the kit's text, which Undo takes back. New section and Add
-role also sit at the end of the grid's Sections and Paints headings as quiet buttons with a plus,
-and the section list's menu, F2 and Delete reach Duplicate, Rename and Delete. Duplicate section
-asks for the copy's name, width and height, and says in `warning-text` how many painted cells a
-smaller size leaves out before the copy is made. A kit with no section shows the empty state in
-place of the grid, with New section and Add role. Its actions are secondary buttons, since the
-toolbar offers no next step for a kit, and Save kit joins the header while there is something to
-save. Delete section is the one destructive dialog, so Cancel is its default. Both it and Rename
-section list the elements whose design files name the section before their button works, and say
-what Studio can't see from the text.
+`compact` dialog and makes one step of the kit's text, which Undo takes back. A dialog about a
+section or a role names its kit in the heading. New section and Add role also sit at the end of the
+grid's Sections and Paints headings as quiet buttons with a plus. Those buttons, like the ones on a
+kit's empty page, act on the kit of their own pane wherever the keys are, and a blocked one gives
+that kit's reason. The section list's menu, F2 and Delete reach Duplicate, Rename and Delete.
+Duplicate section asks for the copy's name, width and height, and says in `warning-text` how many
+painted cells a smaller size leaves out before the copy is made. A kit with no section shows the
+empty state in place of the grid, with New section and Add role. Its actions are secondary buttons,
+since the toolbar offers no next step for a kit, and Save kit joins the header while there is
+something to save. Delete section is the one destructive dialog, so Cancel is its default. Both it
+and Rename section list the elements whose design files name the section before their button works,
+and say that Studio doesn't look in locked libraries and what it can't see from the text.
 
 The grid of a `.aekit` kit paints with `kit-paint-1` to `kit-paint-26`, one for each letter a legend
 can give. A paint takes the color of its place in the file, roles first and then braces, so a file

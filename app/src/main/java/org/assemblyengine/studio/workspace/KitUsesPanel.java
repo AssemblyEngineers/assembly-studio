@@ -17,8 +17,9 @@ final class KitUsesPanel extends StudioPanel {
   static final String NAME = "kitUses";
 
   private static final String LIMITS =
-      "Studio reads this from the text of the design files. It can’t see a section or a kit that a"
-          + " component picks by itself, such as a deck section chosen by width.";
+      "Studio reads this from the text of the site’s design files. It doesn’t look in locked"
+          + " libraries, and it can’t see a section or a kit that a component picks by itself, such"
+          + " as a deck section chosen by width.";
 
   private final String section;
   private final String after;

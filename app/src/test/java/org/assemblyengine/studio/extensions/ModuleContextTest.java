@@ -428,15 +428,22 @@ class ModuleContextTest {
       assertEquals(List.of("kit.new-section"), services.hostRuns);
       assertThrows(IllegalStateException.class, () -> context.runHostAction("kit.new"));
     } finally {
-      edt(() -> {
-        context.runHostAction("kit.new");
-        context.close();
-        return null;
-      });
+      var failures = new ArrayList<Throwable>();
+      var handler = Thread.getDefaultUncaughtExceptionHandler();
+      Thread.setDefaultUncaughtExceptionHandler((thread, failure) -> failures.add(failure));
+      try {
+        edt(() -> {
+          context.runHostAction("kit.new");
+          context.close();
+          return null;
+        });
+        edt(() -> null);
+      } finally {
+        Thread.setDefaultUncaughtExceptionHandler(handler);
+      }
+      assertEquals(List.of(), failures, "a module gone by then asks for nothing, quietly");
     }
-    edt(() -> null);
-    assertEquals(
-        List.of("kit.new-section"), services.hostRuns, "a module gone by then asks for nothing");
+    assertEquals(List.of("kit.new-section"), services.hostRuns);
   }
 
   @Test

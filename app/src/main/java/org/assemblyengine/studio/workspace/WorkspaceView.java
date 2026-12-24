@@ -1081,8 +1081,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return workflow;
   }
 
-  /// What the window answers and follows for the design file workflow. The window as the commands
-  /// that make and change kits see it.
+  /// The window as the commands that make and change kits see it.
   private final class KitWindow implements KitCommands.Window {
     @Override
     public Path root() {
@@ -1162,6 +1161,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
   }
 
+  /// What the window answers and follows for the design file workflow.
   private final class DesignFileCoordination implements DesignFileWorkflow.Coordination {
     @Override
     public boolean agentWriting() {
@@ -4494,7 +4494,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         lsp,
         new KitTabs(editor, documents, dock),
         worldScene,
-        () -> inputs == null ? null : inputs.blockListFile());
+        () -> inputs == null ? null : inputs.blockListFile(),
+        kitCommands);
   }
 
   private record KitTabs(EditorPanel editor, DocumentActions documents, DockHost dock)

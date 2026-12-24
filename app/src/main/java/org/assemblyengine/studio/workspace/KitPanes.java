@@ -381,12 +381,15 @@ final class KitPanes implements AutoCloseable {
     return new KitView.Host() {
       @Override
       public String unavailableReason(String actionId) {
-        return places.commands().unavailableReason(actionId);
+        return KitCommands.changesAKit(actionId)
+            ? places.kits().reason(actionId, own(document))
+            : places.commands().unavailableReason(actionId);
       }
 
       @Override
       public void run(String actionId) {
-        MenuBars.dispatch(places.commands(), actionId);
+        if (KitCommands.changesAKit(actionId)) places.kits().run(actionId, own(document));
+        else MenuBars.dispatch(places.commands(), actionId);
       }
 
       @Override
@@ -416,6 +419,11 @@ final class KitPanes implements AutoCloseable {
         saveDocument(document);
       }
     };
+  }
+
+  /// The target of the kit at `document`, for the buttons of its own pane.
+  private Optional<Target> own(Path document) {
+    return Optional.ofNullable(open.get(document)).map(OpenKit::target);
   }
 
   private void gridReady(Path document, Path relative, KitEditor editor) {

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.kits;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 import java.awt.KeyboardFocusManager;
+import java.awt.event.HierarchyEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -91,6 +92,11 @@ public final class KitView extends StudioPanel {
     setName("kitView");
     setOpaque(false);
     getAccessibleContext().setAccessibleName("Kit " + shownPath);
+    addHierarchyListener(event -> {
+      // Asked again each time it comes back, later, since what is shown may be rebuilt.
+      if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && isShowing())
+        SwingUtilities.invokeLater(this::refresh);
+    });
   }
 
   /// Shows the kit now and follows its text and the engine.

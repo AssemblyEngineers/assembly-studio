@@ -34,7 +34,7 @@ import org.assemblyengine.studio.workspace.site.CommandBindings;
 /// its text's history, saved and undone as painting is, and a new kit is a new file.
 ///
 /// The section and role commands act on the kit whose pane holds the keys, or else the one on
-/// screen. Used on the event thread.
+/// screen. A button in a kit's own pane acts on that kit. Used on the event thread.
 final class KitCommands {
   static final String NEW = "kit.new";
   static final String NEW_SECTION = "kit.new-section";
@@ -105,11 +105,27 @@ final class KitCommands {
 
   void bind(CommandBindings commands) {
     commands.bind(NEW, this::newKit, this::newKitReason);
-    commands.bind(NEW_SECTION, this::newSection, () -> kitReason(false));
-    commands.bind(DUPLICATE, this::duplicate, () -> kitReason(true));
-    commands.bind(RENAME, this::rename, () -> kitReason(true));
-    commands.bind(DELETE, this::delete, () -> kitReason(true));
-    commands.bind(ADD_ROLE, this::addRole, () -> kitReason(false));
+    for (var command : List.of(NEW_SECTION, DUPLICATE, RENAME, DELETE, ADD_ROLE))
+      commands.bind(command, () -> run(command, target()), () -> reason(command, target()));
+  }
+
+  /// Whether `command` changes one kit's sections or roles, and so is asked about that kit.
+  static boolean changesAKit(String command) {
+    return List.of(NEW_SECTION, DUPLICATE, RENAME, DELETE, ADD_ROLE).contains(command);
+  }
+
+  /// Runs a command that changes a kit on `target`, or says why it can't.
+  void run(String command, Optional<KitPanes.Target> target) {
+    var asked = asked(command, target);
+    if (asked == null) return;
+    switch (command) {
+      case NEW_SECTION -> newSection(asked);
+      case DUPLICATE -> duplicate(asked);
+      case RENAME -> rename(asked);
+      case DELETE -> delete(asked);
+      case ADD_ROLE -> addRole(asked);
+      default -> throw new IllegalArgumentException("Not a command on a kit: " + command);
+    }
   }
 
   void close() {
@@ -126,13 +142,11 @@ final class KitCommands {
     return busy != null ? busy : EngineKits.unready(window.language().state());
   }
 
-  /// Why the kit's sections or roles can't be changed now, or null when they can.
-  ///
-  /// @param section whether the change needs a section to act on
-  private String kitReason(boolean section) {
+  /// Why `command` can't change the sections or roles of `chosen` now, or null when it can.
+  String reason(String command, Optional<KitPanes.Target> chosen) {
     if (closed) return "This site is closed.";
     if (window.demo()) return DEMO;
-    var target = target().orElse(null);
+    var target = chosen.orElse(null);
     if (target == null) return NO_KIT;
     if (target.readOnly() != null) return target.readOnly();
     var locked = target.text().locked();
@@ -140,7 +154,7 @@ final class KitCommands {
     var reading = target.text().reading();
     return switch (reading) {
       case EngineKits.Grids grids -> {
-        if (!section) yield null;
+        if (!needsSection(command)) yield null;
         if (grids.kit().sections().isEmpty()) yield "This kit has no sections yet.";
         yield target.view().selectedSection().isPresent() ? null : NO_SECTION;
       }
@@ -155,17 +169,21 @@ final class KitCommands {
     return kits == null ? Optional.empty() : kits.target();
   }
 
+  private static boolean needsSection(String command) {
+    return !command.equals(NEW_SECTION) && !command.equals(ADD_ROLE);
+  }
+
   /// The kit a command acts on and what it reads as, or null with the reason said.
-  private Asked asked(boolean section) {
+  private Asked asked(String command, Optional<KitPanes.Target> chosen) {
     if (raiseOpenDialog()) return null;
-    var reason = kitReason(section);
+    var reason = reason(command, chosen);
     if (reason != null) {
       window.say(reason);
       return null;
     }
-    var target = target().orElseThrow();
+    var target = chosen.orElseThrow();
     var grids = (EngineKits.Grids) target.text().reading();
-    var name = section ? target.view().selectedSection().orElseThrow() : null;
+    var name = needsSection(command) ? target.view().selectedSection().orElseThrow() : null;
     return new Asked(target, grids, name);
   }
 
@@ -197,9 +215,7 @@ final class KitCommands {
     }
   }
 
-  private void newSection() {
-    var asked = asked(false);
-    if (asked == null) return;
+  private void newSection(Asked asked) {
     var names = asked.sections();
     var added = new String[1];
     var form =
@@ -224,14 +240,13 @@ final class KitCommands {
     show("New section", form);
   }
 
-  private void duplicate() {
-    var asked = asked(true);
-    if (asked == null) return;
+  private void duplicate(Asked asked) {
     var section = asked.chosen();
     var at = asked.grids().details().spots().get(asked.grids().kit().sections().indexOf(section));
     var copy = new String[1];
     var form =
         KitDialogs.duplicate(
+            asked.file(),
             section,
             at,
             asked.sections(),
@@ -249,9 +264,7 @@ final class KitCommands {
     show("Duplicate section", form);
   }
 
-  private void rename() {
-    var asked = asked(true);
-    if (asked == null) return;
+  private void rename(Asked asked) {
     var section = asked.section();
     var uses =
         new KitUsesPanel(
@@ -262,6 +275,7 @@ final class KitCommands {
     var renamed = new String[1];
     var form =
         KitDialogs.rename(
+            asked.file(),
             section,
             asked.sections(),
             uses,
@@ -277,9 +291,7 @@ final class KitCommands {
     show("Rename section", form);
   }
 
-  private void delete() {
-    var asked = asked(true);
-    if (asked == null) return;
+  private void delete(Asked asked) {
     var section = asked.section();
     var uses =
         new KitUsesPanel(
@@ -289,6 +301,7 @@ final class KitCommands {
                 + " will no longer find it. Undo brings the section back.");
     var form =
         KitDialogs.delete(
+            asked.file(),
             section,
             uses,
             asked.change("Delete section", KitChanges.deleteSection(section)),
@@ -339,9 +352,7 @@ final class KitCommands {
     return sources;
   }
 
-  private void addRole() {
-    var asked = asked(false);
-    if (asked == null) return;
+  private void addRole(Asked asked) {
     var list = window.blockList();
     window.read(() -> blocks(list), blocks -> addRole(asked, blocks));
   }
@@ -440,8 +451,10 @@ final class KitCommands {
       Consumer<Path> written) {
     var done = new CompletableFuture<Optional<String>>();
     var root = window.root();
+    // A kit that is open is copied as its tab holds it, which is what the builder sees.
+    var held = from == null ? Optional.<String>empty() : window.openText(from.file());
     window.read(
-        () -> prepare(root, asked, from),
+        () -> prepare(root, asked, from, held),
         prepared -> {
           if (prepared.refused() != null) done.complete(Optional.of(prepared.refused()));
           else read(prepared, from, wanted, written, done);
@@ -449,7 +462,8 @@ final class KitCommands {
     return done;
   }
 
-  private static Prepared prepare(Path root, KitDialogs.NewKit asked, KitFiles.Entry from) {
+  private static Prepared prepare(
+      Path root, KitDialogs.NewKit asked, KitFiles.Entry from, Optional<String> held) {
     var checked = NewKitFile.check(root, asked.folder(), asked.name());
     if (checked instanceof NewKitFile.Refused refused) return Prepared.refused(refused.reason());
     var file = ((NewKitFile.Accepted) checked).file();
@@ -457,10 +471,14 @@ final class KitCommands {
     if (from == null) return new Prepared(file, KitChanges.emptyKit(name), null);
     try {
       var source = root.resolve(from.file());
-      if (Files.size(source) > MAX_BYTES)
-        return Prepared.refused(from.shownPath() + " is too large to copy.");
-      return KitChanges.copiedKit(Files.readString(source, StandardCharsets.UTF_8), name)
-          .map(text -> new Prepared(file, text, null))
+      long size =
+          held.isPresent()
+              ? held.get().getBytes(StandardCharsets.UTF_8).length
+              : Files.size(source);
+      if (size > MAX_BYTES) return Prepared.refused(from.shownPath() + " is too large to copy.");
+      var text = held.isPresent() ? held.get() : Files.readString(source, StandardCharsets.UTF_8);
+      return KitChanges.copiedKit(text, name)
+          .map(copy -> new Prepared(file, copy, null))
           .orElseGet(() ->
               Prepared.refused(from.shownPath() + " has no kit entry, so it can’t be copied."));
     } catch (IOException | RuntimeException unreadable) {

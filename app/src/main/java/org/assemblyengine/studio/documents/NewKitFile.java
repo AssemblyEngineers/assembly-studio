@@ -11,9 +11,13 @@ import java.util.regex.Pattern;
 
 /// Names and creates a kit file under the site's `data/`, as [NewDesignFile] does a design file. A
 /// kit is data a design names, so it stays out of the folders whose files the engine's solvers
-/// write.
+/// write, and takes only a path a design can name and Studio reads.
 public final class NewKitFile {
   private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9_]*+");
+  // A segment of the engine's data path, without which a design gets AE2340 malformed_path.
+  private static final Pattern FOLDER = Pattern.compile("[a-z][a-z0-9_]*+(?:\\.[a-z0-9_]++)?+");
+  // The names from the site to a kit that Open kit walks to and a checkpoint holds.
+  private static final int MAX_NAMES = 8;
   private static final int MAX_NAME_BYTES = 255;
   private static final String SUFFIX = ".aekit";
 
@@ -69,6 +73,12 @@ public final class NewKitFile {
                 + top.toLowerCase(Locale.ROOT)
                 + " holds what solvers write. Choose another folder.");
     }
+    // data and the file are two of the names.
+    if (names.size() > MAX_NAMES - 2)
+      return new Refused(
+          "A kit can be at most "
+              + (MAX_NAMES - 2)
+              + " folders below data. Open kit and checkpoints read no deeper.");
     parts.addAll(names);
     return null;
   }
@@ -80,6 +90,12 @@ public final class NewKitFile {
       return new Refused("A folder’s name can’t start with a dot. A kit stays under data.");
     if (part.getBytes(StandardCharsets.UTF_8).length > MAX_NAME_BYTES)
       return new Refused("A folder name is too long. Shorten it to 255 bytes or fewer.");
+    if (!FOLDER.matcher(part).matches())
+      return new Refused(
+          "A design can’t name a kit in "
+              + part
+              + ". A folder’s name starts with a lowercase letter and holds lowercase letters,"
+              + " digits and underscores, with at most one dot before an ending.");
     return null;
   }
 

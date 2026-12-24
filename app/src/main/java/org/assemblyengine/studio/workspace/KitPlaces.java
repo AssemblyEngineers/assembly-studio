@@ -29,6 +29,7 @@ import org.assemblyengine.studio.workspace.dock.PaneRegistry;
 /// @param tabs the window's editor tabs, which hold the text of each `.aekit` file
 /// @param world the scene of the 3D view, whose textures the previews of kits draw blocks with
 /// @param blockList the site's block list, or null while it has none
+/// @param kits what the buttons of a kit's pane ask to change that kit
 record KitPlaces(
     PaneRegistry panes,
     DockHost dock,
@@ -40,7 +41,8 @@ record KitPlaces(
     LanguageServer language,
     Tabs tabs,
     SceneSource world,
-    Supplier<Path> blockList) {
+    Supplier<Path> blockList,
+    KitCommands kits) {
   /// The editor tabs, as a kit's grid needs them. A `.aekit` file's tab holds its document, and the
   /// grid is another view of it.
   interface Tabs {

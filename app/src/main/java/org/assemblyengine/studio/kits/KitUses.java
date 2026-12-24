@@ -57,7 +57,7 @@ public final class KitUses {
     for (var placed : blocks) {
       if (!names(placed.block().body(), "", section)) continue;
       var users = new ArrayList<String>();
-      var kits = kits(placed.block(), blocks, users, new HashSet<>());
+      var kits = kits(placed.block(), blocks, kit, users, new HashSet<>());
       if (!kits.known().isEmpty() && !kits.known().contains(kit) && !kits.unknown()) continue;
       uses.add(
           new Use(
@@ -73,8 +73,9 @@ public final class KitUses {
   /// The kits an element draws from, and whether it or one of those that use it names none.
   private record Kits(Set<String> known, boolean unknown) {}
 
+  /// The kits of `block`, adding to `users` those whose type it is and that may take `kit`.
   private static Kits kits(
-      Block block, List<Placed> blocks, List<String> users, Set<Block> followed) {
+      Block block, List<Placed> blocks, String kit, List<String> users, Set<Block> followed) {
     var own = strings(block.body()).filter(text -> text.endsWith(".aekit")).toList();
     if (!own.isEmpty()) return new Kits(Set.copyOf(own), false);
     var known = new HashSet<String>();
@@ -85,8 +86,9 @@ public final class KitUses {
       var other = placed.block();
       if (followed.contains(other) || !isOfType(other, block.name())) continue;
       used = true;
-      users.add(other.name());
-      var its = kits(other, blocks, new ArrayList<>(), followed);
+      var its = kits(other, blocks, kit, new ArrayList<>(), followed);
+      // One that names another kit is not touched.
+      if (its.known().contains(kit) || its.unknown()) users.add(other.name());
       known.addAll(its.known());
       unknown |= its.unknown();
     }

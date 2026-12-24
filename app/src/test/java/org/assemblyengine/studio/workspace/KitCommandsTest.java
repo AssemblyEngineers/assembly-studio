@@ -18,6 +18,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -35,8 +36,14 @@ import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.documents.NewKitFile;
+import org.assemblyengine.studio.kits.KitChanges;
+import org.assemblyengine.studio.kits.KitDetails;
+import org.assemblyengine.studio.kits.KitUses;
+import org.assemblyengine.studio.kits.KitView;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -268,7 +275,7 @@ class KitCommandsTest {
       for (var refused :
           List.of(
               new String[] {"kits", "wall", "data/kits/wall.aekit already exists."},
-              new String[] {"Kits", "other", "A folder named kits already exists"},
+              new String[] {"Kits", "other", "A design can’t name a kit in Kits."},
               new String[] {"solved", "other", "data/solved holds what solvers write."},
               new String[] {"stores/deep", "other", "data/stores holds what solvers write."},
               new String[] {"..", "other", "A folder’s name can’t start with a dot."},
@@ -551,6 +558,15 @@ class KitCommandsTest {
         offered.set(shown.primaryButton().isEnabled());
         dialog.set(shown);
       });
+      edt(() -> {
+        var list = site.view.kitPanes().editors().getFirst().sections();
+        for (var key : List.of("shift F10", "CONTEXT_MENU")) {
+          var bound = list.getInputMap().get(KeyStroke.getKeyStroke(key));
+          assertNotNull(bound, "the section menu has no " + key);
+          assertNotNull(list.getActionMap().get(bound), key);
+        }
+        return null;
+      });
       pressOnSections(site, "F2");
       awaitState(() -> dialog.get() != null, "the rename dialog");
       edt(() -> {
@@ -567,6 +583,267 @@ class KitCommandsTest {
       awaitState(() -> dialog.get().primaryButton().isEnabled(), "Delete");
       assertEquals("Delete", edt(() -> dialog.get().primaryButton().getText()));
     }
+  }
+
+  @Test
+  void aKitsOwnButtonsAreAboutThatKitWhereverTheKeysAre() throws Exception {
+    try (var site = open(KIT, TEXT)) {
+      var blank = Path.of("data/kits/blank.aekit");
+      Files.writeString(site.root().resolve(blank), KitChanges.emptyKit("blank"));
+      edt(() -> site.view.kitPanes().openKit(blank, true));
+      awaitState(() -> site.pane(blank, "kit.new-section") != null, "the empty kit", 30);
+      site.openGrid();
+
+      // The empty kit's page is behind the grid, which the keys and the menus would act on.
+      var page = edt(() -> (JButton) site.pane(blank, "kit.new-section"));
+      var asked = site.clicked(page);
+      assertEquals("Add a section to blank.aekit", edt(asked::headingText));
+      edt(() -> {
+        asked.dismiss();
+        return null;
+      });
+
+      // And the grid is behind the page, after its text changed there.
+      edt(() -> site.view.kitPanes().openKit(blank, true));
+      edt(() -> {
+        site.view.editorPanel().open(KIT);
+        return null;
+      });
+      awaitState(() -> KIT.equals(site.view.editorPanel().currentFile()), "the kit's text");
+      edt(() -> {
+        site.view.editorPanel().selectedEditor().area().append("# more\n");
+        return null;
+      });
+      var plus =
+          edt(() -> (JButton) named(site.view.kitPanes().editors().getFirst(), "kit.add-role"));
+      awaitState(() -> Buttons.acts(plus), "the grid's button");
+      var other = site.clicked(plus);
+      assertEquals("Add a role to wall.aekit", edt(other::headingText));
+    }
+  }
+
+  @Test
+  void aKitsButtonsAreAskedAgainWhenItsGridComesBack() throws Exception {
+    try (var site = open(KIT, TEXT)) {
+      site.openGrid();
+      var plus =
+          edt(() -> (JButton) named(site.view.kitPanes().editors().getFirst(), "kit.add-role"));
+      edt(() -> {
+        site.view.editorPanel().open(KIT);
+        return null;
+      });
+      awaitState(() -> KIT.equals(site.view.editorPanel().currentFile()), "the kit's text");
+      edt(() -> {
+        assertTrue(Buttons.acts(plus));
+        // Its standing changes with nothing to tell the view.
+        site.view.editorPanel().selectedEditor().area().setEditable(false);
+        var view = SwingUtilities.getAncestorOfClass(KitView.class, plus);
+        // With no window, the view is shown by itself, out of the dock.
+        view.getParent().remove(view);
+        view.setVisible(false);
+        view.addNotify();
+        view.setVisible(true);
+        return null;
+      });
+
+      // Asked for on the next turn, before anything from the engine could have told the view.
+      assertFalse(edt(() -> Buttons.acts(plus)));
+    }
+  }
+
+  @Test
+  void aCopyTakesTheOpenTextAndNotTheFile() throws Exception {
+    try (var site = open(KIT, TEXT)) {
+      site.openGrid();
+      var editor = edt(() -> site.view.kitPanes().editors().getFirst());
+      edt(() -> {
+        editor.moveTo(1, 0);
+        editor.paintCell();
+        return null;
+      });
+      site.awaitText(text -> text.contains("\"ss\""), "the painted cell");
+      assertEquals(TEXT, read(site.root().resolve(KIT)), "not saved");
+
+      site.copyOf(KIT, "fence");
+      var copy = site.root().resolve("data/kits/fence.aekit");
+      awaitState(() -> Files.exists(copy), "the copy");
+      assertTrue(Files.readString(copy).contains("\"ss\""), Files.readString(copy));
+
+      // What the tab holds now does not read, so there is nothing to copy.
+      edt(() -> {
+        site.view.editorPanel().open(KIT);
+        return null;
+      });
+      awaitState(() -> KIT.equals(site.view.editorPanel().currentFile()), "the kit's text");
+      edt(() -> {
+        var area = site.view.editorPanel().selectedEditor().area();
+        area.replaceRange(
+            "bay = 0", area.getText().indexOf("bay = 1"), area.getText().indexOf("bay = 1") + 7);
+        return null;
+      });
+      var dialog = site.copyOf(KIT, "gate");
+      site.awaitProblem(dialog, "data/kits/wall.aekit doesn’t read as a kit:");
+      assertFalse(Files.exists(site.root().resolve("data/kits/gate.aekit")));
+    }
+  }
+
+  @Test
+  void theWarningReadsWhatAnOpenDesignHoldsNow() throws Exception {
+    try (var site = open(KIT, TEXT)) {
+      var bridges = Path.of("bridges.ae");
+      Files.writeString(site.root().resolve(bridges), "structure main_span {}\n");
+      site.openGrid();
+      awaitState(() -> site.demo().designFiles().contains(bridges), "the file to be listed");
+      edt(() -> {
+        site.view.editorPanel().open(bridges);
+        return null;
+      });
+      awaitState(() -> bridges.equals(site.view.editorPanel().currentFile()), "the design's tab");
+      edt(() -> {
+        site.view.editorPanel().selectedEditor().area().setText(BRIDGES);
+        return null;
+      });
+
+      var dialog = site.ask("kit.delete-section");
+      site.awaitUses();
+
+      var said = edt(() -> texts(named(dialog, KitUsesPanel.NAME)));
+      assertTrue(said.contains("structure main_span in bridges.ae"), said.toString());
+    }
+  }
+
+  @Test
+  void closingTheSiteClosesTheKitDialog() throws Exception {
+    try (var site = open(KIT, TEXT)) {
+      site.openGrid();
+      var dialog = site.ask("kit.rename-section");
+
+      edt(() -> {
+        site.view.dispose();
+        return null;
+      });
+
+      assertTrue(edt(dialog::dismissed));
+    }
+  }
+
+  @Test
+  void aNewKitCalledOffOrNoLongerAllowedIsNotWritten() throws Exception {
+    try (var site = open(KIT, TEXT)) {
+      var dialog = site.ask("kit.new");
+      site.type("kitName", "called_off");
+      edt(() -> {
+        dialog.primaryButton().doClick(0);
+        dialog.dismiss();
+        return null;
+      });
+      // One asked for after it is written, so the first has had its answer from the engine.
+      site.ask("kit.new");
+      site.type("kitName", "second");
+      site.press();
+      awaitState(() -> Files.exists(site.root().resolve("data/kits/second.aekit")), "the second");
+      assertFalse(Files.exists(site.root().resolve("data/kits/called_off.aekit")));
+
+      var refused = site.ask("kit.new");
+      site.type("kitName", "during_a_turn");
+      edt(() -> {
+        refused.primaryButton().doClick(0);
+        // An agent begins before the engine has answered.
+        site.view.proposals().prepareAgentTurn();
+        return null;
+      });
+      site.awaitProblem(refused, "Wait for the agent to finish before creating a kit.");
+      assertFalse(Files.exists(site.root().resolve("data/kits/during_a_turn.aekit")));
+    }
+  }
+
+  @Test
+  void theNameOfferedForANewKitIsNotOneThatIsTaken() throws Exception {
+    try (var site = open(Path.of("data/kits/new_kit.aekit"), TEXT)) {
+      var dialog = site.ask("kit.new");
+
+      assertEquals("new_kit_2", edt(() -> ((JTextField) named(dialog, "kitName")).getText()));
+    }
+  }
+
+  @Test
+  void openKitListsAKitAsDeepAsNewKitMakesOne() throws IOException {
+    var root = temporary.toRealPath();
+    var deepest = NewKitFile.spelled("a/b/c/d/e/f", "wall");
+    var file = ((NewKitFile.Accepted) deepest).file();
+    NewKitFile.create(root, file, TEXT);
+
+    assertEquals(List.of(file), KitFiles.list(root).stream().map(KitFiles.Entry::file).toList());
+  }
+
+  @Test
+  void theSectionDialogsNameTheirKitAndWaitForWhatNamesTheSection() throws Exception {
+    edt(() -> {
+      StudioTheme.install(Theme.DARK);
+      var nothing = new KitUses.Found(List.of(), List.of());
+      var renaming = new KitUsesPanel("low", "");
+      var rename =
+          KitDialogs.rename("wall.aekit", "low", Set.of("low"), renaming, name -> null, () -> {});
+      var deleting = new KitUsesPanel("low", "");
+      var delete = KitDialogs.delete("wall.aekit", "low", deleting, null, () -> {});
+      assertEquals("Rename the section low of wall.aekit", rename.dialog().headingText());
+      assertEquals("Delete the section low of wall.aekit?", delete.dialog().headingText());
+      assertFalse(rename.action().isEnabled());
+      assertFalse(delete.action().isEnabled());
+      renaming.show(nothing);
+      deleting.show(nothing);
+      assertTrue(rename.action().isEnabled());
+      assertTrue(delete.action().isEnabled());
+      return null;
+    });
+  }
+
+  @Test
+  void aCopyMayKeepASizeOverTheLimitAndTakeNoOtherOverIt() throws Exception {
+    var wide = new Contributions.Section("low", 70, 1, 1, Collections.nCopies(70, ""));
+    var asked = new ArrayList<Integer>();
+    edt(() -> {
+      StudioTheme.install(Theme.DARK);
+      var form =
+          KitDialogs.duplicate(
+              "wall.aekit",
+              wide,
+              new KitDetails.Spot(0, 0),
+              Set.of("low"),
+              copy -> {
+                asked.add(copy.width());
+                return wanted -> CompletableFuture.completedFuture(Optional.of("Not now."));
+              },
+              () -> {});
+      var dialog = form.dialog();
+      assertEquals("Copy the section low of wall.aekit", dialog.headingText());
+      var width = (JTextField) named(dialog, "kitWidth");
+      dialog.primaryButton().doClick(0);
+      width.setText("71");
+      form.action().setEnabled(true);
+      dialog.primaryButton().doClick(0);
+      assertEquals(
+          "Width must be a whole number from 1 to 64, or 70 as in low.",
+          ((JTextComponent) named(dialog, KitForm.PROBLEM)).getText());
+      return null;
+    });
+    assertEquals(List.of(70), asked);
+  }
+
+  @Test
+  void theWarningSaysWhatItCouldNotReadAndWhereItDidNotLook() throws Exception {
+    var said =
+        edt(() -> {
+          StudioTheme.install(Theme.DARK);
+          var panel = new KitUsesPanel("low", "");
+          var use = new KitUses.Use("structure", "span", Path.of("bridges.ae"), List.of(), true);
+          panel.show(new KitUses.Found(List.of(use), List.of(Path.of("broken.ae"))));
+          return String.join("\n", texts(panel));
+        });
+
+    assertTrue(said.contains("structure span in bridges.ae (names no kit)"), said);
+    assertTrue(said.contains("Studio couldn’t read broken.ae."), said);
+    assertTrue(said.contains("It doesn’t look in locked libraries"), said);
   }
 
   private static void pressOnSections(Opened site, String key) throws Exception {
@@ -653,13 +930,7 @@ class KitCommandsTest {
     /// Runs a command and gives the dialog it asks in.
     DialogScaffold ask(String command) throws Exception {
       dialog.set(null);
-      try {
-        awaitState(() -> view.unavailableReason(command) == null, command, 10);
-      } catch (AssertionError failed) {
-        System.out.println(
-            "DEBUG " + command + " reason=" + edt(() -> view.unavailableReason(command)));
-        throw failed;
-      }
+      awaitState(() -> view.unavailableReason(command) == null, command, 10);
       standIns.fileDialog.set((title, shown) -> dialog.set(shown));
       edt(() -> {
         view.run(command);
@@ -674,6 +945,49 @@ class KitCommandsTest {
         ((JTextField) named(dialog.get(), field)).setText(text);
         return null;
       });
+    }
+
+    /// Clicks a button and gives the dialog it asks in.
+    DialogScaffold clicked(JButton button) throws Exception {
+      dialog.set(null);
+      standIns.fileDialog.set((title, shown) -> dialog.set(shown));
+      edt(() -> {
+        assertTrue(Buttons.acts(button), button.getToolTipText());
+        button.doClick(0);
+        return null;
+      });
+      awaitState(() -> dialog.get() != null, "the dialog of " + button.getName());
+      return dialog.get();
+    }
+
+    DialogScaffold copyOf(Path kit, String name) throws Exception {
+      var asked = ask("kit.new");
+      edt(() -> {
+        ((JComboBox<?>) named(asked, "kitCopyFrom")).setSelectedItem(kit.toString());
+        return null;
+      });
+      type("kitName", name);
+      press();
+      return asked;
+    }
+
+    void awaitProblem(DialogScaffold asked, String start) throws Exception {
+      awaitState(
+          () ->
+              named(asked, KitForm.PROBLEM) instanceof JTextComponent note
+                  && note.isVisible()
+                  && note.getText().startsWith(start),
+          start);
+    }
+
+    /// The component of this name in the pane of `kit`, or null.
+    Component pane(Path kit, String name) {
+      return view.extensionPanes().panes().stream()
+          .filter(pane -> pane.title().equals("Kit " + kit.getFileName()))
+          .map(pane -> named(pane.component(), name))
+          .filter(found -> found != null)
+          .findFirst()
+          .orElse(null);
     }
 
     void press() throws Exception {

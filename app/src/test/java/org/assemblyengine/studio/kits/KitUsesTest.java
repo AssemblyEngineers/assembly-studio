@@ -43,6 +43,21 @@ class KitUsesTest {
   }
 
   @Test
+  void anElementThatDrawsFromAnotherKitIsNotAmongThoseThatUseAType() {
+    var types = "bridge_type beam { sections = [{ section = wide }] }";
+    var bridges =
+        """
+        bridge one { kit = "kits/brick.aekit" type = beam }
+        bridge two { kit = "kits/steel.aekit" type = beam }
+        bridge three { type = beam }
+        """;
+
+    assertEquals(
+        List.of(use("bridge_type", "beam", TYPES, List.of("one", "three"), false)),
+        uses("wide", bridges, types).uses());
+  }
+
+  @Test
   void aTypeTakesTheKitsOfTheElementsThatAreIt() {
     var types =
         """
