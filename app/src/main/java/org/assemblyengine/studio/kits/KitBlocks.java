@@ -25,6 +25,10 @@ import org.assemblyengine.studio.view3d.SceneSource;
 final class KitBlocks extends StudioPanel {
   private final JComponent flat;
   private final Prose note = Prose.small("", "text-muted");
+  // The whole note, of which the note shows less when the preview would lose half its height.
+  private String whole = "";
+  // Measures how much of it fits, without laying this panel out again.
+  private final Prose measure = Prose.small("", "text-muted");
   // Why the drawing is flat, or null while there is nothing to say of it.
   private String whyFlat;
   // What the renderer said when it couldn't draw, under the pointer with the note.
@@ -48,16 +52,36 @@ final class KitBlocks extends StudioPanel {
     say();
   }
 
-  /// The preview keeps at least half of the height. A longer note is cut there, at a whole line.
+  /// The preview keeps at least half of the height. A longer note is cut there, and its last line
+  /// in view ends in an ellipsis.
   @Override
   public void doLayout() {
-    super.doLayout();
     int gap = StudioTheme.px("space-4");
     int line = note.getFontMetrics(note.getFont()).getHeight();
     int most = Math.max(0, (getHeight() / 2 - gap) / line * line);
+    var shown = getWidth() > 0 && getHeight() > 0 ? fitting(most) : whole;
+    if (!shown.equals(note.getText())) note.setText(shown);
+    // The note's height follows its width, which is this panel's from here on.
+    note.setSize(getWidth(), note.getHeight());
+    super.doLayout();
     if (!note.isVisible() || note.getHeight() <= most) return;
     note.setBounds(0, getHeight() - most, getWidth(), most);
     drawing().setBounds(0, 0, getWidth(), getHeight() - most - gap);
+  }
+
+  /// As much of the note as `height` holds, ending in an ellipsis when that isn't all of it.
+  private String fitting(int height) {
+    measure.setFont(note.getFont());
+    measure.setWidthHint(getWidth());
+    var shown = whole;
+    for (int end = whole.length(); end > 0; ) {
+      measure.setText(shown);
+      if (measure.getPreferredSize().height <= height) break;
+      end = Math.max(whole.lastIndexOf(' ', end - 1), whole.lastIndexOf('\n', end - 1));
+      // A full stop before the ellipsis would read as the end of the note.
+      shown = whole.substring(0, Math.max(0, end)).replaceFirst("[\\s.,]+$", "") + "…";
+    }
+    return shown;
   }
 
   /// Takes over from the flat drawing, or from the 3D preview of an earlier scene and engine.
@@ -202,7 +226,8 @@ final class KitBlocks extends StudioPanel {
       }
     }
     var text = String.join("\n", lines);
-    if (!text.equals(note.getText())) {
+    if (!text.equals(whole)) {
+      whole = text;
       note.setText(text);
       note.getAccessibleContext().setAccessibleName(text);
     }

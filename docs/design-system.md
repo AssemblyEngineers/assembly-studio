@@ -78,8 +78,9 @@ property the chosen list gives it was unknown to that compile, and a line of its
 was last checked with another block list. A block the chosen list lacks but the answer gave more
 properties than the kit writes is not named.
 
-The note takes at most half of the preview's height, cut at a whole line. Its tooltip and accessible
-text keep all of it.
+The note takes at most half of the preview's height. A longer one is cut after a whole word, and its
+last line in view ends in an ellipsis, also where a sentence ends there. Its tooltip and accessible
+name keep all of it.
 
 A palette row there is one line: the name, then the block in `code-small` and `text-muted`, cut off
 with an ellipsis, then the digit. The row leaves out the `minecraft:` namespace, and its tooltip and

@@ -927,23 +927,36 @@ class KitPreviewTest {
       var canvas = named(editor, "kitPreviewCanvas");
       var pane = canvas.getParent();
       pane.setSize(330, 105);
-      // The note wraps to the width the first pass gives it.
-      pane.doLayout();
       pane.doLayout();
       var note = (Prose) named(editor, "kitPreviewNote");
+      var whole = note.getAccessibleContext().getAccessibleName();
       int line = note.getFontMetrics(note.getFont()).getHeight();
 
-      assertTrue(note.getPreferredSize().height > 105 / 2, "the note is long enough to be cut");
       assertTrue(canvas.getHeight() >= 53, "preview " + canvas.getHeight());
       assertTrue(note.getHeight() > 0 && note.getHeight() % line == 0, "note " + note.getHeight());
       assertTrue(canvas.getHeight() < note.getY() + 1, "the note lies under the preview");
       assertEquals(105, note.getY() + note.getHeight());
+      // What is in view fits, and its last line says that more follows.
+      var shown = note.getText();
+      assertEquals(note.getPreferredSize().height, note.getHeight());
+      assertTrue(shown.endsWith("…"), shown);
+      assertTrue(whole.startsWith(shown.substring(0, shown.length() - 1)), shown);
       // All of it is still there to read.
-      assertTrue(
-          note.getText().contains("chiseled_quartz_block") || note.getText().contains("2 more"));
-      assertEquals(note.getText(), note.getAccessibleContext().getAccessibleName());
-      assertEquals(unspaced(note.getText()), unspaced(note.getToolTipText()));
+      assertTrue(whole.contains("chiseled_quartz_block") || whole.contains("2 more"), whole);
+      assertEquals(unspaced(whole), unspaced(note.getToolTipText()));
       assertEquals("", note.getAccessibleContext().getAccessibleDescription());
+
+      // Cut where a sentence ends, the line still shows that more follows.
+      var first = whole.substring(0, whole.indexOf('\n'));
+      pane.setSize(2000, 2 * (line + StudioTheme.px("space-4")) + line);
+      pane.doLayout();
+      assertEquals(first.substring(0, first.length() - 1) + "…", note.getText());
+
+      // With room again the whole note is back.
+      pane.setSize(330, 400);
+      pane.doLayout();
+      assertEquals(whole, note.getText());
+      assertEquals(note.getPreferredSize().height, note.getHeight());
       return null;
     });
   }
