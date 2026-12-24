@@ -23,7 +23,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.AbstractButton;
 import javax.swing.JLabel;
 import org.assemblyengine.studio.kits.KitEditor;
-import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
@@ -292,6 +291,52 @@ class KitReviewTest {
 
   private static List<String> documentsOf(KitSite site, Path file) {
     return site.engine.documents().stream().filter(event -> event.endsWith(" " + file)).toList();
+  }
+
+  @Test
+  void switchingBetweenAKitsGridAndTextLeavesAReviewAsItWas() throws Exception {
+    try (var site = KitSite.open(temporary, KitSite.TEXT)) {
+      var review = turn(site, () -> Files.writeString(site.root.resolve(KitSite.KIT), ELSEWHERE));
+      var editor = site.openGrid();
+      var files = edt(() -> review.review().files());
+
+      for (int round = 0; round < 2; round++) {
+        edt(() -> {
+          site.view.kitPanes().focusOwnerForTest(() -> editor);
+          site.view.run("kit.switch-view");
+          return null;
+        });
+        awaitState(
+            () -> KitSite.KIT.equals(site.view.editorPanel().currentFile()), "the kit's text");
+        edt(() -> {
+          site.view.kitPanes().focusOwnerForTest(() -> null);
+          site.view.run("kit.switch-view");
+          return null;
+        });
+        awaitState(
+            () -> !site.view.editorPanel().isBusy() && editor.text().equals(ELSEWHERE),
+            "the kit's grid");
+      }
+
+      assertEquals(ELSEWHERE, site.text());
+      assertEquals(ELSEWHERE, site.tabText());
+      edt(() -> {
+        assertFalse(site.view.editorPanel().dirty(), "nothing was edited");
+        assertEquals(files, review.review().files());
+        assertEquals(null, site.view.unavailableReason("proposal.accept"));
+        assertEquals(null, site.view.unavailableReason("proposal.reject"));
+        return null;
+      });
+
+      answer(review, true);
+      run(site, "proposal.reject");
+      awaitState(() -> !review.isOpen() && !review.busy(), "the turn to be undone");
+
+      assertEquals(KitSite.TEXT, site.text());
+      awaitState(
+          () -> editor.text().equals(KitSite.TEXT) && site.tab() != null, "the grid to follow");
+      assertEquals(KitSite.TEXT, site.tabText());
+    }
   }
 
   @Test
