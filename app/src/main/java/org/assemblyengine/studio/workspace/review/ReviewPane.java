@@ -1131,10 +1131,11 @@ final class ReviewPane extends ToolWindow {
 
   /// Keeps the reviewer's selection, tab and comment on refresh.
   void showReview(Review next, Source source) {
-    showReview(next, source, CellNotice.IN_REVIEW);
+    showReview(next, source, CellNotice.IN_REVIEW, false);
   }
 
-  void showReview(Review next, Source source, CellNotice notice) {
+  /// @param reopened whether these are changes that were kept and then undone
+  void showReview(Review next, Source source, CellNotice notice, boolean reopened) {
     var refresh = refreshKind(next, source);
     if (refresh == Refresh.NEW_REVIEW && review != null) checkpointTabSettled = false;
     agentReview = false;
@@ -1153,7 +1154,7 @@ final class ReviewPane extends ToolWindow {
         fileComparison.select(null);
         layoutFileTab();
       }
-      showComparison(next, notice);
+      showComparison(next, notice, reopened);
       showFiles(next.files(), refresh, selectedPath);
       showAvailableViews(next);
       chooseCheckpointTab(next);
@@ -1189,7 +1190,7 @@ final class ReviewPane extends ToolWindow {
                 + (restores ? "…" : ""));
   }
 
-  private void showComparison(Review next, CellNotice notice) {
+  private void showComparison(Review next, CellNotice notice, boolean reopened) {
     showCheckpointIdentity(next);
     summary.setText(summaryText(next));
     var design = next.design().orElse(null);
@@ -1210,7 +1211,7 @@ final class ReviewPane extends ToolWindow {
     StudioTheme.fg(designNote, unsaved ? "warning-text" : "text-secondary");
     designNote.setVisible(!note.isEmpty());
     var undo = buttons.get(REJECT).getText().replace("…", "");
-    heldKits.show(next.compared().unrestored(), undo, reopenCommand());
+    heldKits.show(next.compared().unrestored(), undo, reopenCommand(), keptBefore(next, reopened));
     tabs.setToolTipTextAt(0, checkpoint && !compared && !cellNote.isBlank() ? cellNote : null);
     changes.setVisible(!checkpoint || compared);
     if (checkpoint && !compared) changes.showMessage("", "");
@@ -1219,6 +1220,10 @@ final class ReviewPane extends ToolWindow {
     reviewFiles.setVisible(!checkpoint && !compared);
     engineSettings.setVisible(next.after().isEmpty());
     comparisonActions.setVisible(reviewFiles.isVisible() || engineSettings.isVisible());
+  }
+
+  private static int keptBefore(Review next, boolean reopened) {
+    return reopened ? next.files().size() : 0;
   }
 
   /// The command that undoes the accept a close by copies records, as the menu names it.

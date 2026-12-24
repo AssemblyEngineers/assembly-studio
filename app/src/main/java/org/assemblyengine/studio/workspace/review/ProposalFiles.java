@@ -585,7 +585,8 @@ final class ProposalFiles extends StudioPanel {
     heldKits.show(
         held,
         "Undo changes",
-        "Undo " + DesignHistory.acceptanceTitle(Proposal.AcceptanceKind.AGENT));
+        "Undo " + DesignHistory.acceptanceTitle(Proposal.AcceptanceKind.AGENT),
+        reopened ? review.files().size() : 0);
     var pending = pending();
     int undecided = pending.size();
     var finish = reopened ? null : ReviewDecisions.finish(pending, decisions, !held.isEmpty());

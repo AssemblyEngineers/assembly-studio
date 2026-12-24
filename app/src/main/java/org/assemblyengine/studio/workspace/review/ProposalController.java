@@ -9,10 +9,10 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -1527,7 +1527,8 @@ public final class ProposalController
           if (view.reopened()) history.dropReopened();
           history.remember(owner, closed.value().accepted(), List.of(), closed.admission());
           closeReview();
-          var says = copiesMessage(closed.value(), owner.closedRespelled());
+          var keptBefore = view.reopened() ? view.held().files().changes().size() : 0;
+          var says = copiesMessage(closed.value(), keptBefore, owner.closedRespelled());
           // Kept until dismissed, since it is the one place that says where the copies are.
           status.result(says);
           if (agent) agentOutcome.accept(says);
@@ -1537,30 +1538,49 @@ public final class ProposalController
   }
 
   /// Kept short, since the status bar cuts a long message and the last part says how to get back.
+  ///
+  /// @param keptBefore as for [HeldKits#show]: changes that the close lets go of for good
   private static String copiesMessage(
-      Proposal.ClosedByCopies closed, Map<String, String> respelled) {
-    return "Review closed. "
-        + copiesMade(closed.copies())
-        + " Your files are kept. Undo "
-        + DesignHistory.acceptanceTitle(closed.accepted())
-        + " brings the review back."
-        + ProposalHistory.respelledNote(respelled);
+      Proposal.ClosedByCopies closed, int keptBefore, Map<String, String> respelled) {
+    var saved = closed.copies();
+    var undo = " Undo " + DesignHistory.acceptanceTitle(closed.accepted());
+    var said =
+        keptBefore == 0
+            ? copiesMade(saved) + " Your files are kept." + undo + " brings the review back."
+            : lost(saved, keptBefore) + undo + " restores only the checkpoint." + unread(saved);
+    return "Review closed. " + said + ProposalHistory.respelledNote(respelled);
   }
 
   private static String copiesMade(SavedKits saved) {
-    var said = new ArrayList<String>();
+    var made = "";
     if (saved.kits().size() == 1)
-      said.add("A copy of " + saved.kits().getFirst() + " is in " + saved.folder() + ".");
+      made = "A copy of " + saved.kits().getFirst() + " is in " + saved.folder() + ".";
     else if (!saved.kits().isEmpty())
-      said.add("Copies of " + saved.kits().size() + " kits are in " + saved.folder() + ".");
-    if (!saved.unread().isEmpty())
-      said.add(
-          "Studio couldn’t read its own stored copy of "
-              + String.join(", ", saved.unread())
-              + ", so no copy of "
-              + (saved.unread().size() == 1 ? "that kit" : "those kits")
-              + " was saved.");
-    return said.isEmpty() ? "Every kit it held is on the site." : String.join(" ", said);
+      made = "Copies of " + saved.kits().size() + " kits are in " + saved.folder() + ".";
+    var said = (made + unread(saved)).strip();
+    return said.isEmpty() ? "Every kit it held is on the site." : said;
+  }
+
+  /// What goes with a review that had been kept and undone, and where the kits that do not are.
+  private static String lost(SavedKits saved, int keptBefore) {
+    var copied =
+        saved.kits().isEmpty()
+            ? ""
+            : ", except the "
+                + (saved.kits().size() == 1 ? "kit" : "kits")
+                + " in "
+                + saved.folder();
+    return "Earlier changes to " + HeldKits.files(keptBefore) + " are lost" + copied + ".";
+  }
+
+  /// The kits no copy could be made of, or nothing when there are none.
+  private static String unread(SavedKits saved) {
+    if (saved.unread().isEmpty()) return "";
+    return " Studio couldn’t read its own stored copy of "
+        + String.join(", ", saved.unread())
+        + ", so no copy of "
+        + (saved.unread().size() == 1 ? "that kit" : "those kits")
+        + " was saved.";
   }
 
   private void finishKeptReview(Decision decision, DecisionSubject subject) {

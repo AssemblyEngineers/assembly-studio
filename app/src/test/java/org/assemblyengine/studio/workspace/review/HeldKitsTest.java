@@ -43,21 +43,21 @@ class HeldKitsTest {
     SwingUtilities.invokeAndWait(() -> {
       var button = new Watched();
       var held = new HeldKits(button);
-      held.show(List.of(WALL), "Undo changes", "Undo Keep changes");
+      held.show(List.of(WALL), "Undo changes", "Undo Keep changes", 0);
       button.focused = true;
 
-      held.show(List.of(WALL), "Undo changes", "Undo Keep changes");
+      held.show(List.of(WALL), "Undo changes", "Undo Keep changes", 0);
       assertEquals(0, button.asked, "nothing was rebuilt");
 
-      held.show(List.of(WALL, ROOF), "Undo changes", "Undo Keep changes");
+      held.show(List.of(WALL, ROOF), "Undo changes", "Undo Keep changes", 0);
       assertEquals(1, button.asked);
 
       button.focused = false;
-      held.show(List.of(ROOF), "Undo changes", "Undo Keep changes");
+      held.show(List.of(ROOF), "Undo changes", "Undo Keep changes", 0);
       assertEquals(1, button.asked, "the focus was elsewhere");
 
       button.focused = true;
-      held.show(List.of(), "Undo changes", "Undo Keep changes");
+      held.show(List.of(), "Undo changes", "Undo Keep changes", 0);
       assertEquals(1, button.asked, "nothing is held, so the button is gone");
     });
   }
