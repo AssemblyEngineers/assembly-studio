@@ -2085,8 +2085,7 @@ public final class ProposalController
         if (!solves.open()) showIdleReview();
         staleRun.noteChanged();
         noteDesignChangedAfterSolve();
-        status.message(
-            redo ? "Solve accepted again." : "Solve undone. The earlier files are back in place.");
+        status.message(redo ? "Solve accepted again." : ProposalHistory.undone(decision));
       } else if (redo) {
         closeReview();
         sayKept(decision);

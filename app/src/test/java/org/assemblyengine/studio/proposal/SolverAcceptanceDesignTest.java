@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -361,6 +362,55 @@ class SolverAcceptanceDesignTest {
     accept(request);
 
     assertEquals(POSTS + PROTECTION, read("other.ae"));
+  }
+
+  // Plants: an edit written into a file that the disk finds under another name than the checkpoint
+  // holds it by cannot be undone.
+  @ParameterizedTest
+  @CsvSource({
+    "other.ae, Other.ae, Other.ae",
+    "parts/other.ae, Parts/other.ae, Parts",
+    "caf\u00e9.ae, cafe\u0301.ae, cafe\u0301.ae"
+  })
+  void aDesignRenamedByCaseOrFormRefusesTheResult(String named, String now, String found)
+      throws Exception {
+    put(now, POSTS);
+    assumeTrue(Files.exists(site.resolve(named)), "the disk takes one name for the other");
+    var changes =
+        List.<WorkspaceEdit.Change>of(
+            solved("answer", "solution", "new answer", DESIGN),
+            append(named, POSTS, PROTECTION, null));
+
+    var said = refused(solve(changes));
+
+    assertTrue(
+        said.startsWith("The result edits " + named + ", but the disk now has " + found), said);
+    assertTrue(said.endsWith("Rename it back, then solve again."), said);
+  }
+
+  // Plant: a replay that passes over a path neither checkpoint holds says nothing of it.
+  @Test
+  void anAcceptedFileThatNoCheckpointHoldsUnderItsNameIsReportedAsNotPutBack() throws Exception {
+    put("data/solved/Trunk.shape", "old shape");
+    assumeTrue(
+        Files.exists(site.resolve("data/solved/trunk.shape")),
+        "the disk takes one name for the other");
+    var shape =
+        new WorkspaceEdit.SolvedFile(
+            uri(job(SOLVE, "solution.shape")),
+            uri("data/solved/trunk.shape"),
+            uri("design.ae"),
+            null,
+            hash(DESIGN),
+            hash("old shape"),
+            hash("new shape"));
+    accept(solve(List.of(solved("answer", "solution", "new answer", DESIGN), shape)));
+
+    var left = proposal.keepAcceptedSolve().files().leftAlone();
+
+    assertEquals(
+        List.of("data/solved/trunk.shape (its name is spelled differently now)"),
+        left.stream().map(file -> file.path() + " (" + file.reason() + ")").toList());
   }
 
   // Plant: applying an edit without comparing its fingerprint puts it into text it was not made

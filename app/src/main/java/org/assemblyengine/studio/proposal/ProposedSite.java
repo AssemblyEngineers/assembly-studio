@@ -133,6 +133,7 @@ final class ProposedSite {
             remember(
                 path,
                 Check.DESIGN_MODIFIED.reading(path, false, () -> disk.read(path, MAX_DESIGN)));
+      requireSameName(path, again);
       guard(edit, held, buffer(host, path), again);
     }
     var before = held.proposed() == null ? "" : decoded(name, held.proposed());
@@ -143,6 +144,31 @@ final class ProposedSite {
       throw told("The result’s edits don’t fit " + name + ". Studio changed no files.");
     }
     designs.put(path, new Text(held.original(), after.getBytes(UTF_8)));
+  }
+
+  /// A disk that ignores case, or how a letter is composed, finds a renamed file under its old
+  /// name. An edit written there could not be undone, since the checkpoint holds the new name.
+  private void requireSameName(Path path, String again) throws IOException {
+    Path folder = StoreDisk.ROOT;
+    for (var part : path) {
+      var wanted = part.toString();
+      var found = entry(folder, wanted);
+      if (found == null) return;
+      folder = folder.resolve(found);
+      if (found.equals(wanted)) continue;
+      var alike =
+          Normalizer.normalize(found, Normalizer.Form.NFC)
+              .equals(Normalizer.normalize(wanted, Normalizer.Form.NFC));
+      throw told(
+          "The result edits "
+              + SitePath.slashed(path)
+              + ", but the disk now has "
+              + SitePath.slashed(folder)
+              + (alike ? ", which spells a letter another way. " : ". ")
+              + "Rename it back, then "
+              + again
+              + ".");
+    }
   }
 
   /// A tab whose text is saved must still be at the version the result was made for. One with
