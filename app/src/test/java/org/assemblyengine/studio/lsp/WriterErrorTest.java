@@ -8,9 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.AbstractMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -85,6 +87,26 @@ class WriterErrorTest {
     server.request("ae/test", Map.of());
 
     assertTrue(serve.awaitKilled());
+  }
+
+  /// A request is encoded on the thread that asks, which the error goes back to.
+  @Test
+  void anErrorOverEncodingARequestLeavesNoRequestHeld() throws Exception {
+    ready();
+    Map<String, Object> unencodable =
+        new AbstractMap<>() {
+          @Override
+          public Set<Map.Entry<String, Object>> entrySet() {
+            throw new OutOfMemoryError(THROWN);
+          }
+        };
+    for (int i = 0; i < ServeTransport.MAX_PENDING; i++)
+      assertThrows(OutOfMemoryError.class, () -> server.request("ae/test", unencodable));
+
+    var asked = server.request("ae/sync", Map.of());
+
+    serve.reply(serve.next("ae/sync"), "taken");
+    assertEquals("taken", asked.get(WAIT.toNanos(), TimeUnit.NANOSECONDS));
   }
 
   /// A request that waits fails, no other engine is started, and the notice says why.

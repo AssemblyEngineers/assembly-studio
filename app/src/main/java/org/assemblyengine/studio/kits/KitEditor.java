@@ -48,6 +48,7 @@ import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -651,10 +652,26 @@ public final class KitEditor extends StudioPanel {
     var pending = new SaveWrite(null, null, revision, prompt, new CompletableFuture<>());
     pendingWrite = pending;
     updateStatus();
-    painting
-        .paint(original, new EngineKits.Grids(kit(), details))
-        .thenAccept(painted -> painted(pending, painted));
+    CompletableFuture<KitPainting.Painted> asked;
+    try {
+      asked = painting.paint(original, new EngineKits.Grids(kit(), details));
+    } catch (RuntimeException | Error failure) {
+      // Left pending, every later save would answer that the kit is still saving.
+      notAsked(pending, failure);
+      return pending.done();
+    }
+    asked.thenAccept(painted -> painted(pending, painted));
     return pending.done();
+  }
+
+  private void notAsked(SaveWrite pending, Throwable failure) {
+    StudioDiagnostics.record("kit paint not asked error=" + failure.getClass().getSimpleName());
+    finishConflict(
+        pending,
+        (failure instanceof OutOfMemoryError
+                ? "Studio ran out of memory asking the engine to paint."
+                : "Studio couldn’t ask the engine to paint.")
+            + " Nothing saved.");
   }
 
   private void painted(SaveWrite pending, KitPainting.Painted painted) {

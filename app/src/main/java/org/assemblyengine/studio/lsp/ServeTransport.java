@@ -304,6 +304,10 @@ final class ServeTransport implements SiteSuccession.Member {
     } catch (RuntimeException e) {
       if (requests.withdraw(id, f)) f.completeExceptionally(e);
       return f;
+    } catch (Error error) {
+      // Left in the table it would hold a place until the connection ended.
+      if (requests.withdraw(id, f)) f.completeExceptionally(error);
+      throw error;
     }
     // Initialize waits for the live process or a user stop, either of which ends it.
     if (!method.equals("initialize")) armTimeout(method, id, f);
