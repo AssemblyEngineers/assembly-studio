@@ -941,6 +941,7 @@ public final class CheckpointStore {
       selected.addAll(current.digests().keySet());
     } else selected.addAll(paths);
     var replay = replayBetween(previous, current, selected);
+    if (!paths.isEmpty()) replay = withUnheld(replay, paths);
     retention.pin(replay);
     return replay;
   }
@@ -951,6 +952,32 @@ public final class CheckpointStore {
     if (!replay.equals(state.held()))
       throw new IllegalStateException("This review is no longer held.");
     retention.pin(replay);
+  }
+
+  /// A solve names every file it wrote. One that a replay finds no change for, while neither side
+  /// holds it as it was written, can't be put back, so it is left alone by name and not passed
+  /// over.
+  private static Replay withUnheld(Replay replay, List<String> named) {
+    var before = replay.before();
+    var after = replay.after();
+    var covered =
+        Stream.concat(
+                replay.changes().stream().map(FileChange::path),
+                replay.leftAlone().stream().map(LeftAlone::path))
+            .collect(Collectors.toSet());
+    var left = new ArrayList<>(replay.leftAlone());
+    for (var path : named) {
+      if (covered.contains(path)) continue;
+      var held = before.digests().get(path);
+      if (held != null && held.equals(after.digests().get(path))) continue;
+      var alike = Normalizer.normalize(path, Normalizer.Form.NFC);
+      boolean respelled =
+          Stream.concat(before.digests().keySet().stream(), after.digests().keySet().stream())
+              .anyMatch(other ->
+                  Normalizer.normalize(other, Normalizer.Form.NFC).equalsIgnoreCase(alike));
+      left.add(new LeftAlone(path, respelled ? LeftAlone.RESPELLED : LeftAlone.NOT_COVERED));
+    }
+    return new Replay(before, after, replay.changes(), left);
   }
 
   private static Replay replayBetween(Checkpoint before, Checkpoint after, Iterable<String> paths) {
