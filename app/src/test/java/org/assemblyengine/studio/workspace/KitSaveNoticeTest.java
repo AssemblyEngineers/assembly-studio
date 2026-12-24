@@ -383,10 +383,14 @@ class KitSaveNoticeTest {
   // A kit that no element names refuses nothing, and the engine counts as it does without it.
   @Test
   void anErrorInAKitNoElementNamesDoesNotSilenceTheNotice() throws Exception {
-    broken(2, "data/kits/spare.aekit");
-
     save("wall");
-    answer(3, "north");
+
+    edt(() -> {
+      engine.broken(2, "data/kits/spare.aekit", "north");
+      notice.languageChanged();
+      return null;
+    });
+    FakeDesignEngine.settle();
 
     assertEquals("Saved wall.aekit · 1 element to solve", message());
   }
@@ -455,6 +459,22 @@ class KitSaveNoticeTest {
     answer(3, "north");
 
     assertEquals("", message());
+  }
+
+  // A check that is stopped leaves the engine answering with the compile it had before the save.
+  @Test
+  void aSaveDuringACheckWaitsForACompileNewerThanTheLast() throws Exception {
+    answer(2);
+    edt(() -> {
+      engine.answered = OptionalLong.empty();
+      notice.saved(engine.kit("wall"));
+      return null;
+    });
+    answer(2);
+
+    answer(3, "north");
+
+    assertEquals("Saved wall.aekit · 1 element to solve", message());
   }
 
   private void broken(long compile, String file) throws Exception {
