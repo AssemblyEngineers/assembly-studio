@@ -176,6 +176,8 @@ against `build/screenshots-flat` to see what the card layout changed.
 | `solve-preview-cycle` | The same with elements that wait for one another |
 | `solve-preview-older-engine` | The same on an engine that cannot list the solve order |
 | `solve-preview-one` | What the solve of one element will run, before it runs |
+| `solve-preview-errors` | The same for a design with errors that keep the engine from binding it |
+| `solve-preview-long-name` | The same with an element name too long for its line |
 | `empty-site` | A new site with no design and no engine |
 | `deep-site` | Long names and deep folders |
 | `trust` | The question a new site asks before its engine runs |
