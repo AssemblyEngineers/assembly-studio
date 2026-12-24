@@ -5,6 +5,7 @@
     "argv_template": [
       "<runtime>/jdk/bin/java",
       "<plan only: -Xmx${AE_PLAN_MAX_HEAP:-6g}>",
+      "<solve only: --enable-native-access=org.assemblyengine.cli>",
       "-p",
       "<ordered absolute module path>",
       "-m",
@@ -28,7 +29,7 @@
       "lib/picocli-4.7.7.jar"
     ]
   },
-  "launcher_sha256": "b9e46e1b2aed754a2ece126a0913b681cddddd9ac22ba0c08f5e8b5134e23a38",
+  "launcher_sha256": "38d07cc50a1c1eee01fe8e0e2201b60910bafbea596f010de3a6ed3bfc5ff69d",
   "modules": [
     "cli",
     "engine",
