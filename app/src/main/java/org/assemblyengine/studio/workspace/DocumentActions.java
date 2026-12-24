@@ -297,7 +297,9 @@ final class DocumentActions implements AutoCloseable {
     }
     editor.saveAll(outcome -> {
       if (disposed) return;
-      if (outcome.completion() == EditorPanel.SaveCompletion.NEWER_EDITS) {
+      if (outcome.completion() == EditorPanel.SaveCompletion.NOT_PAINTED) {
+        refused.accept(outcome.error().getMessage());
+      } else if (outcome.completion() == EditorPanel.SaveCompletion.NEWER_EDITS) {
         refused.accept("Some design files changed while Studio was saving.");
       } else if (outcome.error() != null) {
         refused.accept("Studio couldn’t save " + outcome.path() + ". Your edits are still open.");
@@ -380,6 +382,9 @@ final class DocumentActions implements AutoCloseable {
 
   private void completeSave(EditorPanel.SaveOutcome outcome, SaveRequest request) {
     if (disposed) {
+      request.cancel();
+    } else if (outcome.completion() == EditorPanel.SaveCompletion.NOT_PAINTED) {
+      showNotPainted(outcome.path(), outcome.error().getMessage());
       request.cancel();
     } else if (outcome.completion() == EditorPanel.SaveCompletion.NEWER_EDITS) {
       newerEditsBeforeSave(outcome.path(), request.batch());
@@ -512,6 +517,16 @@ final class DocumentActions implements AutoCloseable {
           "Save",
           () -> retryFileAction("file.save", file));
     }
+  }
+
+  /// Only the save of one file waits here for its cells, so there is a file to name.
+  private void showNotPainted(Path file, String why) {
+    status.problem(
+        "file.save",
+        "Studio didn’t save " + file + ". " + why,
+        "status.retry",
+        "Save",
+        () -> retryFileAction("file.save", file));
   }
 
   private void showSaveFailure(EditorPanel.SaveOutcome outcome, boolean batch) {

@@ -390,7 +390,8 @@ final class BlockMoveTransaction {
   private static BlockMove.SaveStop saveStop(SaveOutcome saved) {
     return switch (saved.completion()) {
       case NEWER_EDITS -> new BlockMove.SaveStop.TabChanged();
-      case NOT_STARTED -> new BlockMove.SaveStop.NotStarted();
+      // A move saves no kit's painting, so it only ever sees the first.
+      case NOT_STARTED, NOT_PAINTED -> new BlockMove.SaveStop.NotStarted();
       case HELD -> new BlockMove.SaveStop.DestinationLost();
       case COMPLETE ->
           saved.result() == StudioDocument.SaveResult.CONFLICT

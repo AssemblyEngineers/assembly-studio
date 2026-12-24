@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -84,6 +85,21 @@ class PlanWorkflowRepeatTest {
       workflow.repeat();
       assertEquals(1, saves.get(), "Repeat reused the settings without saving the design first.");
     });
+  }
+
+  @Test
+  void aRepeatStoppedByRefusedPaintingSaysWhyInTheForm() {
+    var refused =
+        new EditorPanel.SaveOutcome(
+            null,
+            null,
+            new IOException("The engine refused it. Nothing was painted."),
+            null,
+            EditorPanel.SaveCompletion.NOT_PAINTED,
+            null);
+    assertEquals(
+        "The engine refused it. Nothing was painted. Check the plan in the form.",
+        PlanWorkflow.reviewAfter(refused));
   }
 
   private PlanWorkflow workflow(DesignDocuments documents, LocalCommandRuns runs) {

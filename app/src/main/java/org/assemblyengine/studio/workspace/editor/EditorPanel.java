@@ -540,7 +540,10 @@ public final class EditorPanel extends ToolWindow
     NEWER_EDITS,
     NOT_STARTED,
     /// The save's own condition stopped it just before the write; the error gives the reason.
-    HELD
+    HELD,
+    /// Painted cells never reached a text, so nothing was written and there may be no one file to
+    /// name. The error gives the reason.
+    NOT_PAINTED
   }
 
   /// What a save of one file did: its result, its error or conflict, and how far it went.
@@ -2670,7 +2673,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   private static SaveOutcome notPainted(Path file, String why) {
-    return new SaveOutcome(file, null, new IOException(why), null, SaveCompletion.NOT_STARTED);
+    return new SaveOutcome(file, null, new IOException(why), null, SaveCompletion.NOT_PAINTED);
   }
 
   public void overwriteCurrent(StudioDocument.SaveConflict approved, Consumer<SaveOutcome> done) {

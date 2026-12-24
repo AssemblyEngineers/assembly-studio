@@ -744,6 +744,51 @@ class ExtensionJobsTest {
     assertTrue(channel.calls.isEmpty(), "no solver request follows a save failure");
   }
 
+  @Test
+  void refusedPaintingFailsTheSolveWithItsReasonAndStartsNothing() throws Exception {
+    var why = "The engine refused it. Nothing was painted.";
+    open(
+        new JobClient(channel),
+        new DesignDocuments() {
+          @Override
+          public boolean hasUnsavedDesignFiles() {
+            return true;
+          }
+
+          @Override
+          public void saveDesignFiles(Consumer<EditorPanel.SaveOutcome> done) {
+            done.accept(
+                new EditorPanel.SaveOutcome(
+                    null,
+                    null,
+                    new IOException(why),
+                    null,
+                    EditorPanel.SaveCompletion.NOT_PAINTED,
+                    null));
+          }
+
+          @Override
+          public boolean isBusy() {
+            return false;
+          }
+
+          @Override
+          public boolean fileOperationBlocked() {
+            return false;
+          }
+
+          @Override
+          public long designEditGeneration() {
+            return 0;
+          }
+        });
+    start(REQUEST);
+    answerSolverList(channel.next("ae/job/list"));
+    var failed = await(update -> update.state().equals("failed"));
+    assertEquals(why, failed.message());
+    assertTrue(channel.calls.isEmpty(), "no solver request follows");
+  }
+
   private void editDesign(String filename, String text) throws Exception {
     var file = Path.of(filename);
     var opened = new CountDownLatch(1);
