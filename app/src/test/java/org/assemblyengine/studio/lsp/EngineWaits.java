@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.lsp;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -18,6 +20,18 @@ public final class EngineWaits {
         () -> server.state() == LanguageServer.State.READY,
         Duration.ofSeconds(5),
         () -> "The engine did not become ready");
+  }
+
+  /// Takes the requests for elements a ready engine has been sent, once its watch of the site is
+  /// registered. A watch that registers after the engine is ready asks again, which outdates the
+  /// request before, so only the last is current.
+  static List<Map<String, Object>> elementsRequests(
+      LiveLanguageServer server, ControlledServe serve) throws Exception {
+    server.watchedBatchProcessedForTest((observed, forwarded) -> {}).get(10, TimeUnit.SECONDS);
+    // Messages are written in order, so those the watch caused are read once this one is.
+    server.request("ae/sync", Map.of());
+    serve.next("ae/sync");
+    return serve.drain("ae/elements");
   }
 
   /// A connection can still report READY between its process exiting and Studio seeing that exit.
