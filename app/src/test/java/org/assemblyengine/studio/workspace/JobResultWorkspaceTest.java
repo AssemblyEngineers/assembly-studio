@@ -856,6 +856,82 @@ class JobResultWorkspaceTest {
             .toList());
   }
 
+  private static final byte[] AGENT_KIT =
+      "# the agent's\nstone=s wood=w\n[wall]\nleft |ww| right\n".getBytes(StandardCharsets.UTF_8);
+
+  // Plant: what a survey wrote is left out of the checkpoint, so undoing what the agent did to it
+  // after Keep can't bring the survey's version back. A checkpoint holds every kit, and another
+  // data file only while a design names it.
+  @Test
+  void undoKeepBringsBackAKitASurveyWrote() throws Exception {
+    var kit = acceptASurveyKit();
+    var note = site.resolve("data/notes/read.txt");
+    var review =
+        agentTurn(() -> {
+          Files.write(kit, AGENT_KIT);
+          Files.writeString(note, "the agent's\n");
+        });
+    runWhenAvailable("proposal.accept");
+    until("keep the agent's changes", () -> ui(() -> !review.isOpen()) && settled());
+
+    runWhenAvailable(ReviewTestHooks.UNDO_ACCEPT);
+    until("bring the review back", () -> ui(review::isOpen) && settled());
+    runWhenAvailable("proposal.reject");
+    until("undo the agent's changes", () -> ui(() -> !review.isOpen()) && settled());
+
+    assertArrayEquals(KIT, Files.readAllBytes(kit));
+    assertArrayEquals(NOTE, Files.readAllBytes(note));
+  }
+
+  // Plant: Save copies leaves out a kit a survey wrote, so closing a review it holds loses it.
+  @Test
+  void saveCopiesCopiesAKitASurveyWrote() throws Exception {
+    var kit = acceptASurveyKit();
+    var target = Files.write(temp.resolve("elsewhere.aekit"), AGENT_KIT);
+    var review =
+        agentTurn(() -> {
+          Files.delete(kit);
+          Files.createSymbolicLink(kit, target);
+        });
+    runWhenAvailable("proposal.reject");
+    until("hold the review for the kit", () -> statusText().contains("Review stays open"));
+    runWhenAvailable("review.save-copies");
+    until("close the held review", () -> ui(() -> !review.isOpen()) && settled());
+
+    var copies = site.resolve("saved-kits");
+    try (var found = Files.walk(copies)) {
+      var saved = found.filter(path -> path.endsWith("data/kits/stone.aekit")).toList();
+      assertEquals(1, saved.size(), () -> "copies: " + saved);
+      assertArrayEquals(KIT, Files.readAllBytes(saved.getFirst()));
+    }
+  }
+
+  private Path acceptASurveyKit() throws Exception {
+    var naming = GUARD.replace("}\n", "  notes = \"notes/read.txt\"\n}\n");
+    channel.offerSurvey(
+        site, Map.of("data/kits/stone.aekit", KIT, "data/notes/read.txt", NOTE), naming);
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().surveyStarted(JobSite.DONE, "org.example.solver", "copy_style"));
+    preview(JobSite.DONE);
+    acceptSolve();
+    return site.resolve("data/kits/stone.aekit");
+  }
+
+  private interface Edits {
+    void make() throws Exception;
+  }
+
+  /// An agent turn that makes `edits`, open in Review.
+  private ReviewTestHooks.Proposals agentTurn(Edits edits) throws Exception {
+    var review = ui(() -> proposals(view.proposals()));
+    until(() -> ui(() -> review.agentTurnUnavailableReason() == null));
+    var turn = ui(review.controller()::prepareAgentTurn).get(10, TimeUnit.SECONDS);
+    edits.make();
+    ui(() -> review.controller().finishAgentTurn(turn, () -> true)).get(10, TimeUnit.SECONDS);
+    until(() -> ui(() -> view.unavailableReason("proposal.reject") == null));
+    return review;
+  }
+
   @Test
   void reviewDisclosesTheExactSummaryAndStopsOnRequest() throws Exception {
     preview(JobSite.DONE);
