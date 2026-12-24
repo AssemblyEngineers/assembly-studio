@@ -200,6 +200,8 @@ class KitReviewTest {
       undoTheKeep(site, review);
       assertEquals(KitSite.TEXT, site.text());
 
+      // Keep waits for the comparison that Undo changes does without, so it can be offered later.
+      awaitState(() -> site.view.unavailableReason("proposal.accept") == null, "Keep");
       run(site, "proposal.accept");
       awaitState(() -> !review.isOpen() && !review.busy(), "the changes to be kept again");
 
